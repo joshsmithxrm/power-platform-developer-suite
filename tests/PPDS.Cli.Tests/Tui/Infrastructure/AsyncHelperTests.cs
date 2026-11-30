@@ -23,16 +23,18 @@ public sealed class AsyncHelperTests
     }
 
     [Fact]
-    public async Task FireAndForget_DoesNotReportError_OnSuccessfulTask()
+    public async Task ReportFaultWhenComplete_DoesNotReportError_OnSuccessfulTask()
     {
         var errorService = new TuiErrorService();
 
-        // The success path raises no event, so wait for the continuation FireAndForget runs (and discards)
-        // to finish; once it has, anything it was going to report is already in RecentErrors.
+        // Calls the continuation seam directly, not FireAndForget: the success path raises no event, so the
+        // test waits for the task ReportFaultWhenComplete returns; once it has completed, anything the
+        // continuation was going to report is already in RecentErrors. FireAndForget's own success path
+        // is not checked here (#1843).
         var continuation = AsyncHelper.ReportFaultWhenComplete(
-            errorService, Task.CompletedTask, "TestContext", nameof(FireAndForget_DoesNotReportError_OnSuccessfulTask));
+            errorService, Task.CompletedTask, "TestContext", nameof(ReportFaultWhenComplete_DoesNotReportError_OnSuccessfulTask));
 
-        await HangBackstop.WaitAsync(continuation, "the FireAndForget continuation to run for the successful task");
+        await HangBackstop.WaitAsync(continuation, "the ReportFaultWhenComplete continuation to run for the successful task");
 
         Assert.Empty(errorService.RecentErrors);
     }
