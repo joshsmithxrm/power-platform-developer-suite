@@ -16,6 +16,7 @@ import type {
 } from './webview/shared/message-types.js';
 import { assertNever } from './webview/shared/assert-never.js';
 import { pluginRpcFields } from './webview/shared/plugin-form-fields.js';
+import { isServiceEndpointEntityType, serviceEndpointRpcFields } from './webview/shared/service-endpoint-form.js';
 
 export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, PluginsPanelHostToWebview> {
     private static instances: PluginsPanel[] = [];
@@ -477,6 +478,11 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             await vscode.window.withProgress(
                 { location: vscode.ProgressLocation.Notification, title: `Registering ${entityType}...` },
                 async () => {
+                    if (isServiceEndpointEntityType(entityType)) {
+                        await this.daemon.serviceEndpointsRegister(
+                            serviceEndpointRpcFields(entityType, fields, false), this.environmentUrl, this.profileName);
+                        return;
+                    }
                     switch (entityType) {
                         case 'assembly':
                             await this.daemon.pluginsRegisterAssembly(
@@ -499,9 +505,6 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
                             break;
                         case 'image':
                             await this.daemon.pluginsRegisterImage(pluginRpcFields('image', fields, parentId), this.environmentUrl, this.profileName);
-                            break;
-                        case 'serviceEndpoint':
-                            await this.daemon.serviceEndpointsRegister(fields, this.environmentUrl, this.profileName);
                             break;
                         case 'customApi':
                             await this.daemon.customApisRegister(fields, this.environmentUrl, this.profileName);
@@ -528,6 +531,11 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             await vscode.window.withProgress(
                 { location: vscode.ProgressLocation.Notification, title: `Updating ${entityType}...` },
                 async () => {
+                    if (isServiceEndpointEntityType(entityType)) {
+                        await this.daemon.serviceEndpointsUpdate(
+                            id, serviceEndpointRpcFields(entityType, fields, true), this.environmentUrl, this.profileName);
+                        return;
+                    }
                     switch (entityType) {
                         case 'assembly':
                             await this.daemon.pluginsRegisterAssembly(
@@ -542,9 +550,6 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
                             break;
                         case 'image':
                             await this.daemon.pluginsUpdateImage(id, pluginRpcFields('image', fields, undefined, true), this.environmentUrl, this.profileName);
-                            break;
-                        case 'serviceEndpoint':
-                            await this.daemon.serviceEndpointsUpdate(id, fields, this.environmentUrl, this.profileName);
                             break;
                         case 'customApi':
                             await this.daemon.customApisUpdate(id, fields, this.environmentUrl, this.profileName);
@@ -566,10 +571,11 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
         try {
             // Reload detail for the updated node, routing through the correct endpoint
             let updatedEntity: Record<string, unknown> | null;
+            const isServiceEndpoint = isServiceEndpointEntityType(entityType);
             if (entityType === 'customApi') {
                 const result = await this.daemon.customApisGet(id, this.environmentUrl, this.profileName);
                 updatedEntity = result.api as unknown as Record<string, unknown>;
-            } else if (entityType === 'serviceEndpoint') {
+            } else if (isServiceEndpoint) {
                 const result = await this.daemon.serviceEndpointsGet(id, this.environmentUrl, this.profileName);
                 updatedEntity = result.endpoint as unknown as Record<string, unknown>;
             } else {
@@ -582,7 +588,8 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
                 node: {
                     id: id,
                     name: String(updatedEntity?.['name'] ?? id),
-                    nodeType: entityType,
+                    // Service endpoint tree nodes all carry the 'serviceEndpoint' node type.
+                    nodeType: isServiceEndpoint ? 'serviceEndpoint' : entityType,
                 },
             });
         } catch (error) {

@@ -12,6 +12,7 @@ import type {
 } from './shared/message-types.js';
 import { assertNever } from './shared/assert-never.js';
 import { pluginFormFields, pluginImageChecks, pluginStepConfiguration } from './shared/plugin-form-fields.js';
+import { serviceBusFormMessage, serviceBusMessageFormatOptions, toServiceBusContract, webhookFormMessage, type ServiceBusContract } from './shared/service-endpoint-form.js';
 
 const vscode = getVsCodeApi<PluginsPanelWebviewToHost>();
 installErrorHandler((msg) => vscode.postMessage(msg));
@@ -1258,28 +1259,15 @@ function showWebhookForm(existing?: Record<string, unknown>): void {
         if (!name) { nameInput.focus(); return; }
         if (!url) { urlInput.focus(); return; }
 
-        const authType = authTypeSelect.value;
-        const fields: Record<string, unknown> = { name, url, authType };
-
-        if (authType === 'WebhookKey') {
-            fields['value'] = webhookKeyInput.value;
-        } else {
-            const rows = kvList.querySelectorAll<HTMLElement>('.kv-row');
-            const pairs: { key: string; value: string }[] = [];
-            rows.forEach(row => {
-                const inputs = row.querySelectorAll<HTMLInputElement>('input');
-                const key = inputs[0]?.value.trim() ?? '';
-                const val = inputs[1]?.value.trim() ?? '';
-                if (key) pairs.push({ key, value: val });
-            });
-            fields['keyValuePairs'] = pairs;
-        }
-
-        if (isUpdate && existing) {
-            vscode.postMessage({ command: 'updateEntity', entityType: 'webhook', id: String(existing['id']), fields });
-        } else {
-            vscode.postMessage({ command: 'registerEntity', entityType: 'webhook', fields });
-        }
+        const pairs: { key: string; value: string }[] = [];
+        kvList.querySelectorAll<HTMLElement>('.kv-row').forEach(row => {
+            const inputs = row.querySelectorAll<HTMLInputElement>('input');
+            pairs.push({ key: inputs[0]?.value ?? '', value: inputs[1]?.value ?? '' });
+        });
+        vscode.postMessage(webhookFormMessage(
+            { name, url, authType: authTypeSelect.value, webhookKey: webhookKeyInput.value, pairs },
+            isUpdate && existing ? String(existing['id']) : undefined,
+        ));
         modal.close();
     }
 
@@ -1309,7 +1297,7 @@ function addKvRow(container: HTMLElement, key: string, value: string): void {
 
 // ── Service Bus endpoint registration form ────────────────────────────────────
 
-function showServiceBusForm(contract: string, existing?: Record<string, unknown>): void {
+function showServiceBusForm(contract: ServiceBusContract, existing?: Record<string, unknown>): void {
     const isUpdate = !!existing;
     const contractLabel = contract === 'queue' ? 'Queue'
         : contract === 'topic' ? 'Topic'
@@ -1355,10 +1343,8 @@ function showServiceBusForm(contract: string, existing?: Record<string, unknown>
     c.appendChild(sasTokenField);
 
     // Message Format (EventHub excludes .NETBinary)
-    const messageFormatOptions = isEventHub
-        ? [{ value: 'XML', label: 'XML' }, { value: 'JSON', label: 'JSON' }]
-        : [{ value: '.NETBinary', label: '.NET Binary' }, { value: 'XML', label: 'XML' }, { value: 'JSON', label: 'JSON' }];
-    const messageFormatSelect = createSelect(messageFormatOptions, String(existing?.['messageFormat'] ?? (isEventHub ? 'JSON' : '.NETBinary')));
+    const messageFormatOptions = serviceBusMessageFormatOptions(contract);
+    const messageFormatSelect = createSelect(messageFormatOptions, String(existing?.['messageFormat'] ?? (isEventHub ? 'Json' : 'BinaryXML')));
     c.appendChild(createField('Message Format', messageFormatSelect));
 
     // User Claim
@@ -1392,31 +1378,16 @@ function showServiceBusForm(contract: string, existing?: Record<string, unknown>
         if (!namespaceAddress) { namespaceInput.focus(); return; }
         if (!path) { pathInput.focus(); return; }
 
-        const authType = authTypeSelect.value;
-        const fields: Record<string, unknown> = {
-            name, namespaceAddress, path, authType,
+        vscode.postMessage(serviceBusFormMessage(contract, {
+            name, namespaceAddress, path,
+            authType: authTypeSelect.value,
+            sasKeyName: sasKeyNameInput.value,
+            sasKey: sasKeyInput.value,
+            sasToken: sasTokenInput.value,
             messageFormat: messageFormatSelect.value,
             userClaim: userClaimSelect.value,
-            description: descriptionInput.value.trim(),
-            contract,
-        };
-
-        if (authType === 'SASKey') {
-            fields['sasKeyName'] = sasKeyNameInput.value.trim();
-            fields['sasKey'] = sasKeyInput.value.trim();
-        } else {
-            fields['sasToken'] = sasTokenInput.value.trim();
-        }
-
-        const entityType = contract === 'queue' ? 'serviceendpoint_queue'
-            : contract === 'topic' ? 'serviceendpoint_topic'
-            : 'serviceendpoint_eventhub';
-
-        if (isUpdate && existing) {
-            vscode.postMessage({ command: 'updateEntity', entityType, id: String(existing['id']), fields });
-        } else {
-            vscode.postMessage({ command: 'registerEntity', entityType, fields });
-        }
+            description: descriptionInput.value,
+        }, isUpdate && existing ? String(existing['id']) : undefined));
         modal.close();
     }
 
@@ -1434,7 +1405,7 @@ function showServiceEndpointContractPicker(): void {
     instruction.textContent = 'Select the Service Bus contract type:';
     c.appendChild(instruction);
 
-    const contracts: { label: string; value: string }[] = [
+    const contracts: { label: string; value: ServiceBusContract }[] = [
         { label: 'Queue', value: 'queue' },
         { label: 'Topic', value: 'topic' },
         { label: 'Event Hub', value: 'eventhub' },
@@ -2057,7 +2028,7 @@ window.addEventListener('message', (event: MessageEvent<PluginsPanelHostToWebvie
             } else if (msg.formType === 'webhook') {
                 showWebhookForm();
             } else if (msg.formType === 'serviceendpoint') {
-                showServiceBusForm(msg.contract ?? 'queue');
+                showServiceBusForm(toServiceBusContract(msg.contract));
             } else if (msg.formType === 'customapi') {
                 showCustomApiForm();
             } else if (msg.formType === 'dataprovider') {
@@ -2076,7 +2047,7 @@ window.addEventListener('message', (event: MessageEvent<PluginsPanelHostToWebvie
             } else if (msg.formType === 'webhook') {
                 showWebhookForm(msg.data);
             } else if (msg.formType === 'serviceendpoint') {
-                showServiceBusForm(msg.contract ?? 'queue', msg.data);
+                showServiceBusForm(toServiceBusContract(msg.contract), msg.data);
             } else if (msg.formType === 'customapi') {
                 showCustomApiForm(msg.data);
             } else if (msg.formType === 'dataprovider') {
