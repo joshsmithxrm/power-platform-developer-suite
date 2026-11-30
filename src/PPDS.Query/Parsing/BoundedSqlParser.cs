@@ -33,14 +33,14 @@ namespace PPDS.Query.Parsing;
 internal static class BoundedSqlParser
 {
     /// <summary>
-    /// Worst stack measured per counted token, Linux x64, cold JIT: 2,216 bytes on .NET 8, 2,104 on .NET 9 and
-    /// 1,952 on .NET 10 (<c>(SELECT </c> without closers), rounded up. Over 80 single shapes, 59 shapes with
-    /// literals and commas placed as densely as the grammar allows, and nearly 1,500 random nesting paths on both
-    /// ScriptDom parsers, no text cost more.
+    /// Worst stack measured per counted token, cold JIT, rounded up: <c>(SELECT </c> without closers, at 2,216 bytes
+    /// on .NET 8, 2,104 on .NET 9 and 1,952 on .NET 10 on Linux x64, and 2,384, 2,272 and 2,128 on Windows x64.
+    /// Over 80 single shapes, 59 shapes with literals and commas placed as densely as the grammar allows, and
+    /// nearly 1,500 random nesting paths on both ScriptDom parsers (Linux x64), no text cost more.
     /// </summary>
-    internal const int BytesPerToken = 2_300;
+    internal const int BytesPerToken = 2_400;
 
-    /// <summary>Worst stack measured per nested <c>/*</c> in the lexer, Linux x64, cold JIT: 384 bytes at most, rounded up.</summary>
+    /// <summary>Worst stack measured per nested <c>/*</c> in the lexer, cold JIT: 384 bytes on Linux x64 and 208 on Windows x64 at most, rounded up.</summary>
     internal const int BytesPerCommentOpen = 400;
 
     /// <summary>Margin over the measured worst cost.</summary>
@@ -50,14 +50,15 @@ internal static class BoundedSqlParser
     internal const int FixedReserve = 1 << 20;
 
     /// <summary>
-    /// How much larger stack frames are on this platform than on Linux x64, where the weights were measured.
-    /// Linux x64 is 1. Elsewhere it is 3 until the calibration test has measured that platform: one Windows
-    /// crash suggested about 2.3.
+    /// A factor on the weights for this platform. Linux x64 is 1: the weights cover its measurements. Windows x64
+    /// is 1.1, so its worst measured cost (2,384 bytes per counted token, .NET 8) is charged at least 1.1 times
+    /// over. Elsewhere (macOS, Arm) it is 3 until the calibration test has measured that platform.
     /// </summary>
     internal static readonly double PlatformFactor =
-        RuntimeInformation.IsOSPlatform(OSPlatform.Linux) && RuntimeInformation.ProcessArchitecture == Architecture.X64
-            ? 1.0
-            : 3.0;
+        RuntimeInformation.ProcessArchitecture != Architecture.X64 ? 3.0
+        : RuntimeInformation.IsOSPlatform(OSPlatform.Linux) ? 1.0
+        : RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? 1.1
+        : 3.0;
 
     /// <summary>The bytes one counted token is charged on this platform, with the margin.</summary>
     internal static double ChargePerToken => Margin * PlatformFactor * BytesPerToken;

@@ -1,5 +1,8 @@
 using FluentAssertions;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
+using Moq;
+using PPDS.Dataverse.Metadata;
+using PPDS.Dataverse.Metadata.Models;
 using PPDS.Dataverse.Query.Execution;
 using PPDS.Dataverse.Sql.Intellisense;
 using PPDS.Query.Intellisense;
@@ -131,8 +134,8 @@ public sealed class BoundedSqlParserTests
     {
         BoundedSqlParser.MaxTokens(16 * MiB).Should().Be(
             (long)(15 * MiB / (BoundedSqlParser.Margin * BoundedSqlParser.PlatformFactor * BoundedSqlParser.BytesPerToken)));
-        BoundedSqlParser.MaxTokens(QueryStack.DefaultStackSize).Should().BeGreaterThan(77_000,
-            "the default 1 GiB thread admits about 77,700 counted tokens even with the unmeasured-platform factor");
+        BoundedSqlParser.MaxTokens(QueryStack.DefaultStackSize).Should().BeGreaterThan(74_000,
+            "the default 1 GiB thread admits about 74,400 counted tokens even with the unmeasured-platform factor");
     }
 
     [Fact]
@@ -210,6 +213,33 @@ public sealed class IntellisenseStackDepthTests
         diagnostics.Should().ContainSingle()
             .Which.Should().Match<SqlDiagnostic>(d =>
                 d.Message == QueryNestedTooDeeplyException.DefaultMessage && d.Severity == SqlDiagnosticSeverity.Error);
+    }
+
+    [Theory]
+    [InlineData("SELECT name FROM account WHERE ", " OR ", "name = 'v'")]
+    [InlineData("SELECT a0.name FROM account a0", "", " JOIN account a ON a.accountid = a0.accountid")]
+    public void Validator_walks_on_the_parse_thread_so_a_small_caller_thread_does_not_refuse(
+        string head, string separator, string unit)
+    {
+        // Too deep for the caller's 256 KB thread, well within the parse bound: validation must agree with
+        // execution, which plans on the large-stack thread, whatever thread validation is called on.
+        var sql = head + string.Join(separator, Enumerable.Repeat(unit, 5_000));
+        var metadata = new Mock<ICachedMetadataProvider>();
+        metadata.Setup(m => m.GetEntitiesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<EntitySummary> { new() { LogicalName = "account", DisplayName = "Account", SchemaName = "Account" } });
+
+        IReadOnlyList<SqlDiagnostic>? diagnostics = null;
+        Exception? failure = null;
+        var caller = new Thread(() =>
+        {
+            try { diagnostics = new SqlValidator(metadata.Object).ValidateAsync(sql).GetAwaiter().GetResult(); }
+            catch (Exception ex) { failure = ex; }
+        }, 256 * 1024);
+        caller.Start();
+        caller.Join();
+
+        failure.Should().BeNull();
+        diagnostics.Should().BeEmpty();
     }
 
     [Fact]

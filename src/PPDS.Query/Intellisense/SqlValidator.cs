@@ -148,9 +148,12 @@ public sealed class SqlValidator
     #region Semantic Validation
 
     /// <summary>
-    /// Validates all statements in a parsed <see cref="TSqlScript"/>.
+    /// Validates all statements in a parsed <see cref="TSqlScript"/>. The tree walks run on a
+    /// <see cref="QueryStack"/> thread, as the parser and planner do, so validation never refuses a text they
+    /// admit for want of stack on the calling thread (#1952); only the metadata lookups are awaited here.
     /// </summary>
-    private async Task ValidateScriptAsync(
+    /// <exception cref="QueryNestedTooDeeplyException">A walk ran out of stack.</exception>
+    internal async Task ValidateScriptAsync(
         TSqlScript script, string sql, List<SqlDiagnostic> diagnostics,
         CancellationToken ct)
     {
@@ -204,12 +207,38 @@ public sealed class SqlValidator
 
         if (querySpec.FromClause != null)
         {
-            foreach (var tableRef in querySpec.FromClause.TableReferences)
+            // The join tree is walked on the large-stack thread; the named tables it holds, in the same
+            // left-to-right order, are then checked against metadata here.
+            var namedTables = QueryStack.Run(() =>
             {
-                await CollectAndValidateTableRefsAsync(tableRef, sql, tableMap, diagnostics, ct);
+                var found = new List<NamedTableReference>();
+                foreach (var tableRef in querySpec.FromClause.TableReferences)
+                {
+                    CollectNamedTables(tableRef, found);
+                }
+                return found;
+            });
+
+            foreach (var namedTable in namedTables)
+            {
+                await ValidateTableRefAsync(namedTable, sql, tableMap, diagnostics, ct);
             }
         }
 
+        QueryStack.Run(() =>
+        {
+            ValidateQuerySpecificationColumns(querySpec, tableMap, sql, diagnostics, ct);
+            return 0;
+        });
+    }
+
+    /// <summary>
+    /// Validates the column references of a SELECT query specification. Runs on a <see cref="QueryStack"/> thread.
+    /// </summary>
+    private void ValidateQuerySpecificationColumns(
+        QuerySpecification querySpec, Dictionary<string, string> tableMap, string sql,
+        List<SqlDiagnostic> diagnostics, CancellationToken ct)
+    {
         // Validate column references in SELECT columns
         if (querySpec.SelectElements != null)
         {
@@ -251,39 +280,43 @@ public sealed class SqlValidator
     }
 
     /// <summary>
-    /// Recursively collects and validates table references.
+    /// Collects the named tables of a table reference, recursing through joins left to right.
     /// </summary>
-    private async Task CollectAndValidateTableRefsAsync(
-        TableReference tableRef, string sql,
-        Dictionary<string, string> tableMap,
-        List<SqlDiagnostic> diagnostics, CancellationToken ct)
+    private static void CollectNamedTables(TableReference tableRef, List<NamedTableReference> found)
     {
         QueryStack.EnsureSufficientStack();
         switch (tableRef)
         {
             case NamedTableReference namedTable:
-            {
-                var tableName = GetTableName(namedTable);
-                if (tableName != null)
-                {
-                    var isValid = await ValidateEntityNameAsync(tableName, namedTable, sql, diagnostics, ct);
-                    if (isValid)
-                    {
-                        tableMap[tableName] = tableName;
-                        if (namedTable.Alias != null)
-                        {
-                            tableMap[namedTable.Alias.Value] = tableName;
-                        }
-                    }
-                }
+                found.Add(namedTable);
                 break;
-            }
 
             case JoinTableReference joinTable:
-            {
-                await CollectAndValidateTableRefsAsync(joinTable.FirstTableReference, sql, tableMap, diagnostics, ct);
-                await CollectAndValidateTableRefsAsync(joinTable.SecondTableReference, sql, tableMap, diagnostics, ct);
+                CollectNamedTables(joinTable.FirstTableReference, found);
+                CollectNamedTables(joinTable.SecondTableReference, found);
                 break;
+        }
+    }
+
+    /// <summary>
+    /// Validates one named table and records it, and its alias, in the table map when it is known.
+    /// </summary>
+    private async Task ValidateTableRefAsync(
+        NamedTableReference namedTable, string sql,
+        Dictionary<string, string> tableMap,
+        List<SqlDiagnostic> diagnostics, CancellationToken ct)
+    {
+        var tableName = GetTableName(namedTable);
+        if (tableName != null)
+        {
+            var isValid = await ValidateEntityNameAsync(tableName, namedTable, sql, diagnostics, ct);
+            if (isValid)
+            {
+                tableMap[tableName] = tableName;
+                if (namedTable.Alias != null)
+                {
+                    tableMap[namedTable.Alias.Value] = tableName;
+                }
             }
         }
     }

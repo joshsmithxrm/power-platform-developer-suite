@@ -43,7 +43,7 @@ public sealed class StackCalibrationTests
         var perToken = (double)bytes / tokens;
         var weight = BoundedSqlParser.BytesPerToken * BoundedSqlParser.PlatformFactor;
         var report = $"STACK-CALIBRATION {shape}: {perToken:F0} bytes per counted token, " +
-                     $"{perToken / BoundedSqlParser.BytesPerToken:F2} x the Linux x64 weight; charged {weight:F0} " +
+                     $"{perToken / BoundedSqlParser.BytesPerToken:F2} x the base weight; charged {weight:F0} " +
                      $"(factor {BoundedSqlParser.PlatformFactor}); {high.GetProperty("os").GetString()}";
         StackProbe.Report(_output, report);
 
@@ -138,6 +138,29 @@ public sealed class StackReservationTests
             : result.GetProperty("workingSetPerThread").GetInt64();
         committedPerThread.Should().BeLessThan(OneMiB, report);
     }
+
+    /// <summary>
+    /// The runtime applies the runtime-configuration form of <c>System.Threading.DefaultStackSize</c> from .NET 10.
+    /// .NET 8 and 9 ignore it (only the <c>DOTNET_DefaultStackSize</c> environment variable works there), so
+    /// threads keep the runtime's default; the stack checks still refuse before an overflow.
+    /// </summary>
+    [Fact]
+    public void Threads_the_runtime_creates_get_the_hosts_64_MiB_stack_from_dotnet_10()
+    {
+        var result = StackProbe.Run("stacksize");
+        var report = $"STACK-SIZE usable stack: main thread {result.GetProperty("mainMiB").GetDouble():F1} MiB, " +
+                     $"new thread {result.GetProperty("threadMiB").GetDouble():F1} MiB, " +
+                     $"pool thread {result.GetProperty("poolMiB").GetDouble():F1} MiB; " +
+                     result.GetProperty("os").GetString();
+        StackProbe.Report(_output, report);
+
+        result.GetProperty("defaultStackSetting").GetString().Should().Be("0x4000000");
+        if (System.Environment.Version.Major < 10)
+            return;
+        // 64 MiB less the runtime's reserve (about 128 KB) and the frames above the gauge.
+        result.GetProperty("threadMiB").GetDouble().Should().BeGreaterThan(60, report);
+        result.GetProperty("poolMiB").GetDouble().Should().BeGreaterThan(60, report);
+    }
 }
 
 /// <summary>
@@ -215,12 +238,15 @@ public sealed class StackFalseRefusalTests
     [InlineData("issue-delete-or", 6_500)]
     public void Statement_that_ran_before_still_runs(string shape, int n)
     {
-        var result = StackProbe.Run("run", shape, n.ToString(), "0", "execute@main,validate@pool");
+        // As the hosts call: a query from the main thread, validation from the thread pool (the daemon) and
+        // from the main thread (the TUI's UI thread). Validation and execution must agree on every platform.
+        var result = StackProbe.Run("run", shape, n.ToString(), "0", "execute@main,validate@pool,validate@main");
         _output.WriteLine(result.ToString());
 
         var results = result.GetProperty("results");
-        results.GetProperty("execute").GetString().Should().Be("ok");
-        results.GetProperty("validate").GetString().Should().Be("ok");
+        results.GetProperty("execute@main").GetString().Should().Be("ok");
+        results.GetProperty("validate@pool").GetString().Should().Be("ok");
+        results.GetProperty("validate@main").GetString().Should().Be("ok");
     }
 }
 
@@ -239,23 +265,27 @@ public sealed class StackWalkTests
     [InlineData("fetchxml", "bypass-leftnested", 5_000, 2048)]
     [InlineData("plan", "bypass-intersect", 5_000, 2048)]
     [InlineData("plan", "bypass-crossjoin", 10_000, 2048)]
-    [InlineData("plan", "bypass-join", 10_000, 512)]
+    [InlineData("plan", "bypass-join", 6_000, 512)]
     [InlineData("plan", "derived", 2_000, 2048)]
     [InlineData("compile", "or", 20_000, 512)]
-    [InlineData("eval", "bypass-isdistinct", 20_000, 256)]
+    [InlineData("eval", "bypass-isdistinct", 14_000, 256)]
     [InlineData("evalscalar", "eval-arith", 50_000, 512)]
     [InlineData("guard", "script-begin-delete", 5_000, 512)]
     [InlineData("describe", "bypass-intersect", 5_000, 256)]
     [InlineData("execute", "bypass-intersect", 5_000, 512)]
     [InlineData("execute", "script-if", 5_000, 512)]
     [InlineData("execute", "script-try-deep", 50_000, 512)]
-    [InlineData("validate", "bypass-join", 10_000, 512)]
+    [InlineData("validate", "bypass-join", 6_000, 256)]
+    [InlineData("validate", "or", 20_000, 512)]
     public void Walk_too_deep_for_the_thread_is_refused_with_the_coded_error(string walk, string shape, int n, int stackKb)
     {
         var result = StackProbe.Run("walk", walk, shape, n.ToString(), stackKb.ToString());
         _output.WriteLine(result.ToString());
 
-        result.GetProperty("outcome").GetString()!.Split(',').Should().OnlyContain(o => o == "refused");
+        // Every row's text is within the parse bound on every platform (74,000 counted tokens at the factor 3),
+        // so the walk under test is reached; "setup-refused" means a row grew past it.
+        result.GetProperty("outcome").GetString()!.Split(',').Should().OnlyContain(o => o == "refused",
+            "the walk must be reached and refuse ({0})", result.GetProperty("os").GetString());
     }
 
     [Fact]

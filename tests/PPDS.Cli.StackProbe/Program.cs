@@ -7,6 +7,7 @@
 //                                         an entry "name@main" runs on the main thread, "name@pool" on the thread pool
 //   walk <walk> <shape> <n> <stackKB>     one of our recursive walks on a thread of stackKB
 //   reserve <threads> <stackMiB>          memory cost of that many blocked threads (0: the default size)
+//   stacksize                             usable stack of the main thread, a new thread and a pool thread
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -18,6 +19,7 @@ using PPDS.Cli.Tui.Components;
 using PPDS.Dataverse.Query;
 using PPDS.Dataverse.Query.Execution;
 using PPDS.Dataverse.Query.Planning;
+using PPDS.Dataverse.Sql.Intellisense;
 using PPDS.Query.Execution;
 using PPDS.Query.Intellisense;
 using PPDS.Query.Parsing;
@@ -31,6 +33,7 @@ var result = args[0] switch
     "run" => Jobs.RunEntries(args[1], int.Parse(args[2]), int.Parse(args[3]), args[4].Split(',')),
     "walk" => Jobs.Walk(args[1], args[2], int.Parse(args[3]), int.Parse(args[4])),
     "reserve" => Jobs.Reserve(int.Parse(args[1]), int.Parse(args[2])),
+    "stacksize" => Jobs.StackSizes(),
     _ => throw new ArgumentException(args[0])
 };
 Console.WriteLine("RESULT " + JsonSerializer.Serialize(result));
@@ -85,7 +88,7 @@ internal static class Jobs
         {
             var parts = item.Split('@');
             var entry = parts[0];
-            results[entry] = parts.Length == 1 ? OnThread(stackKb, () => RunEntry(entry, sql))
+            results[item] = parts.Length == 1 ? OnThread(stackKb, () => RunEntry(entry, sql))
                 : parts[1] == "main" ? Outcome(() => RunEntry(entry, sql))
                 : parts[1] == "pool" ? Task.Run(() => Outcome(() => RunEntry(entry, sql))).GetAwaiter().GetResult()
                 : throw new ArgumentException(item);
@@ -149,8 +152,17 @@ internal static class Jobs
     public static object Walk(string walk, string shape, int n, int stackKb)
     {
         var sql = Shapes.Get(shape)(n);
-        // Everything but the walk under test runs on a 1 GiB parse thread.
-        var fragment = QueryStack.Run(() => new QueryParser().Parse(sql));
+        // Everything but the walk under test runs on a 1 GiB parse thread. A text over this platform's parse
+        // bound never reaches the walk: report that, so the row fails with the reason rather than a dead process.
+        TSqlFragment fragment;
+        try
+        {
+            fragment = QueryStack.Run(() => new QueryParser().Parse(sql));
+        }
+        catch (QueryNestedTooDeeplyException ex)
+        {
+            return new { walk, shape, n, stackKb, outcome = "setup-refused:" + ex.Limit, os = Os() };
+        }
         var statement = ((TSqlScript)fragment).Batches[0].Statements[0];
         var builder = new ExecutionPlanBuilder(new FetchXmlGeneratorService());
         string outcome = walk switch
@@ -167,7 +179,15 @@ internal static class Jobs
             "execute" => OnThread(stackKb, () => ExecutePlan(builder.Plan(fragment))),
             // The refusal's message, to check what a script refused part-way reports.
             "executemessage" => MessageOnThread(stackKb, () => ExecutePlan(builder.Plan(fragment))),
-            "validate" => OnThread(stackKb, () => RunEntry("validate", sql)),
+            // The validator's walks run on the parse thread: run them, and the awaits between them (the
+            // metadata fake completes synchronously), on a small one.
+            "validate" => OnParseThread(stackKb, () =>
+            {
+                new SqlValidator(new AccountMetadata())
+                    .ValidateScriptAsync((TSqlScript)fragment, sql, new List<SqlDiagnostic>(), CancellationToken.None)
+                    .GetAwaiter().GetResult();
+                return "ok";
+            }),
             _ => throw new ArgumentException(walk)
         };
         return new { walk, shape, n, stackKb, outcome, os = Os() };
@@ -212,6 +232,24 @@ internal static class Jobs
             workingSetAfter,
             privatePerThread = (privateAfter - privateBefore) / threads,
             workingSetPerThread = (workingSetAfter - workingSetBefore) / threads,
+            os = Os()
+        };
+    }
+
+    public static object StackSizes()
+    {
+        long main = StackDepthGauge.UsableBytes();
+        long thread = 0;
+        var t = new Thread(() => thread = StackDepthGauge.UsableBytes());
+        t.Start();
+        t.Join();
+        var pool = Task.Run(StackDepthGauge.UsableBytes).GetAwaiter().GetResult();
+        return new
+        {
+            defaultStackSetting = AppContext.GetData("System.Threading.DefaultStackSize")?.ToString(),
+            mainMiB = main / (double)MiB,
+            threadMiB = thread / (double)MiB,
+            poolMiB = pool / (double)MiB,
             os = Os()
         };
     }
