@@ -56,6 +56,11 @@ public sealed class PluginTracesDeleteTool : McpToolBase
                     "Cannot delete plugin traces: this MCP session is read-only.");
             }
 
+            // An empty or whitespace value is absent: it is not a filter, so it alone is no mode.
+            typeName = string.IsNullOrWhiteSpace(typeName) ? null : typeName;
+            messageName = string.IsNullOrWhiteSpace(messageName) ? null : messageName;
+            primaryEntity = string.IsNullOrWhiteSpace(primaryEntity) ? null : primaryEntity;
+
             var hasFilter = typeName != null || messageName != null || primaryEntity != null || errorsOnly == true;
 
             int modeCount = (ids != null && ids.Length > 0 ? 1 : 0)

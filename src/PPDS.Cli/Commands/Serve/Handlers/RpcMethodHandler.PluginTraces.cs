@@ -171,16 +171,25 @@ public partial class RpcMethodHandler
         // Checked before connecting: 0, a negative number or more than the maximum is refused with
         // Validation.InvalidValue (a value too large for a TimeSpan included).
         TimeSpan? olderThan = null;
-        if (olderThanDays != null)
+        PluginTraceFilter? deleteFilter = null;
+        try
         {
-            try
+            if (olderThanDays != null)
             {
                 olderThan = PluginTraceAge.FromDays(olderThanDays.Value);
             }
-            catch (PpdsException ex)
+
+            // A filter value that cannot be read, or a filter that restricts nothing, is refused
+            // before connecting, naming the field; nothing is deleted.
+            if (filter != null)
             {
-                throw MapPpdsToRpcException(ex);
+                deleteFilter = MapTraceFilterForDelete(filter);
+                PluginTraceDeleteFilter.EnsureRestricts(deleteFilter, DateTime.UtcNow);
             }
+        }
+        catch (PpdsException ex)
+        {
+            throw MapPpdsToRpcException(ex);
         }
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
@@ -210,8 +219,7 @@ public partial class RpcMethodHandler
             }
             else
             {
-                var domainFilter = MapTraceFilterFromDto(filter) ?? new PluginTraceFilter();
-                deletedCount = await traceService.DeleteByFilterAsync(domainFilter, cancellationToken: ct);
+                deletedCount = await traceService.DeleteByFilterAsync(deleteFilter!, cancellationToken: ct);
             }
 
             return new PluginTracesDeleteResponse
@@ -305,6 +313,77 @@ public partial class RpcMethodHandler
             CreatedAfter = dto.StartDate != null && DateTime.TryParse(dto.StartDate, null, System.Globalization.DateTimeStyles.RoundtripKind, out var startDate) ? startDate : null,
             CreatedBefore = dto.EndDate != null && DateTime.TryParse(dto.EndDate, null, System.Globalization.DateTimeStyles.RoundtripKind, out var endDate) ? endDate : null
         };
+    }
+
+    /// <summary>
+    /// The filter of a delete, read strictly: an empty or whitespace value is absent, and any other
+    /// value that cannot be read refuses the request naming the field (it is never dropped, which
+    /// would widen the delete). A date must be ISO 8601 with a time and <c>Z</c> or an explicit offset;
+    /// it becomes that exact instant in UTC.
+    /// </summary>
+    private static PluginTraceFilter MapTraceFilterForDelete(TraceFilterDto dto)
+    {
+        return new PluginTraceFilter
+        {
+            TypeName = Present(dto.TypeName),
+            MessageName = Present(dto.MessageName),
+            PrimaryEntity = Present(dto.PrimaryEntity),
+            Mode = ParseDeleteMode(Present(dto.Mode)),
+            HasException = dto.HasException,
+            CorrelationId = ParseDeleteGuid(Present(dto.CorrelationId), "filter.correlationId"),
+            MinDurationMs = dto.MinDurationMs,
+            CreatedAfter = ParseDeleteDate(Present(dto.StartDate), "filter.startDate"),
+            CreatedBefore = ParseDeleteDate(Present(dto.EndDate), "filter.endDate")
+        };
+
+        static string? Present(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
+    }
+
+    private static PluginTraceMode? ParseDeleteMode(string? value)
+    {
+        if (value == null) return null;
+
+        // The enum's names, and the short form this daemon writes in pluginTraces/list. No numbers.
+        switch (value.Trim().ToLowerInvariant())
+        {
+            case "synchronous":
+            case "sync":
+                return PluginTraceMode.Synchronous;
+            case "asynchronous":
+            case "async":
+                return PluginTraceMode.Asynchronous;
+            default:
+                throw new PpdsValidationException("filter.mode",
+                    "The filter's mode (filter.mode) must be Synchronous or Asynchronous (or Sync or Async).");
+        }
+    }
+
+    private static Guid? ParseDeleteGuid(string? value, string field)
+    {
+        if (value == null) return null;
+        if (Guid.TryParse(value, out var guid)) return guid;
+        throw new PpdsValidationException(field, $"The filter's {field} must be a GUID.");
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex DeleteDatePattern = new(
+        @"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,7})?)?(Z|[+-]\d{2}:\d{2})$",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    private static DateTime? ParseDeleteDate(string? value, string field)
+    {
+        if (value == null) return null;
+
+        var text = value.Trim();
+        if (DeleteDatePattern.IsMatch(text)
+            && DateTimeOffset.TryParse(text, System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out var instant))
+        {
+            return instant.UtcDateTime;
+        }
+
+        throw new PpdsValidationException(field,
+            $"The filter's {field} must be a date and time with Z or an explicit offset, " +
+            "for example 2026-11-25T09:30:00Z or 2026-11-25T09:30:00+05:30.");
     }
 
     private static PluginTraceInfoDto MapTraceInfoToDto(PluginTraceInfo trace)

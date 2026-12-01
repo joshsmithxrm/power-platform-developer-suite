@@ -1,0 +1,228 @@
+using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
+using PPDS.Auth.Credentials;
+using PPDS.Auth.Profiles;
+using PPDS.Cli.Infrastructure.Safety;
+using PPDS.Cli.Services.PluginTraces;
+using PPDS.Dataverse.Client;
+using PPDS.Dataverse.Configuration;
+using PPDS.Dataverse.Pooling;
+using PPDS.Mcp.Infrastructure;
+using PPDS.Mcp.Tools;
+using Xunit;
+
+namespace PPDS.Mcp.Tests.Tools;
+
+/// <summary>
+/// Issue 1823: <c>ppds_plugin_traces_delete</c> counted an empty <c>typeName</c>, <c>messageName</c> or
+/// <c>primaryEntity</c> as a filter, and the shared service then deleted every trace. A blank value is
+/// now absent, so it alone gets the tool's "at least one parameter is required" refusal; a filter that
+/// restricts nothing for another reason is refused by the service. The tool's service is the real
+/// trace service over a faked trace table: no network.
+/// </summary>
+[Trait("Category", "Unit")]
+public sealed class PluginTracesDeleteFilterGuardTests
+{
+    [Theory]
+    [InlineData("", null, null, null)]
+    [InlineData("   ", null, null, null)]
+    [InlineData(null, "", null, null)]
+    [InlineData(null, " ", null, null)]
+    [InlineData(null, null, "", null)]
+    [InlineData(null, null, "\t", null)]
+    [InlineData("", " ", "", null)]
+    [InlineData("", null, null, false)]
+    public async Task Delete_OnlyBlankFilterValues_IsRefusedAsNoParameter_AndNothingIsDeleted(
+        string? typeName, string? messageName, string? primaryEntity, bool? errorsOnly)
+    {
+        using var fixture = await ToolFixture.CreateAsync();
+
+        Func<Task> act = () => fixture.Tool.ExecuteAsync(
+            typeName: typeName, messageName: messageName, primaryEntity: primaryEntity, errorsOnly: errorsOnly);
+
+        await act.Should().ThrowAsync<ArgumentException>().WithMessage("*At least one parameter is required*");
+        fixture.ScopesCreated.Should().Be(0);
+        fixture.Table.AssertUntouched();
+    }
+
+    [Theory]
+    [InlineData("%")]
+    [InlineData("_")]
+    public async Task Delete_ATypeNameOfOnlyWildcards_IsRefusedByTheService_AndNothingIsDeleted(string typeName)
+    {
+        using var fixture = await ToolFixture.CreateAsync();
+
+        Func<Task> act = () => fixture.Tool.ExecuteAsync(typeName: typeName);
+
+        var message = (await act.Should().ThrowAsync<Exception>()).Which.Message;
+        message.Should().Contain("Validation.InvalidValue");
+        fixture.Table.AssertUntouched();
+    }
+
+    [Fact]
+    public async Task Delete_ATypeName_DeletesOnlyTheMatchingTraces()
+    {
+        using var fixture = await ToolFixture.CreateAsync();
+
+        var result = await fixture.Tool.ExecuteAsync(typeName: "Contoso");
+
+        result.DeletedCount.Should().Be(2);
+        fixture.Table.RemainingTypeNames.Should().BeEquivalentTo("Fabrikam.Audit", "Fabrikam.Sync");
+        fixture.Table.DeleteRequests.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task Delete_ABlankTypeNameWithErrorsOnly_DeletesOnlyTheTracesWithAnException()
+    {
+        using var fixture = await ToolFixture.CreateAsync();
+
+        var result = await fixture.Tool.ExecuteAsync(typeName: " ", errorsOnly: true);
+
+        result.DeletedCount.Should().Be(2);
+        fixture.Table.RemainingTypeNames.Should().BeEquivalentTo("Contoso.Plugins.AccountCreate", "Fabrikam.Audit");
+    }
+
+    // ─── Fixture ────────────────────────────────────────────────────────────────
+
+    private sealed class TraceTable
+    {
+        private readonly object _gate = new();
+        private readonly Dictionary<Guid, (string TypeName, string? Exception)> _rows = new()
+        {
+            [Guid.NewGuid()] = ("Contoso.Plugins.AccountCreate", null),
+            [Guid.NewGuid()] = ("Contoso.Plugins.ContactUpdate", "boom"),
+            [Guid.NewGuid()] = ("Fabrikam.Audit", null),
+            [Guid.NewGuid()] = ("Fabrikam.Sync", "err"),
+        };
+        private readonly Mock<IPooledClient> _client = new(MockBehavior.Loose);
+
+        public int ClientsTaken;
+        public int DeleteRequests;
+
+        public IEnumerable<string> RemainingTypeNames
+        {
+            get { lock (_gate) return _rows.Values.Select(r => r.TypeName).ToList(); }
+        }
+
+        public void AssertUntouched()
+        {
+            ClientsTaken.Should().Be(0);
+            DeleteRequests.Should().Be(0);
+            _client.Invocations.Should().BeEmpty();
+            RemainingTypeNames.Should().HaveCount(4);
+        }
+
+        public IPluginTraceService CreateService()
+        {
+            _client
+                .Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((QueryBase q, CancellationToken _) => Retrieve(q));
+            _client
+                .Setup(c => c.DeleteAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+                .Returns((string _, Guid id, CancellationToken _) =>
+                {
+                    Interlocked.Increment(ref DeleteRequests);
+                    lock (_gate) _rows.Remove(id);
+                    return Task.CompletedTask;
+                });
+            var pool = new Mock<IDataverseConnectionPool>(MockBehavior.Loose);
+            pool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() =>
+                {
+                    Interlocked.Increment(ref ClientsTaken);
+                    return _client.Object;
+                });
+            pool.Setup(p => p.GetTotalRecommendedParallelism()).Returns(4);
+            return new PluginTraceService(pool.Object, Mock.Of<IShakedownGuard>(), NullLogger<PluginTraceService>.Instance);
+        }
+
+        private EntityCollection Retrieve(QueryBase query)
+        {
+            if (query is FetchExpression)
+            {
+                throw new NotSupportedException("count");
+            }
+
+            var conditions = ((QueryExpression)query).Criteria.Conditions.ToList();
+            lock (_gate)
+            {
+                return new EntityCollection(_rows
+                    .Where(r => conditions.All(c => Matches(r.Value, c)))
+                    .Select(r => new Entity("plugintracelog", r.Key) { ["typename"] = r.Value.TypeName })
+                    .ToList());
+            }
+        }
+
+        private static bool Matches((string TypeName, string? Exception) row, ConditionExpression c) => (c.AttributeName, c.Operator) switch
+        {
+            ("typename", ConditionOperator.Like) => System.Text.RegularExpressions.Regex.IsMatch(row.TypeName,
+                "^" + System.Text.RegularExpressions.Regex.Escape((string)c.Values[0]).Replace("%", ".*").Replace("_", ".") + "$",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase),
+            ("exceptiondetails", ConditionOperator.NotNull) => row.Exception != null,
+            _ => throw new NotSupportedException($"{c.AttributeName} {c.Operator}"),
+        };
+    }
+
+    private sealed class ToolFixture : IDisposable
+    {
+        private readonly string _directory;
+        private readonly ProfileStore _store;
+        private readonly McpToolContext _context;
+        private readonly IPluginTraceService _service;
+        private int _scopes;
+
+        public TraceTable Table { get; } = new();
+        public PluginTracesDeleteTool Tool { get; }
+        public int ScopesCreated => _scopes;
+
+        private ToolFixture()
+        {
+            _directory = Path.Combine(Path.GetTempPath(), "ppds-traces-delete-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(_directory);
+            _store = new ProfileStore(Path.Combine(_directory, "profiles.json"));
+            _service = Table.CreateService();
+            _context = new McpToolContext(new Mock<IMcpConnectionPoolManager>(MockBehavior.Strict).Object, _store,
+                new Mock<ISecureCredentialStore>(MockBehavior.Strict).Object, new McpSessionOptions())
+            {
+                ServiceProviderFactory = (_, _, _, _) =>
+                {
+                    Interlocked.Increment(ref _scopes);
+                    return new ServiceCollection().AddSingleton(_service).BuildServiceProvider();
+                }
+            };
+            Tool = new PluginTracesDeleteTool(_context);
+        }
+
+        public static async Task<ToolFixture> CreateAsync()
+        {
+            var fixture = new ToolFixture();
+            try
+            {
+                await fixture._store.SaveAsync(new ProfileCollection
+                {
+                    ActiveProfileIndex = 1,
+                    Profiles = [new AuthProfile { Index = 1, Name = "fixture", Environment = new() { Url = "https://fixture.example.test" } }]
+                });
+                await fixture._context.InitializeAsync();
+                return fixture;
+            }
+            catch
+            {
+                fixture.Dispose();
+                throw;
+            }
+        }
+
+        public void Dispose()
+        {
+            _context.Dispose();
+            _store.Dispose();
+            if (Directory.Exists(_directory))
+                Directory.Delete(_directory, recursive: true);
+        }
+    }
+}

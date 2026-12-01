@@ -1,0 +1,271 @@
+using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
+using PPDS.Auth.Credentials;
+using PPDS.Auth.Profiles;
+using PPDS.Cli.Commands.Serve.Handlers;
+using PPDS.Cli.Infrastructure;
+using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Services.PluginTraces;
+using PPDS.Cli.Tests.Services.PluginTraces;
+using Xunit;
+
+namespace PPDS.Cli.Tests.Commands.Serve.Handlers;
+
+/// <summary>
+/// Issues 1939 and 1823: <c>pluginTraces/delete</c> with a filter. A filter value that cannot be read
+/// refuses the request naming the field (it used to be dropped, leaving an empty filter that deleted
+/// every trace); a filter that restricts nothing is refused; a date must carry <c>Z</c> or an offset,
+/// and the instant written is the one queried. The daemon's service is the real trace service over a
+/// faked trace table: no network, nothing signed in.
+/// </summary>
+[Trait("Category", "Unit")]
+public sealed class PluginTracesDeleteFilterRpcTests
+{
+    private const string Url = "https://offline.invalid";
+
+    // ─── A value that cannot be read: refused before connecting, naming the field ──
+
+    [Theory]
+    [InlineData("startDate", "yesterday")]
+    [InlineData("startDate", "2026-11-25T10:00:00")]        // no offset
+    [InlineData("startDate", "2026-11-25")]                 // a date only
+    [InlineData("startDate", "2026-11-25T10:00:00+0530")]   // offset without its colon
+    [InlineData("startDate", "25/11/2026 10:00:00Z")]
+    [InlineData("endDate", "not a date")]
+    [InlineData("endDate", "2026-11-25T10:00:00")]          // no offset
+    [InlineData("endDate", "2026-11-25")]                   // a date only
+    [InlineData("endDate", "2026-13-45T10:00:00Z")]
+    [InlineData("correlationId", "not-a-guid")]
+    [InlineData("correlationId", "7d5b0f7e")]
+    [InlineData("mode", "Sideways")]
+    [InlineData("mode", "5")]
+    [InlineData("mode", "0")]
+    public async Task Delete_AFilterValueThatCannotBeRead_IsRefusedNamingTheField_AndNothingIsDeleted(string field, string value)
+    {
+        using var rpc = await RpcFixture.CreateAsync();
+
+        var act = () => rpc.Handler.PluginTracesDeleteAsync(filter: Dto(field, value));
+
+        var ex = (await act.Should().ThrowAsync<RpcException>()).Which;
+        ex.StructuredErrorCode.Should().Be(ErrorCodes.Validation.InvalidValue);
+        ex.ErrorData.Should().BeOfType<RpcErrorData>()
+            .Which.ValidationErrors.Should().ContainSingle()
+            .Which.Field.Should().Be("filter." + field);
+        ex.Message.Should().Contain(field);
+        rpc.AssertNothingReadOrDeleted();
+    }
+
+    [Theory]
+    [InlineData("startDate", "garbage")]
+    [InlineData("endDate", "2026-11-25")]
+    [InlineData("correlationId", "nope")]
+    [InlineData("mode", "Sideways")]
+    public async Task Delete_AnUnreadableValueBesideAValidOne_IsStillRefused(string field, string value)
+    {
+        using var rpc = await RpcFixture.CreateAsync();
+        var filter = Dto(field, value);
+        filter.TypeName = "Contoso";
+
+        var act = () => rpc.Handler.PluginTracesDeleteAsync(filter: filter);
+
+        (await act.Should().ThrowAsync<RpcException>()).Which.ErrorData.Should().BeOfType<RpcErrorData>()
+            .Which.ValidationErrors.Should().ContainSingle().Which.Field.Should().Be("filter." + field);
+        rpc.AssertNothingReadOrDeleted();
+    }
+
+    // ─── A filter that restricts nothing ────────────────────────────────────────
+
+    public static TheoryData<string> EmptyFilters() => new()
+    {
+        "{}",
+        "blank text values",
+        "blank mode and dates",
+        "minimum duration 0",
+        "type name %",
+    };
+
+    private static TraceFilterDto EmptyFilter(string name) => name switch
+    {
+        "{}" => new TraceFilterDto(),
+        "blank text values" => new TraceFilterDto { TypeName = "", MessageName = "  ", PrimaryEntity = "\t" },
+        "blank mode and dates" => new TraceFilterDto { Mode = " ", StartDate = "", EndDate = " ", CorrelationId = "" },
+        "minimum duration 0" => new TraceFilterDto { MinDurationMs = 0 },
+        "type name %" => new TraceFilterDto { TypeName = "%" },
+        _ => throw new ArgumentOutOfRangeException(nameof(name)),
+    };
+
+    [Theory]
+    [MemberData(nameof(EmptyFilters))]
+    public async Task Delete_AFilterThatRestrictsNothing_IsRefused_AndNothingIsDeleted(string filter)
+    {
+        using var rpc = await RpcFixture.CreateAsync();
+
+        var act = () => rpc.Handler.PluginTracesDeleteAsync(filter: EmptyFilter(filter));
+
+        var ex = (await act.Should().ThrowAsync<RpcException>()).Which;
+        ex.StructuredErrorCode.Should().Be(ErrorCodes.Validation.InvalidValue);
+        ex.ErrorData.Should().BeOfType<RpcErrorData>()
+            .Which.ValidationErrors.Should().ContainSingle().Which.Field.Should().Be("filter");
+        rpc.AssertNothingReadOrDeleted();
+    }
+
+    [Fact]
+    public async Task Delete_EmptyIdsWithAnEmptyFilter_IsRefused()
+    {
+        using var rpc = await RpcFixture.CreateAsync();
+
+        var act = () => rpc.Handler.PluginTracesDeleteAsync(ids: [], filter: new TraceFilterDto());
+
+        (await act.Should().ThrowAsync<RpcException>()).Which.StructuredErrorCode
+            .Should().Be(ErrorCodes.Validation.InvalidValue);
+        rpc.AssertNothingReadOrDeleted();
+    }
+
+    // ─── A filter that restricts: deletes only what matches ─────────────────────
+
+    [Theory]
+    [InlineData(null, "Contoso", "Contoso.Plugins.AccountCreate", "Contoso.Plugins.ContactUpdate")]
+    [InlineData("Async", null, "Contoso.Plugins.ContactUpdate", "Fabrikam.Sync")]
+    [InlineData("asynchronous", null, "Contoso.Plugins.ContactUpdate", "Fabrikam.Sync")]
+    [InlineData("Sync", null, "Contoso.Plugins.AccountCreate", "Fabrikam.Audit")]
+    [InlineData("Synchronous", "Fabrikam", "Fabrikam.Audit")]
+    public async Task Delete_AFilterThatRestricts_DeletesOnlyTheMatchingTraces(string? mode, string? typeName, params string[] deleted)
+    {
+        using var rpc = await RpcFixture.CreateAsync();
+
+        var response = await rpc.Handler.PluginTracesDeleteAsync(filter: new TraceFilterDto { Mode = mode, TypeName = typeName });
+
+        response.DeletedCount.Should().Be(deleted.Length);
+        rpc.DeletedTypeNames().Should().BeEquivalentTo(deleted);
+        rpc.Table.OtherClientCalls.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Delete_ACorrelationId_DeletesOnlyThatCorrelation()
+    {
+        using var rpc = await RpcFixture.CreateAsync();
+
+        var response = await rpc.Handler.PluginTracesDeleteAsync(
+            filter: new TraceFilterDto { CorrelationId = PluginTraceDeleteFilterGuardTests.Correlation.ToString() });
+
+        response.DeletedCount.Should().Be(1);
+        rpc.DeletedTypeNames().Should().BeEquivalentTo("Contoso.Plugins.ContactUpdate");
+    }
+
+    // ─── Dates: the instant written is the instant queried ──────────────────────
+
+    // The traces were created at 03:38, 04:38 and 05:08 UTC on 2026-11-25, and ten days earlier.
+    [Theory]
+    [InlineData("2026-11-25T04:00:00Z")]
+    [InlineData("2026-11-25T09:30:00+05:30")]
+    [InlineData("2026-11-24T20:00:00-08:00")]
+    [InlineData("2026-11-25T04:00:00.000+00:00")]
+    public async Task Delete_AStartDateWithZOrAnOffset_QueriesThatExactUtcInstant(string startDate)
+    {
+        using var rpc = await RpcFixture.CreateAsync();
+
+        var response = await rpc.Handler.PluginTracesDeleteAsync(filter: new TraceFilterDto { StartDate = startDate });
+
+        var condition = rpc.Table.CreatedOnConditions.Should().ContainSingle().Which;
+        condition.Operator.Should().Be(ConditionOperator.GreaterEqual);
+        var sent = condition.Values[0].Should().BeOfType<DateTime>().Which;
+        sent.Kind.Should().Be(DateTimeKind.Utc);
+        sent.Should().Be(new DateTime(2026, 11, 25, 4, 0, 0, DateTimeKind.Utc));
+        response.DeletedCount.Should().Be(2);
+        rpc.DeletedTypeNames().Should().BeEquivalentTo("Contoso.Plugins.ContactUpdate", "Fabrikam.Audit");
+    }
+
+    [Theory]
+    [InlineData("2026-11-25T04:00:00Z")]
+    [InlineData("2026-11-25T09:30:00+05:30")]
+    [InlineData("2026-11-24T20:00:00-08:00")]
+    public async Task Delete_AnEndDateWithZOrAnOffset_QueriesThatExactUtcInstant(string endDate)
+    {
+        using var rpc = await RpcFixture.CreateAsync();
+
+        var response = await rpc.Handler.PluginTracesDeleteAsync(filter: new TraceFilterDto { EndDate = endDate });
+
+        var condition = rpc.Table.CreatedOnConditions.Should().ContainSingle().Which;
+        condition.Operator.Should().Be(ConditionOperator.LessThan);
+        var sent = condition.Values[0].Should().BeOfType<DateTime>().Which;
+        sent.Kind.Should().Be(DateTimeKind.Utc);
+        sent.Should().Be(new DateTime(2026, 11, 25, 4, 0, 0, DateTimeKind.Utc));
+        response.DeletedCount.Should().Be(2);
+        rpc.DeletedTypeNames().Should().BeEquivalentTo("Contoso.Plugins.AccountCreate", "Fabrikam.Sync");
+    }
+
+    // ─── Helpers ────────────────────────────────────────────────────────────────
+
+    private static TraceFilterDto Dto(string field, string value) => field switch
+    {
+        "startDate" => new TraceFilterDto { StartDate = value },
+        "endDate" => new TraceFilterDto { EndDate = value },
+        "correlationId" => new TraceFilterDto { CorrelationId = value },
+        "mode" => new TraceFilterDto { Mode = value },
+        _ => throw new ArgumentOutOfRangeException(nameof(field)),
+    };
+
+    private sealed class RpcFixture : IDisposable
+    {
+        private readonly string _path;
+        private readonly ServiceProvider _auth;
+        private readonly ServiceProvider _services;
+        private readonly IReadOnlyCollection<FakeTraceRow> _initial;
+        private int _connects;
+
+        internal RpcMethodHandler Handler { get; }
+        internal PluginTraceTableFake Table { get; }
+
+        private RpcFixture(string path, ProfileStore store)
+        {
+            _path = path;
+            Table = new PluginTraceTableFake(PluginTraceDeleteFilterGuardTests.FourTraces());
+            _initial = Table.Rows;
+            _auth = new ServiceCollection().AddSingleton(store).BuildServiceProvider();
+            _services = new ServiceCollection()
+                .AddSingleton<IPluginTraceService>(Table.CreateService(new TestClock(PluginTraceDeleteFilterGuardTests.Now)))
+                .BuildServiceProvider();
+            var daemon = new Mock<IDaemonConnectionPoolManager>(MockBehavior.Strict);
+            daemon.Setup(p => p.GetOrCreateServiceProviderAsync(It.IsAny<IReadOnlyList<string>>(), Url,
+                    It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() =>
+                {
+                    Interlocked.Increment(ref _connects);
+                    return _services;
+                });
+            Handler = new RpcMethodHandler(daemon.Object, _auth);
+        }
+
+        public static async Task<RpcFixture> CreateAsync()
+        {
+            var path = Path.Combine(Path.GetTempPath(), "ppds-rpc-traces-" + Guid.NewGuid().ToString("N") + ".json");
+            var store = new ProfileStore(path);
+            var profiles = await store.LoadAsync(); // The file is absent; this initializes only the cached collection.
+            profiles.Add(new AuthProfile { Name = "offline", Environment = new PPDS.Auth.Profiles.EnvironmentInfo { Url = Url } }, setAsActive: true);
+            return new RpcFixture(path, store);
+        }
+
+        public IEnumerable<string> DeletedTypeNames()
+            => _initial.Where(r => Table.Deleted.Contains(r.Id)).Select(r => r.TypeName);
+
+        /// <summary>Refused before connecting: no connection, no read, no delete of any kind.</summary>
+        public void AssertNothingReadOrDeleted()
+        {
+            _connects.Should().Be(0);
+            Table.ClientsTaken.Should().Be(0);
+            Table.DeleteRequests.Should().Be(0);
+            Table.OtherClientCalls.Should().BeEmpty();
+            Table.Remaining.Should().Be(4);
+        }
+
+        public void Dispose()
+        {
+            Assert.False(File.Exists(_path));
+            Handler.Dispose();
+            _services.Dispose();
+            _auth.Dispose();
+        }
+    }
+}
