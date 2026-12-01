@@ -155,7 +155,7 @@ public partial class RpcMethodHandler
     public async Task<PluginTracesDeleteResponse> PluginTracesDeleteAsync(
         string[]? ids = null,
         int? olderThanDays = null,
-        TraceFilterDto? filter = null,
+        TraceDeleteFilterDto? filter = null,
         string? environmentUrl = null,
         string? profileName = null,
         CancellationToken cancellationToken = default)
@@ -316,27 +316,50 @@ public partial class RpcMethodHandler
     }
 
     /// <summary>
-    /// The filter of a delete, read strictly: an empty or whitespace value is absent, and any other
-    /// value that cannot be read refuses the request naming the field (it is never dropped, which
-    /// would widen the delete). A date must be ISO 8601 with a time and <c>Z</c> or an explicit offset;
-    /// it becomes that exact instant in UTC.
+    /// The filter of a delete, read strictly; nothing the caller supplied is dropped, which would widen
+    /// the delete. A property the filter does not declare is refused naming it. A typed criterion
+    /// (mode, start date, end date, correlation id) that is present must be readable: empty,
+    /// whitespace or unreadable is refused naming the field; omitted (or JSON <c>null</c>, which binds
+    /// the same) is absent. A date must be ISO 8601 with a time and <c>Z</c> or an explicit offset; it
+    /// becomes that exact instant in UTC. Free text (type name, message name, primary entity) that is
+    /// empty or whitespace is absent.
     /// </summary>
-    private static PluginTraceFilter MapTraceFilterForDelete(TraceFilterDto dto)
+    private static PluginTraceFilter MapTraceFilterForDelete(TraceDeleteFilterDto dto)
     {
+        if (dto.UnrecognisedProperties is { Count: > 0 } unrecognised)
+        {
+            throw new PpdsValidationException(unrecognised.Keys
+                .OrderBy(k => k, StringComparer.Ordinal)
+                .Select(k => new ValidationError("filter." + k,
+                    $"The filter has a property this delete does not recognise (filter.{k}); nothing was deleted. " +
+                    "Recognised: typeName, messageName, primaryEntity, mode, hasException, correlationId, minDurationMs, startDate, endDate.")));
+        }
+
         return new PluginTraceFilter
         {
             TypeName = Present(dto.TypeName),
             MessageName = Present(dto.MessageName),
             PrimaryEntity = Present(dto.PrimaryEntity),
-            Mode = ParseDeleteMode(Present(dto.Mode)),
+            Mode = ParseDeleteMode(Typed(dto.Mode, "filter.mode")),
             HasException = dto.HasException,
-            CorrelationId = ParseDeleteGuid(Present(dto.CorrelationId), "filter.correlationId"),
+            CorrelationId = ParseDeleteGuid(Typed(dto.CorrelationId, "filter.correlationId"), "filter.correlationId"),
             MinDurationMs = dto.MinDurationMs,
-            CreatedAfter = ParseDeleteDate(Present(dto.StartDate), "filter.startDate"),
-            CreatedBefore = ParseDeleteDate(Present(dto.EndDate), "filter.endDate")
+            CreatedAfter = ParseDeleteDate(Typed(dto.StartDate, "filter.startDate"), "filter.startDate"),
+            CreatedBefore = ParseDeleteDate(Typed(dto.EndDate, "filter.endDate"), "filter.endDate")
         };
 
         static string? Present(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
+
+        static string? Typed(string? value, string field)
+        {
+            if (value == null) return null;
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                throw new PpdsValidationException(field,
+                    $"The filter's {field} is empty; nothing was deleted. Leave it out to not filter by it, or give a value.");
+            }
+            return value;
+        }
     }
 
     private static PluginTraceMode? ParseDeleteMode(string? value)
@@ -680,6 +703,19 @@ public class TraceFilterDto
     [JsonPropertyName("endDate")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? EndDate { get; set; }
+}
+
+/// <summary>
+/// The filter of <c>pluginTraces/delete</c>: the same properties as <see cref="TraceFilterDto"/>, plus
+/// every property it does not declare, kept so the delete can refuse it naming it (a misspelt
+/// criterion would otherwise be discarded and the delete would be broader than asked).
+/// <c>pluginTraces/list</c> keeps <see cref="TraceFilterDto"/>, which ignores them.
+/// </summary>
+public class TraceDeleteFilterDto : TraceFilterDto
+{
+    /// <summary>Properties of the request's filter that this type does not declare.</summary>
+    [JsonExtensionData]
+    public Dictionary<string, System.Text.Json.JsonElement>? UnrecognisedProperties { get; set; }
 }
 
 // ── Metadata DTOs ────────────────────────────────────────────────────────

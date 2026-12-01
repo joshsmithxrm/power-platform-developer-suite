@@ -21,7 +21,7 @@ namespace PPDS.Cli.Tests.Commands.Serve.Handlers;
 /// faked trace table: no network, nothing signed in.
 /// </summary>
 [Trait("Category", "Unit")]
-public sealed class PluginTracesDeleteFilterRpcTests
+public sealed partial class PluginTracesDeleteFilterRpcTests
 {
     private const string Url = "https://offline.invalid";
 
@@ -81,18 +81,16 @@ public sealed class PluginTracesDeleteFilterRpcTests
     {
         "{}",
         "blank text values",
-        "blank mode and dates",
         "minimum duration 0",
         "type name %",
     };
 
-    private static TraceFilterDto EmptyFilter(string name) => name switch
+    private static TraceDeleteFilterDto EmptyFilter(string name) => name switch
     {
-        "{}" => new TraceFilterDto(),
-        "blank text values" => new TraceFilterDto { TypeName = "", MessageName = "  ", PrimaryEntity = "\t" },
-        "blank mode and dates" => new TraceFilterDto { Mode = " ", StartDate = "", EndDate = " ", CorrelationId = "" },
-        "minimum duration 0" => new TraceFilterDto { MinDurationMs = 0 },
-        "type name %" => new TraceFilterDto { TypeName = "%" },
+        "{}" => new TraceDeleteFilterDto(),
+        "blank text values" => new TraceDeleteFilterDto { TypeName = "", MessageName = "  ", PrimaryEntity = "\t" },
+        "minimum duration 0" => new TraceDeleteFilterDto { MinDurationMs = 0 },
+        "type name %" => new TraceDeleteFilterDto { TypeName = "%" },
         _ => throw new ArgumentOutOfRangeException(nameof(name)),
     };
 
@@ -112,11 +110,24 @@ public sealed class PluginTracesDeleteFilterRpcTests
     }
 
     [Fact]
+    public async Task Delete_BlankTypedCriteriaAlone_AreRefusedNamingTheFirstField()
+    {
+        using var rpc = await RpcFixture.CreateAsync();
+
+        var act = () => rpc.Handler.PluginTracesDeleteAsync(
+            filter: new TraceDeleteFilterDto { Mode = " ", StartDate = "", EndDate = " ", CorrelationId = "" });
+
+        (await act.Should().ThrowAsync<RpcException>()).Which.ErrorData.Should().BeOfType<RpcErrorData>()
+            .Which.ValidationErrors.Should().ContainSingle().Which.Field.Should().Be("filter.mode");
+        rpc.AssertNothingReadOrDeleted();
+    }
+
+    [Fact]
     public async Task Delete_EmptyIdsWithAnEmptyFilter_IsRefused()
     {
         using var rpc = await RpcFixture.CreateAsync();
 
-        var act = () => rpc.Handler.PluginTracesDeleteAsync(ids: [], filter: new TraceFilterDto());
+        var act = () => rpc.Handler.PluginTracesDeleteAsync(ids: [], filter: new TraceDeleteFilterDto());
 
         (await act.Should().ThrowAsync<RpcException>()).Which.StructuredErrorCode
             .Should().Be(ErrorCodes.Validation.InvalidValue);
@@ -135,7 +146,7 @@ public sealed class PluginTracesDeleteFilterRpcTests
     {
         using var rpc = await RpcFixture.CreateAsync();
 
-        var response = await rpc.Handler.PluginTracesDeleteAsync(filter: new TraceFilterDto { Mode = mode, TypeName = typeName });
+        var response = await rpc.Handler.PluginTracesDeleteAsync(filter: new TraceDeleteFilterDto { Mode = mode, TypeName = typeName });
 
         response.DeletedCount.Should().Be(deleted.Length);
         rpc.DeletedTypeNames().Should().BeEquivalentTo(deleted);
@@ -148,7 +159,7 @@ public sealed class PluginTracesDeleteFilterRpcTests
         using var rpc = await RpcFixture.CreateAsync();
 
         var response = await rpc.Handler.PluginTracesDeleteAsync(
-            filter: new TraceFilterDto { CorrelationId = PluginTraceDeleteFilterGuardTests.Correlation.ToString() });
+            filter: new TraceDeleteFilterDto { CorrelationId = PluginTraceDeleteFilterGuardTests.Correlation.ToString() });
 
         response.DeletedCount.Should().Be(1);
         rpc.DeletedTypeNames().Should().BeEquivalentTo("Contoso.Plugins.ContactUpdate");
@@ -166,7 +177,7 @@ public sealed class PluginTracesDeleteFilterRpcTests
     {
         using var rpc = await RpcFixture.CreateAsync();
 
-        var response = await rpc.Handler.PluginTracesDeleteAsync(filter: new TraceFilterDto { StartDate = startDate });
+        var response = await rpc.Handler.PluginTracesDeleteAsync(filter: new TraceDeleteFilterDto { StartDate = startDate });
 
         var condition = rpc.Table.CreatedOnConditions.Should().ContainSingle().Which;
         condition.Operator.Should().Be(ConditionOperator.GreaterEqual);
@@ -185,7 +196,7 @@ public sealed class PluginTracesDeleteFilterRpcTests
     {
         using var rpc = await RpcFixture.CreateAsync();
 
-        var response = await rpc.Handler.PluginTracesDeleteAsync(filter: new TraceFilterDto { EndDate = endDate });
+        var response = await rpc.Handler.PluginTracesDeleteAsync(filter: new TraceDeleteFilterDto { EndDate = endDate });
 
         var condition = rpc.Table.CreatedOnConditions.Should().ContainSingle().Which;
         condition.Operator.Should().Be(ConditionOperator.LessThan);
@@ -198,12 +209,12 @@ public sealed class PluginTracesDeleteFilterRpcTests
 
     // ─── Helpers ────────────────────────────────────────────────────────────────
 
-    private static TraceFilterDto Dto(string field, string value) => field switch
+    private static TraceDeleteFilterDto Dto(string field, string value) => field switch
     {
-        "startDate" => new TraceFilterDto { StartDate = value },
-        "endDate" => new TraceFilterDto { EndDate = value },
-        "correlationId" => new TraceFilterDto { CorrelationId = value },
-        "mode" => new TraceFilterDto { Mode = value },
+        "startDate" => new TraceDeleteFilterDto { StartDate = value },
+        "endDate" => new TraceDeleteFilterDto { EndDate = value },
+        "correlationId" => new TraceDeleteFilterDto { CorrelationId = value },
+        "mode" => new TraceDeleteFilterDto { Mode = value },
         _ => throw new ArgumentOutOfRangeException(nameof(field)),
     };
 
