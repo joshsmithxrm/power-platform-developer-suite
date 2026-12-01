@@ -29,6 +29,12 @@ import {
     type ServiceBusFormValues,
     type WebhookFormField,
 } from '../../panels/webview/shared/service-endpoint-form.js';
+import {
+    EMPTY_DETAIL_STATE,
+    receiveDetail,
+    serviceEndpointEditSource,
+    type PluginDetailState,
+} from '../../panels/webview/shared/plugin-detail-state.js';
 
 const host = vi.hoisted(() => ({ panels: [] as any[] }));
 vi.mock('vscode', () => ({
@@ -479,6 +485,221 @@ describe('Service endpoint form field access (#1860 round 2)', () => {
         }
     });
 });
+
+// ── Round 3: the detail after a save, and late responses ─────────────────────
+
+function deferred<T = void>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>(res => { resolve = res; });
+    return { promise, resolve };
+}
+
+const TOPIC_ID = 'cccccccc-0000-0000-0000-000000000003';
+const HUB_ID = 'dddddddd-0000-0000-0000-000000000004';
+
+/**
+ * A panel over a fake daemon that keeps the endpoint records: update writes the fields it was given
+ * (as the daemon would), get and list read the stored record. A read can be held with hold(id).
+ */
+async function openWithStore() {
+    const opened = open();
+    const store = new Map<string, Record<string, unknown>>([
+        [ENDPOINT_ID, { ...WEBHOOK_DTO }],
+        [QUEUE_ID, { ...QUEUE_DTO }],
+        [TOPIC_ID, { ...QUEUE_DTO, id: TOPIC_ID, name: 'events', contractType: 'Topic', path: 'events' }],
+        [HUB_ID, { ...QUEUE_DTO, id: HUB_ID, name: 'telemetry', contractType: 'EventHub', path: 'telemetry', messageFormat: 'Json' }],
+    ]);
+    let held: { id: string; gate: Promise<void> } | null = null;
+    opened.daemon.pluginsList.mockImplementation(async () => ({
+        assemblies: [], packages: [], customApis: [], dataSources: [], serviceEndpoints: [...store.values()].map(r => ({ ...r })),
+    }));
+    opened.daemon.serviceEndpointsGet.mockImplementation(async (id: string) => {
+        if (held && held.id === id) { const { gate } = held; held = null; await gate; }
+        return { endpoint: { ...store.get(id)! } };
+    });
+    opened.daemon.serviceEndpointsUpdate.mockImplementation(async (id: string, fields: Record<string, unknown>) => {
+        const record = store.get(id)!;
+        for (const key of ['name', 'description', 'url', 'authType'] as const) {
+            if (fields[key] !== undefined) record[key] = fields[key];
+        }
+        return { id };
+    });
+    await opened.panel.loadTree();
+    /** Holds the next serviceEndpoints/get for id until the returned function is called. */
+    const hold = (id: string) => { const d = deferred(); held = { id, gate: d.promise }; return d.resolve; };
+    return { ...opened, store, hold, posted: () => host.panels.at(-1).webview.postMessage.mock.calls.map((call: any[]) => call[0]) };
+}
+
+/**
+ * The webview's side, applying the host's messages in order with the same shared functions
+ * plugins-panel.ts calls (receiveDetail for detailLoaded; serviceEndpointEditSource for the Update action).
+ */
+function webview(ctx: Awaited<ReturnType<typeof openWithStore>>) {
+    let selected: string | null = null;
+    let state: PluginDetailState = EMPTY_DETAIL_STATE;
+    let delivered = 0;
+    const treeNames = new Map<string, string>();
+    const nodes = new Map<string, any>();
+    const deliver = () => {
+        const messages = ctx.posted();
+        for (; delivered < messages.length; delivered++) {
+            const m = messages[delivered];
+            if (m.command === 'treeLoaded') {
+                for (const n of m.data.serviceEndpoints) { treeNames.set(n.id, n.name); nodes.set(n.name, n); }
+            } else if (m.command === 'nodeUpdated' && treeNames.has(m.node.id)) {
+                treeNames.set(m.node.id, m.node.name);
+            } else if (m.command === 'detailLoaded') {
+                state = receiveDetail(state, selected, m) ?? state;
+            }
+        }
+    };
+    const selectMessage = (node: any) => ({ command: 'selectNode', nodeId: node.id, nodeType: node.nodeType });
+    return {
+        node: (name: string) => { deliver(); return nodes.get(name); },
+        /** The user clicks a tree node: the webview marks it selected and posts selectNode. */
+        click(node: any): Promise<void> { deliver(); selected = node.id; return ctx.panel.handleMessage(selectMessage(node)); },
+        /** As click, but the selectNode message has not reached the host yet; call the result to send it. */
+        clickNotYetSent(node: any): () => Promise<void> { deliver(); selected = node.id; return () => ctx.panel.handleMessage(selectMessage(node)); },
+        /** The user presses Update: what the form opens with (undefined: no Update action). */
+        openEdit() { deliver(); return serviceEndpointEditSource(state, selected); },
+        /** The user presses Save on the form: the message it posts goes to the host. */
+        save(message: unknown): Promise<void> { deliver(); return ctx.panel.handleMessage(message); },
+        shownDetail() { deliver(); return state.detail; },
+        treeName(nodeId: string) { deliver(); return treeNames.get(nodeId); },
+    };
+}
+
+/** The Service Bus edit form's inputs as it fills them from a detail (secrets blank), with the user's changes. */
+function serviceBusEditValues(detail: Record<string, unknown>, changes: Partial<ServiceBusFormValues>): ServiceBusFormValues {
+    return {
+        name: String(detail['name'] ?? ''), namespaceAddress: String(detail['namespaceAddress'] ?? ''), path: String(detail['path'] ?? ''),
+        authType: String(detail['authType'] ?? 'SASKey'), sasKeyName: '', sasKey: '', sasToken: '',
+        messageFormat: String(detail['messageFormat'] ?? ''), userClaim: String(detail['userClaim'] ?? 'None'),
+        description: String(detail['description'] ?? ''),
+        ...changes,
+    };
+}
+
+describe('Plugins panel service endpoint detail after a save (#1860 round 3)', () => {
+    it('a second edit of a queue starts from the saved record: rename, reopen, change only the description', async () => {
+        const ctx = await openWithStore();
+        const ui = webview(ctx);
+        await ui.click(ui.node('orders'));
+
+        const first = ui.openEdit()!;
+        expect(first.target).toEqual({ form: 'serviceBus', contract: 'queue' });
+        expect(first.detail['name']).toBe('orders');
+        await ui.save(serviceBusFormMessage('queue', serviceBusEditValues(first.detail, { name: 'orders-v2' }), String(first.detail['id'])));
+
+        const second = ui.openEdit()!;
+        // Soft, so a stale form also shows what the second save would send.
+        expect.soft(second.detail['name']).toBe('orders-v2');
+        await ui.save(serviceBusFormMessage('queue', serviceBusEditValues(second.detail, { description: 'second edit' }), String(second.detail['id'])));
+
+        expect(ctx.errors()).toEqual([]);
+        const calls = ctx.daemon.serviceEndpointsUpdate.mock.calls.map((c: any[]) => [c[0], c[1]]);
+        expect(calls).toEqual([
+            [QUEUE_ID, { name: 'orders-v2', description: 'old text' }],
+            [QUEUE_ID, { name: 'orders-v2', description: 'second edit' }],
+        ]);
+        expect(ctx.store.get(QUEUE_ID)).toMatchObject({ name: 'orders-v2', description: 'second edit' });
+        expect(ui.shownDetail()).toMatchObject({ id: QUEUE_ID, name: 'orders-v2', description: 'second edit' });
+        expect(ui.openEdit()!.detail).toMatchObject({ name: 'orders-v2', description: 'second edit' });
+        expect(ui.treeName(serviceEndpointNodeIdOf(QUEUE_ID))).toBe('orders-v2');
+    });
+
+    it('reopening a webhook after Save shows the saved values', async () => {
+        const ctx = await openWithStore();
+        const ui = webview(ctx);
+        await ui.click(ui.node('hook'));
+
+        const first = ui.openEdit()!;
+        expect(first.target).toEqual({ form: 'webhook' });
+        await ui.save(webhookFormMessage({
+            name: 'hook-v2', url: 'https://example.test/v2', authType: String(first.detail['authType']), webhookKey: '', pairs: [],
+        }, String(first.detail['id'])));
+
+        expect(ctx.errors()).toEqual([]);
+        const reopened = ui.openEdit()!;
+        expect(reopened.target).toEqual({ form: 'webhook' });
+        expect(reopened.detail).toMatchObject({ id: ENDPOINT_ID, name: 'hook-v2', url: 'https://example.test/v2' });
+        expect(ui.shownDetail()).toMatchObject({ name: 'hook-v2', url: 'https://example.test/v2' });
+    });
+
+    for (const { name, id, contract } of [
+        { name: 'events', id: TOPIC_ID, contract: 'topic' as const },
+        { name: 'telemetry', id: HUB_ID, contract: 'eventhub' as const },
+    ]) {
+        it(`reopening a ${contract} after Save shows the saved values`, async () => {
+            const ctx = await openWithStore();
+            const ui = webview(ctx);
+            await ui.click(ui.node(name));
+
+            const first = ui.openEdit()!;
+            expect(first.target).toEqual({ form: 'serviceBus', contract });
+            await ui.save(serviceBusFormMessage(contract,
+                serviceBusEditValues(first.detail, { name: `${name}-v2`, description: 'saved' }), String(first.detail['id'])));
+
+            expect(ctx.errors()).toEqual([]);
+            const reopened = ui.openEdit()!;
+            expect(reopened.target).toEqual({ form: 'serviceBus', contract });
+            expect(reopened.detail).toMatchObject({ id, name: `${name}-v2`, description: 'saved' });
+            expect(ui.shownDetail()).toMatchObject({ id, name: `${name}-v2`, description: 'saved' });
+        });
+    }
+
+    it('a late read-back of A does not replace B, selected meanwhile; A\'s tree name still updates', async () => {
+        const ctx = await openWithStore();
+        const ui = webview(ctx);
+        await ui.click(ui.node('orders'));
+        const a = ui.openEdit()!;
+
+        // Save A; hold its read-back (the second get for A).
+        const releaseReadBack = ctx.hold(QUEUE_ID);
+        const saving = ui.save(serviceBusFormMessage('queue', serviceBusEditValues(a.detail, { name: 'orders-v2' }), QUEUE_ID));
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(ctx.daemon.serviceEndpointsUpdate).toHaveBeenCalledTimes(1);
+
+        // Select B before A's read-back resolves; B's detail arrives.
+        await ui.click(ui.node('hook'));
+        expect(ui.shownDetail()).toMatchObject({ id: ENDPOINT_ID, name: 'hook' });
+
+        releaseReadBack();
+        await saving;
+
+        expect(ctx.errors()).toEqual([]);
+        expect(ui.shownDetail()).toMatchObject({ id: ENDPOINT_ID, name: 'hook' });
+        const edit = ui.openEdit()!;
+        expect(edit.target).toEqual({ form: 'webhook' });
+        expect(edit.detail).toMatchObject({ id: ENDPOINT_ID, name: 'hook' });
+        expect(ui.treeName(serviceEndpointNodeIdOf(QUEUE_ID))).toBe('orders-v2');
+    });
+
+    it('a late detail load for A, arriving after B is selected, does not replace B\'s detail', async () => {
+        const ctx = await openWithStore();
+        const ui = webview(ctx);
+
+        // Select A; its detail load is slow.
+        const releaseA = ctx.hold(QUEUE_ID);
+        const loadingA = ui.click(ui.node('orders'));
+
+        // The user selects B; the host answers A before B's selectNode reaches it.
+        const sendSelectB = ui.clickNotYetSent(ui.node('hook'));
+        releaseA();
+        await loadingA;
+        expect(ctx.posted().filter((m: any) => m.command === 'detailLoaded').map((m: any) => m.detail.id)).toEqual([QUEUE_ID]);
+        expect(ui.shownDetail()).toBeNull();
+        expect(ui.openEdit()).toBeUndefined();
+
+        await sendSelectB();
+        expect(ui.shownDetail()).toMatchObject({ id: ENDPOINT_ID, name: 'hook' });
+        expect(ui.openEdit()!.target).toEqual({ form: 'webhook' });
+    });
+});
+
+function serviceEndpointNodeIdOf(id: string): string {
+    return `serviceendpoint:${id}`;
+}
 
 // ── Unknown entity types still fail ──────────────────────────────────────────
 

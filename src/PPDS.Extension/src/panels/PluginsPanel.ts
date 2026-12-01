@@ -22,6 +22,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
     private static instances: PluginsPanel[] = [];
     private static nextId = 1;
     private readonly panelId: number;
+    private detailSeq = 0;
 
     private static readonly MAX_PANELS = 5;
 
@@ -353,6 +354,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
 
     private async loadDetail(nodeId: string, nodeType: string): Promise<void> {
         const isCurrent = this.beginRequest('detail');
+        const seq = this.nextDetailSeq();
         try {
             const colonIdx = nodeId.indexOf(':');
             const id = colonIdx >= 0 ? nodeId.slice(colonIdx + 1) : nodeId;
@@ -377,12 +379,20 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
                 entity = result.assembly ?? result.package ?? result.pluginType ?? result.step ?? result.image ?? {};
             }
 
-            this.postMessage({ command: 'detailLoaded', detail: entity });
+            this.postMessage({ command: 'detailLoaded', detail: entity, nodeId, seq });
         } catch (error) {
             if (!isCurrent()) return;
             const msg = error instanceof Error ? error.message : String(error);
             this.postMessage({ command: 'detailError', message: `Failed to load detail: ${msg}` });
         }
+    }
+
+    /**
+     * Sequence number for a detail read, taken when the read starts. The webview keeps a detail only
+     * if it is for the selected node and newer than the one it holds (plugin-detail-state.ts).
+     */
+    private nextDetailSeq(): number {
+        return ++this.detailSeq;
     }
 
     private async handleToggle(id: string, enabled: boolean): Promise<void> {
@@ -568,6 +578,8 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
 
         // Only the refreshed view of the node is guarded.
         const isCurrent = this.beginRequest(`refresh:${id}`);
+        // Taken before the read-back starts, so it outranks any detail read that began before the save.
+        const seq = this.nextDetailSeq();
         try {
             // Reload detail for the updated node, routing through the correct endpoint
             let updatedEntity: Record<string, unknown> | null;
@@ -593,6 +605,11 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
                     nodeType: isServiceEndpoint ? 'serviceEndpoint' : entityType,
                 },
             });
+            if (isServiceEndpoint && updatedEntity) {
+                // The saved record becomes the node's detail (and the next edit's source) if that node
+                // is still selected; the webview ignores it otherwise (plugin-detail-state.ts).
+                this.postMessage({ command: 'detailLoaded', detail: updatedEntity, nodeId: serviceEndpointNodeId(id), seq });
+            }
         } catch (error) {
             if (!sameEnvironment() || !isCurrent()) return;
             const msg = error instanceof Error ? error.message : String(error);

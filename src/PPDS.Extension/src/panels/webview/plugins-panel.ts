@@ -16,12 +16,18 @@ import {
     serviceBusFieldAccess,
     serviceBusFormMessage,
     serviceBusMessageFormatOptions,
-    serviceEndpointEditTarget,
     toServiceBusContract,
     webhookFormMessage,
     type ServiceBusContract,
     type ServiceBusFormField,
 } from './shared/service-endpoint-form.js';
+import {
+    EMPTY_DETAIL_STATE,
+    receiveDetail,
+    serviceEndpointEditSource,
+    type DetailMessage,
+    type PluginDetailState,
+} from './shared/plugin-detail-state.js';
 
 const vscode = getVsCodeApi<PluginsPanelWebviewToHost>();
 installErrorHandler((msg) => vscode.postMessage(msg));
@@ -30,6 +36,8 @@ installErrorHandler((msg) => vscode.postMessage(msg));
 let treeData: PluginTreeData | null = null;
 let flatNodes: FlatNode[] = [];
 let selectedNodeId: string | null = null;
+/** The detail held for the selected node (see shared/plugin-detail-state.ts). */
+let detailState: PluginDetailState = EMPTY_DETAIL_STATE;
 let hideHidden = false;
 let hideMicrosoft = false;
 let searchText = '';
@@ -609,6 +617,7 @@ function toggleNode(flatNode: FlatNode): void {
 
 function selectNode(flatNode: FlatNode): void {
     selectedNodeId = flatNode.node.id;
+    removeDetailActions();
     // Re-render to reflect selection highlight
     renderTree();
     // Request detail from host
@@ -1984,34 +1993,46 @@ function renderDetail(detail: Record<string, unknown> | null | undefined): void 
     detailPanel.appendChild(table);
 }
 
-function handleDetailLoaded(detail: Record<string, unknown>): void {
+function handleDetailLoaded(message: DetailMessage): void {
     if (!detailPanel) return;
+    // Kept only if it is for the node selected now and newer than the detail held (a late response is dropped).
+    const next = receiveDetail(detailState, selectedNodeId, message);
+    if (!next) return;
+    detailState = next;
     detailPanel.classList.add('visible');
-    renderDetail(detail);
-    renderServiceEndpointUpdateAction(detail);
+    renderDetail(message.detail);
+    renderServiceEndpointUpdateAction();
 }
 
 /**
- * The edit action for a selected webhook or Service Bus endpoint: opens its update form,
- * prefilled from the detail just loaded (the serviceEndpoints/get DTO, whose id is the endpoint's GUID).
+ * The edit action for a selected webhook or Service Bus endpoint: opens its update form, prefilled
+ * from the detail held for that node when clicked (after a save, the record read back), never from
+ * a copy taken when the button was drawn.
  */
-function renderServiceEndpointUpdateAction(detail: Record<string, unknown>): void {
+function renderServiceEndpointUpdateAction(): void {
     const node = selectedNodeId ? findNodeInTree(selectedNodeId) : null;
     if (node?.nodeType !== 'serviceEndpoint') return;
-    const target = serviceEndpointEditTarget(detail);
-    if (!target) return;
+    const source = serviceEndpointEditSource(detailState, selectedNodeId);
+    if (!source) return;
 
     const actions = document.createElement('div');
     actions.className = 'form-actions detail-actions';
     const updateBtn = document.createElement('button');
     updateBtn.className = 'form-btn form-btn-primary';
-    updateBtn.textContent = target.form === 'webhook' ? 'Update Webhook\u2026' : 'Update Endpoint\u2026';
+    updateBtn.textContent = source.target.form === 'webhook' ? 'Update Webhook\u2026' : 'Update Endpoint\u2026';
     updateBtn.addEventListener('click', () => {
-        if (target.form === 'webhook') showWebhookForm(detail);
-        else showServiceBusForm(target.contract, detail);
+        const current = serviceEndpointEditSource(detailState, selectedNodeId);
+        if (!current) return;
+        if (current.target.form === 'webhook') showWebhookForm(current.detail);
+        else showServiceBusForm(current.target.contract, current.detail);
     });
     actions.appendChild(updateBtn);
     detailPanel.appendChild(actions);
+}
+
+/** Removes the Update action, so a newly selected node never offers the previous node's edit form. */
+function removeDetailActions(): void {
+    detailPanel?.querySelectorAll('.detail-actions').forEach(el => el.remove());
 }
 
 function clearDetailPanel(): void {
@@ -2053,7 +2074,7 @@ window.addEventListener('message', (event: MessageEvent<PluginsPanelHostToWebvie
             handleNodeRemoved(msg.nodeId);
             break;
         case 'detailLoaded':
-            handleDetailLoaded(msg.detail);
+            handleDetailLoaded(msg);
             break;
         case 'detailError':
             showDetailError(msg.message);
