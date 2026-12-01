@@ -5,9 +5,9 @@ permissions:
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
-    branches: [main]
+    branches: [main, develop]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -29,6 +29,8 @@ jobs:
       - uses: dorny/paths-filter@v4
         id: filter
         with:
+          # Use this branch's previous tip on pushes. PRs use their base via the GitHub API.
+          base: ${{ github.ref }}
           filters: |
             code:
               - '**.cs'

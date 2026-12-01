@@ -6,8 +6,7 @@
 # VS Code extension's TypeScript.
 #
 # Triggers:
-#   - Push to main branch
-#   - Pull requests to main
+#   - Pushes and pull requests to main or develop
 #   - Weekly schedule (Monday 9 AM UTC)
 #
 # For more info: https://docs.github.com/en/code-security/code-scanning
@@ -17,26 +16,9 @@ name: 'Security: CodeQL'
 
 on:
   push:
-    branches:
-      - main
-    paths:
-      - 'src/**/*.cs'
-      - '**/*.csproj'
-      - '*.sln'
-      - 'src/PPDS.Extension/**'
-      - '.github/codeql/**'
-      - '.github/workflows/codeql.yml'
-
+    branches: [main, develop]
   pull_request:
-    branches:
-      - main
-    paths:
-      - 'src/**/*.cs'
-      - '**/*.csproj'
-      - '*.sln'
-      - 'src/PPDS.Extension/**'
-      - '.github/codeql/**'
-      - '.github/workflows/codeql.yml'
+    branches: [main, develop]
 
   schedule:
     # Weekly scan on Monday at 9 AM UTC

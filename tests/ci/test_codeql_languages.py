@@ -40,13 +40,12 @@ def test_both_languages_are_analysed_with_their_own_configuration():
         assert "if" not in steps[name] and "continue-on-error" not in steps[name]
 
 
-def test_a_change_to_the_extension_or_to_the_scan_itself_triggers_the_scan():
+def test_every_pr_and_push_to_either_long_lived_branch_gets_both_scans():
     workflow = load(".github/workflows/codeql.yml")
     triggers = workflow.get("on", workflow.get(True))
     for event in ("push", "pull_request"):
-        paths = triggers[event]["paths"]
-        for required in ("src/**/*.cs", "src/PPDS.Extension/**", ".github/codeql/**", ".github/workflows/codeql.yml"):
-            assert required in paths, (event, required)
+        # Root dependency updates also need results on the exact head.
+        assert triggers[event] == {"branches": ["main", "develop"]}
     # The weekly and the manual run have no path filter, so both legs always run there.
     assert triggers["schedule"] == [{"cron": "0 9 * * 1"}]
     assert "workflow_dispatch" in triggers
