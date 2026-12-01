@@ -576,6 +576,11 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             return;
         }
 
+        await this.refreshAfterUpdate(entityType, id, sameEnvironment);
+    }
+
+    /** Reads the updated record back and refreshes its tree node (and, for a service endpoint, its detail). */
+    private async refreshAfterUpdate(entityType: string, id: string, sameEnvironment: () => boolean): Promise<void> {
         // Only the refreshed view of the node is guarded.
         const isCurrent = this.beginRequest(`refresh:${id}`);
         // Taken before the read-back starts, so it outranks any detail read that began before the save.
