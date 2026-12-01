@@ -36,11 +36,13 @@ jobs:
               - '**.cs'
               - '**.csproj'
               - '**.sln'
-              - 'Directory.Build.props'
-              - 'Directory.Packages.props'
+              - '**.props'
+              - '**.targets'
+              - 'global.json'
+              - 'NuGet.config'
               - 'nuget.config'
               - '.editorconfig'
-              - 'src/PPDS.Extension/**'
+              - '.github/workflows/build.yml'
             extension:
               - 'src/PPDS.Extension/**'
               - '.github/workflows/build.yml'
@@ -293,6 +295,9 @@ jobs:
     if: always()
     steps:
       - name: Check build status
+        env:
+          CODE_SELECTED: ${{ needs.changes.outputs.code }}
+          EXTENSION_SELECTED: ${{ needs.changes.outputs.extension }}
         run: |
           if [[ "${{ needs.changes.result }}" != "success" ]]; then
             echo "Changes detection failed: ${{ needs.changes.result }}"
@@ -315,13 +320,26 @@ jobs:
             echo "No dependency review rule for event '${{ github.event_name }}'; add one before using this trigger"
             exit 1
           fi
-          if [[ "${{ needs.build.result }}" == "success" || "${{ needs.build.result }}" == "skipped" ]] && \
-             [[ "${{ needs.extension.result }}" == "success" || "${{ needs.extension.result }}" == "skipped" ]] && \
-             [[ "${{ needs.extension-node22.result }}" == "success" || "${{ needs.extension-node22.result }}" == "skipped" ]] && \
-             [[ "${{ needs.extension-e2e.result }}" == "success" || "${{ needs.extension-e2e.result }}" == "skipped" ]]; then
-            echo "Build passed"
-            exit 0
-          else
-            echo "Build failed: build=${{ needs.build.result }}, extension=${{ needs.extension.result }}, extension-node22=${{ needs.extension-node22.result }}, extension-e2e=${{ needs.extension-e2e.result }}"
-            exit 1
-          fi
+          for selected in "$CODE_SELECTED" "$EXTENSION_SELECTED"; do
+            case "$selected" in
+              true|false) ;;
+              *) echo "Build failed: missing or invalid path classification '$selected'"; exit 1 ;;
+            esac
+          done
+
+          check_job() {
+            local job=$1 selected=$2 result=$3
+            case "$selected:$result" in
+              true:success|false:skipped|false:success) ;;
+              *) echo "Build failed: $job selected=$selected result=$result"; return 1 ;;
+            esac
+          }
+
+          # Both extension unit jobs also check compatibility with .NET changes.
+          extension_units=$EXTENSION_SELECTED
+          if [[ "$CODE_SELECTED" == true ]]; then extension_units=true; fi
+          check_job build "$CODE_SELECTED" "${{ needs.build.result }}"
+          check_job extension "$extension_units" "${{ needs.extension.result }}"
+          check_job extension-node22 "$extension_units" "${{ needs.extension-node22.result }}"
+          check_job extension-e2e "$EXTENSION_SELECTED" "${{ needs.extension-e2e.result }}"
+          echo "Build passed"

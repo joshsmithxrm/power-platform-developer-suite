@@ -21,10 +21,10 @@ def test_both_languages_are_analysed_with_their_own_configuration():
     # The check names are "Analyze C#" and "Analyze TypeScript", and each leg has its own configuration.
     assert job["name"] == "Analyze ${{ matrix.name }}"
     assert legs["csharp"] == {
-        "language": "csharp", "name": "C#", "config": "./.github/codeql/codeql-config.yml"}
+        "language": "csharp", "name": "C#", "config": "./.github/codeql/codeql-config.yml", "timeout": 45}
     assert legs["javascript-typescript"] == {
         "language": "javascript-typescript", "name": "TypeScript",
-        "config": "./.github/codeql/codeql-typescript-config.yml"}
+        "config": "./.github/codeql/codeql-typescript-config.yml", "timeout": 10}
     for leg in legs.values():
         assert (ROOT / leg["config"]).is_file(), leg["config"]
     assert load(legs["csharp"]["config"])["queries"] == [{"uses": "security-and-quality"}]
@@ -33,6 +33,7 @@ def test_both_languages_are_analysed_with_their_own_configuration():
     assert steps["Initialize CodeQL"]["with"] == {
         "languages": "${{ matrix.language }}", "config-file": "${{ matrix.config }}"}
     assert steps["Perform CodeQL Analysis"]["with"]["category"] == "/language:${{ matrix.language }}"
+    assert steps["Checkout repository"]["with"]["persist-credentials"] is False
     # Only the C# leg builds; neither the analysis nor the upload is conditional or optional.
     for name in ("Setup .NET SDK", "Build solution"):
         assert steps[name]["if"] == "matrix.language == 'csharp'"
@@ -40,15 +41,53 @@ def test_both_languages_are_analysed_with_their_own_configuration():
         assert "if" not in steps[name] and "continue-on-error" not in steps[name]
 
 
-def test_every_pr_and_push_to_either_long_lived_branch_gets_both_scans():
+def test_every_pull_request_to_main_or_develop_gets_a_result_for_each_language():
+    """PRs need results on their final head, including root-only dependency edits."""
     workflow = load(".github/workflows/codeql.yml")
     triggers = workflow.get("on", workflow.get(True))
-    for event in ("push", "pull_request"):
-        # Root dependency updates also need results on the exact head.
-        assert triggers[event] == {"branches": ["main", "develop"]}
+    # No paths, paths-ignore, branches-ignore or types: every opened, pushed or reopened pull request to either branch.
+    assert triggers["pull_request"] == {"branches": ["main", "develop"]}
+    assert set(workflow["jobs"]) == {"analyze"}
+    job = workflow["jobs"]["analyze"]
+    # Nothing skips a leg for some pull requests: no job condition, and both legs come from include alone.
+    assert "if" not in job and "continue-on-error" not in job
+    assert set(job["strategy"]["matrix"]) == {"include"}
+
+
+def test_each_branch_keeps_its_own_code_scanning_baseline():
+    """PRs are compared with their base branch's latest analysis; a paths list of everything the C# build
+    compiles (docs-gen projects, Directory.*.props, global.json, NuGet.config...) would go stale."""
+    workflow = load(".github/workflows/codeql.yml")
+    triggers = workflow.get("on", workflow.get(True))
+    assert triggers["push"] == {"branches": ["main", "develop"]}
     # The weekly and the manual run have no path filter, so both legs always run there.
     assert triggers["schedule"] == [{"cron": "0 9 * * 1"}]
     assert "workflow_dispatch" in triggers
+
+
+def test_a_new_push_cancels_only_the_same_pull_requests_older_run():
+    """The run a push starts is for the new head, so cancelling the older one never leaves the head
+    without a result. Runs for main, the schedule and manual runs each have a group of their own and
+    are never cancelled, nor replaced while pending."""
+    workflow = load(".github/workflows/codeql.yml")
+    assert "concurrency" not in workflow["jobs"]["analyze"]
+    assert workflow["concurrency"] == {
+        "group": "${{ github.event_name == 'pull_request' && format('codeql-pr-{0}', github.event.pull_request.number)"
+                 " || format('codeql-run-{0}', github.run_id) }}",
+        "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+    }
+
+
+def test_each_leg_has_a_timeout_well_above_its_longest_recent_run():
+    """Measured 2026-11-18 to 2026-11-24: C# longest 21 min of 119 runs, TypeScript longest 88 s of 48.
+    Bound a stalled analysis so the current head can be retried."""
+    job = load(".github/workflows/codeql.yml")["jobs"]["analyze"]
+    assert job["timeout-minutes"] == "${{ matrix.timeout }}"
+    legs = {leg["language"]: leg for leg in job["strategy"]["matrix"]["include"]}
+    longest_minutes = {"csharp": 21, "javascript-typescript": 88 / 60}
+    for language, leg in legs.items():
+        assert type(leg["timeout"]) is int
+        assert 2 * longest_minutes[language] <= leg["timeout"] <= 60, (language, leg["timeout"])
 
 
 def test_typescript_scan_covers_the_extension_source_with_security_queries():

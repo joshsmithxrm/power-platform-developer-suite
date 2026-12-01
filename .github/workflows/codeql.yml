@@ -26,10 +26,16 @@ on:
 
   workflow_dispatch:
 
+concurrency:
+  # One group per pull request; every other run has a group of its own.
+  group: ${{ github.event_name == 'pull_request' && format('codeql-pr-{0}', github.event.pull_request.number) || format('codeql-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   analyze:
     name: Analyze ${{ matrix.name }}
     runs-on: ubuntu-latest
+    timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
       matrix:
@@ -37,10 +43,14 @@ jobs:
           - language: csharp
             name: 'C#'
             config: ./.github/codeql/codeql-config.yml
+            # 119 successful runs from 2026-11-18 to 2026-11-24: median 14 min, longest 21 min.
+            timeout: 45
           # The extension's TypeScript needs no build for analysis.
           - language: javascript-typescript
             name: TypeScript
             config: ./.github/codeql/codeql-typescript-config.yml
+            # 48 successful runs: median 75 s, longest 88 s.
+            timeout: 10
 
     permissions:
       security-events: write
@@ -51,6 +61,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
+        with:
+          # The C# leg builds pull-request code; keep the job's token out of .git/config.
+          persist-credentials: false
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v4

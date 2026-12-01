@@ -38,8 +38,9 @@ REFUSAL_SCRIPT = (
 # secret reference changed.
 # 2026-12-01: main and develop share CI. Push paths use the previous branch tip;
 # the Codecov upload stays scoped to main and PRs targeting main.
+# The Build aggregate also rejects missing classification and skipped selected jobs.
 REVIEWED_WORKFLOW_HASHES = {
-    "build.yml": "dd846af60bf45fd97239ab9a5d7abbf089032a73d9ca2f7420861cec36c91887",
+    "build.yml": "1ea5a418baa8b53661949060137734492f9978c0b3d4e77e45af2773063c73e6",
     "test.yml": "9e5f15c7cd1c1a9854e433a687128063494b1d8f7536b892e15ee97583976d07",
 }
 
