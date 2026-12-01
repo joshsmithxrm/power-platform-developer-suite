@@ -44,7 +44,7 @@ describe('PluginTracesPanel message types', () => {
         it('covers all commands', () => {
             const messages: PluginTracesPanelHostToWebview[] = [
                 { command: 'updateEnvironment', name: 'dev', envType: 'Sandbox', envColor: '#00ff00' },
-                { command: 'tracesLoaded', traces: [] },
+                { command: 'tracesLoaded', traces: [], totalCount: 0 },
                 {
                     command: 'traceDetailLoaded',
                     trace: {
@@ -66,6 +66,15 @@ describe('PluginTracesPanel message types', () => {
                         configuration: null,
                         secureConfiguration: null,
                         requestId: 'req-1',
+                        stage: 'PreOperation',
+                        constructorStartTime: '2026-03-17T00:00:00Z',
+                        isSystemCreated: false,
+                        createdById: 'user-1',
+                        createdOnBehalfById: null,
+                        pluginStepId: 'step-1',
+                        persistenceKey: null,
+                        organizationId: 'org-1',
+                        profile: null,
                     },
                 },
                 { command: 'timelineLoaded', nodes: [] },
@@ -155,6 +164,15 @@ describe('PluginTracesPanel message types', () => {
                 configuration: '<config>value</config>',
                 secureConfiguration: null,
                 requestId: 'req-xyz',
+                stage: 'PostOperation',
+                constructorStartTime: '2026-03-17T12:00:00Z',
+                isSystemCreated: false,
+                createdById: 'user-abc',
+                createdOnBehalfById: null,
+                pluginStepId: 'step-abc',
+                persistenceKey: null,
+                organizationId: 'org-abc',
+                profile: null,
             };
             expect(detail.constructorDurationMs).toBe(10);
             expect(detail.exceptionDetails).toContain('NullReferenceException');
@@ -182,6 +200,15 @@ describe('PluginTracesPanel message types', () => {
                 configuration: null,
                 secureConfiguration: null,
                 requestId: null,
+                stage: null,
+                constructorStartTime: null,
+                isSystemCreated: false,
+                createdById: null,
+                createdOnBehalfById: null,
+                pluginStepId: null,
+                persistenceKey: null,
+                organizationId: null,
+                profile: null,
             };
             expect(detail.constructorDurationMs).toBeNull();
             expect(detail.executionStartTime).toBeNull();

@@ -54,7 +54,7 @@ function makeProfile(overrides: Partial<ProfileInfo> = {}): ProfileInfo {
         identity: 'user@example.com',
         authMethod: 'DeviceCode',
         cloud: 'Public',
-        environment: { url: 'https://dev.crm.dynamics.com', displayName: 'Dev Org' },
+        environment: { url: 'https://dev.crm.dynamics.com', displayName: 'Dev Org', environmentId: null },
         isActive: false,
         createdAt: '2026-01-01T00:00:00Z',
         lastUsedAt: '2026-03-01T00:00:00Z',
@@ -103,7 +103,7 @@ describe('ProfileTreeItem', () => {
     });
 
     it('sets description to environment displayName', () => {
-        const profile = makeProfile({ environment: { url: 'https://dev.crm.dynamics.com', displayName: 'Dev Org' } });
+        const profile = makeProfile({ environment: { url: 'https://dev.crm.dynamics.com', displayName: 'Dev Org', environmentId: null } });
         const item = new ProfileTreeItem(profile);
         expect(item.description).toBe('Dev Org');
     });
@@ -138,7 +138,7 @@ describe('ProfileTreeItem', () => {
             identity: 'dev@example.com',
             authMethod: 'ClientSecret',
             cloud: 'Public',
-            environment: { url: 'https://dev.crm.dynamics.com', displayName: 'Dev Org' },
+            environment: { url: 'https://dev.crm.dynamics.com', displayName: 'Dev Org', environmentId: null },
             isActive: true,
         });
         const item = new ProfileTreeItem(profile);
