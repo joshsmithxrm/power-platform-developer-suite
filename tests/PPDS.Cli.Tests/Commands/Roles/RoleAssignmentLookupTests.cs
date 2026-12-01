@@ -47,10 +47,21 @@ public sealed class RoleAssignmentLookupTests
     private static readonly Guid AuditorInEast = Guid.Parse("a0000000-0000-0000-0000-000000000022");
     private static readonly Guid AuditorInWest = Guid.Parse("a0000000-0000-0000-0000-000000000023");
 
+    // Two business units named "North", one under East and one under West: the platform makes a business unit name
+    // unique only within its parent (BusinessUnitAlreadyExists, 0x80048d32).
+    private static readonly Guid NorthUnderEast = Guid.Parse("b0000000-0000-0000-0000-000000000004");
+    private static readonly Guid NorthUnderWest = Guid.Parse("b0000000-0000-0000-0000-000000000005");
+
+    // "Clerk" exists only in the North under East; "Reviewer" exists in both Norths.
+    private static readonly Guid ClerkNorthEast = Guid.Parse("a0000000-0000-0000-0000-000000000031");
+    private static readonly Guid ReviewerNorthEast = Guid.Parse("a0000000-0000-0000-0000-000000000032");
+    private static readonly Guid ReviewerNorthWest = Guid.Parse("a0000000-0000-0000-0000-000000000033");
+
     private static readonly Guid Ann = Guid.Parse("c0000000-0000-0000-0000-000000000001"); // in East
     private static readonly Guid Ben = Guid.Parse("c0000000-0000-0000-0000-000000000002"); // in Contoso
     private static readonly Guid Dup1 = Guid.Parse("c0000000-0000-0000-0000-000000000003");
     private static readonly Guid Dup2 = Guid.Parse("c0000000-0000-0000-0000-000000000004");
+    private static readonly Guid Cal = Guid.Parse("c0000000-0000-0000-0000-000000000005"); // in East
 
     private static readonly Regex GuidPattern = new(
         "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", RegexOptions.Compiled);
@@ -59,9 +70,11 @@ public sealed class RoleAssignmentLookupTests
 
     public RoleAssignmentLookupTests()
     {
-        _dataverse.BusinessUnit(Contoso, "Contoso");
-        _dataverse.BusinessUnit(East, "East");
-        _dataverse.BusinessUnit(West, "West");
+        _dataverse.BusinessUnit(Contoso, "Contoso", parent: null);
+        _dataverse.BusinessUnit(East, "East", parent: Contoso);
+        _dataverse.BusinessUnit(West, "West", parent: Contoso);
+        _dataverse.BusinessUnit(NorthUnderEast, "North", parent: East);
+        _dataverse.BusinessUnit(NorthUnderWest, "North", parent: West);
 
         _dataverse.Role(SalesContoso, "Salesperson", Contoso, parent: null);
         _dataverse.Role(SalesContosoInEast, "Salesperson", East, parent: SalesContoso);
@@ -72,6 +85,9 @@ public sealed class RoleAssignmentLookupTests
         _dataverse.Role(AuditorContoso, "Auditor", Contoso, parent: null);
         _dataverse.Role(AuditorInEast, "Auditor", East, parent: AuditorContoso);
         _dataverse.Role(AuditorInWest, "Auditor", West, parent: AuditorContoso);
+        _dataverse.Role(ClerkNorthEast, "Clerk", NorthUnderEast, parent: null);
+        _dataverse.Role(ReviewerNorthEast, "Reviewer", NorthUnderEast, parent: null);
+        _dataverse.Role(ReviewerNorthWest, "Reviewer", NorthUnderWest, parent: null);
 
         _dataverse.User(Ann, "ann@contoso.example", "Ann Example", East);
         _dataverse.User(Ben, "ben@contoso.example", "Ben Example", Contoso);
@@ -81,6 +97,11 @@ public sealed class RoleAssignmentLookupTests
         _dataverse.Holds(Ann, SalesEast);
         _dataverse.Holds(Ann, SalesContosoInEast);
         _dataverse.Holds(Ann, AuditorInEast);
+        _dataverse.Holds(Ann, ReviewerNorthEast);
+
+        _dataverse.User(Cal, "cal@contoso.example", "Cal Example", East);
+        _dataverse.Holds(Cal, ReviewerNorthEast);
+        _dataverse.Holds(Cal, ReviewerNorthWest);
     }
 
     #region Several roles match: refused, nothing written
@@ -273,6 +294,154 @@ public sealed class RoleAssignmentLookupTests
 
     #endregion
 
+    #region A business unit name is resolved to one business unit before any role is looked up
+
+    [Fact]
+    public async Task Assign_BusinessUnitNameOfTwoUnits_RoleInOnlyOne_RefusedAndNothingWritten()
+    {
+        var (exit, output) = await Run(AssignCommand.Create, "Clerk", "--user", "ben@contoso.example", "--business-unit", "North");
+
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
+        var error = output.RootElement.GetProperty("error");
+        Assert.Equal("Validation.NameMatchesMultipleRecords", error.GetProperty("code").GetString());
+        _dataverse.AssertNoWrites();
+    }
+
+    [Fact]
+    public async Task Remove_BusinessUnitNameOfTwoUnits_UserHoldsTheRoleInOnlyOne_RefusedAndNothingWritten()
+    {
+        var (exit, output) = await Run(RemoveCommand.Create, "Reviewer", "--user", "ann@contoso.example", "--business-unit", "North");
+
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
+        Assert.Equal("Validation.NameMatchesMultipleRecords",
+            output.RootElement.GetProperty("error").GetProperty("code").GetString());
+        _dataverse.AssertNoWrites();
+    }
+
+    [Fact]
+    public async Task Show_BusinessUnitNameOfTwoUnits_RoleInOnlyOne_Refused()
+    {
+        var service = new RoleService(_dataverse.Pool, new InactiveFakeShakedownGuard(), NullLogger<RoleService>.Instance);
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(() => service.ResolveAsync("Clerk", "North"));
+
+        Assert.Equal(ErrorCodes.Validation.NameMatchesMultipleRecords, ex.ErrorCode);
+        _dataverse.AssertNoWrites();
+    }
+
+    [Fact]
+    public async Task BusinessUnitRefusal_ListsEachUnitWithItsParent_IdsOnlyInTheDetails()
+    {
+        var (_, output) = await Run(AssignCommand.Create, "Clerk", "--user", "ben@contoso.example", "--business-unit", "North");
+
+        var error = output.RootElement.GetProperty("error");
+        var message = error.GetProperty("message").GetString()!;
+        Assert.Contains("'North' matches 2 business units", message);
+        Assert.Contains("parent business unit 'East'", message);
+        Assert.Contains("parent business unit 'West'", message);
+        Assert.Contains("Nothing was changed", message);
+        Assert.DoesNotMatch(GuidPattern, message);
+        var details = error.GetProperty("details").GetString()!;
+        Assert.Contains(NorthUnderEast.ToString("D"), details);
+        Assert.Contains(NorthUnderWest.ToString("D"), details);
+    }
+
+    [Fact]
+    public async Task Assign_BusinessUnitNameNotFound_NotFoundAndNothingWritten()
+    {
+        var (exit, output) = await Run(AssignCommand.Create, "Auditor", "--user", "ben@contoso.example", "--business-unit", "Nowhere");
+
+        Assert.Equal(ExitCodes.NotFoundError, exit);
+        Assert.Contains("Business unit 'Nowhere' not found",
+            output.RootElement.GetProperty("error").GetProperty("message").GetString()!);
+        _dataverse.AssertNoWrites();
+    }
+
+    [Theory]
+    [InlineData("b0000000-0000-0000-0000-000000000004", "a0000000-0000-0000-0000-000000000032")]
+    [InlineData("b0000000-0000-0000-0000-000000000005", "a0000000-0000-0000-0000-000000000033")]
+    public async Task Assign_BusinessUnitIdOfEitherSameNamedUnit_AssignsThatUnitsRole(string businessUnitId, string expectedRoleId)
+    {
+        var (exit, _) = await Run(AssignCommand.Create, "Reviewer", "--user", "ben@contoso.example", "--business-unit", businessUnitId);
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal([("associate", Ben, Guid.Parse(expectedRoleId))], _dataverse.Writes);
+    }
+
+    [Theory]
+    [InlineData("b0000000-0000-0000-0000-000000000004", "a0000000-0000-0000-0000-000000000032")]
+    [InlineData("b0000000-0000-0000-0000-000000000005", "a0000000-0000-0000-0000-000000000033")]
+    public async Task Remove_BusinessUnitIdOfEitherSameNamedUnit_RemovesThatUnitsRole(string businessUnitId, string expectedRoleId)
+    {
+        var (exit, _) = await Run(RemoveCommand.Create, "Reviewer", "--user", "cal@contoso.example", "--business-unit", businessUnitId);
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal([("disassociate", Cal, Guid.Parse(expectedRoleId))], _dataverse.Writes);
+    }
+
+    [Fact]
+    public async Task Remove_NamePlusUniqueBusinessUnitName_RemovesTheHeldRoleOfThatUnit()
+    {
+        var (exit, _) = await Run(RemoveCommand.Create, "Auditor", "--user", "ann@contoso.example", "--business-unit", "East");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal([("disassociate", Ann, AuditorInEast)], _dataverse.Writes);
+    }
+
+    #endregion
+
+    #region One page is not proof of one match
+
+    [Fact]
+    public async Task Assign_RoleMatchesOnTwoPages_RefusedAndNothingWritten()
+    {
+        _dataverse.PageSize = 1;
+
+        var (exit, output) = await Run(AssignCommand.Create, "Salesperson", "--user", "ann@contoso.example");
+
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
+        var message = output.RootElement.GetProperty("error").GetProperty("message").GetString()!;
+        Assert.Contains("'Salesperson' matches 2 roles", message);
+        _dataverse.AssertNoWrites();
+    }
+
+    [Fact]
+    public async Task Assign_DomainNameMatchesOnTwoPages_RefusedAndNothingWritten()
+    {
+        _dataverse.PageSize = 1;
+
+        var (exit, output) = await Run(AssignCommand.Create, "Auditor", "--user", "dup@contoso.example");
+
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
+        Assert.Contains("matches 2 users", output.RootElement.GetProperty("error").GetProperty("message").GetString()!);
+        _dataverse.AssertNoWrites();
+    }
+
+    [Fact]
+    public async Task Assign_BusinessUnitNameMatchesOnTwoPages_RefusedAndNothingWritten()
+    {
+        _dataverse.PageSize = 1;
+
+        var (exit, output) = await Run(AssignCommand.Create, "Reviewer", "--user", "ben@contoso.example", "--business-unit", "North");
+
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
+        Assert.Contains("matches 2 business units", output.RootElement.GetProperty("error").GetProperty("message").GetString()!);
+        _dataverse.AssertNoWrites();
+    }
+
+    [Fact]
+    public async Task Assign_OneRowPerPage_UniqueNameStillResolves()
+    {
+        _dataverse.PageSize = 1;
+
+        var (exit, _) = await Run(AssignCommand.Create, "Auditor", "--user", "ben@contoso.example");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal([("associate", Ben, AuditorContoso)], _dataverse.Writes);
+    }
+
+    #endregion
+
     #region roles show: the same lookup, read only
 
     [Fact]
@@ -429,10 +598,22 @@ public sealed class RoleAssignmentLookupTests
             }));
         }
 
-        public void BusinessUnit(Guid id, string name)
+        /// <summary>
+        /// When set, every query is answered this many rows per page, whatever page size it asks for, with
+        /// <c>MoreRecords</c> and a paging cookie while rows remain: a caller that reads one page sees one row.
+        /// </summary>
+        public int? PageSize { get; set; }
+
+        public void BusinessUnit(Guid id, string name, Guid? parent)
         {
             _businessUnitNames[id] = name;
-            _tables["businessunit"].Add(new Entity("businessunit", id) { ["businessunitid"] = id, ["name"] = name });
+            var unit = new Entity("businessunit", id) { ["businessunitid"] = id, ["name"] = name };
+            if (parent is { } parentId)
+            {
+                unit["parentbusinessunitid"] = BusinessUnitReference(parentId);
+            }
+
+            _tables["businessunit"].Add(unit);
         }
 
         public void Role(Guid id, string name, Guid businessUnitId, Guid? parent)
@@ -481,7 +662,18 @@ public sealed class RoleAssignmentLookupTests
                 rows = rows.Take(top);
             }
 
-            return new EntityCollection(rows.ToList()) { EntityName = query.EntityName };
+            var all = rows.ToList();
+            var asked = query.PageInfo is { Count: > 0 } info ? info.Count : all.Count;
+            var size = Math.Max(1, PageSize ?? asked);
+            var page = query.PageInfo is { PageNumber: > 1 } paging ? paging.PageNumber : 1;
+            var slice = all.Skip((page - 1) * size).Take(size).ToList();
+            var more = all.Count > page * size;
+            return new EntityCollection(slice)
+            {
+                EntityName = query.EntityName,
+                MoreRecords = more,
+                PagingCookie = more ? $"<cookie page=\"{page}\" />" : null
+            };
         }
 
         private bool LinkMatches(Entity row, LinkEntity link)

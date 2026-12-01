@@ -28,6 +28,10 @@ public class RoleService : IRoleService
     private const string BusinessUnitEntity = "businessunit";
     private const string BusinessUnitIdField = "businessunitid";
     private const string BusinessUnitNameField = "name";
+    private const string BusinessUnitParentField = "parentbusinessunitid";
+
+    // Page size for name lookups, which read every page before deciding whether a name matches one record.
+    private const int LookupPageSize = 250;
 
     private static readonly Dictionary<int, string> AccessModeNames = new()
     {
@@ -232,15 +236,10 @@ public class RoleService : IRoleService
 
         if (businessUnit is not null)
         {
-            if (Guid.TryParse(businessUnit, out var businessUnitId))
-            {
-                query.Criteria.AddCondition(Role.Fields.BusinessUnitId, ConditionOperator.Equal, businessUnitId);
-            }
-            else
-            {
-                var unit = query.AddLink(BusinessUnitEntity, Role.Fields.BusinessUnitId, BusinessUnitIdField);
-                unit.LinkCriteria.AddCondition(BusinessUnitNameField, ConditionOperator.Equal, businessUnit);
-            }
+            // The business unit is resolved on its own first: a name that is not one business unit is refused
+            // before any role or membership filter could make it look like one.
+            var businessUnitId = await ResolveBusinessUnitIdAsync(businessUnit, cancellationToken);
+            query.Criteria.AddCondition(Role.Fields.BusinessUnitId, ConditionOperator.Equal, businessUnitId);
         }
         else if (defaultBusinessUnitId is { } defaultId)
         {
@@ -258,18 +257,95 @@ public class RoleService : IRoleService
             held.LinkCriteria.AddCondition(SystemUserRoles.Fields.SystemUserId, ConditionOperator.Equal, userId);
         }
 
-        EntityCollection result;
-        await using (var client = await _pool.GetClientAsync(cancellationToken: cancellationToken))
-        {
-            result = await client.RetrieveMultipleAsync(query, cancellationToken);
-        }
+        var matches = await RetrieveAllAsync(query, cancellationToken);
 
-        return result.Entities.Count switch
+        return matches.Count switch
         {
             0 => null,
-            1 => MapToRoleInfo(result.Entities[0]),
-            _ => throw AmbiguousRoleName(role, scope, result.Entities)
+            1 => MapToRoleInfo(matches[0]),
+            _ => throw AmbiguousRoleName(role, scope, matches)
         };
+    }
+
+    /// <summary>
+    /// Resolves a <c>--business-unit</c> selector to one business unit id. An id is used as given. A name must match
+    /// exactly one business unit: the platform makes a name unique only within its parent business unit
+    /// (BusinessUnitAlreadyExists, 0x80048d32), so units under different parents can share it. No match is not found;
+    /// several are refused with <see cref="ErrorCodes.Validation.NameMatchesMultipleRecords"/>, listing each with its
+    /// parent, before any role is looked up.
+    /// </summary>
+    private async Task<Guid> ResolveBusinessUnitIdAsync(string businessUnit, CancellationToken cancellationToken)
+    {
+        if (Guid.TryParse(businessUnit, out var id))
+        {
+            return id;
+        }
+
+        var query = new QueryExpression(BusinessUnitEntity)
+        {
+            ColumnSet = new ColumnSet(BusinessUnitIdField, BusinessUnitNameField, BusinessUnitParentField)
+        };
+        query.Criteria.AddCondition(BusinessUnitNameField, ConditionOperator.Equal, businessUnit);
+
+        var units = await RetrieveAllAsync(query, cancellationToken);
+        if (units.Count == 0)
+        {
+            throw new PpdsNotFoundException("Business unit", businessUnit);
+        }
+
+        if (units.Count == 1)
+        {
+            return units[0].Id;
+        }
+
+        static string Describe(Entity unit) =>
+            $"'{unit.GetAttributeValue<string>(BusinessUnitNameField)}' " +
+            (unit.GetAttributeValue<EntityReference>(BusinessUnitParentField) is { } parent
+                ? $"under parent business unit '{parent.Name ?? "(unknown)"}'"
+                : "(the root business unit)");
+
+        throw new PpdsException(
+            ErrorCodes.Validation.NameMatchesMultipleRecords,
+            $"The business unit name '{businessUnit}' matches {units.Count} business units, so it does not name one " +
+            "business unit. Nothing was changed. Matches: " + string.Join("; ", units.Select(Describe)) + ". " +
+            "Name one by its id with --business-unit <id> (the ids are in the error details).",
+            new Dictionary<string, object>
+            {
+                [ExceptionMapper.MatchesContextKey] = string.Join("; ", units.Select(u => $"{u.Id:D} {Describe(u)}"))
+            });
+    }
+
+    /// <summary>
+    /// Reads every page of <paramref name="query"/>. A lookup decides "one match" only from all the rows: one page
+    /// with <c>MoreRecords</c> set is not proof that no other record matches.
+    /// </summary>
+    private async Task<List<Entity>> RetrieveAllAsync(QueryExpression query, CancellationToken cancellationToken)
+    {
+        var rows = new List<Entity>();
+        string? pagingCookie = null;
+        var pageNumber = 1;
+
+        await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
+        while (true)
+        {
+            query.PageInfo = new PagingInfo
+            {
+                PageNumber = pageNumber,
+                Count = LookupPageSize,
+                PagingCookie = pagingCookie
+            };
+
+            var page = await client.RetrieveMultipleAsync(query, cancellationToken);
+            rows.AddRange(page.Entities);
+
+            if (!page.MoreRecords)
+            {
+                return rows;
+            }
+
+            pagingCookie = page.PagingCookie;
+            pageNumber++;
+        }
     }
 
     /// <summary>

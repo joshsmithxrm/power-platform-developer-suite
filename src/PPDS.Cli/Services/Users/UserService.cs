@@ -161,11 +161,32 @@ public class UserService : IUserService
         };
         query.Criteria.AddCondition(SystemUser.Fields.DomainName, ConditionOperator.Equal, domainName);
 
-        var result = await client.RetrieveMultipleAsync(query, cancellationToken);
-        if (result.Entities.Count > 1)
+        // Read every page: one page with MoreRecords set is not proof that no other user has the name (#1937).
+        var rows = new List<Entity>();
+        string? pagingCookie = null;
+        var pageNumber = 1;
+        while (true)
+        {
+            query.PageInfo = new PagingInfo
+            {
+                PageNumber = pageNumber,
+                Count = 250,
+                PagingCookie = pagingCookie
+            };
+
+            var page = await client.RetrieveMultipleAsync(query, cancellationToken);
+            rows.AddRange(page.Entities);
+
+            if (!page.MoreRecords) break;
+
+            pagingCookie = page.PagingCookie;
+            pageNumber++;
+        }
+
+        if (rows.Count > 1)
         {
             // Name each match by full name and business unit; the ids go in the context, not the message (#1937).
-            var users = result.Entities.Select(MapToUserInfo).ToList();
+            var users = rows.Select(MapToUserInfo).ToList();
             static string Describe(UserInfo u) => $"'{u.FullName}' in business unit '{u.BusinessUnitName}'";
             throw new PpdsException(
                 ErrorCodes.Validation.NameMatchesMultipleRecords,
@@ -178,7 +199,7 @@ public class UserService : IUserService
                 });
         }
 
-        return result.Entities.Count == 1 ? MapToUserInfo(result.Entities[0]) : null;
+        return rows.Count == 1 ? MapToUserInfo(rows[0]) : null;
     }
 
     /// <inheritdoc />
