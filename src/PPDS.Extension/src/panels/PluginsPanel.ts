@@ -16,7 +16,7 @@ import type {
 } from './webview/shared/message-types.js';
 import { assertNever } from './webview/shared/assert-never.js';
 import { pluginRpcFields } from './webview/shared/plugin-form-fields.js';
-import { isServiceEndpointEntityType, serviceEndpointRpcFields } from './webview/shared/service-endpoint-form.js';
+import { isServiceEndpointEntityType, serviceEndpointNodeId, serviceEndpointRpcFields } from './webview/shared/service-endpoint-form.js';
 
 export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, PluginsPanelHostToWebview> {
     private static instances: PluginsPanel[] = [];
@@ -241,7 +241,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
 
         // Build service endpoints tree nodes (from consolidated plugins/list response)
         const serviceEndpoints: PluginTreeNode[] = pluginsResult.serviceEndpoints.map(ep => ({
-            id: `serviceendpoint:${ep.id}`,
+            id: serviceEndpointNodeId(ep.id),
             name: ep.name,
             nodeType: 'serviceEndpoint',
             isManaged: ep.isManaged,
@@ -586,7 +586,8 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             this.postMessage({
                 command: 'nodeUpdated',
                 node: {
-                    id: id,
+                    // A service endpoint update carries the daemon's GUID; its tree node is keyed serviceendpoint:<GUID>.
+                    id: isServiceEndpoint ? serviceEndpointNodeId(id) : id,
                     name: String(updatedEntity?.['name'] ?? id),
                     // Service endpoint tree nodes all carry the 'serviceEndpoint' node type.
                     nodeType: isServiceEndpoint ? 'serviceEndpoint' : entityType,

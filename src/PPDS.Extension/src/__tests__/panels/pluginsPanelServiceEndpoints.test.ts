@@ -14,11 +14,20 @@ import type * as vscode from 'vscode';
 import type { DaemonClient } from '../../daemonClient.js';
 import { PluginsPanel } from '../../panels/PluginsPanel.js';
 import {
+    REGISTER_PARAMETERS,
+    SERVICE_BUS_FORM_FIELDS,
+    UPDATE_PARAMETERS,
+    WEBHOOK_FORM_FIELDS,
+    serviceBusFieldAccess,
     serviceBusFormMessage,
     serviceBusMessageFormatOptions,
+    serviceEndpointEditTarget,
+    webhookFieldAccess,
     webhookFormMessage,
     type ServiceBusContract,
+    type ServiceBusFormField,
     type ServiceBusFormValues,
+    type WebhookFormField,
 } from '../../panels/webview/shared/service-endpoint-form.js';
 
 const host = vi.hoisted(() => ({ panels: [] as any[] }));
@@ -123,6 +132,12 @@ describe('daemon contract read from source', () => {
         expect(REGISTER.all).toEqual(expect.arrayContaining(['url', 'authType', 'authValue', 'namespaceAddress', 'path', 'sasKeyName', 'sasKey', 'sasToken', 'messageFormat', 'userClaim']));
         expect(UPDATE.required).toEqual(['id']);
         expect(UPDATE.all).toEqual(['id', 'name', 'description', 'url', 'authType', 'authValue', 'environmentUrl', 'profileName']);
+    });
+
+    it('matches the parameter lists the forms are built from', () => {
+        const clientAdded = ['environmentUrl', 'profileName'];
+        expect([...REGISTER_PARAMETERS].sort()).toEqual(REGISTER.all.filter(p => !clientAdded.includes(p)).sort());
+        expect([...UPDATE_PARAMETERS].sort()).toEqual(UPDATE.all.filter(p => p !== 'id' && !clientAdded.includes(p)).sort());
     });
 });
 
@@ -295,6 +310,173 @@ describe('Plugins panel Service Bus form reaches serviceEndpoints (#1860)', () =
         expect(serviceBusMessageFormatOptions('queue').map(o => o.value)).toEqual(['BinaryXML', 'TextXML', 'Json']);
         expect(serviceBusMessageFormatOptions('topic').map(o => o.value)).toEqual(['BinaryXML', 'TextXML', 'Json']);
         expect(serviceBusMessageFormatOptions('eventhub').map(o => o.value)).toEqual(['TextXML', 'Json']);
+    });
+});
+
+// ── Round 2: the edit action, hidden create fields, read-only edit fields, refreshed node id ──
+
+const QUEUE_ID = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+/** serviceEndpoints/get and plugins/list DTOs as the daemon returns them (no secrets, no SAS key name). */
+const WEBHOOK_DTO = {
+    id: ENDPOINT_ID, name: 'hook', contractType: 'Webhook', isWebhook: true,
+    url: 'https://example.test/hook', authType: 'WebhookKey', isManaged: false,
+};
+const QUEUE_DTO = {
+    id: QUEUE_ID, name: 'orders', description: 'old text', contractType: 'Queue', isWebhook: false,
+    namespaceAddress: 'sb://contoso.servicebus.windows.net/', path: 'orders', authType: 'SASKey',
+    messageFormat: 'BinaryXML', userClaim: 'UserId', isManaged: false,
+};
+
+/** A panel whose tree holds the two endpoints; returns the tree the webview received. */
+async function openWithTree() {
+    const opened = open();
+    opened.daemon.pluginsList.mockResolvedValue({
+        assemblies: [], packages: [], customApis: [], dataSources: [], serviceEndpoints: [WEBHOOK_DTO, QUEUE_DTO],
+    });
+    opened.daemon.serviceEndpointsGet.mockImplementation(async (id: string) =>
+        ({ endpoint: id === QUEUE_ID ? { ...QUEUE_DTO } : { ...WEBHOOK_DTO } }));
+    await opened.panel.loadTree();
+    const posted = () => host.panels.at(-1).webview.postMessage.mock.calls.map((call: any[]) => call[0]);
+    const tree = posted().filter((m: any) => m.command === 'treeLoaded').at(-1).data;
+    return { ...opened, posted, tree };
+}
+
+/**
+ * The user's path up to the form: select the tree node (the webview posts selectNode), receive the
+ * detail the host loads, and take the edit action the detail pane offers for it.
+ */
+async function selectAndEdit(ctx: Awaited<ReturnType<typeof openWithTree>>, nodeName: string) {
+    const node = ctx.tree.serviceEndpoints.find((n: any) => n.name === nodeName);
+    await ctx.panel.handleMessage({ command: 'selectNode', nodeId: node.id, nodeType: node.nodeType });
+    const detail = ctx.posted().filter((m: any) => m.command === 'detailLoaded').at(-1).detail;
+    return { node, detail, target: serviceEndpointEditTarget(detail) };
+}
+
+describe('Plugins panel service endpoint edit action (#1860 round 2)', () => {
+    it('updates a webhook from its tree node and refreshes that same node', async () => {
+        const ctx = await openWithTree();
+        const { node, detail, target } = await selectAndEdit(ctx, 'hook');
+        expect(node.nodeType).toBe('serviceEndpoint');
+        expect(target).toEqual({ form: 'webhook' });
+
+        // The edit form is prefilled from the detail; the user renames it and leaves the key blank.
+        ctx.daemon.serviceEndpointsGet.mockResolvedValueOnce({ endpoint: { ...WEBHOOK_DTO, name: 'hook-renamed' } });
+        await ctx.panel.handleMessage(webhookFormMessage({
+            name: 'hook-renamed', url: String(detail.url), authType: String(detail.authType), webhookKey: '', pairs: [],
+        }, String(detail.id)));
+
+        expect(ctx.errors()).toEqual([]);
+        expect(ctx.daemon.serviceEndpointsUpdate).toHaveBeenCalledTimes(1);
+        const [id, fields, env, profile] = ctx.daemon.serviceEndpointsUpdate.mock.calls[0];
+        expect(id).toBe(ENDPOINT_ID);
+        expect(fields).toEqual({ name: 'hook-renamed', url: 'https://example.test/hook', authType: 'WebhookKey' });
+        expect(env).toBe(ENV);
+        expect(profile).toBe(ctx.panel.profileName);
+        expectAcceptedByDaemon(UPDATE, { id, ...fields, environmentUrl: env });
+
+        const updated = ctx.posted().filter((m: any) => m.command === 'nodeUpdated');
+        expect(updated).toEqual([{ command: 'nodeUpdated', node: { id: node.id, name: 'hook-renamed', nodeType: 'serviceEndpoint' } }]);
+        expect(node.id).toBe(`serviceendpoint:${ENDPOINT_ID}`);
+    });
+
+    it('updates a queue from its tree node: read-only fields never reach the RPC, and that node is refreshed', async () => {
+        const ctx = await openWithTree();
+        const { node, detail, target } = await selectAndEdit(ctx, 'orders');
+        expect(target).toEqual({ form: 'serviceBus', contract: 'queue' });
+
+        // The edit form shows the locked fields with their existing values (and blank secret inputs);
+        // even if their inputs held other values, saving must not send them.
+        ctx.daemon.serviceEndpointsGet.mockResolvedValueOnce({ endpoint: { ...QUEUE_DTO, name: 'orders-v2' } });
+        await ctx.panel.handleMessage(serviceBusFormMessage('queue', {
+            name: 'orders-v2',
+            namespaceAddress: 'sb://changed.servicebus.windows.net/',
+            path: 'changed',
+            authType: 'SASToken',
+            sasKeyName: 'changed',
+            sasKey: 'B'.repeat(44),
+            sasToken: 'SharedAccessSignature sr=changed',
+            messageFormat: 'Json',
+            userClaim: 'None',
+            description: 'new text',
+        }, String(detail.id)));
+
+        expect(ctx.errors()).toEqual([]);
+        const [id, fields, env] = ctx.daemon.serviceEndpointsUpdate.mock.calls[0];
+        expect(id).toBe(QUEUE_ID);
+        expect(fields).toEqual({ name: 'orders-v2', description: 'new text' });
+        expectAcceptedByDaemon(UPDATE, { id, ...fields, environmentUrl: env });
+
+        const updated = ctx.posted().filter((m: any) => m.command === 'nodeUpdated');
+        expect(updated).toEqual([{ command: 'nodeUpdated', node: { id: node.id, name: 'orders-v2', nodeType: 'serviceEndpoint' } }]);
+        expect(node.id).toBe(`serviceendpoint:${QUEUE_ID}`);
+    });
+
+    it('drops a read-only field even when the posted update message carries it', async () => {
+        const { daemon, panel, errors } = open();
+
+        await panel.handleMessage({
+            command: 'updateEntity', entityType: 'serviceendpoint_topic', id: QUEUE_ID,
+            fields: {
+                name: 'n', description: 'd', namespaceAddress: 'sb://x/', path: 'p', authType: 'SASKey',
+                sasKeyName: 'k', sasKey: 'B'.repeat(44), sasToken: 't', messageFormat: 'Json', userClaim: 'None',
+            },
+        });
+
+        expect(errors()).toEqual([]);
+        expect(daemon.serviceEndpointsUpdate.mock.calls[0][1]).toEqual({ name: 'n', description: 'd' });
+    });
+
+    it('registers a queue without the description the create form hides, even when the message carries one', async () => {
+        const { daemon, panel, errors } = open();
+
+        // As the form would build it if a description were typed: the builder leaves it out.
+        const built = serviceBusFormMessage('queue', serviceBusValues('queue', { description: 'typed anyway' }));
+        expect(built.fields).not.toHaveProperty('description');
+        await panel.handleMessage(built);
+        // And as a message carrying it (an older webview): the host still leaves it out.
+        await panel.handleMessage({ ...built, fields: { ...built.fields, description: 'smuggled' } });
+
+        expect(errors()).toEqual([]);
+        expect(daemon.serviceEndpointsRegister).toHaveBeenCalledTimes(2);
+        for (const [fields] of daemon.serviceEndpointsRegister.mock.calls) {
+            expect(fields).not.toHaveProperty('description');
+            expectAcceptedByDaemon(REGISTER, fields);
+        }
+    });
+
+    it('offers no edit action for contracts the panel has no form for, or without an id', () => {
+        expect(serviceEndpointEditTarget({ ...QUEUE_DTO, contractType: 'OneWay' })).toBeUndefined();
+        expect(serviceEndpointEditTarget({ ...QUEUE_DTO, contractType: 'TwoWay' })).toBeUndefined();
+        expect(serviceEndpointEditTarget({ ...QUEUE_DTO, id: '' })).toBeUndefined();
+        expect(serviceEndpointEditTarget({ ...QUEUE_DTO, contractType: 'Topic' })).toEqual({ form: 'serviceBus', contract: 'topic' });
+        expect(serviceEndpointEditTarget({ ...QUEUE_DTO, contractType: 'EventHub' })).toEqual({ form: 'serviceBus', contract: 'eventhub' });
+    });
+});
+
+describe('Service endpoint form field access (#1860 round 2)', () => {
+    function accessOf<F extends string>(fields: readonly F[], fn: (f: F, isUpdate: boolean) => string, isUpdate: boolean) {
+        return Object.fromEntries(fields.map(f => [f, fn(f, isUpdate)])) as Record<string, string>;
+    }
+
+    it('hides on the Service Bus create form exactly the fields register cannot save', () => {
+        const access = accessOf(Object.keys(SERVICE_BUS_FORM_FIELDS) as ServiceBusFormField[], serviceBusFieldAccess, false);
+        expect(Object.keys(access).filter(f => access[f] === 'hidden')).toEqual(['description']);
+        expect(Object.keys(access).filter(f => access[f] === 'readOnly')).toEqual([]);
+    });
+
+    it('locks on the Service Bus edit form every field update cannot save, and the auth type that goes with them', () => {
+        const access = accessOf(Object.keys(SERVICE_BUS_FORM_FIELDS) as ServiceBusFormField[], serviceBusFieldAccess, true);
+        expect(Object.keys(access).filter(f => access[f] === 'editable')).toEqual(['name', 'description']);
+        expect(Object.keys(access).filter(f => access[f] === 'readOnly')).toEqual([
+            'namespaceAddress', 'path', 'authType', 'sasKeyName', 'sasKey', 'sasToken', 'messageFormat', 'userClaim',
+        ]);
+    });
+
+    it('hides and locks nothing on the webhook forms: register and update can save every field', () => {
+        for (const isUpdate of [false, true]) {
+            const access = accessOf(Object.keys(WEBHOOK_FORM_FIELDS) as WebhookFormField[], webhookFieldAccess, isUpdate);
+            expect(Object.values(access).every(a => a === 'editable')).toBe(true);
+        }
     });
 });
 

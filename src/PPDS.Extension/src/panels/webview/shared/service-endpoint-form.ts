@@ -1,9 +1,10 @@
 /**
  * One source of truth for the Plugins panel's service endpoint forms: the entity type each form
- * posts, the message it builds, and how the host turns that message into the daemon's
- * `serviceEndpoints/register` and `serviceEndpoints/update` named parameters.
+ * posts, which fields each form shows, hides or locks, the message it builds on save, and how the
+ * host turns that message into the daemon's `serviceEndpoints/register` and `serviceEndpoints/update`
+ * named parameters.
  *
- * The webview and the host both import this module, so the discriminator cannot drift apart again.
+ * The webview and the host both import this module, so the form and the RPC mapping cannot drift apart.
  */
 import type { PluginsPanelWebviewToHost } from './message-types.js';
 
@@ -33,6 +34,87 @@ export function isServiceEndpointEntityType(entityType: string): entityType is S
     return CONTRACT_TYPE_BY_ENTITY_TYPE.has(entityType);
 }
 
+/** The Plugins tree's node id for a service endpoint or webhook (the daemon's id is a bare GUID). */
+export function serviceEndpointNodeId(endpointId: string): string {
+    return `serviceendpoint:${endpointId}`;
+}
+
+/**
+ * Which update form the panel's Update action opens for a service endpoint detail
+ * (the `serviceEndpoints/get` DTO). Contracts the panel has no form for (OneWay, TwoWay, Rest) get none.
+ */
+export function serviceEndpointEditTarget(
+    detail: Record<string, unknown> | null | undefined,
+): { form: 'webhook' } | { form: 'serviceBus'; contract: ServiceBusContract } | undefined {
+    if (!detail || typeof detail['id'] !== 'string' || detail['id'] === '') return undefined;
+    if (detail['isWebhook'] === true || detail['contractType'] === 'Webhook') return { form: 'webhook' };
+    switch (detail['contractType']) {
+        case 'Queue': return { form: 'serviceBus', contract: 'queue' };
+        case 'Topic': return { form: 'serviceBus', contract: 'topic' };
+        case 'EventHub': return { form: 'serviceBus', contract: 'eventhub' };
+        default: return undefined;
+    }
+}
+
+// ── Field access: what each form shows, hides or locks ──────────────────────
+
+/**
+ * Parameters the daemon's methods can save (RpcMethodHandler.ServiceEndpoints.cs; the extension's
+ * tests read that file and fail if these drift). environmentUrl and profileName are added by the client.
+ */
+export const REGISTER_PARAMETERS: readonly string[] = [
+    'name', 'contractType', 'url', 'namespaceAddress', 'path', 'authType', 'authValue',
+    'sasKeyName', 'sasKey', 'sasToken', 'messageFormat', 'userClaim',
+];
+export const UPDATE_PARAMETERS: readonly string[] = ['name', 'description', 'url', 'authType', 'authValue'];
+
+/** Each webhook form field and the daemon parameter it is saved as. */
+export const WEBHOOK_FORM_FIELDS = {
+    name: 'name',
+    url: 'url',
+    authType: 'authType',
+    value: 'authValue',
+    keyValuePairs: 'authValue',
+} as const;
+export type WebhookFormField = keyof typeof WEBHOOK_FORM_FIELDS;
+
+/** Each Service Bus form field and the daemon parameter it is saved as. */
+export const SERVICE_BUS_FORM_FIELDS = {
+    name: 'name',
+    namespaceAddress: 'namespaceAddress',
+    path: 'path',
+    authType: 'authType',
+    sasKeyName: 'sasKeyName',
+    sasKey: 'sasKey',
+    sasToken: 'sasToken',
+    messageFormat: 'messageFormat',
+    userClaim: 'userClaim',
+    description: 'description',
+} as const;
+export type ServiceBusFormField = keyof typeof SERVICE_BUS_FORM_FIELDS;
+
+/**
+ * editable: shown and saved. hidden: not shown on a create form, because register cannot save it.
+ * readOnly: shown with its existing value on an edit form but never saved, because update cannot save it.
+ */
+export type FieldAccess = 'editable' | 'readOnly' | 'hidden';
+
+function accessFor(parameter: string, isUpdate: boolean): FieldAccess {
+    if (isUpdate) return UPDATE_PARAMETERS.includes(parameter) ? 'editable' : 'readOnly';
+    return REGISTER_PARAMETERS.includes(parameter) ? 'editable' : 'hidden';
+}
+
+export function webhookFieldAccess(field: WebhookFormField, isUpdate: boolean): FieldAccess {
+    return accessFor(WEBHOOK_FORM_FIELDS[field], isUpdate);
+}
+
+export function serviceBusFieldAccess(field: ServiceBusFormField, isUpdate: boolean): FieldAccess {
+    // update accepts authType, but not the SAS key or token that must go with it, so changing a
+    // Service Bus endpoint's auth type there would leave it without credentials: locked with them.
+    if (isUpdate && field === 'authType') return 'readOnly';
+    return accessFor(SERVICE_BUS_FORM_FIELDS[field], isUpdate);
+}
+
 /** Message format options, valued with the names the daemon maps (BinaryXML, TextXML, Json). */
 export function serviceBusMessageFormatOptions(contract: ServiceBusContract): { value: string; label: string }[] {
     const formats = [
@@ -43,6 +125,8 @@ export function serviceBusMessageFormatOptions(contract: ServiceBusContract): { 
     // Event Hub does not support .NET Binary.
     return contract === 'eventhub' ? formats.slice(1) : formats;
 }
+
+// ── Messages the forms post on save ─────────────────────────────────────────
 
 type EntityMessage = Extract<PluginsPanelWebviewToHost, { command: 'registerEntity' | 'updateEntity' }>;
 
@@ -63,24 +147,30 @@ export interface WebhookFormValues {
     pairs: { key: string; value: string }[];
 }
 
-/** Builds the message the webhook form posts on submit. */
+/** Builds the message the webhook form posts on save (existingId set: the edit form). */
 export function webhookFormMessage(values: WebhookFormValues, existingId?: string): EntityMessage {
-    const fields: Record<string, unknown> = {
+    const isUpdate = existingId !== undefined;
+    const all: Record<WebhookFormField, unknown> = {
         name: values.name.trim(),
         url: values.url.trim(),
         authType: values.authType,
-    };
-    if (values.authType === 'WebhookKey') {
-        fields['value'] = values.webhookKey;
-    } else {
-        fields['keyValuePairs'] = values.pairs
+        value: values.webhookKey,
+        keyValuePairs: values.pairs
             .map(p => ({ key: p.key.trim(), value: p.value.trim() }))
-            .filter(p => p.key);
+            .filter(p => p.key),
+    };
+    // Only the secret input that belongs to the chosen auth type is sent.
+    if (values.authType === 'WebhookKey') delete (all as Partial<typeof all>).keyValuePairs;
+    else delete (all as Partial<typeof all>).value;
+
+    const fields: Record<string, unknown> = {};
+    for (const [field, value] of Object.entries(all)) {
+        if (webhookFieldAccess(field as WebhookFormField, isUpdate) === 'editable') fields[field] = value;
     }
     return entityMessage(SERVICE_ENDPOINT_KINDS.webhook.entityType, fields, existingId);
 }
 
-/** Raw values read from the Service Bus form's inputs. */
+/** Raw values read from the Service Bus form's inputs (locked inputs included; they are dropped here). */
 export interface ServiceBusFormValues {
     name: string;
     namespaceAddress: string;
@@ -94,13 +184,14 @@ export interface ServiceBusFormValues {
     description: string;
 }
 
-/** Builds the message the Service Bus (queue, topic or event hub) form posts on submit. */
+/** Builds the message the Service Bus (queue, topic or event hub) form posts on save (existingId set: the edit form). */
 export function serviceBusFormMessage(
     contract: ServiceBusContract,
     values: ServiceBusFormValues,
     existingId?: string,
 ): EntityMessage {
-    const fields: Record<string, unknown> = {
+    const isUpdate = existingId !== undefined;
+    const all: Partial<Record<ServiceBusFormField, string>> = {
         name: values.name.trim(),
         namespaceAddress: values.namespaceAddress.trim(),
         path: values.path.trim(),
@@ -110,13 +201,20 @@ export function serviceBusFormMessage(
         description: values.description.trim(),
     };
     if (values.authType === 'SASKey') {
-        fields['sasKeyName'] = values.sasKeyName.trim();
-        fields['sasKey'] = values.sasKey.trim();
+        all.sasKeyName = values.sasKeyName.trim();
+        all.sasKey = values.sasKey.trim();
     } else {
-        fields['sasToken'] = values.sasToken.trim();
+        all.sasToken = values.sasToken.trim();
+    }
+
+    const fields: Record<string, unknown> = {};
+    for (const [field, value] of Object.entries(all)) {
+        if (serviceBusFieldAccess(field as ServiceBusFormField, isUpdate) === 'editable') fields[field] = value;
     }
     return entityMessage(SERVICE_ENDPOINT_KINDS[contract].entityType, fields, existingId);
 }
+
+// ── Host side: message fields to daemon parameters ──────────────────────────
 
 function escapeXmlAttribute(value: string): string {
     return value
@@ -154,8 +252,8 @@ function setIfPresent(target: Record<string, unknown>, key: string, value: unkno
 /**
  * Adapts a service endpoint form's fields to the named parameters of the daemon's
  * `serviceEndpoints/register` (isUpdate false) or `serviceEndpoints/update` (isUpdate true).
- * Only parameters the daemon method declares are returned: the daemon rejects a request that
- * carries any other name.
+ * A field the form hides or locks in that mode is never passed on, whatever the message carries,
+ * and only parameters the daemon method declares are returned (it rejects a request with any other name).
  */
 export function serviceEndpointRpcFields(
     entityType: ServiceEndpointEntityType,
@@ -163,35 +261,31 @@ export function serviceEndpointRpcFields(
     isUpdate: boolean,
 ): Record<string, unknown> {
     const result: Record<string, unknown> = {};
-    const isWebhook = entityType === SERVICE_ENDPOINT_KINDS.webhook.entityType;
 
-    setIfPresent(result, 'name', fields['name']);
-
-    if (isWebhook) {
+    if (entityType === SERVICE_ENDPOINT_KINDS.webhook.entityType) {
+        const editable = (field: WebhookFormField) => webhookFieldAccess(field, isUpdate) === 'editable';
         if (!isUpdate) result['contractType'] = SERVICE_ENDPOINT_KINDS.webhook.contractType;
-        setIfPresent(result, 'url', fields['url']);
-        setIfPresent(result, 'authType', fields['authType']);
-        setIfPresent(result, 'authValue', webhookAuthValue(fields));
+        for (const field of ['name', 'url', 'authType'] as const) {
+            if (editable(field)) setIfPresent(result, WEBHOOK_FORM_FIELDS[field], fields[field]);
+        }
+        if (editable('value') && editable('keyValuePairs')) setIfPresent(result, 'authValue', webhookAuthValue(fields));
         return result;
     }
 
-    if (isUpdate) {
-        // serviceEndpoints/update accepts name, description, url, authType and authValue only;
-        // a Service Bus endpoint's namespace, path, SAS values, format and claim are not updatable there.
-        // The form is preloaded with the current description, so a blank one is sent: it clears it.
-        if (typeof fields['description'] === 'string') result['description'] = fields['description'];
-        return result;
-    }
-
-    result['contractType'] = CONTRACT_TYPE_BY_ENTITY_TYPE.get(entityType);
-    for (const key of ['namespaceAddress', 'path', 'authType', 'messageFormat', 'userClaim']) {
-        setIfPresent(result, key, fields[key]);
-    }
-    if (fields['authType'] === 'SASKey') {
-        setIfPresent(result, 'sasKeyName', fields['sasKeyName']);
-        setIfPresent(result, 'sasKey', fields['sasKey']);
-    } else {
-        setIfPresent(result, 'sasToken', fields['sasToken']);
+    if (!isUpdate) result['contractType'] = CONTRACT_TYPE_BY_ENTITY_TYPE.get(entityType);
+    const authType = fields['authType'];
+    for (const field of Object.keys(SERVICE_BUS_FORM_FIELDS) as ServiceBusFormField[]) {
+        if (serviceBusFieldAccess(field, isUpdate) !== 'editable') continue;
+        // Only the SAS values that belong to the chosen auth type are sent.
+        if ((field === 'sasKeyName' || field === 'sasKey') && authType !== 'SASKey') continue;
+        if (field === 'sasToken' && authType === 'SASKey') continue;
+        const parameter = SERVICE_BUS_FORM_FIELDS[field];
+        if (field === 'description') {
+            // The edit form is preloaded with the current description, so a blank one is sent: it clears it.
+            if (typeof fields[field] === 'string') result[parameter] = fields[field];
+        } else {
+            setIfPresent(result, parameter, fields[field]);
+        }
     }
     return result;
 }
