@@ -24,6 +24,14 @@ public static class RolesCommandGroup
     };
 
     /// <summary>
+    /// Business unit (name or ID) that narrows a role name, for the commands that take one role.
+    /// </summary>
+    public static readonly Option<string?> BusinessUnitOption = new("--business-unit")
+    {
+        Description = "Business unit (name or ID) of the role, when the role is given by name"
+    };
+
+    /// <summary>
     /// Creates the roles command group.
     /// </summary>
     public static Command Create()

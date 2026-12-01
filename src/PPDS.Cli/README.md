@@ -772,6 +772,8 @@ Manage security roles.
 | `ppds roles assign <role> --user <user>` | Assign a role to a user |
 | `ppds roles remove <role> --user <user>` | Remove a role from a user |
 
+A role is given by id or by exact name. `assign` looks a name up among the roles of the user's business unit, `remove` among the roles the user holds, and `show` among root roles; `--business-unit <name or id>` narrows a name to one business unit instead. A name that matches more than one role is refused, listing the matches, and nothing is changed: name the role by id, or add `--business-unit`.
+
 ### `ppds plugin-traces`
 
 Browse and manage plugin trace logs for debugging plugin executions.

@@ -40,6 +40,10 @@ public interface IUserService
     /// <param name="domainName">The domain name of the user.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The user info, or null if not found.</returns>
+    /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
+    /// <see cref="PPDS.Cli.Infrastructure.Errors.ErrorCodes.Validation.NameMatchesMultipleRecords"/> when more than
+    /// one user has the domain name.
+    /// </exception>
     Task<UserInfo?> GetByDomainNameAsync(
         string domainName,
         CancellationToken cancellationToken = default);
@@ -92,6 +96,9 @@ public sealed record UserInfo
 
     /// <summary>Gets the Azure AD object ID.</summary>
     public Guid? AzureActiveDirectoryObjectId { get; init; }
+
+    /// <summary>Gets the business unit ID.</summary>
+    public Guid? BusinessUnitId { get; init; }
 
     /// <summary>Gets the business unit name.</summary>
     public string? BusinessUnitName { get; init; }

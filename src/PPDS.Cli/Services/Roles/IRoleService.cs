@@ -33,13 +33,58 @@ public interface IRoleService
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Gets a specific role by name.
+    /// Resolves the role a command names, for reading it. A role id names one role. A name must match exactly one
+    /// root role, or exactly one role of <paramref name="businessUnit"/> when it is given.
     /// </summary>
-    /// <param name="name">The role name.</param>
+    /// <param name="role">A role id or an exact role name.</param>
+    /// <param name="businessUnit">Optional business unit name or id that narrows a role name.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>The role info, or null if not found.</returns>
-    Task<RoleInfo?> GetByNameAsync(
-        string name,
+    /// <returns>The role info, or null if no role matches.</returns>
+    /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
+    /// <see cref="PPDS.Cli.Infrastructure.Errors.ErrorCodes.Validation.NameMatchesMultipleRecords"/> when the name
+    /// matches more than one role.
+    /// </exception>
+    Task<RoleInfo?> ResolveAsync(
+        string role,
+        string? businessUnit = null,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Resolves the role to assign to <paramref name="user"/>. A role id names one role. A name must match exactly
+    /// one role of the user's business unit, or of <paramref name="businessUnit"/> when it is given.
+    /// </summary>
+    /// <param name="role">A role id or an exact role name.</param>
+    /// <param name="user">The user the role is for.</param>
+    /// <param name="businessUnit">Optional business unit name or id that narrows a role name.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The role info, or null if no role matches.</returns>
+    /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
+    /// <see cref="PPDS.Cli.Infrastructure.Errors.ErrorCodes.Validation.NameMatchesMultipleRecords"/> when the name
+    /// matches more than one role.
+    /// </exception>
+    Task<RoleInfo?> ResolveForAssignAsync(
+        string role,
+        UserInfo user,
+        string? businessUnit = null,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Resolves the role to remove from <paramref name="user"/>. A role id names one role. A name must match exactly
+    /// one role the user holds, of <paramref name="businessUnit"/> when it is given.
+    /// </summary>
+    /// <param name="role">A role id or an exact role name.</param>
+    /// <param name="user">The user the role is removed from.</param>
+    /// <param name="businessUnit">Optional business unit name or id that narrows a role name.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The role info, or null if the user holds no role that matches.</returns>
+    /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
+    /// <see cref="PPDS.Cli.Infrastructure.Errors.ErrorCodes.Validation.NameMatchesMultipleRecords"/> when the name
+    /// matches more than one role.
+    /// </exception>
+    Task<RoleInfo?> ResolveForRemoveAsync(
+        string role,
+        UserInfo user,
+        string? businessUnit = null,
         CancellationToken cancellationToken = default);
 
     /// <summary>

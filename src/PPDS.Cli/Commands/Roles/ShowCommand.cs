@@ -17,12 +17,13 @@ public static class ShowCommand
     {
         var roleArgument = new Argument<string>("role")
         {
-            Description = "Role ID (GUID) or name"
+            Description = "Role ID (GUID) or name. A name must match exactly one root role, or one role of --business-unit"
         };
 
         var command = new Command("show", "Show role details and assigned users")
         {
             roleArgument,
+            RolesCommandGroup.BusinessUnitOption,
             RolesCommandGroup.ProfileOption,
             RolesCommandGroup.EnvironmentOption
         };
@@ -32,11 +33,12 @@ public static class ShowCommand
         command.SetAction(async (parseResult, cancellationToken) =>
         {
             var role = parseResult.GetValue(roleArgument)!;
+            var businessUnit = parseResult.GetValue(RolesCommandGroup.BusinessUnitOption);
             var profile = parseResult.GetValue(RolesCommandGroup.ProfileOption);
             var environment = parseResult.GetValue(RolesCommandGroup.EnvironmentOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
-            return await ExecuteAsync(role, profile, environment, globalOptions, cancellationToken);
+            return await ExecuteAsync(role, businessUnit, profile, environment, globalOptions, cancellationToken);
         });
 
         return command;
@@ -44,6 +46,7 @@ public static class ShowCommand
 
     private static async Task<int> ExecuteAsync(
         string role,
+        string? businessUnit,
         string? profile,
         string? environment,
         GlobalOptionValues globalOptions,
@@ -64,22 +67,14 @@ public static class ShowCommand
             var roleService = serviceProvider.GetRequiredService<IRoleService>();
             var connectionInfo = serviceProvider.GetRequiredService<ResolvedConnectionInfo>();
 
-            // Try to parse as GUID first, then as name
-            RoleInfo? roleInfo;
-            if (Guid.TryParse(role, out var roleId))
-            {
-                roleInfo = await roleService.GetByIdAsync(roleId, cancellationToken);
-            }
-            else
-            {
-                roleInfo = await roleService.GetByNameAsync(role, cancellationToken);
-            }
+            // An id, or a name that matches exactly one role; several matches are refused (#1937)
+            var roleInfo = await roleService.ResolveAsync(role, businessUnit, cancellationToken);
 
             if (roleInfo == null)
             {
                 var error = new StructuredError(
                     ErrorCodes.Operation.NotFound,
-                    $"Role '{role}' not found.",
+                    businessUnit is null ? $"Role '{role}' not found." : $"Role '{role}' not found in business unit '{businessUnit}'.",
                     null,
                     role);
                 writer.WriteError(error);

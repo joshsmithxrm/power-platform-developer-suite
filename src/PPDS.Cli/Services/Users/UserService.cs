@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
+using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Roles;
 using PPDS.Dataverse.Generated;
 using PPDS.Dataverse.Models;
@@ -156,13 +157,28 @@ public class UserService : IUserService
 
         var query = new QueryExpression(SystemUser.EntityLogicalName)
         {
-            ColumnSet = new ColumnSet(true),
-            TopCount = 1
+            ColumnSet = new ColumnSet(true)
         };
         query.Criteria.AddCondition(SystemUser.Fields.DomainName, ConditionOperator.Equal, domainName);
 
         var result = await client.RetrieveMultipleAsync(query, cancellationToken);
-        return result.Entities.FirstOrDefault() is { } user ? MapToUserInfo(user) : null;
+        if (result.Entities.Count > 1)
+        {
+            // Name each match by full name and business unit; the ids go in the context, not the message (#1937).
+            var users = result.Entities.Select(MapToUserInfo).ToList();
+            static string Describe(UserInfo u) => $"'{u.FullName}' in business unit '{u.BusinessUnitName}'";
+            throw new PpdsException(
+                ErrorCodes.Validation.NameMatchesMultipleRecords,
+                $"The domain name '{domainName}' matches {users.Count} users, so it does not name one user. " +
+                "Nothing was changed. Matches: " + string.Join("; ", users.Select(Describe)) + ". " +
+                "Name the user by id (the ids are in the error details).",
+                new Dictionary<string, object>
+                {
+                    [ExceptionMapper.MatchesContextKey] = string.Join("; ", users.Select(u => $"{u.Id:D} {Describe(u)}"))
+                });
+        }
+
+        return result.Entities.Count == 1 ? MapToUserInfo(result.Entities[0]) : null;
     }
 
     /// <inheritdoc />
@@ -218,6 +234,7 @@ public class UserService : IUserService
                 ? name
                 : accessModeValue?.ToString(),
             AzureActiveDirectoryObjectId = user.GetAttributeValue<Guid?>(SystemUser.Fields.AzureActiveDirectoryObjectId),
+            BusinessUnitId = businessUnit?.Id,
             BusinessUnitName = businessUnit?.Name,
             CreatedOn = user.GetAttributeValue<DateTime?>(SystemUser.Fields.CreatedOn),
             ModifiedOn = user.GetAttributeValue<DateTime?>(SystemUser.Fields.ModifiedOn)

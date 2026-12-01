@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
+using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Services.Users;
 using PPDS.Dataverse.Generated;
@@ -22,6 +23,11 @@ public class RoleService : IRoleService
     private readonly IDataverseConnectionPool _pool;
     private readonly IShakedownGuard _guard;
     private readonly ILogger<RoleService> _logger;
+
+    // The businessunit table has no early-bound class in PPDS.Dataverse.Generated.
+    private const string BusinessUnitEntity = "businessunit";
+    private const string BusinessUnitIdField = "businessunitid";
+    private const string BusinessUnitNameField = "name";
 
     private static readonly Dictionary<int, string> AccessModeNames = new()
     {
@@ -116,23 +122,182 @@ public class RoleService : IRoleService
     }
 
     /// <inheritdoc />
-    public async Task<RoleInfo?> GetByNameAsync(
-        string name,
+    public Task<RoleInfo?> ResolveAsync(
+        string role,
+        string? businessUnit = null,
         CancellationToken cancellationToken = default)
     {
-        await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
+        var scope = businessUnit is null ? "among root roles" : $"in business unit '{businessUnit}'";
+        return ResolveCoreAsync(role, businessUnit, defaultBusinessUnitId: null, heldByUserId: null, scope, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public Task<RoleInfo?> ResolveForAssignAsync(
+        string role,
+        UserInfo user,
+        string? businessUnit = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+
+        // In the default (hierarchical) model a user is assigned a role of their own business unit; a role of
+        // another business unit is chosen explicitly (--business-unit or an id), as the platform's own UI does
+        // when record ownership across business units is on. Roles are copied into child business units, so the
+        // user's business unit holds its own copy of each role inherited from above it.
+        Guid? defaultBusinessUnitId = null;
+        string scope;
+        if (businessUnit is not null)
+        {
+            scope = $"in business unit '{businessUnit}'";
+        }
+        else if (Guid.TryParse(role, out _))
+        {
+            scope = string.Empty;
+        }
+        else
+        {
+            defaultBusinessUnitId = user.BusinessUnitId ?? throw new PpdsException(
+                ErrorCodes.Operation.Dependency,
+                "The user's business unit could not be read, so a role name cannot be resolved for them. " +
+                "Name the role by id, or by name with --business-unit. Nothing was changed.");
+            scope = $"in business unit '{user.BusinessUnitName}', the user's business unit";
+        }
+
+        return ResolveCoreAsync(role, businessUnit, defaultBusinessUnitId, heldByUserId: null, scope, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public Task<RoleInfo?> ResolveForRemoveAsync(
+        string role,
+        UserInfo user,
+        string? businessUnit = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+
+        var scope = $"among the roles user '{user.FullName ?? user.DomainName}' holds" +
+                    (businessUnit is null ? string.Empty : $" in business unit '{businessUnit}'");
+        return ResolveCoreAsync(role, businessUnit, defaultBusinessUnitId: null, heldByUserId: user.Id, scope, cancellationToken);
+    }
+
+    /// <summary>
+    /// Resolves a role id, or a role name that must match exactly one role in the given scope: the business unit
+    /// named by <paramref name="businessUnit"/> (a name or an id), else <paramref name="defaultBusinessUnitId"/>,
+    /// else root roles only; and, when <paramref name="heldByUserId"/> is set, only roles that user holds.
+    /// A name that matches several roles is refused with <see cref="ErrorCodes.Validation.NameMatchesMultipleRecords"/>.
+    /// </summary>
+    private async Task<RoleInfo?> ResolveCoreAsync(
+        string role,
+        string? businessUnit,
+        Guid? defaultBusinessUnitId,
+        Guid? heldByUserId,
+        string scope,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(role))
+        {
+            throw new PpdsValidationException("role", "A role id or name is required.");
+        }
+
+        if (businessUnit is not null && string.IsNullOrWhiteSpace(businessUnit))
+        {
+            throw new PpdsValidationException("business-unit", "--business-unit needs a business unit name or id.");
+        }
+
+        if (Guid.TryParse(role, out var roleId))
+        {
+            if (businessUnit is not null)
+            {
+                throw new PpdsValidationException("business-unit",
+                    "--business-unit narrows a role name; a role id already names one role. Give the id alone. Nothing was changed.");
+            }
+
+            return await GetByIdAsync(roleId, cancellationToken);
+        }
 
         var query = new QueryExpression(Role.EntityLogicalName)
         {
-            ColumnSet = new ColumnSet(true),
-            TopCount = 1
+            ColumnSet = new ColumnSet(
+                Role.Fields.RoleId,
+                Role.Fields.Name,
+                Role.Fields.Description,
+                Role.Fields.BusinessUnitId,
+                Role.Fields.ParentRoleId,
+                Role.Fields.IsManaged,
+                Role.Fields.IsCustomizable,
+                Role.Fields.CreatedOn,
+                Role.Fields.ModifiedOn)
         };
-        query.Criteria.AddCondition(Role.Fields.Name, ConditionOperator.Equal, name);
-        // Only get root roles (not inherited business unit copies)
-        query.Criteria.AddCondition(Role.Fields.ParentRoleId, ConditionOperator.Null);
+        query.Criteria.AddCondition(Role.Fields.Name, ConditionOperator.Equal, role);
 
-        var result = await client.RetrieveMultipleAsync(query, cancellationToken);
-        return result.Entities.FirstOrDefault() is { } role ? MapToRoleInfo(role) : null;
+        if (businessUnit is not null)
+        {
+            if (Guid.TryParse(businessUnit, out var businessUnitId))
+            {
+                query.Criteria.AddCondition(Role.Fields.BusinessUnitId, ConditionOperator.Equal, businessUnitId);
+            }
+            else
+            {
+                var unit = query.AddLink(BusinessUnitEntity, Role.Fields.BusinessUnitId, BusinessUnitIdField);
+                unit.LinkCriteria.AddCondition(BusinessUnitNameField, ConditionOperator.Equal, businessUnit);
+            }
+        }
+        else if (defaultBusinessUnitId is { } defaultId)
+        {
+            query.Criteria.AddCondition(Role.Fields.BusinessUnitId, ConditionOperator.Equal, defaultId);
+        }
+        else if (heldByUserId is null)
+        {
+            // Only root roles (not inherited business unit copies), as `roles list` shows them
+            query.Criteria.AddCondition(Role.Fields.ParentRoleId, ConditionOperator.Null);
+        }
+
+        if (heldByUserId is { } userId)
+        {
+            var held = query.AddLink(SystemUserRoles.EntityLogicalName, Role.Fields.RoleId, SystemUserRoles.Fields.RoleId);
+            held.LinkCriteria.AddCondition(SystemUserRoles.Fields.SystemUserId, ConditionOperator.Equal, userId);
+        }
+
+        EntityCollection result;
+        await using (var client = await _pool.GetClientAsync(cancellationToken: cancellationToken))
+        {
+            result = await client.RetrieveMultipleAsync(query, cancellationToken);
+        }
+
+        return result.Entities.Count switch
+        {
+            0 => null,
+            1 => MapToRoleInfo(result.Entities[0]),
+            _ => throw AmbiguousRoleName(role, scope, result.Entities)
+        };
+    }
+
+    /// <summary>
+    /// The refusal for a role name that matches several roles. The message lists each match by name and business unit
+    /// and says how to name one; the ids are in the <c>matches</c> context entry, never in the message.
+    /// </summary>
+    private static PpdsException AmbiguousRoleName(string name, string scope, IReadOnlyList<Entity> matches)
+    {
+        static string Describe(Entity role) =>
+            $"'{role.GetAttributeValue<string>(Role.Fields.Name)}' in business unit " +
+            $"'{role.GetAttributeValue<EntityReference>(Role.Fields.BusinessUnitId)?.Name ?? "(unknown)"}'" +
+            (role.GetAttributeValue<EntityReference>(Role.Fields.ParentRoleId) is null
+                ? string.Empty
+                : " (inherited from a parent business unit)");
+
+        var message =
+            $"The role name '{name}' matches {matches.Count} roles {scope}, so it does not name one role. " +
+            "Nothing was changed. Matches: " + string.Join("; ", matches.Select(Describe)) + ". " +
+            "Name one exactly: by its role id (the ids are in the error details), or by name with " +
+            "--business-unit <business unit> when the matches are in different business units.";
+
+        return new PpdsException(
+            ErrorCodes.Validation.NameMatchesMultipleRecords,
+            message,
+            new Dictionary<string, object>
+            {
+                [ExceptionMapper.MatchesContextKey] =string.Join("; ", matches.Select(m => $"{m.Id:D} {Describe(m)}"))
+            });
     }
 
     /// <inheritdoc />

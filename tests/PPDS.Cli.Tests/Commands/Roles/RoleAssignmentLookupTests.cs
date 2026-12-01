@@ -1,0 +1,537 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
+using PPDS.Cli.Commands.Roles;
+using PPDS.Cli.Infrastructure;
+using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Services.Roles;
+using PPDS.Cli.Services.Users;
+using PPDS.Cli.Tests.Services.Shared;
+using PPDS.Cli.Tests.TestHelpers;
+using PPDS.Dataverse.Client;
+using PPDS.Dataverse.Pooling;
+using Xunit;
+
+namespace PPDS.Cli.Tests.Commands.Roles;
+
+/// <summary>
+/// <c>roles assign</c> and <c>roles remove</c> end to end over an in-memory Dataverse: a role name or a domain name
+/// that matches more than one record is refused before any write, and a name resolves in the scope the platform uses
+/// (#1937). The fake answers each query from its conditions, so the same tests run against any query shape.
+/// </summary>
+[Trait("Category", "Unit")]
+[Collection(nameof(ConsoleCaptureCollection))]
+public sealed class RoleAssignmentLookupTests
+{
+    private static readonly Guid Contoso = Guid.Parse("b0000000-0000-0000-0000-000000000001");
+    private static readonly Guid East = Guid.Parse("b0000000-0000-0000-0000-000000000002");
+    private static readonly Guid West = Guid.Parse("b0000000-0000-0000-0000-000000000003");
+
+    // "Salesperson" is a root role of Contoso (copied into East and West) and also a root role created in East,
+    // so business unit East holds two roles of that name.
+    private static readonly Guid SalesContoso = Guid.Parse("a0000000-0000-0000-0000-000000000001");
+    private static readonly Guid SalesContosoInEast = Guid.Parse("a0000000-0000-0000-0000-000000000002");
+    private static readonly Guid SalesContosoInWest = Guid.Parse("a0000000-0000-0000-0000-000000000003");
+    private static readonly Guid SalesEast = Guid.Parse("a0000000-0000-0000-0000-000000000004");
+
+    // "Planner" is a root role created in West and another created in East (West's is stored first).
+    private static readonly Guid PlannerWest = Guid.Parse("a0000000-0000-0000-0000-000000000011");
+    private static readonly Guid PlannerEast = Guid.Parse("a0000000-0000-0000-0000-000000000012");
+
+    // "Auditor" is one root role of Contoso, copied into East and West.
+    private static readonly Guid AuditorContoso = Guid.Parse("a0000000-0000-0000-0000-000000000021");
+    private static readonly Guid AuditorInEast = Guid.Parse("a0000000-0000-0000-0000-000000000022");
+    private static readonly Guid AuditorInWest = Guid.Parse("a0000000-0000-0000-0000-000000000023");
+
+    private static readonly Guid Ann = Guid.Parse("c0000000-0000-0000-0000-000000000001"); // in East
+    private static readonly Guid Ben = Guid.Parse("c0000000-0000-0000-0000-000000000002"); // in Contoso
+    private static readonly Guid Dup1 = Guid.Parse("c0000000-0000-0000-0000-000000000003");
+    private static readonly Guid Dup2 = Guid.Parse("c0000000-0000-0000-0000-000000000004");
+
+    private static readonly Regex GuidPattern = new(
+        "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", RegexOptions.Compiled);
+
+    private readonly FakeDataverse _dataverse = new();
+
+    public RoleAssignmentLookupTests()
+    {
+        _dataverse.BusinessUnit(Contoso, "Contoso");
+        _dataverse.BusinessUnit(East, "East");
+        _dataverse.BusinessUnit(West, "West");
+
+        _dataverse.Role(SalesContoso, "Salesperson", Contoso, parent: null);
+        _dataverse.Role(SalesContosoInEast, "Salesperson", East, parent: SalesContoso);
+        _dataverse.Role(SalesContosoInWest, "Salesperson", West, parent: SalesContoso);
+        _dataverse.Role(SalesEast, "Salesperson", East, parent: null);
+        _dataverse.Role(PlannerWest, "Planner", West, parent: null);
+        _dataverse.Role(PlannerEast, "Planner", East, parent: null);
+        _dataverse.Role(AuditorContoso, "Auditor", Contoso, parent: null);
+        _dataverse.Role(AuditorInEast, "Auditor", East, parent: AuditorContoso);
+        _dataverse.Role(AuditorInWest, "Auditor", West, parent: AuditorContoso);
+
+        _dataverse.User(Ann, "ann@contoso.example", "Ann Example", East);
+        _dataverse.User(Ben, "ben@contoso.example", "Ben Example", Contoso);
+        _dataverse.User(Dup1, "dup@contoso.example", "Dup One", East);
+        _dataverse.User(Dup2, "dup@contoso.example", "Dup Two", West);
+
+        _dataverse.Holds(Ann, SalesEast);
+        _dataverse.Holds(Ann, SalesContosoInEast);
+        _dataverse.Holds(Ann, AuditorInEast);
+    }
+
+    #region Several roles match: refused, nothing written
+
+    [Fact]
+    public async Task Assign_NameMatchesTwoRolesInTheUsersBusinessUnit_RefusedAndNothingWritten()
+    {
+        var (exit, output) = await Run(AssignCommand.Create, "Salesperson", "--user", "ann@contoso.example");
+
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
+        var error = output.RootElement.GetProperty("error");
+        Assert.Equal("Validation.NameMatchesMultipleRecords", error.GetProperty("code").GetString());
+        _dataverse.AssertNoWrites();
+    }
+
+    [Fact]
+    public async Task Remove_NameMatchesTwoRolesTheUserHolds_RefusedAndNothingWritten()
+    {
+        var (exit, output) = await Run(RemoveCommand.Create, "Salesperson", "--user", "ann@contoso.example");
+
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
+        Assert.Equal("Validation.NameMatchesMultipleRecords",
+            output.RootElement.GetProperty("error").GetProperty("code").GetString());
+        _dataverse.AssertNoWrites();
+    }
+
+    [Fact]
+    public async Task Refusal_MessageListsEachMatchWithItsBusinessUnit_AndHowToNameOne_WithoutIds()
+    {
+        var (_, output) = await Run(AssignCommand.Create, "Salesperson", "--user", "ann@contoso.example");
+
+        var message = output.RootElement.GetProperty("error").GetProperty("message").GetString()!;
+        Assert.Contains("'Salesperson' matches 2 roles", message);
+        Assert.Contains("business unit 'East'", message);
+        Assert.Contains("inherited", message);
+        Assert.Contains("--business-unit", message);
+        Assert.Contains("role id", message);
+        Assert.Contains("Nothing was changed", message);
+        Assert.DoesNotMatch(GuidPattern, message);
+    }
+
+    [Fact]
+    public async Task Refusal_DetailsCarryTheIdOfEachMatch()
+    {
+        var (_, output) = await Run(AssignCommand.Create, "Salesperson", "--user", "ann@contoso.example");
+
+        var details = output.RootElement.GetProperty("error").GetProperty("details").GetString()!;
+        Assert.Contains(SalesEast.ToString("D"), details);
+        Assert.Contains(SalesContosoInEast.ToString("D"), details);
+        Assert.DoesNotContain(SalesContoso.ToString("D"), details);
+    }
+
+    [Fact]
+    public async Task Assign_DomainNameMatchesTwoUsers_RefusedAndNothingWritten()
+    {
+        var (exit, output) = await Run(AssignCommand.Create, "Auditor", "--user", "dup@contoso.example");
+
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
+        var error = output.RootElement.GetProperty("error");
+        Assert.Equal("Validation.NameMatchesMultipleRecords", error.GetProperty("code").GetString());
+        Assert.DoesNotMatch(GuidPattern, error.GetProperty("message").GetString()!);
+        Assert.Contains(Dup1.ToString("D"), error.GetProperty("details").GetString()!);
+        Assert.Contains(Dup2.ToString("D"), error.GetProperty("details").GetString()!);
+        _dataverse.AssertNoWrites();
+    }
+
+    [Fact]
+    public async Task Remove_DomainNameMatchesTwoUsers_RefusedAndNothingWritten()
+    {
+        var (exit, _) = await Run(RemoveCommand.Create, "Auditor", "--user", "dup@contoso.example");
+
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
+        _dataverse.AssertNoWrites();
+    }
+
+    #endregion
+
+    #region One role named exactly: resolved
+
+    [Fact]
+    public async Task Assign_UniqueName_ForAUserOfTheRootBusinessUnit_AssignsThatRole()
+    {
+        var (exit, _) = await Run(AssignCommand.Create, "Auditor", "--user", "ben@contoso.example");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal([("associate", Ben, AuditorContoso)], _dataverse.Writes);
+    }
+
+    [Fact]
+    public async Task Assign_UniqueName_ForAUserOfAChildBusinessUnit_AssignsTheRoleOfTheUsersBusinessUnit()
+    {
+        var (exit, _) = await Run(AssignCommand.Create, "Auditor", "--user", "ann@contoso.example");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal([("associate", Ann, AuditorInEast)], _dataverse.Writes);
+    }
+
+    [Fact]
+    public async Task Assign_NameOfRootRolesInTwoBusinessUnits_AssignsTheOneInTheUsersBusinessUnit()
+    {
+        var (exit, _) = await Run(AssignCommand.Create, "Planner", "--user", "ann@contoso.example");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal([("associate", Ann, PlannerEast)], _dataverse.Writes);
+    }
+
+    [Fact]
+    public async Task Assign_NameNotInTheUsersBusinessUnit_NotFoundAndNothingWritten()
+    {
+        var (exit, output) = await Run(AssignCommand.Create, "Planner", "--user", "ben@contoso.example");
+
+        Assert.Equal(ExitCodes.NotFoundError, exit);
+        var message = output.RootElement.GetProperty("error").GetProperty("message").GetString()!;
+        Assert.Contains("business unit 'Contoso'", message);
+        Assert.Contains("--business-unit", message);
+        _dataverse.AssertNoWrites();
+    }
+
+    [Fact]
+    public async Task Assign_ById_AssignsExactlyThatRole()
+    {
+        var (exit, _) = await Run(AssignCommand.Create, SalesEast.ToString("D"), "--user", "ann@contoso.example");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal([("associate", Ann, SalesEast)], _dataverse.Writes);
+    }
+
+    [Fact]
+    public async Task Assign_NamePlusBusinessUnit_AssignsTheRightOneOfTwo()
+    {
+        var (exit, _) = await Run(AssignCommand.Create, "Planner", "--user", "ben@contoso.example", "--business-unit", "West");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal([("associate", Ben, PlannerWest)], _dataverse.Writes);
+    }
+
+    [Fact]
+    public async Task Assign_NamePlusBusinessUnitId_AssignsTheRightOneOfTwo()
+    {
+        var (exit, _) = await Run(AssignCommand.Create, "Planner", "--user", "ben@contoso.example", "--business-unit", East.ToString("D"));
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal([("associate", Ben, PlannerEast)], _dataverse.Writes);
+    }
+
+    [Fact]
+    public async Task Assign_NamePlusBusinessUnit_OutsideTheUsersBusinessUnit_AssignsTheRoleOfThatBusinessUnit()
+    {
+        var (exit, _) = await Run(AssignCommand.Create, "Salesperson", "--user", "ann@contoso.example", "--business-unit", "Contoso");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal([("associate", Ann, SalesContoso)], _dataverse.Writes);
+    }
+
+    [Fact]
+    public async Task Assign_IdPlusBusinessUnit_RefusedAndNothingWritten()
+    {
+        var (exit, _) = await Run(AssignCommand.Create, SalesEast.ToString("D"), "--user", "ann@contoso.example", "--business-unit", "East");
+
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
+        _dataverse.AssertNoWrites();
+    }
+
+    [Fact]
+    public async Task Remove_UniqueNameTheUserHolds_RemovesTheHeldRole()
+    {
+        var (exit, _) = await Run(RemoveCommand.Create, "Auditor", "--user", "ann@contoso.example");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal([("disassociate", Ann, AuditorInEast)], _dataverse.Writes);
+    }
+
+    [Fact]
+    public async Task Remove_NameTheUserDoesNotHold_NotFoundAndNothingWritten()
+    {
+        var (exit, _) = await Run(RemoveCommand.Create, "Auditor", "--user", "ben@contoso.example");
+
+        Assert.Equal(ExitCodes.NotFoundError, exit);
+        _dataverse.AssertNoWrites();
+    }
+
+    [Fact]
+    public async Task Remove_ById_RemovesExactlyThatRole()
+    {
+        var (exit, _) = await Run(RemoveCommand.Create, SalesContosoInEast.ToString("D"), "--user", "ann@contoso.example");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal([("disassociate", Ann, SalesContosoInEast)], _dataverse.Writes);
+    }
+
+    #endregion
+
+    #region roles show: the same lookup, read only
+
+    [Fact]
+    public async Task Show_NameOfTwoRootRoles_Refused()
+    {
+        var service = new RoleService(_dataverse.Pool, new InactiveFakeShakedownGuard(), NullLogger<RoleService>.Instance);
+
+        var act = () => service.ResolveAsync("Salesperson");
+
+        var ex = (await Assert.ThrowsAsync<PpdsException>(act));
+        Assert.Equal(ErrorCodes.Validation.NameMatchesMultipleRecords, ex.ErrorCode);
+        Assert.Contains("among root roles", ex.UserMessage);
+        Assert.Contains("business unit 'Contoso'", ex.UserMessage);
+        Assert.Contains("business unit 'East'", ex.UserMessage);
+        Assert.DoesNotMatch(GuidPattern, ex.UserMessage);
+        Assert.Equal(ExitCodes.InvalidArguments, ExceptionMapper.ToExitCode(ex));
+        _dataverse.AssertNoWrites();
+    }
+
+    [Fact]
+    public async Task Show_NamePlusBusinessUnit_ResolvesThatBusinessUnitsRole()
+    {
+        var service = new RoleService(_dataverse.Pool, new InactiveFakeShakedownGuard(), NullLogger<RoleService>.Instance);
+
+        var role = await service.ResolveAsync("Salesperson", "Contoso");
+
+        Assert.Equal(SalesContoso, role!.Id);
+        Assert.Equal("Contoso", role.BusinessUnitName);
+    }
+
+    [Fact]
+    public async Task Show_UniqueRootRoleName_Resolves()
+    {
+        var service = new RoleService(_dataverse.Pool, new InactiveFakeShakedownGuard(), NullLogger<RoleService>.Instance);
+
+        var role = await service.ResolveAsync("Auditor");
+
+        Assert.Equal(AuditorContoso, role!.Id);
+    }
+
+    [Fact]
+    public void Mapper_PutsTheMatchesIntoTheDetails_AfterTheCommandContext()
+    {
+        var ex = new PpdsException(
+            ErrorCodes.Validation.NameMatchesMultipleRecords,
+            "The role name 'X' matches 2 roles.",
+            new Dictionary<string, object> { [ExceptionMapper.MatchesContextKey] = "id1 'X'; id2 'X'" });
+
+        var error = ExceptionMapper.Map(ex, context: "assigning role 'X' to user 'u'");
+
+        Assert.Equal(ErrorCodes.Validation.NameMatchesMultipleRecords, error.Code);
+        Assert.Equal("The role name 'X' matches 2 roles.", error.Message);
+        Assert.Equal("assigning role 'X' to user 'u'\nMatches: id1 'X'; id2 'X'", error.Details);
+    }
+
+    #endregion
+
+    private async Task<(int Exit, JsonDocument Output)> Run(
+        Func<Func<string?, string?, GlobalOptionValues, CancellationToken, Task<ServiceProvider>>?, System.CommandLine.Command> create,
+        params string[] args)
+    {
+        var previousOut = Console.Out;
+        var previousError = Console.Error;
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        try
+        {
+            Console.SetOut(stdout);
+            Console.SetError(stderr);
+            var parsed = create(Provider).Parse([.. args, "--output-format", "json"]);
+            Assert.Empty(parsed.Errors);
+            var exit = await parsed.InvokeAsync();
+            return (exit, JsonDocument.Parse(stdout.ToString()));
+        }
+        finally
+        {
+            Console.SetOut(previousOut);
+            Console.SetError(previousError);
+        }
+    }
+
+    private Task<ServiceProvider> Provider(string? profile, string? environment, GlobalOptionValues options, CancellationToken ct)
+    {
+        var pool = _dataverse.Pool;
+        return Task.FromResult(new ServiceCollection()
+            .AddSingleton<IRoleService>(new RoleService(pool, new InactiveFakeShakedownGuard(), NullLogger<RoleService>.Instance))
+            .AddSingleton<IUserService>(new UserService(pool, NullLogger<UserService>.Instance))
+            .BuildServiceProvider());
+    }
+
+    /// <summary>
+    /// An in-memory Dataverse for the role, systemuser, businessunit and systemuserroles tables. It answers
+    /// <see cref="QueryExpression"/> by evaluating its conditions and inner links, and records every
+    /// associate and disassociate. Any other client call fails the test.
+    /// </summary>
+    private sealed class FakeDataverse
+    {
+        private readonly Dictionary<string, List<Entity>> _tables = new(StringComparer.Ordinal)
+        {
+            ["role"] = [],
+            ["systemuser"] = [],
+            ["businessunit"] = [],
+            ["systemuserroles"] = []
+        };
+
+        private readonly Dictionary<Guid, string> _businessUnitNames = [];
+        private readonly Mock<IPooledClient> _client = new(MockBehavior.Strict);
+        private readonly Mock<IDataverseConnectionPool> _pool = new(MockBehavior.Strict);
+
+        public List<(string Kind, Guid UserId, Guid RoleId)> Writes { get; } = [];
+
+        public IDataverseConnectionPool Pool => _pool.Object;
+
+        public FakeDataverse()
+        {
+            _pool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(_client.Object);
+            _client.Setup(c => c.DisposeAsync()).Returns(ValueTask.CompletedTask);
+            _client.Setup(c => c.Dispose());
+            _client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+                .Returns<QueryBase, CancellationToken>((q, _) => Task.FromResult(Evaluate((QueryExpression)q)));
+            _client.Setup(c => c.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<ColumnSet>(), It.IsAny<CancellationToken>()))
+                .Returns<string, Guid, ColumnSet, CancellationToken>((table, id, _, _) =>
+                {
+                    var row = _tables[table].FirstOrDefault(e => e.Id == id)
+                        ?? throw new InvalidOperationException($"{table} With Id = {id} does not exist");
+                    return Task.FromResult(row);
+                });
+            _client.Setup(c => c.AssociateAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Relationship>(),
+                    It.IsAny<EntityReferenceCollection>(), It.IsAny<CancellationToken>()))
+                .Returns<string, Guid, Relationship, EntityReferenceCollection, CancellationToken>((_, userId, _, refs, _) =>
+                {
+                    Writes.AddRange(refs.Select(r => ("associate", userId, r.Id)));
+                    return Task.CompletedTask;
+                });
+            _client.Setup(c => c.DisassociateAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Relationship>(),
+                    It.IsAny<EntityReferenceCollection>(), It.IsAny<CancellationToken>()))
+                .Returns<string, Guid, Relationship, EntityReferenceCollection, CancellationToken>((_, userId, _, refs, _) =>
+                {
+                    Writes.AddRange(refs.Select(r => ("disassociate", userId, r.Id)));
+                    return Task.CompletedTask;
+                });
+        }
+
+        /// <summary>No associate, disassociate or any other request but reads reached the client.</summary>
+        public void AssertNoWrites()
+        {
+            Assert.Empty(Writes);
+            var calls = _client.Invocations.Select(i => i.Method.Name).Distinct().ToList();
+            Assert.All(calls, name => Assert.Contains(name, new[]
+            {
+                nameof(IPooledClient.RetrieveMultipleAsync), nameof(IPooledClient.RetrieveAsync),
+                nameof(IPooledClient.DisposeAsync), nameof(IPooledClient.Dispose)
+            }));
+        }
+
+        public void BusinessUnit(Guid id, string name)
+        {
+            _businessUnitNames[id] = name;
+            _tables["businessunit"].Add(new Entity("businessunit", id) { ["businessunitid"] = id, ["name"] = name });
+        }
+
+        public void Role(Guid id, string name, Guid businessUnitId, Guid? parent)
+        {
+            var role = new Entity("role", id)
+            {
+                ["roleid"] = id,
+                ["name"] = name,
+                ["businessunitid"] = BusinessUnitReference(businessUnitId),
+                ["parentrootroleid"] = new EntityReference("role", parent ?? id) { Name = name }
+            };
+            if (parent is { } parentId)
+            {
+                role["parentroleid"] = new EntityReference("role", parentId) { Name = name };
+            }
+
+            _tables["role"].Add(role);
+        }
+
+        public void User(Guid id, string domainName, string fullName, Guid businessUnitId) =>
+            _tables["systemuser"].Add(new Entity("systemuser", id)
+            {
+                ["systemuserid"] = id,
+                ["domainname"] = domainName,
+                ["fullname"] = fullName,
+                ["businessunitid"] = BusinessUnitReference(businessUnitId)
+            });
+
+        public void Holds(Guid userId, Guid roleId) =>
+            _tables["systemuserroles"].Add(new Entity("systemuserroles", Guid.NewGuid())
+            {
+                ["systemuserid"] = userId,
+                ["roleid"] = roleId
+            });
+
+        private EntityReference BusinessUnitReference(Guid id) =>
+            new("businessunit", id) { Name = _businessUnitNames[id] };
+
+        private EntityCollection Evaluate(QueryExpression query)
+        {
+            var rows = _tables[query.EntityName]
+                .Where(row => Matches(row, query.Criteria))
+                .Where(row => query.LinkEntities.All(link => LinkMatches(row, link)));
+            if (query.TopCount is { } top)
+            {
+                rows = rows.Take(top);
+            }
+
+            return new EntityCollection(rows.ToList()) { EntityName = query.EntityName };
+        }
+
+        private bool LinkMatches(Entity row, LinkEntity link)
+        {
+            Assert.Equal(JoinOperator.Inner, link.JoinOperator);
+            var key = Value(row, link.LinkFromAttributeName);
+            return _tables[link.LinkToEntityName].Any(other =>
+                Same(Value(other, link.LinkToAttributeName), key) &&
+                Matches(other, link.LinkCriteria) &&
+                link.LinkEntities.All(nested => LinkMatches(other, nested)));
+        }
+
+        private static bool Matches(Entity row, FilterExpression filter)
+        {
+            var results = filter.Conditions.Select(c => Matches(row, c))
+                .Concat(filter.Filters.Select(f => Matches(row, f)))
+                .ToList();
+            return filter.FilterOperator == LogicalOperator.And ? results.All(r => r) : results.Count == 0 || results.Any(r => r);
+        }
+
+        private static bool Matches(Entity row, ConditionExpression condition)
+        {
+            var value = Value(row, condition.AttributeName);
+            return condition.Operator switch
+            {
+                ConditionOperator.Equal => Same(value, condition.Values.Single()),
+                ConditionOperator.Null => value is null,
+                ConditionOperator.NotNull => value is not null,
+                _ => throw new NotSupportedException($"The fake does not evaluate {condition.Operator}.")
+            };
+        }
+
+        private static object? Value(Entity row, string attribute) =>
+            row.Attributes.TryGetValue(attribute, out var value) ? value : null;
+
+        private static bool Same(object? stored, object? given)
+        {
+            if (stored is null || given is null)
+            {
+                return false;
+            }
+
+            static object Key(object v) => v switch
+            {
+                EntityReference r => r.Id,
+                string s => s.ToUpperInvariant(),
+                _ => v
+            };
+
+            return Key(stored).Equals(Key(given));
+        }
+    }
+}
