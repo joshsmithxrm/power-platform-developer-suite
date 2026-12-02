@@ -7,7 +7,7 @@
  * and checks the exact named parameters handed to a fake daemon client. Nothing leaves the process.
  */
 import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { resolve } from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type * as vscode from 'vscode';
 
@@ -101,8 +101,8 @@ function open() {
 
 // ── The daemon's declared parameters, read from the handler source ───────────
 
-const HANDLER = fileURLToPath(new URL(
-    '../../../../PPDS.Cli/Commands/Serve/Handlers/RpcMethodHandler.ServiceEndpoints.cs', import.meta.url));
+const HANDLER = resolve(__dirname,
+    '../../../../PPDS.Cli/Commands/Serve/Handlers/RpcMethodHandler.ServiceEndpoints.cs');
 
 /** Parameter names of the [JsonRpcMethod(method)] handler, split into required and optional. */
 function daemonParameters(method: string): { required: string[]; all: string[] } {
