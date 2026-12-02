@@ -2,7 +2,7 @@
 name: ppds-backlog-triage
 description: Triage PPDS backlog reports, existing issues, or batches. Decide whether to keep, split, attach or investigate, preserve acceptance cases, and recommend work owners, proof and models.
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
 ---
 
 # PPDS backlog triage
