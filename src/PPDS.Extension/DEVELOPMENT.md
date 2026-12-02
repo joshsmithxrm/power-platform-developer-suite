@@ -28,7 +28,7 @@ Run scripts from `src/PPDS.Extension/` (`npm run <script>`). Most also have a re
 | `watch` | Rebuild on change |
 | `package` | Production (minified) build |
 | `lint` / `lint:css` | ESLint for `src`, Stylelint for `src/panels/styles` |
-| `typecheck:all` | Type-check host (`tsconfig.json`), webview (`tsconfig.webview.json`) and E2E (`tsconfig.e2e.json`) code |
+| `typecheck:all` | Type-check host (`tsconfig.json`), webview (`tsconfig.webview.json`), E2E (`tsconfig.e2e.json`) and unit-test (`tsconfig.test.json`, also `typecheck:test`) code |
 | `test` / `test:watch` | Vitest unit tests (`src/**/*.test.ts`, `tools/**/*.test.mjs`) |
 | `test:e2e` | Playwright smoke tests in a real VS Code host; compiles first |
 | `test:notebook-host` | Native notebook host tests (see `e2e/README.md`) |

@@ -48,6 +48,7 @@ describe('ImportJobsPanel message types', () => {
             startedOn: '2026-03-16T00:00:00Z',
             completedOn: '2026-03-16T00:01:00Z',
             duration: '1m 0s',
+            operationContext: 'Import',
         };
         expect(dto.status).toBe('Succeeded');
         expect(dto.progress).toBe(100);
@@ -64,6 +65,7 @@ describe('ImportJobsPanel message types', () => {
             startedOn: null,
             completedOn: null,
             duration: null,
+            operationContext: null,
         };
         expect(dto.solutionName).toBeNull();
         expect(dto.status).toBe('In Progress');

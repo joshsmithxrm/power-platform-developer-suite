@@ -656,7 +656,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "typecheck:webview": "tsc --noEmit -p tsconfig.webview.json",
     "typecheck:e2e": "tsc --noEmit -p tsconfig.e2e.json",
-    "typecheck:all": "npm run typecheck && npm run typecheck:webview && npm run typecheck:e2e",
+    "typecheck:test": "tsc --noEmit -p tsconfig.test.json",
+    "typecheck:all": "npm run typecheck && npm run typecheck:webview && npm run typecheck:e2e && npm run typecheck:test",
     "prepare": "cd ../.. && git config core.hooksPath scripts/hooks"
   },
   "overrides": {

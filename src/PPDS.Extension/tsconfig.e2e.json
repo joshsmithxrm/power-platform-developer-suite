@@ -3,6 +3,7 @@
   "compilerOptions": {
     "noEmit": true,
     "rootDir": ".",
+    "lib": ["ES2022"],
     "types": ["node"]
   },
   "include": ["e2e/**/*.ts", "playwright.config.ts"],

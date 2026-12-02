@@ -84,6 +84,7 @@ vi.mock('vscode', () => ({
 
 // ── Import after mocks ──────────────────────────────────────────────────────
 
+import type { FileSystemProvider } from 'vscode';
 import { WebResourceFileSystemProvider } from '../../providers/WebResourceFileSystemProvider.js';
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
@@ -122,7 +123,7 @@ describe('WebResourceFileSystemProvider', () => {
     describe('watch', () => {
         it('returns a disposable', () => {
             const daemon = makeDaemon();
-            const fsp = new WebResourceFileSystemProvider(daemon as any);
+            const fsp: FileSystemProvider = new WebResourceFileSystemProvider(daemon as any);
             const disposable = fsp.watch(makeUri('/e/w/f.js') as any, { recursive: false, excludes: [] });
             expect(disposable).toBeDefined();
             expect(typeof disposable.dispose).toBe('function');
@@ -173,7 +174,7 @@ describe('WebResourceFileSystemProvider', () => {
     describe('readDirectory', () => {
         it('returns empty array', () => {
             const daemon = makeDaemon();
-            const fsp = new WebResourceFileSystemProvider(daemon as any);
+            const fsp: FileSystemProvider = new WebResourceFileSystemProvider(daemon as any);
             expect(fsp.readDirectory(makeUri('/') as any)).toEqual([]);
         });
     });
@@ -369,20 +370,20 @@ describe('WebResourceFileSystemProvider', () => {
     describe('unsupported operations', () => {
         it('createDirectory throws NoPermissions', () => {
             const daemon = makeDaemon();
-            const fsp = new WebResourceFileSystemProvider(daemon as any);
+            const fsp: FileSystemProvider = new WebResourceFileSystemProvider(daemon as any);
             expect(() => fsp.createDirectory(makeUri('/foo') as any)).toThrow('NoPermissions');
         });
 
         it('delete throws NoPermissions', () => {
             const daemon = makeDaemon();
-            const fsp = new WebResourceFileSystemProvider(daemon as any);
-            expect(() => fsp.delete(makeUri('/foo') as any)).toThrow('NoPermissions');
+            const fsp: FileSystemProvider = new WebResourceFileSystemProvider(daemon as any);
+            expect(() => fsp.delete(makeUri('/foo') as any, { recursive: false })).toThrow('NoPermissions');
         });
 
         it('rename throws NoPermissions', () => {
             const daemon = makeDaemon();
-            const fsp = new WebResourceFileSystemProvider(daemon as any);
-            expect(() => fsp.rename(makeUri('/old') as any, makeUri('/new') as any)).toThrow('NoPermissions');
+            const fsp: FileSystemProvider = new WebResourceFileSystemProvider(daemon as any);
+            expect(() => fsp.rename(makeUri('/old') as any, makeUri('/new') as any, { overwrite: false })).toThrow('NoPermissions');
         });
     });
 
