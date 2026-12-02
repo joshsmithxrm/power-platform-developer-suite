@@ -503,7 +503,8 @@ export type PluginsPanelHostToWebview =
     | { command: 'childrenLoaded'; parentId: string; children: PluginTreeNode[] }
     | { command: 'nodeUpdated'; node: PluginTreeNode }
     | { command: 'nodeRemoved'; nodeId: string }
-    | { command: 'detailLoaded'; detail: Record<string, unknown> }
+    /** nodeId: the tree node the detail belongs to; seq: when its read started (see plugin-detail-state.ts). */
+    | { command: 'detailLoaded'; detail: Record<string, unknown>; nodeId?: string; seq?: number }
     | { command: 'messagesLoaded'; messages: string[] }
     | { command: 'entitiesLoaded'; entities: string[] }
     | { command: 'attributesLoaded'; attributes: AttributeViewDto[] }
