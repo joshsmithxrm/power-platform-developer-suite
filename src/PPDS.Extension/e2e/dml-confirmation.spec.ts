@@ -20,10 +20,16 @@ import { expect, test as base } from './fixtures.js';
  *
  * Button order and defaults (specs/data-explorer.md, "Buttons"). The product lists Show Full
  * Statement first so that VS Code makes it the primary action. What is asserted is the rendered
- * consequence, on every DML modal of cases 1+5 and 1+2: Show Full Statement is the only primary
- * button and holds focus, Execute Anyway is neither; a real Enter keypress takes the safe path
- * (full statement and review prompt, no confirmed request) and a real Escape declines with nothing
- * dispatched; for a long statement no confirmed request reaches the peer before the review step.
+ * consequence on four of the nine DML modals in cases 1+5 and 1+2, on each surface: case 1+5's
+ * first dialog of the Enter run and of the Escape run, and case 1+2's first (long statement,
+ * review required) dialog and the dialog shown after the first review. On those four, Show Full
+ * Statement is the only primary button and holds focus, and Execute Anyway is neither. The other
+ * five (the Cancel-click and positive-control runs of 1+5, the dialog re-shown after the second
+ * review and both dialogs of the long positive control in 1+2) are answered but not checked for
+ * primary and focus. A real Enter keypress takes the safe path (full statement and review prompt,
+ * no confirmed request) on the four checked dialogs and on the long positive control's first
+ * dialog; a real Escape declines with nothing dispatched (case 1+5); for a long statement no
+ * confirmed request reaches the peer before the review step.
  * What is only recorded, never asserted, is the physical order: the DOM order, each button's
  * left edge on screen and the order the product lists the buttons in (read from dmlSafety.ts).
  * VS Code arranges dialog buttons per platform (on Linux in a left-to-right layout it reverses
@@ -37,8 +43,10 @@ import { expect, test as base } from './fixtures.js';
  *   click behind a modal; the case exercises the abort code path, not a real user interaction.
  *   Case 3b does the same, recorded as a finding, only when the review prompt covers the control.
  * - Cases 4a/4b prove the surface settles only after the peer's error response is delivered
- *   (it stays pending while the peer holds the answer). They cannot show that the error *data*
- *   is used: under cancellation the product writes its final text from local cancel state.
+ *   (it stays pending while the peer holds the answer). specs/data-explorer.md does not require
+ *   this; it is how the product behaves today, and the assertion is a tripwire on that current
+ *   behaviour, not a check of stated policy. They cannot show that the error *data* is used:
+ *   under cancellation the product writes its final text from local cancel state.
  *
  * No test signs in, reaches Dataverse or runs real DML.
  */
@@ -65,8 +73,17 @@ const PARAGRAPH_SEPARATOR = String.fromCharCode(0x2029);
 const SPECIAL_SQL = `UPDATE account SET name = 'line${LINE_SEPARATOR}separator' WHERE accountid = '${ACCOUNT_ID}' /* paragraph${PARAGRAPH_SEPARATOR}separator bell\u0007 */`;
 const SPECIAL_ENVIRONMENT = 'E2E' + LINE_SEPARATOR + 'Env' + PARAGRAPH_SEPARATOR + 'Name\u0007Bell';
 const SPECIAL_ENVIRONMENT_VISIBLE = 'E2E<U+2028>Env<U+2029>Name<U+0007>Bell';
-/** The hidden characters in SPECIAL_SQL and the visible marker the product must show for each. */
-const SPECIAL_STATEMENT_CHARS = [[LINE_SEPARATOR, '<U+2028>'], [PARAGRAPH_SEPARATOR, '<U+2029>'], ['\u0007', '<U+0007>']] as const;
+/**
+ * The hidden characters in SPECIAL_SQL, the visible marker the product must show for each, and the
+ * marker attached to the statement's own word. SPECIAL_ENVIRONMENT carries the same characters, so
+ * a bare marker anywhere in the dialog proves nothing about the statement; the attached fragment
+ * (`line<U+2028>`, `paragraph<U+2029>`, `bell<U+0007>`) can only come from the statement.
+ */
+const SPECIAL_STATEMENT_CHARS = [
+    [LINE_SEPARATOR, '<U+2028>', 'line<U+2028>'],
+    [PARAGRAPH_SEPARATOR, '<U+2029>', 'paragraph<U+2029>'],
+    ['\u0007', '<U+0007>', 'bell<U+0007>'],
+] as const;
 /** Characters the product promises never to show raw in a dialog or prompt. */
 const RAW_HIDDEN = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\p{Zl}\p{Zp}]/u;
 
@@ -519,6 +536,10 @@ const notebook: Surface = {
  * product) rejected the request locally at cancel time, `finalText` would already be on screen
  * while the peer is still holding its answer, and this check fails. The product writes the final
  * text from its local cancel state, so the error data itself is not observable on screen.
+ *
+ * Tripwire on current behaviour, not stated policy: specs/data-explorer.md does not require the
+ * surface to stay pending until the daemon answers a cancelled request. If that behaviour is
+ * changed on purpose, this check is expected to change with it.
  */
 async function expectSettlesOnlyAfterDeliveredError(
     run: SurfaceRun, peer: DmlPeer, mark: number, heldId: PeerLogEntry['id'], finalText: string, testInfo: TestInfo,
@@ -711,9 +732,18 @@ for (const surface of [dataExplorer, notebook]) {
             expect(dialog.title).toContain(SPECIAL_ENVIRONMENT_VISIBLE);
             // The statement half of the case is checked unconditionally: if the surface dropped or
             // normalised a character before sending, the case fails rather than skipping the check.
-            for (const [char, marker] of SPECIAL_STATEMENT_CHARS) {
+            // The environment line carries the same markers, so the statement's rendering is checked
+            // only in the statement part of the detail (from its "Statement:" line on), and by the
+            // marker attached to the statement's own word.
+            expect(dialog.detail, 'the dialog must name the target with visible markers').toContain(`Environment: ${SPECIAL_ENVIRONMENT_VISIBLE}`);
+            const statementStart = dialog.detail.search(/^Statement:/m);
+            const statementPart = statementStart < 0 ? '' : dialog.detail.slice(statementStart);
+            observe(testInfo, 'statement part of the dialog detail', statementPart);
+            expect(statementStart, 'the dialog detail must have a "Statement:" section').toBeGreaterThanOrEqual(0);
+            expect(statementPart, 'the statement part must not repeat the environment name').not.toContain(SPECIAL_ENVIRONMENT_VISIBLE);
+            for (const [char, marker, fragment] of SPECIAL_STATEMENT_CHARS) {
                 expect.soft(sent, `the ${surface.name} must send the statement with ${marker} intact`).toContain(char);
-                expect.soft(dialog.detail, `the dialog must show ${marker} for the statement`).toContain(marker);
+                expect.soft(statementPart, `the dialog must show ${fragment} in the statement`).toContain(fragment);
             }
             expect.soft(sent, 'the sent statement must equal the statement the user entered').toBe(SPECIAL_SQL);
 

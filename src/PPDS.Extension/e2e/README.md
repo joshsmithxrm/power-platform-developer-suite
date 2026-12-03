@@ -42,14 +42,20 @@ Windows, where the POSIX shim cannot run. No test signs in, reaches Dataverse or
 
 `specs/data-explorer.md` ("Buttons") says the product lists Show Full Statement first so that
 VS Code makes it the primary action, and that Escape or closing the dialog never executes. The
-tests assert that policy's rendered consequence on every DML modal in cases 1+5 and 1+2, on both
-surfaces:
+tests assert that policy's rendered consequence on both surfaces, but not on every DML modal.
+Cases 1+5 and 1+2 show nine DML modals per surface; four of them are checked for primary and
+focus: case 1+5's first dialog of the Enter run and of the Escape run, and case 1+2's first
+(long statement, review required) dialog and the dialog shown after the first review. The other
+five (the Cancel-click and positive-control runs of 1+5, the dialog re-shown after the second
+review and both dialogs of the long positive control in 1+2) are answered but not checked for
+primary and focus.
 
-- Show Full Statement is the only primary (default) button and has keyboard focus; Execute
-  Anyway, when offered, is neither.
-- A real Enter keypress on the open dialog takes the safe path: the full statement opens with the
-  review prompt and no confirmed request reaches the peer.
-- A real Escape keypress declines, and nothing confirmed is dispatched.
+- On the four checked dialogs, Show Full Statement is the only primary (default) button and has
+  keyboard focus; Execute Anyway, when offered, is neither.
+- A real Enter keypress takes the safe path on those four dialogs and on the long positive
+  control's first dialog: the full statement opens with the review prompt and no confirmed
+  request reaches the peer.
+- A real Escape keypress (case 1+5) declines, and nothing confirmed is dispatched.
 - For a long statement, no confirmed request reaches the peer before the review step; the
   long-statement positive control checks that its one confirmed request arrives after the
   review prompt was shown.
@@ -76,18 +82,28 @@ behaviour, not a product defect, and the tests do not expect any particular phys
   request, receives `$/cancelRequest`, and answers that id with a structured error six seconds
   later. The tests assert that the surface is still pending in the middle of that window and
   settles only after the answer, so a local rejection at cancel time would fail them: the
-  delivered response is what settles the request. They cannot show that the error *data* is
+  delivered response is what settles the request. `specs/data-explorer.md` does not require
+  the surface to stay pending until the daemon answers a cancelled request; this is how the
+  product behaves today, so the assertion is a tripwire on current behaviour, not a check of
+  stated policy. They cannot show that the error *data* is
   used, because under cancellation the product writes its final text from local cancel state
   and ignores the payload.
 - **Statement characters (case 2).** The sent statement must equal the intended one and contain
-  U+2028, U+2029 and U+0007, and the dialog must show `<U+XXXX>` for each. If a surface drops or
-  normalises a character, the case fails; the check is never skipped.
+  U+2028, U+2029 and U+0007. The dialog's statement part (from its `Statement:` line on) must
+  show each marker attached to the statement's own word: `line<U+2028>`, `paragraph<U+2029>`,
+  `bell<U+0007>`. The target name carries the same three characters, so a bare marker anywhere
+  in the dialog would not prove the statement is rendered; the target name is checked
+  separately in the dialog's environment line, the dialog title and the review prompt title. If
+  a surface drops or normalises a character, the case fails; the check is never skipped.
 
 ### Records a green run keeps
 
 Each test records `observation` annotations (dialog text, button order and geometry, rendered
-titles, dispatch counts after Enter, Escape and Cancel, timings, the VS Code version). Every observation is written to the report, to
-stdout (the CI job log) and to `test-results/dml-e2e-observations.log`. A product defect that
+titles, dispatch counts after Enter, Escape and Cancel, timings, the VS Code version). Every
+observation is written to the report, to stdout (the CI job log) and to
+`test-results/dml-e2e-observations.log`. In hosted CI the report and `test-results` folders are
+uploaded only when the job fails, so a green CI run keeps the job log only; the report and the
+observations file of a green run exist only on the machine that ran it. A product defect that
 has an issue, such as a warning modal left on screen after an abort (#1663), is recorded as a
 `[dml-e2e][known-issue #1663]` line and annotation, not asserted as correct. Behaviour that
 needs an owner's decision and has no issue yet is recorded as a `[dml-e2e][finding]` line.
