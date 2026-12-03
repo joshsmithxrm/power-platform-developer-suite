@@ -1,4 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 
 namespace PPDS.Mcp.Infrastructure;
@@ -104,9 +106,11 @@ public sealed class McpSessionOptions
     /// is refused, so that a misspelled <c>--read-only</c> can never start a writable server
     /// (#1718). Refused: an unknown or differently cased option, a positional argument, a
     /// value given to <c>--read-only</c> or <c>--version</c>, a <c>--name=value</c> form other
-    /// than <c>--log-level=</c>, a missing or empty value, a value that begins with <c>-</c>
-    /// (<c>--profile --read-only</c>, <c>--allowed-env -read-only</c>), a log level that is not a level name, and a repeat of
-    /// any argument except <c>--allowed-env</c>. Parsing stops at the first refused argument.
+    /// than <c>--log-level=</c>, a missing value, a value that is not valid for its option
+    /// (see <see cref="IsValidProfileValue"/>, <see cref="IsValidEnvironmentUrl"/> and
+    /// <see cref="TryParseLogLevelArgument"/>; so <c>--profile --read-only</c> and
+    /// <c>--allowed-env -read-only</c> in any dash or with a leading space are refused), and a
+    /// repeat of any argument except <c>--allowed-env</c>. Parsing stops at the first refused argument.
     /// </summary>
     /// <param name="args">The process arguments.</param>
     /// <param name="options">The parsed options when the arguments are accepted.</param>
@@ -135,9 +139,10 @@ public sealed class McpSessionOptions
                     return false;
                 }
 
-                if (!TryParseLogLevel(arg.Substring(LogLevelOption.Length + 1), out var level))
+                var inline = arg.Substring(LogLevelOption.Length + 1);
+                if (!TryParseLogLevelArgument(inline, out var level))
                 {
-                    error = Refusal($"'{arg}' is not a log level.");
+                    error = InvalidValue(LogLevelOption, inline);
                     return false;
                 }
 
@@ -172,46 +177,34 @@ public sealed class McpSessionOptions
                         return false;
                     }
 
-                    if (i + 1 >= args.Length || string.IsNullOrWhiteSpace(args[i + 1]))
+                    if (i + 1 >= args.Length)
                     {
-                        error = Refusal($"'{arg}' needs a value ({ValueDescription(arg)}).");
+                        error = Refusal($"'{arg}' needs a value: {ValueDescription(arg)}. None was given.");
                         return false;
                     }
 
-                    // No profile name (it must start with a letter or digit), environment URL or
-                    // log level begins with a dash, so a value that does is a misplaced option:
-                    // `--allowed-env -read-only` must not start a writable server.
-                    if (args[i + 1].StartsWith("-", StringComparison.Ordinal))
-                    {
-                        error = Refusal(
-                            $"'{arg}' needs a value ({ValueDescription(arg)}), but '{args[i + 1]}' begins with '-' and looks like an option.");
-                        return false;
-                    }
-
+                    // Only a value valid for the option is accepted (#1718): anything else, such
+                    // as a misplaced option in any dash (`--allowed-env -read-only`, an en dash,
+                    // a leading space), refuses start-up rather than being stored.
                     var value = args[++i];
                     switch (arg)
                     {
-                        case ProfileOption:
+                        case ProfileOption when IsValidProfileValue(value):
                             result.Profile = value;
-                            break;
-                        case EnvironmentOption:
+                            continue;
+                        case EnvironmentOption when IsValidEnvironmentUrl(value):
                             result.Environment = value;
-                            break;
-                        case AllowedEnvOption:
+                            continue;
+                        case AllowedEnvOption when IsValidEnvironmentUrl(value):
                             result.AllowedEnvironments.Add(value);
-                            break;
-                        default:
-                            if (!TryParseLogLevel(value, out var level))
-                            {
-                                error = Refusal($"'{value}' is not a log level for '{LogLevelOption}'.");
-                                return false;
-                            }
-
+                            continue;
+                        case LogLevelOption when TryParseLogLevelArgument(value, out var level):
                             result.MinimumLogLevel = level;
-                            break;
+                            continue;
                     }
 
-                    continue;
+                    error = InvalidValue(arg, value);
+                    return false;
             }
 
             error = Refusal(DescribeUnrecognised(arg));
@@ -262,13 +255,98 @@ public sealed class McpSessionOptions
             : $"Unknown argument '{shown}'; did you mean '{suggestion}'?";
     }
 
+    /// <summary>
+    /// A <c>--profile</c> value that can name a profile: a profile name as the profile store
+    /// validates names (a letter or digit, then letters, digits, spaces, hyphens or
+    /// underscores, ending with a letter or digit, at most 30 characters), a profile index
+    /// (<c>1</c>), or its bracket forms (<c>[1]</c>, <c>[1] Name</c>), which
+    /// <c>ProfileCollection.GetByNameOrIndex</c> resolves by the index.
+    /// </summary>
+    internal static bool IsValidProfileValue(string value)
+    {
+        if (IsIndex(value) || IsProfileName(value))
+        {
+            return true;
+        }
+
+        if (!value.StartsWith('['))
+        {
+            return false;
+        }
+
+        var close = value.IndexOf(']');
+        if (close < 2 || !IsIndex(value[1..close]))
+        {
+            return false;
+        }
+
+        var rest = value[(close + 1)..];
+        return rest.Length == 0 || (rest[0] == ' ' && IsProfileName(rest[1..]));
+    }
+
+    /// <summary>
+    /// An environment URL the server can use: exactly what it later requires of
+    /// <c>--environment</c> and <c>--allowed-env</c> values (an absolute http or https URL
+    /// without credentials, query or fragment; <c>EnvironmentConfirmationService.NormalizeUrl</c>).
+    /// </summary>
+    internal static bool IsValidEnvironmentUrl(string value)
+    {
+        if (value.Any(char.IsControl))
+        {
+            return false;
+        }
+
+        try
+        {
+            PPDS.Cli.Services.Environment.EnvironmentConfirmationService.NormalizeUrl(value);
+            return true;
+        }
+        catch (PPDS.Cli.Infrastructure.Errors.PpdsException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// A <c>--log-level</c> value: a level name in any case (Trace, Debug, Information,
+    /// Warning, Error, Critical, None) or its single-digit number 0 to 6, with nothing around it.
+    /// </summary>
+    internal static bool TryParseLogLevelArgument(string value, out LogLevel level)
+    {
+        level = LogLevel.Warning;
+        var isNumber = value.Length == 1 && value[0] is >= '0' and <= '6';
+        var isName = value.Length > 0 && value.All(c => c is >= 'a' and <= 'z' or >= 'A' and <= 'Z');
+        return (isNumber || isName) && TryParseLogLevel(value, out level);
+    }
+
+    private static bool IsIndex(string value) =>
+        value.Length > 0 && value.All(c => c is >= '0' and <= '9')
+        && int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out _);
+
+    private static bool IsProfileName(string value) =>
+        value.Length <= 30 && ProfileNamePattern.IsMatch(value);
+
+    // The profile store's name rule (ProfileService and `ppds auth create --name`).
+    private static readonly Regex ProfileNamePattern = new(
+        @"^[a-zA-Z0-9](?:[a-zA-Z0-9 _-]*[a-zA-Z0-9])?$",
+        RegexOptions.CultureInvariant);
+
     private static string ValueDescription(string option) => option switch
     {
-        ProfileOption => "a profile name or index",
-        EnvironmentOption => "an environment URL",
-        AllowedEnvOption => "an environment URL",
-        _ => "a log level",
+        ProfileOption => "a profile name (letters, digits, spaces, hyphens or underscores, starting and ending with a letter or digit, at most 30 characters) or index (1, [1] or [1] Name)",
+        EnvironmentOption or AllowedEnvOption => "an absolute http or https environment URL without credentials, query or fragment",
+        _ => "a log level (Trace, Debug, Information, Warning, Error, Critical, None, or 0 to 6)",
     };
+
+    private static string InvalidValue(string option, string value) =>
+        Refusal($"'{option}' needs a value: {ValueDescription(option)}. Got '{Printable(value)}'.");
+
+    // Shows control and other invisible characters as \uXXXX so the refusal names exactly what was received.
+    private static string Printable(string value) =>
+        string.Concat(value.Select(c =>
+            char.IsControl(c) || (char.IsWhiteSpace(c) && c != ' ') || char.GetUnicodeCategory(c) == UnicodeCategory.Format
+                ? $"\\u{(int)c:X4}"
+                : c.ToString()));
 
     private static string Normalise(string name) =>
         new string(name.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());

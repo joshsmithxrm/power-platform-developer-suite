@@ -174,8 +174,8 @@ public sealed class McpSessionOptionsTests
     [InlineData("'--environment'", "more than once", "--environment", "https://a.crm.dynamics.com", "--environment", "https://b.crm.dynamics.com")]
     [InlineData("'--read-only'", "more than once", "--read-only", "--read-only")]
     [InlineData("'--log-level'", "more than once", "--log-level", "Debug", "--log-level=Error")]
-    [InlineData("'Verbose'", "not a log level", "--log-level", "Verbose")]
-    [InlineData("'--log-level=loud'", "not a log level", "--log-level=loud")]
+    [InlineData("'--log-level'", "Got 'Verbose'", "--log-level", "Verbose")]
+    [InlineData("'--log-level'", "Got 'loud'", "--log-level=loud")]
     [InlineData("'--Log-Level'", "did you mean '--log-level'", "--Log-Level", "Debug")]
     public void TryParse_UnacceptedArgument_RefusesNamingItAndTheAcceptedOnes(
         string named, string reason, params string[] args)
