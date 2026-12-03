@@ -35,7 +35,9 @@ namespace PPDS.Migration.Models
 
         /// <summary>
         /// Gets or sets whether to use the current user as the default when no mapping is found.
-        /// Checked by import logic; takes precedence over <see cref="DefaultUserId"/>.
+        /// Checked by import logic after <see cref="DefaultUserId"/>: it applies only when the user has no
+        /// entry in <see cref="Mappings"/> and <see cref="DefaultUserId"/> is not set, and only when the
+        /// importer is given the current user's ID.
         /// </summary>
         public bool UseCurrentUserAsDefault { get; set; } = true;
 

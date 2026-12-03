@@ -1325,8 +1325,8 @@ namespace PPDS.Migration.Import
 
         /// <summary>
         /// Lists, without ids, the teams an entity's records reference that this import does not write.
-        /// Such a reference is sent with the source team id; if the target has no team with that id,
-        /// Dataverse rejects the record.
+        /// Raised before the write: such a reference is sent with the source team id, and if the target has
+        /// no team with that id, Dataverse rejects the record.
         /// </summary>
         private static void ReportTeamsNotImported(
             string entityName,
@@ -1364,8 +1364,9 @@ namespace PPDS.Migration.Import
             var message =
                 $"{tally.RecordCount} record(s) reference a team that this import does not write: " +
                 $"{string.Join(", ", parts)}. A team is not resolved through the user mapping; the team " +
-                "reference was sent unchanged, and a record whose team does not exist in the target is " +
-                "rejected by Dataverse and reported as failed.";
+                "reference is sent unchanged. If the target has no team with that id, Dataverse rejects the " +
+                "record and it fails; without continue-on-error, other records sent in the same batch can " +
+                "fail with it and the import stops.";
 
             warnings.AddWarning(new ImportWarning
             {

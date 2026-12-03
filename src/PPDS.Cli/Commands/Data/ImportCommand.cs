@@ -153,6 +153,12 @@ public static class ImportCommand
             var debug = parseResult.GetValue(debugOption);
             var errorReport = parseResult.GetValue(errorReportOption);
 
+            // Refused before anything is signed in, read or sent (#2038).
+            if (impersonateOwners && userMappingFile == null)
+            {
+                return RefuseImpersonationWithoutUserMapping(outputFormat);
+            }
+
             var bypassPlugins = DataCommandGroup.ParseBypassPlugins(bypassPluginsValue);
 
             return await ExecuteAsync(
@@ -338,6 +344,30 @@ public static class ImportCommand
             }
             return ExitCodes.Failure;
         }
+    }
+
+    /// <summary>
+    /// <c>--impersonate-owners</c> needs the target users from <c>--user-mapping</c>; without it the
+    /// command is refused with <see cref="ErrorCodes.Validation.InvalidArguments"/> and exit code 3.
+    /// </summary>
+    internal static int RefuseImpersonationWithoutUserMapping(OutputFormat outputFormat)
+    {
+        var error = new StructuredError(
+            ErrorCodes.Validation.InvalidArguments,
+            "--impersonate-owners requires --user-mapping: the owners to impersonate are the target users " +
+            "of the mapping file. Pass --user-mapping <file> (see 'ppds data users'), or leave out --impersonate-owners.",
+            Target: "--user-mapping");
+
+        if (outputFormat == OutputFormat.Json)
+        {
+            ServiceFactory.CreateOutputWriter(outputFormat).WriteError(error);
+        }
+        else
+        {
+            Console.Error.WriteLine($"Error: {error.Message}");
+        }
+
+        return ExitCodes.InvalidArguments;
     }
 
     /// <summary>
