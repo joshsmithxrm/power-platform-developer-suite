@@ -70,8 +70,9 @@ public sealed partial class MetadataGlobalChoiceLiveTests : LiveTestBase
     private static string Solution => Environment.GetEnvironmentVariable("PPDS_TEST_SOLUTION")!.Trim();
 
     // AC-141: optionset update changes only the requested property and keeps another edit to a property it does not
-    // change. Whether a global choice's label edit stays unpublished until PublishXml is recorded, not assumed: on the
-    // organisation observed (2026-11-17) an UpdateOptionSet label edit is returned by the published read at once.
+    // change. #1649: optionset update tells the user no publish is needed, so this test asserts that a description edit
+    // and a display-name edit made through UpdateOptionSet are both returned by the published read with no PublishXml
+    // (observed on one development organisation, 2026-11-17). It fails on an organisation that holds them until publish.
     [MetadataLiveFact]
     public async Task ChoiceUpdate_ChangesOnlyTheDisplayName_KeepsAnotherDescriptionEdit()
     {
@@ -87,10 +88,9 @@ public sealed partial class MetadataGlobalChoiceLiveTests : LiveTestBase
             before.Description = new Label("Edited description", Base);
             await ExecuteAsync(pool, new UpdateOptionSetRequest { OptionSet = before, MergeLabels = true, SolutionUniqueName = Solution });
             var publishedAfterEdit = Text((await RetrieveChoiceAsync(pool, name, asIfPublished: false)).Description, Base);
-            var editIsLiveWithoutPublish = publishedAfterEdit == "Edited description";
-            _output.WriteLine($"OBSERVED published read after an unpublished UpdateOptionSet description edit: '{publishedAfterEdit}' " +
-                (editIsLiveWithoutPublish ? "(the edit is visible without PublishXml)" : "(the edit waits for PublishXml)"));
-            publishedAfterEdit.Should().BeOneOf("Edited description", "Published description");
+            _output.WriteLine($"OBSERVED published read after an unpublished UpdateOptionSet description edit: '{publishedAfterEdit}'.");
+            publishedAfterEdit.Should().Be("Edited description",
+                "#1649: optionset update says no publish is needed, so a description edit must be visible to the published read without PublishXml");
 
             await service.UpdateGlobalChoiceAsync(new UpdateGlobalChoiceRequest { SolutionUniqueName = Solution, Name = name, DisplayName = "Renamed" });
 
@@ -102,17 +102,11 @@ public sealed partial class MetadataGlobalChoiceLiveTests : LiveTestBase
 
             var published = await RetrieveChoiceAsync(pool, name, asIfPublished: false);
             _output.WriteLine($"OBSERVED published read after optionset update: display name '{Text(published.DisplayName, Base)}', description '{Text(published.Description, Base)}'.");
-            if (editIsLiveWithoutPublish)
-            {
-                // No publish boundary exists to check; the published read must show the same single change.
-                Text(published.DisplayName, Base).Should().Be("Renamed");
-                Text(published.Description, Base).Should().Be("Edited description");
-            }
-            else
-            {
-                Text(published.DisplayName, Base).Should().Be("Original name", "optionset update publishes nothing");
-                Text(published.Description, Base).Should().Be("Published description", "optionset update publishes nothing");
-            }
+            // #1649: optionset update sends no PublishXml, yet both edits must be visible to the published read.
+            Text(published.DisplayName, Base).Should().Be("Renamed",
+                "#1649: optionset update says no publish is needed, so its display-name edit must be visible without PublishXml");
+            Text(published.Description, Base).Should().Be("Edited description",
+                "the description edit stays visible and is not reverted by optionset update");
         });
     }
 
