@@ -259,7 +259,15 @@ public partial class RpcMethodHandler
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
             var service = sp.GetRequiredService<ICustomApiService>();
-            await service.UnregisterAsync(apiId, force, cancellationToken: ct);
+            try
+            {
+                await service.UnregisterAsync(apiId, force, cancellationToken: ct);
+            }
+            catch (PpdsException ex)
+            {
+                // A refusal (CustomApi.HasDependents) keeps its code instead of becoming an internal error.
+                throw MapPpdsToRpcException(ex);
+            }
 
             return new CustomApisUnregisterResponse { Success = true };
         }, cancellationToken);
