@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using PPDS.Cli.Infrastructure.Errors;
 
 namespace PPDS.Cli.Plugins.Models;
 
@@ -76,10 +77,16 @@ public sealed class PluginRegistrationConfig
     /// <summary>
     /// Validates the configuration and throws if invalid.
     /// </summary>
-    /// <exception cref="InvalidOperationException">Thrown when configuration is invalid.</exception>
+    /// <exception cref="PpdsException">
+    /// Thrown with <see cref="ErrorCodes.Validation.InvalidValue"/> (CLI exit code 3, invalid arguments) when two
+    /// steps of one plugin type resolve to the same name, explicit or auto-generated. The message names every
+    /// collision and also lists any other configuration error found in the same pass.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">Thrown when configuration is invalid for any other reason.</exception>
     public void Validate()
     {
         var errors = new List<string>();
+        var hasDuplicateStepNames = false;
 
         foreach (var assembly in Assemblies)
         {
@@ -120,6 +127,7 @@ public sealed class PluginRegistrationConfig
                 {
                     if (origins.Count > 1)
                     {
+                        hasDuplicateStepNames = true;
                         errors.Add(
                             $"Plugin type '{type.TypeName}' has {origins.Count} steps resolving to the same name '{name}'. " +
                             $"Conflicting sources: {string.Join("; ", origins)}. " +
@@ -132,8 +140,13 @@ public sealed class PluginRegistrationConfig
 
         if (errors.Count > 0)
         {
-            throw new InvalidOperationException(
-                $"Plugin registration configuration is invalid:\n{string.Join("\n", errors)}");
+            var message = $"Plugin registration configuration is invalid:\n{string.Join("\n", errors)}";
+
+            // Duplicate step names are a user configuration error, not an internal failure (GH #1668).
+            if (hasDuplicateStepNames)
+                throw new PpdsException(ErrorCodes.Validation.InvalidValue, message);
+
+            throw new InvalidOperationException(message);
         }
     }
 }
