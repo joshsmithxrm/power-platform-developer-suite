@@ -215,6 +215,23 @@ public class SqlQueryServiceTests
     }
 
     [Fact]
+    public async Task ExecuteAsync_ExecuteMessage_SaysOnlyThatItIsNotSupported()
+    {
+        // The path `ppds query sql "EXECUTE WhoAmI"` takes. The error states only that the
+        // statement is not supported and promises no future feature (#1748).
+        var dataverse = SelectFixture.Create();
+        var executor = dataverse.CreateExecutorMock();
+        var service = new SqlQueryService(executor.Object, guard: new InactiveFakeShakedownGuard());
+
+        var request = new SqlQueryRequest { Sql = "EXECUTE WhoAmI" };
+
+        var ex = await Assert.ThrowsAsync<NotSupportedException>(() => service.ExecuteAsync(request));
+
+        Assert.Equal("EXECUTE 'WhoAmI' is not supported.", ex.Message);
+        Assert.Empty(dataverse.FetchXml);
+    }
+
+    [Fact]
     public async Task ExecuteAsync_WithNullRequest_ThrowsArgumentNullException()
     {
         await Assert.ThrowsAsync<ArgumentNullException>(() => _service.ExecuteAsync(null!));

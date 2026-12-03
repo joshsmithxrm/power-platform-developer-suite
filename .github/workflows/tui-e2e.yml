@@ -8,14 +8,14 @@ permissions:
 # test project, or this workflow file itself.
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
     paths:
       - 'src/PPDS.Cli/Tui/**'
       - 'tests/PPDS.Tui.E2eTests/**'
       - '.github/workflows/tui-e2e.yml'
       - '.nvmrc'
   pull_request:
-    branches: [main]
+    branches: [main, develop]
     paths:
       - 'src/PPDS.Cli/Tui/**'
       - 'tests/PPDS.Tui.E2eTests/**'

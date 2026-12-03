@@ -147,6 +147,73 @@ public class ServiceCollectionExtensionsTests
         act.Should().Throw<ArgumentNullException>();
     }
 
+    #region Pool Constructor Selection Tests
+
+    [Fact]
+    public void AddDataverseConnectionPool_PoolIsBuiltByTheDataverseOptionsConstructor()
+    {
+        // Arrange: no connections. The DataverseOptions-based constructor reports that as a
+        // ConfigurationException; the IConnectionSource-based one would throw ArgumentException.
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddDataverseConnectionPool(options => options.Pool.Enabled = false);
+        var provider = services.BuildServiceProvider();
+
+        // Act
+        var act = () => provider.GetRequiredService<IDataverseConnectionPool>();
+
+        // Assert
+        act.Should().Throw<ConfigurationException>();
+    }
+
+    [Fact]
+    public void AddDataverseConnectionPool_ResolvesPool_WhenConnectionPoolOptionsIsAlsoRegistered()
+    {
+        // Arrange: a ConnectionPoolOptions registration makes both public constructors
+        // satisfiable, which a container-chosen constructor reports as ambiguous.
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(new ConnectionPoolOptions { Enabled = false });
+        services.AddDataverseConnectionPool(options =>
+        {
+            // No seed or warm-up: an enabled pool would authenticate and connect to the URL below.
+            options.Pool.Enabled = false;
+            options.Connections.Add(new DataverseConnection("Primary")
+            {
+                Url = "https://test.crm.dynamics.com",
+                ClientId = "test-client-id",
+                ClientSecret = "test-secret",
+                AuthType = DataverseAuthType.ClientSecret
+            });
+        });
+        var provider = services.BuildServiceProvider();
+
+        // Act
+        var pool = provider.GetRequiredService<IDataverseConnectionPool>();
+
+        // Assert
+        pool.Should().BeOfType<DataverseConnectionPool>();
+        pool.SourceCount.Should().Be(1);
+    }
+
+    [Fact]
+    public void DataverseOptionsConstructor_UsedByTheDiRegistration_IsNotObsolete()
+    {
+        // Arrange
+        var constructor = typeof(DataverseConnectionPool).GetConstructor(new[]
+        {
+            typeof(IOptions<DataverseOptions>),
+            typeof(IThrottleTracker),
+            typeof(Microsoft.Extensions.Logging.ILogger<DataverseConnectionPool>)
+        });
+
+        // Assert
+        constructor.Should().NotBeNull();
+        constructor!.GetCustomAttributes(typeof(ObsoleteAttribute), inherit: false).Should().BeEmpty();
+    }
+
+    #endregion
+
     #region Multi-Environment Configuration Tests
 
     [Fact]
