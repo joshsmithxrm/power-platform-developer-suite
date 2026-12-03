@@ -388,7 +388,128 @@ public sealed class SqlQueryPresenterTests : IDisposable
         presenter.Dispose(); // Double dispose should be safe
     }
 
+    /// <summary>
+    /// A successful write reports rows affected and failed in the status line, not "Returned 1 rows".
+    /// </summary>
+    [Theory]
+    [InlineData("UPDATE account SET name = 'x' WHERE accountid = '00000000-0000-0000-0000-000000000001'", 1L, 0L, "1 row affected, 0 failed in ")]
+    [InlineData("INSERT INTO account (name) VALUES ('a'), ('b'), ('c')", 3L, 0L, "3 rows affected, 0 failed in ")]
+    [InlineData("DELETE FROM account WHERE name = 'old'", 5L, 2L, "5 rows affected, 2 failed in ")]
+    [InlineData("DELETE FROM account WHERE name = 'none'", 0L, 0L, "0 rows affected, 0 failed in ")]
+    public async Task ExecuteAsync_SuccessfulWrite_StatusSaysRowsAffectedAndFailed(
+        string sql, long affected, long failed, string expectedPrefix)
+    {
+        var fakeSqlService = await GetFakeSqlQueryService();
+        fakeSqlService.NextResult = CreateDmlSummaryResult(sql, affected, failed);
+
+        using var presenter = new SqlQueryPresenter(_session, TestEnvironmentUrl);
+        string? statusText = null;
+        presenter.ExecutionComplete += (text, _, _) => statusText = text;
+
+        await presenter.ExecuteAsync(sql, CancellationToken.None);
+
+        Assert.NotNull(statusText);
+        Assert.StartsWith(expectedPrefix, statusText);
+        Assert.EndsWith("ms via Dataverse", statusText);
+        Assert.DoesNotContain("Returned", statusText);
+    }
+
+    /// <summary>
+    /// A SELECT keeps the "Returned N rows" status line.
+    /// </summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public async Task ExecuteAsync_Select_StatusStillSaysReturnedRows(int rowCount)
+    {
+        var fakeSqlService = await GetFakeSqlQueryService();
+        fakeSqlService.NextResult = CreateResultWithRows(rowCount);
+
+        using var presenter = new SqlQueryPresenter(_session, TestEnvironmentUrl);
+        string? statusText = null;
+        presenter.ExecutionComplete += (text, _, _) => statusText = text;
+
+        await presenter.ExecuteAsync("SELECT accountid FROM account", CancellationToken.None);
+
+        Assert.NotNull(statusText);
+        Assert.StartsWith($"Returned {rowCount} rows in ", statusText);
+        Assert.EndsWith("ms via Dataverse", statusText);
+    }
+
+    /// <summary>
+    /// A SELECT whose columns happen to be named affected_rows and failed_rows, but whose values
+    /// are not the 64-bit counts a write returns, still reads as a SELECT (same guard as the CLI).
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_SelectAliasedLikeDmlSummary_StatusStillSaysReturnedRows()
+    {
+        var fakeSqlService = await GetFakeSqlQueryService();
+        fakeSqlService.NextResult = new SqlQueryResult
+        {
+            OriginalSql = "SELECT 1 AS affected_rows, 3 AS failed_rows",
+            TranspiledFetchXml = null,
+            Result = new QueryResult
+            {
+                EntityLogicalName = "(expression)",
+                Columns = new[]
+                {
+                    new QueryColumn { LogicalName = "affected_rows" },
+                    new QueryColumn { LogicalName = "failed_rows" }
+                },
+                Records = new[]
+                {
+                    new Dictionary<string, QueryValue>
+                    {
+                        ["affected_rows"] = QueryValue.Simple(1),
+                        ["failed_rows"] = QueryValue.Simple(3)
+                    }
+                },
+                Count = 1
+            }
+        };
+
+        using var presenter = new SqlQueryPresenter(_session, TestEnvironmentUrl);
+        string? statusText = null;
+        presenter.ExecutionComplete += (text, _, _) => statusText = text;
+
+        await presenter.ExecuteAsync("SELECT 1 AS affected_rows, 3 AS failed_rows", CancellationToken.None);
+
+        Assert.NotNull(statusText);
+        Assert.StartsWith("Returned 1 rows in ", statusText);
+    }
+
     #region Helpers
+
+    /// <summary>
+    /// The one-row result an executed INSERT, UPDATE or DELETE returns (see DmlExecuteNode):
+    /// exactly affected_rows and failed_rows, both longs.
+    /// </summary>
+    private static SqlQueryResult CreateDmlSummaryResult(string sql, long affected, long failed)
+    {
+        return new SqlQueryResult
+        {
+            OriginalSql = sql,
+            TranspiledFetchXml = null,
+            Result = new QueryResult
+            {
+                EntityLogicalName = "account",
+                Columns = new[]
+                {
+                    new QueryColumn { LogicalName = "affected_rows" },
+                    new QueryColumn { LogicalName = "failed_rows" }
+                },
+                Records = new[]
+                {
+                    new Dictionary<string, QueryValue>
+                    {
+                        ["affected_rows"] = QueryValue.Simple(affected),
+                        ["failed_rows"] = QueryValue.Simple(failed)
+                    }
+                },
+                Count = 1
+            }
+        };
+    }
 
     private async Task<FakeSqlQueryService> GetFakeSqlQueryService()
     {
