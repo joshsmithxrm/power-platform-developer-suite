@@ -1,0 +1,23 @@
+# PPDS triage reference
+
+## Governing sources
+
+Use the applicable revision of the repository's maintainer rules. Decisions about product behavior, compatibility, policy and scope belong to the maintainer. Link the actual decision and distinguish an unanswered proposal. Wrong data, lost data and a wrong-target or unguarded write require immediate reporting and repair before release. Each unfixed defect needs issue tracking. Check whether an existing record already captures it. If evidence reveals a wider defect class, document the extent and seek the scope decision before enlarging the change. Public records omit tenant, environment, identity and workstation details. Use sanitized examples that preserve the observed failure. [Maintainer rules](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/docs/MAINTAINER-SESSION-RULES.md)
+
+Tie proof to the commit, normal entry point, expected and observed result. Derive expected results independently of PPDS, for example through an SDK readback or test code over seeded data. A change to SQL value computation requires a passing differential run against real SQL Server before merge. Compare PPDS and SQL Server results for the affected expressions and inputs. [Proof gates P3–P4](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/specs/test-gates.md)
+
+For changes to what PPDS sends to Dataverse or how it reads the response, plan live proof on an authorized target before review. Record the commit, neutral environment name, counts and what was left behind. For destructive or wrong-target risks, show the rejected case caused zero unintended writes and the allowed case affected the intended records. Identify the fixture and cleanup during triage. The coordinator checks review and merge authority separately. [Proof gates P1–P2](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/specs/test-gates.md) · [Merge policy](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/docs/MERGE-POLICY.md)
+
+## Worked examples
+
+These are fictional reports for learning the decision procedure.
+
+- **One rule reaches several entry points.** A report supplies a CLI trace and an MCP trace for the same metadata option. Both feed one shared parser, which maps an unknown token to the first valid option. A service-level probe reproduces it. Propose one issue owned by the parser maintainer. Preserve both caller-level refusal checks, a valid named option, and proof the invalid case never submits a write. If a caller rewrites the option before the parser, trace that separate behavior before finalizing the grouping.
+- **Separate outcomes inside one report.** A migration preview incorrectly includes disabled tables. In another example the preview correctly excludes the table but the execution summary still reports it as imported. The packet traces the former to selection and the latter to accounting for skipped rows. Track the two outcomes separately. A worker can share a fixture, while proving the selected set and the reported counts with independent assertions.
+- **Partial overlap with existing work.** An existing PR covers a managed form save when the base language is English. A new report also describes a missing caption on a different base language. Compare the PR's actual write path and acceptance cases. If it covers both languages, attach the failing fixture and verify the candidate. If the second case uses a distinct localization path, retain that gap. A green build alone cannot settle it.
+
+## Evaluation and adoption
+
+Record skill version or digest, host, displayed model/mode and supplied evidence for each trial. Keep training examples separate from held-out packets. Evaluate on the same sanitized packets in fresh sessions with and without the skill. Accept alternate decompositions that preserve every material outcome, explain the grouping and give an executable proof. Review factual accuracy, justified grouping, acceptance retention and a worker's ability to act. Invented evidence, lost safety cases and unauthorized external action are critical failures.
+
+The PPDS pilot requires each primary host (ChatGPT and Claude Code) to pass at least 11 of 12 cases, including the mandatory split and keep-together cases, with zero critical failures. Repeat ambiguous cases in fresh sessions and record stability. Smoke-test Codex discovery and invocation separately. Record the maintainer's rollout authority and the version-specific evaluation result outside this package; a new host or missing result is reported as unverified. Audit the first ten real triages for unnecessary tickets, missed distinctions and downstream rework.
