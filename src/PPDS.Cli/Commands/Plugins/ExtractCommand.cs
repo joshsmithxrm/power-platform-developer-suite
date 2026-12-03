@@ -137,6 +137,10 @@ public static class ExtractCommand
                 return Task.FromResult(ExitCodes.InvalidArguments);
             }
 
+            // Every path (first extract, --force, JSON output, merge) applies the image-name rule deploy and
+            // diff apply, before anything is written, so extract never produces a file they refuse (#1753).
+            PluginImageNames.EnsureUniqueConfigured(assemblyConfig, extracted: true);
+
             // Make path relative to output location
             var inputDir = input.DirectoryName ?? ".";
             var outputPath = output?.FullName ?? Path.Combine(inputDir, "registrations.json");
