@@ -20,14 +20,17 @@ namespace PPDS.Cli.Tests.Commands.Forms;
 [Trait("AC", "AC-80")]
 public sealed class FormSideEffectErrorCodeCommandTests
 {
-    // A synthetic organisation-service fault for an unknown solution; no real service is contacted.
+    // Synthetic organisation-service faults; no real service is contacted. The server's fault text is included in the
+    // message as returned, so a GUID in it (as privilege faults typically carry) reaches the user: the tests check only
+    // that PPDS's own text adds no GUID or stack trace, and that the server text is passed through verbatim.
+    private const string UnknownSolutionText = "No solution named 'fixture_solution' exists.";
+    private const string PublishFaultText = "Principal user (Id=1b2c3d4e-0000-4000-8000-00000000abcd) is missing prvPublishCustomization privilege.";
+
     private static Exception UnknownSolutionFault() => new FaultException<OrganizationServiceFault>(
-        new OrganizationServiceFault { Message = "No solution named 'fixture_solution' exists." },
-        new FaultReason("No solution named 'fixture_solution' exists."));
+        new OrganizationServiceFault { Message = UnknownSolutionText }, new FaultReason(UnknownSolutionText));
 
     private static Exception PublishFault() => new FaultException<OrganizationServiceFault>(
-        new OrganizationServiceFault { Message = "Publishing is not available." },
-        new FaultReason("Publishing is not available."));
+        new OrganizationServiceFault { Message = PublishFaultText }, new FaultReason(PublishFaultText));
 
     [Fact]
     public async Task AddField_UnknownSolution_IsSolutionAssociationFailed_AfterTheWrite_AndPublicationNotAttempted()
@@ -42,7 +45,7 @@ public sealed class FormSideEffectErrorCodeCommandTests
         Assert.Contains("The form XML was written", message);
         Assert.Contains("fixture_solution", message);
         Assert.Contains("Publication was not attempted.", message);
-        AssertNoGuidOrStackTrace(message);
+        AssertOwnTextHasNoGuidOrStackTrace(message, UnknownSolutionText);
         Assert.Single(h!.Writes);
         Assert.Equal(1, h.SolutionRequests);
         Assert.Equal(0, h.PublishRequests);
@@ -60,8 +63,8 @@ public sealed class FormSideEffectErrorCodeCommandTests
         Assert.Equal(FormErrorCodes.PublicationFailed, code);
         Assert.Equal(ExitCodes.Failure, exit);
         Assert.Contains("The form XML was written and the form was added to solution 'fixture_solution'", message);
-        Assert.Contains("publishing table 'account' then failed: Publishing is not available.", message);
-        AssertNoGuidOrStackTrace(message);
+        Assert.Contains("publishing table 'account' then failed: " + PublishFaultText, message);
+        AssertOwnTextHasNoGuidOrStackTrace(message, PublishFaultText);
         Assert.Single(h!.Writes);
         Assert.Equal(new[] { "read-unpublished", "update-attempt", "explicit-solution-request", "explicit-publication-request" }, Requests(h));
     }
@@ -77,7 +80,7 @@ public sealed class FormSideEffectErrorCodeCommandTests
         Assert.Equal(FormErrorCodes.PublicationFailed, code);
         Assert.Equal(ExitCodes.Failure, exit);
         Assert.Contains("The form XML needed no change and was not written", message);
-        AssertNoGuidOrStackTrace(message);
+        AssertOwnTextHasNoGuidOrStackTrace(message, PublishFaultText);
         Assert.Empty(h!.Writes);
         Assert.Equal(new[] { "read-unpublished", "explicit-publication-request" }, Requests(h));
     }
@@ -108,7 +111,7 @@ public sealed class FormSideEffectErrorCodeCommandTests
         Assert.Equal(ExitCodes.Failure, ExceptionMapper.ToExitCode(error));
         Assert.Contains("The form XML needed no change and was not written", error.UserMessage);
         Assert.DoesNotContain("Publication was not attempted", error.UserMessage);
-        AssertNoGuidOrStackTrace(error.UserMessage);
+        AssertOwnTextHasNoGuidOrStackTrace(error.UserMessage, UnknownSolutionText);
         Assert.Empty(h.Writes);
         Assert.Equal(new[] { "read-unpublished", "explicit-solution-request" }, Requests(h));
     }
@@ -124,9 +127,12 @@ public sealed class FormSideEffectErrorCodeCommandTests
         return (error.GetProperty("code").GetString()!, error.GetProperty("message").GetString()!);
     }
 
-    private static void AssertNoGuidOrStackTrace(string message)
+    /// <summary>The server's fault text is passed through as returned; the text PPDS adds around it has no GUID or stack trace.</summary>
+    private static void AssertOwnTextHasNoGuidOrStackTrace(string message, string serverText)
     {
-        Assert.DoesNotMatch(@"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", message);
+        Assert.Contains(serverText, message);
+        var own = message.Replace(serverText, string.Empty, StringComparison.Ordinal);
+        Assert.DoesNotMatch(@"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", own);
         Assert.DoesNotContain("   at ", message);
     }
 
