@@ -32,6 +32,9 @@ import { expect, test as base } from './fixtures.js';
  * long positive control's first dialog. The fourth checked dialog, case 1+5's Escape run,
  * receives a real Escape instead, which declines with nothing dispatched. For a long statement
  * no confirmed request reaches the peer before the review step.
+ * Every real Enter or Escape is sent only once the dialog's default button holds keyboard focus
+ * (pressOnDialog): VS Code's dialog acts on Enter only through the focused button and does not
+ * take focus back from a webview, so a key sent without that check can land outside the dialog.
  * What is only recorded, never asserted, is the physical order: the DOM order, each button's
  * left edge on screen and the order the product lists the buttons in (read from dmlSafety.ts).
  * VS Code arranges dialog buttons per platform (on Linux in a left-to-right layout it reverses
@@ -284,6 +287,23 @@ async function readDialog(page: Page): Promise<DialogSnapshot> {
     return { title, detail, buttons };
 }
 
+/** The open dialog's default button: VS Code marks every other dialog button `secondary`. */
+const dialogDefaultButton = (page: Page): Locator => dialogBox(page).locator('.dialog-buttons .monaco-button:not(.secondary)');
+
+/**
+ * Sends a real key to the open modal dialog once the dialog can receive it: the dialog is visible
+ * and its default button holds keyboard focus. VS Code's dialog acts on Enter only through the
+ * focused button, and it pulls focus back only from elements of the workbench page itself; focus
+ * that moves into a webview stays there, and the dialog then stays open with Enter inert. Checking
+ * focus first means a key is never sent to a dialog that cannot receive it, and a failure says
+ * where focus was rather than that the key did nothing.
+ */
+async function pressOnDialog(page: Page, key: 'Enter' | 'Escape'): Promise<void> {
+    await expect(dialogBox(page), `a dialog must be open before ${key} is sent`).toBeVisible();
+    await expect(dialogDefaultButton(page), `the dialog's default button must hold keyboard focus before ${key} is sent`).toBeFocused();
+    await page.keyboard.press(key);
+}
+
 async function clickDialogButton(page: Page, label: string): Promise<void> {
     await dialogBox(page).locator('.dialog-buttons .monaco-button')
         .filter({ hasText: new RegExp(`^\\s*${escapeRegExp(label)}\\s*$`) }).first().click();
@@ -348,8 +368,9 @@ function expectSafeDefault(dialog: DialogSnapshot, testInfo: TestInfo, mustRevie
  * statement opens with the review prompt, and no confirmed request reaches the peer.
  */
 async function expectEnterOpensReview(page: Page, peer: DmlPeer, mark: number, testInfo: TestInfo): Promise<void> {
-    await page.keyboard.press('Enter');
-    await expect(dialogBox(page), 'Enter should close the dialog by choosing its default button').toBeHidden({ timeout: 10_000 });    await expect(page.getByRole('tab', { name: /DML to confirm/ }).first(), 'Enter should open the full statement').toBeVisible({ timeout: 10_000 });
+    await pressOnDialog(page, 'Enter');
+    await expect(dialogBox(page), 'Enter should close the dialog by choosing its default button').toBeHidden({ timeout: 10_000 });
+    await expect(page.getByRole('tab', { name: /DML to confirm/ }).first(), 'Enter should open the full statement').toBeVisible({ timeout: 10_000 });
     await expect(quickRows(page).filter({ hasText: CONTINUE }), 'Enter should lead to the review prompt').toBeVisible({ timeout: 10_000 });
     await page.waitForTimeout(1_000);
     const counts = dispatches(peer, mark);
@@ -359,7 +380,7 @@ async function expectEnterOpensReview(page: Page, peer: DmlPeer, mark: number, t
 
 /** A real Escape keypress on the open dialog declines: the dialog closes and nothing is dispatched. */
 async function expectEscapeDeclines(page: Page, run: SurfaceRun, peer: DmlPeer, mark: number, testInfo: TestInfo): Promise<void> {
-    await page.keyboard.press('Escape');
+    await pressOnDialog(page, 'Escape');
     await expect(dialogBox(page), 'Escape should close the dialog').toBeHidden({ timeout: 10_000 });
     await expect.poll(() => run.outcome(), { timeout: 15_000 }).toContain('DML confirmation was declined');
     await page.waitForTimeout(1_000);
@@ -411,6 +432,15 @@ async function frameTexts(frames: Frame[]): Promise<string> {
         }
     }
     return texts.join('\n');
+}
+
+/**
+ * Clicks into a Monaco editor of the workbench and waits until it has keyboard focus (Monaco marks
+ * its root `focused`), so the shortcuts sent next reach that editor.
+ */
+async function focusEditor(editor: Locator): Promise<void> {
+    await editor.locator('.view-lines').first().click();
+    await expect(editor, 'the editor must hold keyboard focus before keys are sent to it').toHaveClass(/\bfocused\b/);
 }
 
 /** Clipboard of the VS Code process (Electron main), used to read and paste exact text. */
@@ -481,8 +511,20 @@ const dataExplorer: Surface = {
                 updateControl(peer, { historySql: sql });
                 await explorer.locator('#history-btn').click();
                 await expect(quickRows(page).filter({ hasText: 'UPDATE' }).first()).toBeVisible();
+                await expect(quickInput(page).locator('input'), 'the history picker must hold keyboard focus before Enter is sent').toBeFocused();
                 await page.keyboard.press('Enter');
                 await expect(explorer.locator('#sql-editor')).toContainText('UPDATE account');
+                // When the picker closes, VS Code gives focus back to the editor that last had it,
+                // which after a review is the full-statement editor, not the Data Explorer. A click
+                // on Execute from there moves focus into the webview while the confirmation opens,
+                // and VS Code's handling of that move can take focus from the dialog (see
+                // pressOnDialog). So the webview gets focus first, as a user's click in its editor
+                // would, and Execute is clicked only once VS Code has made it the active editor.
+                await explorer.locator('#sql-editor').click();
+                await expect.poll(() => explorer.locator('body').evaluate(body => body.ownerDocument.hasFocus()),
+                    { message: 'the Data Explorer webview must hold keyboard focus before Execute is clicked' }).toBe(true);
+                await expect(page.locator('.editor-group-container.active .tab.active'),
+                    'the Data Explorer must be the active editor before Execute is clicked').toContainText('Data Explorer');
                 await explorer.locator('#execute-btn').click();
                 const cancelButton = explorer.locator('#cancel-btn');
                 return {
@@ -510,7 +552,7 @@ const notebook: Surface = {
         return {
             async run(sql) {
                 await writeClipboard(app, sql);
-                await cellEditor.locator('.view-lines').click();
+                await focusEditor(cellEditor);
                 await page.keyboard.press('Control+KeyA');
                 await page.keyboard.press('Control+KeyV');
                 await answerUnusualLineTerminators(page, testInfo);
@@ -594,7 +636,7 @@ test('case 5: VS Code version displayed by Help: About matches the running host'
     observe(testInfo, 'VS Code version (Electron app.getVersion)', used);
     observe(testInfo, 'VS Code version (Help: About)', displayed ?? about.detail);
     expect(displayed).toBe(used);
-    await page.keyboard.press('Escape');
+    await pressOnDialog(page, 'Escape');
 });
 
 for (const surface of [dataExplorer, notebook]) {
@@ -672,8 +714,7 @@ for (const surface of [dataExplorer, notebook]) {
             observe(testInfo, 'review prompt title', await quickInput(page).locator('.quick-input-title').innerText());
 
             // Focus moves to the opened statement; the review prompt must stay until answered.
-            const statementEditor = page.locator('.editor-group-container').nth(1).locator('.monaco-editor .view-lines').first();
-            await statementEditor.click();
+            await focusEditor(page.locator('.editor-group-container').nth(1).locator('.monaco-editor').first());
             await page.waitForTimeout(500);
             await expect(quickInput(page)).toBeVisible();
             await page.keyboard.press('Control+KeyA');
@@ -761,7 +802,7 @@ for (const surface of [dataExplorer, notebook]) {
             observe(testInfo, 'review prompt title rendering', reviewTitle);
             expect(reviewTitle).not.toMatch(RAW_HIDDEN);
             expect(reviewTitle).toContain(SPECIAL_ENVIRONMENT_VISIBLE);
-            await page.locator('.editor-group-container').nth(1).locator('.monaco-editor .view-lines').first().click();
+            await focusEditor(page.locator('.editor-group-container').nth(1).locator('.monaco-editor').first());
             await page.waitForTimeout(500);
             await expect(quickInput(page)).toBeVisible();
             await page.keyboard.press('Control+KeyA');
