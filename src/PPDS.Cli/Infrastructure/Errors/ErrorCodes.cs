@@ -170,6 +170,13 @@ public static class ErrorCodes
         public const string KeyMatchesMultipleRecords = "Validation.KeyMatchesMultipleRecords";
 
         /// <summary>
+        /// A role name (<c>roles assign</c>, <c>remove</c>, <c>show</c>) or a user's domain name matches more than one
+        /// record, so it does not name one record; nothing was changed. The ids of the matches are in the exception's
+        /// <c>matches</c> context entry (#1937).
+        /// </summary>
+        public const string NameMatchesMultipleRecords = "Validation.NameMatchesMultipleRecords";
+
+        /// <summary>
         /// A file of record ids (<c>data delete --file</c>) cannot be read exactly as a list of the table's record ids: an
         /// unknown shape, a missing id column, an entry without the id or with a value that is not an id, or an id given
         /// twice. Nothing was read from or changed in Dataverse beyond the table's metadata (#1915).

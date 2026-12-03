@@ -14,11 +14,15 @@ namespace PPDS.Cli.Commands.Roles;
 /// </summary>
 public static class AssignCommand
 {
-    public static Command Create()
+    public static Command Create() => Create(null);
+
+    /// <summary>Creates the command; tests pass <paramref name="providerFactory"/> to supply the services.</summary>
+    internal static Command Create(
+        Func<string?, string?, GlobalOptionValues, CancellationToken, Task<ServiceProvider>>? providerFactory)
     {
         var roleArgument = new Argument<string>("role")
         {
-            Description = "Role ID (GUID) or name"
+            Description = "Role ID (GUID) or name. A name must match exactly one role of --business-unit when given; otherwise one role of the user's business unit with no different role of that name elsewhere, or one role of any business unit where the environment allows roles of other business units"
         };
 
         var userOption = new Option<string>("--user", "-u")
@@ -31,6 +35,7 @@ public static class AssignCommand
         {
             roleArgument,
             userOption,
+            RolesCommandGroup.BusinessUnitOption,
             RolesCommandGroup.ProfileOption,
             RolesCommandGroup.EnvironmentOption
         };
@@ -41,11 +46,12 @@ public static class AssignCommand
         {
             var role = parseResult.GetValue(roleArgument)!;
             var user = parseResult.GetValue(userOption)!;
+            var businessUnit = parseResult.GetValue(RolesCommandGroup.BusinessUnitOption);
             var profile = parseResult.GetValue(RolesCommandGroup.ProfileOption);
             var environment = parseResult.GetValue(RolesCommandGroup.EnvironmentOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
-            return await ExecuteAsync(role, user, profile, environment, globalOptions, cancellationToken);
+            return await ExecuteAsync(role, user, businessUnit, profile, environment, globalOptions, cancellationToken, providerFactory);
         });
 
         return command;
@@ -54,22 +60,26 @@ public static class AssignCommand
     private static async Task<int> ExecuteAsync(
         string role,
         string user,
+        string? businessUnit,
         string? profile,
         string? environment,
         GlobalOptionValues globalOptions,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<string?, string?, GlobalOptionValues, CancellationToken, Task<ServiceProvider>>? providerFactory = null)
     {
         var writer = ServiceFactory.CreateOutputWriter(globalOptions);
 
         try
         {
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
-                profile,
-                environment,
-                globalOptions.Verbose,
-                globalOptions.Debug,
-                ProfileServiceFactory.DefaultDeviceCodeCallback,
-                cancellationToken);
+            await using var serviceProvider = providerFactory is null
+                ? await ProfileServiceFactory.CreateFromProfilesAsync(
+                    profile,
+                    environment,
+                    globalOptions.Verbose,
+                    globalOptions.Debug,
+                    ProfileServiceFactory.DefaultDeviceCodeCallback,
+                    cancellationToken)
+                : await providerFactory(profile, environment, globalOptions, cancellationToken);
 
             var roleService = serviceProvider.GetRequiredService<IRoleService>();
             var userService = serviceProvider.GetRequiredService<IUserService>();
@@ -81,29 +91,7 @@ public static class AssignCommand
                 Console.Error.WriteLine();
             }
 
-            // Resolve role
-            RoleInfo? roleInfo;
-            if (Guid.TryParse(role, out var roleId))
-            {
-                roleInfo = await roleService.GetByIdAsync(roleId, cancellationToken);
-            }
-            else
-            {
-                roleInfo = await roleService.GetByNameAsync(role, cancellationToken);
-            }
-
-            if (roleInfo == null)
-            {
-                var error = new StructuredError(
-                    ErrorCodes.Operation.NotFound,
-                    $"Role '{role}' not found.",
-                    null,
-                    role);
-                writer.WriteError(error);
-                return ExitCodes.NotFoundError;
-            }
-
-            // Resolve user
+            // Resolve user first: a role name may be resolved in the user's business unit (#1937)
             UserInfo? userInfo;
             if (Guid.TryParse(user, out var userId))
             {
@@ -125,10 +113,32 @@ public static class AssignCommand
                 return ExitCodes.NotFoundError;
             }
 
+            // Resolve role: an id, or a name that matches exactly one role in scope; several matches are refused
+            var resolution = await roleService.ResolveForAssignAsync(role, userInfo, businessUnit, cancellationToken);
+            var roleInfo = resolution.Role;
+
+            if (roleInfo == null)
+            {
+                var scope = resolution.ScopeDescription.Length == 0 ? string.Empty : $" {resolution.ScopeDescription}";
+                if (resolution.Scope == RoleNameScope.UsersBusinessUnit)
+                {
+                    scope += ". This environment assigns a user only roles of the user's own business unit " +
+                             "(record ownership across business units is off)";
+                }
+
+                var error = new StructuredError(
+                    ErrorCodes.Operation.NotFound,
+                    $"Role '{role}' not found{scope}.",
+                    null,
+                    role);
+                writer.WriteError(error);
+                return ExitCodes.NotFoundError;
+            }
+
             // Assign the role
             if (!globalOptions.IsJsonMode)
             {
-                Console.Error.WriteLine($"Assigning role '{roleInfo.Name}' to user '{userInfo.FullName ?? userInfo.DomainName}'...");
+                Console.Error.WriteLine($"Assigning role '{roleInfo.Name}' of business unit '{roleInfo.BusinessUnitName ?? "(unknown)"}' to user '{userInfo.FullName ?? userInfo.DomainName}'...");
             }
 
             await roleService.AssignRoleAsync(userInfo.Id, roleInfo.Id, cancellationToken);
@@ -141,6 +151,7 @@ public static class AssignCommand
                     UserName = userInfo.FullName ?? userInfo.DomainName,
                     RoleId = roleInfo.Id,
                     RoleName = roleInfo.Name,
+                    RoleBusinessUnit = roleInfo.BusinessUnitName,
                     Success = true
                 };
                 writer.WriteSuccess(output);
@@ -175,6 +186,9 @@ public static class AssignCommand
 
         [JsonPropertyName("roleName")]
         public string RoleName { get; set; } = string.Empty;
+
+        [JsonPropertyName("roleBusinessUnit")]
+        public string? RoleBusinessUnit { get; set; }
 
         [JsonPropertyName("success")]
         public bool Success { get; set; }

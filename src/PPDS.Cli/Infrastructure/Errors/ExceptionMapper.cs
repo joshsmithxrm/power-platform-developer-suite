@@ -20,6 +20,13 @@ namespace PPDS.Cli.Infrastructure.Errors;
 public static class ExceptionMapper
 {
     /// <summary>
+    /// The <see cref="PpdsException.Context"/> entry that lists the records a name matched, with their ids, when a
+    /// name does not name one record (<see cref="ErrorCodes.Validation.NameMatchesMultipleRecords"/>). The ids stay
+    /// out of <see cref="PpdsException.UserMessage"/>; <see cref="Map"/> adds this entry to the error's details.
+    /// </summary>
+    public const string MatchesContextKey = "matches";
+
+    /// <summary>
     /// Maps an exception to a StructuredError.
     /// </summary>
     /// <param name="ex">The exception to map.</param>
@@ -30,6 +37,11 @@ public static class ExceptionMapper
     {
         var (code, target) = MapExceptionToCode(ex);
         var details = BuildDetails(context, ex, debug);
+        if (ex is PpdsException { Context: { } exceptionContext } &&
+            exceptionContext.TryGetValue(MatchesContextKey, out var matches) && matches is not null)
+        {
+            details = details is null ? $"Matches: {matches}" : $"{details}\nMatches: {matches}";
+        }
 
         var message = ex is PpdsException ppdsEx ? ppdsEx.UserMessage : ex.Message;
         return StructuredError.Create(code, message, details, target, debug);
