@@ -71,6 +71,23 @@ public sealed class McpSessionSnapshotTests
     }
 
     [Fact]
+    public async Task UnreadableProfilesFileAtStartup_IsTheStartupError_AndTheFileIsKept()
+    {
+        using var fixture = new Fixture();
+        const string broken = "{ \"version\": 2, \"profiles\": [";
+        await File.WriteAllTextAsync(fixture.Store.FilePath, broken);
+        using var context = fixture.Context();
+
+        await context.InitializeAsync(); // does not throw: the server still starts
+
+        var act = () => context.GetPoolAsync();
+        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message
+            .Should().Contain(Path.GetFullPath(fixture.Store.FilePath)).And.Contain("has not changed or deleted it");
+        fixture.Pools.VerifyNoOtherCalls();
+        (await File.ReadAllTextAsync(fixture.Store.FilePath)).Should().Be(broken);
+    }
+
+    [Fact]
     public async Task InFlightPoolRequest_UsesCapturedTargetWhileLaterRequestUsesSwitch_WithoutGlobalMutation()
     {
         using var fixture = new Fixture();

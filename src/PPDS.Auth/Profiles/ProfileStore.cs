@@ -37,10 +37,11 @@ namespace PPDS.Auth.Profiles;
 /// index and, within a profile, field by field, with the sign-in identity fields taken together), so a change another
 /// process saved meanwhile is kept.</description></item>
 /// <item><description>Indexes are reused, so a profile is the same profile across a re-read only when its index, its
-/// creation time and its sign-in identity (apart from the cached account fields) still match. A save that changes,
-/// deletes or selects a profile that another process has meanwhile deleted or replaced by another profile is refused
-/// with <see cref="ProfileConflictException"/> and writes nothing; so is a save that would leave the active profile
-/// pointing at no profile or two profiles with one name. <see cref="UpdateProfileAsync(AuthProfile, Action{AuthProfile}, CancellationToken)"/>
+/// creation time and its sign-in identity (apart from the cached account fields) still match. A save that changes or
+/// selects a profile that another process has meanwhile deleted or replaced by another profile, or deletes one it
+/// replaced, is refused with <see cref="ProfileConflictException"/> and writes nothing (a profile both deleted stays
+/// deleted); so is a save that would leave the active profile pointing at no profile (including one that deletes the
+/// profile another process made active meanwhile) or two profiles with one name. <see cref="UpdateProfileAsync(AuthProfile, Action{AuthProfile}, CancellationToken)"/>
 /// changes the freshly read profile only when it is still the profile the caller holds.</description></item>
 /// <item><description>The file is written to a temporary file in the same folder and moved over the old one, so a reader
 /// sees the old or the new file, never part of one (#2001).</description></item>
@@ -214,9 +215,10 @@ public sealed class ProfileStore : IDisposable
     /// Any other collection (one the caller built) replaces the file's content.
     /// </remarks>
     /// <exception cref="ProfilesFileException">The file exists but cannot be read; nothing is written.</exception>
-    /// <exception cref="ProfileConflictException">The caller changed, deleted or selected a profile that another process
-    /// has since deleted or replaced by another profile, both changed a profile's sign-in identity, or the save would
-    /// leave the active profile pointing at no profile or two profiles with one name; nothing is written.</exception>
+    /// <exception cref="ProfileConflictException">The caller changed or selected a profile that another process has
+    /// since deleted or replaced by another profile, or deleted one it replaced; both changed a profile's sign-in
+    /// identity; or the save would leave the active profile pointing at no profile (as when the caller deletes the
+    /// profile another process made active) or two profiles with one name. Nothing is written.</exception>
     public async Task SaveAsync(ProfileCollection collection, CancellationToken cancellationToken = default)
     {
         if (collection == null)
@@ -439,7 +441,10 @@ public sealed class ProfileStore : IDisposable
         public JsonException? Failure { get; }
     }
 
-    /// <summary>The collection a load returns for what the file holds now. The caller holds both locks.</summary>
+    /// <summary>
+    /// The collection a load returns for what the file holds now. The caller holds the in-process lock, and also the
+    /// cross-process lock whenever the file read is v1 (deleting it) or the read is part of a change.
+    /// </summary>
     private ProfileCollection Loaded(FileRead current)
     {
         if (current.Failure != null)
@@ -732,6 +737,13 @@ public sealed class ProfileStore : IDisposable
             if (!resultProfiles.TryGetValue(selected, out var now) || !SameProfile(myProfiles[selected], now))
                 throw Conflict($"the profile {Describe(myProfiles[selected])} was deleted, or replaced by another profile, so it cannot be made active.");
         }
+        else if (!callerSelected && ResolveActive(theirs) is { } fileActive && !resultProfiles.ContainsKey(fileActive))
+        {
+            // The file's active profile (selected by another process meanwhile) is one the caller deleted: the result
+            // would point at no profile, and the next profile created under that index would become active unselected.
+            var theirProfiles = ProfilesByIndex(theirs)!;
+            throw Conflict($"the profile {Describe(theirProfiles[fileActive])} was made active by another process, so it cannot be deleted from an older copy.");
+        }
 
         var theirNames = new HashSet<string>(DuplicateNames(ProfilesByIndex(theirs)), StringComparer.OrdinalIgnoreCase);
         foreach (var name in DuplicateNames(resultProfiles))
@@ -970,13 +982,15 @@ public sealed class ProfileStore : IDisposable
         }
         catch (IOException ex) when (ex is not (DirectoryNotFoundException or FileNotFoundException or PathTooLongException))
         {
-            // Another process (or another store instance) holds the lock.
+            // Usually another process (or another store instance) holds the lock. Other I/O failures (a full disk, a
+            // read-only file system) look the same here, so the message names the last failure as well.
             if (started.Elapsed >= LockTimeout)
             {
                 timedOut = new TimeoutException(
-                    $"Another PPDS process has held the profiles lock ({LockFilePath}) for more than " +
+                    $"PPDS could not take the profiles lock ({LockFilePath}) within " +
                     $"{LockTimeout.TotalSeconds:0.#} seconds, so the profiles were not read or changed. " +
-                    "Try again when the other command has finished.", ex);
+                    "Usually another PPDS command is holding it: try again when it has finished. " +
+                    $"The last failure was: {ex.Message}", ex);
             }
 
             return null;

@@ -139,35 +139,73 @@ public sealed class ProfileStoreSharedFileSurfaceTests : IDisposable
     }
 
     /// <summary>
-    /// The daemon methods that read the profiles file directly (not inside <c>SafeExecuteAsync</c>) report an unreadable
-    /// file with its code and message, and leave it in place.
+    /// Every daemon method that reads the profiles file reports an unreadable file with its code and message, and leaves
+    /// it in place: those that call the store directly, the <c>profiles/*</c> methods through the profile service (the
+    /// store is read before any sign-in), and one that reads it inside the daemon's error wrapper (<c>env/who</c>).
     /// </summary>
-    [Fact]
-    public async Task AnUnreadableProfilesFile_IsReportedWithItsCode_ByTheDaemonsAuthAndEnvMethods()
+    [Theory]
+    [InlineData("auth/list")]
+    [InlineData("auth/who")]
+    [InlineData("auth/select")]
+    [InlineData("env/list")]
+    [InlineData("env/select")]
+    [InlineData("env/who")]
+    [InlineData("profiles/create")]
+    [InlineData("profiles/delete")]
+    [InlineData("profiles/rename")]
+    [InlineData("query/history/list")]
+    [InlineData("query/history/delete")]
+    public async Task AnUnreadableProfilesFile_IsReportedWithItsCode_ByEachDaemonMethodThatReadsIt(string method)
     {
         const string broken = "{ \"version\": 2, \"profiles\": [ { \"index\": 1, ";
         await File.WriteAllTextAsync(_path, broken);
         using var store = new ProfileStore(_path);
-        using var services = new ServiceCollection().AddSingleton(store).BuildServiceProvider();
+        using var services = new ServiceCollection()
+            .AddSingleton(store)
+            .AddSingleton<IProfileService>(Service(store))
+            .BuildServiceProvider();
         var handler = new RpcMethodHandler(new Mock<IDaemonConnectionPoolManager>().Object, services);
+        var ct = CancellationToken.None;
 
-        var calls = new (string Method, Func<Task> Call)[]
+        Func<Task> call = method switch
         {
-            ("auth/list", () => handler.AuthListAsync(CancellationToken.None)),
-            ("auth/who", () => handler.AuthWhoAsync(CancellationToken.None)),
-            ("auth/select", () => handler.AuthSelectAsync(name: "one", cancellationToken: CancellationToken.None)),
-            ("env/list", () => handler.EnvListAsync(cancellationToken: CancellationToken.None)),
-            ("env/select", () => handler.EnvSelectAsync("dev", CancellationToken.None)),
+            "auth/list" => () => handler.AuthListAsync(ct),
+            "auth/who" => () => handler.AuthWhoAsync(ct),
+            "auth/select" => () => handler.AuthSelectAsync(name: "one", cancellationToken: ct),
+            "env/list" => () => handler.EnvListAsync(cancellationToken: ct),
+            "env/select" => () => handler.EnvSelectAsync("dev", ct),
+            "env/who" => () => handler.EnvWhoAsync(ct),
+            "profiles/create" => () => handler.ProfilesCreateAsync("DeviceCode", name: "new", cancellationToken: ct),
+            "profiles/delete" => () => handler.ProfilesDeleteAsync(name: "one", cancellationToken: ct),
+            "profiles/rename" => () => handler.ProfilesRenameAsync("one", "uno", ct),
+            "query/history/list" => () => handler.QueryHistoryListAsync(new QueryHistoryListRequest { Limit = 10 }, ct),
+            "query/history/delete" => () => handler.QueryHistoryDeleteAsync(new QueryHistoryDeleteRequest { Id = "entry" }, ct),
+            _ => throw new ArgumentOutOfRangeException(nameof(method)),
         };
 
-        foreach (var (method, call) in calls)
-        {
-            var rpc = (await FluentActions.Awaiting(call).Should().ThrowAsync<RpcException>(method)).Which;
-            rpc.StructuredErrorCode.Should().Be(ErrorCodes.Validation.ProfilesFileInvalid, method);
-            rpc.Message.Should().Contain(Path.GetFullPath(_path), method);
-        }
-
+        var rpc = (await FluentActions.Awaiting(call).Should().ThrowAsync<RpcException>()).Which;
+        rpc.StructuredErrorCode.Should().Be(ErrorCodes.Validation.ProfilesFileInvalid);
+        rpc.Message.Should().Contain(Path.GetFullPath(_path));
         (await File.ReadAllTextAsync(_path)).Should().Be(broken);
+    }
+
+    /// <summary>
+    /// <c>ppds env config</c> reports an unreadable profiles file as one line with its exit code (3), not as
+    /// System.CommandLine's "Unhandled exception" with exit 1.
+    /// </summary>
+    [Fact]
+    public async Task EnvConfig_ReportsAnUnreadableProfilesFile_WithItsExitCode()
+    {
+        await File.WriteAllTextAsync(_path, "{ \"version\": 2, \"profiles\": [");
+        using var store = new ProfileStore(_path);
+
+        var exitCode = await PPDS.Cli.Commands.Env.EnvCommandGroup.ReportingFailuresAsync(async () =>
+        {
+            await store.LoadAsync();
+            return 0;
+        });
+
+        exitCode.Should().Be(ExitCodes.InvalidArguments);
     }
 
     /// <summary>A save refused because another process deleted the profile: exit 2 with its own code through the CLI mapper, and passed on by the daemon.</summary>

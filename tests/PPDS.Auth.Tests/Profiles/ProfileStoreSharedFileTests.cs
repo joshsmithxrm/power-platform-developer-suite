@@ -445,6 +445,67 @@ public sealed class ProfileStoreSharedFileTests : IDisposable
         FileState().ActiveProfile!.Username.Should().Be("bob@fabrikam.com");
     }
 
+    /// <summary>
+    /// The mirror case: process A selects <c>two</c>; process B, which loaded earlier with <c>one</c> active, deletes
+    /// <c>two</c>. B's save is refused and writes nothing, so the active profile never points at no profile (and the next
+    /// profile created under index 2 does not become active unselected). B's retry, from a fresh load, succeeds.
+    /// </summary>
+    [Fact]
+    public async Task AStaleDeleteOfTheProfileAnotherProcessMadeActive_IsRefused()
+    {
+        await SeedAsync();
+        using var b = new ProfileStore(_path);
+        var stale = await b.LoadAsync();
+        using (var a = new ProfileStore(_path))
+        {
+            var collection = await a.LoadAsync();
+            collection.SetActiveByName("two");
+            await a.SaveAsync(collection);
+        }
+
+        var before = await File.ReadAllTextAsync(_path);
+        stale.RemoveByName("two");
+        await FluentActions.Awaiting(() => b.SaveAsync(stale)).Should().ThrowAsync<ProfileConflictException>()
+            .WithMessage("*[2] two*made active by another process*");
+        FluentActions.Invoking(() => b.Save(stale)).Should().Throw<ProfileConflictException>();
+        (await File.ReadAllTextAsync(_path)).Should().Be(before, "nothing is written");
+        FileState().ActiveProfile!.Name.Should().Be("two");
+
+        await b.SaveAsync(await DeleteAsync(b, "two"));
+        var file = FileState();
+        file.Profiles.Select(p => p.Name).Should().Equal("one");
+        file.ActiveProfile!.Name.Should().Be("one");
+    }
+
+    /// <summary>A stale delete of a profile that is not the active one still succeeds, and keeps the active profile.</summary>
+    [Fact]
+    public async Task AStaleDeleteOfAProfileThatIsNotActive_Succeeds()
+    {
+        await SeedAsync();
+        using (var seed = new ProfileStore(_path))
+        {
+            var collection = await seed.LoadAsync();
+            collection.Add(new AuthProfile { Name = "three", Username = "three@contoso.com" });
+            await seed.SaveAsync(collection);
+        }
+
+        using var b = new ProfileStore(_path);
+        var stale = await b.LoadAsync();
+        using (var a = new ProfileStore(_path))
+        {
+            var collection = await a.LoadAsync();
+            collection.SetActiveByName("two");
+            await a.SaveAsync(collection);
+        }
+
+        stale.RemoveByName("three");
+        await b.SaveAsync(stale);
+
+        var file = FileState();
+        file.Profiles.Select(p => p.Name).Should().Equal("one", "two");
+        file.ActiveProfile!.Name.Should().Be("two");
+    }
+
     /// <summary>A stale selection of a profile another process deleted is refused: the active profile never points at nothing.</summary>
     [Fact]
     public async Task AStaleSelectionOfADeletedProfile_IsRefused()
