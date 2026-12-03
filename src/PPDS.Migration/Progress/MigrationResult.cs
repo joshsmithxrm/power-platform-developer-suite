@@ -99,7 +99,8 @@ namespace PPDS.Migration.Progress
         public string? EntityLogicalName { get; set; }
 
         /// <summary>
-        /// Gets or sets the record index (position in batch).
+        /// Gets or sets the record index: the zero-based position of the record among the records
+        /// of its entity sent for import (after record filters), across all batches.
         /// </summary>
         public int? RecordIndex { get; set; }
 

@@ -215,6 +215,23 @@ public class SqlQueryServiceTests
     }
 
     [Fact]
+    public async Task ExecuteAsync_ExecuteMessage_SaysOnlyThatItIsNotSupported()
+    {
+        // The path `ppds query sql "EXECUTE WhoAmI"` takes. The error states only that the
+        // statement is not supported and promises no future feature (#1748).
+        var dataverse = SelectFixture.Create();
+        var executor = dataverse.CreateExecutorMock();
+        var service = new SqlQueryService(executor.Object, guard: new InactiveFakeShakedownGuard());
+
+        var request = new SqlQueryRequest { Sql = "EXECUTE WhoAmI" };
+
+        var ex = await Assert.ThrowsAsync<NotSupportedException>(() => service.ExecuteAsync(request));
+
+        Assert.Equal("EXECUTE 'WhoAmI' is not supported.", ex.Message);
+        Assert.Empty(dataverse.FetchXml);
+    }
+
+    [Fact]
     public async Task ExecuteAsync_WithNullRequest_ThrowsArgumentNullException()
     {
         await Assert.ThrowsAsync<ArgumentNullException>(() => _service.ExecuteAsync(null!));
@@ -2225,6 +2242,96 @@ public class SqlQueryServiceTests
         var finalChunk = chunks[^1];
         Assert.True(finalChunk.IsComplete);
         Assert.Equal(QueryExecutionMode.Tds, finalChunk.ExecutionMode);
+    }
+
+    #endregion
+
+    #region Streaming ResultKind Tests
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task ExecuteStreamingAsync_Select_FinalChunkResultKindIsRows()
+    {
+        var service = new SqlQueryService(
+            SelectFixture.Create().CreateExecutorMock().Object, guard: new InactiveFakeShakedownGuard());
+
+        var chunks = new List<SqlQueryStreamChunk>();
+        await foreach (var chunk in service.ExecuteStreamingAsync(new SqlQueryRequest { Sql = "SELECT name FROM account" }))
+            chunks.Add(chunk);
+
+        Assert.Equal(SqlQueryResultKind.Rows, chunks[^1].ResultKind);
+        Assert.All(chunks.Take(chunks.Count - 1), c => Assert.Null(c.ResultKind));
+    }
+
+    [Theory]
+    [Trait("Category", "Unit")]
+    [InlineData("INSERT INTO account (name) VALUES ('a'), ('b')", SqlQueryResultKind.Write, 1)]
+    [InlineData("INSERT INTO account (name) VALUES ('a'); INSERT INTO account (name) VALUES ('b')", SqlQueryResultKind.Script, 2)]
+    public async Task ExecuteStreamingAsync_ExecutedWrite_FinalChunkSaysSingleWriteOrScript(
+        string sql, SqlQueryResultKind expectedKind, int expectedBulkCalls)
+    {
+        var bulk = new Mock<IBulkOperationExecutor>();
+        bulk.Setup(b => b.CreateMultipleAsync(
+                It.IsAny<string>(),
+                It.IsAny<IEnumerable<Microsoft.Xrm.Sdk.Entity>>(),
+                It.IsAny<BulkOperationOptions?>(),
+                It.IsAny<PPDS.Dataverse.Client.DataverseClientOptions?>(),
+                It.IsAny<IProgress<PPDS.Dataverse.Progress.ProgressSnapshot>?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BulkOperationResult { SuccessCount = 2, FailureCount = 0 });
+        var service = new SqlQueryService(
+            new Mock<IQueryExecutor>().Object,
+            guard: new InactiveFakeShakedownGuard(),
+            bulkOperationExecutor: bulk.Object)
+        {
+            EnvironmentProtectionLevel = ProtectionLevel.Development
+        };
+        var request = new SqlQueryRequest
+        {
+            Sql = sql,
+            DmlSafety = new DmlSafetyOptions { IsConfirmed = true }
+        };
+
+        var chunks = new List<SqlQueryStreamChunk>();
+        await foreach (var chunk in service.ExecuteStreamingAsync(request))
+            chunks.Add(chunk);
+
+        var final = chunks[^1];
+        Assert.Equal(expectedKind, final.ResultKind);
+        var row = Assert.Single(chunks.SelectMany(c => c.Rows));
+        Assert.Equal(2L, row["affected_rows"].Value);
+        bulk.Verify(b => b.CreateMultipleAsync(
+                It.IsAny<string>(),
+                It.IsAny<IEnumerable<Microsoft.Xrm.Sdk.Entity>>(),
+                It.IsAny<BulkOperationOptions?>(),
+                It.IsAny<PPDS.Dataverse.Client.DataverseClientOptions?>(),
+                It.IsAny<IProgress<PPDS.Dataverse.Progress.ProgressSnapshot>?>(),
+                It.IsAny<CancellationToken>()),
+            Times.Exactly(expectedBulkCalls));
+    }
+
+    /// <summary>
+    /// Statements planned as scripts are marked Script whatever rows they pass on: a lone DECLARE
+    /// or IF, and a SELECT after a DECLARE whose one row is shaped exactly like a write summary.
+    /// </summary>
+    [Theory]
+    [Trait("Category", "Unit")]
+    [InlineData("DECLARE @x int = 1", 0)]
+    [InlineData("IF 1 = 0 SELECT 1 AS a", 0)]
+    [InlineData("DECLARE @x int = 1; SELECT CAST(5 AS bigint) AS affected_rows, CAST(0 AS bigint) AS failed_rows", 1)]
+    public async Task ExecuteStreamingAsync_ScriptPlan_FinalChunkResultKindIsScript(string sql, int expectedRows)
+    {
+        var service = new SqlQueryService(
+            new Mock<IQueryExecutor>(MockBehavior.Strict).Object, guard: new InactiveFakeShakedownGuard());
+
+        var chunks = new List<SqlQueryStreamChunk>();
+        await foreach (var chunk in service.ExecuteStreamingAsync(new SqlQueryRequest { Sql = sql }))
+            chunks.Add(chunk);
+
+        Assert.Equal(SqlQueryResultKind.Script, chunks[^1].ResultKind);
+        var rows = chunks.SelectMany(c => c.Rows).ToList();
+        Assert.Equal(expectedRows, rows.Count);
+        Assert.All(rows.Where(r => r.ContainsKey("affected_rows")), r => Assert.IsType<long>(r["affected_rows"].Value));
     }
 
     #endregion

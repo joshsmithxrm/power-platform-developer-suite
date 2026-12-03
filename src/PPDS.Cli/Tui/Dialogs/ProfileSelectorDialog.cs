@@ -426,6 +426,13 @@ internal sealed class ProfileSelectorDialog : TuiDialog, ITuiStateCapture<Profil
         if (deleted)
         {
             ProfileWasDeleted = true;
+
+            // Close the deleted profile's connections now; its name may next be given to another account (#1825).
+            if (_session != null)
+            {
+                await _session.ReleaseProvidersOfRemovedProfilesAsync();
+            }
+
             await LoadProfilesAsync();
         }
     }
@@ -461,6 +468,11 @@ internal sealed class ProfileSelectorDialog : TuiDialog, ITuiStateCapture<Profil
             // All profiles cleared - close this dialog
             // Caller will handle the state reset
             ProfileWasDeleted = true;
+            if (_session != null)
+            {
+                _errorService?.FireAndForget(_session.ReleaseProvidersOfRemovedProfilesAsync(), "ReleaseClearedProfileProviders");
+            }
+
             Application.RequestStop();
         }
     }
