@@ -44,7 +44,8 @@ public sealed class ImportJobsGetTool : McpToolBase
             var service = serviceProvider.GetRequiredService<IImportJobService>();
 
             var job = await service.GetAsync(importJobId, cancellationToken).ConfigureAwait(false)
-                ?? throw new KeyNotFoundException($"Import job '{id}' not found.");
+                ?? throw new PpdsException(ErrorCodes.Operation.NotFound, "Import job not found.",
+                    new Dictionary<string, object> { ["id"] = id });
 
             var data = await service.GetDataAsync(importJobId, cancellationToken).ConfigureAwait(false);
 

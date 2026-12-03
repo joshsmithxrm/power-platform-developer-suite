@@ -32,7 +32,7 @@ public sealed class WebResourcesGetTool : McpToolBase
     public async Task<WebResourceGetResult> ExecuteAsync(
         [Description("The web resource ID (GUID) from ppds_web_resources_list")]
         string id,
-        [Description("If true, gets published content; if false, gets unpublished/draft content (default false)")]
+        [Description("If true, gets published content; if false, gets unpublished/draft content (default false). With published: false a missing web resource cannot be told from a failed read and is reported as Operation.Internal; with published: true a missing web resource is reported as WebResource.NotFound.")]
         bool published = false,
         CancellationToken cancellationToken = default)
     {
@@ -46,8 +46,19 @@ public sealed class WebResourcesGetTool : McpToolBase
             await using var serviceProvider = await CreateScopeAsync(cancellationToken, (nameof(id), id)).ConfigureAwait(false);
             var service = serviceProvider.GetRequiredService<IWebResourceService>();
 
-            var content = await service.GetContentAsync(resourceId, published, cancellationToken).ConfigureAwait(false)
-                ?? throw new KeyNotFoundException($"Web resource '{id}' not found.");
+            var content = await service.GetContentAsync(resourceId, published, cancellationToken).ConfigureAwait(false);
+            if (content is null)
+            {
+                // Published path: null means the query found no record, a genuine absence (#1719).
+                if (published)
+                    throw new PpdsException(ErrorCodes.WebResource.NotFound, "Web resource not found.",
+                        new Dictionary<string, object> { ["id"] = id });
+
+                // Unpublished path: the service returns null both when the resource does not exist and when the
+                // read failed for any other reason (throttling, sign-in, network), so absence cannot be told from
+                // failure here and is not reported as not-found; it stays the generic internal error.
+                throw new InvalidOperationException("The unpublished web resource content could not be read.");
+            }
 
             var info = new WebResourceInfo(
                 content.Id, content.Name, null, content.WebResourceType,

@@ -403,6 +403,15 @@ public class DmlValueCoercerNullabilityTests
             CancellationToken cancellationToken = default)
             => Task.FromResult(QueryResult.Empty(""));
 
+        public Task<QueryResult> ExecuteFetchXmlAsync(
+            string fetchXml,
+            int? pageNumber,
+            string? pagingCookie,
+            bool includeCount,
+            QueryExecutionOptions? executionOptions,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(QueryResult.Empty(""));
+
         public Task<QueryResult> ExecuteFetchXmlAllPagesAsync(
             string fetchXml,
             int maxRecords = 5000,

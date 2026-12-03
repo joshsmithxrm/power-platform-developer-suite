@@ -1,5 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.DependencyInjection;
+using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Services.Environment;
 
 namespace PPDS.Mcp.Infrastructure;
 
@@ -48,4 +50,14 @@ public abstract class McpToolBase
 
         return await Context.CreateServiceProviderAsync(cancellationToken).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// The refusal a tool throws when this session was started with <c>--read-only</c>: a
+    /// <see cref="PpdsException"/> with <see cref="EnvironmentConfirmationErrorCodes.ReadOnly"/>, the code the shared
+    /// confirmation service uses, so every write tool reports the refusal the same way (#1719).
+    /// </summary>
+    /// <param name="message">What was refused, ending with the statement that the session is read-only.</param>
+    /// <returns>The exception to throw.</returns>
+    protected static PpdsException ReadOnlyRefusal(string message)
+        => new(EnvironmentConfirmationErrorCodes.ReadOnly, message);
 }
