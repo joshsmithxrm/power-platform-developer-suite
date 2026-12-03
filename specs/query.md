@@ -337,6 +337,8 @@ public sealed record QueryExecutionOptions
 }
 ```
 
+`IQueryExecutor` takes them through an `ExecuteFetchXmlAsync` overload with a `QueryExecutionOptions?` parameter. That overload has no default implementation, so every implementer must apply the options or throw; they are never dropped silently (#1741).
+
 ### QueryDataSource
 
 Identifies an environment that contributed data to a query result.
