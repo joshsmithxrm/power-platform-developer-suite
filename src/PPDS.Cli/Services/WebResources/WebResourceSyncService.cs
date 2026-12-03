@@ -289,11 +289,12 @@ public class WebResourceSyncService : IWebResourceSyncService
                 ErrorCodes.Validation.FileNotFound,
                 $"Tracking file '{WebResourceTrackingFile.TrackingFileRelativePath}' not found in '{options.Folder}'. Run 'ppds webresources pull {options.Folder}' first.");
 
-        if (!options.Force && !UrlsEqual(tracking.EnvironmentUrl, options.CurrentEnvironmentUrl))
+        // Only AllowOtherEnvironment lifts this check; OverwriteConflicts never does (#1716).
+        if (!options.AllowOtherEnvironment && !UrlsEqual(tracking.EnvironmentUrl, options.CurrentEnvironmentUrl))
         {
             throw new PpdsException(
                 ErrorCodes.Connection.InvalidEnvironmentUrl,
-                $"Environment mismatch: connected to '{options.CurrentEnvironmentUrl}' but tracking file was created from '{tracking.EnvironmentUrl}'. Use --force to override.");
+                $"Environment mismatch: connected to '{options.CurrentEnvironmentUrl}' but the folder was pulled from '{tracking.EnvironmentUrl}'. Connect to the environment the folder was pulled from, or use --allow-other-environment to push to the connected environment.");
         }
 
         var skipped = new List<SkippedResource>();
@@ -334,7 +335,7 @@ public class WebResourceSyncService : IWebResourceSyncService
         // single transient error does not abort the whole push (D4 — wrap, don't propagate raw).
         progress?.ReportStatus($"Checking {pendingUpload.Count} resource(s) for server conflicts...");
         var conflicts = new List<ConflictResource>();
-        if (!options.Force && pendingUpload.Count > 0)
+        if (!options.OverwriteConflicts && pendingUpload.Count > 0)
         {
             using var conflictSemaphore = new SemaphoreSlim(DefaultUploadParallelism);
             var serverModifiedOnByName = new Dictionary<string, DateTime?>();

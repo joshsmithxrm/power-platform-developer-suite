@@ -38,11 +38,12 @@ public class WebResourceSyncServiceTests : IDisposable
         => new(_folder, envUrl, solutionId, solutionName, typeCodes, namePattern, stripPrefix, force);
 
     private PushOptions PushOpts(
-        bool force = false,
+        bool overwriteConflicts = false,
+        bool allowOtherEnvironment = false,
         bool dryRun = false,
         bool publish = false,
         string envUrl = "https://org.crm.dynamics.com")
-        => new(_folder, envUrl, force, dryRun, publish);
+        => new(_folder, envUrl, overwriteConflicts, allowOtherEnvironment, dryRun, publish);
 
     /// <summary>AC-WR-34: pull writes files preserving hierarchical path structure.</summary>
     [Fact]
@@ -286,20 +287,36 @@ public class WebResourceSyncServiceTests : IDisposable
         _fake.UpdateContentCallCount.Should().Be(0);
     }
 
-    /// <summary>AC-WR-45: --force bypasses conflict detection and uploads anyway.</summary>
+    /// <summary>AC-WR-45: --overwrite-conflicts bypasses conflict detection and uploads anyway.</summary>
     [Fact]
-    public async Task PushForceSkipsConflictCheck()
+    public async Task PushOverwriteConflictsSkipsConflictCheck()
     {
         _fake.AddText("new_/scripts/app.js", "v1");
         await _service.PullAsync(PullOpts(), null);
         await File.WriteAllTextAsync(Path.Combine(_folder, "new_", "scripts", "app.js"), "v2-local");
         _fake.BumpModifiedOn("new_/scripts/app.js");
 
-        var result = await _service.PushAsync(PushOpts(force: true), null);
+        var result = await _service.PushAsync(PushOpts(overwriteConflicts: true), null);
 
         result.Conflicts.Should().BeEmpty();
         result.Pushed.Should().ContainSingle();
         _fake.UpdateContentCallCount.Should().Be(1);
+    }
+
+    /// <summary>#1716: allowing another environment does not skip conflict detection.</summary>
+    [Fact]
+    public async Task PushAllowOtherEnvironment_DoesNotSkipConflictCheck()
+    {
+        _fake.AddText("new_/scripts/app.js", "v1");
+        await _service.PullAsync(PullOpts(), null);
+        await File.WriteAllTextAsync(Path.Combine(_folder, "new_", "scripts", "app.js"), "v2-local");
+        _fake.BumpModifiedOn("new_/scripts/app.js");
+
+        var result = await _service.PushAsync(PushOpts(allowOtherEnvironment: true), null);
+
+        result.Conflicts.Should().ContainSingle(c => c.Name == "new_/scripts/app.js");
+        result.Pushed.Should().BeEmpty();
+        _fake.UpdateContentCallCount.Should().Be(0);
     }
 
     /// <summary>AC-WR-46: --dry-run reports planned uploads without mutation.</summary>
@@ -390,7 +407,7 @@ public class WebResourceSyncServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task PushErrorsOnEnvironmentMismatch_WhenNotForced()
+    public async Task PushErrorsOnEnvironmentMismatch_WhenNotAllowed()
     {
         _fake.AddText("new_/scripts/app.js", "v1");
         await _service.PullAsync(PullOpts(envUrl: "https://org-A.crm.dynamics.com"), null);
@@ -398,7 +415,41 @@ public class WebResourceSyncServiceTests : IDisposable
         var act = async () => await _service.PushAsync(PushOpts(envUrl: "https://org-B.crm.dynamics.com"), null);
 
         await act.Should().ThrowAsync<PPDS.Cli.Infrastructure.Errors.PpdsException>()
+            .Where(ex => ex.ErrorCode == PPDS.Cli.Infrastructure.Errors.ErrorCodes.Connection.InvalidEnvironmentUrl
+                && ex.Message.Contains("--allow-other-environment")
+                && !ex.Message.Contains("--overwrite-conflicts")
+                && !ex.Message.Contains("--force"));
+    }
+
+    /// <summary>#1716: overwriting conflicts does not also allow a push to another environment.</summary>
+    [Fact]
+    public async Task PushEnvironmentMismatch_OverwriteConflictsAlone_IsRefused()
+    {
+        _fake.AddText("new_/scripts/app.js", "v1");
+        await _service.PullAsync(PullOpts(envUrl: "https://org-A.crm.dynamics.com"), null);
+        await File.WriteAllTextAsync(Path.Combine(_folder, "new_", "scripts", "app.js"), "v2-local");
+
+        var act = async () => await _service.PushAsync(
+            PushOpts(overwriteConflicts: true, envUrl: "https://org-B.crm.dynamics.com"), null);
+
+        await act.Should().ThrowAsync<PPDS.Cli.Infrastructure.Errors.PpdsException>()
             .Where(ex => ex.ErrorCode == PPDS.Cli.Infrastructure.Errors.ErrorCodes.Connection.InvalidEnvironmentUrl);
+        _fake.UpdateContentCallCount.Should().Be(0);
+    }
+
+    /// <summary>#1716: the environment check is lifted only by AllowOtherEnvironment.</summary>
+    [Fact]
+    public async Task PushEnvironmentMismatch_AllowOtherEnvironment_Pushes()
+    {
+        _fake.AddText("new_/scripts/app.js", "v1");
+        await _service.PullAsync(PullOpts(envUrl: "https://org-A.crm.dynamics.com"), null);
+        await File.WriteAllTextAsync(Path.Combine(_folder, "new_", "scripts", "app.js"), "v2-local");
+
+        var result = await _service.PushAsync(
+            PushOpts(allowOtherEnvironment: true, envUrl: "https://org-B.crm.dynamics.com"), null);
+
+        result.Pushed.Should().ContainSingle();
+        _fake.UpdateContentCallCount.Should().Be(1);
     }
 
     [Fact]

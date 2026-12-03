@@ -24,7 +24,8 @@ public class PushCommandTests
     }
 
     [Theory]
-    [InlineData("--force")]
+    [InlineData("--overwrite-conflicts")]
+    [InlineData("--allow-other-environment")]
     [InlineData("--dry-run")]
     [InlineData("--publish")]
     [InlineData("--profile")]
