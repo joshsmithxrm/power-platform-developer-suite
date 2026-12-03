@@ -55,33 +55,29 @@ internal sealed class TabManager : ITuiStateCapture<TabManagerState>, IDisposabl
     }
 
     /// <summary>
-    /// Updates the profile and environment of the tab at the given index.
-    /// Used when the user switches profile within a tab.
+    /// Decides what choosing a profile does with the open tabs. A tab never changes its profile or environment,
+    /// so that what it shows is what its queries and writes run on (#1824): the profile gets a tab of its own.
     /// </summary>
-    public void UpdateTabProfile(
-        int index,
-        string? profileName,
-        string? profileIdentity,
-        string? environmentUrl,
-        string? environmentDisplayName)
+    /// <param name="profileName">The chosen profile's display identifier.</param>
+    /// <param name="environmentUrl">The chosen profile's environment, or null when it has none.</param>
+    public ProfileSwitchPlan PlanProfileSwitch(string profileName, string? environmentUrl)
     {
-        if (index < 0 || index >= _tabs.Count) return;
+        if (_tabs.Count == 0)
+            return new ProfileSwitchPlan(ProfileSwitchAction.NoTabs, -1);
 
-        var tab = _tabs[index];
-        var envType = _themeService.DetectEnvironmentType(environmentUrl);
-        var envColor = _themeService.GetResolvedColor(environmentUrl);
-        _tabs[index] = tab with
+        if (environmentUrl == null)
+            return new ProfileSwitchPlan(ProfileSwitchAction.KeepTabs, -1);
+
+        for (int i = 0; i < _tabs.Count; i++)
         {
-            ProfileName = profileName,
-            ProfileIdentity = profileIdentity,
-            EnvironmentUrl = environmentUrl,
-            EnvironmentDisplayName = environmentDisplayName,
-            EnvironmentType = envType,
-            EnvironmentColor = envColor
-        };
-        TabsChanged?.Invoke();
-        if (index == _activeIndex)
-            ActiveTabChanged?.Invoke();
+            if (string.Equals(_tabs[i].EnvironmentUrl, environmentUrl, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(_tabs[i].ProfileName, profileName, StringComparison.OrdinalIgnoreCase))
+            {
+                return new ProfileSwitchPlan(ProfileSwitchAction.ActivateTab, i);
+            }
+        }
+
+        return new ProfileSwitchPlan(ProfileSwitchAction.OpenTab, -1);
     }
 
     /// <summary>
@@ -210,6 +206,30 @@ internal sealed class TabManager : ITuiStateCapture<TabManagerState>, IDisposabl
         _activeIndex = -1;
     }
 }
+
+/// <summary>
+/// What choosing a profile does with the open tabs.
+/// </summary>
+internal enum ProfileSwitchAction
+{
+    /// <summary>No tab is open; the chosen profile becomes the session default and is shown.</summary>
+    NoTabs,
+
+    /// <summary>The profile has no environment: the tabs stay as they are; new tabs use the profile.</summary>
+    KeepTabs,
+
+    /// <summary>A tab for the profile and its environment is open: activate it.</summary>
+    ActivateTab,
+
+    /// <summary>Open a new tab for the profile and its environment.</summary>
+    OpenTab,
+}
+
+/// <summary>
+/// The outcome of <see cref="TabManager.PlanProfileSwitch"/>: the action and, for <see cref="ProfileSwitchAction.ActivateTab"/>,
+/// the tab's index.
+/// </summary>
+internal readonly record struct ProfileSwitchPlan(ProfileSwitchAction Action, int TabIndex);
 
 /// <summary>
 /// Information about a single tab.

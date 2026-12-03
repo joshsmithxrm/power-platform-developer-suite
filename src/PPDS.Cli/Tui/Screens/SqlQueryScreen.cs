@@ -100,8 +100,8 @@ internal sealed class SqlQueryScreen : TuiScreenBase, ITuiStateCapture<SqlQueryS
     /// <inheritdoc />
     public override Action? ExportAction => _resultsTable.GetDataTable() != null ? ShowExportDialog : null;
 
-    public SqlQueryScreen(Action<DeviceCodeInfo>? deviceCodeCallback, InteractiveSession session, string? environmentUrl = null, string? environmentDisplayName = null)
-        : base(session, environmentUrl)
+    public SqlQueryScreen(Action<DeviceCodeInfo>? deviceCodeCallback, InteractiveSession session, string? environmentUrl = null, string? environmentDisplayName = null, string? profileName = null)
+        : base(session, environmentUrl, profileName)
     {
         if (environmentDisplayName != null)
             EnvironmentDisplayName = environmentDisplayName;

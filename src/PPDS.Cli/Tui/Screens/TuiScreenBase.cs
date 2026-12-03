@@ -52,31 +52,28 @@ internal abstract class TuiScreenBase : ITuiScreen
     /// <summary>
     /// The environment URL this screen is bound to.
     /// Screens can operate independently on different environments.
+    /// Fixed for the life of the screen: what a tab shows is what it runs on (#1824).
     /// </summary>
-    public string? EnvironmentUrl { get; internal set; }
+    public string? EnvironmentUrl { get; }
 
     /// <summary>
     /// The display name of the environment this screen is bound to.
     /// Captured at construction time so it stays stable across session environment changes.
     /// </summary>
-    public string? EnvironmentDisplayName { get; internal set; }
+    public string? EnvironmentDisplayName { get; protected init; }
 
     /// <summary>
     /// The profile name this screen is bound to.
     /// Each tab can independently target a different profile.
-    /// Setting it starts a new binding, bound to the profile's sign-in identity at the next connection.
+    /// Fixed for the life of the screen; choosing another profile opens another tab (#1824).
     /// </summary>
-    public string? ProfileName
-    {
-        get => ProfileBinding.ProfileName;
-        internal set => ProfileBinding = new ProfileBinding(value);
-    }
+    public string? ProfileName => ProfileBinding.ProfileName;
 
     /// <summary>
     /// The binding of this screen's profile to the sign-in identity of its first connection, so the screen never
     /// goes on working as another account that has since been given the same profile name (#1825).
     /// </summary>
-    internal ProfileBinding ProfileBinding { get; private set; } = new(null);
+    internal ProfileBinding ProfileBinding { get; }
 
     /// <summary>
     /// Cancellation token that fires when the screen is closed or disposed.
@@ -84,13 +81,16 @@ internal abstract class TuiScreenBase : ITuiScreen
     /// </summary>
     protected CancellationToken ScreenCancellation => _screenCts.Token;
 
-    protected TuiScreenBase(InteractiveSession session, string? environmentUrl = null)
+    /// <param name="session">The interactive session.</param>
+    /// <param name="environmentUrl">The environment to bind to (null for the session's current environment).</param>
+    /// <param name="profileName">The profile to bind to (null for the session's default profile).</param>
+    protected TuiScreenBase(InteractiveSession session, string? environmentUrl = null, string? profileName = null)
     {
         Session = session ?? throw new ArgumentNullException(nameof(session));
         ErrorService = session.GetErrorService();
         EnvironmentUrl = environmentUrl ?? session.CurrentEnvironmentUrl;
         EnvironmentDisplayName = session.CurrentEnvironmentDisplayName;
-        ProfileName = session.DefaultProfileName;
+        ProfileBinding = new ProfileBinding(profileName ?? session.DefaultProfileName);
 
         Content = new View
         {

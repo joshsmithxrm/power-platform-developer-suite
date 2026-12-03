@@ -189,10 +189,10 @@ public sealed class InteractiveSessionProfileIdentityTests : IDisposable
     }
 
     [Fact]
-    public async Task ScreenBoundToADeletedProfile_ThatWasRecreated_SaysSo_UntilAProfileIsChosenForIt()
+    public async Task ScreenBoundToADeletedProfile_ThatWasRecreated_SaysSo_ANewTabForItIsTheNewAccount()
     {
         await SeedAsync();
-        using var screen = new StubScreen(_session, Url) { ProfileName = "dev" };
+        using var screen = new StubScreen(_session, Url, "dev");
         var alices = await screen.ProviderAsync();
 
         await DeleteAndRecreateAsync("dev", "bob@contoso.com");
@@ -201,9 +201,9 @@ public sealed class InteractiveSessionProfileIdentityTests : IDisposable
         Assert.Equal(ErrorCodes.Auth.ProfileNotFound, refused.ErrorCode);
         Assert.Equal(1, NamedCreations);
 
-        // Choosing the profile for the tab again (the status bar's profile selector) is the user asking for it.
-        screen.ProfileName = "dev";
-        Assert.NotSame(alices, await screen.ProviderAsync());
+        // Choosing the profile again (the status bar's profile selector) opens a tab for it (#1824): the user asking.
+        using var newTab = new StubScreen(_session, Url, "dev");
+        Assert.NotSame(alices, await newTab.ProviderAsync());
         Assert.Equal(2, NamedCreations);
     }
 
@@ -425,7 +425,7 @@ public sealed class InteractiveSessionProfileIdentityTests : IDisposable
     public async Task EnvironmentDetailsDialog_ForATabWhoseProfileWasReplaced_IsRefused_NotShownAsTheNewAccount()
     {
         await SeedAsync();
-        using var screen = new StubScreen(_session, Url) { ProfileName = "dev" };
+        using var screen = new StubScreen(_session, Url, "dev");
         await screen.ProviderAsync();
         await DeleteAndRecreateAsync("dev", "bob@contoso.com");
 
@@ -476,8 +476,8 @@ public sealed class InteractiveSessionProfileIdentityTests : IDisposable
     /// <summary>A screen, as every non-SQL tab gets its provider through <see cref="TuiScreenBase"/>.</summary>
     private sealed class StubScreen : TuiScreenBase
     {
-        public StubScreen(InteractiveSession session, string environmentUrl)
-            : base(session, environmentUrl)
+        public StubScreen(InteractiveSession session, string environmentUrl, string? profileName = null)
+            : base(session, environmentUrl, profileName)
         {
         }
 

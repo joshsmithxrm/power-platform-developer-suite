@@ -850,37 +850,72 @@ internal sealed class TuiShell : Window, ITuiStateCapture<TuiShellState>
         }
     }
 
+    /// <summary>
+    /// Makes the chosen profile the session default and gives it a tab. An open tab never changes its profile or
+    /// environment, so what a tab shows is what its queries and writes run on, also while a query is running (#1824).
+    /// </summary>
     private async Task SetActiveProfileForTabAsync(ProfileSummary profile)
     {
+        // Runs on the UI thread up to the first await. While a tab is open the status bar keeps showing the active
+        // tab's profile and environment; it shows the new profile once the new profile's tab is active.
+        var tabsOpen = _tabManager.TabCount > 0;
+
         await _session.SetActiveProfileAsync(
             profile.DisplayIdentifier,
             profile.EnvironmentUrl,
-            profile.EnvironmentName);
+            profile.EnvironmentName,
+            updateDisplay: !tabsOpen);
 
         Application.MainLoop?.Invoke(() =>
         {
-            // Update the active tab's profile binding
-            var activeIndex = _tabManager.ActiveIndex;
-            if (activeIndex >= 0)
+            var plan = _tabManager.PlanProfileSwitch(profile.DisplayIdentifier, profile.EnvironmentUrl);
+            switch (plan.Action)
             {
-                // Update the screen's profile and environment
-                if (_currentScreen is TuiScreenBase screenBase)
-                {
-                    screenBase.ProfileName = profile.DisplayIdentifier;
-                    screenBase.EnvironmentUrl = profile.EnvironmentUrl;
-                    screenBase.EnvironmentDisplayName = profile.EnvironmentName;
-                }
-
-                // Update tab info
-                _tabManager.UpdateTabProfile(
-                    activeIndex,
-                    profile.DisplayIdentifier,
-                    profile.Identity,
-                    profile.EnvironmentUrl,
-                    profile.EnvironmentName);
+                case ProfileSwitchAction.NoTabs:
+                    // All tabs may have closed meanwhile: show the session default.
+                    _session.UpdateDisplayedProfile(profile.DisplayIdentifier, profile.Identity);
+                    if (profile.EnvironmentUrl != null)
+                        _session.UpdateDisplayedEnvironment(profile.EnvironmentUrl, profile.EnvironmentName);
+                    break;
+                case ProfileSwitchAction.KeepTabs:
+                    _statusLine.SetMessage(
+                        $"Profile {profile.DisplayIdentifier} has no environment; new tabs will use it. Open tabs keep their profile.");
+                    break;
+                case ProfileSwitchAction.ActivateTab:
+                    _tabManager.ActivateTab(plan.TabIndex);
+                    break;
+                case ProfileSwitchAction.OpenTab:
+                    OpenSqlTabForProfile(profile);
+                    break;
             }
 
             _statusBar.Refresh();
+        });
+    }
+
+    /// <summary>
+    /// Opens a SQL tab bound to the profile and its environment.
+    /// </summary>
+    private void OpenSqlTabForProfile(ProfileSummary profile)
+    {
+        HideSplash();
+
+        Application.MainLoop?.AddIdle(() =>
+        {
+            var sqlScreen = new SqlQueryScreen(
+                _deviceCodeCallback,
+                _session,
+                profile.EnvironmentUrl,
+                profile.EnvironmentName,
+                profile.DisplayIdentifier);
+            _tabManager.AddTab(
+                sqlScreen,
+                sqlScreen.EnvironmentUrl,
+                sqlScreen.EnvironmentDisplayName,
+                sqlScreen.ProfileName,
+                profile.Identity);
+
+            return false;
         });
     }
 

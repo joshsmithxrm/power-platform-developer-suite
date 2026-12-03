@@ -784,11 +784,14 @@ internal sealed class InteractiveSession : IAsyncDisposable
     /// <param name="profileName">The new profile name.</param>
     /// <param name="environmentUrl">The environment URL for re-warming (optional).</param>
     /// <param name="environmentDisplayName">The environment display name.</param>
+    /// <param name="updateDisplay">Whether to show the profile and environment in the status bar. Pass false while
+    /// a tab is open: the status bar shows the active tab's profile and environment, and a tab keeps its own (#1824).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     public async Task SetActiveProfileAsync(
         string profileName,
         string? environmentUrl,
         string? environmentDisplayName = null,
+        bool updateDisplay = true,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(profileName);
@@ -804,8 +807,11 @@ internal sealed class InteractiveSession : IAsyncDisposable
         var identity = profile?.IdentityDisplay;
 
         // Update displayed profile (for status bar)
-        _displayedProfileName = profileName;
-        _displayedProfileIdentity = identity;
+        if (updateDisplay)
+        {
+            _displayedProfileName = profileName;
+            _displayedProfileIdentity = identity;
+        }
 
         // Persist environment selection to profile if provided
         if (!string.IsNullOrWhiteSpace(environmentUrl))
@@ -815,23 +821,28 @@ internal sealed class InteractiveSession : IAsyncDisposable
                 .ConfigureAwait(false);
         }
 
-        // Notify listeners of profile change
-        ProfileChanged?.Invoke(_profileName);
-
-        // Update display name if provided
-        if (environmentDisplayName != null)
+        if (updateDisplay)
         {
-            _activeEnvironmentDisplayName = environmentDisplayName;
+            // Notify listeners of profile change
+            ProfileChanged?.Invoke(_profileName);
+
+            // Update display name if provided
+            if (environmentDisplayName != null)
+            {
+                _activeEnvironmentDisplayName = environmentDisplayName;
+            }
         }
 
         // Pre-warm with new profile credentials if environment is known
         if (!string.IsNullOrWhiteSpace(environmentUrl))
         {
-            _activeEnvironmentUrl = environmentUrl;
-
             TuiDebugLog.Log($"Pre-warming connection for {environmentDisplayName ?? environmentUrl} (profile={profileName})");
 
-            EnvironmentChanged?.Invoke(environmentUrl, environmentDisplayName);
+            if (updateDisplay)
+            {
+                _activeEnvironmentUrl = environmentUrl;
+                EnvironmentChanged?.Invoke(environmentUrl, environmentDisplayName);
+            }
 
             GetErrorService().FireAndForget(
                 GetServiceProviderAsync(environmentUrl, profileName, cancellationToken),
