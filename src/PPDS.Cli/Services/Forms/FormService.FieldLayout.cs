@@ -44,7 +44,7 @@ public sealed partial class FormService
             {
                 reporter?.ReportPhase("Unchanged", "The requested field layout is already present.");
                 ct.ThrowIfCancellationRequested();
-                await ApplySideEffectsAsync(formId, logicalName, solution, publish, ct);
+                await ApplyRequestedSideEffectsAsync(formId, logicalName, solution, publish, formXmlWritten: false, ct);
             }
         }
         catch (OperationCanceledException) { throw; }
