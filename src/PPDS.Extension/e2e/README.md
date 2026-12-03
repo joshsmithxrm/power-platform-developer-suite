@@ -17,6 +17,33 @@ Playwright assertion retries remain disabled. In CI only, the harness retries on
 
 The monitored ramp was promoted to a blocking gate after four consecutive clean declared-minimum/stable matrix runs, including pull-request and `main` runs, completed without consuming the startup retry. A failure in either lane now fails `build-status`. Traces and screenshots are still uploaded on failure so a blocking failure retains its diagnostics.
 
+## DML confirmation tests
+
+`dml-confirmation.spec.ts` runs with the Playwright suite and drives the DML confirmation
+flow (`confirmDmlExecution`) in the Data Explorer and in a notebook, using the real modal
+dialog, review quick pick and full-statement editor. The production extension is loaded
+unchanged. Its daemon client spawns `ppds` from `PATH`; for this spec `PATH` starts with a
+temporary shim that runs `dml-confirmation-host.ts`, a deterministic JSON-RPC peer. Requests,
+`$/cancelRequest` notifications and error responses therefore cross the real
+`vscode-jsonrpc` stdio transport. The peer answers from a control file the test writes and
+logs every message, and the tests count unconfirmed requests, confirmed requests (the only
+requests that could write) and cancellations from that log. A positive control confirms one
+statement and checks that the log shows exactly one confirmed request, so the "no confirmed
+request" assertions elsewhere are meaningful.
+
+The spec runs in its own worker with two launch additions, set through the worker option
+`vscodeLaunchOptions` in `fixtures.ts`: `window.dialogStyle` is `custom`, because native
+dialogs cannot be driven from Playwright, and `VSCODE_CLI=1`, so VS Code keeps the test `PATH`
+instead of resolving a login-shell environment. The spec fails, rather than skips, when a
+bundled (`bin/ppds`) or debug-built CLI would take precedence over the peer. It is skipped on
+Windows, where the POSIX shim cannot run. No test signs in, reaches Dataverse or runs real DML.
+
+While a modal dialog is open it blocks pointer input, so the abort-during-modal cases send the
+cancel control its DOM click event directly. A modal that stays on screen after an abort is
+recorded as a `known-issue` annotation for #1663, not asserted as correct. Each test also
+records `observation` annotations (dialog text and button order, rendered titles, dispatch
+counts, the VS Code version) in the report and on stdout.
+
 ## Native notebook host tests
 
 Run `npm run test:notebook-host` for the current stable VS Code host. Set
