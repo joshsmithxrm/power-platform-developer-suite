@@ -180,7 +180,9 @@ public static class ImportCommand
     internal static int ToExitCode(ImportResult result) => result.Success ? ExitCodes.Success : ExitCodes.Failure;
 
     /// <summary>
-    /// Lists on stderr the lookups that were left unset because --skip-unresolved-lookups was passed.
+    /// Lists on stderr the deferred lookups that were left unset: those skipped because
+    /// --skip-unresolved-lookups was passed, and, whatever that option, those of records whose
+    /// first write reported a failure that names no record.
     /// </summary>
     internal static void WriteUnresolvedLookupWarnings(ImportResult result)
     {
