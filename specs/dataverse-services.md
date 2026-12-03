@@ -204,7 +204,7 @@ Manages security roles and user-role assignments.
 | `ListAsync(filter?)` | List root security roles |
 | `GetByIdAsync(roleId)` | Get role by ID |
 | `ResolveAsync(role, businessUnit?)` | Resolve a role id, or a name that matches exactly one root role (or one role of the business unit) |
-| `ResolveForAssignAsync(role, user, businessUnit?)` | Resolve a role id, or a name that matches exactly one role of the user's business unit (or of the given one) |
+| `ResolveForAssignAsync(role, user, businessUnit?)` | Resolve a role id, or a name that matches exactly one role of the given business unit; else of the user's business unit when record ownership across business units is off (read from `orgdborgsettings`), or of any business unit when it is on |
 | `ResolveForRemoveAsync(role, user, businessUnit?)` | Resolve a role id, or a name that matches exactly one role the user holds |
 | `GetRoleUsersAsync(roleId)` | List users with role |
 | `AssignRoleAsync(userId, roleId)` | Assign role to user |

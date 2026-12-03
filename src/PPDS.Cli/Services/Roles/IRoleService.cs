@@ -51,18 +51,21 @@ public interface IRoleService
 
     /// <summary>
     /// Resolves the role to assign to <paramref name="user"/>. A role id names one role. A name must match exactly
-    /// one role of the user's business unit, or of <paramref name="businessUnit"/> when it is given.
+    /// one role of <paramref name="businessUnit"/> when it is given; otherwise, where the platform assigns a user
+    /// only roles of the user's own business unit (record ownership across business units off, the default),
+    /// exactly one role of the user's business unit; and where it does not, exactly one role of any business unit.
     /// </summary>
     /// <param name="role">A role id or an exact role name.</param>
     /// <param name="user">The user the role is for.</param>
     /// <param name="businessUnit">Optional business unit name or id that narrows a role name.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>The role info, or null if no role matches.</returns>
+    /// <returns>The role (null if no role matches) and the scope the name was looked up in.</returns>
     /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
     /// <see cref="PPDS.Cli.Infrastructure.Errors.ErrorCodes.Validation.NameMatchesMultipleRecords"/> when the name
-    /// matches more than one role.
+    /// matches more than one role; <see cref="PPDS.Cli.Infrastructure.Errors.ErrorCodes.Operation.Dependency"/> when
+    /// the environment's setting or the user's business unit cannot be read.
     /// </exception>
-    Task<RoleInfo?> ResolveForAssignAsync(
+    Task<RoleResolution> ResolveForAssignAsync(
         string role,
         UserInfo user,
         string? businessUnit = null,
@@ -119,6 +122,32 @@ public interface IRoleService
         Guid roleId,
         CancellationToken cancellationToken = default);
 }
+
+/// <summary>
+/// Where <see cref="IRoleService.ResolveForAssignAsync"/> looked a role up.
+/// </summary>
+public enum RoleNameScope
+{
+    /// <summary>The role was given by id.</summary>
+    Id,
+
+    /// <summary>The name was looked up in the business unit the caller named.</summary>
+    NamedBusinessUnit,
+
+    /// <summary>The name was looked up in the user's business unit, as the platform requires by default.</summary>
+    UsersBusinessUnit,
+
+    /// <summary>The name was looked up in every business unit: the environment allows a role of any of them.</summary>
+    AnyBusinessUnit
+}
+
+/// <summary>
+/// The result of resolving a role to assign: the role, or null when none matches, and where it was looked up.
+/// </summary>
+/// <param name="Role">The role, or null when no role matches.</param>
+/// <param name="ScopeDescription">Where the name was looked up, as a phrase for messages; empty for an id.</param>
+/// <param name="Scope">Where the name was looked up.</param>
+public sealed record RoleResolution(RoleInfo? Role, string ScopeDescription, RoleNameScope Scope);
 
 /// <summary>
 /// Security role information.

@@ -22,7 +22,7 @@ public static class AssignCommand
     {
         var roleArgument = new Argument<string>("role")
         {
-            Description = "Role ID (GUID) or name. A name must match exactly one role of the user's business unit, or of --business-unit"
+            Description = "Role ID (GUID) or name. A name must match exactly one role of --business-unit when given; otherwise one role of the user's business unit, or of any business unit where the environment allows roles of other business units"
         };
 
         var userOption = new Option<string>("--user", "-u")
@@ -91,7 +91,7 @@ public static class AssignCommand
                 Console.Error.WriteLine();
             }
 
-            // Resolve user first: a role name is resolved in the user's business unit (#1937)
+            // Resolve user first: a role name may be resolved in the user's business unit (#1937)
             UserInfo? userInfo;
             if (Guid.TryParse(user, out var userId))
             {
@@ -114,17 +114,18 @@ public static class AssignCommand
             }
 
             // Resolve role: an id, or a name that matches exactly one role in scope; several matches are refused
-            var roleInfo = await roleService.ResolveForAssignAsync(role, userInfo, businessUnit, cancellationToken);
+            var resolution = await roleService.ResolveForAssignAsync(role, userInfo, businessUnit, cancellationToken);
+            var roleInfo = resolution.Role;
 
             if (roleInfo == null)
             {
-                var scope = businessUnit is not null
-                    ? $" in business unit '{businessUnit}'"
-                    : Guid.TryParse(role, out _)
-                        ? string.Empty
-                        : $" in business unit '{userInfo.BusinessUnitName}', the user's business unit. " +
-                          "To assign a role of another business unit, where the environment allows it, " +
-                          "add --business-unit <business unit> or give the role id";
+                var scope = resolution.ScopeDescription.Length == 0 ? string.Empty : $" {resolution.ScopeDescription}";
+                if (resolution.Scope == RoleNameScope.UsersBusinessUnit)
+                {
+                    scope += ". This environment assigns a user only roles of the user's own business unit " +
+                             "(record ownership across business units is off)";
+                }
+
                 var error = new StructuredError(
                     ErrorCodes.Operation.NotFound,
                     $"Role '{role}' not found{scope}.",

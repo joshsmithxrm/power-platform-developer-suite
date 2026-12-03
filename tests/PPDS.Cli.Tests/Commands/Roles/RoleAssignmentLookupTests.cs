@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
+using PPDS.Auth.Profiles;
 using PPDS.Cli.Commands.Roles;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
@@ -15,6 +16,9 @@ using PPDS.Cli.Tests.TestHelpers;
 using PPDS.Dataverse.Client;
 using PPDS.Dataverse.Pooling;
 using Xunit;
+using RolesShowCommand = PPDS.Cli.Commands.Roles.ShowCommand;
+using UsersRolesCommand = PPDS.Cli.Commands.Users.RolesCommand;
+using UsersShowCommand = PPDS.Cli.Commands.Users.ShowCommand;
 
 namespace PPDS.Cli.Tests.Commands.Roles;
 
@@ -215,8 +219,8 @@ public sealed class RoleAssignmentLookupTests
 
         Assert.Equal(ExitCodes.NotFoundError, exit);
         var message = output.RootElement.GetProperty("error").GetProperty("message").GetString()!;
-        Assert.Contains("business unit 'Contoso'", message);
-        Assert.Contains("--business-unit", message);
+        Assert.Contains("business unit 'Contoso', the user's business unit", message);
+        Assert.Contains("record ownership across business units is off", message);
         _dataverse.AssertNoWrites();
     }
 
@@ -442,6 +446,230 @@ public sealed class RoleAssignmentLookupTests
 
     #endregion
 
+    #region roles assign: the user's business unit only where the platform requires it
+
+    [Fact]
+    public async Task Assign_SettingOff_NameOfARoleCopiedIntoEveryUnit_AssignsTheUsersBusinessUnitsCopy()
+    {
+        _dataverse.OwnershipAcrossBusinessUnits(false);
+
+        var (exit, _) = await Run(AssignCommand.Create, "Auditor", "--user", "ann@contoso.example");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal([("associate", Ann, AuditorInEast)], _dataverse.Writes);
+        Assert.Equal(1, _dataverse.QueriesOf("organization"));
+    }
+
+    [Fact]
+    public async Task Assign_SettingOn_NameOfARoleCopiedIntoEveryUnit_RefusedListingEachUnit_NothingWritten()
+    {
+        _dataverse.OwnershipAcrossBusinessUnits(true);
+
+        var (exit, output) = await Run(AssignCommand.Create, "Auditor", "--user", "ann@contoso.example");
+
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
+        var error = output.RootElement.GetProperty("error");
+        Assert.Equal("Validation.NameMatchesMultipleRecords", error.GetProperty("code").GetString());
+        var message = error.GetProperty("message").GetString()!;
+        Assert.Contains("'Auditor' matches 3 roles in any business unit", message);
+        Assert.Contains("business unit 'Contoso'", message);
+        Assert.Contains("business unit 'East'", message);
+        Assert.Contains("business unit 'West'", message);
+        Assert.Contains("--business-unit", message);
+        Assert.DoesNotMatch(GuidPattern, message);
+        var details = error.GetProperty("details").GetString()!;
+        Assert.Contains(AuditorContoso.ToString("D"), details);
+        Assert.Contains(AuditorInEast.ToString("D"), details);
+        Assert.Contains(AuditorInWest.ToString("D"), details);
+        _dataverse.AssertNoWrites();
+    }
+
+    [Fact]
+    public async Task Assign_SettingOn_NameOfRootRolesInTwoUnits_RefusedEvenThoughOneIsInTheUsersUnit()
+    {
+        _dataverse.OwnershipAcrossBusinessUnits(true);
+
+        var (exit, _) = await Run(AssignCommand.Create, "Planner", "--user", "ann@contoso.example");
+
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
+        _dataverse.AssertNoWrites();
+    }
+
+    [Fact]
+    public async Task Assign_SettingOn_NameOfOneRoleInAnotherUnit_AssignsIt()
+    {
+        _dataverse.OwnershipAcrossBusinessUnits(true);
+
+        var (exit, _) = await Run(AssignCommand.Create, "Clerk", "--user", "ben@contoso.example");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal([("associate", Ben, ClerkNorthEast)], _dataverse.Writes);
+    }
+
+    [Fact]
+    public async Task Assign_SettingOn_UnknownName_NotFoundInAnyUnit_NothingWritten()
+    {
+        _dataverse.OwnershipAcrossBusinessUnits(true);
+
+        var (exit, output) = await Run(AssignCommand.Create, "Nobody", "--user", "ben@contoso.example");
+
+        Assert.Equal(ExitCodes.NotFoundError, exit);
+        Assert.Contains("Role 'Nobody' not found in any business unit",
+            output.RootElement.GetProperty("error").GetProperty("message").GetString()!);
+        _dataverse.AssertNoWrites();
+    }
+
+    [Fact]
+    public async Task Assign_SettingOn_NamePlusBusinessUnit_AssignsThatUnitsRole_WithoutReadingTheSetting()
+    {
+        _dataverse.OwnershipAcrossBusinessUnits(true);
+
+        var (exit, _) = await Run(AssignCommand.Create, "Auditor", "--user", "ann@contoso.example", "--business-unit", "West");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal([("associate", Ann, AuditorInWest)], _dataverse.Writes);
+        Assert.Equal(0, _dataverse.QueriesOf("organization"));
+    }
+
+    [Fact]
+    public async Task Assign_ById_DoesNotReadTheSetting()
+    {
+        _dataverse.NoOrganizationRow();
+
+        var (exit, _) = await Run(AssignCommand.Create, AuditorInWest.ToString("D"), "--user", "ann@contoso.example");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal([("associate", Ann, AuditorInWest)], _dataverse.Writes);
+        Assert.Equal(0, _dataverse.QueriesOf("organization"));
+    }
+
+    [Theory]
+    [InlineData("<OrgSettings><EnableOwnershipAcrossBusinessUnits>yes</EnableOwnershipAcrossBusinessUnits></OrgSettings>")]
+    [InlineData("<OrgSettings><EnableOwnershipAcrossBusinessUnits>true</EnableOwnershipAcrossBusinessUnits><EnableOwnershipAcrossBusinessUnits>false</EnableOwnershipAcrossBusinessUnits></OrgSettings>")]
+    [InlineData("<OrgSettings><EnableOwnershipAcrossBusinessUnits>true")]
+    [InlineData(null)]
+    public async Task Assign_SettingUnreadable_RefusedAndNothingWritten(string? settings)
+    {
+        if (settings is null)
+        {
+            _dataverse.NoOrganizationRow();
+        }
+        else
+        {
+            _dataverse.OrgDbOrgSettings(settings);
+        }
+
+        var (exit, output) = await Run(AssignCommand.Create, "Auditor", "--user", "ann@contoso.example");
+
+        Assert.NotEqual(ExitCodes.Success, exit);
+        var error = output.RootElement.GetProperty("error");
+        Assert.Equal(ErrorCodes.Operation.Dependency, error.GetProperty("code").GetString());
+        Assert.Contains("Nothing was changed", error.GetProperty("message").GetString()!);
+        _dataverse.AssertNoWrites();
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("<OrgSettings><IsMRUEnabled>true</IsMRUEnabled></OrgSettings>")]
+    public async Task Assign_SettingAbsent_IsThePlatformDefault_TheUsersBusinessUnit(string settings)
+    {
+        _dataverse.OrgDbOrgSettings(settings);
+
+        var (exit, _) = await Run(AssignCommand.Create, "Auditor", "--user", "ann@contoso.example");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal([("associate", Ann, AuditorInEast)], _dataverse.Writes);
+    }
+
+    #endregion
+
+    #region Every command that resolves a role or a user by name, through the command: zero, one, several
+
+    [Fact]
+    public async Task ShowCommand_NameOfTwoRootRoles_Refused()
+    {
+        var (exit, output) = await Run(RolesShowCommand.Create, "Salesperson");
+
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
+        Assert.Equal("Validation.NameMatchesMultipleRecords",
+            output.RootElement.GetProperty("error").GetProperty("code").GetString());
+        _dataverse.AssertNoWrites();
+    }
+
+    [Fact]
+    public async Task ShowCommand_UniqueRootRoleName_ShowsThatRole()
+    {
+        var (exit, output) = await Run(RolesShowCommand.Create, "Auditor");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal(AuditorContoso, output.RootElement.GetProperty("data").GetProperty("id").GetGuid());
+    }
+
+    [Fact]
+    public async Task ShowCommand_UnknownName_NotFound()
+    {
+        var (exit, _) = await Run(RolesShowCommand.Create, "Nobody");
+
+        Assert.Equal(ExitCodes.NotFoundError, exit);
+    }
+
+    [Fact]
+    public async Task ShowCommand_NamePlusBusinessUnit_ShowsThatUnitsRole()
+    {
+        var (exit, output) = await Run(RolesShowCommand.Create, "Salesperson", "--business-unit", "Contoso");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal(SalesContoso, output.RootElement.GetProperty("data").GetProperty("id").GetGuid());
+    }
+
+    [Theory]
+    [InlineData("show")]
+    [InlineData("roles")]
+    public async Task UsersCommands_DomainNameOfTwoUsers_Refused(string command)
+    {
+        var (exit, output) = await Run(command == "show" ? UsersShowCommand.Create : UsersRolesCommand.Create, "dup@contoso.example");
+
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
+        var error = output.RootElement.GetProperty("error");
+        Assert.Equal("Validation.NameMatchesMultipleRecords", error.GetProperty("code").GetString());
+        var message = error.GetProperty("message").GetString()!;
+        Assert.Contains("'Dup One' in business unit 'East'", message);
+        Assert.Contains("'Dup Two' in business unit 'West'", message);
+        Assert.DoesNotMatch(GuidPattern, message);
+        _dataverse.AssertNoWrites();
+    }
+
+    [Fact]
+    public async Task UsersShow_UniqueDomainName_ShowsThatUser()
+    {
+        var (exit, output) = await Run(UsersShowCommand.Create, "ann@contoso.example");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal(Ann, output.RootElement.GetProperty("data").GetProperty("id").GetGuid());
+    }
+
+    [Fact]
+    public async Task UsersRoles_UniqueDomainName_ListsThatUsersRoles()
+    {
+        var (exit, output) = await Run(UsersRolesCommand.Create, "cal@contoso.example");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        var ids = output.RootElement.GetProperty("data").EnumerateArray().Select(r => r.GetProperty("id").GetGuid()).ToHashSet();
+        Assert.Equal([ReviewerNorthEast, ReviewerNorthWest], ids);
+    }
+
+    [Theory]
+    [InlineData("show")]
+    [InlineData("roles")]
+    public async Task UsersCommands_UnknownDomainName_NotFound(string command)
+    {
+        var (exit, _) = await Run(command == "show" ? UsersShowCommand.Create : UsersRolesCommand.Create, "nobody@contoso.example");
+
+        Assert.Equal(ExitCodes.NotFoundError, exit);
+    }
+
+    #endregion
+
     #region roles show: the same lookup, read only
 
     [Fact]
@@ -529,6 +757,7 @@ public sealed class RoleAssignmentLookupTests
         return Task.FromResult(new ServiceCollection()
             .AddSingleton<IRoleService>(new RoleService(pool, new InactiveFakeShakedownGuard(), NullLogger<RoleService>.Instance))
             .AddSingleton<IUserService>(new UserService(pool, NullLogger<UserService>.Instance))
+            .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile(), EnvironmentUrl = "https://contoso.example" })
             .BuildServiceProvider());
     }
 
@@ -544,8 +773,26 @@ public sealed class RoleAssignmentLookupTests
             ["role"] = [],
             ["systemuser"] = [],
             ["businessunit"] = [],
-            ["systemuserroles"] = []
+            ["systemuserroles"] = [],
+            // One organization row with no orgdborgsettings: record ownership across business units is off.
+            ["organization"] = [new Entity("organization", Guid.Parse("d0000000-0000-0000-0000-000000000001"))]
         };
+
+        /// <summary>Sets the organization's <c>orgdborgsettings</c> XML (null clears it).</summary>
+        public void OrgDbOrgSettings(string? settings) =>
+            _tables["organization"][0]["orgdborgsettings"] = settings;
+
+        /// <summary>Turns record ownership across business units on or off, as the platform's setting stores it.</summary>
+        public void OwnershipAcrossBusinessUnits(bool enabled) => OrgDbOrgSettings(
+            $"<OrgSettings><IsMRUEnabled>true</IsMRUEnabled><EnableOwnershipAcrossBusinessUnits>{(enabled ? "true" : "false")}</EnableOwnershipAcrossBusinessUnits></OrgSettings>");
+
+        /// <summary>Removes the organization row, so the setting cannot be read at all.</summary>
+        public void NoOrganizationRow() => _tables["organization"].Clear();
+
+        /// <summary>The number of queries sent for <paramref name="table"/>.</summary>
+        public int QueriesOf(string table) => _client.Invocations
+            .Where(i => i.Method.Name == nameof(IPooledClient.RetrieveMultipleAsync))
+            .Count(i => i.Arguments[0] is QueryExpression q && q.EntityName == table);
 
         private readonly Dictionary<Guid, string> _businessUnitNames = [];
         private readonly Mock<IPooledClient> _client = new(MockBehavior.Strict);

@@ -13,7 +13,11 @@ namespace PPDS.Cli.Commands.Users;
 /// </summary>
 public static class RolesCommand
 {
-    public static Command Create()
+    public static Command Create() => Create(null);
+
+    /// <summary>Creates the command; tests pass <paramref name="providerFactory"/> to supply the services.</summary>
+    internal static Command Create(
+        Func<string?, string?, GlobalOptionValues, CancellationToken, Task<ServiceProvider>>? providerFactory)
     {
         var userArgument = new Argument<string>("user")
         {
@@ -36,7 +40,7 @@ public static class RolesCommand
             var environment = parseResult.GetValue(UsersCommandGroup.EnvironmentOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
-            return await ExecuteAsync(user, profile, environment, globalOptions, cancellationToken);
+            return await ExecuteAsync(user, profile, environment, globalOptions, cancellationToken, providerFactory);
         });
 
         return command;
@@ -47,19 +51,22 @@ public static class RolesCommand
         string? profile,
         string? environment,
         GlobalOptionValues globalOptions,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<string?, string?, GlobalOptionValues, CancellationToken, Task<ServiceProvider>>? providerFactory = null)
     {
         var writer = ServiceFactory.CreateOutputWriter(globalOptions);
 
         try
         {
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
-                profile,
-                environment,
-                globalOptions.Verbose,
-                globalOptions.Debug,
-                ProfileServiceFactory.DefaultDeviceCodeCallback,
-                cancellationToken);
+            await using var serviceProvider = providerFactory is null
+                ? await ProfileServiceFactory.CreateFromProfilesAsync(
+                    profile,
+                    environment,
+                    globalOptions.Verbose,
+                    globalOptions.Debug,
+                    ProfileServiceFactory.DefaultDeviceCodeCallback,
+                    cancellationToken)
+                : await providerFactory(profile, environment, globalOptions, cancellationToken);
 
             var userService = serviceProvider.GetRequiredService<IUserService>();
 

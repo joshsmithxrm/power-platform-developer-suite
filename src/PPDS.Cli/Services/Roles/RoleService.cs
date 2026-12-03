@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Xml;
+using System.Xml.Linq;
 using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
@@ -29,6 +31,11 @@ public class RoleService : IRoleService
     private const string BusinessUnitIdField = "businessunitid";
     private const string BusinessUnitNameField = "name";
     private const string BusinessUnitParentField = "parentbusinessunitid";
+
+    // The organization table holds the environment's settings; it has no early-bound class either.
+    private const string OrganizationEntity = "organization";
+    private const string OrgDbOrgSettingsField = "orgdborgsettings";
+    private const string OwnershipAcrossBusinessUnitsSetting = "EnableOwnershipAcrossBusinessUnits";
 
     // Page size for name lookups, which read every page before deciding whether a name matches one record.
     private const int LookupPageSize = 250;
@@ -132,11 +139,11 @@ public class RoleService : IRoleService
         CancellationToken cancellationToken = default)
     {
         var scope = businessUnit is null ? "among root roles" : $"in business unit '{businessUnit}'";
-        return ResolveCoreAsync(role, businessUnit, defaultBusinessUnitId: null, heldByUserId: null, scope, cancellationToken);
+        return ResolveCoreAsync(role, businessUnit, defaultBusinessUnitId: null, heldByUserId: null, anyBusinessUnit: false, scope, cancellationToken);
     }
 
     /// <inheritdoc />
-    public Task<RoleInfo?> ResolveForAssignAsync(
+    public async Task<RoleResolution> ResolveForAssignAsync(
         string role,
         UserInfo user,
         string? businessUnit = null,
@@ -144,30 +151,103 @@ public class RoleService : IRoleService
     {
         ArgumentNullException.ThrowIfNull(user);
 
-        // In the default (hierarchical) model a user is assigned a role of their own business unit; a role of
-        // another business unit is chosen explicitly (--business-unit or an id), as the platform's own UI does
-        // when record ownership across business units is on. Roles are copied into child business units, so the
-        // user's business unit holds its own copy of each role inherited from above it.
-        Guid? defaultBusinessUnitId = null;
-        string scope;
         if (businessUnit is not null)
         {
-            scope = $"in business unit '{businessUnit}'";
-        }
-        else if (Guid.TryParse(role, out _))
-        {
-            scope = string.Empty;
-        }
-        else
-        {
-            defaultBusinessUnitId = user.BusinessUnitId ?? throw new PpdsException(
-                ErrorCodes.Operation.Dependency,
-                "The user's business unit could not be read, so a role name cannot be resolved for them. " +
-                "Name the role by id, or by name with --business-unit. Nothing was changed.");
-            scope = $"in business unit '{user.BusinessUnitName}', the user's business unit";
+            var scope = $"in business unit '{businessUnit}'";
+            return new RoleResolution(
+                await ResolveCoreAsync(role, businessUnit, null, null, anyBusinessUnit: false, scope, cancellationToken),
+                scope,
+                RoleNameScope.NamedBusinessUnit);
         }
 
-        return ResolveCoreAsync(role, businessUnit, defaultBusinessUnitId, heldByUserId: null, scope, cancellationToken);
+        if (string.IsNullOrWhiteSpace(role) || Guid.TryParse(role, out _))
+        {
+            return new RoleResolution(
+                await ResolveCoreAsync(role, null, null, null, anyBusinessUnit: false, string.Empty, cancellationToken),
+                string.Empty,
+                RoleNameScope.Id);
+        }
+
+        // The platform assigns a user only roles of the user's own business unit unless record ownership across
+        // business units is on (EnableOwnershipAcrossBusinessUnits). Where it requires that, the name is looked up
+        // there: roles are copied into child business units, so the user's business unit holds its own copy of each
+        // role inherited from above it. Where it does not, a role of any business unit can be assigned, so the name
+        // is looked up in every business unit and refused when it matches more than one role.
+        if (await AllowsRolesOfAnyBusinessUnitAsync(cancellationToken))
+        {
+            const string anyScope = "in any business unit (this environment allows a role of any business unit to be assigned)";
+            return new RoleResolution(
+                await ResolveCoreAsync(role, null, null, null, anyBusinessUnit: true, anyScope, cancellationToken),
+                anyScope,
+                RoleNameScope.AnyBusinessUnit);
+        }
+
+        var userBusinessUnitId = user.BusinessUnitId ?? throw new PpdsException(
+            ErrorCodes.Operation.Dependency,
+            "The user's business unit could not be read, so a role name cannot be resolved for them. " +
+            "Name the role by id, or by name with --business-unit. Nothing was changed.");
+        var userScope = $"in business unit '{user.BusinessUnitName}', the user's business unit";
+        return new RoleResolution(
+            await ResolveCoreAsync(role, null, userBusinessUnitId, null, anyBusinessUnit: false, userScope, cancellationToken),
+            userScope,
+            RoleNameScope.UsersBusinessUnit);
+    }
+
+    /// <summary>
+    /// Reads whether the environment lets a user be assigned a role of a business unit other than the user's own
+    /// (record ownership across business units, the <c>EnableOwnershipAcrossBusinessUnits</c> entry of the
+    /// organization's <c>orgdborgsettings</c>). An absent entry is the platform default, off. A setting that cannot
+    /// be read as true or false is refused rather than guessed.
+    /// </summary>
+    private async Task<bool> AllowsRolesOfAnyBusinessUnitAsync(CancellationToken cancellationToken)
+    {
+        var query = new QueryExpression(OrganizationEntity)
+        {
+            ColumnSet = new ColumnSet(OrgDbOrgSettingsField),
+            TopCount = 1
+        };
+
+        EntityCollection result;
+        await using (var client = await _pool.GetClientAsync(cancellationToken: cancellationToken))
+        {
+            result = await client.RetrieveMultipleAsync(query, cancellationToken);
+        }
+
+        static PpdsException Unreadable() => new(
+            ErrorCodes.Operation.Dependency,
+            "Whether this environment allows a role of another business unit to be assigned could not be read, " +
+            "so a role name cannot be resolved for the user. Name the role by id, or by name with --business-unit. " +
+            "Nothing was changed.");
+
+        var organization = result.Entities.FirstOrDefault() ?? throw Unreadable();
+        var settings = organization.GetAttributeValue<string>(OrgDbOrgSettingsField);
+        if (string.IsNullOrWhiteSpace(settings))
+        {
+            return false;
+        }
+
+        XElement root;
+        try
+        {
+            root = XElement.Parse(settings);
+        }
+        catch (XmlException)
+        {
+            throw Unreadable();
+        }
+
+        var entries = root.Elements(OwnershipAcrossBusinessUnitsSetting).ToList();
+        if (entries.Count == 0)
+        {
+            return false;
+        }
+
+        if (entries.Count == 1 && bool.TryParse(entries[0].Value.Trim(), out var enabled))
+        {
+            return enabled;
+        }
+
+        throw Unreadable();
     }
 
     /// <inheritdoc />
@@ -181,13 +261,14 @@ public class RoleService : IRoleService
 
         var scope = $"among the roles user '{user.FullName ?? user.DomainName}' holds" +
                     (businessUnit is null ? string.Empty : $" in business unit '{businessUnit}'");
-        return ResolveCoreAsync(role, businessUnit, defaultBusinessUnitId: null, heldByUserId: user.Id, scope, cancellationToken);
+        return ResolveCoreAsync(role, businessUnit, defaultBusinessUnitId: null, heldByUserId: user.Id, anyBusinessUnit: false, scope, cancellationToken);
     }
 
     /// <summary>
     /// Resolves a role id, or a role name that must match exactly one role in the given scope: the business unit
     /// named by <paramref name="businessUnit"/> (a name or an id), else <paramref name="defaultBusinessUnitId"/>,
-    /// else root roles only; and, when <paramref name="heldByUserId"/> is set, only roles that user holds.
+    /// else every role of every business unit when <paramref name="anyBusinessUnit"/> is set, else root roles only;
+    /// and, when <paramref name="heldByUserId"/> is set, only roles that user holds.
     /// A name that matches several roles is refused with <see cref="ErrorCodes.Validation.NameMatchesMultipleRecords"/>.
     /// </summary>
     private async Task<RoleInfo?> ResolveCoreAsync(
@@ -195,6 +276,7 @@ public class RoleService : IRoleService
         string? businessUnit,
         Guid? defaultBusinessUnitId,
         Guid? heldByUserId,
+        bool anyBusinessUnit,
         string scope,
         CancellationToken cancellationToken)
     {
@@ -245,7 +327,7 @@ public class RoleService : IRoleService
         {
             query.Criteria.AddCondition(Role.Fields.BusinessUnitId, ConditionOperator.Equal, defaultId);
         }
-        else if (heldByUserId is null)
+        else if (heldByUserId is null && !anyBusinessUnit)
         {
             // Only root roles (not inherited business unit copies), as `roles list` shows them
             query.Criteria.AddCondition(Role.Fields.ParentRoleId, ConditionOperator.Null);
@@ -372,7 +454,7 @@ public class RoleService : IRoleService
             message,
             new Dictionary<string, object>
             {
-                [ExceptionMapper.MatchesContextKey] =string.Join("; ", matches.Select(m => $"{m.Id:D} {Describe(m)}"))
+                [ExceptionMapper.MatchesContextKey] = string.Join("; ", matches.Select(m => $"{m.Id:D} {Describe(m)}"))
             });
     }
 
