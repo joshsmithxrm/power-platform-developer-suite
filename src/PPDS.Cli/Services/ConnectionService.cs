@@ -67,6 +67,9 @@ public class ConnectionService : IConnectionService, IDisposable
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
     }
 
+    /// <summary>The Power Platform environment whose connections this service reads.</summary>
+    internal string EnvironmentId => _environmentId;
+
     /// <inheritdoc />
     public async Task<List<ConnectionInfo>> ListAsync(
         string? connectorFilter = null,

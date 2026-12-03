@@ -89,6 +89,8 @@ View connection references in an environment, see which Power Platform connectio
 
 **Note:** `connections/list` uses Power Platform API (`service.powerapps.com`), not Dataverse SDK. Requires `IPowerPlatformTokenProvider`. SPN auth has limited access — graceful degradation: panel loads without connection status, shows "N/A" instead.
 
+**Target environment:** The Power Platform API is addressed by environment ID, which the daemon knows only for the profile's selected environment (saved when it was selected through discovery). A daemon provider built for any other URL holds no `IConnectionService`, so a call never reads another environment's connections: `connections/list` is refused with `Connection.EnvironmentNotFound`, and list/get/bind show connection status "N/A". When the ID is known, `connectionReferences/bind` looks the connection up in the target environment before writing and refuses one it does not find (`Operation.NotFound`); when the ID is unknown or the API cannot be read, the bind is written unchecked (#1827).
+
 ### Extension Surface
 
 - **viewType:** `ppds.connectionReferences`
@@ -132,6 +134,7 @@ View connection references in an environment, see which Power Platform connectio
 | AC-CR-10 | Open in Maker uses `buildMakerUrl()` (not inline URL construction) | TBD | 🔲 |
 | AC-CR-11 | Panel unit tests cover message handling, environment switching, data loading | TBD | 🔲 |
 | AC-CR-12 | Connection picker dialog binds a connection to a CR via `connectionReferences/bind`; picker dropdown is filtered by connector ID; managed CRs disable the Change action; clearing the dropdown unbinds | `ConnectionReferenceServiceTests.BindAsync_*` | ✅ |
+| AC-CR-13 | A daemon provider for URL X never holds a connection service for another environment; `connections/list` for an environment whose ID is unknown is refused with `Connection.EnvironmentNotFound`; bind refuses a connection the target environment does not have, before writing (#1827) | `DaemonConnectionPoolManagerTests.CreateProviderFromSources_For*`, `ConnectionsTargetEnvironmentRpcTests` | ✅ |
 
 ---
 

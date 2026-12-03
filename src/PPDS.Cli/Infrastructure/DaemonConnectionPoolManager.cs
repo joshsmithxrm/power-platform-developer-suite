@@ -457,8 +457,20 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
         // is absent (direct-URL connections or profiles set before Global Discovery); those callers
         // catch the InvalidOperationException from GetRequiredService and gracefully degrade to
         // unenriched results — see connectionReferences/list and connectionReferences/get handlers.
-        var environmentId = profile.Environment?.EnvironmentId;
-        if (!string.IsNullOrEmpty(environmentId))
+        // The saved environment ID belongs to the saved URL only: a provider built for any other URL
+        // gets no connection service, so it never answers with another environment's connections (#1827).
+        var savedEnvironment = profile.Environment;
+        var environmentId = savedEnvironment is not null && !string.IsNullOrWhiteSpace(savedEnvironment.Url)
+            && string.Equals(NormalizeUrl(savedEnvironment.Url), NormalizeUrl(environmentUrl), StringComparison.Ordinal)
+            ? savedEnvironment.EnvironmentId
+            : null;
+        if (string.IsNullOrEmpty(environmentId))
+        {
+            // Drop the CLI registration as well, so the provider holds no connection service at all.
+            Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions
+                .RemoveAll<IConnectionService>(services);
+        }
+        else
         {
             services.AddTransient<IConnectionService>(sp =>
             {

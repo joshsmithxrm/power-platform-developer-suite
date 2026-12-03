@@ -264,8 +264,15 @@ public partial class RpcMethodHandler
     {
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
-            var connectionService = sp.GetRequiredService<IConnectionService>();
-            var connections = await connectionService.ListAsync(connectorId, ct);
+            List<ConnectionInfo> connections;
+            try
+            {
+                connections = await RequireTargetConnectionService(sp).ListAsync(connectorId, ct);
+            }
+            catch (PpdsException ex)
+            {
+                throw MapPpdsToRpcException(ex);
+            }
 
             return new ConnectionsListResponse
             {
@@ -306,12 +313,12 @@ public partial class RpcMethodHandler
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
             var connRefService = sp.GetRequiredService<IConnectionReferenceService>();
+            var connectionInfo = await RefuseConnectionFromAnotherEnvironmentAsync(sp, connectionId, ct);
             var updated = await connRefService.BindAsync(logicalName, connectionId, ct);
 
             var flows = await connRefService.GetFlowsUsingAsync(logicalName, ct);
 
-            ConnectionInfo? connectionInfo = null;
-            if (!string.IsNullOrEmpty(updated.ConnectionId))
+            if (connectionInfo is null && !string.IsNullOrEmpty(updated.ConnectionId))
             {
                 try
                 {
@@ -329,6 +336,55 @@ public partial class RpcMethodHandler
                 Reference = MapConnectionReferenceToDetailDto(updated, flows, connectionInfo)
             };
         }, cancellationToken);
+    }
+
+    /// <summary>
+    /// The connection service of the environment the call targets. The daemon registers one only when it knows that
+    /// environment's Power Platform ID (#1827); without it the call is refused rather than answered from another environment.
+    /// </summary>
+    private static IConnectionService RequireTargetConnectionService(IServiceProvider sp)
+        => sp.GetService<IConnectionService>()
+            ?? throw new PpdsException(
+                ErrorCodes.Connection.EnvironmentNotFound,
+                "Connections cannot be listed for this environment: its Power Platform environment ID is not known. " +
+                "Select it as the profile's environment (env/select or 'ppds env select') and try again.");
+
+    /// <summary>
+    /// Before a bind, looks the connection up in the target environment and refuses one that environment does not have,
+    /// so a connection from another environment is not written into this one (#1827). The check is skipped when it
+    /// cannot be made: clearing the binding, the target's environment ID unknown, or the Connections API denied or
+    /// unavailable (service principals); the bind then proceeds as before.
+    /// </summary>
+    /// <returns>The connection found in the target environment, or null when the check was skipped.</returns>
+    private async Task<ConnectionInfo?> RefuseConnectionFromAnotherEnvironmentAsync(
+        IServiceProvider sp, string? connectionId, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(connectionId))
+        {
+            return null;
+        }
+
+        var connectionService = sp.GetService<IConnectionService>();
+        if (connectionService is null)
+        {
+            _logger.LogWarning("Binding connection '{ConnectionId}' without checking its environment: the target environment's ID is not known.", connectionId);
+            return null;
+        }
+
+        ConnectionInfo? found;
+        try
+        {
+            found = await connectionService.GetAsync(connectionId, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Binding connection '{ConnectionId}' without checking its environment: the Connections API could not be read.", connectionId);
+            return null;
+        }
+
+        return found ?? throw new RpcException(
+            ErrorCodes.Operation.NotFound,
+            "The chosen connection was not found in the target environment. Choose a connection from this environment.");
     }
 
     #endregion
