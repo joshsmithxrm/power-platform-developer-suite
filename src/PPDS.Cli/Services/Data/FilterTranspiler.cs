@@ -194,7 +194,7 @@ public static class FilterTranspiler
                 "TimeZoneIndependent" => ("time-zone independent: stored and shown as entered",
                     "a date and time without a zone, yyyy-MM-ddTHH:mm:ss (fractional seconds allowed)",
                     "'2024-01-02T00:00:00'", ZonelessDateTimePattern),
-                _ => ((string?)null, (string?)null, (string?)null, (Regex?)null),
+                _ => default((string?, string?, string?, Regex?)),
             };
 
             if (pattern is null)
