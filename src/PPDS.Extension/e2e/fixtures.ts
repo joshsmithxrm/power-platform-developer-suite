@@ -26,7 +26,18 @@ interface TestFixtures {
     vscodeApp: ElectronApplication;
 }
 
+/**
+ * Optional per-worker launch additions. The default (empty) launch is the smoke-suite launch.
+ * `settings` are merged over the isolated user settings; `env` is merged before the
+ * isolation step, which still removes Dataverse connection variables and sets PPDS_CONFIG_DIR.
+ */
+export interface VsCodeLaunchOptions {
+    settings?: Record<string, unknown>;
+    env?: Record<string, string>;
+}
+
 interface WorkerFixtures {
+    vscodeLaunchOptions: VsCodeLaunchOptions;
     vscodeSession: VsCodeSession;
 }
 
@@ -37,7 +48,7 @@ class WorkbenchStartupError extends Error {
     }
 }
 
-function writeIsolatedUserSettings(userDataDir: string): void {
+function writeIsolatedUserSettings(userDataDir: string, extraSettings: Record<string, unknown> = {}): void {
     const userDirectory = path.join(userDataDir, 'User');
     fs.mkdirSync(userDirectory, { recursive: true });
     fs.writeFileSync(path.join(userDirectory, 'settings.json'), JSON.stringify({
@@ -48,6 +59,7 @@ function writeIsolatedUserSettings(userDataDir: string): void {
         'telemetry.telemetryLevel': 'off',
         'workbench.secondarySideBar.defaultVisibility': 'hidden',
         'workbench.startupEditor': 'none',
+        ...extraSettings,
     }, null, 2));
 }
 
@@ -63,6 +75,7 @@ async function launchVsCodeSession(
     executablePath: string,
     extensionPath: string,
     attempt: number,
+    launchOptions: VsCodeLaunchOptions = {},
 ): Promise<VsCodeSession> {
     const temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), `ppds-e2e-${attempt}-`));
     const userDataDir = path.join(temporaryRoot, 'user-data');
@@ -71,12 +84,12 @@ async function launchVsCodeSession(
     const workspaceDir = path.join(temporaryRoot, 'workspace');
     fs.mkdirSync(extensionsDir, { recursive: true });
     fs.mkdirSync(workspaceDir, { recursive: true });
-    writeIsolatedUserSettings(userDataDir);
+    writeIsolatedUserSettings(userDataDir, launchOptions.settings);
 
     const app = await electron.launch({
         executablePath,
         args: buildVsCodeLaunchArgs({ extensionPath, extensionsDir, userDataDir, workspaceDir }),
-        env: buildIsolatedProcessEnvironment(process.env, ppdsConfigDir),
+        env: buildIsolatedProcessEnvironment({ ...process.env, ...launchOptions.env }, ppdsConfigDir),
     });
 
     try {
@@ -94,7 +107,9 @@ async function launchVsCodeSession(
 }
 
 export const test = base.extend<TestFixtures, WorkerFixtures>({
-    vscodeSession: [async ({}, use) => {
+    vscodeLaunchOptions: [{}, { scope: 'worker', option: true }],
+
+    vscodeSession: [async ({ vscodeLaunchOptions }, use) => {
         const extensionPath = path.resolve(__dirname, '..');
         const manifestPath = path.join(extensionPath, 'package.json');
         const engineRange = readDeclaredVsCodeEngine(manifestPath);
@@ -107,7 +122,7 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
 
         for (let attempt = 1; attempt <= attempts; attempt += 1) {
             try {
-                session = await launchVsCodeSession(executablePath, extensionPath, attempt);
+                session = await launchVsCodeSession(executablePath, extensionPath, attempt, vscodeLaunchOptions);
                 break;
             } catch (error) {
                 if (!(error instanceof WorkbenchStartupError) || attempt === attempts) {
