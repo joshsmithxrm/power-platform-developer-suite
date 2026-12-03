@@ -17,7 +17,8 @@ namespace PPDS.Cli.Tests.Commands.Serve.Handlers;
 
 /// <summary>
 /// #1827: the connection methods answer from the environment the call names, never from the profile's saved one.
-/// The saved environment is <see cref="SavedUrl"/>; calls target <see cref="TargetUrl"/>.
+/// The saved environment is <see cref="SavedUrl"/>; calls target <see cref="TargetUrl"/>. Discovery and the Power Apps
+/// connection service are fakes; nothing leaves the process.
 /// </summary>
 [Trait("Category", "Unit")]
 public sealed class ConnectionsTargetEnvironmentRpcTests
@@ -44,9 +45,79 @@ public sealed class ConnectionsTargetEnvironmentRpcTests
         Id = Guid.NewGuid(), LogicalName = "cr_test", ConnectionId = connectionId
     };
 
-    // The real pool manager builds the provider for the target URL; only the Dataverse pool is a fake.
+    private static readonly DiscoveredEnvironmentId[] BothDiscovered =
+    {
+        new(SavedUrl, "env-saved"),
+        new(TargetUrl + "/", "env-target"),
+    };
+
+    // M2: an environment other than the saved one is read through its own discovered ID.
     [Fact]
-    public async Task ConnectionsList_ForAnotherEnvironment_IsRefusedWithACode()
+    public async Task ConnectionsList_ForAnotherEnvironment_ReadsThatEnvironmentsDiscoveredId()
+    {
+        using var fixture = await Fixture.CreateAsync(discovered: BothDiscovered);
+        fixture.Connections.Setup(c => c.ListAsync("conn-x", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<ConnectionInfo> { Connection("target-1") });
+
+        var result = await fixture.Handler.ConnectionsListAsync(connectorId: "conn-x", environmentUrl: TargetUrl);
+
+        Assert.Equal("target-1", Assert.Single(result.Connections).ConnectionId);
+        Assert.Equal(new[] { "env-target" }, fixture.CreatedFor);
+    }
+
+    [Fact]
+    public async Task ConnectionsList_DiscoveryFails_IsRefusedWithDiscoveryFailed()
+    {
+        using var fixture = await Fixture.CreateAsync(discoveryFailure: new InvalidOperationException("offline"));
+
+        var ex = await Assert.ThrowsAsync<RpcException>(() => fixture.Handler.ConnectionsListAsync(environmentUrl: TargetUrl));
+
+        Assert.Equal(ErrorCodes.Connection.DiscoveryFailed, ex.StructuredErrorCode);
+        Assert.Empty(fixture.CreatedFor);
+    }
+
+    [Fact]
+    public async Task ConnectionsList_TargetNotDiscovered_IsRefusedWithEnvironmentNotFound()
+    {
+        using var fixture = await Fixture.CreateAsync(discovered: new[] { new DiscoveredEnvironmentId(SavedUrl, "env-saved") });
+
+        var ex = await Assert.ThrowsAsync<RpcException>(() => fixture.Handler.ConnectionsListAsync(environmentUrl: TargetUrl));
+
+        Assert.Equal(ErrorCodes.Connection.EnvironmentNotFound, ex.StructuredErrorCode);
+        Assert.DoesNotContain("select", ex.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(fixture.CreatedFor);
+    }
+
+    [Fact]
+    public async Task ConnectionsList_TwoDiscoveredWithTheTargetUrl_IsRefusedAsAmbiguous()
+    {
+        using var fixture = await Fixture.CreateAsync(discovered: new[]
+        {
+            new DiscoveredEnvironmentId(TargetUrl, "env-one"), new DiscoveredEnvironmentId(TargetUrl.ToUpperInvariant(), "env-two")
+        });
+
+        var ex = await Assert.ThrowsAsync<RpcException>(() => fixture.Handler.ConnectionsListAsync(environmentUrl: TargetUrl));
+
+        Assert.Equal(ErrorCodes.Connection.AmbiguousEnvironment, ex.StructuredErrorCode);
+        Assert.Empty(fixture.CreatedFor);
+    }
+
+    [Fact]
+    public async Task ConnectionsList_ConnectionsApiDenied_KeepsItsCode()
+    {
+        using var fixture = await Fixture.CreateAsync(discovered: BothDiscovered);
+        fixture.Connections.Setup(c => c.ListAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new PpdsAuthException(ErrorCodes.Auth.InsufficientPermissions, "denied"));
+
+        var ex = await Assert.ThrowsAsync<RpcException>(() => fixture.Handler.ConnectionsListAsync(environmentUrl: TargetUrl));
+
+        Assert.Equal(ErrorCodes.Auth.InsufficientPermissions, ex.StructuredErrorCode);
+    }
+
+    // M1: the real pool manager caches the provider for the target; selecting the environment afterwards is seen at
+    // once, because the ID is resolved per call and not when the cached provider was built.
+    [Fact]
+    public async Task ConnectionsList_EnvironmentSelectedAfterTheProviderWasBuilt_IsServedForTheNewSelection()
     {
         var poolsBuilt = new List<string>();
         await using var manager = new DaemonConnectionPoolManager(
@@ -59,86 +130,84 @@ public sealed class ConnectionsTargetEnvironmentRpcTests
                 return Mock.Of<IDataverseConnectionPool>();
             }
         };
-        using var fixture = await Fixture.CreateAsync(manager);
-
-        var ex = await Assert.ThrowsAsync<RpcException>(() => fixture.Handler.ConnectionsListAsync(
-            connectorId: null, environmentUrl: TargetUrl, profileName: "dev"));
-
-        Assert.Equal(ErrorCodes.Connection.EnvironmentNotFound, ex.StructuredErrorCode);
-        Assert.Equal(new[] { TargetUrl }, poolsBuilt);
-        var provider = await manager.GetOrCreateServiceProviderAsync(new[] { "dev" }, SavedUrl);
-        Assert.Equal("env-saved", Assert.IsType<ConnectionService>(provider.GetRequiredService<IConnectionService>()).EnvironmentId);
-    }
-
-    [Fact]
-    public async Task ConnectionsList_ProviderWithoutConnectionService_IsRefusedWithACode()
-    {
-        using var fixture = await Fixture.CreateAsync(connections: null);
-
-        var ex = await Assert.ThrowsAsync<RpcException>(() => fixture.Handler.ConnectionsListAsync(
-            connectorId: null, environmentUrl: TargetUrl));
-
-        Assert.Equal(ErrorCodes.Connection.EnvironmentNotFound, ex.StructuredErrorCode);
-    }
-
-    [Fact]
-    public async Task ConnectionsList_UsesTheTargetEnvironmentsProvider()
-    {
-        var connections = new Mock<IConnectionService>(MockBehavior.Strict);
-        connections.Setup(c => c.ListAsync("conn-x", It.IsAny<CancellationToken>()))
+        using var fixture = await Fixture.CreateAsync(manager, discoveryFailure: new InvalidOperationException("offline"));
+        fixture.Connections.Setup(c => c.ListAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<ConnectionInfo> { Connection("target-1") });
-        using var fixture = await Fixture.CreateAsync(connections.Object);
 
-        var result = await fixture.Handler.ConnectionsListAsync(connectorId: "conn-x", environmentUrl: TargetUrl);
+        var refused = await Assert.ThrowsAsync<RpcException>(() => fixture.Handler.ConnectionsListAsync(
+            environmentUrl: TargetUrl, profileName: "dev"));
+        Assert.DoesNotContain("select", refused.Message, StringComparison.OrdinalIgnoreCase);
+
+        fixture.Collection.ActiveProfile!.Environment = new PPDS.Auth.Profiles.EnvironmentInfo
+        {
+            Url = TargetUrl, DisplayName = "Target", EnvironmentId = "env-target"
+        };
+        var result = await fixture.Handler.ConnectionsListAsync(environmentUrl: TargetUrl, profileName: "dev");
 
         Assert.Equal("target-1", Assert.Single(result.Connections).ConnectionId);
-        fixture.Pools.Verify(p => p.GetOrCreateServiceProviderAsync(It.IsAny<IReadOnlyList<string>>(), TargetUrl,
-            It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>()), Times.Once);
-        fixture.Pools.Verify(p => p.GetOrCreateServiceProviderAsync(It.IsAny<IReadOnlyList<string>>(), SavedUrl,
-            It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>()), Times.Never);
-    }
-
-    [Fact]
-    public async Task ConnectionsList_ConnectionsApiDenied_KeepsItsCode()
-    {
-        var connections = new Mock<IConnectionService>();
-        connections.Setup(c => c.ListAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new PpdsAuthException(ErrorCodes.Auth.InsufficientPermissions, "denied"));
-        using var fixture = await Fixture.CreateAsync(connections.Object);
-
-        var ex = await Assert.ThrowsAsync<RpcException>(() => fixture.Handler.ConnectionsListAsync(environmentUrl: TargetUrl));
-
-        Assert.Equal(ErrorCodes.Auth.InsufficientPermissions, ex.StructuredErrorCode);
+        Assert.Equal(new[] { "env-target" }, fixture.CreatedFor);
+        Assert.Equal(new[] { TargetUrl }, poolsBuilt);
     }
 
     [Fact]
     public async Task Bind_ConnectionNotInTargetEnvironment_IsRefusedBeforeTheWrite()
     {
-        var connections = new Mock<IConnectionService>();
-        connections.Setup(c => c.GetAsync("from-elsewhere", It.IsAny<CancellationToken>())).ReturnsAsync((ConnectionInfo?)null);
-        using var fixture = await Fixture.CreateAsync(connections.Object);
+        using var fixture = await Fixture.CreateAsync(discovered: BothDiscovered);
+        fixture.Connections.Setup(c => c.GetAsync("from-elsewhere", It.IsAny<CancellationToken>())).ReturnsAsync((ConnectionInfo?)null);
 
         var ex = await Assert.ThrowsAsync<RpcException>(() => fixture.Handler.ConnectionReferencesBindAsync(
             "cr_test", "from-elsewhere", TargetUrl));
 
         Assert.Equal(ErrorCodes.Operation.NotFound, ex.StructuredErrorCode);
+        Assert.Equal(new[] { "env-target" }, fixture.CreatedFor);
+        fixture.References.Verify(r => r.BindAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    // M3: the target's ID cannot be resolved, so the connection cannot be checked: refused, nothing written.
+    [Fact]
+    public async Task Bind_TargetEnvironmentIdUnknown_IsRefusedBeforeTheWrite()
+    {
+        using var fixture = await Fixture.CreateAsync(discovered: Array.Empty<DiscoveredEnvironmentId>());
+
+        var ex = await Assert.ThrowsAsync<RpcException>(() => fixture.Handler.ConnectionReferencesBindAsync(
+            "cr_test", "typed-id", TargetUrl));
+
+        Assert.Equal(ErrorCodes.Connection.EnvironmentNotFound, ex.StructuredErrorCode);
+        fixture.References.Verify(r => r.BindAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    // Should-fix: an API failure other than "not found" refuses the bind with its own code; it is never let through.
+    [Theory]
+    [InlineData(ErrorCodes.External.ServiceUnavailable)]
+    [InlineData(ErrorCodes.Auth.InsufficientPermissions)]
+    public async Task Bind_ConnectionsApiFails_IsRefusedWithItsCodeBeforeTheWrite(string code)
+    {
+        using var fixture = await Fixture.CreateAsync(discovered: BothDiscovered);
+        fixture.Connections.Setup(c => c.GetAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(code == ErrorCodes.Auth.InsufficientPermissions
+                ? new PpdsAuthException(code, "denied")
+                : new PpdsException(code, "Power Apps Admin API error"));
+
+        var ex = await Assert.ThrowsAsync<RpcException>(() => fixture.Handler.ConnectionReferencesBindAsync(
+            "cr_test", "typed-id", TargetUrl));
+
+        Assert.Equal(code, ex.StructuredErrorCode);
         fixture.References.Verify(r => r.BindAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
     public async Task Bind_ConnectionInTargetEnvironment_Binds()
     {
-        var connections = new Mock<IConnectionService>();
-        connections.Setup(c => c.GetAsync("target-1", It.IsAny<CancellationToken>())).ReturnsAsync(Connection("target-1"));
-        using var fixture = await Fixture.CreateAsync(connections.Object);
+        using var fixture = await Fixture.CreateAsync(discovered: BothDiscovered);
+        fixture.Connections.Setup(c => c.GetAsync("target-1", It.IsAny<CancellationToken>())).ReturnsAsync(Connection("target-1"));
         fixture.References.Setup(r => r.BindAsync("cr_test", "target-1", It.IsAny<CancellationToken>()))
             .ReturnsAsync(Reference("target-1"));
 
         var result = await fixture.Handler.ConnectionReferencesBindAsync("cr_test", "target-1", TargetUrl);
 
         Assert.Equal("Connected", result.Reference.ConnectionStatus);
+        Assert.Equal(new[] { "env-target" }, fixture.CreatedFor);
         fixture.References.Verify(r => r.BindAsync("cr_test", "target-1", It.IsAny<CancellationToken>()), Times.Once);
-        connections.Verify(c => c.GetAsync("target-1", It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Theory]
@@ -146,58 +215,46 @@ public sealed class ConnectionsTargetEnvironmentRpcTests
     [InlineData("")]
     public async Task Bind_Clearing_IsNotChecked(string? connectionId)
     {
-        var connections = new Mock<IConnectionService>(MockBehavior.Strict);
-        using var fixture = await Fixture.CreateAsync(connections.Object);
+        using var fixture = await Fixture.CreateAsync(discoveryFailure: new InvalidOperationException("must not be called"));
         fixture.References.Setup(r => r.BindAsync("cr_test", connectionId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(Reference(null));
 
         var result = await fixture.Handler.ConnectionReferencesBindAsync("cr_test", connectionId, TargetUrl);
 
         Assert.False(result.Reference.IsBound);
+        Assert.Empty(fixture.CreatedFor);
     }
 
-    // Unchanged behaviour: when the target's connections cannot be read, the bind is written unchecked (spec: SPN binds).
+    // M2 for enrichment: list and get for another environment show that environment's status.
     [Fact]
-    public async Task Bind_TargetEnvironmentIdUnknown_BindsUnchecked()
+    public async Task ListAndGet_ForAnotherEnvironment_AreEnrichedFromThatEnvironment()
     {
-        using var fixture = await Fixture.CreateAsync(connections: null);
-        fixture.References.Setup(r => r.BindAsync("cr_test", "typed-id", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Reference("typed-id"));
+        using var fixture = await Fixture.CreateAsync(discovered: BothDiscovered);
+        fixture.SetUpReferences();
+        fixture.Connections.Setup(c => c.ListAsync(null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<ConnectionInfo> { Connection("target-1") });
+        fixture.Connections.Setup(c => c.GetAsync("target-1", It.IsAny<CancellationToken>())).ReturnsAsync(Connection("target-1"));
 
-        var result = await fixture.Handler.ConnectionReferencesBindAsync("cr_test", "typed-id", TargetUrl);
+        var list = await fixture.Handler.ConnectionReferencesListAsync(environmentUrl: TargetUrl);
+        var get = await fixture.Handler.ConnectionReferencesGetAsync("cr_test", TargetUrl);
 
-        Assert.Equal("N/A", result.Reference.ConnectionStatus);
+        Assert.Equal("Connected", Assert.Single(list.References).ConnectionStatus);
+        Assert.Equal("Connected", get.Reference.ConnectionStatus);
+        Assert.Equal(new[] { "env-target", "env-target" }, fixture.CreatedFor);
     }
 
     [Fact]
-    public async Task Bind_ConnectionsApiDenied_BindsUnchecked()
+    public async Task ListAndGet_TargetEnvironmentIdUnknown_AreNotEnriched()
     {
-        var connections = new Mock<IConnectionService>();
-        connections.Setup(c => c.GetAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new PpdsAuthException(ErrorCodes.Auth.InsufficientPermissions, "denied"));
-        using var fixture = await Fixture.CreateAsync(connections.Object);
-        fixture.References.Setup(r => r.BindAsync("cr_test", "typed-id", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Reference("typed-id"));
-
-        var result = await fixture.Handler.ConnectionReferencesBindAsync("cr_test", "typed-id", TargetUrl);
-
-        Assert.True(result.Reference.IsBound);
-    }
-
-    // Enrichment of list and get for an environment without a connection service: status N/A, no other environment's data.
-    [Fact]
-    public async Task ListAndGet_WithoutTargetConnectionService_AreNotEnriched()
-    {
-        using var fixture = await Fixture.CreateAsync(connections: null);
-        fixture.References.Setup(r => r.ListAsync(It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new ListResult<ConnectionReferenceInfo> { Items = new[] { Reference("target-1") }, TotalCount = 1 });
-        fixture.References.Setup(r => r.GetAsync("cr_test", It.IsAny<CancellationToken>())).ReturnsAsync(Reference("target-1"));
+        using var fixture = await Fixture.CreateAsync(discovered: Array.Empty<DiscoveredEnvironmentId>());
+        fixture.SetUpReferences();
 
         var list = await fixture.Handler.ConnectionReferencesListAsync(environmentUrl: TargetUrl);
         var get = await fixture.Handler.ConnectionReferencesGetAsync("cr_test", TargetUrl);
 
         Assert.Equal("N/A", Assert.Single(list.References).ConnectionStatus);
         Assert.Equal("N/A", get.Reference.ConnectionStatus);
+        Assert.Empty(fixture.CreatedFor);
     }
 
     private sealed class Fixture : IDisposable
@@ -207,37 +264,57 @@ public sealed class ConnectionsTargetEnvironmentRpcTests
         private readonly ServiceProvider? _targetServices;
         public Mock<IDaemonConnectionPoolManager> Pools { get; } = new(MockBehavior.Strict);
         public Mock<IConnectionReferenceService> References { get; } = new();
+        public Mock<IConnectionService> Connections { get; } = new();
+        public List<string> CreatedFor { get; } = new();
+        public ProfileCollection Collection { get; }
         public RpcMethodHandler Handler { get; }
 
-        private Fixture(string directory, ProfileStore store, IDaemonConnectionPoolManager? manager, IConnectionService? connections)
+        private Fixture(string directory, ProfileStore store, ProfileCollection collection, IDaemonConnectionPoolManager? manager,
+            IReadOnlyList<DiscoveredEnvironmentId>? discovered, Exception? discoveryFailure)
         {
             _directory = directory;
+            Collection = collection;
             _authServices = new ServiceCollection().AddSingleton(store).BuildServiceProvider();
             if (manager is null)
             {
                 References.Setup(r => r.GetFlowsUsingAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                     .ReturnsAsync(new List<FlowInfo>());
-                var services = new ServiceCollection().AddSingleton(References.Object);
-                if (connections is not null) services.AddSingleton(connections);
-                _targetServices = services.BuildServiceProvider();
+                _targetServices = new ServiceCollection().AddSingleton(References.Object).BuildServiceProvider();
                 Pools.Setup(p => p.GetOrCreateServiceProviderAsync(It.IsAny<IReadOnlyList<string>>(), TargetUrl,
                     It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>())).ReturnsAsync(_targetServices);
             }
-            Handler = new RpcMethodHandler(manager ?? Pools.Object, _authServices);
+            Handler = new RpcMethodHandler(manager ?? Pools.Object, _authServices)
+            {
+                ConnectionTargetResolver = new ConnectionTargetResolver(
+                    (_, _) => discoveryFailure is null
+                        ? Task.FromResult(discovered ?? Array.Empty<DiscoveredEnvironmentId>())
+                        : Task.FromException<IReadOnlyList<DiscoveredEnvironmentId>>(discoveryFailure),
+                    (_, environmentId, _, _) =>
+                    {
+                        CreatedFor.Add(environmentId);
+                        return Task.FromResult(Connections.Object);
+                    })
+            };
         }
 
-        public static Task<Fixture> CreateAsync(IConnectionService? connections) => CreateAsync(null, connections);
+        public void SetUpReferences()
+        {
+            References.Setup(r => r.ListAsync(It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ListResult<ConnectionReferenceInfo> { Items = new[] { Reference("target-1") }, TotalCount = 1 });
+            References.Setup(r => r.GetAsync("cr_test", It.IsAny<CancellationToken>())).ReturnsAsync(Reference("target-1"));
+        }
 
-        public static Task<Fixture> CreateAsync(IDaemonConnectionPoolManager manager) => CreateAsync(manager, null);
-
-        private static async Task<Fixture> CreateAsync(IDaemonConnectionPoolManager? manager, IConnectionService? connections)
+        public static async Task<Fixture> CreateAsync(
+            IDaemonConnectionPoolManager? manager = null,
+            IReadOnlyList<DiscoveredEnvironmentId>? discovered = null,
+            Exception? discoveryFailure = null)
         {
             var directory = Path.Combine(Path.GetTempPath(), "ppds-connections-target-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(directory);
             var store = new ProfileStore(Path.Combine(directory, "profiles.json"));
             var collection = await store.LoadAsync();
             collection.Add(Profile(), setAsActive: true);
-            return new Fixture(directory, store, manager, connections);
+            return new Fixture(directory, store, collection, manager, discovered, discoveryFailure);
         }
 
         public void Dispose()

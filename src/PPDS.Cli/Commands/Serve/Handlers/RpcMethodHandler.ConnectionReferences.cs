@@ -71,7 +71,7 @@ public partial class RpcMethodHandler
         string? profileName = null,
         CancellationToken cancellationToken = default)
     {
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, profile, env, ct) =>
         {
             var connRefService = sp.GetRequiredService<IConnectionReferenceService>();
             var result = await connRefService.ListAsync(solutionName: solutionId, includeInactive: includeInactive, cancellationToken: ct);
@@ -80,7 +80,8 @@ public partial class RpcMethodHandler
             Dictionary<string, ConnectionInfo>? connectionMap = null;
             try
             {
-                var connectionService = sp.GetRequiredService<IConnectionService>();
+                var connectionService = await ResolveTargetConnectionServiceAsync(sp, profile, env.Url, ct);
+                using var disposeConnectionService = connectionService as IDisposable;
                 var connections = await connectionService.ListAsync(cancellationToken: ct);
                 connectionMap = connections.ToDictionary(c => c.ConnectionId, c => c);
             }
@@ -116,7 +117,7 @@ public partial class RpcMethodHandler
                 "The 'logicalName' parameter is required");
         }
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, profile, env, ct) =>
         {
             var connRefService = sp.GetRequiredService<IConnectionReferenceService>();
 
@@ -133,7 +134,8 @@ public partial class RpcMethodHandler
             {
                 try
                 {
-                    var connectionService = sp.GetRequiredService<IConnectionService>();
+                    var connectionService = await ResolveTargetConnectionServiceAsync(sp, profile, env.Url, ct);
+                    using var disposeConnectionService = connectionService as IDisposable;
                     connectionInfo = await connectionService.GetAsync(reference.ConnectionId, ct);
                 }
                 catch (Exception ex)
@@ -262,12 +264,14 @@ public partial class RpcMethodHandler
         string? profileName = null,
         CancellationToken cancellationToken = default)
     {
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, profile, env, ct) =>
         {
             List<ConnectionInfo> connections;
             try
             {
-                connections = await RequireTargetConnectionService(sp).ListAsync(connectorId, ct);
+                var connectionService = await ResolveTargetConnectionServiceAsync(sp, profile, env.Url, ct);
+                using var disposeConnectionService = connectionService as IDisposable;
+                connections = await connectionService.ListAsync(connectorId, ct);
             }
             catch (PpdsException ex)
             {
@@ -310,26 +314,21 @@ public partial class RpcMethodHandler
                 "The 'logicalName' parameter is required");
         }
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, profile, env, ct) =>
         {
             var connRefService = sp.GetRequiredService<IConnectionReferenceService>();
-            var connectionInfo = await RefuseConnectionFromAnotherEnvironmentAsync(sp, connectionId, ct);
-            var updated = await connRefService.BindAsync(logicalName, connectionId, ct);
-
-            var flows = await connRefService.GetFlowsUsingAsync(logicalName, ct);
-
-            if (connectionInfo is null && !string.IsNullOrEmpty(updated.ConnectionId))
+            ConnectionInfo? connectionInfo;
+            try
             {
-                try
-                {
-                    var connectionService = sp.GetRequiredService<IConnectionService>();
-                    connectionInfo = await connectionService.GetAsync(updated.ConnectionId, ct);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, "Unable to retrieve connection details for '{ConnectionId}' after bind (SPN may not have access).", updated.ConnectionId);
-                }
+                connectionInfo = await RequireConnectionInTargetAsync(sp, profile, env.Url, connectionId, ct);
             }
+            catch (PpdsException ex)
+            {
+                throw MapPpdsToRpcException(ex);
+            }
+
+            var updated = await connRefService.BindAsync(logicalName, connectionId, ct);
+            var flows = await connRefService.GetFlowsUsingAsync(logicalName, ct);
 
             return new ConnectionReferencesGetResponse
             {
@@ -338,53 +337,76 @@ public partial class RpcMethodHandler
         }, cancellationToken);
     }
 
-    /// <summary>
-    /// The connection service of the environment the call targets. The daemon registers one only when it knows that
-    /// environment's Power Platform ID (#1827); without it the call is refused rather than answered from another environment.
-    /// </summary>
-    private static IConnectionService RequireTargetConnectionService(IServiceProvider sp)
-        => sp.GetService<IConnectionService>()
-            ?? throw new PpdsException(
-                ErrorCodes.Connection.EnvironmentNotFound,
-                "Connections cannot be listed for this environment: its Power Platform environment ID is not known. " +
-                "Select it as the profile's environment (env/select or 'ppds env select') and try again.");
+    private ConnectionTargetResolver? _connectionTargetResolver;
 
     /// <summary>
-    /// Before a bind, looks the connection up in the target environment and refuses one that environment does not have,
-    /// so a connection from another environment is not written into this one (#1827). The check is skipped when it
-    /// cannot be made: clearing the binding, the target's environment ID unknown, or the Connections API denied or
-    /// unavailable (service principals); the bind then proceeds as before.
+    /// Resolves the connection service for the environment a call names, on every call (#1827). Tests replace it.
     /// </summary>
-    /// <returns>The connection found in the target environment, or null when the check was skipped.</returns>
-    private async Task<ConnectionInfo?> RefuseConnectionFromAnotherEnvironmentAsync(
-        IServiceProvider sp, string? connectionId, CancellationToken ct)
+    internal ConnectionTargetResolver ConnectionTargetResolver
+    {
+        get => _connectionTargetResolver ??= new ConnectionTargetResolver(
+            DiscoverEnvironmentIdsAsync,
+            (profile, environmentId, logger, ct) => ConnectionTargetResolver.CreateConnectionServiceAsync(
+                profile, environmentId, _authServices.GetRequiredService<ISecureCredentialStore>(), logger, ct));
+        set => _connectionTargetResolver = value;
+    }
+
+    /// <summary>
+    /// The connection service of the environment the call targets. The environment ID is resolved for the call's URL
+    /// every time, so a later environment selection is seen at once; when it cannot be resolved the resolver throws a
+    /// <see cref="PpdsException"/> and the call is never answered from another environment.
+    /// </summary>
+    private Task<IConnectionService> ResolveTargetConnectionServiceAsync(
+        IServiceProvider sp, AuthProfile profile, string environmentUrl, CancellationToken ct)
+        => ConnectionTargetResolver.ResolveAsync(
+            profile,
+            environmentUrl,
+            sp.GetService<ILogger<ConnectionService>>() ?? NullLogger<ConnectionService>.Instance,
+            ct);
+
+    /// <summary>
+    /// The environments the profile can discover: the daemon's fresh env/list result when there is one, else a new
+    /// discovery. Only used to find the Power Platform ID of a requested URL.
+    /// </summary>
+    private async Task<IReadOnlyList<DiscoveredEnvironmentId>> DiscoverEnvironmentIdsAsync(AuthProfile profile, CancellationToken ct)
+    {
+        var profileKey = profile.Name ?? profile.DisplayIdentifier;
+        if (_envCacheByProfile.TryGetValue(profileKey, out var cached)
+            && DateTime.UtcNow.Ticks < cached.expiry
+            && cached.environments.Count > 0)
+        {
+            return cached.environments.Select(e => new DiscoveredEnvironmentId(e.ApiUrl, e.EnvironmentId)).ToList();
+        }
+
+        using var gds = GlobalDiscoveryService.FromProfile(profile);
+        var environments = await gds.DiscoverEnvironmentsAsync(ct);
+        return environments.Select(e => new DiscoveredEnvironmentId(e.ApiUrl, e.EnvironmentId)).ToList();
+    }
+
+    /// <summary>
+    /// Before a bind, looks the connection up in the target environment and refuses, before anything is written, a
+    /// connection that environment does not have, so a connection from another environment is never written into
+    /// this one (#1827). Clearing the binding is not checked. Every other bind must pass the check: when the target's
+    /// environment ID cannot be resolved, or the Connections API fails (including a service principal it denies), the
+    /// bind is refused with that error's code, because the connection cannot be shown to belong to the target.
+    /// </summary>
+    /// <returns>The connection found in the target environment, or null when the binding is being cleared.</returns>
+    private async Task<ConnectionInfo?> RequireConnectionInTargetAsync(
+        IServiceProvider sp, AuthProfile profile, string environmentUrl, string? connectionId, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(connectionId))
         {
             return null;
         }
 
-        var connectionService = sp.GetService<IConnectionService>();
-        if (connectionService is null)
-        {
-            _logger.LogWarning("Binding connection '{ConnectionId}' without checking its environment: the target environment's ID is not known.", connectionId);
-            return null;
-        }
+        var connectionService = await ResolveTargetConnectionServiceAsync(sp, profile, environmentUrl, ct);
+        using var disposeConnectionService = connectionService as IDisposable;
 
-        ConnectionInfo? found;
-        try
-        {
-            found = await connectionService.GetAsync(connectionId, ct);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            _logger.LogWarning(ex, "Binding connection '{ConnectionId}' without checking its environment: the Connections API could not be read.", connectionId);
-            return null;
-        }
-
-        return found ?? throw new RpcException(
-            ErrorCodes.Operation.NotFound,
-            "The chosen connection was not found in the target environment. Choose a connection from this environment.");
+        // GetAsync returns null only for the API's "not found"; every other failure throws and refuses the bind.
+        return await connectionService.GetAsync(connectionId, ct)
+            ?? throw new PpdsException(
+                ErrorCodes.Operation.NotFound,
+                "The chosen connection was not found in the target environment, so it was not bound. Choose a connection from this environment.");
     }
 
     #endregion

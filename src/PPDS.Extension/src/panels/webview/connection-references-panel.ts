@@ -476,6 +476,12 @@ function renderPickerLoading(logicalName: string): void {
     if (cancel) cancel.addEventListener('click', closeConnectionPicker);
 }
 
+/** Replaces the picker's loading state with the reason connections could not be loaded (#1827). */
+function renderPickerError(message: string): void {
+    const body = document.querySelector('#cr-picker-overlay .cr-picker-body');
+    if (body) body.innerHTML = '<div class="error-state">' + escapeHtml(message) + '</div>';
+}
+
 function renderPickerOptions(): void {
     if (!pickerState) return;
     const overlay = document.getElementById('cr-picker-overlay');
@@ -712,6 +718,12 @@ window.addEventListener('message', (event: MessageEvent<ConnectionReferencesPane
                 pickerState.options = msg.connections;
                 renderPickerOptions();
             }
+            break;
+        case 'connectionsLoadFailed':
+            if (pickerState && pickerState.logicalName === msg.logicalName) {
+                renderPickerError(msg.message);
+            }
+            statusText.textContent = 'Error: ' + msg.message;
             break;
         case 'connectionBound': {
             currentEnvironmentId = msg.environmentId;
