@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Xrm.Sdk;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Services.Data;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Progress;
@@ -43,10 +44,10 @@ public static class UpdateCommand
             }
         });
 
-        var idOption = new Option<Guid?>("--id")
+        var idOption = RecordIdValues.Id(new Option<string?>("--id")
         {
             Description = "Record ID (GUID) to update"
-        };
+        });
 
         var keyOption = new Option<string?>("--key", "-k")
         {
@@ -183,7 +184,7 @@ public static class UpdateCommand
             var filter = result.GetValue(filterOption);
             var set = result.GetValue(setOption);
 
-            var modeCount = (id.HasValue ? 1 : 0) +
+            var modeCount = (id != null ? 1 : 0) +
                            (!string.IsNullOrEmpty(key) ? 1 : 0) +
                            (file != null ? 1 : 0) +
                            (!string.IsNullOrEmpty(filter) ? 1 : 0);
@@ -207,7 +208,7 @@ public static class UpdateCommand
         command.SetAction(async (parseResult, cancellationToken) =>
         {
             var entity = parseResult.GetValue(entityOption)!;
-            var id = parseResult.GetValue(idOption);
+            var id = RecordIdValues.Read(parseResult, idOption);
             var key = parseResult.GetValue(keyOption);
             var file = parseResult.GetValue(fileOption);
             var idColumn = parseResult.GetValue(idColumnOption);

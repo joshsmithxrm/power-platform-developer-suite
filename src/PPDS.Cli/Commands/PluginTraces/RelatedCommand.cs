@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.PluginTraces;
 
@@ -15,16 +16,16 @@ public static class RelatedCommand
 {
     public static Command Create()
     {
-        var traceIdArgument = new Argument<Guid?>("trace-id")
+        var traceIdArgument = RecordIdValues.Id(new Argument<string?>("trace-id")
         {
             Description = "The plugin trace ID (gets correlation ID from this trace)",
             Arity = ArgumentArity.ZeroOrOne
-        };
+        });
 
-        var correlationIdOption = new Option<Guid?>("--correlation-id", "-c")
+        var correlationIdOption = RecordIdValues.Id(new Option<string?>("--correlation-id", "-c")
         {
             Description = "The correlation ID to look up (alternative to trace-id)"
-        };
+        });
 
         var topOption = new Option<int>("--top", "-n")
         {
@@ -52,8 +53,8 @@ public static class RelatedCommand
 
         command.SetAction(async (parseResult, cancellationToken) =>
         {
-            var traceId = parseResult.GetValue(traceIdArgument);
-            var correlationId = parseResult.GetValue(correlationIdOption);
+            var traceId = RecordIdValues.Read(parseResult, traceIdArgument);
+            var correlationId = RecordIdValues.Read(parseResult, correlationIdOption);
             var record = parseResult.GetValue(recordOption);
             var top = parseResult.GetValue(topOption);
             var profile = parseResult.GetValue(PluginTracesCommandGroup.ProfileOption);

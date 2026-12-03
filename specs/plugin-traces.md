@@ -179,7 +179,8 @@ VS Code panel communicates through the daemon (JSON-RPC over stdio). TUI, MCP, a
 
 | Field | Rule | Error |
 |-------|------|-------|
-| `trace-id` | Must be valid GUID | `ArgumentException` |
+| `trace-id`, `--correlation-id`, `--request-id`, `--step-id` | Exactly one record id: 36 characters, hexadecimal digits with hyphens as 8-4-4-4-12 (either letter case), optionally in one pair of braces, no white space, not all zeros; refused before the command runs (#1949) | Parse error naming the option and the value, exit code 3 |
+| `--ids` | Record ids as above, separated by commas only (no spaces, no empty entries); one entry that is not an id refuses the whole list before the command runs | Parse error naming the entry, exit code 3 |
 | `--older-than` | One form only: a whole number from 1 (no sign, no leading zero) followed by `d`, `h` or `m` (7d, 24h, 30m), at most 36500 days; 0, negatives, a bare number, other units and trailing text are refused before connecting. Traces created strictly before now (UTC) minus the age are deleted (`lt` on the full date and time), the cut-off computed once for the count, the prompt and the delete | `Validation.InvalidValue` |
 | `--older-than` without `--force` | Needs the confirmation prompt (cut-off and count); with JSON output or redirected input it is refused before connecting | `Validation.InvalidValue` |
 | `--all` | Requires `--force` flag | Error message |
@@ -518,7 +519,7 @@ Deletes plugin trace logs with multiple modes.
 | Option | Description |
 |--------|-------------|
 | `<trace-id>` | Delete a single trace by ID |
-| `--ids` | Comma-separated list of trace IDs |
+| `--ids` | Comma-separated list of trace IDs (commas only; see Validation Rules) |
 | `--older-than` | Delete traces created before now (UTC) minus this age (7d, 24h, 30m; see Validation Rules) |
 | `--all` | Delete ALL traces (requires --force) |
 | `--dry-run` | Preview count without deleting |

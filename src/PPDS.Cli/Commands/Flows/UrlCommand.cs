@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.Flows;
 
@@ -15,10 +16,10 @@ public static class UrlCommand
 {
     public static Command Create()
     {
-        var nameArgument = new Argument<string>("name")
+        var nameArgument = RecordIdValues.IdOrName(new Argument<string>("name")
         {
             Description = "The workflow ID (GUID) or unique name"
-        };
+        });
 
         var command = new Command("url", "Get Power Automate maker URL for a flow")
         {

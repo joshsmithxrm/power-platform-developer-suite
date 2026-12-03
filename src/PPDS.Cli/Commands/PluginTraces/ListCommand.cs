@@ -5,6 +5,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.PluginTraces;
 
@@ -71,20 +72,20 @@ public static class ListCommand
         };
 
         // Correlation filters
-        var correlationIdOption = new Option<Guid?>("--correlation-id")
+        var correlationIdOption = RecordIdValues.Id(new Option<string?>("--correlation-id")
         {
             Description = "Filter by correlation ID"
-        };
+        });
 
-        var requestIdOption = new Option<Guid?>("--request-id")
+        var requestIdOption = RecordIdValues.Id(new Option<string?>("--request-id")
         {
             Description = "Filter by request ID"
-        };
+        });
 
-        var stepIdOption = new Option<Guid?>("--step-id")
+        var stepIdOption = RecordIdValues.Id(new Option<string?>("--step-id")
         {
             Description = "Filter by plugin step ID"
-        };
+        });
 
         // Quick filter shortcuts
         var lastHourOption = new Option<bool>("--last-hour")
@@ -175,9 +176,9 @@ public static class ListCommand
                 CreatedBefore = parseResult.GetValue(untilOption),
                 MinDurationMs = parseResult.GetValue(minDurationOption),
                 MaxDurationMs = parseResult.GetValue(maxDurationOption),
-                CorrelationId = parseResult.GetValue(correlationIdOption),
-                RequestId = parseResult.GetValue(requestIdOption),
-                PluginStepId = parseResult.GetValue(stepIdOption),
+                CorrelationId = RecordIdValues.Read(parseResult, correlationIdOption),
+                RequestId = RecordIdValues.Read(parseResult, requestIdOption),
+                PluginStepId = RecordIdValues.Read(parseResult, stepIdOption),
                 OrderBy = parseResult.GetValue(orderByOption)
             };
 

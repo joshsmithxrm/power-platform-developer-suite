@@ -1,8 +1,8 @@
 using FluentAssertions;
-using PPDS.Cli.Services.Data;
+using PPDS.Cli.Infrastructure.InputRules;
 using Xunit;
 
-namespace PPDS.Cli.Tests.Services.Data;
+namespace PPDS.Cli.Tests.Infrastructure.InputRules;
 
 /// <summary>
 /// The id spelling rule of the data commands (#1915): exactly 8-4-4-4-12 hexadecimal digits, either case, optionally in
@@ -86,5 +86,32 @@ public class RecordIdTextTests
     public void Null_IsRefused()
     {
         RecordIdText.TryParse(null, out _).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("+ccccccc-0000-0000-0000-000000000001")]
+    [InlineData("cccccccc-0x12-0000-0000-000000000001")]
+    [InlineData("cccccccc000000000000000000000001")]
+    [InlineData("(cccccccc-0000-0000-0000-000000000001)")]
+    [InlineData(" cccccccc-0000-0000-0000-000000000001")]
+    [InlineData("{{cccccccc-0000-0000-0000-000000000001}}")]
+    [InlineData("cccccccc-0000-0000-0000-000000000001}")]
+    [InlineData("{0xcccccccc,0x0000,0x0000,{0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x01}}")]
+    [InlineData("00000000-0000-0000-0000-000000000000")]
+    public void IsDamagedId_TextTheGuidParserReadsButTheRuleRefuses(string text)
+    {
+        RecordIdText.IsDamagedId(text).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("cccccccc-0000-0000-0000-000000000001")]
+    [InlineData("{CCCCCCCC-0000-0000-0000-000000000001}")]
+    [InlineData("Contoso Main")]
+    [InlineData("account-main-form")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void IsDamagedId_ExactIdsAndNamesAreNot(string? text)
+    {
+        RecordIdText.IsDamagedId(text).Should().BeFalse();
     }
 }

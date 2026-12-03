@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Services.Data;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Progress;
@@ -47,18 +48,10 @@ public static class DeleteCommand
         });
 
         // Text, not Guid: the command-line library's GUID parse accepts damaged ids (a '+' or '0x' inside a block is
-        // read as hex digits), so the characters are checked first (#1915).
-        var idOption = new Option<string?>("--id")
+        // read as hex digits), so the characters are checked first (#1915, #1949).
+        var idOption = RecordIdValues.Id(new Option<string?>("--id")
         {
             Description = $"Record ID to delete: {RecordIdText.Rule}"
-        };
-        idOption.Validators.Add(result =>
-        {
-            var text = result.GetValue(idOption);
-            if (text != null && !RecordIdText.TryParse(text, out _))
-            {
-                result.AddError($"--id is not a record id: {RecordIdText.Rule}. Nothing was deleted.");
-            }
         });
 
         var keyOption = new Option<string?>("--key", "-k")
@@ -193,7 +186,7 @@ public static class DeleteCommand
         command.SetAction(async (parseResult, cancellationToken) =>
         {
             var entity = parseResult.GetValue(entityOption)!;
-            var id = RecordIdText.TryParse(parseResult.GetValue(idOption), out var parsedId) ? parsedId : (Guid?)null;
+            var id = RecordIdValues.Read(parseResult, idOption);
             var key = parseResult.GetValue(keyOption);
             var file = parseResult.GetValue(fileOption);
             var idColumn = parseResult.GetValue(idColumnOption);

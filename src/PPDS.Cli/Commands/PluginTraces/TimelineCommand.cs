@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.PluginTraces;
 
@@ -16,16 +17,16 @@ public static class TimelineCommand
 {
     public static Command Create()
     {
-        var traceIdArgument = new Argument<Guid?>("trace-id")
+        var traceIdArgument = RecordIdValues.Id(new Argument<string?>("trace-id")
         {
             Description = "Trace ID of any execution in the request — the timeline shows all related traces via the correlation ID",
             Arity = ArgumentArity.ZeroOrOne
-        };
+        });
 
-        var correlationIdOption = new Option<Guid?>("--correlation-id", "-c")
+        var correlationIdOption = RecordIdValues.Id(new Option<string?>("--correlation-id", "-c")
         {
             Description = "Correlation ID to look up directly (use this if you already have the correlation ID)"
-        };
+        });
 
         var command = new Command("timeline", "Display plugin execution timeline as a hierarchy tree")
         {
@@ -39,8 +40,8 @@ public static class TimelineCommand
 
         command.SetAction(async (parseResult, cancellationToken) =>
         {
-            var traceId = parseResult.GetValue(traceIdArgument);
-            var correlationId = parseResult.GetValue(correlationIdOption);
+            var traceId = RecordIdValues.Read(parseResult, traceIdArgument);
+            var correlationId = RecordIdValues.Read(parseResult, correlationIdOption);
             var profile = parseResult.GetValue(PluginTracesCommandGroup.ProfileOption);
             var environment = parseResult.GetValue(PluginTracesCommandGroup.EnvironmentOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);

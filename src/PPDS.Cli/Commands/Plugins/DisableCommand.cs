@@ -2,6 +2,7 @@ using System.CommandLine;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Plugins.Registration;
 
@@ -14,10 +15,10 @@ public static class DisableCommand
 {
     public static Command Create()
     {
-        var nameOrIdArg = new Argument<string>("step-name-or-id")
+        var nameOrIdArg = RecordIdValues.IdOrName(new Argument<string>("step-name-or-id")
         {
             Description = "Step name or GUID to disable"
-        };
+        });
 
         var command = new Command("disable", "Disable a plugin processing step")
         {

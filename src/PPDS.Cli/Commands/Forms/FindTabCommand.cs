@@ -2,6 +2,7 @@ using System.CommandLine;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.Forms;
 
@@ -20,17 +21,17 @@ public static class FindTabCommand
             Required = true
         };
 
-        var formOption = new Option<string>("--form")
+        var formOption = RecordIdValues.IdOrName(new Option<string>("--form")
         {
             Description = "Name or ID of the form",
             Required = true
-        };
+        });
 
-        var labelOption = new Option<string>("--label")
+        var labelOption = RecordIdValues.IdOrName(new Option<string>("--label")
         {
             Description = "Label or name of the tab to find",
             Required = true
-        };
+        });
 
         var command = new Command("find-tab", "Find a tab in a form by label and return its ID and position")
         {

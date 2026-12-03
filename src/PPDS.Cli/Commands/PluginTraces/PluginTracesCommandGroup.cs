@@ -1,4 +1,5 @@
 using System.CommandLine;
+using PPDS.Cli.Infrastructure.InputRules;
 
 namespace PPDS.Cli.Commands.PluginTraces;
 
@@ -63,12 +64,12 @@ public static class PluginTracesCommandGroup
         }
 
         // If a GUID segment is provided, validate it
-        if (segments.Length == 2 && !Guid.TryParse(segments[1], out _))
+        if (segments.Length == 2 && !RecordIdText.TryParse(segments[1], out _))
         {
             return new RecordParseResult
             {
                 Success = false,
-                ErrorMessage = "Invalid --record format. The identifier after the slash must be a valid GUID."
+                ErrorMessage = $"Invalid --record format. The identifier after the slash must be a record id: {RecordIdText.Rule}."
             };
         }
 
