@@ -61,6 +61,12 @@ primary and focus.
 - For a long statement, no confirmed request reaches the peer before the review step; the
   long-statement positive control checks that its one confirmed request arrives after the
   review prompt was shown.
+- Every real Enter or Escape keypress on a dialog (including Help: About in case 5) is sent only
+  once the dialog is visible and its default button holds keyboard focus. VS Code's dialog acts
+  on Enter only through the focused button, and it does not take focus back from a webview: if
+  focus moves into the Data Explorer after the dialog opens, Enter does nothing and the dialog
+  stays open. A failure of that check names focus, not the key. For the same reason the Data
+  Explorer webview is given focus, and made the active editor, before Execute is clicked.
 
 The physical order is only recorded, never asserted: each dialog's `button order` observation
 holds the DOM order, each button's left edge and width on screen, the primary and focused
