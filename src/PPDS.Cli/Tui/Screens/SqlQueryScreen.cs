@@ -108,7 +108,7 @@ internal sealed class SqlQueryScreen : TuiScreenBase, ITuiStateCapture<SqlQueryS
         _deviceCodeCallback = deviceCodeCallback;
 
         // Create presenter (contains all query orchestration logic, Terminal.Gui-free)
-        _presenter = new SqlQueryPresenter(session, EnvironmentUrl ?? string.Empty, ProfileName);
+        _presenter = new SqlQueryPresenter(session, EnvironmentUrl ?? string.Empty, ProfileBinding);
 
         // Query input area
         _queryFrame = new FrameView("Query (F5 to execute, Ctrl+Space for suggestions, Alt+\u2191\u2193 to resize, F6 to toggle focus)")
@@ -724,7 +724,8 @@ internal sealed class SqlQueryScreen : TuiScreenBase, ITuiStateCapture<SqlQueryS
     /// </summary>
     private async Task HandleReauthAndRetryAsync()
     {
-        await Session.InvalidateAndReauthenticateAsync(ProfileName, EnvironmentUrl, ScreenCancellation);
+        // Re-authenticate the account the failed query ran as; refused if its profile was deleted or replaced.
+        await Session.InvalidateAndReauthenticateAsync(_presenter.Profile, EnvironmentUrl, ScreenCancellation);
 
         TuiDebugLog.Log("Re-authentication successful, retrying query");
 

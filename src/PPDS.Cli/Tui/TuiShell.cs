@@ -785,8 +785,8 @@ internal sealed class TuiShell : Window, ITuiStateCapture<TuiShellState>
         }
 
         var displayName = _session.CurrentEnvironmentDisplayName;
-        var profileName = (_currentScreen as TuiScreenBase)?.ProfileName;
-        using var dialog = new EnvironmentDetailsDialog(_session, url, displayName, profileName);
+        var profile = (_currentScreen as TuiScreenBase)?.ProfileBinding;
+        using var dialog = new EnvironmentDetailsDialog(_session, url, displayName, profile);
         Application.Run(dialog);
     }
 

@@ -20,7 +20,7 @@ internal sealed class SqlQueryPresenter : IDisposable
 
     private readonly InteractiveSession _session;
     private readonly string _environmentUrl;
-    private readonly string? _profileName;
+    private readonly ProfileBinding _profile;
 
     // State fields moved from SqlQueryScreen
     private string? _lastSql;
@@ -100,11 +100,22 @@ internal sealed class SqlQueryPresenter : IDisposable
     public event Action<QueryResult>? PageLoaded;
 
     public SqlQueryPresenter(InteractiveSession session, string environmentUrl, string? profileName = null)
+        : this(session, environmentUrl, new ProfileBinding(profileName))
+    {
+    }
+
+    public SqlQueryPresenter(InteractiveSession session, string environmentUrl, ProfileBinding profile)
     {
         _session = session ?? throw new ArgumentNullException(nameof(session));
         _environmentUrl = environmentUrl ?? throw new ArgumentNullException(nameof(environmentUrl));
-        _profileName = profileName;
+        _profile = profile ?? throw new ArgumentNullException(nameof(profile));
     }
+
+    /// <summary>
+    /// The profile binding queries run under: a page loaded later, or a re-authentication, uses the same sign-in
+    /// identity as the query, or is refused.
+    /// </summary>
+    internal ProfileBinding Profile => _profile;
 
     public void ToggleTds()
     {
@@ -163,7 +174,7 @@ internal sealed class SqlQueryPresenter : IDisposable
         {
             TuiDebugLog.Log($"Getting SQL query service for URL: {_environmentUrl}");
 
-            var service = await _session.GetSqlQueryServiceAsync(_environmentUrl, _profileName, queryCt);
+            var service = await _session.GetSqlQueryServiceAsync(_environmentUrl, _profile, queryCt);
             TuiDebugLog.Log("Got service, executing streaming query...");
 
             // AC-13: capture and reset DML confirmation flag
@@ -306,7 +317,7 @@ internal sealed class SqlQueryPresenter : IDisposable
 
         try
         {
-            var provider = await _session.GetServiceProviderAsync(_environmentUrl, _profileName, queryCt);
+            var provider = await _session.GetServiceProviderAsync(_environmentUrl, _profile, queryCt);
             var executor = provider.GetRequiredService<IQueryExecutor>();
 
             var result = await executor.ExecuteFetchXmlAsync(fetchXml, cancellationToken: queryCt);
@@ -368,7 +379,7 @@ internal sealed class SqlQueryPresenter : IDisposable
         {
             if (_lastExecutionUsedFetchXml)
             {
-                var provider = await _session.GetServiceProviderAsync(_environmentUrl, _profileName, cancellationToken);
+                var provider = await _session.GetServiceProviderAsync(_environmentUrl, _profile, cancellationToken);
                 var executor = provider.GetRequiredService<IQueryExecutor>();
 
                 var result = await executor.ExecuteFetchXmlAsync(
@@ -384,7 +395,7 @@ internal sealed class SqlQueryPresenter : IDisposable
             }
             else
             {
-                var service = await _session.GetSqlQueryServiceAsync(_environmentUrl, _profileName, cancellationToken);
+                var service = await _session.GetSqlQueryServiceAsync(_environmentUrl, _profile, cancellationToken);
 
                 var request = new SqlQueryRequest
                 {
@@ -494,7 +505,7 @@ internal sealed class SqlQueryPresenter : IDisposable
     {
         try
         {
-            var service = await _session.GetSqlQueryServiceAsync(_environmentUrl, _profileName, CancellationToken.None);
+            var service = await _session.GetSqlQueryServiceAsync(_environmentUrl, _profile, CancellationToken.None);
             var plan = await service.ExplainAsync(sql, CancellationToken.None);
             _lastExecutionPlan = plan;
         }
