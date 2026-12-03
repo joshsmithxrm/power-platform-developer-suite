@@ -84,6 +84,13 @@ public static class ErrorCodes
 
         /// <summary>Profile name is invalid.</summary>
         public const string InvalidName = "Profile.InvalidName";
+
+        /// <summary>
+        /// A change to the profiles was refused and nothing was written: the profile it was made against was deleted or
+        /// replaced by another profile by another PPDS process since this one read it (#1828). Running the command again
+        /// reads the profiles as they are now.
+        /// </summary>
+        public const string ChangedElsewhere = PPDS.Auth.Profiles.ProfileConflictException.Code;
     }
 
     /// <summary>

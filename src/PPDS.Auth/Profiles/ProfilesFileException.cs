@@ -10,24 +10,20 @@ namespace PPDS.Auth.Profiles;
 /// <remarks>
 /// <see cref="ProfileStore"/> throws it from every load and every change, so nothing writes over a file it could not
 /// read. Before, a file that could not be parsed was taken for the old v1 format and deleted, losing every profile
-/// (#2001). Each surface reports it with <see cref="ErrorCode"/>.
+/// (#2001).
 /// </remarks>
-public sealed class ProfilesFileException : Exception
+public sealed class ProfilesFileException : ProfileStoreException
 {
-    /// <summary>The error code every surface reports (<c>ErrorCodes.Validation.ProfilesFileInvalid</c> in the CLI).</summary>
+    /// <summary>The error code (<c>ErrorCodes.Validation.ProfilesFileInvalid</c> in the CLI).</summary>
     public const string Code = "Validation.ProfilesFileInvalid";
 
     private ProfilesFileException(string message, string filePath, Exception inner)
-        : base(message, inner)
+        : base(message, filePath, inner)
     {
-        FilePath = filePath;
     }
 
     /// <summary>The error code: <see cref="Code"/>.</summary>
-    public string ErrorCode => Code;
-
-    /// <summary>The full path of the profiles file.</summary>
-    public string FilePath { get; }
+    public override string ErrorCode => Code;
 
     /// <summary>Builds the exception for a failed read of <paramref name="filePath"/> whose content is <paramref name="text"/>.</summary>
     internal static ProfilesFileException From(string filePath, string text, JsonException failure)

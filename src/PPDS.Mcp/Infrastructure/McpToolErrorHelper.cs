@@ -67,8 +67,9 @@ public static class McpToolErrorHelper
             throw new McpException(JsonSerializer.Serialize(filePayload, SerializerOptions), McpErrorCode.InternalError);
         }
 
-        // The profiles file cannot be read: the message names the file and says what to do (#2001).
-        if (ex is PPDS.Auth.Profiles.ProfilesFileException profiles)
+        // The profile store refused (the profiles file cannot be read, #2001, or another process changed the profile,
+        // #1828): the message names the file and says what to do. Today no tool reads profiles after start-up.
+        if (ex is PPDS.Auth.Profiles.ProfileStoreException profiles)
         {
             var profilesPayload = new StructuredErrorPayload { ErrorCode = profiles.ErrorCode, UserMessage = profiles.Message };
             throw new McpException(JsonSerializer.Serialize(profilesPayload, SerializerOptions), McpErrorCode.InternalError);

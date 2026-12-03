@@ -104,8 +104,13 @@ public sealed class ProfileStoreSharedFileSurfaceTests : IDisposable
         file.GetByName("one")!.Environment!.Url.Should().Be(ProdUrl);
     }
 
+    /// <summary>
+    /// An unreadable file through <see cref="ExceptionMapper"/> (the CLI commands that map their errors, such as
+    /// <c>solutions list</c>; <c>ppds auth</c> and <c>ppds env list/select/who</c> print the message and exit 2) and
+    /// through a daemon method that runs inside <c>SafeExecuteAsync</c>.
+    /// </summary>
     [Fact]
-    public async Task AnUnreadableProfilesFile_IsReportedWithItsCode_OnTheCli_AndInTheDaemon_AndKept()
+    public async Task AnUnreadableProfilesFile_IsReportedWithItsCode_ByTheCliMapper_AndBySafeExecute_AndKept()
     {
         const string broken = "{ \"version\": 2, \"profiles\": [ { \"index\": 1, ";
         await File.WriteAllTextAsync(_path, broken);
@@ -119,10 +124,10 @@ public sealed class ProfileStoreSharedFileSurfaceTests : IDisposable
         exitCode.Should().Be(ExitCodes.InvalidArguments);
         error.Message.Should().Contain(Path.GetFullPath(_path)).And.Contain("has not changed or deleted it");
 
-        // Daemon: passed on with its code and message, not redacted to an internal error.
+        // A daemon method run inside SafeExecuteAsync: passed on with its code and message, not redacted.
         using var services = new ServiceCollection().AddSingleton(store).BuildServiceProvider();
         var handler = new RpcMethodHandler(new Mock<IDaemonConnectionPoolManager>().Object, services);
-        var rpc = (await FluentActions.Awaiting(() => handler.SafeExecuteAsync<int>("auth/list", async () =>
+        var rpc = (await FluentActions.Awaiting(() => handler.SafeExecuteAsync<int>("any/method", async () =>
         {
             await store.LoadAsync();
             return 0;
@@ -131,5 +136,67 @@ public sealed class ProfileStoreSharedFileSurfaceTests : IDisposable
         rpc.Message.Should().Contain(Path.GetFullPath(_path));
 
         (await File.ReadAllTextAsync(_path)).Should().Be(broken);
+    }
+
+    /// <summary>
+    /// The daemon methods that read the profiles file directly (not inside <c>SafeExecuteAsync</c>) report an unreadable
+    /// file with its code and message, and leave it in place.
+    /// </summary>
+    [Fact]
+    public async Task AnUnreadableProfilesFile_IsReportedWithItsCode_ByTheDaemonsAuthAndEnvMethods()
+    {
+        const string broken = "{ \"version\": 2, \"profiles\": [ { \"index\": 1, ";
+        await File.WriteAllTextAsync(_path, broken);
+        using var store = new ProfileStore(_path);
+        using var services = new ServiceCollection().AddSingleton(store).BuildServiceProvider();
+        var handler = new RpcMethodHandler(new Mock<IDaemonConnectionPoolManager>().Object, services);
+
+        var calls = new (string Method, Func<Task> Call)[]
+        {
+            ("auth/list", () => handler.AuthListAsync(CancellationToken.None)),
+            ("auth/who", () => handler.AuthWhoAsync(CancellationToken.None)),
+            ("auth/select", () => handler.AuthSelectAsync(name: "one", cancellationToken: CancellationToken.None)),
+            ("env/list", () => handler.EnvListAsync(cancellationToken: CancellationToken.None)),
+            ("env/select", () => handler.EnvSelectAsync("dev", CancellationToken.None)),
+        };
+
+        foreach (var (method, call) in calls)
+        {
+            var rpc = (await FluentActions.Awaiting(call).Should().ThrowAsync<RpcException>(method)).Which;
+            rpc.StructuredErrorCode.Should().Be(ErrorCodes.Validation.ProfilesFileInvalid, method);
+            rpc.Message.Should().Contain(Path.GetFullPath(_path), method);
+        }
+
+        (await File.ReadAllTextAsync(_path)).Should().Be(broken);
+    }
+
+    /// <summary>A save refused because another process deleted the profile: exit 2 with its own code through the CLI mapper, and passed on by the daemon.</summary>
+    [Fact]
+    public async Task ARefusedSave_IsReportedWithItsCode_OnTheCliAndInTheDaemon()
+    {
+        await SeedAsync();
+        using var stale = new ProfileStore(_path);
+        var staleCollection = await stale.LoadAsync();
+        using (var other = new ProfileStore(_path))
+        {
+            var collection = await other.LoadAsync();
+            collection.RemoveByName("two");
+            await other.SaveAsync(collection);
+        }
+
+        staleCollection.GetByName("two")!.Environment = EnvironmentInfo.Create(ProdUrl, "Prod");
+        var conflict = (await FluentActions.Awaiting(() => stale.SaveAsync(staleCollection))
+            .Should().ThrowAsync<ProfileConflictException>()).Which;
+
+        var (error, exitCode) = ExceptionMapper.MapWithExitCode(conflict);
+        error.Code.Should().Be(ErrorCodes.Profile.ChangedElsewhere).And.Be("Profile.ChangedElsewhere");
+        exitCode.Should().Be(ExitCodes.Failure);
+        error.Message.Should().Contain("Run the command again");
+
+        using var services = new ServiceCollection().AddSingleton(stale).BuildServiceProvider();
+        var handler = new RpcMethodHandler(new Mock<IDaemonConnectionPoolManager>().Object, services);
+        var rpc = (await FluentActions.Awaiting(() => handler.SafeExecuteAsync<int>("any/method", () => throw conflict))
+            .Should().ThrowAsync<RpcException>()).Which;
+        rpc.StructuredErrorCode.Should().Be(ErrorCodes.Profile.ChangedElsewhere);
     }
 }

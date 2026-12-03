@@ -13,7 +13,13 @@ PPDS.Auth.Profiles.EnvironmentConfigFileException.ErrorCode.get -> string!
 PPDS.Auth.Profiles.EnvironmentConfigFileException.Field.get -> string?
 PPDS.Auth.Profiles.EnvironmentConfigFileException.FilePath.get -> string!
 const PPDS.Auth.Profiles.EnvironmentConfigFileException.Code = "Validation.EnvironmentConfigInvalid" -> string!
+PPDS.Auth.Profiles.ProfileStoreException
+abstract PPDS.Auth.Profiles.ProfileStoreException.ErrorCode.get -> string!
+PPDS.Auth.Profiles.ProfileStoreException.FilePath.get -> string!
 PPDS.Auth.Profiles.ProfilesFileException
-PPDS.Auth.Profiles.ProfilesFileException.ErrorCode.get -> string!
-PPDS.Auth.Profiles.ProfilesFileException.FilePath.get -> string!
+override PPDS.Auth.Profiles.ProfilesFileException.ErrorCode.get -> string!
 const PPDS.Auth.Profiles.ProfilesFileException.Code = "Validation.ProfilesFileInvalid" -> string!
+PPDS.Auth.Profiles.ProfileConflictException
+override PPDS.Auth.Profiles.ProfileConflictException.ErrorCode.get -> string!
+const PPDS.Auth.Profiles.ProfileConflictException.Code = "Profile.ChangedElsewhere" -> string!
+PPDS.Auth.Profiles.ProfileStore.UpdateProfileAsync(PPDS.Auth.Profiles.AuthProfile! expected, System.Action<PPDS.Auth.Profiles.AuthProfile!>! updateAction, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!

@@ -202,30 +202,37 @@ public sealed class ProfileStoreSharedFileTests : IDisposable
         file.GetByName("two")!.Environment!.Url.Should().Be($"https://org{rounds}.crm.dynamics.com");
     }
 
-    /// <summary>A profile deleted by one store stays deleted when another saves a stale copy that changed it.</summary>
+    /// <summary>
+    /// A profile deleted by one store stays deleted when another saves a stale copy that did not touch it; a stale copy
+    /// that changed it is refused and writes nothing, rather than having its change silently dropped.
+    /// </summary>
     [Fact]
     public async Task AProfileDeletedMeanwhile_IsNotBroughtBack_ByAStaleSave()
     {
         await SeedAsync();
         using var daemon = new ProfileStore(_path);
+        using var editorStore = new ProfileStore(_path);
         using var cli = new ProfileStore(_path);
         var stale = await daemon.LoadAsync();
+        var editor = await editorStore.LoadAsync();
 
-        var cliCollection = await cli.LoadAsync();
-        cliCollection.RemoveByName("two");
-        await cli.SaveAsync(cliCollection);
+        await cli.SaveAsync(await DeleteAsync(cli, "two"));
 
-        stale.GetByName("two")!.LastUsedAt = DateTimeOffset.UtcNow;
         stale.GetByName("one")!.Name = "renamed";
         await daemon.SaveAsync(stale);
+        FileState().Profiles.Select(p => p.Name).Should().Equal("renamed");
 
-        var file = FileState();
-        file.Profiles.Select(p => p.Name).Should().Equal("renamed");
+        var before = await File.ReadAllTextAsync(_path);
+        editor.GetByName("two")!.LastUsedAt = DateTimeOffset.UtcNow;
+        (await FluentActions.Awaiting(() => editorStore.SaveAsync(editor)).Should().ThrowAsync<ProfileConflictException>())
+            .Which.ErrorCode.Should().Be("Profile.ChangedElsewhere");
+        (await File.ReadAllTextAsync(_path)).Should().Be(before, "nothing is written");
     }
 
     /// <summary>
-    /// The sign-in identity of a profile is taken whole from one side: a stale copy that changed the user does not keep
-    /// the other side's account id, and one that changed nothing of it keeps the other side's new identity whole.
+    /// The sign-in identity of a profile is taken whole from one side. Another process filling in identity fields the
+    /// profile did not have yet (a sign-in) is the same profile: a stale copy that changed only a non-identity field
+    /// keeps the file's identity whole. A stale copy that changed the identity while the file's changed too is refused.
     /// </summary>
     [Fact]
     public async Task TheSignInIdentity_IsNeverMixedFromTwoSides()
@@ -233,7 +240,9 @@ public sealed class ProfileStoreSharedFileTests : IDisposable
         await SeedAsync();
         using var daemon = new ProfileStore(_path);
         using var cli = new ProfileStore(_path);
+        using var third = new ProfileStore(_path);
         var stale = await daemon.LoadAsync();
+        var thirdStale = await third.LoadAsync();
 
         var cliCollection = await cli.LoadAsync();
         var cliOne = cliCollection.GetByName("one")!;
@@ -241,28 +250,300 @@ public sealed class ProfileStoreSharedFileTests : IDisposable
         cliOne.TenantId = "cli-tenant";
         await cli.SaveAsync(cliCollection);
 
-        stale.GetByName("one")!.Username = "other@contoso.com";
-        await daemon.SaveAsync(stale);
-
-        var one = FileState().GetByName("one")!;
-        one.Username.Should().Be("other@contoso.com");
-        one.HomeAccountId.Should().BeNull("the identity comes whole from the side that changed the user");
-        one.TenantId.Should().BeNull();
-
-        // A stale copy that changed only a non-identity field keeps the file's identity whole.
-        using var third = new ProfileStore(_path);
-        var thirdStale = await third.LoadAsync();
-        var c = await cli.LoadAsync();
-        c.GetByName("one")!.Username = "new@contoso.com";
-        c.GetByName("one")!.HomeAccountId = "new-account";
-        await cli.SaveAsync(c);
+        // Changed only a non-identity field: the file's identity is kept whole.
         thirdStale.GetByName("one")!.LastUsedAt = DateTimeOffset.UtcNow;
         await third.SaveAsync(thirdStale);
-
-        one = FileState().GetByName("one")!;
-        one.Username.Should().Be("new@contoso.com");
-        one.HomeAccountId.Should().Be("new-account");
+        var one = FileState().GetByName("one")!;
+        one.HomeAccountId.Should().Be("cli-account");
+        one.TenantId.Should().Be("cli-tenant");
         one.LastUsedAt.Should().NotBeNull();
+
+        // Changed the user while the file's identity changed too: refused, the file's identity stays whole.
+        var before = await File.ReadAllTextAsync(_path);
+        stale.GetByName("one")!.Username = "other@contoso.com";
+        await FluentActions.Awaiting(() => daemon.SaveAsync(stale)).Should().ThrowAsync<ProfileConflictException>();
+        (await File.ReadAllTextAsync(_path)).Should().Be(before);
+    }
+
+    private static async Task<ProfileCollection> DeleteAsync(ProfileStore store, string name)
+    {
+        var collection = await store.LoadAsync();
+        collection.RemoveByName(name);
+        return collection;
+    }
+
+    // ---- #1828: a change made against one profile is never applied to another ----------------------------------------
+
+    /// <summary>
+    /// Alice's profile <c>work</c> is at index 2. A long-lived process (B) loads it. Another process (A) deletes it and
+    /// creates <c>work</c> for Bob, which gets index 2 again. Returns B's stale copy and B's store.
+    /// </summary>
+    private async Task<(ProfileStore B, ProfileCollection Stale)> RecreateWorkForBobAsync()
+    {
+        using (var seed = new ProfileStore(_path))
+        {
+            var collection = new ProfileCollection();
+            collection.Add(new AuthProfile { Name = "home", Username = "alice@contoso.com", ObjectId = "oid-alice", TenantId = "tid-alice" });
+            collection.Add(new AuthProfile
+            {
+                Name = "work", Username = "alice@contoso.com", ObjectId = "oid-alice", TenantId = "tid-alice",
+                HomeAccountId = "oid-alice.tid-alice", CreatedAt = DateTimeOffset.UtcNow.AddDays(-30)
+            }, setAsActive: true);
+            await seed.SaveAsync(collection);
+        }
+
+        var b = new ProfileStore(_path);
+        var stale = await b.LoadAsync();
+
+        using (var a = new ProfileStore(_path))
+        {
+            var collection = await a.LoadAsync();
+            collection.RemoveByName("work");
+            collection.Add(new AuthProfile
+            {
+                Name = "work", Username = "bob@fabrikam.com", ObjectId = "oid-bob", TenantId = "tid-bob",
+                HomeAccountId = "oid-bob.tid-bob"
+            }, setAsActive: true);
+            collection.GetByName("work")!.Index.Should().Be(2, "indexes are reused");
+            await a.SaveAsync(collection);
+        }
+
+        return (b, stale);
+    }
+
+    private void BobsProfileIsIntact()
+    {
+        var work = FileState().GetByIndex(2)!;
+        work.Name.Should().Be("work");
+        work.Username.Should().Be("bob@fabrikam.com");
+        work.ObjectId.Should().Be("oid-bob");
+        work.TenantId.Should().Be("tid-bob");
+        work.HomeAccountId.Should().Be("oid-bob.tid-bob", "Alice's cached account must never be written onto Bob's profile");
+        work.Environment.Should().BeNull("an environment chosen for Alice's profile must never land on Bob's");
+    }
+
+    /// <summary>
+    /// The sign-in callback of a connecting command (it records the account id and the time on the profile it loaded):
+    /// after the profile was deleted and re-created for another account at the same index, it is refused and writes
+    /// nothing. Before, it wrote Alice's account id onto Bob's profile, so a profile shown as Bob signed in as Alice.
+    /// </summary>
+    [Fact]
+    public async Task TheSignInCallback_DoesNotWriteAnOldAccountOntoAProfileRecreatedAtTheSameIndex()
+    {
+        var (b, stale) = await RecreateWorkForBobAsync();
+        using var _ = b;
+        var before = await File.ReadAllTextAsync(_path);
+        var loaded = stale.GetByName("work")!;
+
+        await FluentActions.Awaiting(() => b.UpdateProfileAsync(loaded, profile =>
+        {
+            profile.HomeAccountId = loaded.HomeAccountId;
+            profile.LastUsedAt = DateTimeOffset.UtcNow;
+        })).Should().ThrowAsync<ProfileConflictException>();
+
+        (await File.ReadAllTextAsync(_path)).Should().Be(before, "nothing is written");
+        BobsProfileIsIntact();
+    }
+
+    /// <summary>The same callback after another process replaced the profile's identity in place (same index, same creation time).</summary>
+    [Fact]
+    public async Task TheSignInCallback_DoesNotWriteAnOldAccountOntoAProfileWhoseIdentityWasReplaced()
+    {
+        await SeedAsync();
+        using var b = new ProfileStore(_path);
+        var loaded = (await b.LoadAsync()).GetByName("one")!;
+
+        using (var a = new ProfileStore(_path))
+        {
+            var collection = await a.LoadAsync();
+            var one = collection.GetByName("one")!;
+            one.Username = "bob@fabrikam.com";
+            one.HomeAccountId = "oid-bob.tid-bob";
+            await a.SaveAsync(collection);
+        }
+
+        var before = await File.ReadAllTextAsync(_path);
+        await FluentActions.Awaiting(() => b.UpdateProfileAsync(loaded, profile => profile.HomeAccountId = "oid-alice.tid-alice"))
+            .Should().ThrowAsync<ProfileConflictException>();
+        (await File.ReadAllTextAsync(_path)).Should().Be(before);
+    }
+
+    /// <summary>The callback on the profile it loaded, still there: it is updated, and another process's change to it is kept.</summary>
+    [Fact]
+    public async Task TheSignInCallback_UpdatesTheProfileItLoaded_WhenItIsStillThere()
+    {
+        await SeedAsync();
+        using var b = new ProfileStore(_path);
+        var loaded = (await b.LoadAsync()).GetByName("one")!;
+        loaded.Username = "one@contoso.com"; // as a sign-in sets it in memory
+
+        using (var a = new ProfileStore(_path))
+        {
+            var collection = await a.LoadAsync();
+            collection.GetByName("one")!.Environment = EnvironmentInfo.Create(ProdUrl, "Prod");
+            collection.GetByName("one")!.TenantId = "tid-one"; // filled in by a sign-in elsewhere: the same profile
+            await a.SaveAsync(collection);
+        }
+
+        (await b.UpdateProfileAsync(loaded, profile => profile.HomeAccountId = "oid-one.tid-one")).Should().BeTrue();
+        var one = FileState().GetByName("one")!;
+        one.HomeAccountId.Should().Be("oid-one.tid-one");
+        one.Environment!.Url.Should().Be(ProdUrl);
+    }
+
+    /// <summary>
+    /// A stale copy saves an environment choice for the profile it loaded, which was re-created for another account at
+    /// the same index meanwhile: refused, and Bob's profile does not get the environment chosen for Alice's.
+    /// </summary>
+    [Fact]
+    public async Task AStaleEnvironmentChoice_IsNotAppliedToAProfileRecreatedAtTheSameIndex()
+    {
+        var (b, stale) = await RecreateWorkForBobAsync();
+        using var _ = b;
+        var before = await File.ReadAllTextAsync(_path);
+
+        stale.GetByName("work")!.Environment = EnvironmentInfo.Create("https://alice-picked.crm.dynamics.com", "Alice's");
+        var conflict = (await FluentActions.Awaiting(() => b.SaveAsync(stale)).Should().ThrowAsync<ProfileConflictException>()).Which;
+        conflict.ErrorCode.Should().Be(ProfileConflictException.Code);
+        conflict.Message.Should().Contain("[2] work").And.Contain(Path.GetFullPath(_path)).And.Contain("Run the command again");
+        FluentActions.Invoking(() => b.Save(stale)).Should().Throw<ProfileConflictException>();
+
+        (await File.ReadAllTextAsync(_path)).Should().Be(before, "nothing is written");
+        BobsProfileIsIntact();
+    }
+
+    /// <summary>
+    /// A stale copy saves a new cached account id (as environment discovery does after a sign-in) for the profile it
+    /// loaded, re-created for another account meanwhile: refused, and Alice's identity is not written back over Bob's.
+    /// </summary>
+    [Fact]
+    public async Task AStaleAccountIdChange_DoesNotWriteTheOldIdentityBackOverAProfileRecreatedAtTheSameIndex()
+    {
+        var (b, stale) = await RecreateWorkForBobAsync();
+        using var _ = b;
+        var before = await File.ReadAllTextAsync(_path);
+
+        stale.GetByName("work")!.HomeAccountId = "oid-alice.tid-alice-refreshed";
+        await FluentActions.Awaiting(() => b.SaveAsync(stale)).Should().ThrowAsync<ProfileConflictException>();
+
+        (await File.ReadAllTextAsync(_path)).Should().Be(before, "nothing is written");
+        BobsProfileIsIntact();
+    }
+
+    /// <summary>A stale copy that did not touch the re-created profile saves its own change, and Bob's profile is kept.</summary>
+    [Fact]
+    public async Task AStaleSaveThatDidNotTouchTheRecreatedProfile_KeepsIt()
+    {
+        var (b, stale) = await RecreateWorkForBobAsync();
+        using var _ = b;
+
+        stale.GetByName("home")!.Environment = EnvironmentInfo.Create(DevUrl, "Dev");
+        await b.SaveAsync(stale);
+
+        FileState().GetByName("home")!.Environment!.Url.Should().Be(DevUrl);
+        BobsProfileIsIntact();
+        FileState().ActiveProfile!.Username.Should().Be("bob@fabrikam.com");
+    }
+
+    /// <summary>A stale selection of a profile another process deleted is refused: the active profile never points at nothing.</summary>
+    [Fact]
+    public async Task AStaleSelectionOfADeletedProfile_IsRefused()
+    {
+        await SeedAsync();
+        using var b = new ProfileStore(_path);
+        var stale = await b.LoadAsync();
+        using (var a = new ProfileStore(_path))
+            await a.SaveAsync(await DeleteAsync(a, "two"));
+        var before = await File.ReadAllTextAsync(_path);
+
+        stale.SetActiveByName("two");
+        await FluentActions.Awaiting(() => b.SaveAsync(stale)).Should().ThrowAsync<ProfileConflictException>();
+
+        (await File.ReadAllTextAsync(_path)).Should().Be(before);
+        FileState().ActiveProfile!.Name.Should().Be("one");
+    }
+
+    /// <summary>
+    /// A file that records the active profile by name only: reading it fills in the index in memory, which is not a
+    /// selection, so a later unrelated save keeps a selection another process made meanwhile.
+    /// </summary>
+    [Fact]
+    public async Task AFileWithTheActiveProfileByNameOnly_KeepsASelectionMadeMeanwhile()
+    {
+        await SeedAsync();
+        var json = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(_path))!.AsObject();
+        json.Remove("activeProfileIndex");
+        await File.WriteAllTextAsync(_path, json.ToJsonString());
+
+        using var b = new ProfileStore(_path);
+        var stale = await b.LoadAsync();
+        stale.ActiveProfile!.Name.Should().Be("one"); // fills in ActiveProfileIndex in memory
+
+        using (var a = new ProfileStore(_path))
+        {
+            var collection = await a.LoadAsync();
+            collection.SetActiveByName("two");
+            await a.SaveAsync(collection);
+        }
+
+        stale.GetByName("one")!.Environment = EnvironmentInfo.Create(ProdUrl, "Prod");
+        await b.SaveAsync(stale);
+
+        var file = FileState();
+        file.ActiveProfile!.Name.Should().Be("two");
+        file.ActiveProfileIndex.Should().Be(2);
+        file.GetByName("one")!.Environment!.Url.Should().Be(ProdUrl);
+    }
+
+    /// <summary>Two processes creating a profile with the same name: the second is refused, so no two profiles share a name.</summary>
+    [Fact]
+    public async Task TwoStoresCreatingTheSameName_TheSecondIsRefused()
+    {
+        await SeedAsync();
+        using var a = new ProfileStore(_path);
+        using var b = new ProfileStore(_path);
+        var first = await a.LoadAsync();
+        var second = await b.LoadAsync();
+
+        first.Add(new AuthProfile { Name = "work", Username = "a@contoso.com" });
+        await a.SaveAsync(first);
+        second.Add(new AuthProfile { Name = "WORK", Username = "b@contoso.com" });
+        await FluentActions.Awaiting(() => b.SaveAsync(second)).Should().ThrowAsync<ProfileConflictException>()
+            .WithMessage("*two profiles would be named*");
+
+        FileState().Profiles.Count(p => string.Equals(p.Name, "work", StringComparison.OrdinalIgnoreCase)).Should().Be(1);
+    }
+
+    /// <summary>
+    /// A hand-written file whose profiles have no creation time: the same profile is still the same across reads, so a
+    /// stale save of an unrelated change is not taken for a conflict.
+    /// </summary>
+    [Fact]
+    public async Task AProfileWithoutACreationTime_IsStillTheSameProfileAcrossReads()
+    {
+        await File.WriteAllTextAsync(_path, """
+            { "version": 2, "activeProfileIndex": 1, "activeProfile": "one",
+              "profiles": [ { "index": 1, "name": "one", "authMethod": "interactiveBrowser", "username": "one@contoso.com" } ] }
+            """);
+        using var b = new ProfileStore(_path);
+        var stale = await b.LoadAsync();
+        var loaded = stale.GetByName("one")!;
+
+        using (var a = new ProfileStore(_path))
+        {
+            var collection = await a.LoadAsync();
+            collection.GetByName("one")!.LastUsedAt = DateTimeOffset.UtcNow;
+            await a.SaveAsync(collection);
+        }
+
+        stale.GetByName("one")!.Environment = EnvironmentInfo.Create(DevUrl, "Dev");
+        await b.SaveAsync(stale);
+        (await b.UpdateProfileAsync(loaded, p => p.HomeAccountId = "x")).Should().BeTrue();
+
+        var one = FileState().GetByName("one")!;
+        one.Environment!.Url.Should().Be(DevUrl);
+        one.LastUsedAt.Should().NotBeNull();
+        one.HomeAccountId.Should().Be("x");
     }
 
     // ---- #2001: an unreadable file is never deleted ------------------------------------------------------------------
@@ -349,6 +630,113 @@ public sealed class ProfileStoreSharedFileTests : IDisposable
 
         (await store.LoadAsync()).Count.Should().Be(0);
         File.Exists(_path).Should().BeFalse();
+    }
+
+    /// <summary>
+    /// A file that declares version 2 is never taken for v1, whatever else it holds: a stray <c>activeIndex</c> (one word
+    /// from the real <c>activeProfileIndex</c>) is ignored and the profiles load; nothing deletes the file.
+    /// </summary>
+    [Fact]
+    public async Task AVersion2FileWithAStrayActiveIndex_LoadsAndIsNeverDeleted()
+    {
+        await SeedAsync();
+        var json = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(_path))!.AsObject();
+        json["activeIndex"] = 1;
+        var content = json.ToJsonString();
+        await File.WriteAllTextAsync(_path, content);
+
+        using var store = new ProfileStore(_path);
+        (await store.LoadAsync()).Profiles.Should().HaveCount(2);
+        store.Load().Profiles.Should().HaveCount(2);
+        using (var other = new ProfileStore(_path))
+            (await other.UpdateProfileAsync("one", p => p.LastUsedAt = DateTimeOffset.UtcNow)).Should().BeTrue();
+
+        File.Exists(_path).Should().BeTrue("a file that declares version 2 is never deleted as v1");
+        FileState().Profiles.Should().HaveCount(2);
+    }
+
+    /// <summary>A file that declares version 2 but has the v1 layout is unreadable: an error, and the file stays unchanged.</summary>
+    [Theory]
+    [InlineData("""{ "version": 2, "profiles": {} }""")]
+    [InlineData("""{ "version": 2, "activeIndex": 1, "profiles": { "one": { "name": "one" } } }""")]
+    [InlineData("""{ "version": 3, "activeIndex": 1 }""")]
+    public async Task AVersion2FileWithTheV1Layout_IsUnreadable_AndNeverDeleted(string content)
+    {
+        await File.WriteAllTextAsync(_path, content);
+        using var store = new ProfileStore(_path);
+
+        if (content.Contains("\"profiles\""))
+        {
+            await FluentActions.Awaiting(() => store.LoadAsync()).Should().ThrowAsync<ProfilesFileException>();
+            await FluentActions.Awaiting(() => store.UpdateProfileAsync("one", p => p.LastUsedAt = DateTimeOffset.UtcNow))
+                .Should().ThrowAsync<ProfilesFileException>();
+        }
+        else
+        {
+            (await store.LoadAsync()).Profiles.Should().BeEmpty();
+        }
+
+        File.Exists(_path).Should().BeTrue();
+        (await File.ReadAllTextAsync(_path)).Should().Be(content);
+    }
+
+    /// <summary>A load works in a folder this user cannot write (a load takes no lock and creates no lock file).</summary>
+    [Fact]
+    public async Task ALoadInAReadOnlyFolder_Works()
+    {
+        if (OperatingSystem.IsWindows())
+            return; // Unix folder permissions.
+
+        await SeedAsync();
+        File.Delete(_path + ".lock");
+        var mode = File.GetUnixFileMode(_dir);
+        File.SetUnixFileMode(_dir, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        try
+        {
+            using var store = new ProfileStore(_path);
+            (await store.LoadAsync()).Profiles.Should().HaveCount(2);
+            store.Load().Profiles.Should().HaveCount(2);
+            File.Exists(_path + ".lock").Should().BeFalse();
+        }
+        finally
+        {
+            File.SetUnixFileMode(_dir, mode);
+        }
+    }
+
+    /// <summary>A profiles file that is a symbolic link stays a link; the file it points at gets the new content.</summary>
+    [Fact]
+    public async Task ASaveThroughASymbolicLink_KeepsTheLink()
+    {
+        var targetDir = Path.Combine(_dir, "dotfiles");
+        Directory.CreateDirectory(targetDir);
+        var target = Path.Combine(targetDir, "profiles.json");
+        using (var seed = new ProfileStore(target))
+        {
+            var collection = new ProfileCollection();
+            collection.Add(new AuthProfile { Name = "one" });
+            collection.Add(new AuthProfile { Name = "two" });
+            await seed.SaveAsync(collection);
+        }
+
+        try
+        {
+            File.CreateSymbolicLink(_path, target);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return; // Windows without the right to create links: nothing to test.
+        }
+
+        using var store = new ProfileStore(_path);
+        var c = await store.LoadAsync();
+        c.SetActiveByName("two");
+        await store.SaveAsync(c);
+
+        new FileInfo(_path).LinkTarget.Should().NotBeNull("the link is kept");
+        using var direct = new ProfileStore(target);
+        direct.Load().ActiveProfile!.Name.Should().Be("two");
+        Directory.GetFiles(targetDir, "*.tmp").Should().BeEmpty();
     }
 
     // ---- #2001: atomic saves -----------------------------------------------------------------------------------------
@@ -440,8 +828,11 @@ public sealed class ProfileStoreSharedFileTests : IDisposable
         {
             (await FluentActions.Awaiting(() => store.SaveAsync(c)).Should().ThrowAsync<TimeoutException>())
                 .Which.Message.Should().Contain("profiles lock").And.Contain("were not read or changed");
-            await FluentActions.Awaiting(() => store.LoadAsync()).Should().ThrowAsync<TimeoutException>();
             (await File.ReadAllTextAsync(_path)).Should().Be(before);
+
+            // A load takes no lock, so it does not wait for a writer.
+            using var reader = new ProfileStore(_path) { LockTimeout = TimeSpan.FromMilliseconds(300) };
+            (await reader.LoadAsync()).ActiveProfile!.Name.Should().Be("one");
         }
 
         await store.SaveAsync(c);

@@ -66,7 +66,7 @@ public partial class RpcMethodHandler
     public async Task<AuthListResponse> AuthListAsync(CancellationToken cancellationToken)
     {
         var store = _authServices.GetRequiredService<ProfileStore>();
-        var collection = await store.LoadAsync(cancellationToken);
+        var collection = await ProfileStoreCallAsync(() => store.LoadAsync(cancellationToken));
 
         var profiles = new List<ProfileInfo>();
         foreach (var p in collection.All)
@@ -113,7 +113,7 @@ public partial class RpcMethodHandler
     public async Task<AuthWhoResponse> AuthWhoAsync(CancellationToken cancellationToken)
     {
         var store = _authServices.GetRequiredService<ProfileStore>();
-        var collection = await store.LoadAsync(cancellationToken);
+        var collection = await ProfileStoreCallAsync(() => store.LoadAsync(cancellationToken));
 
         var profile = collection.ActiveProfile?.Clone();
         if (profile == null)
@@ -192,7 +192,7 @@ public partial class RpcMethodHandler
         }
 
         var store = _authServices.GetRequiredService<ProfileStore>();
-        var collection = await store.LoadAsync(cancellationToken);
+        var collection = await ProfileStoreCallAsync(() => store.LoadAsync(cancellationToken));
 
         AuthProfile? profile;
         if (index != null)
@@ -217,7 +217,7 @@ public partial class RpcMethodHandler
         }
 
         collection.SetActiveByIndex(profile.Index);
-        await store.SaveAsync(collection, cancellationToken);
+        await ProfileStoreCallAsync(() => store.SaveAsync(collection, cancellationToken));
 
         return new AuthSelectResponse
         {
@@ -226,6 +226,35 @@ public partial class RpcMethodHandler
             Identity = profile.IdentityDisplay,
             Environment = profile.Environment?.DisplayName
         };
+    }
+
+    /// <summary>
+    /// Calls the profile store for a method that does not run inside <see cref="SafeExecuteAsync{T}"/>, passing a
+    /// refusal (the profiles file cannot be read, or another process changed the profile) on with its code and message.
+    /// </summary>
+    private static async Task<T> ProfileStoreCallAsync<T>(Func<Task<T>> call)
+    {
+        try
+        {
+            return await call();
+        }
+        catch (ProfileStoreException ex)
+        {
+            throw ToRpcException(ex);
+        }
+    }
+
+    /// <inheritdoc cref="ProfileStoreCallAsync{T}(Func{Task{T}})"/>
+    private static async Task ProfileStoreCallAsync(Func<Task> call)
+    {
+        try
+        {
+            await call();
+        }
+        catch (ProfileStoreException ex)
+        {
+            throw ToRpcException(ex);
+        }
     }
 
     #endregion
