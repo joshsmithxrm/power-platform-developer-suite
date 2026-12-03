@@ -292,9 +292,14 @@ public class WebResourceSyncService : IWebResourceSyncService
         // Only AllowOtherEnvironment lifts this check; OverwriteConflicts never does (#1716).
         if (!options.AllowOtherEnvironment && !UrlsEqual(tracking.EnvironmentUrl, options.CurrentEnvironmentUrl))
         {
+            var pulledFrom = string.IsNullOrEmpty(tracking.EnvironmentUrl)
+                ? $"connected to '{options.CurrentEnvironmentUrl}' but the tracking file does not record the environment the folder was pulled from"
+                : $"connected to '{options.CurrentEnvironmentUrl}' but the folder was pulled from '{tracking.EnvironmentUrl}'";
             throw new PpdsException(
                 ErrorCodes.Connection.InvalidEnvironmentUrl,
-                $"Environment mismatch: connected to '{options.CurrentEnvironmentUrl}' but the folder was pulled from '{tracking.EnvironmentUrl}'. Connect to the environment the folder was pulled from, or use --allow-other-environment to push to the connected environment.");
+                $"Environment mismatch: {pulledFrom}. Connect to the environment the folder was pulled from, or use --allow-other-environment to push to the connected environment. " +
+                "The conflict check still runs against the connected environment and compares it with the times recorded at the pull, " +
+                "so it usually reports each changed resource as a conflict; the conflict message then says how to overwrite.");
         }
 
         var skipped = new List<SkippedResource>();

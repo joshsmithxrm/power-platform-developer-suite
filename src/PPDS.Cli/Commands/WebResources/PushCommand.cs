@@ -27,7 +27,7 @@ public static class PushCommand
 
         var allowOtherEnvironmentOption = new Option<bool>("--allow-other-environment")
         {
-            Description = "Allow a push to the connected environment when the folder was pulled from a different one. Does not skip conflict detection."
+            Description = "Allow a push to the connected environment when the folder was pulled from a different one. Does not skip conflict detection: the connected environment's modification times are compared with those recorded at the pull, which usually differ, so add --overwrite-conflicts if you mean to overwrite there too."
         };
 
         // Removed in 2.0 (#1716). Kept hidden so a script that still passes it gets a
@@ -40,7 +40,7 @@ public static class PushCommand
 
         var dryRunOption = new Option<bool>("--dry-run")
         {
-            Description = "Preview what would be pushed without uploading. Still authenticates and queries the server for conflict detection."
+            Description = "Preview what would be pushed without uploading. Still authenticates and, unless --overwrite-conflicts is given, queries the server for conflict detection."
         };
 
         var publishOption = new Option<bool>("--publish")

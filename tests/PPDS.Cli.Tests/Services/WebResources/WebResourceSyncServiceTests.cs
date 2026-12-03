@@ -417,8 +417,29 @@ public class WebResourceSyncServiceTests : IDisposable
         await act.Should().ThrowAsync<PPDS.Cli.Infrastructure.Errors.PpdsException>()
             .Where(ex => ex.ErrorCode == PPDS.Cli.Infrastructure.Errors.ErrorCodes.Connection.InvalidEnvironmentUrl
                 && ex.Message.Contains("--allow-other-environment")
+                && ex.Message.Contains("pulled from 'https://org-A.crm.dynamics.com'")
+                && ex.Message.Contains("The conflict check still runs against the connected environment")
                 && !ex.Message.Contains("--overwrite-conflicts")
                 && !ex.Message.Contains("--force"));
+    }
+
+    /// <summary>#1716 review: a tracking file without an environment URL is refused with wording that says so.</summary>
+    [Fact]
+    public async Task PushErrorsOnEnvironmentMismatch_WhenTrackingRecordsNoEnvironment()
+    {
+        _fake.AddText("new_/scripts/app.js", "v1");
+        await _service.PullAsync(PullOpts(envUrl: ""), null);
+        await File.WriteAllTextAsync(Path.Combine(_folder, "new_", "scripts", "app.js"), "v2-local");
+
+        var act = async () => await _service.PushAsync(PushOpts(envUrl: "https://org-B.crm.dynamics.com"), null);
+
+        await act.Should().ThrowAsync<PPDS.Cli.Infrastructure.Errors.PpdsException>()
+            .Where(ex => ex.ErrorCode == PPDS.Cli.Infrastructure.Errors.ErrorCodes.Connection.InvalidEnvironmentUrl
+                && ex.Message.Contains("the tracking file does not record the environment the folder was pulled from")
+                && !ex.Message.Contains("''")
+                && ex.Message.Contains("--allow-other-environment")
+                && !ex.Message.Contains("--overwrite-conflicts"));
+        _fake.UpdateContentCallCount.Should().Be(0);
     }
 
     /// <summary>#1716: overwriting conflicts does not also allow a push to another environment.</summary>

@@ -35,6 +35,25 @@ public class PushCommandTests
         _command.Options.Should().Contain(o => o.Name == optionName);
     }
 
+    /// <summary>#1716 review: help says a cross-environment push still checks conflicts and how to overwrite there.</summary>
+    [Fact]
+    public void AllowOtherEnvironmentHelp_SaysConflictsAreStillCheckedAndHowToOverwrite()
+    {
+        var description = _command.Options.Single(o => o.Name == "--allow-other-environment").Description;
+
+        description.Should().Contain("Does not skip conflict detection")
+            .And.Contain("add --overwrite-conflicts if you mean to overwrite there too");
+    }
+
+    /// <summary>#1716 review: --dry-run help is true when --overwrite-conflicts skips the conflict query.</summary>
+    [Fact]
+    public void DryRunHelp_SaysConflictQueryIsSkippedWithOverwriteConflicts()
+    {
+        var description = _command.Options.Single(o => o.Name == "--dry-run").Description;
+
+        description.Should().Contain("unless --overwrite-conflicts is given, queries the server for conflict detection");
+    }
+
     [Fact]
     public void Create_RegisteredInWebResourcesCommandGroup()
     {
