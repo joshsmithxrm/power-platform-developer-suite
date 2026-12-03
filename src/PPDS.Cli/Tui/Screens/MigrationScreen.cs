@@ -107,7 +107,7 @@ internal sealed class MigrationScreen : TuiScreenBase, ITuiStateCapture<Migratio
             DisplayMode = DisplayModeLayout.Horizontal
         };
         _importModeRadio.SelectedItem = 2;
-        _importModeHint = new Label("A table's own mode in the archive wins; a table marked skip is never written.")
+        _importModeHint = new Label("Each table's own mode wins; skip tables are never written.")
         {
             X = 15,
             Y = 3,
