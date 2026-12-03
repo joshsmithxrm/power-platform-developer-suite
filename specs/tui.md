@@ -148,7 +148,8 @@ The [`InteractiveSession`](../src/PPDS.Cli/Tui/InteractiveSession.cs) manages:
 
 - `CurrentEnvironmentUrl` - Active Dataverse environment
 - `CurrentProfileName` - Active authentication profile
-- `ServiceProvider` - Lazy-initialized, reused across queries
+- `ServiceProvider` - Lazy-initialized, reused across queries; cached by the profile's sign-in identity and the environment, never by the profile name (a name can be deleted and re-created for another account)
+- Each tab's profile binding (`ProfileBinding`): bound at its first connection to the identity its profile then has; afterwards the tab follows a rename of that profile, and is refused (`Auth.ProfileNotFound`) when the profile was deleted or its name now signs in as another account
 - `EnvironmentChanged` / `ProfileChanged` events for UI updates
 
 ---
@@ -872,6 +873,7 @@ Issues discovered during audit, fixed alongside the extractions.
 | AC-23 | Device code callback captures CTS value in local variable, not field reference | `ProfileCreationDialogTests.DeviceCodeCallback_CapturesCtsValue` | 🔲 |
 | AC-24 | `SqlQueryScreen.ExecuteQueryAsync` error handling works for all exception types (auth, DML, cancellation, general) after flattening double try-catch | `SqlQueryPresenterTests.ExecuteAsync_*` (covered by AC-07 through AC-09) | 🔲 |
 | AC-25 | Menu item fire-and-forget uses `ErrorService.FireAndForget` (no unmonitored `_ = Task`) | `SqlQueryScreenTests.MenuItems_UseFireAndForget` | 🔲 |
+| AC-29 | Providers are cached by sign-in identity and environment: a profile deleted and re-created under the same name gets a new provider; a tab bound to a deleted or re-created profile (or one now signed in as another account) is refused with `Auth.ProfileNotFound` for queries, further pages, cross-environment parts and re-authentication, and no provider is built for the new account; a renamed profile's tab keeps its provider; deleting or clearing profiles in the profile dialog disposes the removed accounts' providers. Changes made by another process are applied only once the session's profile store reads the file again, which it does not do while the TUI runs (#1828) | `InteractiveSessionProfileIdentityTests` | ✅ |
 
 ### Keyboard Convention
 

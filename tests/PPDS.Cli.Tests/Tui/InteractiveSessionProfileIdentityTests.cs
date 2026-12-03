@@ -1,0 +1,370 @@
+using System.IO;
+using Microsoft.Extensions.DependencyInjection;
+using Moq;
+using PPDS.Auth.Profiles;
+using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Services.Query;
+using PPDS.Cli.Services.Settings;
+using PPDS.Cli.Tests.Mocks;
+using PPDS.Cli.Tests.Services.Shared;
+using PPDS.Cli.Tui;
+using PPDS.Cli.Tui.Screens;
+using PPDS.Dataverse.Query;
+using Xunit;
+
+namespace PPDS.Cli.Tests.Tui;
+
+/// <summary>
+/// Issue #1825: the TUI cached service providers by profile name, so a profile deleted and re-created under the same
+/// name for another account kept the old account's connection pool. Providers are now cached by the profile's sign-in
+/// identity, and a tab is bound to the identity of its first connection. The counting factory records every provider
+/// built; the session's profile store stands for the profile file as this TUI's profile dialogs change it.
+/// </summary>
+/// <remarks>
+/// The tab's profile "dev" is never the active profile here: a successful query saves history through the active
+/// profile in the background, and counting only the providers built for a named profile keeps that out of the counts.
+/// </remarks>
+[Trait("Category", "TuiUnit")]
+public sealed class InteractiveSessionProfileIdentityTests : IDisposable
+{
+    private const string Url = "https://dev.crm.dynamics.com";
+    private const string TargetUrl = "https://target.crm.dynamics.com";
+
+    private readonly TempProfileStore _profiles;
+    private readonly EnvironmentConfigStore _envStore;
+    private readonly MockServiceProviderFactory _factory;
+    private readonly InteractiveSession _session;
+
+    public InteractiveSessionProfileIdentityTests()
+    {
+        _profiles = new TempProfileStore();
+        _envStore = new EnvironmentConfigStore(Path.Combine(_profiles.TempDirectory, "environments.json"));
+        _factory = new MockServiceProviderFactory();
+        _session = NewSession(_factory);
+    }
+
+    public void Dispose()
+    {
+        _session.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        _envStore.Dispose();
+        _profiles.Dispose();
+    }
+
+    private InteractiveSession NewSession(MockServiceProviderFactory factory) =>
+        new(null, _profiles.Store, _envStore, new TuiStateStore(Path.Combine(_profiles.TempDirectory, Guid.NewGuid().ToString("N") + ".json")), factory);
+
+    /// <summary>Providers built for a named profile (the background history save uses the active profile, unnamed).</summary>
+    private int NamedCreations => _factory.CreationLog.Count(c => c.ProfileName != null);
+
+    private static AuthProfile Account(string name, string user)
+    {
+        var profile = TempProfileStore.CreateTestProfile(name, environmentUrl: Url, environmentName: "Dev");
+        profile.Username = user;
+        return profile;
+    }
+
+    /// <summary>"other" (Carol) is active and first; "dev" (Alice) is the profile under test.</summary>
+    private Task SeedAsync() =>
+        _profiles.SeedProfilesAsync("other", Account("other", "carol@contoso.com"), Account("dev", "alice@contoso.com"));
+
+    /// <summary>Deletes the profile and creates another with the same name, as the profile dialogs do.</summary>
+    private async Task DeleteAndRecreateAsync(string name, string newUser)
+    {
+        var collection = await _profiles.Store.LoadAsync();
+        Assert.True(collection.RemoveByName(name));
+        collection.Add(Account(name, newUser));
+        await _profiles.Store.SaveAsync(collection);
+    }
+
+    private async Task DeleteAsync(string name)
+    {
+        var collection = await _profiles.Store.LoadAsync();
+        Assert.True(collection.RemoveByName(name));
+        await _profiles.Store.SaveAsync(collection);
+    }
+
+    private static async Task<string?> RunQueryAsync(SqlQueryPresenter presenter)
+    {
+        string? error = null;
+        void OnError(string message) => error = message;
+        presenter.ErrorOccurred += OnError;
+        try
+        {
+            await presenter.ExecuteAsync("SELECT accountid FROM account", CancellationToken.None);
+        }
+        finally
+        {
+            presenter.ErrorOccurred -= OnError;
+        }
+
+        return error;
+    }
+
+    [Fact]
+    public async Task DeleteThenRecreateSameName_WithAnotherAccount_BuildsANewProvider()
+    {
+        await SeedAsync();
+        var first = await _session.GetServiceProviderAsync(Url, "dev", CancellationToken.None);
+
+        await DeleteAndRecreateAsync("dev", "bob@contoso.com");
+        var next = await _session.GetServiceProviderAsync(Url, "dev", CancellationToken.None);
+
+        Assert.NotSame(first, next);
+        Assert.Equal(2, NamedCreations);
+    }
+
+    [Fact]
+    public async Task SameProfile_RequestedAgainByNameOrAsTheDefault_ReusesItsProvider()
+    {
+        await _profiles.SeedProfilesAsync("dev", Account("dev", "alice@contoso.com"));
+
+        var first = await _session.GetServiceProviderAsync(Url, "dev", CancellationToken.None);
+        var again = await _session.GetServiceProviderAsync(Url, "dev", CancellationToken.None);
+        var asDefault = await _session.GetServiceProviderAsync(Url);
+
+        Assert.Same(first, again);
+        Assert.Same(first, asDefault);
+        Assert.Single(_factory.CreationLog);
+    }
+
+    [Fact]
+    public async Task ReleasingRemovedProfiles_DisposesOnlyTheDeletedAccountsProviders()
+    {
+        await SeedAsync();
+        var deletedAccounts = await _session.GetServiceProviderAsync(Url, "dev", CancellationToken.None);
+        var otherAccounts = await _session.GetServiceProviderAsync(Url, "other", CancellationToken.None);
+
+        await DeleteAndRecreateAsync("dev", "bob@contoso.com");
+        await _session.ReleaseProvidersOfRemovedProfilesAsync();
+
+        // Anything still holding the deleted account's provider fails; it is not rebuilt behind its back.
+        Assert.Throws<ObjectDisposedException>(() => deletedAccounts.GetService<ISqlQueryService>());
+        Assert.NotNull(otherAccounts.GetService<ISqlQueryService>());
+        Assert.Same(otherAccounts, await _session.GetServiceProviderAsync(Url, "other", CancellationToken.None));
+        Assert.Equal(2, NamedCreations);
+    }
+
+    [Fact]
+    public async Task TabBoundToADeletedProfile_ThatWasRecreated_SaysSo_AndBuildsNothingForTheNewAccount()
+    {
+        await SeedAsync();
+        using var presenter = new SqlQueryPresenter(_session, Url, "dev");
+        Assert.Null(await RunQueryAsync(presenter));
+
+        await DeleteAndRecreateAsync("dev", "bob@contoso.com");
+        var error = await RunQueryAsync(presenter);
+
+        Assert.NotNull(error);
+        Assert.Contains("'dev' was deleted or now signs in as a different account", error);
+        Assert.Equal(1, NamedCreations);
+
+        // Loading another page of the earlier result is refused the same way.
+        string? pageError = null;
+        presenter.ErrorOccurred += message => pageError = message;
+        await presenter.LoadMoreAsync(CancellationToken.None);
+        Assert.NotNull(pageError);
+        Assert.Contains("deleted or now signs in as a different account", pageError);
+        Assert.Equal(1, NamedCreations);
+    }
+
+    [Fact]
+    public async Task TabBoundToADeletedProfile_SaysSo()
+    {
+        await SeedAsync();
+        using var presenter = new SqlQueryPresenter(_session, Url, "dev");
+        Assert.Null(await RunQueryAsync(presenter));
+
+        await DeleteAsync("dev");
+        var error = await RunQueryAsync(presenter);
+
+        Assert.NotNull(error);
+        Assert.Contains("'dev' was deleted or now signs in as a different account", error);
+        var unbound = await Assert.ThrowsAsync<PpdsException>(
+            () => _session.GetServiceProviderAsync(Url, "dev", CancellationToken.None));
+        Assert.Equal(ErrorCodes.Auth.ProfileNotFound, unbound.ErrorCode);
+        Assert.Contains("'dev' no longer exists", unbound.UserMessage);
+        Assert.Equal(1, NamedCreations);
+    }
+
+    [Fact]
+    public async Task ScreenBoundToADeletedProfile_ThatWasRecreated_SaysSo_UntilAProfileIsChosenForIt()
+    {
+        await SeedAsync();
+        using var screen = new StubScreen(_session, Url) { ProfileName = "dev" };
+        var alices = await screen.ProviderAsync();
+
+        await DeleteAndRecreateAsync("dev", "bob@contoso.com");
+
+        var refused = await Assert.ThrowsAsync<PpdsException>(screen.ProviderAsync);
+        Assert.Equal(ErrorCodes.Auth.ProfileNotFound, refused.ErrorCode);
+        Assert.Equal(1, NamedCreations);
+
+        // Choosing the profile for the tab again (the status bar's profile selector) is the user asking for it.
+        screen.ProfileName = "dev";
+        Assert.NotSame(alices, await screen.ProviderAsync());
+        Assert.Equal(2, NamedCreations);
+    }
+
+    [Fact]
+    public async Task RenamedProfile_TabKeepsWorking_AsTheSameAccount_OnTheSameProvider()
+    {
+        await SeedAsync();
+        using var presenter = new SqlQueryPresenter(_session, Url, "dev");
+        Assert.Null(await RunQueryAsync(presenter));
+        var original = await _session.GetServiceProviderAsync(Url, "dev", CancellationToken.None);
+
+        await _session.GetProfileService().UpdateProfileAsync("dev", "dev-renamed");
+
+        Assert.Null(await RunQueryAsync(presenter));
+        Assert.Same(original, await _session.GetServiceProviderAsync(Url, "dev-renamed", CancellationToken.None));
+        Assert.Equal(1, NamedCreations);
+    }
+
+    [Fact]
+    public async Task RenamedProfile_WhoseOldNameIsTakenByAnotherAccount_EachKeepsItsOwnAccount()
+    {
+        await SeedAsync();
+        using var presenter = new SqlQueryPresenter(_session, Url, "dev");
+        Assert.Null(await RunQueryAsync(presenter));
+        var alices = await _session.GetServiceProviderAsync(Url, "dev", CancellationToken.None);
+
+        await _session.GetProfileService().UpdateProfileAsync("dev", "alice");
+        var collection = await _profiles.Store.LoadAsync();
+        collection.Add(Account("dev", "bob@contoso.com"));
+        await _profiles.Store.SaveAsync(collection);
+
+        // The tab opened as "dev" stays with Alice (now "alice"); a new request for "dev" is Bob's.
+        Assert.Null(await RunQueryAsync(presenter));
+        Assert.Equal(1, NamedCreations);
+        var bobs = await _session.GetServiceProviderAsync(Url, "dev", CancellationToken.None);
+        Assert.NotSame(alices, bobs);
+        Assert.Same(alices, await _session.GetServiceProviderAsync(Url, "alice", CancellationToken.None));
+        Assert.Equal(2, NamedCreations);
+    }
+
+    [Fact]
+    public async Task ProfileSignedInAsAnotherAccount_TabIsRefused_ANewRequestGetsANewProvider()
+    {
+        await SeedAsync();
+        using var presenter = new SqlQueryPresenter(_session, Url, "dev");
+        Assert.Null(await RunQueryAsync(presenter));
+        var alices = await _session.GetServiceProviderAsync(Url, "dev", CancellationToken.None);
+
+        // The same profile now records another signed-in account.
+        var collection = await _profiles.Store.LoadAsync();
+        var profile = collection.GetByName("dev")!;
+        profile.Username = "bob@contoso.com";
+        profile.HomeAccountId = "bob-home-account";
+        await _profiles.Store.SaveAsync(collection);
+
+        var error = await RunQueryAsync(presenter);
+        Assert.NotNull(error);
+        Assert.Contains("deleted or now signs in as a different account", error);
+        Assert.Equal(1, NamedCreations);
+        Assert.NotSame(alices, await _session.GetServiceProviderAsync(Url, "dev", CancellationToken.None));
+        Assert.Equal(2, NamedCreations);
+    }
+
+    [Fact]
+    public async Task ReauthenticatingATabWhoseProfileWasReplaced_IsRefused_BeforeAnythingIsDisposedOrSignedIn()
+    {
+        await SeedAsync();
+        using var presenter = new SqlQueryPresenter(_session, Url, "dev");
+        Assert.Null(await RunQueryAsync(presenter));
+        var alices = await _session.GetServiceProviderAsync(Url, "dev", CancellationToken.None);
+
+        await DeleteAndRecreateAsync("dev", "bob@contoso.com");
+
+        var refused = await Assert.ThrowsAsync<PpdsException>(
+            () => _session.InvalidateAndReauthenticateAsync(presenter.Profile, Url, CancellationToken.None));
+        Assert.Equal(ErrorCodes.Auth.ProfileNotFound, refused.ErrorCode);
+        Assert.Equal(1, NamedCreations);
+        Assert.NotNull(alices.GetService<ISqlQueryService>()); // not disposed by the refused call
+    }
+
+    [Fact]
+    public async Task ReauthenticatingATab_RebuildsItsOwnAccountsProvider()
+    {
+        await SeedAsync();
+        using var presenter = new SqlQueryPresenter(_session, Url, "dev");
+        Assert.Null(await RunQueryAsync(presenter));
+        var before = await _session.GetServiceProviderAsync(Url, "dev", CancellationToken.None);
+
+        await _session.InvalidateAndReauthenticateAsync(presenter.Profile, Url, CancellationToken.None);
+
+        Assert.Throws<ObjectDisposedException>(() => before.GetService<ISqlQueryService>());
+        Assert.NotSame(before, await _session.GetServiceProviderAsync(Url, "dev", CancellationToken.None));
+        Assert.Equal(2, NamedCreations);
+    }
+
+    [Fact]
+    public async Task CrossEnvironmentPartOfAQuery_IsRefused_WhenItsProfileWasReplacedMeanwhile()
+    {
+        var factory = new MockServiceProviderFactory(services =>
+        {
+            services.AddSingleton<ISqlQueryService>(_ =>
+                new SqlQueryService(new Mock<IQueryExecutor>().Object, new InactiveFakeShakedownGuard()));
+            services.AddSingleton(new Mock<IQueryExecutor>().Object);
+            return services;
+        });
+        await using var session = NewSession(factory);
+        await _profiles.SeedProfilesAsync("dev", Account("dev", "alice@contoso.com"));
+        await _envStore.SaveConfigAsync(TargetUrl, label: "TARGET");
+        await session.InitializeAsync();
+
+        var service = (SqlQueryService)await session.GetSqlQueryServiceAsync(Url, CancellationToken.None);
+        Assert.NotNull(service.RemoteExecutorFactory!("TARGET"));
+        Assert.Equal(2, factory.CreationLog.Count);
+
+        await session.InvalidateAsync(TargetUrl);
+        await DeleteAndRecreateAsync("dev", "bob@contoso.com");
+
+        var refused = Assert.Throws<PpdsException>(() => service.RemoteExecutorFactory!("TARGET"));
+        Assert.Equal(ErrorCodes.Auth.ProfileNotFound, refused.ErrorCode);
+        Assert.Equal(2, factory.CreationLog.Count);
+    }
+
+    [Fact]
+    public async Task ChangeMadeByAnotherProcess_IsHonoured_OnceTheSessionsStoreReadsTheFileAgain()
+    {
+        await SeedAsync();
+        using var presenter = new SqlQueryPresenter(_session, Url, "dev");
+        Assert.Null(await RunQueryAsync(presenter));
+        var alices = await _session.GetServiceProviderAsync(Url, "dev", CancellationToken.None);
+
+        // The CLI (another process) deletes "dev" and creates it again for another account.
+        using (var otherProcess = new ProfileStore(_profiles.Store.FilePath))
+        {
+            var collection = await otherProcess.LoadAsync();
+            Assert.True(collection.RemoveByName("dev"));
+            collection.Add(Account("dev", "bob@contoso.com"));
+            await otherProcess.SaveAsync(collection);
+        }
+
+        // The session's store keeps what it read for the life of the process (#1828); this stands for that store
+        // reading the file again.
+        _profiles.Store.ClearCache();
+
+        var error = await RunQueryAsync(presenter);
+        Assert.NotNull(error);
+        Assert.Contains("deleted or now signs in as a different account", error);
+        Assert.NotSame(alices, await _session.GetServiceProviderAsync(Url, "dev", CancellationToken.None));
+    }
+
+    /// <summary>A screen, as every non-SQL tab gets its provider through <see cref="TuiScreenBase"/>.</summary>
+    private sealed class StubScreen : TuiScreenBase
+    {
+        public StubScreen(InteractiveSession session, string environmentUrl)
+            : base(session, environmentUrl)
+        {
+        }
+
+        public override string Title => "Stub";
+
+        public Task<ServiceProvider> ProviderAsync() => GetProviderAsync(CancellationToken.None);
+
+        protected override void RegisterHotkeys(PPDS.Cli.Tui.Infrastructure.IHotkeyRegistry registry)
+        {
+        }
+    }
+}
