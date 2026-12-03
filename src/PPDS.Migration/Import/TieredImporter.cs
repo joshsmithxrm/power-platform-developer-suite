@@ -1365,8 +1365,8 @@ namespace PPDS.Migration.Import
                 $"{tally.RecordCount} record(s) reference a team that this import does not write: " +
                 $"{string.Join(", ", parts)}. A team is not resolved through the user mapping; the team " +
                 "reference is sent unchanged. If the target has no team with that id, Dataverse rejects the " +
-                "record and it fails; without continue-on-error, other records sent in the same batch can " +
-                "fail with it and the import stops.";
+                "record and it fails; in a bulk write, the other records sent in the same batch can fail " +
+                "with it.";
 
             warnings.AddWarning(new ImportWarning
             {
