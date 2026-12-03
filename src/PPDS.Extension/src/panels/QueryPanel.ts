@@ -495,8 +495,8 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
             // The retry is always unconfirmed: a DML statement goes back through the daemon's
             // guard and a fresh modal for the target captured by that new attempt.
             if (await handleAuthError(this.daemon, error, isRetry, () =>
-                this.executeQuery(sql, true, useTds, language, undefined, reachedExecution ? AUTH_RETRY_NOTICE : undefined)
-            )) {
+                this.executeQuery(sql, true, useTds, language, undefined, reachedExecution ? AUTH_RETRY_NOTICE : undefined),
+            target.profileName)) {
                 return;
             }
 
