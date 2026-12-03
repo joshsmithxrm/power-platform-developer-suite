@@ -170,8 +170,9 @@ namespace PPDS.Migration.Import
         /// is resolved only when the entity phase of this import wrote the record it references; it is
         /// unresolved when that record is not in the data, was skipped by a filter or a skipped entity, or
         /// its write failed, even if it already exists in the target. A record the entity phase did not
-        /// write gets no deferred update, whatever this setting. When a write reports a failure that names
-        /// no record, none of its records counts as written: they get no deferred update, and each deferred
+        /// write gets no deferred update, whatever this setting. When the outcome of a write cannot be
+        /// matched to its records (a failure that names no record, a record with no reported outcome, or
+        /// too few successes), none of its records counts as written: they get no deferred update, and each deferred
         /// lookup they carry is listed in <see cref="ImportResult.Warnings"/> and counted in
         /// <see cref="ImportResult.UnresolvedLookupsSkipped"/>, whatever this setting.
         /// </para>

@@ -66,8 +66,8 @@ namespace PPDS.Migration.Progress
         /// <summary>
         /// A deferred lookup was left unset, either because it could not be resolved and
         /// <see cref="Import.ImportOptions.SkipUnresolvedLookups"/> is true, or, whatever that option,
-        /// because the record's entity-phase write reported a failure that names no record, so it is not
-        /// known whether the record was written. One warning per lookup.
+        /// because the outcome of the record's entity-phase write could not be matched to its records,
+        /// so it is not known whether the record was written. One warning per lookup.
         /// </summary>
         public const string UnresolvedLookupSkipped = "UNRESOLVED_LOOKUP_SKIPPED";
     }

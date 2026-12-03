@@ -81,8 +81,8 @@ namespace PPDS.Migration.Import
                 {
                     // A record the entity phase did not write (a filter skipped it or its write failed)
                     // gets no deferred update: it does not exist to be updated. A record whose write
-                    // reported a failure naming no record may or may not exist, so it gets no update
-                    // either, and each deferred lookup it carries is listed as left unset.
+                    // outcome could not be matched to its records may or may not exist, so it gets no
+                    // update either, and each deferred lookup it carries is listed as left unset.
                     if (!context.IdMappings.TryGetNewId(entityName, record.Id, out var newId)
                         || (context.WrittenRecords != null && !context.WrittenRecords.Contains(entityName, record.Id)))
                     {
@@ -220,8 +220,8 @@ namespace PPDS.Migration.Import
             };
         }
 
-        // The entity-phase failure that makes the write unknown is already an error in the result, so
-        // these lookups are listed as warnings and not counted as failures a second time.
+        // These lookups are listed as warnings, not errors, so a record whose write failed is not counted
+        // as failed a second time.
         private static void WarnWriteUnknown(
             ImportContext context, string entityName, Entity record, IReadOnlyList<string> fields)
         {
@@ -234,8 +234,8 @@ namespace PPDS.Migration.Import
                         Code = ImportWarningCodes.UnresolvedLookupSkipped,
                         Entity = entityName,
                         Message = $"Record {record.Id}: lookup {fieldName} -> {er.LogicalName} {er.Id} was left unset: " +
-                                  $"the {entityName} write reported a failure that names no record, so it is not " +
-                                  "known whether this record was written. Check the entity-phase error, then " +
+                                  $"the outcome of the {entityName} write could not be matched to its records, so it " +
+                                  "is not known whether this record was written. Check the entity-phase errors, then " +
                                   "import again.",
                         Impact = "1 lookup left unset"
                     });
