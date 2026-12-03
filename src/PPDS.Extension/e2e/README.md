@@ -52,10 +52,12 @@ primary and focus.
 
 - On the four checked dialogs, Show Full Statement is the only primary (default) button and has
   keyboard focus; Execute Anyway, when offered, is neither.
-- A real Enter keypress takes the safe path on those four dialogs and on the long positive
-  control's first dialog: the full statement opens with the review prompt and no confirmed
-  request reaches the peer.
-- A real Escape keypress (case 1+5) declines, and nothing confirmed is dispatched.
+- A real Enter keypress takes the safe path on four dialogs per surface: three of the four
+  checked dialogs (case 1+5's Enter run, and case 1+2's first dialog and its dialog after the
+  first review) plus the long positive control's first dialog. The full statement opens with
+  the review prompt and no confirmed request reaches the peer.
+- The fourth checked dialog, case 1+5's Escape run, receives a real Escape keypress instead; it
+  declines, and nothing confirmed is dispatched.
 - For a long statement, no confirmed request reaches the peer before the review step; the
   long-statement positive control checks that its one confirmed request arrives after the
   review prompt was shown.
@@ -76,8 +78,13 @@ behaviour, not a product defect, and the tests do not expect any particular phys
 - **Synthetic clicks.** A modal dialog blocks pointer input, so case 3a (abort while the
   warning modal is open) sends the cancel control its DOM click event. No user can do that; the
   case exercises the abort code path, not a user action. Case 3b checks first whether a pointer
-  click can reach the cancel control while the review prompt is open; if something is drawn
-  over it, the case records a `finding` and uses the DOM click event too.
+  click can reach the cancel control while the review prompt is open, and clicks it for real
+  if so; otherwise it records a `finding` line and uses the DOM click event too. Which branch
+  runs depends on the window width. In CI, under a 1920x1080 xvfb screen, the Data Explorer
+  Cancel button was reachable and was clicked. In the narrower default local window, VS Code
+  places the review prompt over that button and the fallback branch runs. That `finding` line
+  is an observation about VS Code's prompt placement at one width, not a product defect. The
+  notebook Interrupt control has been reachable in every run so far.
 - **Error data on a cancelled request (cases 4a/4b): partly covered.** The peer holds the
   request, receives `$/cancelRequest`, and answers that id with a structured error six seconds
   later. The tests assert that the surface is still pending in the middle of that window and
@@ -105,8 +112,10 @@ observation is written to the report, to stdout (the CI job log) and to
 uploaded only when the job fails, so a green CI run keeps the job log only; the report and the
 observations file of a green run exist only on the machine that ran it. A product defect that
 has an issue, such as a warning modal left on screen after an abort (#1663), is recorded as a
-`[dml-e2e][known-issue #1663]` line and annotation, not asserted as correct. Behaviour that
-needs an owner's decision and has no issue yet is recorded as a `[dml-e2e][finding]` line.
+`[dml-e2e][known-issue #1663]` line and annotation, not asserted as correct. Other behaviour
+seen in the real window that has no issue is recorded as a `[dml-e2e][finding]` line. Today
+the only such line comes from case 3b's fallback branch, which records where VS Code placed the
+review prompt at a narrow window width (see above); it does not report a product defect.
 
 ## Native notebook host tests
 

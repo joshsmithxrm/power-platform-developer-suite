@@ -27,9 +27,11 @@ import { expect, test as base } from './fixtures.js';
  * five (the Cancel-click and positive-control runs of 1+5, the dialog re-shown after the second
  * review and both dialogs of the long positive control in 1+2) are answered but not checked for
  * primary and focus. A real Enter keypress takes the safe path (full statement and review prompt,
- * no confirmed request) on the four checked dialogs and on the long positive control's first
- * dialog; a real Escape declines with nothing dispatched (case 1+5); for a long statement no
- * confirmed request reaches the peer before the review step.
+ * no confirmed request) on four dialogs per surface: three of the four checked dialogs (case
+ * 1+5's Enter run, and case 1+2's first dialog and its dialog after the first review) plus the
+ * long positive control's first dialog. The fourth checked dialog, case 1+5's Escape run,
+ * receives a real Escape instead, which declines with nothing dispatched. For a long statement
+ * no confirmed request reaches the peer before the review step.
  * What is only recorded, never asserted, is the physical order: the DOM order, each button's
  * left edge on screen and the order the product lists the buttons in (read from dmlSafety.ts).
  * VS Code arranges dialog buttons per platform (on Linux in a left-to-right layout it reverses
@@ -41,7 +43,12 @@ import { expect, test as base } from './fixtures.js';
  *   focus are not observed here.
  * - Case 3a sends the cancel control a synthetic DOM click while the modal is open. A user cannot
  *   click behind a modal; the case exercises the abort code path, not a real user interaction.
- *   Case 3b does the same, recorded as a finding, only when the review prompt covers the control.
+ *   Case 3b uses a real pointer click when the cancel control is reachable while the review
+ *   prompt is open, and falls back to the same synthetic click when the prompt overlaps it.
+ *   Which branch runs depends on the window width: at CI's 1920x1080 screen the Data Explorer
+ *   Cancel button was reachable and was clicked; in the narrower default local window VS Code
+ *   places the prompt over it and the fallback runs. The `[finding]` line the fallback writes
+ *   is an observation about VS Code's prompt placement at that width, not a product defect.
  * - Cases 4a/4b prove the surface settles only after the peer's error response is delivered
  *   (it stays pending while the peer holds the answer). specs/data-explorer.md does not require
  *   this; it is how the product behaves today, and the assertion is a tripwire on that current
@@ -804,6 +811,10 @@ for (const surface of [dataExplorer, notebook]) {
             await expect(quickRows(page).filter({ hasText: CONTINUE })).toBeVisible();
             const pointerReachable = await run.cancelReachable();
             observe(testInfo, 'cancel control reachable by a pointer while the review prompt is open', pointerReachable);
+            // The branch depends on the window width. At CI's 1920x1080 screen the Data Explorer
+            // Cancel button is reachable and gets a real click; in the narrower default local
+            // window VS Code places the review prompt over it, so the fallback runs. The fallback's
+            // `finding` line records VS Code's prompt placement at that width, not a product defect.
             if (pointerReachable) {
                 await run.cancel();
             } else {
