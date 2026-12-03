@@ -241,7 +241,7 @@ Fields:
 - **pulledAt** — ISO 8601 timestamp of the pull operation
 - **resources** — keyed by Dataverse web resource name (canonical key)
   - **id** — web resource GUID
-  - **modifiedOn** — server modifiedOn at pull time (conflict detection baseline)
+  - **modifiedOn** — server modifiedOn at pull time, or after the last push to the recorded environment (conflict detection baseline for that environment only; a push to another environment does not change it)
   - **hash** — SHA256 of local file content at pull time (local change detection)
   - **localPath** — relative path from folder root (may differ from name if prefix stripped)
   - **webResourceType** — type code (needed to map local file back to Dataverse on push)
@@ -286,7 +286,7 @@ Upload modified web resources from a local folder back to Dataverse with conflic
 
 **Options:**
 - `--overwrite-conflicts` — skip conflict detection: push even if resources have changed on the server since the pull, overwriting those changes. Does not lift the environment check.
-- `--allow-other-environment` — allow a push to the connected environment when the folder was pulled from a different one. Does not skip conflict detection: the connected environment's `modifiedOn` values are compared with those recorded at the pull, which usually differ, so a cross-environment push of a changed resource normally also needs `--overwrite-conflicts`.
+- `--allow-other-environment` — allow a push to the connected environment when the folder was pulled from a different one. Does not skip conflict detection: the connected environment's `modifiedOn` values are compared with those recorded at the pull, which usually differ, so a cross-environment push of a changed resource normally also needs `--overwrite-conflicts`. A push to another environment does not update the tracking file (flow step 8).
 - `--dry-run` — preview what would be pushed without making changes (per dry-run convention); still connects and, unless `--overwrite-conflicts` is set, queries `modifiedOn` for conflict detection
 - `--publish` — publish all successfully pushed web resources after upload
 
@@ -300,7 +300,7 @@ Upload modified web resources from a local folder back to Dataverse with conflic
 5. If `--dry-run`: report what would be pushed (resource names, change summary), then exit 0.
 6. Upload modified content in parallel via `UpdateContentAsync`. On cancellation, in-flight uploads are cancelled and tracking file is not updated for incomplete uploads.
 7. If `--publish`: publish only the IDs of resources successfully uploaded in step 6, via `PublishAsync`.
-8. Update tracking file: for each successfully uploaded resource, record new modifiedOn from server + new SHA256 hash of the uploaded content.
+8. Update tracking file: for each successfully uploaded resource, record new modifiedOn from server + new SHA256 hash of the uploaded content. This step runs only when the connected environment is the one the tracking file records (`environmentUrl`, compared ignoring case and a trailing `/`). After a push to another environment with `--allow-other-environment`, the tracking file is left unchanged and no `modifiedOn` is re-queried: the file holds one baseline, for the environment it names, and recording another environment's times and the new hashes under that name made the next push to the recorded environment skip files it never received and report conflicts that did not exist (#2020). So after pull from A and push to B, a push to A sends every file that differs from what A had at the pull and reports a conflict only for a resource A changed; a push to B compares B with A's recorded times again, so changed files are reported as conflicts unless `--overwrite-conflicts` is given; and a pull from A treats files edited since the pull as locally modified.
 
 **What each combination does** (a write is sent only in the rows marked "push"; "server changed" for a different environment means its `modifiedOn` differs from the one recorded at the pull, which is the usual case, so the "different / no / `--allow-other-environment`" row is rarely reached in practice):
 
@@ -421,7 +421,7 @@ Upload modified web resources from a local folder back to Dataverse with conflic
 | AC-WR-45 | `push --overwrite-conflicts` skips conflict detection and uploads regardless | `WebResourceSyncServiceTests.PushOverwriteConflictsSkipsConflictCheck` | ✅ |
 | AC-WR-46 | `push --dry-run` reports what would be pushed without making changes | `WebResourceSyncServiceTests.PushDryRunNoMutation` | ✅ |
 | AC-WR-47 | `push --publish` publishes only successfully uploaded resource IDs | `WebResourceSyncServiceTests.PushWithPublishCallsPublishAsync` | ✅ |
-| AC-WR-48 | `push` updates tracking file after successful upload (new modifiedOn, new hash) | `WebResourceSyncServiceTests.PushUpdatesTrackingFile` | ✅ |
+| AC-WR-48 | `push` updates tracking file after successful upload (new modifiedOn, new hash) | `WebResourceSyncServiceTests.PushUpdatesTrackingFile` + `PushToRecordedEnvironment_UpdatesTrackingFile` | ✅ |
 | AC-WR-49 | Pull/push business logic lives in `IWebResourceSyncService` (Constitution A1), including filtering | `WebResourceSyncServiceTests.*` | ✅ |
 | AC-WR-50 | Tracking file keyed by Dataverse resource name, supports round-trip pull→edit→push | `WebResourceSyncServiceTests.RoundTripPullEditPush` | ✅ |
 | AC-WR-51 | `pull` rejects resource names with path traversal segments that escape target folder | `WebResourceSyncServiceTests.PullRejectsPathTraversal` | ✅ |
@@ -436,6 +436,7 @@ Upload modified web resources from a local folder back to Dataverse with conflic
 | AC-WR-60 | Byte-payload `UpdateContentAsync` accepts binary types (no text-type restriction) | `WebResourceServiceTests.UpdateContentAsync_Bytes_EncodesAndSaves_WithoutTextTypeCheck` | ✅ |
 | AC-WR-61 | `CreateAsync` and byte-payload `UpdateContentAsync` are shakedown-guarded mutations | `WebResourceServiceGuardTests.EveryMutationMethod_Blocks` | ✅ |
 | AC-WR-64 | `push` follows the combination table: no write to an environment other than the one pulled from without `--allow-other-environment`, no write over a server change without `--overwrite-conflicts`; each refusal suggests only the option that applies, and the mismatch refusal says the conflict check still runs (unless `--overwrite-conflicts` was given); a tracking file without an environment URL is refused with wording that says so; `--force` is refused before connecting (exit 3) naming both options | `PushCommandSafetyMatrixTests.*` + `WebResourceSyncServiceTests.PushErrorsOnEnvironmentMismatch_*` | ✅ |
+| AC-WR-65 | A push to an environment other than the one the tracking file records leaves the tracking file unchanged; after pull from A and push to B, a later push to A sends every file that differs from A and reports a conflict only for a resource A changed, a later push to B reports changed resources (including one changed in B) as conflicts, and a pull from A keeps the local edits | `WebResourceSyncServiceTests.PushToOtherEnvironment_LeavesTrackingFileUnchanged` + `PushOtherEnvironmentTrackingTests.*` | ✅ |
 
 ---
 
@@ -519,6 +520,7 @@ them in structured output. A missing solution/publisher remains a resolution err
 
 | Date | Change |
 |------|--------|
+| 2026-12-03 | A push to another environment no longer updates the tracking file; push flow step 8 says so (#2020). Added AC-WR-65. |
 | 2026-12-03 | Split `push --force` into `--overwrite-conflicts` and `--allow-other-environment`; `--force` is refused with a pointer to both (#1716). Added the combination table and AC-WR-64. |
 | 2026-06-10 | Added create/update from local file (#1207): `CreateAsync` with atomic solution binding, binary-capable `UpdateContentAsync(byte[])`, `GetByNameAsync`, `create`/`update` CLI commands with extension-based type inference, ACs 56–61. Dropped the "creation managed through solutions" non-goal. |
 | 2026-04-25 | Added pull/push workflow specification (#161, #162): IWebResourceSyncService, tracking file, pull/push CLI commands, ACs 34–55. Post-review fixes: path traversal protection, TOCTOU documentation, binary type scope, environment URL validation, tracking file merge semantics, deleted file handling. Dropped `--solution` from `push` because both `UpdateContentAsync` and `PublishAsync` are solution-independent — the option had nowhere to plumb through and would have been dead code. |
