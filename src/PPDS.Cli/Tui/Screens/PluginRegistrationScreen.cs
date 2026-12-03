@@ -1,6 +1,8 @@
 using Microsoft.Extensions.DependencyInjection;
+using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Plugins.Registration;
 using PPDS.Cli.Services;
+using PPDS.Cli.Tui.Dialogs;
 using PPDS.Cli.Tui.Infrastructure;
 using Terminal.Gui;
 using Terminal.Gui.Trees;
@@ -726,39 +728,98 @@ internal sealed class PluginRegistrationScreen : TuiScreenBase
         var selected = _tree.SelectedObject as PluginTreeNode;
         if (selected == null) return;
 
-        var (entityLabel, isSupported) = selected.NodeType switch
+        await UnregisterAsync(selected);
+    }
+
+    /// <summary>
+    /// What the unregister confirmation says for each node type, and the cascade it offers (#1733). The cascade is a
+    /// separate check box, off by default, as the CLI's <c>--force</c> is off by default: without it the services
+    /// remove nothing when the item still has children.
+    /// </summary>
+    /// <param name="Label">The item's kind, in words.</param>
+    /// <param name="CascadeOption">The check box text, or null when the item has no children to cascade to.</param>
+    /// <param name="Details">What the unregister removes without the cascade.</param>
+    internal sealed record UnregisterPlan(string Label, string? CascadeOption, IReadOnlyList<string> Details);
+
+    internal static UnregisterPlan? GetUnregisterPlan(string nodeType) => nodeType switch
+    {
+        "package" => new("package",
+            "Also remove its assemblies, plugin types, steps, step images and secure configurations (cascade)",
+            ["Without the cascade, nothing is removed if the package still has assemblies."]),
+        "assembly" => new("assembly",
+            "Also remove the steps of its plugin types, their images and secure configurations (cascade)",
+            ["Its plugin types are removed with it.",
+             "Without the cascade, nothing is removed if any of its plugin types has a step."]),
+        "type" => new("plugin type", "Also remove its steps, their images and secure configurations (cascade)",
+            ["Without the cascade, nothing is removed if the plugin type has steps."]),
+        "step" => new("step", "Also remove its images (cascade)",
+            ["Its secure configuration, if any, is removed with it.",
+             "Without the cascade, nothing is removed if the step has images."]),
+        "image" => new("image", null, ["Only the image is removed."]),
+        "webhook" => new("webhook", "Also remove the steps that use it and their images (cascade)",
+            ["Without the cascade, nothing is removed if steps use it."]),
+        "serviceEndpoint" => new("service endpoint", "Also remove the steps that use it and their images (cascade)",
+            ["Without the cascade, nothing is removed if steps use it."]),
+        "customApi" => new("custom API", "Also remove its request parameters and response properties (cascade)",
+            ["Without the cascade, nothing is removed if it has request parameters or response properties."]),
+        "dataSource" => new("data source", "Also remove its data providers (cascade)",
+            ["Without the cascade, nothing is removed if it has data providers."]),
+        "dataProvider" => new("data provider", null, ["Only the data provider is removed."]),
+        _ => null
+    };
+
+    /// <summary>
+    /// The service refused because the item still has children and no cascade was chosen; nothing was removed.
+    /// </summary>
+    private static bool StillHasChildren(Exception ex) => ex is PpdsException
+    {
+        ErrorCode: ErrorCodes.Plugin.HasChildren
+            or ErrorCodes.ServiceEndpoint.HasDependents
+            or ErrorCodes.CustomApi.HasDependents
+            or ErrorCodes.DataSource.HasDependents
+    };
+
+    /// <summary>
+    /// Asks, then unregisters the node: with the cascade only when the user ticked it. Each node type calls the same
+    /// service method as <c>ppds plugins unregister</c>, with <c>force</c> equal to the user's choice.
+    /// </summary>
+    internal async Task UnregisterAsync(PluginTreeNode selected)
+    {
+        if (string.IsNullOrEmpty(EnvironmentUrl) || IsScreenClosing) return;
+
+        var plan = GetUnregisterPlan(selected.NodeType);
+        if (plan is null) return;
+        var entityLabel = plan.Label;
+
+        // Captured now: the token stays usable after the tab closes and disposes its source.
+        var ct = ScreenCancellation;
+
+        if (_isShowingDialog) return;
+        _isShowingDialog = true;
+        WriteConfirmationResult answer;
+        try
         {
-            "package" => ("package", true),
-            "assembly" => ("assembly", true),
-            "type" => ("plugin type", true),
-            "step" => ("step", true),
-            "image" => ("image", true),
-            "webhook" => ("webhook", true),
-            "serviceEndpoint" => ("service endpoint", true),
-            "customApi" => ("custom API", true),
-            "dataSource" => ("data source", true),
-            "dataProvider" => ("data provider", true),
-            _ => ("", false)
-        };
-
-        if (!isSupported) return;
-
-        var confirmResult = false;
-        Application.MainLoop?.Invoke(() =>
-        {
-            if (_isShowingDialog) return;
-            _isShowingDialog = true;
-
-            var result = MessageBox.Query(
+            answer = await ConfirmWriteAsync(
                 "Confirm Unregister",
-                $"Unregister {entityLabel} '{selected.DisplayName}'?\nThis will cascade-delete all child registrations.",
-                "Unregister", "Cancel");
-
+                $"Unregister {entityLabel} '{selected.DisplayName}'.",
+                "Unregister",
+                plan.Details,
+                plan.CascadeOption);
+        }
+        finally
+        {
             _isShowingDialog = false;
-            confirmResult = result == 0;
-        });
+        }
 
-        if (!confirmResult) return;
+        if (!answer.Confirmed)
+        {
+            Application.MainLoop?.Invoke(() => _statusLabel.Text = "Unregister cancelled.");
+            return;
+        }
+
+        var cascade = answer.OptionSelected;
+        var sent = false;
+        var removed = false;
 
         try
         {
@@ -767,7 +828,7 @@ internal sealed class PluginRegistrationScreen : TuiScreenBase
                 _statusLabel.Text = $"Unregistering {entityLabel}: {selected.DisplayName}...";
             });
 
-            var provider = await GetProviderAsync(ScreenCancellation);
+            var provider = await GetProviderAsync(ct);
             var regService = provider.GetRequiredService<IPluginRegistrationService>();
             var endpointService = provider.GetRequiredService<IServiceEndpointService>();
             var customApiService = provider.GetRequiredService<ICustomApiService>();
@@ -775,48 +836,54 @@ internal sealed class PluginRegistrationScreen : TuiScreenBase
 
             string resultMessage;
 
+            ct.ThrowIfCancellationRequested();
+            sent = true;
             switch (selected.NodeType)
             {
                 case "package":
-                    var pkgResult = await regService.UnregisterPackageAsync(selected.Id, force: true, cancellationToken: ScreenCancellation);
+                    var pkgResult = await regService.UnregisterPackageAsync(selected.Id, force: cascade, cancellationToken: ct);
                     resultMessage = $"Unregistered package. {pkgResult.TotalDeleted} item(s) removed.";
                     break;
                 case "assembly":
-                    var asmResult = await regService.UnregisterAssemblyAsync(selected.Id, force: true, cancellationToken: ScreenCancellation);
+                    var asmResult = await regService.UnregisterAssemblyAsync(selected.Id, force: cascade, cancellationToken: ct);
                     resultMessage = $"Unregistered assembly. {asmResult.TotalDeleted} item(s) removed.";
                     break;
                 case "type":
-                    var typeResult = await regService.UnregisterPluginTypeAsync(selected.Id, force: true, cancellationToken: ScreenCancellation);
+                    var typeResult = await regService.UnregisterPluginTypeAsync(selected.Id, force: cascade, cancellationToken: ct);
                     resultMessage = $"Unregistered plugin type. {typeResult.TotalDeleted} item(s) removed.";
                     break;
                 case "step":
-                    var stepResult = await regService.UnregisterStepAsync(selected.Id, force: true, cancellationToken: ScreenCancellation);
+                    var stepResult = await regService.UnregisterStepAsync(selected.Id, force: cascade, cancellationToken: ct);
                     resultMessage = $"Unregistered step. {stepResult.TotalDeleted} item(s) removed.";
                     break;
                 case "image":
-                    var imgResult = await regService.UnregisterImageAsync(selected.Id, cancellationToken: ScreenCancellation);
+                    var imgResult = await regService.UnregisterImageAsync(selected.Id, cancellationToken: ct);
                     resultMessage = $"Unregistered image '{imgResult.EntityName}'.";
                     break;
                 case "webhook":
                 case "serviceEndpoint":
-                    await endpointService.UnregisterAsync(selected.Id, force: true, cancellationToken: ScreenCancellation);
+                    await endpointService.UnregisterAsync(selected.Id, force: cascade, cancellationToken: ct);
                     resultMessage = $"Unregistered {entityLabel} '{selected.DisplayName}'.";
                     break;
                 case "customApi":
-                    await customApiService.UnregisterAsync(selected.Id, force: true, cancellationToken: ScreenCancellation);
+                    await customApiService.UnregisterAsync(selected.Id, force: cascade, cancellationToken: ct);
                     resultMessage = $"Unregistered custom API '{selected.DisplayName}'.";
                     break;
                 case "dataSource":
-                    await dataProviderService.UnregisterDataSourceAsync(selected.Id, cancellationToken: ScreenCancellation);
+                    await dataProviderService.UnregisterDataSourceAsync(selected.Id, force: cascade, cancellationToken: ct);
                     resultMessage = $"Unregistered data source '{selected.DisplayName}'.";
                     break;
                 case "dataProvider":
-                    await dataProviderService.UnregisterDataProviderAsync(selected.Id, ScreenCancellation);
+                    await dataProviderService.UnregisterDataProviderAsync(selected.Id, ct);
                     resultMessage = $"Unregistered data provider '{selected.DisplayName}'.";
                     break;
                 default:
                     return;
             }
+
+            removed = true;
+            if (ct.IsCancellationRequested)
+                return; // the tab closed after the unregister finished: nothing left to show
 
             // Refresh tree after deletion
             await LoadRootAsync();
@@ -826,7 +893,26 @@ internal sealed class PluginRegistrationScreen : TuiScreenBase
                 _statusLabel.Text = resultMessage;
             });
         }
-        catch (OperationCanceledException) { /* screen closing */ }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested && !removed)
+        {
+            // The tab closed after the confirmation: part of the unregister may have been applied if it was sent.
+            ReportWriteInterrupted($"Unregister of {entityLabel} '{selected.DisplayName}'", requestSent: sent);
+        }
+        catch (OperationCanceledException) { /* screen closing while the tree reloads */ }
+        catch (Exception) when (removed && ct.IsCancellationRequested)
+        {
+            // The unregister finished; the tab closed while the tree reloaded. Not a failed unregister.
+        }
+        catch (Exception ex) when (StillHasChildren(ex))
+        {
+            // Without the cascade the service refuses before deleting anything; say so in this surface's words,
+            // not the CLI's "--force".
+            var message = $"{char.ToUpperInvariant(entityLabel[0])}{entityLabel[1..]} '{selected.DisplayName}' " +
+                "still has child registrations, so nothing was removed. To remove them too, unregister again and " +
+                "tick the cascade.";
+            ErrorService.ReportError(message, context: "PluginReg.Unregister");
+            Application.MainLoop?.Invoke(() => _statusLabel.Text = message);
+        }
         catch (Exception ex)
         {
             Application.MainLoop?.Invoke(() =>

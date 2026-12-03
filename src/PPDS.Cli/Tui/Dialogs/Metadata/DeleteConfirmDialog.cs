@@ -33,16 +33,21 @@ internal sealed class DeleteConfirmDialog : TuiDialog
             Add(new Label(dependencySummary) { X = 3, Y = y, Width = Dim.Fill(2) });
         }
 
-        var yesButton = new Button("_Yes") { X = Pos.Center() - 8, Y = Pos.AnchorEnd(1) };
-        yesButton.Clicked += () =>
+        YesButton = new Button("_Yes") { X = Pos.Center() - 8, Y = Pos.AnchorEnd(1) };
+        YesButton.Clicked += () =>
         {
             _confirmed = true;
             Application.RequestStop();
         };
 
-        var noButton = new Button("_No") { X = Pos.Center() + 3, Y = Pos.AnchorEnd(1) };
-        noButton.Clicked += () => Application.RequestStop();
+        // No is added first, so it takes focus, and is the default button: Enter on a fresh dialog keeps the item (#1733).
+        NoButton = new Button("_No", is_default: true) { X = Pos.Center() + 3, Y = Pos.AnchorEnd(1) };
+        NoButton.Clicked += () => Application.RequestStop();
 
-        Add(yesButton, noButton);
+        Add(NoButton, YesButton);
     }
+
+    internal Button YesButton { get; }
+
+    internal Button NoButton { get; }
 }
