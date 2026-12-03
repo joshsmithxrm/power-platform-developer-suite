@@ -131,6 +131,21 @@ public static class VersionCommand
         return ExitCodes.Success;
     }
 
+    /// <summary>
+    /// Builds the <c>--update</c> confirmation from <see cref="UpdateTrack.SelectTarget"/>.
+    /// <paramref name="upToDate"/> is <see langword="true"/> when there is nothing to install on
+    /// <paramref name="channel"/>; the prompt is <see langword="null"/> then, or when the target version is unknown.
+    /// </summary>
+    internal static string? GetConfirmationPrompt(
+        UpdateCheckResult checkResult,
+        UpdateChannel channel,
+        out bool upToDate)
+    {
+        var target = UpdateTrack.SelectTarget(checkResult, channel);
+        upToDate = target is null;
+        return target?.Version is { } version ? $"Update to {version}? [Y/n] " : null;
+    }
+
     private static async Task<int> HandleUpdateAsync(
         bool forceStable,
         bool forcePreRelease,
@@ -159,30 +174,18 @@ public static class VersionCommand
                 return ExitCodes.Failure;
             }
 
-            if (!checkResult.StableUpdateAvailable && !checkResult.PreReleaseUpdateAvailable)
+            // Same channel decision as the startup notice and UpdateAsync
+            var confirmationPrompt = GetConfirmationPrompt(checkResult, channel, out var upToDate);
+            if (upToDate)
             {
                 Console.Error.WriteLine("You are already up to date.");
                 return ExitCodes.Success;
             }
 
-            // Determine target version based on channel
-            var usePreRelease = channel switch
-            {
-                UpdateChannel.Stable => false,
-                UpdateChannel.PreRelease => true,
-                UpdateChannel.Current => NuGetVersion.TryParse(
-                    checkResult.CurrentVersion, out var cv) && cv!.IsOddMinor,
-                _ => false
-            };
-
-            var targetVersion = usePreRelease
-                ? checkResult.LatestPreReleaseVersion
-                : checkResult.LatestStableVersion;
-
             // Confirm BEFORE spawning (the fix)
-            if (!skipConfirmation && targetVersion is not null)
+            if (!skipConfirmation && confirmationPrompt is not null)
             {
-                Console.Error.Write($"Update to {targetVersion}? [Y/n] ");
+                Console.Error.Write(confirmationPrompt);
                 var response = Console.ReadLine();
                 if (!string.IsNullOrEmpty(response) &&
                     !response.StartsWith("y", StringComparison.OrdinalIgnoreCase))

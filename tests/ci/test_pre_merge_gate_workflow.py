@@ -92,7 +92,7 @@ def test_required_events_and_rules_remain_enforced():
     assert set(trigger["types"]) == {
         "opened", "synchronize", "reopened", "ready_for_review", "edited",
     }
-    assert trigger["branches"] == ["main"]
+    assert trigger["branches"] == ["main", "develop"]
     # Title/body edits can change dependency classification. The enforcing
     # rule may not be conditionally skipped for an edit or draft event.
     job = workflow["jobs"]["major-bump-tested"]

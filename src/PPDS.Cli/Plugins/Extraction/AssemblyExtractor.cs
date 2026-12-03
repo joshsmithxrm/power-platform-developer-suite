@@ -115,10 +115,19 @@ public sealed class AssemblyExtractor : IDisposable
     /// <list type="number">
     /// <item>the target assembly's own directory — user-local assemblies win;</item>
     /// <item>caller-supplied <paramref name="referenceDirs"/> (<c>--reference-dir</c>);</item>
-    /// <item>the embedded .NET Framework 4.6.2 reference assemblies (fixes single-file
-    /// packaging, where no loose BCL DLLs exist on disk — #1294);</item>
-    /// <item>the process runtime directory — helps framework-dependent dev runs and
-    /// net8-targeted assemblies; empty of loose DLLs in single-file publishes.</item>
+    /// <item>the framework reference sets, in an order chosen from the target's core reference
+    /// (see <see cref="TargetsModernDotNet"/>):
+    /// <list type="bullet">
+    /// <item>.NET Framework, .NET Standard or undetermined targets (the Dataverse plug-in case):
+    /// the embedded .NET Framework 4.6.2 reference assemblies first (fixes single-file
+    /// packaging, where no loose BCL DLLs exist on disk — #1294), then the process runtime
+    /// directory, which can then supply only names the embedded set lacks;</item>
+    /// <item>modern .NET targets (.NET Core 2.0 or later, .NET 5 or later): the process runtime
+    /// directory first, so BCL names such as <c>System.Runtime</c> bind to the runtime's
+    /// assemblies and post-4.6.2 API surface resolves (#1331), then the embedded reference
+    /// assemblies as the fallback for single-file publishes, whose runtime directory holds
+    /// no loose BCL DLLs.</item>
+    /// </list></item>
     /// </list>
     /// De-duping by simple assembly name (keeping the first occurrence) preserves that priority
     /// and keeps resolution deterministic. <see cref="PathAssemblyResolver"/> tolerates
@@ -147,18 +156,19 @@ public sealed class AssemblyExtractor : IDisposable
             }
         }
 
-        // 3. Embedded .NET Framework 4.6.2 reference assemblies.
+        // 3 and 4. Framework reference sets: the embedded .NET Framework 4.6.2 reference
+        // assemblies and the process runtime directory (empty of loose DLLs in single-file
+        // publishes). A modern .NET target takes the runtime directory first (#1331).
+        var runtimeFirst = includeRuntimeDirectory && TargetsModernDotNet(assemblyPath);
+        if (runtimeFirst)
+            AddRuntimeDirectory(candidates);
+
         var net462Dir = Net462ReferenceDirectory.Value;
         if (net462Dir != null)
             candidates.AddRange(Directory.GetFiles(net462Dir, "*.dll"));
 
-        // 4. Process runtime directory (empty of loose DLLs in single-file publishes).
-        if (includeRuntimeDirectory)
-        {
-            var runtimeDir = RuntimeEnvironment.GetRuntimeDirectory();
-            if (!string.IsNullOrEmpty(runtimeDir) && Directory.Exists(runtimeDir))
-                candidates.AddRange(Directory.GetFiles(runtimeDir, "*.dll"));
-        }
+        if (includeRuntimeDirectory && !runtimeFirst)
+            AddRuntimeDirectory(candidates);
 
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var result = new List<string>(candidates.Count);
@@ -169,6 +179,62 @@ public sealed class AssemblyExtractor : IDisposable
         }
 
         return result;
+    }
+
+    private static void AddRuntimeDirectory(List<string> candidates)
+    {
+        var runtimeDir = RuntimeEnvironment.GetRuntimeDirectory();
+        if (!string.IsNullOrEmpty(runtimeDir) && Directory.Exists(runtimeDir))
+            candidates.AddRange(Directory.GetFiles(runtimeDir, "*.dll"));
+    }
+
+    /// <summary>
+    /// First version of <c>System.Runtime</c> referenced by modern .NET (.NET Core 2.0). The
+    /// .NET Framework and .NET Standard 1.x reference <c>System.Runtime</c> 4.0 or 4.1, which
+    /// the embedded 4.6.2 facades serve.
+    /// </summary>
+    private static readonly Version ModernSystemRuntimeVersion = new(4, 2, 0, 0);
+
+    /// <summary>
+    /// Returns whether the assembly targets modern .NET (.NET Core 2.0 or later, .NET 5 or
+    /// later), judged from its core references rather than its
+    /// <c>TargetFrameworkAttribute</c>, which compilers do not always emit: no reference to
+    /// <c>mscorlib</c>, and a reference to <c>System.Private.CoreLib</c> or to
+    /// <c>System.Runtime</c> 4.2 or later. Returns <c>false</c> for .NET Framework, .NET
+    /// Standard and anything unreadable, which keeps the embedded reference assemblies first;
+    /// an unreadable file fails later with the extractor's own error.
+    /// </summary>
+    internal static bool TargetsModernDotNet(string assemblyPath)
+    {
+        try
+        {
+            using var stream = File.OpenRead(assemblyPath);
+            using var peReader = new PEReader(stream);
+            if (!peReader.HasMetadata)
+                return false;
+
+            var reader = peReader.GetMetadataReader();
+            var modern = false;
+            foreach (var handle in reader.AssemblyReferences)
+            {
+                var reference = reader.GetAssemblyReference(handle);
+                if (reader.StringComparer.Equals(reference.Name, "mscorlib", ignoreCase: true))
+                    return false;
+
+                if (reader.StringComparer.Equals(reference.Name, "System.Private.CoreLib", ignoreCase: true)
+                    || (reader.StringComparer.Equals(reference.Name, "System.Runtime", ignoreCase: true)
+                        && reference.Version >= ModernSystemRuntimeVersion))
+                {
+                    modern = true;
+                }
+            }
+
+            return modern;
+        }
+        catch (Exception ex) when (ex is BadImageFormatException or IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     /// <summary>

@@ -36,9 +36,12 @@ REFUSAL_SCRIPT = (
 # have succeeded on a pull request (skipped on a push; any other event fails).
 # The review job's comments were corrected. No job, permission, trigger or
 # secret reference changed.
+# 2026-12-01: main and develop share CI. Push paths use the previous branch tip;
+# the Codecov upload stays scoped to main and PRs targeting main.
+# The Build aggregate also rejects missing classification and skipped selected jobs.
 REVIEWED_WORKFLOW_HASHES = {
-    "build.yml": "1db7195c6d60974fc5c32f40fe01fe450ee164725cb380f1df9fc6658ef5e72a",
-    "test.yml": "118ec514ab73e1d4621edf4a7f692212f0fc680df49e6d17942356d08554b0e4",
+    "build.yml": "1ea5a418baa8b53661949060137734492f9978c0b3d4e77e45af2773063c73e6",
+    "test.yml": "9e5f15c7cd1c1a9854e433a687128063494b1d8f7536b892e15ee97583976d07",
 }
 
 
@@ -159,13 +162,39 @@ def test_automatic_build_and_test_git_contents_match_reviewed_baselines(name, ex
 def test_automatic_events_and_required_aggregate_names_are_preserved(name, aggregate):
     workflow = load_workflow(name)
     expected_events = {
-        "push": {"branches": ["main"]}, "pull_request": {"branches": ["main"]},
+        "push": {"branches": ["main", "develop"]}, "pull_request": {"branches": ["main", "develop"]},
     }
     expected_name = aggregate
     if name == "test.yml":
         expected_events["workflow_dispatch"] = {}
         expected_name = "${{ github.event_name == 'workflow_dispatch' && 'Native candidate qualification' || 'test-status' }}"
     assert workflow[event_key(workflow)] == expected_events
+    selection = next(step for step in workflow["jobs"]["changes"]["steps"]
+                     if step.get("uses", "").startswith("dorny/paths-filter@"))
+    assert selection["with"]["base"] == "${{ github.ref }}", "push selection must use the previous tip of its own branch"
     job = workflow["jobs"][aggregate]
     assert job.get("name", aggregate) == expected_name
     assert job["if"] == "always()"
+
+
+@pytest.mark.parametrize("name,events", [
+    ("credential-store-interop.yml", ("push", "pull_request")),
+    ("tui-e2e.yml", ("push", "pull_request")),
+    ("reference-cache-trust.yml", ("pull_request",)),
+    ("marketplace-listing-gate.yml", ("push",)),
+])
+def test_path_scoped_checks_cover_both_branches(name, events):
+    workflow = load_workflow(name)
+    triggers = workflow[event_key(workflow)]
+    for event in events:
+        assert triggers[event]["branches"] == ["main", "develop"]
+        assert triggers[event]["paths"], "preserve the existing scope for this specialized lane"
+    if name == "marketplace-listing-gate.yml":
+        assert set(triggers["pull_request"]) == {"paths"}, "listing PRs already run on all bases"
+
+
+def test_coverage_token_upload_stays_on_its_original_routes():
+    workflow = load_workflow("test.yml")
+    step = next(step for step in workflow["jobs"]["test"]["steps"]
+                if step.get("uses", "").startswith("codecov/codecov-action@"))
+    assert step["if"] == "github.ref == 'refs/heads/main' || github.base_ref == 'main'"
