@@ -188,9 +188,16 @@ internal sealed class SqlQueryPresenter : IDisposable
             var totalRows = 0;
             var isFirstChunk = true;
             QueryExecutionMode? executionMode = null;
+            IReadOnlyDictionary<string, QueryValue>? firstRow = null;
+            SqlQueryResultKind? resultKind = null;
 
             await foreach (var chunk in service.ExecuteStreamingAsync(request, StreamingChunkSize, queryCt))
             {
+                if (firstRow == null && chunk.Rows.Count > 0)
+                {
+                    firstRow = chunk.Rows[0];
+                }
+
                 // Capture column metadata from first chunk
                 if (isFirstChunk && chunk.Columns != null)
                 {
@@ -215,6 +222,11 @@ internal sealed class SqlQueryPresenter : IDisposable
                     executionMode = chunk.ExecutionMode;
                 }
 
+                if (chunk.IsComplete)
+                {
+                    resultKind = chunk.ResultKind;
+                }
+
                 isFirstChunk = false;
             }
 
@@ -231,7 +243,7 @@ internal sealed class SqlQueryPresenter : IDisposable
             _isExecuting = false;
 
             var modeText = executionMode == QueryExecutionMode.Tds ? " via TDS" : " via Dataverse";
-            var statusText = $"Returned {totalRows:N0} rows in {elapsedMs}ms{modeText}";
+            var statusText = FormatCompletionStatus(resultKind, totalRows, firstRow, $"{elapsedMs}ms{modeText}");
 
             ExecutionComplete?.Invoke(statusText, elapsedMs, executionMode);
 
@@ -400,6 +412,62 @@ internal sealed class SqlQueryPresenter : IDisposable
             TuiDebugLog.Log($"Load more failed: {ex.Message}");
             ErrorOccurred?.Invoke(ex.Message);
         }
+    }
+
+    /// <summary>
+    /// Reads the one-row summary an executed INSERT, UPDATE or DELETE returns: exactly the two
+    /// columns <c>affected_rows</c> and <c>failed_rows</c>, both 64-bit counts. The same shape
+    /// guard as the CLI's DML exit code, so a SELECT is not mistaken for a write.
+    /// </summary>
+    internal static bool TryReadDmlSummary(
+        IReadOnlyDictionary<string, QueryValue>? row,
+        out long affected,
+        out long failed)
+    {
+        affected = 0;
+        failed = 0;
+
+        if (row == null ||
+            row.Count != 2 ||
+            !row.TryGetValue("affected_rows", out var affectedValue) ||
+            !row.TryGetValue("failed_rows", out var failedValue) ||
+            affectedValue?.Value is not long affectedCount ||
+            failedValue?.Value is not long failedCount)
+        {
+            return false;
+        }
+
+        affected = affectedCount;
+        failed = failedCount;
+        return true;
+    }
+
+    private static string FormatRowCount(long count)
+        => count == 1 ? "1 row" : $"{count:N0} rows";
+
+    /// <summary>
+    /// The status line after a query completes. Rows affected and failed are stated only for a
+    /// single write, where the summary row is the whole result. For a script the service passes
+    /// on rows that need not describe what the script did (a last result, the joined passes of a
+    /// loop, or nothing), so the line says only that the script ran and how many rows the grid shows.
+    /// </summary>
+    private static string FormatCompletionStatus(
+        SqlQueryResultKind? resultKind,
+        int totalRows,
+        IReadOnlyDictionary<string, QueryValue>? firstRow,
+        string timing)
+    {
+        if (resultKind == SqlQueryResultKind.Script)
+            return $"Script ran in {timing}; the grid shows {FormatRowCount(totalRows)}";
+
+        if (resultKind == SqlQueryResultKind.Write
+            && totalRows == 1
+            && TryReadDmlSummary(firstRow, out var affected, out var failed))
+        {
+            return $"{FormatRowCount(affected)} affected, {failed:N0} failed in {timing}";
+        }
+
+        return $"Returned {totalRows:N0} rows in {timing}";
     }
 
     /// <summary>

@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Aligned with PPDS.Dataverse 1.5.0 in the coordinated release and refreshed direct Microsoft.Extensions dependencies to 10.0.14 (#1501, #1502). Refreshed the MSAL cache extension from 4.90.1 to 4.92.0 (#1513).
 - Updated SourceLink build tooling to 10.0.403 (#1498). The bounded-export property is an additive public API change; dependency servicing and version alignment are also included.
 
+### Fixed
+
+- `MigrationError.RecordIndex` (and `recordIndex` in the import error report) for a record that failed in bulk import is its position among the entity's records sent for import, also when the records went in more than one batch or were grouped by owner for impersonation. Before, it was the position within the record's batch (#1946).
+
 ## [1.2.2] - 2026-10-30
 
 ### Security

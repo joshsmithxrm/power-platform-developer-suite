@@ -58,7 +58,7 @@ Uniform grid of every v1.0 panel — each opens directly on an environment from 
 
 ### Profile and environment management
 
-Sidebar tree groups every authentication profile and its discovered environments. Click to switch; the status-bar indicator shows the active profile and offers a quick-pick switcher. Environment color theming applies a 3-pixel top border by type — Dev, Test, Prod — so a stray production query is hard to miss.
+Sidebar tree groups every authentication profile and its discovered environments. Clicking an environment only selects it; to change the active profile's default environment, right-click it and choose **Set as Default**, then confirm. This always changes the active profile's default, also when the row is under another profile. The status-bar indicator shows the active profile and offers a quick-pick switcher. Environment color theming applies a 3-pixel top border by type — Dev, Test, Prod — so a stray production query is hard to miss.
 
 ## The `ppds` CLI daemon
 
@@ -73,7 +73,7 @@ PPDS ships a companion MCP server — `ppds-mcp-server` — that exposes more th
 1. Install the extension from the Marketplace.
 2. Open the PPDS sidebar via the activity-bar icon.
 3. Create an authentication profile (or set the `PPDS_*` environment variables).
-4. Select an environment from the Profiles tree.
+4. Right-click an environment in the Profiles tree and choose **Set as Default**, then confirm. This sets the active profile's default environment, also when the row is under another profile. The default is shared with the PPDS CLI, TUI and MCP server; a single click on an environment only selects it.
 5. Create a new notebook and run your first query.
 
 ## Settings

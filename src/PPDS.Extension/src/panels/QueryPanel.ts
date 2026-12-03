@@ -8,9 +8,9 @@ import { handleAuthError, isAuthError } from '../utils/errorUtils.js';
 import { showErrorWithReport } from '../utils/errorNotify.js';
 import { queryDefaultTop } from '../utils/config.js';
 import {
-    type DmlConfirmation, type DmlConfirmationOptions, type DmlTarget, UNCONFIRMED_DML_SAFETY, confirmDmlExecution, describeDmlFailure,
+    type DmlConfirmation, type DmlConfirmationOptions, type DmlTarget, UNCONFIRMED_DML_SAFETY, confirmDmlExecution, describeCancelledConfirmedError, describeDmlFailure,
     dmlMayHaveApplied, dmlRefusalMessage, dmlServerMessage, dmlWriteTargets, isDmlConfirmationRequired,
-    DML_SUBMITTED_MAY_HAVE_APPLIED as SUBMITTED_MAY_HAVE_APPLIED, DML_SUBMITTED_THEN_CANCELLED as SUBMITTED_THEN_CANCELLED,
+    CANCEL_PENDING, CANCEL_PENDING_CONFIRMED, CANCEL_PENDING_LOCAL, DML_SUBMITTED_MAY_HAVE_APPLIED as SUBMITTED_MAY_HAVE_APPLIED,
 } from '../utils/dmlSafety.js';
 
 import { getNonce } from './webviewUtils.js';
@@ -72,6 +72,12 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
     }
 
     private queryCts: CancellationTokenSource | undefined;
+    /**
+     * The execution that has not ended yet, whether it is the confirmed request of a DML statement,
+     * and whether its request is still with the daemon (false once answered, for example while the
+     * profile is pinned or the confirmation is open).
+     */
+    private activeExecution: { readonly token: CancellationToken; readonly confirmed: boolean; awaitingDaemon: boolean } | undefined;
     private allRecords: Record<string, unknown>[] = [];
     private lastResult: QueryResultResponse | undefined;
     private lastSql: string | undefined;
@@ -219,7 +225,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
                 this.logWebviewError(message.error, message.stack);
                 break;
             case 'cancelQuery':
-                this.queryCts?.cancel();
+                this.cancelQuery();
                 break;
             case 'convertQuery': {
                 const { sql, toLanguage } = message;
@@ -346,6 +352,21 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
         this.updatePanelTitle(this.panelId, QueryPanel.instances.length > 1);
     }
 
+    /**
+     * Sends the cancel to the daemon and says at once that it was sent. The final text comes with
+     * the daemon's answer to the cancelled request; nothing here states an outcome.
+     */
+    private cancelQuery(): void {
+        const active = this.activeExecution;
+        const cts = this.queryCts;
+        if (!cts || cts.token.isCancellationRequested) return;
+        cts.cancel();
+        if (active?.token === cts.token) {
+            const message = !active.awaitingDaemon ? CANCEL_PENDING_LOCAL : active.confirmed ? CANCEL_PENDING_CONFIRMED : CANCEL_PENDING;
+            this.postMessage({ command: 'queryCancelling', message });
+        }
+    }
+
     /** Target of one execution: captured once, used for its request, its modal and its confirmed request. */
     private captureTarget(): CapturedQueryTarget {
         return Object.freeze({
@@ -416,6 +437,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
         const isConfirmed = confirmedTarget !== undefined;
         const target = confirmedTarget ?? this.captureTarget();
         const request = { environmentUrl: target.environmentUrl, profileName: target.profileName, profileIdentity: target.profileIdentity };
+        this.activeExecution = { token, confirmed: isConfirmed, awaitingDaemon: true };
 
         try {
             this.postMessage({ command: 'executionStarted' });
@@ -449,15 +471,18 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
                 ...(dmlFailure ? { dmlFailure } : {}),
             });
         } catch (error) {
+            // The daemon has answered: a cancel from here on has no request of this execution to wait for.
+            if (this.activeExecution?.token === token) this.activeExecution.awaitingDaemon = false;
             if (token.isCancellationRequested) {
                 // A newer execution replaced this one: it owns the webview state now. A confirmed
                 // request that was replaced still says it was submitted, in a separate notice.
+                // The daemon's answer is read: it can show the request was rejected before execution.
                 if (this.queryCts?.token !== token) {
-                    if (isConfirmed) void vscode.window.showWarningMessage(`Data Explorer: ${SUBMITTED_THEN_CANCELLED} A newer execution replaced it. Check the data before running it again.`);
+                    if (isConfirmed) void vscode.window.showWarningMessage(`Data Explorer: ${describeCancelledConfirmedError(error, 'A newer execution replaced it.')}`);
                     return;
                 }
                 if (isConfirmed) {
-                    this.postMessage({ command: 'queryError', error: `${SUBMITTED_THEN_CANCELLED} Check the data before running it again.` });
+                    this.postMessage({ command: 'queryError', error: describeCancelledConfirmedError(error) });
                 } else {
                     this.postMessage({ command: 'queryCancelled' });
                 }
@@ -505,6 +530,8 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
                 : undefined;
             const diagnostics = Array.isArray(errorData?.diagnostics) ? errorData.diagnostics : undefined;
             this.postMessage({ command: 'queryError', error: msg + submittedNote, diagnostics });
+        } finally {
+            if (this.activeExecution?.token === token) this.activeExecution = undefined;
         }
     }
 

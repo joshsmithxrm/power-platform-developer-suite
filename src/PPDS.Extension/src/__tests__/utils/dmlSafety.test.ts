@@ -7,7 +7,7 @@ import * as vscode from 'vscode';
 
 import type { QueryResultResponse } from '../../types.js';
 import {
-    confirmDmlExecution, describeDmlFailure, dmlMayHaveApplied, dmlRefusalMessage, dmlWriteTargets, isDmlConfirmationRequired, previewStatement, visibleText,
+    confirmDmlExecution, describeCancelledConfirmedError, describeDmlFailure, dmlMayHaveApplied, dmlRefusalMessage, dmlWriteTargets, isDmlConfirmationRequired, previewStatement, visibleText,
 } from '../../utils/dmlSafety.js';
 
 function response(overrides: Partial<QueryResultResponse> = {}): QueryResultResponse {
@@ -136,6 +136,25 @@ describe('dmlSafety helpers', () => {
         expect(dmlMayHaveApplied(coded('Auth.ProfileNotFound'))).toBe(false);
         expect(dmlMayHaveApplied(coded('Query.ExecutionFailed'))).toBe(true);
         expect(dmlMayHaveApplied(new Error('connection reset'))).toBe(true);
+    });
+
+    it('reads the answer to a cancelled confirmed request: rejected before execution, a daemon error, or a local error', () => {
+        expect(describeCancelledConfirmedError(new ResponseError(-32000, 'Bad SQL.', { code: 'Query.ParseError' }), 'A newer execution replaced it.'))
+            .toBe('The daemon rejected the confirmed statement before running it. A newer execution replaced it.\nDaemon (Query.ParseError): Bad SQL.');
+        expect(describeCancelledConfirmedError(new ResponseError(-32800, 'The request was cancelled.')))
+            .toBe('Cancelled after the confirmed statement was submitted: records may already have been changed. Check the data before running it again.\nDaemon: The request was cancelled.');
+        expect(describeCancelledConfirmedError(new Error('connection closed')))
+            .toBe('Cancelled after the confirmed statement was submitted: records may already have been changed. Check the data before running it again.\nError: connection closed');
+    });
+
+    it('treats safety-guard refusals as rejected before execution on the cancel path, but not the row cap', () => {
+        expect(describeCancelledConfirmedError(new ResponseError(-32000, 'Blocked.', { message: 'Blocked.', dmlBlocked: true })))
+            .toBe('The daemon rejected the confirmed statement before running it.\nDaemon: Blocked.');
+        expect(describeCancelledConfirmedError(new ResponseError(-32000, 'Shakedown.', { code: 'Safety.ShakedownActive' })))
+            .toContain('The daemon rejected the confirmed statement before running it.');
+        // No daemon raises the row cap error, so when it would be raised is not known: keep the cautious text.
+        expect(describeCancelledConfirmedError(new ResponseError(-32000, 'Cap.', { code: 'Query.DmlRowCapExceeded' })))
+            .toContain('records may already have been changed');
     });
 
     it('never labels a target without a URL as this environment, even when the bound URL is unknown', async () => {
