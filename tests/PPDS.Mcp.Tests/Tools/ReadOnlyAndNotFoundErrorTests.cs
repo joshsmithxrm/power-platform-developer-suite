@@ -128,7 +128,8 @@ public sealed class ReadOnlyAndNotFoundErrorTests
     public async Task EnvironmentVariablesGet_UnknownVariable_IsOperationNotFound()
     {
         var service = new Mock<IEnvironmentVariableService>(MockBehavior.Strict);
-        service.Setup(s => s.GetAsync("new_Missing", It.IsAny<CancellationToken>())).ReturnsAsync((EnvironmentVariableInfo?)null);
+        EnvironmentVariableInfo? none = null;
+        service.Setup(s => s.GetAsync("new_Missing", It.IsAny<CancellationToken>())).ReturnsAsync(none);
         using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(service.Object));
 
         var ex = await Assert.ThrowsAsync<McpException>(
@@ -143,7 +144,8 @@ public sealed class ReadOnlyAndNotFoundErrorTests
     public async Task ConnectionReferencesGet_UnknownReference_IsOperationNotFound()
     {
         var service = new Mock<IConnectionReferenceService>(MockBehavior.Strict);
-        service.Setup(s => s.GetAsync("new_missing", It.IsAny<CancellationToken>())).ReturnsAsync((ConnectionReferenceInfo?)null);
+        ConnectionReferenceInfo? none = null;
+        service.Setup(s => s.GetAsync("new_missing", It.IsAny<CancellationToken>())).ReturnsAsync(none);
         using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(service.Object));
 
         var ex = await Assert.ThrowsAsync<McpException>(
@@ -234,7 +236,8 @@ public sealed class ReadOnlyAndNotFoundErrorTests
     public async Task ImportJobsGet_UnknownId_IsOperationNotFound_WithTheIdInContext()
     {
         var service = new Mock<IImportJobService>(MockBehavior.Strict);
-        service.Setup(s => s.GetAsync(Guid.Parse(WebResourceId), It.IsAny<CancellationToken>())).ReturnsAsync((ImportJobInfo?)null);
+        ImportJobInfo? none = null;
+        service.Setup(s => s.GetAsync(Guid.Parse(WebResourceId), It.IsAny<CancellationToken>())).ReturnsAsync(none);
         using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(service.Object));
 
         var ex = await Assert.ThrowsAsync<McpException>(
@@ -250,7 +253,8 @@ public sealed class ReadOnlyAndNotFoundErrorTests
     public async Task PluginTracesGet_UnknownId_IsOperationNotFound_WithTheIdInContext()
     {
         var service = new Mock<IPluginTraceService>(MockBehavior.Strict);
-        service.Setup(s => s.GetAsync(Guid.Parse(WebResourceId), It.IsAny<CancellationToken>())).ReturnsAsync((PluginTraceDetail?)null);
+        PluginTraceDetail? none = null;
+        service.Setup(s => s.GetAsync(Guid.Parse(WebResourceId), It.IsAny<CancellationToken>())).ReturnsAsync(none);
         using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(service.Object));
 
         var ex = await Assert.ThrowsAsync<McpException>(
