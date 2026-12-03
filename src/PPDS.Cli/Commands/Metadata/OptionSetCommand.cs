@@ -442,8 +442,8 @@ public static class OptionSetCommand
 
             var labelResult = await authoringService.UpdateGlobalChoiceAsync(request, ct: cancellationToken);
 
-            // Global option sets aren't entity-bound; suggest publish --all.
-            const string publishHint = "ppds publish --all";
+            // #1649: a display-name or description edit (the only properties this command changes) was observed live to
+            // be visible to a published read at once, so no publish is asked for. The fields are kept for the contract.
             var previewScope = MetadataDryRunScope.Inputs.WithUncheckedGlobalChoiceName(name);
 
             if (globalOptions.IsJsonMode)
@@ -453,8 +453,8 @@ public static class OptionSetCommand
                     name,
                     updated = true,
                     dryRun,
-                    requiresPublish = !dryRun,
-                    publishHint = dryRun ? null : publishHint,
+                    requiresPublish = false,
+                    publishHint = (string?)null,
                     validationMessages = MetadataLabelNotices.ForJson(labelResult)
                 });
             }
@@ -465,7 +465,7 @@ public static class OptionSetCommand
             else
             {
                 MetadataLabelNotices.WriteWarnings(labelResult);
-                Console.Error.WriteLine($"Global option set '{name}' updated. Run '{publishHint}' to publish changes.");
+                Console.Error.WriteLine(DataverseMetadataAuthoringService.GlobalChoiceUpdatedMessage(name));
             }
 
             return ExitCodes.Success;
