@@ -58,6 +58,10 @@ Rules 3.1 to 3.3 are applied to every pull request: its description carries the 
 
 3.6 Exit codes and error codes are append-only within a major. Changing which code a command returns for an existing outcome is a breaking change, unless it moves a user error out of the internal-error code.
 
+3.7 Within a CLI major, the plugin registration file and the CSV mapping file change only additively: each value of their `version` field keeps its meaning, and a later release of the major accepts every file an earlier release of it accepted, except under 3.4. Removing a property or an accepted value, making a property required, or changing what an existing `version` value means is made only in a major ([#1747](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1747)).
+
+3.8 Each CLI release's JSON schemas for those files are published at its release tag: `https://raw.githubusercontent.com/joshsmithxrm/power-platform-developer-suite/Cli-v<version>/schemas/<name>.schema.json`. A schema's `$id`, and the `$schema` value the CLI writes into a file, are that URL for the latest CLI release, so the commit that dates a CLI release in its changelog also moves them to that release's tag (a unit test fails until it does). The CLI does not read a file's `$schema` value: a file that names another location, such as the `main`-branch URL that earlier releases wrote, is read as before.
+
 ## 4. Deprecation and removal
 
 4.1 Something in the contract is removed or changed only in a major. The release notes for that major list each removal and change in a "read before upgrading" section, with what to use instead.
@@ -111,6 +115,7 @@ The rules above are the policy. The checks below are not built yet; until one is
 | 1.6 | The release-input verifier expects exactly one tag per package on the release commit, so it refuses a stable tag that shares a commit with its candidate tags | None yet |
 | 3.1 to 3.3 | The Changelog Check reads the "Breaking" statement and the `breaking-change` label, and the release plan refuses a patch or minor plan for a package a labelled pull request changed ([RELEASE.md](RELEASE.md#breaking-changes-refuse-a-non-major-plan)); the Changelog Check is not yet a required status check, so a failure does not stop a merge | [#1789](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1789) |
 | 3.6 | The values of the exit codes are pinned by a test; the table of the codes each command returns, and the test that checks it, are not built | [#1672](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1672) |
+| 3.7 | No check compares a change to the registration or mapping schema with the schema of the previous CLI release | None yet |
 | 5.2 | The daemon has no protocol version, and the extension still falls back to `ppds` on PATH | [#1729](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1729) |
 | 5.3 | The release-input verifier checks that each internal package dependency matches that package's tag on the same commit; it does not check that the version is published | None yet |
 | 6.3 | The extension's one-time notice is not built | [#1665](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1665) |
