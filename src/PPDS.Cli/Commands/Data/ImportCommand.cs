@@ -226,39 +226,8 @@ public static class ImportCommand
                 new WhoAmIRequest(), cancellationToken);
             var currentUserId = whoAmIResponse.UserId;
 
-            UserMappingCollection? userMappings = null;
-            if (userMappingFile != null)
-            {
-                progressReporter.Report(new ProgressEventArgs
-                {
-                    Phase = MigrationPhase.Analyzing,
-                    Message = $"Loading user mappings from {userMappingFile.Name}..."
-                });
-
-                var mappingReader = new UserMappingReader();
-                userMappings = await mappingReader.ReadAsync(userMappingFile.FullName, cancellationToken);
-
-                progressReporter.Report(new ProgressEventArgs
-                {
-                    Phase = MigrationPhase.Analyzing,
-                    Message = $"Loaded {userMappings.Mappings.Count} user mapping(s)."
-                });
-            }
-            else if (stripOwnerFields)
-            {
-                // When stripping owner fields without explicit mapping, create a default mapping
-                // that will use the current user as fallback for any unresolved user references
-                userMappings = new UserMappingCollection { UseCurrentUserAsDefault = true };
-            }
-
-            if (stripOwnerFields)
-            {
-                progressReporter.Report(new ProgressEventArgs
-                {
-                    Phase = MigrationPhase.Analyzing,
-                    Message = "Owner fields will be stripped (ownerid, createdby, modifiedby, etc.)"
-                });
-            }
+            var userMappings = await LoadUserMappingsAsync(
+                userMappingFile, stripOwnerFields, progressReporter, cancellationToken);
 
             // Create streaming output manager if error report path specified
             ImportOutputManager? outputManager = null;
@@ -369,5 +338,48 @@ public static class ImportCommand
             }
             return ExitCodes.Failure;
         }
+    }
+
+    /// <summary>
+    /// Reads the user mapping file when one is given and reports whether owner fields are stripped.
+    /// Without a file there is no user mapping, with or without <c>--strip-owner-fields</c>.
+    /// </summary>
+    internal static async Task<UserMappingCollection?> LoadUserMappingsAsync(
+        FileInfo? userMappingFile,
+        bool stripOwnerFields,
+        IProgressReporter progressReporter,
+        CancellationToken cancellationToken)
+    {
+        UserMappingCollection? userMappings = null;
+        if (userMappingFile != null)
+        {
+            progressReporter.Report(new ProgressEventArgs
+            {
+                Phase = MigrationPhase.Analyzing,
+                Message = $"Loading user mappings from {userMappingFile.Name}..."
+            });
+
+            var mappingReader = new UserMappingReader();
+            userMappings = await mappingReader.ReadAsync(userMappingFile.FullName, cancellationToken);
+
+            progressReporter.Report(new ProgressEventArgs
+            {
+                Phase = MigrationPhase.Analyzing,
+                Message = $"Loaded {userMappings.Mappings.Count} user mapping(s)."
+            });
+        }
+
+        // --strip-owner-fields without a mapping file builds no mapping: it removes the owner fields,
+        // and every other lookup (to a user, a team or any record) is sent as it is in the data (#2038).
+        if (stripOwnerFields)
+        {
+            progressReporter.Report(new ProgressEventArgs
+            {
+                Phase = MigrationPhase.Analyzing,
+                Message = "Owner fields will be stripped (ownerid, createdby, modifiedby, etc.)"
+            });
+        }
+
+        return userMappings;
     }
 }

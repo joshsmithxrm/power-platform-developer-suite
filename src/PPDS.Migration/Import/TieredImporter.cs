@@ -783,6 +783,7 @@ namespace PPDS.Migration.Import
             // Prepare records: apply handlers, remap lookups, null deferred fields, filter
             var preparedRecords = new List<Entity>();
             List<Guid?>? ownerMappingList = options.ImpersonateOwners ? new List<Guid?>() : null;
+            var teamsNotImported = new TeamReferenceTally();
             foreach (var record in records)
             {
                 // Step 1: Apply record filters
@@ -861,7 +862,11 @@ namespace PPDS.Migration.Import
                 if (ownerMappingList != null)
                 {
                     Guid? mappedOwner = null;
-                    if (record.Contains("ownerid") && record["ownerid"] is EntityReference ownerRef)
+                    // Only a user owner is impersonated. A team-owned record is written as the importing
+                    // identity, with ownerid still the team: the user mapping (and its default user) is
+                    // for users, and impersonating an unrelated user would make that user the creator.
+                    if (record.Contains("ownerid") && record["ownerid"] is EntityReference ownerRef
+                        && IsSystemUserReference(ownerRef.LogicalName))
                     {
                         if (options.UserMappings!.TryGetMappedUserId(ownerRef.Id, out var mappedId))
                         {
@@ -871,9 +876,13 @@ namespace PPDS.Migration.Import
                     ownerMappingList.Add(mappedOwner);
                 }
 
-                var prepared = PrepareRecordForImport(transformed, deferredSet, fieldMetadata, idMappings, options, effectiveMode);
+                var prepared = PrepareRecordForImport(
+                    transformed, deferredSet, fieldMetadata, idMappings, options, effectiveMode,
+                    teamsNotImported, preparedRecords.Count);
                 preparedRecords.Add(prepared);
             }
+
+            ReportTeamsNotImported(entityName, teamsNotImported, warnings, progress);
 
             // Convert to array for ExecuteWithOwnerGroupingAsync
             var ownerMapping = ownerMappingList?.ToArray();
@@ -1186,7 +1195,9 @@ namespace PPDS.Migration.Import
             IReadOnlyDictionary<string, FieldValidity> fieldMetadata,
             IdMappingCollection idMappings,
             ImportOptions options,
-            ImportMode effectiveMode)
+            ImportMode effectiveMode,
+            TeamReferenceTally teamsNotImported,
+            int recordOrdinal)
         {
             var prepared = new Entity(record.LogicalName);
             prepared.Id = record.Id; // Keep original ID for mapping
@@ -1223,6 +1234,10 @@ namespace PPDS.Migration.Import
                 if (attr.Value is EntityReference er)
                 {
                     var mappedRef = RemapEntityReference(er, idMappings, options);
+                    if (IsTeamReference(er.LogicalName) && !idMappings.TryGetNewId(er.LogicalName, er.Id, out _))
+                    {
+                        teamsNotImported.Add(recordOrdinal, attr.Key, er);
+                    }
                     if (mappedRef != null)
                     {
                         prepared[attr.Key] = mappedRef;
@@ -1267,8 +1282,10 @@ namespace PPDS.Migration.Import
             IdMappingCollection idMappings,
             ImportOptions options)
         {
-            // Check if this is a user reference that should use user mapping
-            if (IsUserReference(er.LogicalName) && options.UserMappings != null)
+            // Only a reference to a user goes through the user mapping. A reference to a team is mapped
+            // like a reference to any other record below: never through the user mapping, its default
+            // user or the importing user, and its type never changes (#2038).
+            if (IsSystemUserReference(er.LogicalName) && options.UserMappings != null)
             {
                 if (options.UserMappings.TryGetMappedUserId(er.Id, out var mappedUserId))
                 {
@@ -1296,10 +1313,118 @@ namespace PPDS.Migration.Import
             return new EntityReference(er.LogicalName, er.Id);
         }
 
-        private static bool IsUserReference(string entityLogicalName)
+        private static bool IsSystemUserReference(string entityLogicalName)
         {
-            return entityLogicalName.Equals(EntityNames.SystemUser, StringComparison.OrdinalIgnoreCase) ||
-                   entityLogicalName.Equals(EntityNames.Team, StringComparison.OrdinalIgnoreCase);
+            return entityLogicalName.Equals(EntityNames.SystemUser, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool IsTeamReference(string entityLogicalName)
+        {
+            return entityLogicalName.Equals(EntityNames.Team, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Lists, without ids, the teams an entity's records reference that this import does not write.
+        /// Such a reference is sent with the source team id; if the target has no team with that id,
+        /// Dataverse rejects the record.
+        /// </summary>
+        private static void ReportTeamsNotImported(
+            string entityName,
+            TeamReferenceTally tally,
+            IWarningCollector warnings,
+            IProgressReporter progress)
+        {
+            if (tally.IsEmpty)
+            {
+                return;
+            }
+
+            const int maxTeamsShown = 10;
+            var named = tally.Teams.Where(t => !string.IsNullOrWhiteSpace(t.Name)).ToList();
+            var unnamed = tally.Teams.Where(t => string.IsNullOrWhiteSpace(t.Name)).ToList();
+
+            var parts = named
+                .OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
+                .Take(maxTeamsShown)
+                .Select(t => $"\"{t.Name}\" ({string.Join(", ", t.Fields)}; {t.RecordCount} record(s))")
+                .ToList();
+            if (named.Count > maxTeamsShown)
+            {
+                parts.Add($"{named.Count - maxTeamsShown} more named team(s)");
+            }
+
+            if (unnamed.Count > 0)
+            {
+                var unnamedRecords = unnamed.Sum(t => t.RecordCount);
+                parts.Add(unnamed.Count == 1
+                    ? $"1 team with no name in the data ({unnamedRecords} record(s))"
+                    : $"{unnamed.Count} teams with no name in the data ({unnamedRecords} record(s))");
+            }
+
+            var message =
+                $"{tally.RecordCount} record(s) reference a team that this import does not write: " +
+                $"{string.Join(", ", parts)}. A team is not resolved through the user mapping; the team " +
+                "reference was sent unchanged, and a record whose team does not exist in the target is " +
+                "rejected by Dataverse and reported as failed.";
+
+            warnings.AddWarning(new ImportWarning
+            {
+                Code = ImportWarningCodes.TeamReferenceNotImported,
+                Entity = entityName,
+                Message = message,
+                Impact = $"{tally.RecordCount} record(s) fail if the team does not exist in the target"
+            });
+
+            progress.Report(new ProgressEventArgs
+            {
+                Phase = MigrationPhase.Importing,
+                Message = $"Warning: {entityName}: {message}"
+            });
+        }
+
+        /// <summary>
+        /// The team references of one entity's records that the import does not write, by team.
+        /// Used for one entity at a time, from one thread.
+        /// </summary>
+        private sealed class TeamReferenceTally
+        {
+            private readonly HashSet<int> _records = new();
+            private readonly Dictionary<Guid, TeamEntry> _teams = new();
+
+            public bool IsEmpty => _teams.Count == 0;
+
+            public int RecordCount => _records.Count;
+
+            public IEnumerable<TeamEntry> Teams => _teams.Values;
+
+            public void Add(int recordOrdinal, string fieldName, EntityReference team)
+            {
+                _records.Add(recordOrdinal);
+                if (!_teams.TryGetValue(team.Id, out var entry))
+                {
+                    entry = new TeamEntry();
+                    _teams[team.Id] = entry;
+                }
+
+                if (string.IsNullOrWhiteSpace(entry.Name) && !string.IsNullOrWhiteSpace(team.Name))
+                {
+                    entry.Name = team.Name;
+                }
+
+                entry.Fields.Add(fieldName);
+                entry.Records.Add(recordOrdinal);
+            }
+
+            public sealed class TeamEntry
+            {
+                public string? Name { get; set; }
+
+                public SortedSet<string> Fields { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+                public HashSet<int> Records { get; } = new();
+
+                public int RecordCount => Records.Count;
+            }
         }
     }
 }
