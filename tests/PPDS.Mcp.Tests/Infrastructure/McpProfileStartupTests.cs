@@ -21,7 +21,14 @@ public sealed class McpProfileStartupTests : IDisposable
 
     public void Dispose()
     {
-        try { Directory.Delete(_directory, recursive: true); } catch (IOException) { }
+        try
+        {
+            Directory.Delete(_directory, recursive: true);
+        }
+        catch (IOException)
+        {
+            // Best effort: a temporary folder left behind does not change any test's result.
+        }
     }
 
     [Theory]

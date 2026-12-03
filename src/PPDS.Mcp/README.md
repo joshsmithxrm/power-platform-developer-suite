@@ -29,7 +29,7 @@ The server is **read-only by default**: every tool that writes (metadata authori
 `ppds_environment_variables_set`, `ppds_plugin_traces_delete`, `ppds_web_resources_publish`,
 `ppds_forms_add_field` and `ppds_forms_publish`, and SQL DML in `ppds_query_sql`) is refused
 with the error code `Environment.ReadOnly` and nothing is sent to Dataverse. To let an agent
-write, add `--allow-writes` to `args` on purpose:
+write, add `--allow-writes` to `args` on purpose (`ppds_query_sql` runs only SELECT either way):
 
 ```json
 "args": ["--profile", "Dev", "--allow-writes"]
