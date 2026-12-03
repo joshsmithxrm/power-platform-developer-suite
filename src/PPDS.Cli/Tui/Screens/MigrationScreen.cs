@@ -33,6 +33,7 @@ internal sealed class MigrationScreen : TuiScreenBase, ITuiStateCapture<Migratio
     private readonly CheckBox _skipMissingColumnsCheckBox;
     private readonly Label _importModeLabel;
     private readonly RadioGroup _importModeRadio;
+    private readonly Label _importModeHint;
     private readonly Label _exportDescriptionLabel;
     private readonly FrameView _progressFrame;
     private readonly Label _phaseLabel;
@@ -106,6 +107,13 @@ internal sealed class MigrationScreen : TuiScreenBase, ITuiStateCapture<Migratio
             DisplayMode = DisplayModeLayout.Horizontal
         };
         _importModeRadio.SelectedItem = 2;
+        _importModeHint = new Label("A table's own mode in the archive wins; a table marked skip is never written.")
+        {
+            X = 15,
+            Y = 3,
+            Width = Dim.Fill(1),
+            ColorScheme = TuiColorPalette.Dimmed
+        };
 
         // QA-IMP-1: Ensure all checkboxes have TabStop = true so they participate in Tab focus cycle.
         // QA-CRIT-1: "Im_personate owners" uses Alt+P to avoid conflict with "Import" (Alt+I).
@@ -236,7 +244,7 @@ internal sealed class MigrationScreen : TuiScreenBase, ITuiStateCapture<Migratio
         _configFrame.RemoveAll();
         _configFrame.Add(
             _dataPathLabel, _dataPathField, _dataPathHint,
-            _importModeLabel, _importModeRadio,
+            _importModeLabel, _importModeRadio, _importModeHint,
             _resolveLookupsCheckBox, _skipUnresolvedLookupsCheckBox,
             _impersonateOwnersCheckBox, _continueOnErrorCheckBox,
             _skipMissingColumnsCheckBox);
