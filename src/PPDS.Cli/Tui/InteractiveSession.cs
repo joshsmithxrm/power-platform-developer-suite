@@ -368,6 +368,17 @@ internal sealed class InteractiveSession : IAsyncDisposable
                 _beforeInteractiveAuth,
                 cancellationToken).ConfigureAwait(false);
 
+            // The factory loads the profile again from the file. If another process changed it since the session's
+            // store read it, the provider signs in as an account the identity key does not describe: refuse it.
+            if (!FactoryUsedResolvedAccount(provider, resolved))
+            {
+                await provider.DisposeAsync().ConfigureAwait(false);
+                throw new PpdsException(
+                    ErrorCodes.Auth.ProfileNotFound,
+                    $"Profile '{resolved.RequestedName}' was changed outside this TUI since it was loaded. " +
+                    "Restart the TUI to use the profile as it is now.");
+            }
+
             var entry = new CachedProvider(provider, resolved.Identity, environmentUrl);
             entry.AddAlias(resolved.RequestedName);
             _providers[cacheKey] = entry;
@@ -405,13 +416,49 @@ internal sealed class InteractiveSession : IAsyncDisposable
     }
 
     /// <summary>
+    /// Whether the provider the factory built signs in with the profile the session resolved. The factory loads the
+    /// profile again by name from the file, so a change made by another process since the session's store read the
+    /// file shows up here. A HomeAccountId only one side has is ignored: signing in fills it in for the same account.
+    /// </summary>
+    private static bool FactoryUsedResolvedAccount(ServiceProvider provider, ResolvedProfile resolved)
+    {
+        var built = provider.GetService<ResolvedConnectionInfo>()?.Profile;
+        if (built is null || resolved.Profile is null)
+        {
+            // Nothing to compare: a factory that does not report its profile, or no profile at all.
+            return true;
+        }
+
+        if (string.Equals(RpcProfileIdentity.Create(built), resolved.Identity, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (!string.IsNullOrEmpty(built.HomeAccountId) && !string.IsNullOrEmpty(resolved.Profile.HomeAccountId))
+        {
+            return false;
+        }
+
+        var builtWithout = built.Clone();
+        builtWithout.HomeAccountId = null;
+        var resolvedWithout = resolved.Profile.Clone();
+        resolvedWithout.HomeAccountId = null;
+        return string.Equals(
+            RpcProfileIdentity.Create(builtWithout),
+            RpcProfileIdentity.Create(resolvedWithout),
+            StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// Resolves the profile a binding stands for, from the session's profile store, to the sign-in identity that
     /// keys its provider. Binds the identity at the binding's first connection.
     /// </summary>
     /// <remarks>
     /// A bound binding is served only with its identity: if its name now leads to no profile or to another
     /// identity, the profile that still has the bound identity is used (it was renamed); if there is none, the
-    /// binding is refused. Nothing is ever served as a different account than the one the binding connected as.
+    /// binding is refused. The session's store does not see changes another process makes to the profiles file
+    /// (#1828); when building a new provider, the factory reads the file, and a provider for an account other than
+    /// the resolved one is refused rather than used. Providers already built keep the account they were built for.
     /// </remarks>
     private async Task<ResolvedProfile> ResolveProfileAsync(ProfileBinding binding, CancellationToken cancellationToken)
     {
@@ -422,7 +469,7 @@ internal sealed class InteractiveSession : IAsyncDisposable
         if (profile is null && requested is null)
         {
             // No profile at all: there is no identity to keep apart, and the factory reports the missing profile.
-            return new ResolvedProfile(string.Empty, string.Empty, null, null);
+            return new ResolvedProfile(string.Empty, string.Empty, null, null, null);
         }
 
         var identity = profile is null ? null : RpcProfileIdentity.Create(profile);
@@ -439,7 +486,7 @@ internal sealed class InteractiveSession : IAsyncDisposable
                     $"Profile '{requested}' no longer exists. Open a new tab to choose a profile.");
             }
 
-            return new ResolvedProfile(identity!, requested ?? string.Empty, requested, profile.DisplayIdentifier);
+            return new ResolvedProfile(identity!, requested ?? string.Empty, requested, profile.DisplayIdentifier, profile);
         }
 
         // The name no longer leads to the identity this binding connected as. Follow a rename; never another account.
@@ -449,12 +496,13 @@ internal sealed class InteractiveSession : IAsyncDisposable
             .ToList();
         if (renamed.Count == 1)
         {
-            return new ResolvedProfile(bound, requested!, renamed[0].DisplayIdentifier, renamed[0].DisplayIdentifier);
+            return new ResolvedProfile(
+                bound, requested!, renamed[0].DisplayIdentifier, renamed[0].DisplayIdentifier, renamed[0]);
         }
 
         throw new PpdsException(
             ErrorCodes.Auth.ProfileNotFound,
-            $"Profile '{requested}' was deleted or now signs in as a different account since this tab connected. " +
+            $"Profile '{requested}' was deleted, replaced, or its sign-in details changed since this tab connected. " +
             "Open a new tab to choose a profile.");
     }
 
@@ -934,13 +982,15 @@ internal sealed class InteractiveSession : IAsyncDisposable
     /// <summary>
     /// A profile resolved for a request: the sign-in identity that keys its provider (empty when there is no
     /// profile at all), the name it was requested under (empty for the session default), the name or index the
-    /// provider factory loads it by (null for the active profile), and its display identifier (null when none).
+    /// provider factory loads it by (null for the active profile), its display identifier (null when none), and the
+    /// profile as the session's store holds it (null when none).
     /// </summary>
     private readonly record struct ResolvedProfile(
         string Identity,
         string RequestedName,
         string? FactoryProfileName,
-        string? BindName);
+        string? BindName,
+        AuthProfile? Profile);
 
     /// <summary>
     /// A cached provider: the identity and environment it was built for, and the profile names it has been

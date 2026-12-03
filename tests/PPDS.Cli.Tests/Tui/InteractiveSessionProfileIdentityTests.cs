@@ -1,7 +1,9 @@
 using System.IO;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
+using PPDS.Auth.Credentials;
 using PPDS.Auth.Profiles;
+using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Query;
 using PPDS.Cli.Services.Settings;
@@ -155,7 +157,7 @@ public sealed class InteractiveSessionProfileIdentityTests : IDisposable
         var error = await RunQueryAsync(presenter);
 
         Assert.NotNull(error);
-        Assert.Contains("'dev' was deleted or now signs in as a different account", error);
+        Assert.Contains("'dev' was deleted, replaced, or its sign-in details changed", error);
         Assert.Equal(1, NamedCreations);
 
         // Loading another page of the earlier result is refused the same way.
@@ -163,7 +165,7 @@ public sealed class InteractiveSessionProfileIdentityTests : IDisposable
         presenter.ErrorOccurred += message => pageError = message;
         await presenter.LoadMoreAsync(CancellationToken.None);
         Assert.NotNull(pageError);
-        Assert.Contains("deleted or now signs in as a different account", pageError);
+        Assert.Contains("deleted, replaced, or its sign-in details changed", pageError);
         Assert.Equal(1, NamedCreations);
     }
 
@@ -178,7 +180,7 @@ public sealed class InteractiveSessionProfileIdentityTests : IDisposable
         var error = await RunQueryAsync(presenter);
 
         Assert.NotNull(error);
-        Assert.Contains("'dev' was deleted or now signs in as a different account", error);
+        Assert.Contains("'dev' was deleted, replaced, or its sign-in details changed", error);
         var unbound = await Assert.ThrowsAsync<PpdsException>(
             () => _session.GetServiceProviderAsync(Url, "dev", CancellationToken.None));
         Assert.Equal(ErrorCodes.Auth.ProfileNotFound, unbound.ErrorCode);
@@ -259,7 +261,7 @@ public sealed class InteractiveSessionProfileIdentityTests : IDisposable
 
         var error = await RunQueryAsync(presenter);
         Assert.NotNull(error);
-        Assert.Contains("deleted or now signs in as a different account", error);
+        Assert.Contains("deleted, replaced, or its sign-in details changed", error);
         Assert.Equal(1, NamedCreations);
         Assert.NotSame(alices, await _session.GetServiceProviderAsync(Url, "dev", CancellationToken.None));
         Assert.Equal(2, NamedCreations);
@@ -347,8 +349,128 @@ public sealed class InteractiveSessionProfileIdentityTests : IDisposable
 
         var error = await RunQueryAsync(presenter);
         Assert.NotNull(error);
-        Assert.Contains("deleted or now signs in as a different account", error);
+        Assert.Contains("deleted, replaced, or its sign-in details changed", error);
         Assert.NotSame(alices, await _session.GetServiceProviderAsync(Url, "dev", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task ChangeMadeByAnotherProcess_NewConnectionsForTheTab_AreRefused_NotMadeAsTheNewAccount()
+    {
+        var factory = new FileReadingFactory(_profiles.Store.FilePath);
+        await using var session = new InteractiveSession(
+            null, _profiles.Store, _envStore,
+            new TuiStateStore(Path.Combine(_profiles.TempDirectory, Guid.NewGuid().ToString("N") + ".json")), factory);
+        await SeedAsync();
+        var tab = new ProfileBinding("dev");
+        var otherTab = new ProfileBinding("dev");
+        var alices = await session.GetServiceProviderAsync(Url, tab, CancellationToken.None);
+        Assert.Same(alices, await session.GetServiceProviderAsync(Url, otherTab, CancellationToken.None));
+
+        // The CLI (another process) deletes "dev" and creates it again for Bob. The session's store does not read
+        // the file again (#1828); the factory does, as the real one does.
+        using (var otherProcess = new ProfileStore(_profiles.Store.FilePath))
+        {
+            var collection = await otherProcess.LoadAsync();
+            Assert.True(collection.RemoveByName("dev"));
+            collection.Add(Account("dev", "bob@contoso.com"));
+            await otherProcess.SaveAsync(collection);
+        }
+
+        // The connection already made stays Alice's.
+        Assert.Same(alices, await session.GetServiceProviderAsync(Url, tab, CancellationToken.None));
+
+        // A new connection for the tab, such as the cross-environment part of a query, is refused, not made as Bob.
+        var crossEnvironment = await Assert.ThrowsAsync<PpdsException>(
+            () => session.GetServiceProviderAsync(TargetUrl, tab, CancellationToken.None));
+        Assert.Equal(ErrorCodes.Auth.ProfileNotFound, crossEnvironment.ErrorCode);
+        Assert.Contains("'dev' was changed outside this TUI", crossEnvironment.UserMessage);
+
+        // Re-authenticating is refused too, and leaves nothing signed in as Bob for any tab bound to Alice.
+        var reauth = await Assert.ThrowsAsync<PpdsException>(
+            () => session.InvalidateAndReauthenticateAsync(tab, Url, CancellationToken.None));
+        Assert.Equal(ErrorCodes.Auth.ProfileNotFound, reauth.ErrorCode);
+        var other = await Assert.ThrowsAsync<PpdsException>(
+            () => session.GetServiceProviderAsync(Url, otherTab, CancellationToken.None));
+        Assert.Equal(ErrorCodes.Auth.ProfileNotFound, other.ErrorCode);
+
+        Assert.Equal(new[] { "alice@contoso.com", "bob@contoso.com", "bob@contoso.com", "bob@contoso.com" }, factory.SignedInAs);
+        Assert.All(factory.Built.Skip(1), refused => Assert.Throws<ObjectDisposedException>(
+            () => refused.GetService<ResolvedConnectionInfo>()));
+    }
+
+    [Fact]
+    public async Task HomeAccountIdFilledInByAnotherProcess_ForTheSameAccount_IsNotRefused()
+    {
+        var factory = new FileReadingFactory(_profiles.Store.FilePath);
+        await using var session = new InteractiveSession(
+            null, _profiles.Store, _envStore,
+            new TuiStateStore(Path.Combine(_profiles.TempDirectory, Guid.NewGuid().ToString("N") + ".json")), factory);
+        await SeedAsync();
+        var tab = new ProfileBinding("dev");
+        await session.GetServiceProviderAsync(Url, tab, CancellationToken.None);
+
+        // Signing in elsewhere records the account's HomeAccountId, which the session's store did not have.
+        using (var otherProcess = new ProfileStore(_profiles.Store.FilePath))
+        {
+            var collection = await otherProcess.LoadAsync();
+            collection.GetByName("dev")!.HomeAccountId = "alice-home-account";
+            await otherProcess.SaveAsync(collection);
+        }
+
+        Assert.NotNull(await session.GetServiceProviderAsync(TargetUrl, tab, CancellationToken.None));
+        Assert.Equal(new[] { "alice@contoso.com", "alice@contoso.com" }, factory.SignedInAs);
+    }
+
+    [Fact]
+    public async Task EnvironmentDetailsDialog_ForATabWhoseProfileWasReplaced_IsRefused_NotShownAsTheNewAccount()
+    {
+        await SeedAsync();
+        using var screen = new StubScreen(_session, Url) { ProfileName = "dev" };
+        await screen.ProviderAsync();
+        await DeleteAndRecreateAsync("dev", "bob@contoso.com");
+
+        // TuiShell opens the dialog with the current tab's binding; this is how the dialog connects with it.
+        var refused = await Assert.ThrowsAsync<PpdsException>(() =>
+            PPDS.Cli.Tui.Dialogs.EnvironmentDetailsDialog.ConnectAsync(_session, Url, screen.ProfileBinding, CancellationToken.None));
+
+        Assert.Equal(ErrorCodes.Auth.ProfileNotFound, refused.ErrorCode);
+        Assert.Equal(1, NamedCreations);
+    }
+
+    /// <summary>
+    /// Loads the profile again by name from the file for every provider, as the real factory
+    /// (<c>ProfileServiceFactory.CreateFromProfileAsync</c>) does, and reports it as <see cref="ResolvedConnectionInfo"/>.
+    /// </summary>
+    private sealed class FileReadingFactory : IServiceProviderFactory
+    {
+        private readonly string _filePath;
+
+        public FileReadingFactory(string filePath) => _filePath = filePath;
+
+        public List<string?> SignedInAs { get; } = new();
+
+        public List<ServiceProvider> Built { get; } = new();
+
+        public async Task<ServiceProvider> CreateAsync(
+            string? profileName,
+            string environmentUrl,
+            Action<DeviceCodeInfo>? deviceCodeCallback = null,
+            Func<Action<DeviceCodeInfo>?, PreAuthDialogResult>? beforeInteractiveAuth = null,
+            CancellationToken cancellationToken = default)
+        {
+            using var store = new ProfileStore(_filePath);
+            var collection = await store.LoadAsync(cancellationToken);
+            var profile = (profileName is null ? collection.ActiveProfile : collection.GetByNameOrIndex(profileName))
+                ?? throw new InvalidOperationException($"Profile '{profileName}' not found.");
+            SignedInAs.Add(profile.Username);
+
+            var services = new ServiceCollection();
+            services.AddSingleton(new ResolvedConnectionInfo { Profile = profile, EnvironmentUrl = environmentUrl });
+            services.AddSingleton<ISqlQueryService, FakeSqlQueryService>();
+            var provider = services.BuildServiceProvider();
+            Built.Add(provider);
+            return provider;
+        }
     }
 
     /// <summary>A screen, as every non-SQL tab gets its provider through <see cref="TuiScreenBase"/>.</summary>
