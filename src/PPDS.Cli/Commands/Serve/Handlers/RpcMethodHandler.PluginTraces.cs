@@ -317,7 +317,8 @@ public partial class RpcMethodHandler
 
     /// <summary>
     /// The filter of a delete, read strictly; nothing the caller supplied is dropped, which would widen
-    /// the delete. A property the filter does not declare is refused naming it. A string criterion
+    /// the delete. A property the filter does not declare, or gives more than once, is refused naming
+    /// it. A string criterion
     /// (type name, message name, primary entity, mode, start date, end date, correlation id) that is
     /// present must be readable: empty, whitespace or unreadable is refused naming the field; omitted
     /// (or JSON <c>null</c>, which binds the same) is absent. Dates, mode and correlation id are read by
@@ -325,6 +326,12 @@ public partial class RpcMethodHandler
     /// </summary>
     private static PluginTraceFilter MapTraceFilterForDelete(TraceDeleteFilterDto dto)
     {
+        if (dto.RepeatedProperties is { Count: > 0 } repeated)
+        {
+            throw new PpdsValidationException(repeated.Select(k => new ValidationError("filter." + k,
+                $"The filter gives filter.{k} more than once; nothing was deleted. Give each property once.")));
+        }
+
         if (dto.UnrecognisedProperties is { Count: > 0 } unrecognised)
         {
             throw new PpdsValidationException(unrecognised.Keys
@@ -663,13 +670,76 @@ public class TraceFilterDto
 /// The filter of <c>pluginTraces/delete</c>: the same properties as <see cref="TraceFilterDto"/>, plus
 /// every property it does not declare, kept so the delete can refuse it naming it (a misspelt
 /// criterion would otherwise be discarded and the delete would be broader than asked).
-/// <c>pluginTraces/list</c> keeps <see cref="TraceFilterDto"/>, which ignores them.
+/// <c>pluginTraces/list</c> keeps <see cref="TraceFilterDto"/>, which ignores them. It is read by
+/// <see cref="TraceDeleteFilterDtoConverter"/>, which also records a property name given more than once
+/// (JSON binding keeps only the last value, which would drop the earlier condition).
 /// </summary>
+[JsonConverter(typeof(TraceDeleteFilterDtoConverter))]
 public class TraceDeleteFilterDto : TraceFilterDto
 {
     /// <summary>Properties of the request's filter that this type does not declare.</summary>
     [JsonExtensionData]
     public Dictionary<string, System.Text.Json.JsonElement>? UnrecognisedProperties { get; set; }
+
+    /// <summary>Property names the request's filter gives more than once, in the order first repeated.</summary>
+    [JsonIgnore]
+    public IReadOnlyList<string>? RepeatedProperties { get; set; }
+}
+
+/// <summary>
+/// Reads the delete's filter from the raw JSON object, so that a property name given more than once is
+/// seen (and refused by the handler) instead of being bound last-wins. Everything else binds exactly as
+/// <see cref="TraceFilterDto"/> plus extension data would, with the same serializer options.
+/// </summary>
+public sealed class TraceDeleteFilterDtoConverter : JsonConverter<TraceDeleteFilterDto>
+{
+    /// <inheritdoc />
+    public override TraceDeleteFilterDto Read(ref System.Text.Json.Utf8JsonReader reader, Type typeToConvert, System.Text.Json.JsonSerializerOptions options)
+    {
+        using var document = System.Text.Json.JsonDocument.ParseValue(ref reader);
+        var root = document.RootElement;
+        if (root.ValueKind != System.Text.Json.JsonValueKind.Object)
+        {
+            throw new System.Text.Json.JsonException("The filter must be a JSON object.");
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var repeated = new List<string>();
+        foreach (var property in root.EnumerateObject())
+        {
+            if (!seen.Add(property.Name) && !repeated.Contains(property.Name, StringComparer.Ordinal))
+            {
+                repeated.Add(property.Name);
+            }
+        }
+
+        var shape = System.Text.Json.JsonSerializer.Deserialize<Shape>(root.GetRawText(), options)!;
+        return new TraceDeleteFilterDto
+        {
+            TypeName = shape.TypeName,
+            MessageName = shape.MessageName,
+            PrimaryEntity = shape.PrimaryEntity,
+            Mode = shape.Mode,
+            HasException = shape.HasException,
+            CorrelationId = shape.CorrelationId,
+            MinDurationMs = shape.MinDurationMs,
+            StartDate = shape.StartDate,
+            EndDate = shape.EndDate,
+            UnrecognisedProperties = shape.Unrecognised,
+            RepeatedProperties = repeated.Count > 0 ? repeated : null,
+        };
+    }
+
+    /// <inheritdoc />
+    public override void Write(System.Text.Json.Utf8JsonWriter writer, TraceDeleteFilterDto value, System.Text.Json.JsonSerializerOptions options)
+        => System.Text.Json.JsonSerializer.Serialize<TraceFilterDto>(writer, value, options);
+
+    // The declared properties plus extension data, without this converter.
+    private sealed class Shape : TraceFilterDto
+    {
+        [JsonExtensionData]
+        public Dictionary<string, System.Text.Json.JsonElement>? Unrecognised { get; set; }
+    }
 }
 
 // ── Metadata DTOs ────────────────────────────────────────────────────────

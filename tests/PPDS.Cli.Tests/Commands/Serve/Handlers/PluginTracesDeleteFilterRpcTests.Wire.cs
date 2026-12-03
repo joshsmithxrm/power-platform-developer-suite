@@ -49,6 +49,47 @@ public sealed partial class PluginTracesDeleteFilterRpcTests
         AssertRefusedBeforeConnecting(response, rpc, "filter." + field, allowBindingError: json == "5");
     }
 
+    // ─── A property given more than once: refused, never bound last-wins ─────────
+
+    /// <summary>
+    /// Review of #1967: a repeated name was bound last-wins, so <c>"mode":"Async","mode":null</c> dropped
+    /// the mode and every Contoso trace was deleted. Every field, repeated with null or another value.
+    /// </summary>
+    [Theory]
+    [InlineData("mode", "\"Async\"", "null")]
+    [InlineData("mode", "\"Async\"", "\"Sync\"")]
+    [InlineData("messageName", "\"Create\"", "null")]
+    [InlineData("primaryEntity", "\"account\"", "null")]
+    [InlineData("hasException", "true", "null")]
+    [InlineData("hasException", "true", "false")]
+    [InlineData("correlationId", "\"7d5b0f7e-0d5c-4bb1-9a7e-0c7f1f9d2a11\"", "null")]
+    [InlineData("minDurationMs", "100", "null")]
+    [InlineData("startDate", "\"2026-11-25T04:00:00Z\"", "null")]
+    [InlineData("endDate", "\"2026-11-25T04:00:00Z\"", "null")]
+    [InlineData("modee", "\"x\"", "\"y\"")]
+    public async Task Wire_APropertyGivenTwice_BesideAValidOne_IsRefusedNamingIt(string name, string first, string second)
+    {
+        using var rpc = await RpcFixture.CreateAsync();
+
+        var response = await SendAsync(rpc.Handler, "pluginTraces/delete",
+            "{\"filter\":{\"typeName\":\"Contoso\",\"" + name + "\":" + first + ",\"" + name + "\":" + second + "}}");
+
+        AssertRefusedBeforeConnecting(response, rpc, "filter." + name);
+    }
+
+    [Theory]
+    [InlineData("""{"filter":{"typeName":"Contoso","typeName":null,"mode":"Async"}}""")]
+    [InlineData("""{"filter":{"typeName":"Contoso","typeName":"Fabrikam"}}""")]
+    [InlineData("""{"filter":{"typeName":"Contoso","typeName":"Contoso"}}""")]
+    public async Task Wire_TheTypeNameGivenTwice_IsRefusedNamingIt(string paramsJson)
+    {
+        using var rpc = await RpcFixture.CreateAsync();
+
+        var response = await SendAsync(rpc.Handler, "pluginTraces/delete", paramsJson);
+
+        AssertRefusedBeforeConnecting(response, rpc, "filter.typeName");
+    }
+
     // ─── A value of the wrong JSON type: the binding refuses it ──────────────────
 
     [Theory]

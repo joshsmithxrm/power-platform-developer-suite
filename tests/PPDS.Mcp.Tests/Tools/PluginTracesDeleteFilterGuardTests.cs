@@ -26,7 +26,7 @@ namespace PPDS.Mcp.Tests.Tools;
 /// trace service over a faked trace table: no network.
 /// </summary>
 [Trait("Category", "Unit")]
-public sealed class PluginTracesDeleteFilterGuardTests
+public sealed partial class PluginTracesDeleteFilterGuardTests
 {
     [Theory]
     [InlineData("", null, null, null)]
@@ -45,7 +45,9 @@ public sealed class PluginTracesDeleteFilterGuardTests
         Func<Task> act = () => fixture.Tool.ExecuteAsync(
             typeName: typeName, messageName: messageName, primaryEntity: primaryEntity, errorsOnly: errorsOnly);
 
-        await act.Should().ThrowAsync<ArgumentException>().WithMessage("*At least one parameter is required*");
+        var (code, message, _) = await RefusalAsync(act);
+        code.Should().Be("Validation.RequiredField");
+        message.Should().Contain("At least one parameter is required");
         fixture.ScopesCreated.Should().Be(0);
         fixture.Table.AssertUntouched();
     }
@@ -77,9 +79,9 @@ public sealed class PluginTracesDeleteFilterGuardTests
     }
 
     /// <summary>
-    /// A blank value beside anything else is refused naming it, not dropped: dropping <c>typeName: " "</c>
-    /// beside <c>errorsOnly: true</c> deleted every trace with an exception, a wider delete than the one
-    /// asked for (the type-name condition <c>LIKE '% %'</c> was gone).
+    /// A blank value beside anything else is refused naming it. Before, an empty one was dropped from the
+    /// filter (a wider delete than the one asked for) and a whitespace one went out as a <c>LIKE</c>
+    /// condition on that whitespace; neither is what the caller meant.
     /// </summary>
     [Theory]
     [InlineData(" ", null, null, true, "typeName")]
@@ -95,7 +97,9 @@ public sealed class PluginTracesDeleteFilterGuardTests
         Func<Task> act = () => fixture.Tool.ExecuteAsync(
             typeName: typeName, messageName: messageName, primaryEntity: primaryEntity, errorsOnly: errorsOnly);
 
-        (await act.Should().ThrowAsync<ArgumentException>()).Which.ParamName.Should().Be(field);
+        var (code, _, named) = await RefusalAsync(act);
+        code.Should().Be("Validation.InvalidValue");
+        named.Should().Be(field);
         fixture.ScopesCreated.Should().Be(0);
         fixture.Table.AssertUntouched();
     }
@@ -107,7 +111,7 @@ public sealed class PluginTracesDeleteFilterGuardTests
 
         Func<Task> act = () => fixture.Tool.ExecuteAsync(ids: [Guid.NewGuid().ToString()], typeName: "");
 
-        (await act.Should().ThrowAsync<ArgumentException>()).Which.ParamName.Should().Be("typeName");
+        (await RefusalAsync(act)).Field.Should().Be("typeName");
         fixture.ScopesCreated.Should().Be(0);
         fixture.Table.AssertUntouched();
     }
@@ -119,7 +123,7 @@ public sealed class PluginTracesDeleteFilterGuardTests
 
         Func<Task> act = () => fixture.Tool.ExecuteAsync(olderThanDays: 7, typeName: " ");
 
-        (await act.Should().ThrowAsync<ArgumentException>()).Which.ParamName.Should().Be("typeName");
+        (await RefusalAsync(act)).Field.Should().Be("typeName");
         fixture.ScopesCreated.Should().Be(0);
         fixture.Table.AssertUntouched();
     }
@@ -131,7 +135,7 @@ public sealed class PluginTracesDeleteFilterGuardTests
 
         Func<Task> act = () => fixture.Tool.ExecuteAsync(ids: []);
 
-        await act.Should().ThrowAsync<ArgumentException>().WithMessage("*At least one parameter is required*");
+        (await RefusalAsync(act)).Message.Should().Contain("At least one parameter is required");
         fixture.ScopesCreated.Should().Be(0);
         fixture.Table.AssertUntouched();
     }
@@ -145,8 +149,25 @@ public sealed class PluginTracesDeleteFilterGuardTests
 
         Func<Task> act = () => fixture.Tool.ExecuteAsync(ids: [id]);
 
-        await act.Should().ThrowAsync<ArgumentException>();
+        (await RefusalAsync(act)).Field.Should().Be("ids");
+        fixture.ScopesCreated.Should().Be(0);
         fixture.Table.AssertUntouched();
+    }
+
+    /// <summary>The tool's refusal as the MCP client receives it: code, message and the field named.</summary>
+    internal static async Task<(string? Code, string? Message, string? Field)> RefusalAsync(Func<Task> act)
+    {
+        var ex = (await act.Should().ThrowAsync<ModelContextProtocol.McpException>()).Which;
+        return ParsePayload(ex.Message);
+    }
+
+    internal static (string? Code, string? Message, string? Field) ParsePayload(string json)
+    {
+        using var payload = System.Text.Json.JsonDocument.Parse(json);
+        var root = payload.RootElement;
+        string? field = root.TryGetProperty("context", out var context) && context.TryGetProperty("field", out var f)
+            ? f.GetString() : null;
+        return (root.GetProperty("errorCode").GetString(), root.GetProperty("userMessage").GetString(), field);
     }
 
     [Fact]
