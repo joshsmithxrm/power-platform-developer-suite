@@ -58,7 +58,12 @@ namespace PPDS.Migration.Import
             var stopwatch = Stopwatch.StartNew();
             var totalUpdated = 0;
             var totalFailures = 0;
+            var skipUnresolved = context.Options.SkipUnresolvedLookups;
+            var unresolvedErrors = new List<MigrationError>();
+            var pending = new List<(string EntityName, string FieldList, List<Entity> Updates)>();
 
+            // Pass 1: build every entity's updates and find unresolved lookups before anything is written,
+            // so that a run that must stop on an unresolved lookup writes no deferred lookup at all.
             foreach (var (entityName, fields) in context.Plan.DeferredFields)
             {
                 if (!context.Data.EntityData.TryGetValue(entityName, out var records))
@@ -68,7 +73,6 @@ namespace PPDS.Migration.Import
 
                 var fieldList = string.Join(", ", fields);
 
-                // Collect all updates for this entity upfront
                 var updates = new List<Entity>();
                 foreach (var record in records)
                 {
@@ -79,6 +83,7 @@ namespace PPDS.Migration.Import
 
                     var update = new Entity(entityName, newId);
                     var hasUpdates = false;
+                    List<string>? unresolved = null;
 
                     foreach (var fieldName in fields)
                     {
@@ -89,6 +94,47 @@ namespace PPDS.Migration.Import
                                 update[fieldName] = new EntityReference(er.LogicalName, mappedId);
                                 hasUpdates = true;
                             }
+                            else
+                            {
+                                (unresolved ??= new List<string>()).Add(
+                                    $"{fieldName} -> {er.LogicalName} {er.Id}");
+                            }
+                        }
+                    }
+
+                    if (unresolved != null)
+                    {
+                        if (skipUnresolved)
+                        {
+                            foreach (var lookup in unresolved)
+                            {
+                                context.Warnings.AddWarning(new ImportWarning
+                                {
+                                    Code = ImportWarningCodes.UnresolvedLookupSkipped,
+                                    Entity = entityName,
+                                    Message = $"Record {record.Id}: lookup {lookup} could not be resolved " +
+                                              "(the referenced record is not part of this import) and was left unset.",
+                                    Impact = "1 lookup left unset"
+                                });
+                            }
+                        }
+                        else
+                        {
+                            unresolvedErrors.Add(new MigrationError
+                            {
+                                Phase = MigrationPhase.ProcessingDeferredFields,
+                                EntityLogicalName = entityName,
+                                RecordId = record.Id,
+                                Message = $"Lookup {string.Join("; ", unresolved)} could not be resolved: " +
+                                          "the referenced record is not part of this import. None of the record's " +
+                                          $"deferred lookups ({fieldList}) was set; they are not part of the record's " +
+                                          "entity-phase write. " +
+                                          "To leave unresolved lookups unset instead, enable SkipUnresolvedLookups " +
+                                          "(--skip-unresolved-lookups)."
+                            });
+
+                            // The record fails: no deferred update is sent for it.
+                            continue;
                         }
                     }
 
@@ -104,6 +150,17 @@ namespace PPDS.Migration.Import
                     continue;
                 }
 
+                pending.Add((entityName, fieldList, updates));
+            }
+
+            if (unresolvedErrors.Count > 0 && !context.Options.ContinueOnError)
+            {
+                throw new UnresolvedLookupException(unresolvedErrors);
+            }
+
+            // Pass 2: write the deferred lookups.
+            foreach (var (entityName, fieldList, updates) in pending)
+            {
                 _logger?.LogDebug("Processing {Count} deferred field updates for {Entity} ({Fields})",
                     updates.Count, entityName, fieldList);
 
@@ -133,13 +190,17 @@ namespace PPDS.Migration.Import
             _logger?.LogInformation("Updated {Count} deferred field records in {Duration}ms",
                 totalUpdated, stopwatch.ElapsedMilliseconds);
 
+            // Errors holds only the records that failed because of an unresolved lookup;
+            // FailureCount also counts updates Dataverse rejected.
+            var failures = totalFailures + unresolvedErrors.Count;
             return new PhaseResult
             {
-                Success = totalFailures == 0 || context.Options.ContinueOnError,
-                RecordsProcessed = totalUpdated + totalFailures,
+                Success = failures == 0 || context.Options.ContinueOnError,
+                RecordsProcessed = totalUpdated + failures,
                 SuccessCount = totalUpdated,
-                FailureCount = totalFailures,
-                Duration = stopwatch.Elapsed
+                FailureCount = failures,
+                Duration = stopwatch.Elapsed,
+                Errors = unresolvedErrors
             };
         }
 

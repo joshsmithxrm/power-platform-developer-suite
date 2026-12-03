@@ -51,6 +51,20 @@ namespace PPDS.Migration.Import
         public TimeSpan Duration { get; set; }
 
         /// <summary>
+        /// Gets or sets the number of records that failed because a deferred lookup could not be resolved.
+        /// None of their deferred lookups was set, but their entity-phase write (which never includes
+        /// deferred lookups) is not undone and is counted in <see cref="RecordsImported"/>.
+        /// Each one has an entry in <see cref="Errors"/>.
+        /// </summary>
+        public int UnresolvedLookupFailures { get; set; }
+
+        /// <summary>
+        /// Gets or sets the number of unresolved lookups that were left unset because
+        /// <see cref="ImportOptions.SkipUnresolvedLookups"/> was true. Each one is listed in <see cref="Warnings"/>.
+        /// </summary>
+        public int UnresolvedLookupsSkipped { get; set; }
+
+        /// <summary>
         /// Gets or sets the duration of Phase 1 (entity import).
         /// </summary>
         public TimeSpan Phase1Duration { get; set; }

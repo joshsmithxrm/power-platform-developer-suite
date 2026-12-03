@@ -81,11 +81,7 @@ public static class ImportCommand
             DefaultValueFactory = _ => false
         };
 
-        var skipUnresolvedLookupsOption = new Option<bool>("--skip-unresolved-lookups")
-        {
-            Description = "Null unresolved lookups instead of failing the record [default: True] (requires --resolve-lookups)",
-            DefaultValueFactory = _ => true
-        };
+        var skipUnresolvedLookupsOption = CreateSkipUnresolvedLookupsOption();
 
         var impersonateOwnersOption = new Option<bool>("--impersonate-owners")
         {
@@ -163,6 +159,42 @@ public static class ImportCommand
         });
 
         return command;
+    }
+
+    /// <summary>
+    /// Creates the <c>--skip-unresolved-lookups</c> option shared by <c>data import</c> and <c>data copy</c>.
+    /// </summary>
+    internal static Option<bool> CreateSkipUnresolvedLookupsOption() => new("--skip-unresolved-lookups")
+    {
+        Description = "Leave a deferred (self-referencing or circular) lookup unset and list it as a warning when the record it references is not part of the import, instead of failing the record",
+        DefaultValueFactory = _ => false
+    };
+
+    /// <summary>
+    /// Lists on stderr the lookups that were left unset because --skip-unresolved-lookups was passed.
+    /// </summary>
+    internal static void WriteUnresolvedLookupWarnings(ImportResult result)
+    {
+        const int maxShown = 20;
+        var skipped = result.Warnings
+            .Where(w => w.Code == ImportWarningCodes.UnresolvedLookupSkipped)
+            .ToList();
+        if (skipped.Count == 0)
+        {
+            return;
+        }
+
+        Console.Error.WriteLine();
+        Console.Error.WriteLine($"Unresolved lookups left unset ({skipped.Count:N0}):");
+        foreach (var warning in skipped.Take(maxShown))
+        {
+            Console.Error.WriteLine($"  {warning.Entity}: {warning.Message}");
+        }
+
+        if (skipped.Count > maxShown)
+        {
+            Console.Error.WriteLine($"  ... and {skipped.Count - maxShown:N0} more (all are listed in the --error-report summary)");
+        }
     }
 
     private static async Task<int> ExecuteAsync(
@@ -335,6 +367,11 @@ public static class ImportCommand
                     Console.Error.WriteLine($"  Errors: {outputManager.ErrorsPath}");
                     Console.Error.WriteLine($"  Progress: {outputManager.ProgressPath}");
                     Console.Error.WriteLine($"  Summary: {outputManager.SummaryPath}");
+                }
+
+                if (outputFormat != OutputFormat.Json)
+                {
+                    WriteUnresolvedLookupWarnings(result);
                 }
 
                 return result.Success ? ExitCodes.Success : ExitCodes.Failure;

@@ -62,5 +62,11 @@ namespace PPDS.Migration.Progress
         /// Emitted by RelationshipProcessor when cross-environment role lookup by ID fails.
         /// </summary>
         public const string RoleMappingSkipped = "ROLE_MAPPING_SKIPPED";
+
+        /// <summary>
+        /// A lookup could not be resolved and was left unset because
+        /// <see cref="Import.ImportOptions.SkipUnresolvedLookups"/> is true. One warning per lookup.
+        /// </summary>
+        public const string UnresolvedLookupSkipped = "UNRESOLVED_LOOKUP_SKIPPED";
     }
 }

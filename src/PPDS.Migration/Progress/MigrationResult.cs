@@ -70,6 +70,19 @@ namespace PPDS.Migration.Progress
         public int? RelationshipsFailed { get; set; }
 
         /// <summary>
+        /// Gets or sets the number of records that failed because a deferred lookup could not be resolved.
+        /// They are included in <see cref="FailureCount"/>; their entity-phase write is not undone.
+        /// Only populated for import operations; null otherwise.
+        /// </summary>
+        public int? UnresolvedLookupFailures { get; set; }
+
+        /// <summary>
+        /// Gets or sets the number of unresolved lookups left unset instead of failing the record.
+        /// Only populated for import operations; null otherwise.
+        /// </summary>
+        public int? UnresolvedLookupsSkipped { get; set; }
+
+        /// <summary>
         /// Gets or sets the connection pool statistics at the end of the operation.
         /// </summary>
         public PoolStatistics? PoolStatistics { get; set; }

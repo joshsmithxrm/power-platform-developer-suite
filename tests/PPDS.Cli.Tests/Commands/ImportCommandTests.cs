@@ -113,6 +113,23 @@ public class ImportCommandTests : IDisposable
         Assert.False(option.Required);
     }
 
+    [Fact]
+    public void SkipUnresolvedLookups_IsOffByDefault_AndCanBeTurnedOn()
+    {
+        // #1709: an unresolved lookup fails the record unless --skip-unresolved-lookups is passed.
+        var option = Assert.IsType<Option<bool>>(
+            _command.Options.FirstOrDefault(o => o.Name == "--skip-unresolved-lookups"));
+        Assert.DoesNotContain("requires --resolve-lookups", option.Description);
+
+        var withoutFlag = _command.Parse($"-d \"{_tempDataFile}\"");
+        Assert.Empty(withoutFlag.Errors);
+        Assert.False(withoutFlag.GetValue(option));
+
+        var withFlag = _command.Parse($"-d \"{_tempDataFile}\" --skip-unresolved-lookups");
+        Assert.Empty(withFlag.Errors);
+        Assert.True(withFlag.GetValue(option));
+    }
+
     #endregion
 
     #region Argument Parsing Tests

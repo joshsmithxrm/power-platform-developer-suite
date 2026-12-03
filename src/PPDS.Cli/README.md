@@ -238,6 +238,7 @@ Options:
 - `--user-mapping`, `-u` - User mapping XML file
 - `--strip-owner-fields` - Let Dataverse assign current user as owner
 - `--skip-missing-columns` - Skip columns not in target environment
+- `--skip-unresolved-lookups` - Leave a deferred (self-referencing or circular) lookup unset and list it, instead of failing the record, when the record it references is not in the import (default: off; also on `data copy`)
 - `--bypass-plugins` - Bypass plugins: sync, async, or all
 - `--bypass-flows` - Bypass Power Automate flows
 - `--continue-on-error` - Continue on individual record failures
