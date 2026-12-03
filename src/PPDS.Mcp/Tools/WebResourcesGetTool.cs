@@ -32,7 +32,7 @@ public sealed class WebResourcesGetTool : McpToolBase
     public async Task<WebResourceGetResult> ExecuteAsync(
         [Description("The web resource ID (GUID) from ppds_web_resources_list")]
         string id,
-        [Description("If true, gets published content; if false, gets unpublished/draft content (default false)")]
+        [Description("If true, gets published content; if false, gets unpublished/draft content (default false). With published: false a missing web resource cannot be told from a failed read and is reported as Operation.Internal; with published: true a missing web resource is reported as WebResource.NotFound.")]
         bool published = false,
         CancellationToken cancellationToken = default)
     {
