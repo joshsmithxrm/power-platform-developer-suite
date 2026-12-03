@@ -123,6 +123,17 @@ public sealed partial class MetadataLeaseLifetimeTests
             stage, "checkout", faultFactory: () => original);
         var operation = h.Run();
         var actual = await Record.ExceptionAsync(() => operation);
+        if (stage == "publish" && kind == "cancel" && route != "status-remove") // a remove writes no label (outside #1761)
+        {
+            // #1761: the write is committed, so a cancelled publish is PUBLISH_NOT_COMPLETED, not a plain cancellation.
+            // The cancellation came while acquiring the connection, before the publish request was sent: not published.
+            Assert.Same(original, actual!.InnerException);
+            Assert.Contains("publication (--publish) was cancelled before the publish request was sent, so it is not published.", actual.Message);
+            Assert.DoesNotContain("unknown", actual.Message);
+            Assert.True(operation.IsFaulted);
+            AssertCliEnvelope(actual, MetadataErrorCodes.PublishNotCompleted, 2);
+            return;
+        }
         if (stage == "publish" && Harness.IsOptionWriteRoute(route))
         {
             // After a committed option write the publish failure is re-raised with what was written, same code/exit.

@@ -116,6 +116,11 @@ public partial class RpcMethodHandler
                     ValidationMessages = result.ValidationMessages.Select(MapValidationMessage).ToList(),
                 };
             }
+            catch (PpdsException ex) when (IsCommittedLabelWriteOutcome(ex))
+            {
+                // #1761: the write was committed; say so with its own code and message, not as an internal error.
+                throw MapPpdsToRpcException(ex);
+            }
             catch (Authoring.MetadataValidationException ex)
             {
                 return MapValidationExceptionToResponse(ex);
@@ -168,6 +173,11 @@ public partial class RpcMethodHandler
                     RequiresPublish = !dryRun,
                     PublishHint = dryRun ? null : $"ppds metadata publish {entityLogicalName}",
                 };
+            }
+            catch (PpdsException ex) when (IsCommittedLabelWriteOutcome(ex))
+            {
+                // #1761: the write was committed; say so with its own code and message, not as an internal error.
+                throw MapPpdsToRpcException(ex);
             }
             catch (Authoring.MetadataValidationException ex)
             {
@@ -296,6 +306,11 @@ public partial class RpcMethodHandler
                     ValidationMessages = result.ValidationMessages.Select(MapValidationMessage).ToList(),
                 };
             }
+            catch (PpdsException ex) when (IsCommittedLabelWriteOutcome(ex))
+            {
+                // #1761: the write was committed; say so with its own code and message, not as an internal error.
+                throw MapPpdsToRpcException(ex);
+            }
             catch (Authoring.MetadataValidationException ex)
             {
                 return MapValidationExceptionToResponse(ex);
@@ -354,6 +369,11 @@ public partial class RpcMethodHandler
                     RequiresPublish = !dryRun,
                     PublishHint = dryRun ? null : $"ppds metadata publish {entityLogicalName}",
                 };
+            }
+            catch (PpdsException ex) when (IsCommittedLabelWriteOutcome(ex))
+            {
+                // #1761: the write was committed; say so with its own code and message, not as an internal error.
+                throw MapPpdsToRpcException(ex);
             }
             catch (Authoring.MetadataValidationException ex)
             {
@@ -462,6 +482,11 @@ public partial class RpcMethodHandler
                     WasDryRun = result.WasDryRun,
                     ValidationMessages = result.ValidationMessages.Select(MapValidationMessage).ToList(),
                 };
+            }
+            catch (PpdsException ex) when (IsCommittedLabelWriteOutcome(ex))
+            {
+                // #1761: the write was committed; say so with its own code and message, not as an internal error.
+                throw MapPpdsToRpcException(ex);
             }
             catch (Authoring.MetadataValidationException ex)
             {
@@ -614,6 +639,11 @@ public partial class RpcMethodHandler
                     ValidationMessages = result.ValidationMessages.Select(MapValidationMessage).ToList(),
                 };
             }
+            catch (PpdsException ex) when (IsCommittedLabelWriteOutcome(ex))
+            {
+                // #1761: the write was committed; say so with its own code and message, not as an internal error.
+                throw MapPpdsToRpcException(ex);
+            }
             catch (Authoring.MetadataValidationException ex)
             {
                 return MapValidationExceptionToResponse(ex);
@@ -719,6 +749,11 @@ public partial class RpcMethodHandler
                     ValidationMessages = result.ValidationMessages.Select(MapValidationMessage).ToList(),
                 };
             }
+            catch (PpdsException ex) when (IsCommittedLabelWriteOutcome(ex))
+            {
+                // #1761: the write was committed; say so with its own code and message, not as an internal error.
+                throw MapPpdsToRpcException(ex);
+            }
             catch (Authoring.MetadataValidationException ex)
             {
                 return MapValidationExceptionToResponse(ex);
@@ -772,6 +807,14 @@ public partial class RpcMethodHandler
             }
         }, cancellationToken);
     }
+
+    /// <summary>
+    /// A label write that was committed but not confirmed (WRITE_NOT_CONFIRMED) or whose requested publication did not
+    /// complete (PUBLISH_NOT_COMPLETED). Its service-authored message says what was written and how to check, so it is
+    /// passed to the client with its own code instead of the redacted internal error (#1761).
+    /// </summary>
+    private static bool IsCommittedLabelWriteOutcome(PpdsException ex)
+        => ex.ErrorCode is Authoring.MetadataErrorCodes.WriteNotConfirmed or Authoring.MetadataErrorCodes.PublishNotCompleted;
 
     private static MetadataAuthoringResponse MapValidationExceptionToResponse(Authoring.MetadataValidationException ex)
     {

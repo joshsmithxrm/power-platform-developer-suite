@@ -299,12 +299,62 @@ public sealed class ColumnLabelOnlyTransitionTests(ITestOutputHelper output)
         var error = await Assert.ThrowsAsync<PpdsException>(() => h.UpdateAsync(Request("display", publish: true)));
         Assert.Equal(MetadataErrorCodes.WriteNotConfirmed, error.ErrorCode);
         Assert.Contains("was updated", error.Message);
-        Assert.Contains("could not be confirmed: the read was cancelled", error.Message);
+        // #1761: the cancellation came before the read-back was sent, so the message does not say a read was cancelled.
+        Assert.Contains("could not be confirmed: the operation was cancelled before the confirmation read was sent", error.Message);
         Assert.Contains("Publication (--publish) was not attempted.", error.Message);
         Assert.Equal(h.Token, Assert.IsAssignableFrom<OperationCanceledException>(error.InnerException).CancellationToken);
         Assert.Single(h.Requests.OfType<UpdateAttributeRequest>());
         Assert.DoesNotContain(h.Requests, r => r is PublishXmlRequest);
         Assert.Equal(1, h.CacheInvalidations);
+    }
+
+    [Theory, MemberData(nameof(AllShapes)), Trait("AC", "AC-127")]
+    public async Task ACancellationAfterTheLabelWasConfirmed_WithoutPublish_ReportsTheConfirmedUpdate(string shape)
+    {
+        // #1761 case 1: the label is written and confirmed and no publish was requested, so the update has succeeded; a
+        // cancellation that arrives now is not reported as a plain cancellation of an update that happened.
+        using var h = new ColumnLabelHarness(shape, output);
+        var reads = 0;
+        h.AfterAcknowledgement = name => { if (name == "RetrieveAttribute" && ++reads == 2) h.Cancel(); };
+        var result = await h.UpdateAsync(Request("display", publish: false));
+        Assert.NotNull(result);
+        Assert.True(h.Token.IsCancellationRequested);
+        h.AssertAcknowledged(publish: false, tableRead: shape == "guid-primary");
+    }
+
+    [Theory, MemberData(nameof(AllShapes)), Trait("AC", "AC-127")]
+    public async Task ACancelledPublishAfterTheLabelWasConfirmed_IsPublishNotCompleted(string shape)
+    {
+        // #1761 case 1: the caller cancelled while the publish request was in flight. The label is written and confirmed;
+        // whether it was published is unknown, and the message says so and names the publish command.
+        // The token is cancelled once the read-back has confirmed the label; the publish request that is then in flight
+        // ends with that cancellation.
+        using var h = new ColumnLabelHarness(shape, output) { FaultOperation = "PublishXml" };
+        h.Fault = new OperationCanceledException(h.Token);
+        var reads = 0;
+        h.AfterAcknowledgement = name => { if (name == "RetrieveAttribute" && ++reads == 2) h.Cancel(); };
+        var error = await Assert.ThrowsAsync<PpdsException>(() => h.UpdateAsync(Request("display", publish: true)));
+        Assert.Equal(MetadataErrorCodes.PublishNotCompleted, error.ErrorCode);
+        Assert.Contains($"Column '{ColumnLabelHarness.Column}' was updated on '{ColumnLabelHarness.Table}'. Its labels were confirmed.", error.Message);
+        Assert.Contains("publication (--publish) was cancelled, so whether it is published is unknown", error.Message);
+        Assert.Contains($"Run 'ppds metadata publish {ColumnLabelHarness.Table}' to publish it.", error.Message);
+        Assert.Equal(h.Token, Assert.IsAssignableFrom<OperationCanceledException>(error.InnerException).CancellationToken);
+        Assert.Single(h.Requests.OfType<PublishXmlRequest>());
+        Assert.Equal(1, h.CacheInvalidations);
+    }
+
+    [Fact, Trait("AC", "AC-127")]
+    public async Task APublishCancelledBeforeItWasSent_SaysNotPublished()
+    {
+        // The cancellation arrives while the publish waits for a connection (the fourth checkout: read, update,
+        // read-back, publish), so no publish request was sent: the change is saved and not published.
+        using var h = new ColumnLabelHarness("state", output) { FaultCheckout = 4 };
+        h.CheckoutFault = new OperationCanceledException(h.Token);
+        var error = await Assert.ThrowsAsync<PpdsException>(() => h.UpdateAsync(Request("display", publish: true)));
+        Assert.Equal(MetadataErrorCodes.PublishNotCompleted, error.ErrorCode);
+        Assert.Contains("Its labels were confirmed. The change is saved, but publication (--publish) was cancelled before the publish request was sent, so it is not published.", error.Message);
+        Assert.DoesNotContain("unknown", error.Message);
+        Assert.DoesNotContain(h.Requests, r => r is PublishXmlRequest);
     }
 
     [Theory, MemberData(nameof(AllShapes)), Trait("AC", "AC-148")]
