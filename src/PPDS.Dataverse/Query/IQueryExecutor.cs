@@ -48,20 +48,33 @@ public interface IQueryExecutor
 
     /// <summary>
     /// Executes a FetchXML query with automatic paging. With no <paramref name="maxRecords"/> it reads
-    /// every page, so the result holds every matching row; use with caution for large result sets.
+    /// every page, so the result holds every matching row.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// When <paramref name="maxRecords"/> stops the read while rows remain, the result has
-    /// <see cref="QueryResult.MoreRecords"/> set to <c>true</c>. A caller must not present such a result as
-    /// complete. <see cref="QueryResult.PagingCookie"/> and <see cref="QueryResult.PageNumber"/> then
-    /// describe the last page read, so a caller can continue with
-    /// <c>ExecuteFetchXmlAsync(fetchXml, result.PageNumber + 1, result.PagingCookie)</c>; the cookie is
-    /// null when rows of that last page were dropped to meet the cap, because continuing from it would
-    /// skip them.
+    /// The whole result is held in memory. A read with no cap holds every matching row; a caller that
+    /// cannot afford that passes <paramref name="maxRecords"/>, or pages itself with
+    /// <see cref="ExecuteFetchXmlAsync(string, int?, string?, bool, CancellationToken)"/>.
     /// </para>
     /// <para>
-    /// A query with a <c>top</c> attribute is sent once, without paging, and returns at most that many rows.
+    /// When <paramref name="maxRecords"/> stops the read while rows remain, the result has
+    /// <see cref="QueryResult.MoreRecords"/> set to <c>true</c>. A caller must not present such a result as
+    /// complete. <see cref="QueryResult.PageNumber"/> is the last page read (on any result).
+    /// The read can be continued only when <see cref="QueryResult.PagingCookie"/> is not null, with
+    /// <c>ExecuteFetchXmlAsync(fetchXml, result.PageNumber + 1, result.PagingCookie)</c>; that is the case
+    /// when the cap fell on a page boundary. When <see cref="QueryResult.MoreRecords"/> is <c>true</c> and
+    /// <see cref="QueryResult.PagingCookie"/> is null, the cap cut into a page and the read cannot be
+    /// continued from this result (asking for the next page would skip the rest of the cut page): run it
+    /// again with a larger cap or none.
+    /// </para>
+    /// <para>
+    /// A page that reports more rows but returns none, or returns the same paging cookie as the page before
+    /// it, stops the read with a <see cref="Execution.QueryExecutionException"/>
+    /// (<see cref="Execution.QueryErrorCode.ExecutionFailed"/>); the rows read so far are not returned.
+    /// </para>
+    /// <para>
+    /// A query with a <c>top</c> attribute is sent once, as written and without paging, and returns at most
+    /// that many rows; the server decides what a <c>top</c> above 5,000 does.
     /// </para>
     /// </remarks>
     /// <param name="fetchXml">The FetchXML query to execute.</param>
@@ -71,6 +84,7 @@ public interface IQueryExecutor
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The query result containing the rows read and whether more rows exist.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxRecords"/> is zero or negative.</exception>
+    /// <exception cref="Execution.QueryExecutionException">A page reported more rows but made no progress.</exception>
     Task<QueryResult> ExecuteFetchXmlAllPagesAsync(
         string fetchXml,
         int? maxRecords = null,
@@ -90,6 +104,7 @@ public interface IQueryExecutor
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The query result containing the rows read and whether more rows exist.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxRecords"/> is zero or negative.</exception>
+    /// <exception cref="Execution.QueryExecutionException">A page reported more rows but made no progress.</exception>
     Task<QueryResult> ExecuteFetchXmlAllPagesAsync(
         string fetchXml,
         int? maxRecords,

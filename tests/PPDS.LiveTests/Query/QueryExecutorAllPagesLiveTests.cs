@@ -9,19 +9,22 @@ using Xunit.Abstractions;
 namespace PPDS.LiveTests.Query;
 
 /// <summary>
-/// Read-only live check that <see cref="QueryExecutor.ExecuteFetchXmlAllPagesAsync(string, int?, System.Threading.CancellationToken)"/>
+/// Read-only live checks that <see cref="QueryExecutor.ExecuteFetchXmlAllPagesAsync(string, int?, System.Threading.CancellationToken)"/>
 /// reads every row of a table larger than one 5,000-row page, and says when a cap stopped it (#1736).
-/// It creates, updates and deletes nothing.
+/// They create, update and delete nothing.
 /// </summary>
 /// <remarks>
-/// The table is <c>PPDS_TEST_LARGE_TABLE</c> (default <c>solutioncomponent</c>). It must hold more than 5,000
-/// rows and, because the reference count is a FetchXML aggregate, no more than 50,000 (the Dataverse
-/// aggregate limit). The table's primary key must be named <c>&lt;table&gt;id</c>.
+/// The table is <c>PPDS_TEST_LARGE_TABLE</c> (default <c>solutioncomponent</c>). Its primary key must be named
+/// <c>&lt;table&gt;id</c>. The reference count is a FetchXML aggregate, so a table with more than 50,000 rows
+/// (the Dataverse aggregate limit) or with 5,000 rows or fewer skips the tests that need it, with the reason.
 /// </remarks>
 [Trait("Category", "Integration")]
 public class QueryExecutorAllPagesLiveTests : LiveTestBase
 {
     private const int PageSize = 5000;
+    private const string NoCredentials =
+        "Client secret credentials not configured. Set DATAVERSE_URL, PPDS_TEST_APP_ID, PPDS_TEST_CLIENT_SECRET, and PPDS_TEST_TENANT_ID.";
+
     private readonly ITestOutputHelper _output;
 
     public QueryExecutorAllPagesLiveTests(ITestOutputHelper output)
@@ -34,47 +37,135 @@ public class QueryExecutorAllPagesLiveTests : LiveTestBase
             ? table
             : "solutioncomponent";
 
-    [SkipIfNoClientSecret]
+    private static string IdFetch(string table, string fetchAttributes = "") =>
+        $"<fetch{fetchAttributes}><entity name='{table}'><attribute name='{table}id' /></entity></fetch>";
+
+    [SkippableFact]
     public async Task ExecuteFetchXmlAllPagesAsync_ReturnsEveryRow_OfATableLargerThanOnePage()
     {
+        Skip.IfNot(Configuration.HasClientSecretCredentials, NoCredentials);
         var table = LargeTable;
-
-        // Reference count from a FetchXML aggregate, sent straight through the SDK client:
-        // none of PPDS's paging code is involved.
-        long expected;
-        using (var client = await LiveTestHelpers.CreateServiceClientAsync(Configuration))
-        {
-            var countFetch =
-                $"<fetch aggregate='true'><entity name='{table}'>" +
-                $"<attribute name='{table}id' alias='rowcount' aggregate='count' />" +
-                "</entity></fetch>";
-            var response = await client.RetrieveMultipleAsync(new FetchExpression(countFetch));
-            expected = Convert.ToInt64(((AliasedValue)response.Entities[0]["rowcount"]).Value);
-        }
-
-        _output.WriteLine($"{table}: aggregate count {expected}");
-        expected.Should().BeGreaterThan(PageSize,
-            $"this scenario needs a table with more than {PageSize} rows; set PPDS_TEST_LARGE_TABLE to one");
+        var expected = await CountWithAggregateAsync(table);
 
         using var source = await LiveTestHelpers.CreateConnectionSourceAsync(Configuration, "AllPagesLive");
         using var pool = LiveTestHelpers.CreateConnectionPool(new[] { source });
         var executor = new QueryExecutor(pool);
-        var fetch = $"<fetch><entity name='{table}'><attribute name='{table}id' /></entity></fetch>";
+        var fetch = IdFetch(table);
 
         // Default: no cap, every page.
         var all = await executor.ExecuteFetchXmlAllPagesAsync(fetch);
-        _output.WriteLine($"ExecuteFetchXmlAllPagesAsync (no cap): {all.Count} rows, MoreRecords={all.MoreRecords}, last page {all.PageNumber}");
+        _output.WriteLine($"no cap: {all.Count} rows, MoreRecords={all.MoreRecords}, last page {all.PageNumber}");
 
-        all.Count.Should().Be((int)expected);
+        all.Count.Should().Be(expected);
         all.MoreRecords.Should().BeFalse();
-        all.Records.Select(r => r[$"{table}id"].Value).Distinct().Count().Should().Be((int)expected,
+        all.PageNumber.Should().Be((expected + PageSize - 1) / PageSize);
+        all.Records.Select(r => r[$"{table}id"].Value).Distinct().Count().Should().Be(expected,
             "no row may be read twice or skipped across page boundaries");
 
-        // An explicit cap below the row count: the result says rows remain.
+        // A cap on a page boundary: rows remain, and the cookie continues the read.
         var capped = await executor.ExecuteFetchXmlAllPagesAsync(fetch, maxRecords: PageSize);
-        _output.WriteLine($"ExecuteFetchXmlAllPagesAsync (cap {PageSize}): {capped.Count} rows, MoreRecords={capped.MoreRecords}");
+        _output.WriteLine($"cap {PageSize}: {capped.Count} rows, MoreRecords={capped.MoreRecords}, cookie present={capped.PagingCookie != null}");
 
         capped.Count.Should().Be(PageSize);
         capped.MoreRecords.Should().BeTrue();
+        capped.PagingCookie.Should().NotBeNull();
+
+        // A cap inside a page: rows remain and there is no cookie to continue from.
+        var small = await executor.ExecuteFetchXmlAllPagesAsync(fetch, maxRecords: 100);
+        _output.WriteLine($"cap 100: {small.Count} rows, MoreRecords={small.MoreRecords}, cookie present={small.PagingCookie != null}");
+
+        small.Count.Should().Be(100);
+        small.MoreRecords.Should().BeTrue();
+        small.PagingCookie.Should().BeNull();
+
+        // The options overload, on every page request.
+        var bypass = await executor.ExecuteFetchXmlAllPagesAsync(
+            fetch, maxRecords: null, new QueryExecutionOptions { BypassPlugins = true });
+        _output.WriteLine($"options overload (BypassPlugins): {bypass.Count} rows, MoreRecords={bypass.MoreRecords}");
+
+        bypass.Count.Should().Be(expected);
+        bypass.MoreRecords.Should().BeFalse();
+    }
+
+    [SkippableFact]
+    public async Task ExecuteFetchXmlAllPagesAsync_SendsATopQueryOnce_AndReturnsTopRows()
+    {
+        Skip.IfNot(Configuration.HasClientSecretCredentials, NoCredentials);
+        using var source = await LiveTestHelpers.CreateConnectionSourceAsync(Configuration, "AllPagesTopLive");
+        using var pool = LiveTestHelpers.CreateConnectionPool(new[] { source });
+        var executor = new QueryExecutor(pool);
+
+        var result = await executor.ExecuteFetchXmlAllPagesAsync(IdFetch(LargeTable, " top='10'"));
+        _output.WriteLine($"top 10: {result.Count} rows, MoreRecords={result.MoreRecords}, sent {result.ExecutedFetchXml}");
+
+        result.Count.Should().Be(10);
+        result.MoreRecords.Should().BeFalse();
+        result.ExecutedFetchXml.Should().Contain("top=\"10\"").And.NotContain("page=");
+    }
+
+    [SkippableFact]
+    public async Task ExecuteFetchXmlAllPagesAsync_TopAbove5000_RecordsWhatTheServerAnswers()
+    {
+        // Evidence only: the query is sent as written and the server decides. Nobody has observed
+        // the answer yet, so this records it rather than asserting it.
+        Skip.IfNot(Configuration.HasClientSecretCredentials, NoCredentials);
+        using var source = await LiveTestHelpers.CreateConnectionSourceAsync(Configuration, "AllPagesTop8000Live");
+        using var pool = LiveTestHelpers.CreateConnectionPool(new[] { source });
+        var executor = new QueryExecutor(pool);
+
+        try
+        {
+            var result = await executor.ExecuteFetchXmlAllPagesAsync(IdFetch(LargeTable, " top='8000'"));
+            _output.WriteLine($"top 8000: {result.Count} rows, MoreRecords={result.MoreRecords}, sent {result.ExecutedFetchXml}");
+            result.Count.Should().BeLessThanOrEqualTo(8000);
+        }
+        catch (Exception ex) when (ex is not Xunit.Sdk.XunitException)
+        {
+            _output.WriteLine($"top 8000: server refused: {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Counts the table with a FetchXML aggregate sent straight through the SDK client: none of PPDS's
+    /// paging code is involved. Skips when the table is outside 5,001 to 50,000 rows.
+    /// </summary>
+    private async Task<int> CountWithAggregateAsync(string table)
+    {
+        using var client = await LiveTestHelpers.CreateServiceClientAsync(Configuration);
+        var countFetch =
+            $"<fetch aggregate='true'><entity name='{table}'>" +
+            $"<attribute name='{table}id' alias='rowcount' aggregate='count' />" +
+            "</entity></fetch>";
+
+        EntityCollection response;
+        try
+        {
+            response = await client.RetrieveMultipleAsync(new FetchExpression(countFetch));
+        }
+        catch (Exception ex) when (IsAggregateLimitExceeded(ex))
+        {
+            Skip.If(true, $"{table} has more than 50,000 rows, so the aggregate reference count is refused; set PPDS_TEST_LARGE_TABLE to a table with 5,001 to 50,000 rows.");
+            throw;
+        }
+
+        var count = Convert.ToInt32(((AliasedValue)response.Entities[0]["rowcount"]).Value);
+        _output.WriteLine($"{table}: aggregate count {count}");
+        Skip.If(count <= PageSize,
+            $"{table} has {count} rows; this scenario needs more than {PageSize}. Set PPDS_TEST_LARGE_TABLE to a table with 5,001 to 50,000 rows.");
+        return count;
+    }
+
+    private static bool IsAggregateLimitExceeded(Exception ex)
+    {
+        for (var current = ex; current != null; current = current.InnerException)
+        {
+            if (current.Message.Contains("AggregateQueryRecordLimit", StringComparison.OrdinalIgnoreCase)
+                || current.Message.Contains("aggregate operation exceeded", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

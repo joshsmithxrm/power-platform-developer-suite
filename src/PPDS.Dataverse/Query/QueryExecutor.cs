@@ -13,6 +13,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
 using PPDS.Dataverse.Pooling;
+using PPDS.Dataverse.Query.Execution;
 
 namespace PPDS.Dataverse.Query;
 
@@ -327,6 +328,23 @@ public class QueryExecutor : IQueryExecutor
             if (hasTop || !lastPage.MoreRecords || allRecords.Count >= maxRecords)
             {
                 break;
+            }
+
+            // A page that says more rows follow must make progress; otherwise a read with no cap
+            // would never end, or would collect the same rows again until memory runs out.
+            if (lastPage.Records.Count == 0)
+            {
+                throw new QueryExecutionException(
+                    QueryErrorCode.ExecutionFailed,
+                    $"Paging stopped: page {pageNumber} of the {entityLogicalName} query returned no rows but reported that more rows follow.");
+            }
+
+            if (!string.IsNullOrEmpty(lastPage.PagingCookie)
+                && string.Equals(lastPage.PagingCookie, pagingCookie, StringComparison.Ordinal))
+            {
+                throw new QueryExecutionException(
+                    QueryErrorCode.ExecutionFailed,
+                    $"Paging stopped: page {pageNumber} of the {entityLogicalName} query returned the same paging cookie as the page before it, so the next page would repeat rows.");
             }
 
             pagingCookie = lastPage.PagingCookie;
