@@ -683,6 +683,11 @@ packages retain their existing 8/9/10 framework assets; Plugins retains net462.
 The runtime switch adds no separate runtime install requirement for native/VSIX
 users. .NET 8/9 servicing ends November 10, 2026; compatibility assets do not extend
 Microsoft support. [Lifecycle](https://devblogs.microsoft.com/dotnet/dotnet-8-9-end-of-support/).
+PPDS 2.0 keeps the net8.0 and net9.0 assets; they are dropped in a later release
+([maintainer decision](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1739#issuecomment-7020932723):
+"Keep in 2.0; drop later"). A drop follows rule 3.5 of
+[VERSIONING.md](VERSIONING.md#3-what-may-change-in-a-patch-a-minor-and-a-major):
+in a minor release only if the release before it announced the drop, otherwise in a major.
 
 Distribution builders pin SDK 10.0.115 in the existing feature band, and candidate
 validation requires runtime 10.0.15 or a later stable 10.0 patch. This addresses
