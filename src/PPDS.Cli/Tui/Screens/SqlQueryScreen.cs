@@ -428,7 +428,9 @@ internal sealed class SqlQueryScreen : TuiScreenBase, ITuiStateCapture<SqlQueryS
                 _statusLabel.Visible = true;
 
                 // The statement that asked, not the editor's text now: the dialog shows it and the retry runs it.
-                var statement = _presenter.PendingDmlStatement ?? _queryInput.Text.ToString() ?? string.Empty;
+                var statement = _presenter.PendingDmlStatement;
+                if (statement is null)
+                    return;
                 ErrorService.FireAndForget(ConfirmAndRunDmlAsync(statement), "ConfirmDml");
             });
         };
@@ -641,9 +643,18 @@ internal sealed class SqlQueryScreen : TuiScreenBase, ITuiStateCapture<SqlQueryS
     }
 
     /// <summary>
-    /// Starts a query execution via the presenter with UI spinner management.
+    /// The editor's text. Internal so tests can type a statement and then change it while a confirmation is open.
     /// </summary>
-    private void StartPresenterExecution()
+    internal string QueryText
+    {
+        get => _queryInput.Text?.ToString() ?? string.Empty;
+        set => _queryInput.Text = value;
+    }
+
+    /// <summary>
+    /// Starts a query execution via the presenter with UI spinner management (what F5 does).
+    /// </summary>
+    internal void StartPresenterExecution()
     {
         var sql = _queryInput.Text.ToString() ?? string.Empty;
 
@@ -729,10 +740,23 @@ internal sealed class SqlQueryScreen : TuiScreenBase, ITuiStateCapture<SqlQueryS
     /// <summary>
     /// Asks to confirm the statement that needs DML confirmation, naming it and the environment, and on a yes runs
     /// that statement once with the confirmation (#1733). Cancel is the default.
+    /// The target is the presenter's environment and profile, captured when the dialog opens: the presenter keeps
+    /// the environment it was created with, so after a switch the tab's own environment is not where the statement
+    /// goes. The confirmed statement runs on that same presenter.
     /// </summary>
     internal async Task ConfirmAndRunDmlAsync(string statement)
     {
-        var answer = await ConfirmWriteAsync(
+        var presenter = _presenter;
+        var environmentUrl = presenter.EnvironmentUrl;
+        var environmentName = string.Equals(EnvironmentUrl, environmentUrl, StringComparison.OrdinalIgnoreCase)
+            ? EnvironmentDisplayName
+            : null;
+        var profileName = presenter.Profile.ProfileName ?? Session.DefaultProfileName;
+
+        var answer = await ConfirmWriteToAsync(
+            environmentUrl,
+            environmentName,
+            profileName,
             "Confirm DML Operation",
             "Run this statement? It changes data.",
             "Execute",
@@ -748,8 +772,12 @@ internal sealed class SqlQueryScreen : TuiScreenBase, ITuiStateCapture<SqlQueryS
 
         TuiDebugLog.Log("User confirmed DML operation, retrying with IsConfirmed=true");
         Application.MainLoop?.Invoke(() => _statusLabel.Visible = false);
-        _presenter.ConfirmDml();
-        await _presenter.ExecuteAsync(statement, ScreenCancellation);
+        if (IsScreenClosing)
+        {
+            ReportWriteInterrupted("The confirmed SQL write", requestSent: false);
+            return;
+        }
+        await presenter.ExecuteAsync(statement, ScreenCancellation, dmlConfirmed: true);
     }
 
     /// <summary>

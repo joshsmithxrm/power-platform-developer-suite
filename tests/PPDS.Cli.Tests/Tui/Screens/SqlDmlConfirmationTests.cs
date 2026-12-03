@@ -23,11 +23,13 @@ namespace PPDS.Cli.Tests.Tui.Screens;
 public sealed class SqlDmlConfirmationTests : IDisposable
 {
     private const string Url = "https://contoso-dev.crm.dynamics.com";
+    private const string OtherUrl = "https://fabrikam-dev.crm.dynamics.com";
 
     private readonly TempProfileStore _profiles = new();
     private readonly string _tempDir;
     private readonly EnvironmentConfigStore _envConfig;
     private readonly ScriptedSqlQueryService _sql = new();
+    private readonly MockServiceProviderFactory _factory;
     private readonly InteractiveSession _session;
 
     public SqlDmlConfirmationTests()
@@ -40,13 +42,13 @@ public sealed class SqlDmlConfirmationTests : IDisposable
         _tempDir = Path.Combine(Path.GetTempPath(), "ppds-1733-sql-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(_tempDir);
         _envConfig = new EnvironmentConfigStore(Path.Combine(_tempDir, "environments.json"));
-        var factory = new MockServiceProviderFactory(services =>
+        _factory = new MockServiceProviderFactory(services =>
         {
             services.AddSingleton<ISqlQueryService>(_sql);
             return services;
         });
         _session = new InteractiveSession(null, _profiles.Store, _envConfig,
-            new TuiStateStore(Path.Combine(_tempDir, "tui-state.json")), factory);
+            new TuiStateStore(Path.Combine(_tempDir, "tui-state.json")), _factory);
         _session.UpdateDisplayedEnvironment(Url, "Contoso Dev");
     }
 
@@ -62,16 +64,23 @@ public sealed class SqlDmlConfirmationTests : IDisposable
     private sealed class RecordingPrompt : IWriteConfirmationPrompt
     {
         private readonly bool _confirm;
-        public RecordingPrompt(bool confirm) => _confirm = confirm;
+        public RecordingPrompt(bool confirm, bool acknowledge = true)
+        {
+            _confirm = confirm;
+            Acknowledge = acknowledge;
+        }
+        public bool Acknowledge { get; set; }
+        public Action? OnAsk { get; init; }
         public List<WriteConfirmationRequest> Requests { get; } = new();
 
         public Task<WriteConfirmationResult> AskAsync(WriteConfirmationRequest request)
         {
             Requests.Add(request);
+            OnAsk?.Invoke();
             var model = new WriteConfirmationModel(request);
             if (_confirm)
             {
-                model.Acknowledged = true;
+                model.Acknowledged = Acknowledge;
                 model.Press(WriteConfirmationModel.ConfirmButtonIndex);
             }
             else
@@ -164,11 +173,94 @@ public sealed class SqlDmlConfirmationTests : IDisposable
         };
         using var presenter = new SqlQueryPresenter(_session, Url);
 
-        presenter.ConfirmDml();
-        await presenter.ExecuteAsync("UPDATE account SET name = 'y' WHERE name = 'x'", screenCts.Token);
+        await presenter.ExecuteAsync("UPDATE account SET name = 'y' WHERE name = 'x'", screenCts.Token, dmlConfirmed: true);
 
         _session.GetErrorService().RecentErrors.Should().ContainSingle(e =>
             e.Message.Contains("interrupted because its tab closed") && e.Message.Contains("may already have been applied"));
+    }
+
+    [Fact]
+    public async Task ConfirmedWrite_TabClosedBeforeItWasSent_SaysNothingWasSent()
+    {
+        using var screenCts = new CancellationTokenSource();
+        screenCts.Cancel();
+        using var presenter = new SqlQueryPresenter(_session, Url);
+
+        await presenter.ExecuteAsync("UPDATE account SET name = 'y' WHERE name = 'x'", screenCts.Token, dmlConfirmed: true);
+
+        _sql.Requests.Should().BeEmpty();
+        var error = _session.GetErrorService().RecentErrors.Should().ContainSingle().Subject;
+        error.Message.Should().Contain("nothing was sent").And.NotContain("may already have been applied");
+    }
+
+    [Fact]
+    public async Task UnconfirmedRun_AfterAConfirmedOne_IsNotConfirmed()
+    {
+        // The confirmation is an argument of the one run it was given for: an F5 started while a confirmed retry
+        // runs, or after it, cannot inherit it.
+        using var presenter = new SqlQueryPresenter(_session, Url);
+
+        await presenter.ExecuteAsync("DELETE FROM account WHERE name = 'x'", CancellationToken.None, dmlConfirmed: true);
+        await presenter.ExecuteAsync("DELETE FROM contact", CancellationToken.None);
+
+        _sql.Requests.Select(r => r.DmlSafety!.IsConfirmed).Should().Equal(true, false);
+    }
+
+    [Fact]
+    public async Task ConfirmAndRunDml_AfterTheTabSwitchedEnvironment_NamesAndWritesToThePresentersEnvironment()
+    {
+        // The presenter keeps the environment it was built with; a profile or environment switch changes only the
+        // tab's. The dialog must name where the statement goes and ask for that environment's acknowledgement.
+        await _envConfig.SaveConfigAsync(Url, type: EnvironmentType.Production);
+        await _envConfig.SaveConfigAsync(OtherUrl, type: EnvironmentType.Development);
+        var prompt = new RecordingPrompt(confirm: true, acknowledge: false);
+        using var screen = new SqlQueryScreen(null, _session, Url, "Contoso Dev") { WriteConfirmationPrompt = prompt };
+        screen.EnvironmentUrl = OtherUrl;
+        screen.EnvironmentDisplayName = "Fabrikam Dev";
+        screen.ProfileName = "other-profile";
+
+        await screen.ConfirmAndRunDmlAsync("DELETE FROM account WHERE name = 'x'");
+
+        var target = prompt.Requests.Single().Target;
+        target.EnvironmentUrl.Should().Be(Url);
+        target.DescribeEnvironment().Should().NotContain("Fabrikam").And.Contain(Url);
+        target.ProfileName.Should().NotBe("other-profile");
+        target.RequiresAcknowledgement.Should().BeTrue("the presenter's environment is Production");
+        _sql.Requests.Should().BeEmpty("the Production acknowledgement was not ticked");
+
+        prompt.Acknowledge = true;
+        await screen.ConfirmAndRunDmlAsync("DELETE FROM account WHERE name = 'x'");
+
+        _sql.Requests.Should().ContainSingle().Which.DmlSafety!.IsConfirmed.Should().BeTrue();
+        _factory.CreationLog.Should().NotBeEmpty().And.OnlyContain(c => c.EnvironmentUrl == Url);
+    }
+
+    [Fact]
+    public async Task F5_ThenDmlConfirmation_RunsTheStatementThatAsked_NotTheEditorsTextAtConfirmTime()
+    {
+        _sql.OnExecute = r => r.DmlSafety!.IsConfirmed
+            ? null
+            : new PpdsException(ErrorCodes.Query.DmlConfirmationRequired, "DML operations require --confirm to execute.");
+        const string asked = "DELETE FROM account WHERE name = 'x'";
+        using var screen = new SqlQueryScreen(null, _session, Url, "Contoso Dev");
+        var prompt = new RecordingPrompt(confirm: true)
+        {
+            // The user edits the query while the confirmation is open.
+            OnAsk = () => screen.QueryText = "DELETE FROM contact",
+        };
+        screen.WriteConfirmationPrompt = prompt;
+        screen.QueryText = asked;
+
+        screen.StartPresenterExecution();
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (_sql.Requests.Count < 2 && DateTime.UtcNow < deadline)
+        {
+            Terminal.Gui.Application.MainLoop.MainIteration();
+            await Task.Delay(10);
+        }
+
+        prompt.Requests.Should().ContainSingle().Which.Details.Should().Contain("  " + asked);
+        _sql.Requests.Select(r => (r.Sql, r.DmlSafety!.IsConfirmed)).Should().Equal((asked, false), (asked, true));
     }
 
     [Fact]

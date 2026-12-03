@@ -275,6 +275,9 @@ internal sealed class WebResourcesScreen : TuiScreenBase
         var selectedRow = _table.SelectedRow;
         if (selectedRow < 0 || selectedRow >= _resources.Count) return;
         var resource = _resources[selectedRow];
+        if (IsScreenClosing) return;
+        // Captured now: the token stays usable after the tab closes and disposes its source.
+        var ct = ScreenCancellation;
 
         var answer = await ConfirmWriteAsync(
             "Publish Web Resource",
@@ -287,24 +290,27 @@ internal sealed class WebResourcesScreen : TuiScreenBase
             return;
         }
 
+        var sent = false;
         try
         {
             _statusLabel.Text = $"Publishing {resource.Name}...";
             Application.Refresh();
 
-            var provider = await GetProviderAsync(ScreenCancellation);
+            var provider = await GetProviderAsync(ct);
             var service = provider.GetRequiredService<IWebResourceService>();
 
-            var count = await service.PublishAsync([resource.Id], ScreenCancellation);
+            ct.ThrowIfCancellationRequested();
+            sent = true;
+            var count = await service.PublishAsync([resource.Id], ct);
 
-            Application.MainLoop.Invoke(() =>
+            Application.MainLoop?.Invoke(() =>
             {
                 _statusLabel.Text = $"Published {count} web resource{(count != 1 ? "s" : "")} successfully";
             });
         }
-        catch (OperationCanceledException) when (IsScreenClosing)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            ReportWriteInterrupted($"Publish of web resource '{resource.Name}'");
+            ReportWriteInterrupted($"Publish of web resource '{resource.Name}'", requestSent: sent);
         }
         catch (Exception ex)
         {
@@ -324,6 +330,10 @@ internal sealed class WebResourcesScreen : TuiScreenBase
             return;
         }
 
+        if (IsScreenClosing) return;
+        // Captured now: the token stays usable after the tab closes and disposes its source.
+        var ct = ScreenCancellation;
+
         var answer = await ConfirmWriteAsync(
             "Publish All Customizations",
             "Publish all customizations in the environment.",
@@ -336,30 +346,39 @@ internal sealed class WebResourcesScreen : TuiScreenBase
             return;
         }
 
+        var sent = false;
         var published = false;
         try
         {
             _statusLabel.Text = "Publishing all customizations...";
             Application.Refresh();
 
-            var provider = await GetProviderAsync(ScreenCancellation);
+            var provider = await GetProviderAsync(ct);
             var service = provider.GetRequiredService<IWebResourceService>();
 
-            await service.PublishAllAsync(ScreenCancellation);
+            ct.ThrowIfCancellationRequested();
+            sent = true;
+            await service.PublishAllAsync(ct);
             published = true;
+            if (ct.IsCancellationRequested)
+                return; // published; the tab closed, nothing left to show
 
-            Application.MainLoop.Invoke(() =>
+            Application.MainLoop?.Invoke(() =>
             {
                 _statusLabel.Text = "All customizations published successfully";
             });
 
             await LoadDataAsync();
         }
-        catch (OperationCanceledException) when (IsScreenClosing && !published)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested && !published)
         {
-            ReportWriteInterrupted("Publish of all customizations");
+            ReportWriteInterrupted("Publish of all customizations", requestSent: sent);
         }
         catch (OperationCanceledException) { /* screen closing */ }
+        catch (Exception) when (published && ct.IsCancellationRequested)
+        {
+            // Published; the tab closed while the list reloaded. Not a failed publish.
+        }
         catch (Exception ex)
         {
             Application.MainLoop.Invoke(() =>

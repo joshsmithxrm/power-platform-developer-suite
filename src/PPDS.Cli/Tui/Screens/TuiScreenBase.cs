@@ -137,29 +137,62 @@ internal abstract class TuiScreenBase : ITuiScreen
 
     /// <summary>
     /// Asks the user to confirm a write to this screen's environment (#1733). The dialog names the environment, the
-    /// profile and the environment's protection; Cancel is the default; a Production, Test or untyped environment
-    /// needs the acknowledgement ticked. Returns cancelled when the screen has no environment.
+    /// profile and the environment's protection; Cancel is the default; an environment whose protection is Production or
+    /// Test, or that has no saved type, needs the acknowledgement ticked. Returns cancelled when the screen has no
+    /// environment.
     /// </summary>
     /// <param name="title">Dialog title.</param>
     /// <param name="summary">What will change, in one sentence.</param>
     /// <param name="confirmLabel">Label of the button that performs the write.</param>
     /// <param name="details">Further lines: counts, the statement, what is or is not removed.</param>
     /// <param name="optionLabel">An extra choice that widens the write (a cascade), off by default.</param>
-    protected async Task<WriteConfirmationResult> ConfirmWriteAsync(
+    protected Task<WriteConfirmationResult> ConfirmWriteAsync(
+        string title,
+        string summary,
+        string confirmLabel,
+        IReadOnlyList<string>? details = null,
+        string? optionLabel = null)
+        => ConfirmWriteToAsync(
+            EnvironmentUrl,
+            EnvironmentDisplayName,
+            ProfileName ?? Session.DefaultProfileName,
+            title,
+            summary,
+            confirmLabel,
+            details,
+            optionLabel);
+
+    /// <summary>
+    /// Asks the user to confirm a write to the given environment and profile, for a write whose target is not the
+    /// screen's current one (the SQL presenter keeps the environment it was created with). The same dialog as
+    /// <see cref="ConfirmWriteAsync"/>.
+    /// </summary>
+    /// <param name="environmentUrl">The environment the write goes to.</param>
+    /// <param name="environmentName">Its display name, or null to use the saved label.</param>
+    /// <param name="profileName">The profile the write runs as.</param>
+    /// <param name="title">Dialog title.</param>
+    /// <param name="summary">What will change, in one sentence.</param>
+    /// <param name="confirmLabel">Label of the button that performs the write.</param>
+    /// <param name="details">Further lines.</param>
+    /// <param name="optionLabel">An extra choice that widens the write, off by default.</param>
+    protected async Task<WriteConfirmationResult> ConfirmWriteToAsync(
+        string? environmentUrl,
+        string? environmentName,
+        string? profileName,
         string title,
         string summary,
         string confirmLabel,
         IReadOnlyList<string>? details = null,
         string? optionLabel = null)
     {
-        if (EnvironmentUrl is null)
+        if (environmentUrl is null || IsScreenClosing)
             return WriteConfirmationResult.Cancelled;
 
         var target = await WriteTarget.ResolveAsync(
             Session.EnvironmentConfigService,
-            EnvironmentUrl,
-            EnvironmentDisplayName,
-            ProfileName ?? Session.DefaultProfileName,
+            environmentUrl,
+            environmentName,
+            profileName,
             ScreenCancellation);
 
         return await WriteConfirmationPrompt.AskAsync(
@@ -167,12 +200,22 @@ internal abstract class TuiScreenBase : ITuiScreen
     }
 
     /// <summary>
-    /// Reports a confirmed write that was cancelled because its tab closed: some of it may already be in the
-    /// environment. Reported to the session's error service, which outlives the tab (#1733).
+    /// Reports a confirmed write that was cancelled because its tab closed, to the session's error service, which
+    /// outlives the tab (#1733). Once a request was sent some of it may already be in the environment; before that,
+    /// nothing was sent.
     /// </summary>
     /// <param name="operation">What was running, for example "Import" or "Unregister of step 'X'".</param>
-    protected void ReportWriteInterrupted(string operation)
+    /// <param name="requestSent">Whether any request for the write had been sent.</param>
+    protected void ReportWriteInterrupted(string operation, bool requestSent)
     {
+        if (!requestSent)
+        {
+            ErrorService.ReportError(
+                $"{operation} was cancelled because its tab closed; nothing was sent.",
+                context: "Write.Interrupted");
+            return;
+        }
+
         var where = EnvironmentDisplayName ?? EnvironmentUrl ?? "the environment";
         ErrorService.ReportError(
             $"{operation} was interrupted because its tab closed. Part of it may already have been applied to " +

@@ -294,25 +294,45 @@ internal sealed class MigrationScreen : TuiScreenBase, ITuiStateCapture<Migratio
     /// </summary>
     internal async Task StartImportAsync(string dataPath)
     {
-        if (_confirmingImport || _operationState == MigrationOperationState.Running) return;
+        if (_confirmingImport || _operationState == MigrationOperationState.Running || IsScreenClosing) return;
+        // Captured now: the token stays usable after the tab closes and disposes its source.
+        var screenCt = ScreenCancellation;
         _confirmingImport = true;
-        bool confirmed;
+        ConfirmedImport? confirmed;
         try
         {
-            confirmed = await ConfirmImportAsync(dataPath);
+            confirmed = await ConfirmImportAsync(dataPath, screenCt);
         }
         finally
         {
             _confirmingImport = false;
         }
 
-        if (!confirmed)
+        if (confirmed is null)
         {
-            SetStatus("Import cancelled. Nothing was written.");
+            if (!screenCt.IsCancellationRequested)
+                SetStatus("Import cancelled. Nothing was written.");
             return;
         }
-        await RunImportAsync(dataPath);
+        await RunImportAsync(confirmed, screenCt);
     }
+
+    /// <summary>
+    /// What the user confirmed: the records read for the dialog and the options it showed. The import writes exactly
+    /// these, so a change to the file or to the options while the dialog is open changes nothing (#1733).
+    /// </summary>
+    internal sealed record ConfirmedImport(MigrationData Data, ImportOptions Options);
+
+    /// <summary>The import options as the screen's controls set them now.</summary>
+    private ImportOptions ReadImportOptions() => new()
+    {
+        Mode = SelectedImportMode,
+        ResolveExternalLookups = _resolveLookupsCheckBox.Checked,
+        SkipUnresolvedLookups = _skipUnresolvedLookupsCheckBox.Checked,
+        ImpersonateOwners = _impersonateOwnersCheckBox.Checked,
+        ContinueOnError = _continueOnErrorCheckBox.Checked,
+        SkipMissingColumns = _skipMissingColumnsCheckBox.Checked
+    };
 
     private void SetStatus(string text)
     {
@@ -334,48 +354,53 @@ internal sealed class MigrationScreen : TuiScreenBase, ITuiStateCapture<Migratio
 
     /// <summary>
     /// Reads the data file's record counts and asks to confirm the import, naming the environment, the profile, the
-    /// counts and the options that change what is written (#1733). Returns false when the user cancels or the file
-    /// cannot be read; nothing is written then.
+    /// counts and the options that change what is written (#1733). The records and options are captured here and are
+    /// what the import writes. Returns null when the user cancels or the file cannot be read; nothing is written then.
     /// </summary>
-    internal async Task<bool> ConfirmImportAsync(string dataPath)
+    internal async Task<ConfirmedImport?> ConfirmImportAsync(string dataPath, CancellationToken screenCt)
     {
         MigrationData data;
         try
         {
             SetStatus("Reading data file...");
-            var provider = await GetProviderAsync(ScreenCancellation);
+            var provider = await GetProviderAsync(screenCt);
             var dataReader = provider.GetRequiredService<ICmtDataReader>();
-            data = await dataReader.ReadAsync(dataPath, cancellationToken: ScreenCancellation);
+            data = await dataReader.ReadAsync(dataPath, cancellationToken: screenCt);
         }
         catch (OperationCanceledException)
         {
-            return false;
+            return null;
         }
         catch (Exception ex)
         {
             ErrorService.ReportError("Could not read the data file", ex, "Migration.Import.Read");
             SetStatus("Could not read the data file. Nothing was written.");
-            return false;
+            return null;
         }
 
+        var options = ReadImportOptions();
         var answer = await ConfirmWriteAsync(
             "Confirm Import",
             $"Import {data.TotalRecordCount:N0} record(s) of {data.EntityData.Count} table(s) from {Path.GetFileName(dataPath)}.",
             "Import",
-            BuildImportDetails(data, SelectedImportMode, _impersonateOwnersCheckBox.Checked, _continueOnErrorCheckBox.Checked));
+            BuildImportDetails(data, options));
 
-        return answer.Confirmed;
+        return answer.Confirmed ? new ConfirmedImport(data, options) : null;
     }
 
     /// <summary>The per-table counts and the options that change what an import writes.</summary>
-    internal static IReadOnlyList<string> BuildImportDetails(
-        MigrationData data, ImportMode mode, bool impersonateOwners, bool continueOnError)
+    internal static IReadOnlyList<string> BuildImportDetails(MigrationData data, ImportOptions options)
     {
         const int maxTables = 8;
+        static string YesNo(bool value) => value ? "yes" : "no";
         var lines = new List<string>
         {
-            $"Mode: {mode}. Impersonate owners: {(impersonateOwners ? "yes" : "no")}. " +
-                $"Continue on error: {(continueOnError ? "yes" : "no")}.",
+            $"Mode: {options.Mode}. Impersonate owners: {YesNo(options.ImpersonateOwners)}. " +
+                $"Continue on error: {YesNo(options.ContinueOnError)}.",
+            $"Skip missing columns: {YesNo(options.SkipMissingColumns)}. " +
+                $"Resolve external lookups: {YesNo(options.ResolveExternalLookups)}. " +
+                $"Skip unresolved lookups: {YesNo(options.SkipUnresolvedLookups)}.",
+            "These records, read from the file now, are what is imported; the file is not read again.",
         };
 
         var relationships = data.RelationshipData.Values.Sum(list => list.Count);
@@ -437,37 +462,40 @@ internal sealed class MigrationScreen : TuiScreenBase, ITuiStateCapture<Migratio
         }
     }
 
-    private async Task RunImportAsync(string dataPath)
+    /// <summary>
+    /// Imports exactly what the user confirmed: the records read for the dialog, with the options it showed. The file
+    /// is not read again, so it does not matter whether it changed on disk meanwhile (#1733).
+    /// </summary>
+    private async Task RunImportAsync(ConfirmedImport confirmed, CancellationToken screenCt)
     {
         BeginOperation();
         var reporter = CreateProgressReporter();
+        var sent = false;
 
         try
         {
-            var provider = await GetProviderAsync(ScreenCancellation);
+            var provider = await GetProviderAsync(screenCt);
             var importer = provider.GetRequiredService<IImporter>();
+            var graphBuilder = provider.GetRequiredService<IDependencyGraphBuilder>();
+            var planBuilder = provider.GetRequiredService<IExecutionPlanBuilder>();
 
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(
-                ScreenCancellation, _operationCts!.Token);
+                screenCt, _operationCts!.Token);
 
-            var importMode = SelectedImportMode;
-
-            var options = new ImportOptions
-            {
-                Mode = importMode,
-                ResolveExternalLookups = _resolveLookupsCheckBox.Checked,
-                SkipUnresolvedLookups = _skipUnresolvedLookupsCheckBox.Checked,
-                ImpersonateOwners = _impersonateOwnersCheckBox.Checked,
-                ContinueOnError = _continueOnErrorCheckBox.Checked,
-                SkipMissingColumns = _skipMissingColumnsCheckBox.Checked
-            };
+            var graph = graphBuilder.Build(confirmed.Data.Schema);
+            var plan = planBuilder.Build(graph, confirmed.Data.Schema);
 
             reporter.OperationName = "Import";
-            var result = await importer.ImportAsync(dataPath, options, reporter, linkedCts.Token);
+            linkedCts.Token.ThrowIfCancellationRequested();
+            sent = true;
+            var result = await importer.ImportAsync(confirmed.Data, plan, confirmed.Options, reporter, linkedCts.Token);
 
             // The importer can return early, without throwing, once its token is cancelled.
-            if (IsScreenClosing)
-                ReportWriteInterrupted("Import");
+            if (screenCt.IsCancellationRequested)
+            {
+                ReportWriteInterrupted("Import", requestSent: sent);
+                return;
+            }
 
             Application.MainLoop?.Invoke(() =>
             {
@@ -489,8 +517,11 @@ internal sealed class MigrationScreen : TuiScreenBase, ITuiStateCapture<Migratio
         catch (OperationCanceledException)
         {
             // Closing the tab cancels the import; records already sent stay written (#1733).
-            if (IsScreenClosing)
-                ReportWriteInterrupted("Import");
+            if (screenCt.IsCancellationRequested)
+            {
+                ReportWriteInterrupted("Import", requestSent: sent);
+                return;
+            }
             Application.MainLoop?.Invoke(() => CompleteOperation(MigrationOperationState.Cancelled));
         }
         catch (Exception ex)

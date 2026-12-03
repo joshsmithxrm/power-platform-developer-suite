@@ -5,8 +5,8 @@ namespace PPDS.Cli.Tui.Dialogs;
 /// <summary>
 /// The confirmation every TUI write shows before it runs (#1733): it names the environment, the profile and what
 /// will change; Cancel is the first, focused and default button, so Enter on a fresh dialog cancels; an option that
-/// widens the write (a cascade) is a separate check box, off by default; a Production, Test or untyped environment
-/// needs the acknowledgement ticked before the confirm button does anything.
+/// widens the write (a cascade) is a separate check box, off by default; an environment whose protection is Production
+/// or Test, or that has no saved type, needs the acknowledgement ticked before the confirm button does anything.
 /// </summary>
 internal sealed class WriteConfirmationDialog : TuiDialog
 {

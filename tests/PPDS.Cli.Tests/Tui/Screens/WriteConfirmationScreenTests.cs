@@ -6,12 +6,15 @@ using PPDS.Auth.Profiles;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Plugins.Registration;
 using PPDS.Cli.Services;
+using PPDS.Cli.Services.Metadata.Authoring;
 using PPDS.Cli.Services.WebResources;
 using PPDS.Cli.Services.Settings;
 using PPDS.Cli.Tests.Mocks;
 using PPDS.Cli.Tui;
 using PPDS.Cli.Tui.Dialogs;
 using PPDS.Cli.Tui.Screens;
+using PPDS.Dataverse.Metadata.Authoring;
+using PPDS.Migration.Analysis;
 using PPDS.Migration.Formats;
 using PPDS.Migration.Import;
 using PPDS.Migration.Models;
@@ -42,6 +45,10 @@ public sealed class WriteConfirmationScreenTests : IDisposable
     private readonly Mock<IWebResourceService> _webResources = new();
     private readonly Mock<ICmtDataReader> _dataReader = new();
     private readonly Mock<IImporter> _importer = new();
+    private readonly Mock<IDependencyGraphBuilder> _graphBuilder = new();
+    private readonly Mock<IExecutionPlanBuilder> _planBuilder = new();
+    private readonly ExecutionPlan _plan = new();
+    private readonly Mock<IMetadataAuthoringService> _metadata = new();
     private readonly InteractiveSession _session;
 
     public WriteConfirmationScreenTests()
@@ -67,6 +74,9 @@ public sealed class WriteConfirmationScreenTests : IDisposable
             services.AddSingleton(_webResources.Object);
             services.AddSingleton(_dataReader.Object);
             services.AddSingleton(_importer.Object);
+            services.AddSingleton(_graphBuilder.Object);
+            services.AddSingleton(_planBuilder.Object);
+            services.AddSingleton(_metadata.Object);
             return services;
         });
 
@@ -294,6 +304,15 @@ public sealed class WriteConfirmationScreenTests : IDisposable
         }
     };
 
+    private void VerifyNoImport()
+    {
+        _importer.Verify(i => i.ImportAsync(It.IsAny<string>(), It.IsAny<ImportOptions>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()), Times.Never);
+        _importer.Verify(i => i.ImportAsync(It.IsAny<MigrationData>(), It.IsAny<ExecutionPlan>(), It.IsAny<ImportOptions>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    private void SetUpPlan()
+        => _planBuilder.Setup(b => b.Build(It.IsAny<DependencyGraph>(), It.IsAny<MigrationSchema>())).Returns(_plan);
+
     [Fact]
     public async Task Import_DefaultButton_DoesNotImport()
     {
@@ -306,22 +325,70 @@ public sealed class WriteConfirmationScreenTests : IDisposable
         await screen.StartImportAsync("data.zip");
 
         prompt.Requests.Should().ContainSingle();
-        _importer.Verify(i => i.ImportAsync(It.IsAny<string>(), It.IsAny<ImportOptions>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()), Times.Never);
+        VerifyNoImport();
     }
 
     [Fact]
-    public async Task Import_Confirm_Imports()
+    public async Task Import_Confirm_ImportsTheRecordsAndOptionsTheDialogShowed_WithoutReadingTheFileAgain()
     {
         await SetTypeAsync(EnvironmentType.Development);
+        var shown = Data();
         _dataReader.Setup(r => r.ReadAsync(It.IsAny<string>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Data());
-        _importer.Setup(i => i.ImportAsync(It.IsAny<string>(), It.IsAny<ImportOptions>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(shown);
+        SetUpPlan();
+        ImportOptions? imported = null;
+        _importer.Setup(i => i.ImportAsync(It.IsAny<MigrationData>(), It.IsAny<ExecutionPlan>(), It.IsAny<ImportOptions>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()))
+            .Callback<MigrationData, ExecutionPlan, ImportOptions?, IProgressReporter?, CancellationToken>((_, _, o, _, _) => imported = o)
             .ReturnsAsync(new ImportResult());
         using var screen = new MigrationScreen(_session, Url) { WriteConfirmationPrompt = ModelPrompt.Confirm() };
 
         await screen.StartImportAsync("data.zip");
 
-        _importer.Verify(i => i.ImportAsync("data.zip", It.IsAny<ImportOptions>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()), Times.Once);
+        // One read, for the dialog; the import writes that data, so a change to the file afterwards cannot reach it.
+        _dataReader.Verify(r => r.ReadAsync(It.IsAny<string>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()), Times.Once);
+        _importer.Verify(i => i.ImportAsync(shown, _plan, It.IsAny<ImportOptions>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()), Times.Once);
+        _importer.Verify(i => i.ImportAsync(It.IsAny<string>(), It.IsAny<ImportOptions>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()), Times.Never);
+        imported!.Mode.Should().Be(ImportMode.Upsert);
+    }
+
+    [Fact]
+    public void ImportDetails_ShowEveryOptionThatChangesWhatIsWritten()
+    {
+        var details = MigrationScreen.BuildImportDetails(Data(), new ImportOptions
+        {
+            Mode = ImportMode.Create,
+            ImpersonateOwners = true,
+            ContinueOnError = false,
+            SkipMissingColumns = true,
+            ResolveExternalLookups = true,
+            SkipUnresolvedLookups = false,
+        });
+
+        details[0].Should().Be("Mode: Create. Impersonate owners: yes. Continue on error: no.");
+        details[1].Should().Be("Skip missing columns: yes. Resolve external lookups: yes. Skip unresolved lookups: no.");
+    }
+
+    [Fact]
+    public async Task Import_TabClosedAfterConfirmingButBeforeSending_SaysNothingWasSent()
+    {
+        await SetTypeAsync(EnvironmentType.Development);
+        _dataReader.Setup(r => r.ReadAsync(It.IsAny<string>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Data());
+        SetUpPlan();
+        MigrationScreen? screen = null;
+        var prompt = new ModelPrompt(m =>
+        {
+            m.Acknowledged = true;
+            m.Press(WriteConfirmationModel.ConfirmButtonIndex);
+            screen!.Dispose(); // the tab closes as the dialog closes
+        });
+        screen = new MigrationScreen(_session, Url) { WriteConfirmationPrompt = prompt };
+
+        await screen.StartImportAsync("data.zip");
+
+        VerifyNoImport();
+        var error = _session.GetErrorService().RecentErrors.Should().ContainSingle().Subject;
+        error.Message.Should().Contain("nothing was sent").And.NotContain("may already have been applied");
     }
 
     [Fact]
@@ -342,7 +409,7 @@ public sealed class WriteConfirmationScreenTests : IDisposable
         request.Target.DescribeEnvironment().Should().Be($"Contoso Dev ({Url})");
         request.Target.ProfileName.Should().Be("dev-profile");
         request.Target.RequiresAcknowledgement.Should().BeTrue();
-        _importer.Verify(i => i.ImportAsync(It.IsAny<string>(), It.IsAny<ImportOptions>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()), Times.Never);
+        VerifyNoImport();
     }
 
     [Fact]
@@ -356,7 +423,7 @@ public sealed class WriteConfirmationScreenTests : IDisposable
         await screen.StartImportAsync("missing.zip");
 
         prompt.Requests.Should().BeEmpty();
-        _importer.Verify(i => i.ImportAsync(It.IsAny<string>(), It.IsAny<ImportOptions>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()), Times.Never);
+        VerifyNoImport();
     }
 
     // ── Publish all ──
@@ -374,5 +441,129 @@ public sealed class WriteConfirmationScreenTests : IDisposable
         request.Title.Should().Be("Publish All Customizations");
         request.Target.EnvironmentUrl.Should().Be(Url);
         _webResources.Verify(s => s.PublishAllAsync(It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task PublishAll_TabClosedAfterConfirmingButBeforeSending_SaysNothingWasSent()
+    {
+        await SetTypeAsync(EnvironmentType.Development);
+        WebResourcesScreen? screen = null;
+        var prompt = new ModelPrompt(m =>
+        {
+            m.Press(WriteConfirmationModel.ConfirmButtonIndex);
+            screen!.Dispose();
+        });
+        screen = new WebResourcesScreen(_session, Url) { WriteConfirmationPrompt = prompt };
+
+        await screen.PublishAllAsync();
+
+        _webResources.Verify(s => s.PublishAllAsync(It.IsAny<CancellationToken>()), Times.Never);
+        _session.GetErrorService().RecentErrors.Should().ContainSingle()
+            .Which.Message.Should().Contain("nothing was sent").And.NotContain("Failed");
+    }
+
+    [Fact]
+    public async Task Unregister_TabClosedAfterConfirmingButBeforeSending_SaysNothingWasSent_NotFailedToUnregister()
+    {
+        await SetTypeAsync(EnvironmentType.Development);
+        PluginRegistrationScreen? screen = null;
+        var prompt = new ModelPrompt(m =>
+        {
+            m.Press(WriteConfirmationModel.ConfirmButtonIndex);
+            screen!.Dispose();
+        });
+        screen = PluginScreen(prompt);
+
+        await screen.UnregisterAsync(Node("assembly"));
+
+        _registration.Verify(s => s.UnregisterAssemblyAsync(It.IsAny<Guid>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+        var error = _session.GetErrorService().RecentErrors.Should().ContainSingle().Subject;
+        error.Message.Should().Contain("nothing was sent").And.NotContain("Failed to unregister");
+    }
+
+    [Fact]
+    public async Task Unregister_TabClosedWhileTheUnregisterRuns_IsReportedAsPossiblyApplied()
+    {
+        await SetTypeAsync(EnvironmentType.Development);
+        PluginRegistrationScreen? screen = null;
+        _registration.Setup(s => s.UnregisterAssemblyAsync(It.IsAny<Guid>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .Returns<Guid, bool, CancellationToken>((_, _, ct) =>
+            {
+                screen!.Dispose(); // the tab closes while the unregister runs
+                ct.ThrowIfCancellationRequested();
+                return Task.FromResult(new UnregisterResult());
+            });
+        screen = PluginScreen(ModelPrompt.Confirm());
+
+        await screen.UnregisterAsync(Node("assembly"));
+
+        _session.GetErrorService().RecentErrors.Should().ContainSingle()
+            .Which.Message.Should().Contain("may already have been applied");
+    }
+
+    // ── Metadata delete ──
+
+    private MetadataExplorerScreen MetadataScreen(IWriteConfirmationPrompt prompt)
+        => new(_session, Url) { WriteConfirmationPrompt = prompt };
+
+    [Fact]
+    public async Task MetadataDelete_DefaultButton_DeletesNothing_ForEveryKind()
+    {
+        await SetTypeAsync(EnvironmentType.Development);
+        var prompt = ModelPrompt.PressDefault();
+        using var screen = MetadataScreen(prompt);
+
+        await screen.DeleteColumnAsync("account", "new_score");
+        await screen.DeleteRelationshipAsync("new_account_contact");
+        await screen.DeleteKeyAsync("account", "new_accountkey");
+        await screen.DeleteGlobalChoiceAsync("new_region");
+
+        prompt.Requests.Should().HaveCount(4);
+        _metadata.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task MetadataDelete_Dialog_NamesEnvironmentProfileAndProtection_AndNeedsTheAcknowledgementOnProduction()
+    {
+        await SetTypeAsync(EnvironmentType.Production);
+        var prompt = ModelPrompt.ConfirmWithoutAcknowledgement();
+        using var screen = MetadataScreen(prompt);
+
+        await screen.DeleteColumnAsync("account", "new_score");
+
+        var request = prompt.Requests.Single();
+        request.Title.Should().Be("Delete Column");
+        request.Summary.Should().Be("Delete column 'new_score'.");
+        request.ConfirmLabel.Should().Be("Delete");
+        request.Target.DescribeEnvironment().Should().Be($"Contoso Dev ({Url})");
+        request.Target.ProfileName.Should().Be("dev-profile");
+        request.Target.RequiresAcknowledgement.Should().BeTrue();
+        new WriteConfirmationModel(request).Message.Should().Contain("Protection:");
+        _metadata.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task MetadataDelete_Confirmed_DeletesExactlyTheNamedItem()
+    {
+        await SetTypeAsync(EnvironmentType.Development);
+        using var screen = MetadataScreen(ModelPrompt.Confirm());
+
+        await screen.DeleteColumnAsync("account", "new_score");
+        await screen.DeleteRelationshipAsync("new_account_contact");
+        await screen.DeleteKeyAsync("account", "new_accountkey");
+        await screen.DeleteGlobalChoiceAsync("new_region");
+
+        _metadata.Verify(s => s.DeleteColumnAsync(
+            It.Is<DeleteColumnRequest>(r => r.EntityLogicalName == "account" && r.ColumnLogicalName == "new_score"),
+            It.IsAny<IMetadataAuthoringProgressReporter?>(), It.IsAny<CancellationToken>()), Times.Once);
+        _metadata.Verify(s => s.DeleteRelationshipAsync(
+            It.Is<DeleteRelationshipRequest>(r => r.SchemaName == "new_account_contact"),
+            It.IsAny<IMetadataAuthoringProgressReporter?>(), It.IsAny<CancellationToken>()), Times.Once);
+        _metadata.Verify(s => s.DeleteKeyAsync(
+            It.Is<DeleteKeyRequest>(r => r.EntityLogicalName == "account" && r.KeyLogicalName == "new_accountkey"),
+            It.IsAny<IMetadataAuthoringProgressReporter?>(), It.IsAny<CancellationToken>()), Times.Once);
+        _metadata.Verify(s => s.DeleteGlobalChoiceAsync(
+            It.Is<DeleteGlobalChoiceRequest>(r => r.Name == "new_region"),
+            It.IsAny<IMetadataAuthoringProgressReporter?>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 }

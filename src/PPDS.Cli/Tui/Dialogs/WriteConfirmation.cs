@@ -17,8 +17,9 @@ internal sealed record WriteTarget(
     bool ProtectionUnreadable = false)
 {
     /// <summary>
-    /// A Production, Test or untyped environment needs an explicit acknowledgement before a write, as the CLI needs
-    /// <c>--confirm-env</c>; a Development environment needs only the confirmation itself.
+    /// An environment whose protection is Production or Test, or that has no saved type, needs an explicit
+    /// acknowledgement before a write, as the CLI needs <c>--confirm-env</c>; one with Development protection (any
+    /// saved type other than Production, unless its protection is set) needs only the confirmation itself.
     /// </summary>
     public bool RequiresAcknowledgement => Protection != ProtectionLevel.Development;
 
