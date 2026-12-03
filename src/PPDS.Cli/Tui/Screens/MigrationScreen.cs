@@ -282,8 +282,112 @@ internal sealed class MigrationScreen : TuiScreenBase, ITuiStateCapture<Migratio
                 _statusLabel.Text = "Data path is required.";
                 return;
             }
-            await RunImportAsync(dataPath);
+
+            await StartImportAsync(dataPath);
         }
+    }
+
+    private bool _confirmingImport;
+
+    /// <summary>
+    /// Ctrl+Enter in Import mode: asks first (<see cref="ConfirmImportAsync"/>) and imports only on a yes (#1733).
+    /// </summary>
+    internal async Task StartImportAsync(string dataPath)
+    {
+        if (_confirmingImport || _operationState == MigrationOperationState.Running) return;
+        _confirmingImport = true;
+        bool confirmed;
+        try
+        {
+            confirmed = await ConfirmImportAsync(dataPath);
+        }
+        finally
+        {
+            _confirmingImport = false;
+        }
+
+        if (!confirmed)
+        {
+            SetStatus("Import cancelled. Nothing was written.");
+            return;
+        }
+        await RunImportAsync(dataPath);
+    }
+
+    private void SetStatus(string text)
+    {
+        if (Application.MainLoop is { } mainLoop)
+            mainLoop.Invoke(() => _statusLabel.Text = text);
+        else
+            _statusLabel.Text = text;
+    }
+
+    /// <summary>The import mode the radio group selects.</summary>
+    private ImportMode SelectedImportMode => _importModeRadio.SelectedItem switch
+    {
+        0 => ImportMode.Create,
+        1 => ImportMode.Update,
+        2 => ImportMode.Upsert,
+        3 => ImportMode.Skip,
+        _ => ImportMode.Upsert
+    };
+
+    /// <summary>
+    /// Reads the data file's record counts and asks to confirm the import, naming the environment, the profile, the
+    /// counts and the options that change what is written (#1733). Returns false when the user cancels or the file
+    /// cannot be read; nothing is written then.
+    /// </summary>
+    internal async Task<bool> ConfirmImportAsync(string dataPath)
+    {
+        MigrationData data;
+        try
+        {
+            SetStatus("Reading data file...");
+            var provider = await GetProviderAsync(ScreenCancellation);
+            var dataReader = provider.GetRequiredService<ICmtDataReader>();
+            data = await dataReader.ReadAsync(dataPath, cancellationToken: ScreenCancellation);
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        catch (Exception ex)
+        {
+            ErrorService.ReportError("Could not read the data file", ex, "Migration.Import.Read");
+            SetStatus("Could not read the data file. Nothing was written.");
+            return false;
+        }
+
+        var answer = await ConfirmWriteAsync(
+            "Confirm Import",
+            $"Import {data.TotalRecordCount:N0} record(s) of {data.EntityData.Count} table(s) from {Path.GetFileName(dataPath)}.",
+            "Import",
+            BuildImportDetails(data, SelectedImportMode, _impersonateOwnersCheckBox.Checked, _continueOnErrorCheckBox.Checked));
+
+        return answer.Confirmed;
+    }
+
+    /// <summary>The per-table counts and the options that change what an import writes.</summary>
+    internal static IReadOnlyList<string> BuildImportDetails(
+        MigrationData data, ImportMode mode, bool impersonateOwners, bool continueOnError)
+    {
+        const int maxTables = 8;
+        var lines = new List<string>
+        {
+            $"Mode: {mode}. Impersonate owners: {(impersonateOwners ? "yes" : "no")}. " +
+                $"Continue on error: {(continueOnError ? "yes" : "no")}.",
+        };
+
+        var relationships = data.RelationshipData.Values.Sum(list => list.Count);
+        if (relationships > 0)
+            lines.Add($"Many-to-many associations: {relationships:N0} group(s)");
+
+        foreach (var (table, records) in data.EntityData.OrderByDescending(e => e.Value.Count).ThenBy(e => e.Key).Take(maxTables))
+            lines.Add($"  {table}: {records.Count:N0}");
+        if (data.EntityData.Count > maxTables)
+            lines.Add($"  ... and {data.EntityData.Count - maxTables} more table(s)");
+
+        return lines;
     }
 
     private async Task RunExportAsync(string schemaPath, string outputPath)
@@ -346,14 +450,7 @@ internal sealed class MigrationScreen : TuiScreenBase, ITuiStateCapture<Migratio
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(
                 ScreenCancellation, _operationCts!.Token);
 
-            var importMode = _importModeRadio.SelectedItem switch
-            {
-                0 => ImportMode.Create,
-                1 => ImportMode.Update,
-                2 => ImportMode.Upsert,
-                3 => ImportMode.Skip,
-                _ => ImportMode.Upsert
-            };
+            var importMode = SelectedImportMode;
 
             var options = new ImportOptions
             {
@@ -367,6 +464,10 @@ internal sealed class MigrationScreen : TuiScreenBase, ITuiStateCapture<Migratio
 
             reporter.OperationName = "Import";
             var result = await importer.ImportAsync(dataPath, options, reporter, linkedCts.Token);
+
+            // The importer can return early, without throwing, once its token is cancelled.
+            if (IsScreenClosing)
+                ReportWriteInterrupted("Import");
 
             Application.MainLoop?.Invoke(() =>
             {
@@ -387,6 +488,9 @@ internal sealed class MigrationScreen : TuiScreenBase, ITuiStateCapture<Migratio
         }
         catch (OperationCanceledException)
         {
+            // Closing the tab cancels the import; records already sent stay written (#1733).
+            if (IsScreenClosing)
+                ReportWriteInterrupted("Import");
             Application.MainLoop?.Invoke(() => CompleteOperation(MigrationOperationState.Cancelled));
         }
         catch (Exception ex)

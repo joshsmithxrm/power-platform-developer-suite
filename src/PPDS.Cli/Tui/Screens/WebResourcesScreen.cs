@@ -276,12 +276,16 @@ internal sealed class WebResourcesScreen : TuiScreenBase
         if (selectedRow < 0 || selectedRow >= _resources.Count) return;
         var resource = _resources[selectedRow];
 
-        var result = MessageBox.Query(
+        var answer = await ConfirmWriteAsync(
             "Publish Web Resource",
-            $"Publish '{resource.Name}'?",
-            "Publish", "Cancel");
+            $"Publish web resource '{resource.Name}'.",
+            "Publish");
 
-        if (result != 0) return;
+        if (!answer.Confirmed)
+        {
+            _statusLabel.Text = "Publish cancelled.";
+            return;
+        }
 
         try
         {
@@ -298,7 +302,10 @@ internal sealed class WebResourcesScreen : TuiScreenBase
                 _statusLabel.Text = $"Published {count} web resource{(count != 1 ? "s" : "")} successfully";
             });
         }
-        catch (OperationCanceledException) { /* screen closing */ }
+        catch (OperationCanceledException) when (IsScreenClosing)
+        {
+            ReportWriteInterrupted($"Publish of web resource '{resource.Name}'");
+        }
         catch (Exception ex)
         {
             Application.MainLoop.Invoke(() =>
@@ -309,7 +316,7 @@ internal sealed class WebResourcesScreen : TuiScreenBase
         }
     }
 
-    private async Task PublishAllAsync()
+    internal async Task PublishAllAsync()
     {
         if (EnvironmentUrl == null)
         {
@@ -317,13 +324,19 @@ internal sealed class WebResourcesScreen : TuiScreenBase
             return;
         }
 
-        var result = MessageBox.Query(
+        var answer = await ConfirmWriteAsync(
             "Publish All Customizations",
-            "Publish all customizations? This publishes everything, not just web resources.",
-            "Publish All", "Cancel");
+            "Publish all customizations in the environment.",
+            "Publish All",
+            ["This publishes every unpublished customization, not just web resources."]);
 
-        if (result != 0) return;
+        if (!answer.Confirmed)
+        {
+            _statusLabel.Text = "Publish cancelled.";
+            return;
+        }
 
+        var published = false;
         try
         {
             _statusLabel.Text = "Publishing all customizations...";
@@ -333,6 +346,7 @@ internal sealed class WebResourcesScreen : TuiScreenBase
             var service = provider.GetRequiredService<IWebResourceService>();
 
             await service.PublishAllAsync(ScreenCancellation);
+            published = true;
 
             Application.MainLoop.Invoke(() =>
             {
@@ -340,6 +354,10 @@ internal sealed class WebResourcesScreen : TuiScreenBase
             });
 
             await LoadDataAsync();
+        }
+        catch (OperationCanceledException) when (IsScreenClosing && !published)
+        {
+            ReportWriteInterrupted("Publish of all customizations");
         }
         catch (OperationCanceledException) { /* screen closing */ }
         catch (Exception ex)

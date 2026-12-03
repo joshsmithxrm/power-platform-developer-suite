@@ -1236,7 +1236,7 @@ The dialog accepts a configurable `impactSummary` string populated from `Unregis
 
 **Toggle step:** Select step node → Space → `UpdateStepAsync(stepId, new StepUpdateRequest(...))` on background thread → tree icon and detail panel refresh.
 
-**Unregister:** Select node → Delete → `ConfirmDestructiveActionDialog` shows cascade preview → confirm → `Unregister*Async(id, force: true)` → node removed from tree. High severity (assembly/package) requires typing "DELETE".
+**Unregister:** Select node → Delete → `WriteConfirmationDialog` names the item, the environment, the profile and the environment's protection, and offers the cascade as a separate check box, off by default → confirm → `Unregister*Async(id, force: <cascade ticked>)` → node removed from tree. Cancel is the first and default button. Without the cascade the services remove nothing from an item that still has children, as `ppds plugins unregister` without `--force`. A Production, Test or untyped environment needs the acknowledgement ticked before Unregister acts (#1733).
 
 **Download binary:** Select assembly or package → Ctrl+D → save-path prompt (defaults to `{name}.dll` / `{name}.nupkg`) → `DownloadAssemblyAsync` or `DownloadPackageAsync` → progress in status line.
 

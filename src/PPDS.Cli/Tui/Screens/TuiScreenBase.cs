@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Services.Query;
+using PPDS.Cli.Tui.Dialogs;
 using PPDS.Cli.Tui.Infrastructure;
 using Terminal.Gui;
 
@@ -84,6 +85,12 @@ internal abstract class TuiScreenBase : ITuiScreen
     /// </summary>
     protected CancellationToken ScreenCancellation => _screenCts.Token;
 
+    /// <summary>
+    /// True once the screen is closing: its cancellation has fired. Safe to read after Dispose, unlike
+    /// <see cref="ScreenCancellation"/>.
+    /// </summary>
+    protected bool IsScreenClosing => _screenCts.IsCancellationRequested;
+
     protected TuiScreenBase(InteractiveSession session, string? environmentUrl = null)
     {
         Session = session ?? throw new ArgumentNullException(nameof(session));
@@ -91,6 +98,7 @@ internal abstract class TuiScreenBase : ITuiScreen
         EnvironmentUrl = environmentUrl ?? session.CurrentEnvironmentUrl;
         EnvironmentDisplayName = session.CurrentEnvironmentDisplayName;
         ProfileName = session.DefaultProfileName;
+        WriteConfirmationPrompt = new TerminalWriteConfirmationPrompt(session);
 
         Content = new View
         {
@@ -120,6 +128,56 @@ internal abstract class TuiScreenBase : ITuiScreen
         if (EnvironmentUrl is null)
             throw new InvalidOperationException("Cannot get SQL query service: screen has no bound environment.");
         return Session.GetSqlQueryServiceAsync(EnvironmentUrl, ProfileBinding, ct);
+    }
+
+    /// <summary>
+    /// Shows write confirmations. The terminal prompt by default; tests replace it.
+    /// </summary>
+    internal IWriteConfirmationPrompt WriteConfirmationPrompt { get; set; }
+
+    /// <summary>
+    /// Asks the user to confirm a write to this screen's environment (#1733). The dialog names the environment, the
+    /// profile and the environment's protection; Cancel is the default; a Production, Test or untyped environment
+    /// needs the acknowledgement ticked. Returns cancelled when the screen has no environment.
+    /// </summary>
+    /// <param name="title">Dialog title.</param>
+    /// <param name="summary">What will change, in one sentence.</param>
+    /// <param name="confirmLabel">Label of the button that performs the write.</param>
+    /// <param name="details">Further lines: counts, the statement, what is or is not removed.</param>
+    /// <param name="optionLabel">An extra choice that widens the write (a cascade), off by default.</param>
+    protected async Task<WriteConfirmationResult> ConfirmWriteAsync(
+        string title,
+        string summary,
+        string confirmLabel,
+        IReadOnlyList<string>? details = null,
+        string? optionLabel = null)
+    {
+        if (EnvironmentUrl is null)
+            return WriteConfirmationResult.Cancelled;
+
+        var target = await WriteTarget.ResolveAsync(
+            Session.EnvironmentConfigService,
+            EnvironmentUrl,
+            EnvironmentDisplayName,
+            ProfileName ?? Session.DefaultProfileName,
+            ScreenCancellation);
+
+        return await WriteConfirmationPrompt.AskAsync(
+            new WriteConfirmationRequest(title, summary, target, confirmLabel, details, optionLabel));
+    }
+
+    /// <summary>
+    /// Reports a confirmed write that was cancelled because its tab closed: some of it may already be in the
+    /// environment. Reported to the session's error service, which outlives the tab (#1733).
+    /// </summary>
+    /// <param name="operation">What was running, for example "Import" or "Unregister of step 'X'".</param>
+    protected void ReportWriteInterrupted(string operation)
+    {
+        var where = EnvironmentDisplayName ?? EnvironmentUrl ?? "the environment";
+        ErrorService.ReportError(
+            $"{operation} was interrupted because its tab closed. Part of it may already have been applied to " +
+            $"{where}; check the environment before running it again.",
+            context: "Write.Interrupted");
     }
 
     /// <inheritdoc />

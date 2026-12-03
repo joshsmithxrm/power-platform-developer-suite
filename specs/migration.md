@@ -375,7 +375,7 @@ The `MigrationScreen` provides an interactive Terminal.Gui interface for configu
 
 | Key | Action |
 |-----|--------|
-| Ctrl+Enter | Start export or import operation |
+| Ctrl+Enter | Start export; for import, first ask in a `WriteConfirmationDialog` that names the environment, the profile and the data file's record counts (Cancel is the default; a Production, Test or untyped environment needs the acknowledgement), and import only on confirm |
 | Ctrl+P | Open ExecutionPlanPreviewDialog (import mode only) |
 | Escape | Cancel running operation (with confirmation) |
 
