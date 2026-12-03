@@ -1526,15 +1526,21 @@ namespace PPDS.Dataverse.BulkOperations
             var poolCapacity = _connectionPool.GetTotalRecommendedParallelism();
             var effectiveParallelism = Math.Min(cpuBasedLimit, Math.Max(poolCapacity, 1));
 
+            // Pair each batch with its start position in the whole input, fixed before any batch runs,
+            // so a batch that completes out of order still reports its errors at their input positions.
+            var offsetBatches = WithInputOffsets(batches);
+
             await Parallel.ForEachAsync(
-                batches,
+                offsetBatches,
                 new ParallelOptions
                 {
                     MaxDegreeOfParallelism = effectiveParallelism,
                     CancellationToken = cancellationToken
                 },
-                async (batch, ct) =>
+                async (entry, ct) =>
                 {
+                    var (batch, inputOffset) = entry;
+
                     // Acquire global batch slot from coordinator.
                     // This ensures all concurrent bulk operations (e.g., multiple entities importing
                     // in parallel) don't exceed the pool's total capacity.
@@ -1546,7 +1552,7 @@ namespace PPDS.Dataverse.BulkOperations
                     Interlocked.Add(ref successCount, batchResult.SuccessCount);
                     Interlocked.Add(ref failureCount, batchResult.FailureCount);
 
-                    foreach (var error in batchResult.Errors)
+                    foreach (var error in ToInputPositions(batchResult.Errors, inputOffset))
                         allErrors.Add(error);
 
                     if (batchResult.CreatedIds != null)
@@ -1575,7 +1581,7 @@ namespace PPDS.Dataverse.BulkOperations
             {
                 SuccessCount = successCount,
                 FailureCount = failureCount,
-                Errors = allErrors.ToList(),
+                Errors = allErrors.OrderBy(e => e.Index).ToList(),
                 Duration = TimeSpan.Zero,
                 CreatedIds = allCreatedIds.Count > 0 ? allCreatedIds.ToList() : null,
                 CreatedCount = hasUpsertCounts == 1 ? createdCount : null,
@@ -1602,7 +1608,7 @@ namespace PPDS.Dataverse.BulkOperations
             int? createdCount = null;
             int? updatedCount = null;
 
-            foreach (var batch in batches)
+            foreach (var (batch, inputOffset) in WithInputOffsets(batches))
             {
                 var batchStopwatch = AdaptiveSizer != null ? Stopwatch.StartNew() : null;
 
@@ -1616,7 +1622,7 @@ namespace PPDS.Dataverse.BulkOperations
                 }
 
                 successCount += batchResult.SuccessCount;
-                allErrors.AddRange(batchResult.Errors);
+                allErrors.AddRange(ToInputPositions(batchResult.Errors, inputOffset));
 
                 if (batchResult.CreatedIds != null)
                 {
@@ -1806,6 +1812,48 @@ namespace PPDS.Dataverse.BulkOperations
         private int GetEffectiveBatchSize(BulkOperationOptions options)
         {
             return AdaptiveSizer?.CurrentBatchSize ?? options.BatchSize;
+        }
+
+        /// <summary>
+        /// Pairs each batch with the position of its first record in the whole input.
+        /// Batches are cut from the input in order, so a batch starts where the ones before it end.
+        /// </summary>
+        private static List<(List<T> Batch, int InputOffset)> WithInputOffsets<T>(IReadOnlyList<List<T>> batches)
+        {
+            var result = new List<(List<T> Batch, int InputOffset)>(batches.Count);
+            var offset = 0;
+            foreach (var batch in batches)
+            {
+                result.Add((batch, offset));
+                offset += batch.Count;
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Turns the batch-relative <see cref="BulkOperationError.Index"/> of each error into the
+        /// record's position in the whole input, as the property documents. Nothing else on the error changes.
+        /// </summary>
+        private static IEnumerable<BulkOperationError> ToInputPositions(
+            IReadOnlyList<BulkOperationError> batchErrors,
+            int inputOffset)
+        {
+            if (inputOffset == 0)
+            {
+                return batchErrors;
+            }
+
+            return batchErrors.Select(e => new BulkOperationError
+            {
+                Index = e.Index + inputOffset,
+                RecordId = e.RecordId,
+                ErrorCode = e.ErrorCode,
+                Message = e.Message,
+                FieldName = e.FieldName,
+                FieldValueDescription = e.FieldValueDescription,
+                Diagnostics = e.Diagnostics
+            });
         }
 
         private static IEnumerable<List<T>> Batch<T>(IEnumerable<T> source, int batchSize)
