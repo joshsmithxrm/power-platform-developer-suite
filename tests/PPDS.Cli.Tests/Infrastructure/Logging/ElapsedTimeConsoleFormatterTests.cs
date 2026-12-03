@@ -98,6 +98,66 @@ public class ElapsedTimeConsoleFormatterTests
     }
 
     [Fact]
+    public void Write_OmitsStackTrace_ByDefault()
+    {
+        OperationClock.Start();
+        var formatter = new ElapsedTimeConsoleFormatter();
+        using var writer = new StringWriter();
+
+        formatter.Write(ErrorEntry(Thrown(new InvalidOperationException("Test exception"))), null, writer);
+        var output = writer.ToString();
+
+        Assert.Contains("  System.InvalidOperationException: Test exception", output);
+        Assert.DoesNotMatch(@"(?m)^\s+at\s", output);
+    }
+
+    [Fact]
+    public void Write_NamesAPpdsExceptionByItsCode_WithoutStackTrace()
+    {
+        OperationClock.Start();
+        var formatter = new ElapsedTimeConsoleFormatter();
+        using var writer = new StringWriter();
+
+        formatter.Write(ErrorEntry(Thrown(new PPDS.Cli.Infrastructure.Errors.PpdsException("Some.Code", "Safe message."))), null, writer);
+        var output = writer.ToString();
+
+        Assert.Contains("  Some.Code: Safe message.", output);
+        Assert.DoesNotMatch(@"(?m)^\s+at\s", output);
+    }
+
+    [Fact]
+    public void Write_IncludesStackTrace_WhenAskedFor()
+    {
+        OperationClock.Start();
+        var formatter = new ElapsedTimeConsoleFormatter { IncludeStackTrace = true };
+        using var writer = new StringWriter();
+
+        formatter.Write(ErrorEntry(Thrown(new InvalidOperationException("Test exception"))), null, writer);
+
+        Assert.Matches(@"(?m)^\s+at\s", writer.ToString());
+    }
+
+    private static Exception Thrown(Exception exception)
+    {
+        try
+        {
+            throw exception;
+        }
+        catch (Exception caught)
+        {
+            return caught;
+        }
+    }
+
+    private static LogEntry<string> ErrorEntry(Exception exception) => new(
+        LogLevel.Error,
+        "TestCategory",
+        new EventId(0),
+        "Error occurred",
+        exception: exception,
+        formatter: (state, _) => state);
+
+    [Fact]
     public void Write_DoesNothing_WhenFormatterReturnsNull()
     {
         OperationClock.Start();

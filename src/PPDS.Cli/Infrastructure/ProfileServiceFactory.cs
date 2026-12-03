@@ -11,6 +11,7 @@ using PPDS.Dataverse.DependencyInjection;
 using PPDS.Dataverse.Pooling;
 using PPDS.Dataverse.Resilience;
 using PPDS.Migration.DependencyInjection;
+using PPDS.Migration.Progress;
 
 namespace PPDS.Cli.Infrastructure;
 
@@ -359,12 +360,24 @@ public static class ProfileServiceFactory
                 builder.SetMinimumLevel(LogLevel.Warning);
             }
 
-            // Use elapsed time formatter to match ConsoleProgressReporter's [+HH:mm:ss.fff] format
+            // The elapsed-time stamp reads OperationClock; Program.Main starts it, and a host that
+            // does not go through Main (tests, embedders) gets it started here (#2028).
+            if (OperationClock.Elapsed == TimeSpan.Zero)
+            {
+                OperationClock.Start();
+            }
+
+            // Use elapsed time formatter to match ConsoleProgressReporter's [+HH:mm:ss.fff] format.
+            // Every log line goes to stderr: stdout carries only the command's data (#2028).
             builder.AddConsole(options =>
             {
                 options.FormatterName = ElapsedTimeConsoleFormatter.FormatterName;
+                options.LogToStandardErrorThreshold = LogLevel.Trace;
             });
-            builder.AddConsoleFormatter<ElapsedTimeConsoleFormatter, ConsoleFormatterOptions>();
+
+            // A logged exception's stack trace is written only at debug level (#2028).
+            builder.AddConsoleFormatter<ElapsedTimeConsoleFormatter, ElapsedTimeConsoleFormatterOptions>(
+                options => options.IncludeStackTrace = debug);
         });
     }
 

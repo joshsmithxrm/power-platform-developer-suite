@@ -58,6 +58,10 @@ public static class Program
         // can push nested scopes per method invocation.
         using var correlationScope = CorrelationIdScope.Push(CorrelationIdScope.NewId());
 
+        // Debug log lines are stamped with the time elapsed on this clock; start it with the
+        // process so the stamp shows real elapsed time (#2028). 'data import' restarts it.
+        PPDS.Migration.Progress.OperationClock.Start();
+
         // No arguments = launch TUI directly (first-class experience)
         if (args.Length == 0)
         {
