@@ -80,8 +80,9 @@ public class ExecuteMessageNodeTests
     {
         var node = new ExecuteMessageNode("WhoAmI", new List<MessageParameter>());
         var act = async () => await TestHelpers.CollectRowsAsync(node);
-        await act.Should().ThrowAsync<NotSupportedException>()
-            .WithMessage("*EXECUTE*not yet supported*");
+        // The message states only that the statement is not supported; it promises no future feature (#1748).
+        var ex = await act.Should().ThrowAsync<NotSupportedException>();
+        ex.Which.Message.Should().Be("EXECUTE 'WhoAmI' is not supported.");
     }
 
     // ────────────────────────────────────────────
