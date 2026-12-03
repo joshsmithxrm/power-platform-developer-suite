@@ -47,16 +47,53 @@ public interface IQueryExecutor
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Executes a FetchXML query with automatic paging, returning all results.
-    /// Use with caution for large result sets.
+    /// Executes a FetchXML query with automatic paging. With no <paramref name="maxRecords"/> it reads
+    /// every page, so the result holds every matching row; use with caution for large result sets.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// When <paramref name="maxRecords"/> stops the read while rows remain, the result has
+    /// <see cref="QueryResult.MoreRecords"/> set to <c>true</c>. A caller must not present such a result as
+    /// complete. <see cref="QueryResult.PagingCookie"/> and <see cref="QueryResult.PageNumber"/> then
+    /// describe the last page read, so a caller can continue with
+    /// <c>ExecuteFetchXmlAsync(fetchXml, result.PageNumber + 1, result.PagingCookie)</c>; the cookie is
+    /// null when rows of that last page were dropped to meet the cap, because continuing from it would
+    /// skip them.
+    /// </para>
+    /// <para>
+    /// A query with a <c>top</c> attribute is sent once, without paging, and returns at most that many rows.
+    /// </para>
+    /// </remarks>
     /// <param name="fetchXml">The FetchXML query to execute.</param>
-    /// <param name="maxRecords">Maximum total records to retrieve. Default is 5000.</param>
+    /// <param name="maxRecords">
+    /// The most rows to return, or null (the default) to read every page. Must be greater than zero when set.
+    /// </param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>The query result containing all records up to maxRecords.</returns>
+    /// <returns>The query result containing the rows read and whether more rows exist.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxRecords"/> is zero or negative.</exception>
     Task<QueryResult> ExecuteFetchXmlAllPagesAsync(
         string fetchXml,
-        int maxRecords = 5000,
+        int? maxRecords = null,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Executes a FetchXML query with automatic paging and execution options (bypass plugins/flows), applied
+    /// to every page request. Paging, the cap and the result are as for
+    /// <see cref="ExecuteFetchXmlAllPagesAsync(string, int?, CancellationToken)"/>.
+    /// <see cref="IQueryExecutor"/> supplies no default implementation of this overload, so a class that
+    /// implements <see cref="IQueryExecutor"/> directly must implement it. An implementation should apply
+    /// <paramref name="executionOptions"/> to every request it sends, or throw if it cannot.
+    /// </summary>
+    /// <param name="fetchXml">The FetchXML query to execute.</param>
+    /// <param name="maxRecords">The most rows to return, or null to read every page. Must be greater than zero when set.</param>
+    /// <param name="executionOptions">Per-query options such as bypassing plugins or flows. Null means no overrides.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The query result containing the rows read and whether more rows exist.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxRecords"/> is zero or negative.</exception>
+    Task<QueryResult> ExecuteFetchXmlAllPagesAsync(
+        string fetchXml,
+        int? maxRecords,
+        QueryExecutionOptions? executionOptions,
         CancellationToken cancellationToken = default);
 
     /// <summary>

@@ -267,11 +267,30 @@ public class QueryExecutor : IQueryExecutor
     }
 
     /// <inheritdoc />
+    public Task<QueryResult> ExecuteFetchXmlAllPagesAsync(
+        string fetchXml,
+        int? maxRecords = null,
+        CancellationToken cancellationToken = default)
+        => ExecuteFetchXmlAllPagesAsync(fetchXml, maxRecords, executionOptions: null, cancellationToken);
+
+    /// <inheritdoc />
     public async Task<QueryResult> ExecuteFetchXmlAllPagesAsync(
         string fetchXml,
-        int maxRecords = 5000,
+        int? maxRecords,
+        QueryExecutionOptions? executionOptions,
         CancellationToken cancellationToken = default)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(fetchXml);
+        if (maxRecords is <= 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(maxRecords), maxRecords, "maxRecords must be greater than zero, or null to read every page.");
+        }
+
+        // A query with top is its own limit: Dataverse rejects top together with paging, and paging it
+        // (top rewritten as the page size) would read past top. Send it once, unpaged.
+        var hasTop = XDocument.Parse(fetchXml).Root?.Attribute("top") != null;
+
         var allRecords = new List<IReadOnlyDictionary<string, QueryValue>>();
         IReadOnlyList<QueryColumn>? columns = null;
         string? entityLogicalName = null;
@@ -279,50 +298,51 @@ public class QueryExecutor : IQueryExecutor
         string? executedFetchXml = null;
         var stopwatch = Stopwatch.StartNew();
 
+        int? pageNumber = hasTop ? null : 1;
         string? pagingCookie = null;
-        var pageNumber = 1;
+        QueryResult lastPage;
 
-        while (allRecords.Count < maxRecords)
+        while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var result = await ExecuteFetchXmlAsync(
+            lastPage = await ExecuteFetchXmlAsync(
                 fetchXml,
                 pageNumber,
                 pagingCookie,
                 includeCount: false,
+                executionOptions,
                 cancellationToken
             ).ConfigureAwait(false);
 
-            columns ??= result.Columns;
-            entityLogicalName ??= result.EntityLogicalName;
-            isAggregate = result.IsAggregate;
-            executedFetchXml ??= result.ExecutedFetchXml;
+            columns ??= lastPage.Columns;
+            entityLogicalName ??= lastPage.EntityLogicalName;
+            isAggregate = lastPage.IsAggregate;
+            executedFetchXml ??= lastPage.ExecutedFetchXml;
 
-            allRecords.AddRange(result.Records);
+            allRecords.AddRange(lastPage.Records);
 
-            // Stop paging if we've reached the cap. Dataverse pages return up to 5000 rows,
-            // so a caller asking for e.g. 100 would otherwise receive the full first page.
-            // The final Take(maxRecords) below trims any overshoot.
-            if (allRecords.Count >= maxRecords)
+            // Stop at the cap: Dataverse pages hold up to 5000 rows, so a caller asking for 100
+            // would otherwise receive the whole first page. The overshoot is trimmed below.
+            if (hasTop || !lastPage.MoreRecords || allRecords.Count >= maxRecords)
             {
                 break;
             }
 
-            if (!result.MoreRecords)
-            {
-                break;
-            }
-
-            pagingCookie = result.PagingCookie;
+            pagingCookie = lastPage.PagingCookie;
             pageNumber++;
         }
 
-        // Trim to maxRecords in case the last page overshot the cap.
-        if (allRecords.Count > maxRecords)
+        // Trim to maxRecords when the last page overshot the cap. Rows were dropped, so more exist.
+        var trimmed = false;
+        if (maxRecords.HasValue && allRecords.Count > maxRecords.Value)
         {
-            allRecords = allRecords.Take(maxRecords).ToList();
+            allRecords = allRecords.Take(maxRecords.Value).ToList();
+            trimmed = true;
         }
+
+        // Never report a capped read as complete (Constitution I4). A top query is complete at top rows.
+        var moreRecords = trimmed || (!hasTop && lastPage.MoreRecords);
 
         stopwatch.Stop();
 
@@ -333,9 +353,10 @@ public class QueryExecutor : IQueryExecutor
             Records = allRecords,
             Count = allRecords.Count,
             TotalCount = null,
-            MoreRecords = false,
-            PagingCookie = null,
-            PageNumber = 1,
+            MoreRecords = moreRecords,
+            // The last page's cookie continues the read only if none of its rows were dropped.
+            PagingCookie = moreRecords && !trimmed ? lastPage.PagingCookie : null,
+            PageNumber = pageNumber ?? 1,
             ExecutionTimeMs = stopwatch.ElapsedMilliseconds,
             ExecutedFetchXml = executedFetchXml,
             IsAggregate = isAggregate

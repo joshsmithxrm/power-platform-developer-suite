@@ -240,10 +240,18 @@ public interface IQueryExecutor
 
     Task<QueryResult> ExecuteFetchXmlAllPagesAsync(
         string fetchXml,
-        int maxRecords = 5000,
+        int? maxRecords = null,
+        CancellationToken cancellationToken = default);
+
+    Task<QueryResult> ExecuteFetchXmlAllPagesAsync(
+        string fetchXml,
+        int? maxRecords,
+        QueryExecutionOptions? executionOptions,
         CancellationToken cancellationToken = default);
 }
 ```
+
+`ExecuteFetchXmlAllPagesAsync` reads every page unless the caller passes `maxRecords`. When the cap stops the read while rows remain, the result has `MoreRecords = true`; `PageNumber` and `PagingCookie` name the last page read so the caller can continue, and the cookie is null when rows of that page were dropped to meet the cap. A query with `top` is sent once, unpaged. The options overload applies `QueryExecutionOptions` to every page request and, like the `ExecuteFetchXmlAsync` options overload, has no default implementation (#1736).
 
 The implementation ([`QueryExecutor.cs:37-122`](../src/PPDS.Dataverse/Query/QueryExecutor.cs#L37-L122)) parses FetchXML to extract column metadata, applies paging attributes, executes via `IDataverseConnectionPool`, and maps SDK entities to `QueryValue` dictionaries with formatted values preserved.
 
