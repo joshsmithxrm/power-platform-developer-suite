@@ -976,11 +976,12 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
     /// A name that matches more than one row is refused rather than resolved to whichever row
     /// Dataverse returned first (GH #1714): the caller would otherwise read, change or delete a
     /// record the user did not mean. Matching itself is Dataverse's <c>Equal</c> condition on
-    /// <c>name</c>, so it is exact (no partial match) and follows the server's comparison rules.
+    /// <c>name</c>; PPDS compares nothing itself, so case, accents and trailing spaces follow the
+    /// server's comparison rules. Only the first page of matches is read.
     /// </summary>
     /// <exception cref="PpdsException">
     /// <see cref="ErrorCodes.Validation.InvalidValue"/> (CLI exit code 3) when the name matched several rows;
-    /// the message lists every candidate id so the user can retry with one.
+    /// see <see cref="PluginNameAmbiguity.Create"/> for the message and context.
     /// </exception>
     private static Entity? SelectSingleNameMatch(
         EntityCollection results,
@@ -988,17 +989,14 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         string name,
         Func<Entity, string> describeCandidate)
     {
-        if (results.Entities.Count <= 1)
+        if (results.Entities.Count <= 1 && !results.MoreRecords)
             return results.Entities.FirstOrDefault();
 
-        var candidates = results.Entities
-            .OrderBy(e => e.Id)
-            .Select(describeCandidate);
-
-        throw new PpdsException(
-            ErrorCodes.Validation.InvalidValue,
-            $"{kind} name '{name}' is ambiguous: it matches {results.Entities.Count} {kind.ToLowerInvariant()}s. " +
-            $"Nothing was changed. Retry with the id of the one you mean: {string.Join("; ", candidates)}.");
+        throw PluginNameAmbiguity.Create(
+            kind,
+            name,
+            results.Entities.Select(e => (e.Id, describeCandidate(e))).ToList(),
+            results.MoreRecords);
     }
 
     private static string DescribeStepCandidate(Entity step)

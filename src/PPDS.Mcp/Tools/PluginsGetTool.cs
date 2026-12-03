@@ -5,6 +5,7 @@ using ModelContextProtocol.Server;
 using PPDS.Dataverse.Query;
 using PPDS.Mcp.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Plugins.Registration;
 
 namespace PPDS.Mcp.Tools;
 
@@ -240,7 +241,7 @@ public sealed class PluginsGetTool : McpToolBase
             ? $@"<condition attribute=""sdkmessageprocessingstepid"" operator=""eq"" value=""{id}"" />"
             : $@"<condition attribute=""name"" operator=""eq"" value=""{QueryValueExtensions.EscapeXml(nameOrId)}"" />";
 
-        // A name lookup reads every match so that an ambiguous name is refused, not resolved to the first row.
+        // A name lookup reads the first page of matches (no top="1") so that an ambiguous name is refused, not resolved to the first row.
         var fetchXml = $@"
             <fetch{(isGuid ? @" top=""1""" : string.Empty)}>
                 <entity name=""sdkmessageprocessingstep"">
@@ -276,7 +277,7 @@ public sealed class PluginsGetTool : McpToolBase
             </fetch>";
 
         var result = await queryExecutor.ExecuteFetchXmlAsync(fetchXml, null, null, false, cancellationToken).ConfigureAwait(false);
-        var record = SelectSingleNameMatch(result.Records, "Step", nameOrId, "sdkmessageprocessingstepid", DescribeStepCandidate);
+        var record = isGuid ? result.Records.FirstOrDefault() : SelectSingleNameMatch(result, "Step", nameOrId, "sdkmessageprocessingstepid", DescribeStepCandidate);
 
         if (record == null)
             return new PluginsGetResult { Found = false };
@@ -321,7 +322,7 @@ public sealed class PluginsGetTool : McpToolBase
             ? $@"<condition attribute=""sdkmessageprocessingstepimageid"" operator=""eq"" value=""{id}"" />"
             : $@"<condition attribute=""name"" operator=""eq"" value=""{QueryValueExtensions.EscapeXml(nameOrId)}"" />";
 
-        // A name lookup reads every match so that an ambiguous name is refused, not resolved to the first row.
+        // A name lookup reads the first page of matches (no top="1") so that an ambiguous name is refused, not resolved to the first row.
         var fetchXml = $@"
             <fetch{(isGuid ? @" top=""1""" : string.Empty)}>
                 <entity name=""sdkmessageprocessingstepimage"">
@@ -346,7 +347,7 @@ public sealed class PluginsGetTool : McpToolBase
             </fetch>";
 
         var result = await queryExecutor.ExecuteFetchXmlAsync(fetchXml, null, null, false, cancellationToken).ConfigureAwait(false);
-        var record = SelectSingleNameMatch(result.Records, "Image", nameOrId, "sdkmessageprocessingstepimageid", DescribeImageCandidate);
+        var record = isGuid ? result.Records.FirstOrDefault() : SelectSingleNameMatch(result, "Image", nameOrId, "sdkmessageprocessingstepimageid", DescribeImageCandidate);
 
         if (record == null)
             return new PluginsGetResult { Found = false };
@@ -373,27 +374,26 @@ public sealed class PluginsGetTool : McpToolBase
     }
 
     /// <summary>
-    /// Returns the only record a step or image name or id matched, or null when none matched. A name that
-    /// matches several records is refused with the candidate ids, the same rule the CLI applies (GH #1714).
+    /// Returns the only record a step or image name matched, or null when none matched. A name that matches
+    /// several records (or a full page with more to come) is refused through <see cref="PluginNameAmbiguity"/>,
+    /// the same rule and message the CLI uses (GH #1714).
     /// </summary>
     private static IReadOnlyDictionary<string, QueryValue>? SelectSingleNameMatch(
-        IReadOnlyList<IReadOnlyDictionary<string, QueryValue>> records,
+        PPDS.Dataverse.Query.QueryResult result,
         string kind,
         string name,
         string idColumn,
         Func<IReadOnlyDictionary<string, QueryValue>, string> describeCandidate)
     {
-        if (records.Count <= 1)
+        var records = result.Records;
+        if (records.Count <= 1 && !result.MoreRecords)
             return records.FirstOrDefault();
 
-        var candidates = records
-            .OrderBy(r => r.GetGuid(idColumn))
-            .Select(describeCandidate);
-
-        throw new PpdsException(
-            ErrorCodes.Validation.InvalidValue,
-            $"{kind} name '{name}' is ambiguous: it matches {records.Count} {kind.ToLowerInvariant()}s. " +
-            $"Nothing was changed. Retry with the id of the one you mean: {string.Join("; ", candidates)}.");
+        throw PluginNameAmbiguity.Create(
+            kind,
+            name,
+            records.Select(r => (r.GetGuid(idColumn), describeCandidate(r))).ToList(),
+            result.MoreRecords);
     }
 
     private static string DescribeStepCandidate(IReadOnlyDictionary<string, QueryValue> step)

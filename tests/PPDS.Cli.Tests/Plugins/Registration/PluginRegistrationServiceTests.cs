@@ -991,9 +991,45 @@ public class PluginRegistrationServiceTests
 
         Assert.Equal(ErrorCodes.Validation.InvalidValue, ex.ErrorCode);
         Assert.Equal(
-            "Step name 'Shared step' is ambiguous: it matches 2 steps. Nothing was changed. Retry with the id of the one you mean: " +
+            "Step name 'Shared step' is ambiguous: it matches 2 steps, so none was selected. Use the id of the one you mean: " +
             $"{first} (Update of account, plugin type Contoso.PluginA); {second} (Update of account, plugin type Contoso.PluginB).",
             ex.UserMessage);
+        Assert.Equal($"{first},{second}", ex.Context![PluginNameAmbiguity.CandidateIdsKey]);
+        Assert.Equal(2, ex.Context[PluginNameAmbiguity.MatchCountKey]);
+        Assert.Equal(false, ex.Context[PluginNameAmbiguity.MoreMatchesKey]);
+    }
+
+    [Fact]
+    public async Task GetImageByNameOrIdAsync_ManyMatches_ListsTwentyAndCountsTheRest()
+    {
+        var images = Enumerable.Range(1, 25)
+            .Select(i => (Entity)AmbiguousImage(new Guid(i, 0, 0, new byte[8]), "PreImage", Guid.NewGuid(), $"Step {i}"))
+            .ToList();
+        _retrieveMultipleResult = new EntityCollection(images);
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(() => _sut.GetImageByNameOrIdAsync("PreImage"));
+
+        Assert.Contains("it matches 25 images, so none was selected.", ex.UserMessage);
+        Assert.EndsWith("; and 5 others.", ex.UserMessage);
+        Assert.Contains(new Guid(20, 0, 0, new byte[8]).ToString(), ex.UserMessage);
+        Assert.DoesNotContain(new Guid(21, 0, 0, new byte[8]).ToString(), ex.UserMessage);
+        Assert.Equal(20, ((string)ex.Context![PluginNameAmbiguity.CandidateIdsKey]).Split(',').Length);
+        Assert.Equal(25, ex.Context[PluginNameAmbiguity.MatchCountKey]);
+    }
+
+    [Fact]
+    public async Task GetImageByNameOrIdAsync_FullPageWithMoreRecords_DoesNotStateATotal()
+    {
+        var images = Enumerable.Range(1, 30)
+            .Select(i => (Entity)AmbiguousImage(new Guid(i, 0, 0, new byte[8]), "PreImage", Guid.NewGuid(), $"Step {i}"))
+            .ToList();
+        _retrieveMultipleResult = new EntityCollection(images) { MoreRecords = true };
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(() => _sut.GetImageByNameOrIdAsync("PreImage"));
+
+        Assert.Contains("it matches more than 30 images, so none was selected.", ex.UserMessage);
+        Assert.EndsWith("; and more than 10 others.", ex.UserMessage);
+        Assert.Equal(true, ex.Context![PluginNameAmbiguity.MoreMatchesKey]);
     }
 
     [Fact]
@@ -1050,7 +1086,7 @@ public class PluginRegistrationServiceTests
 
         Assert.Equal(ErrorCodes.Validation.InvalidValue, ex.ErrorCode);
         Assert.Equal(
-            "Image name 'PreImage' is ambiguous: it matches 2 images. Nothing was changed. Retry with the id of the one you mean: " +
+            "Image name 'PreImage' is ambiguous: it matches 2 images, so none was selected. Use the id of the one you mean: " +
             $"{imageA} (step 'Update of account' {stepA}); {imageB} (step 'Update of contact' {stepB}).",
             ex.UserMessage);
     }

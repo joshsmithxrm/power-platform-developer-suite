@@ -53,7 +53,7 @@ public sealed class StepImageNameResolutionTests
 
         Assert.Equal(ExitCodes.InvalidArguments, exit);
         var message = AssertError(output, ErrorCodes.Validation.InvalidValue);
-        Assert.Contains("Step name 'Shared step' is ambiguous: it matches 2 steps.", message);
+        Assert.Contains("Step name 'Shared step' is ambiguous: it matches 2 steps, so none was selected.", message);
         Assert.Contains($"{StepA} (Update of account, plugin type Contoso.PluginA)", message);
         Assert.Contains($"{StepB} (Update of account, plugin type Contoso.PluginB)", message);
         AssertOnlyReads(client);
@@ -71,7 +71,7 @@ public sealed class StepImageNameResolutionTests
 
         Assert.Equal(ExitCodes.InvalidArguments, exit);
         var message = AssertError(output, ErrorCodes.Validation.InvalidValue);
-        Assert.Contains("Image name 'PreImage' is ambiguous: it matches 2 images.", message);
+        Assert.Contains("Image name 'PreImage' is ambiguous: it matches 2 images, so none was selected.", message);
         Assert.Contains($"{ImageA} (step 'Update of account' {StepA})", message);
         Assert.Contains($"{ImageB} (step 'Update of contact' {StepB})", message);
         AssertOnlyReads(client);

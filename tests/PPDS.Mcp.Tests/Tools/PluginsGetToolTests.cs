@@ -1,5 +1,9 @@
+using System.Text.Json;
 using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using ModelContextProtocol;
 using Moq;
+using PPDS.Cli.Plugins.Registration;
 using PPDS.Auth.Credentials;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Infrastructure.Errors;
@@ -162,6 +166,48 @@ public sealed class PluginsGetToolTests
         var result = await PluginsGetTool.GetImageAsync("PreImage", executor, CancellationToken.None);
 
         result.Found.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ImageNameMatchingTwoImages_ReturnsStructuredErrorWithCandidateIdsInContext()
+    {
+        var imageA = Guid.Parse("aaaaaaaa-0000-0000-0000-000000000001");
+        var imageB = Guid.Parse("bbbbbbbb-0000-0000-0000-000000000002");
+        var executor = ExecutorReturning(out _,
+            ImageRecord(imageB, "PreImage", Guid.NewGuid(), "Step B"),
+            ImageRecord(imageA, "PreImage", Guid.NewGuid(), "Step A"));
+        var directory = Path.Combine(Path.GetTempPath(), "ppds-plugins-get-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            using var store = new ProfileStore(Path.Combine(directory, "profiles.json"));
+            await store.SaveAsync(new ProfileCollection
+            {
+                ActiveProfileIndex = 1,
+                Profiles = [new AuthProfile { Index = 1, Name = "fixture", Environment = new() { Url = "https://fixture.example.test" } }]
+            });
+            using var context = new McpToolContext(new Mock<IMcpConnectionPoolManager>(MockBehavior.Strict).Object, store,
+                new Mock<ISecureCredentialStore>(MockBehavior.Strict).Object, new McpSessionOptions())
+            {
+                ServiceProviderFactory = (_, _, _, _) => new ServiceCollection().AddSingleton(executor).BuildServiceProvider()
+            };
+            await context.InitializeAsync();
+
+            Func<Task> act = () => new PluginsGetTool(context).ExecuteAsync("image", "PreImage");
+
+            var thrown = await act.Should().ThrowAsync<McpException>();
+            using var payload = JsonDocument.Parse(thrown.Which.Message);
+            payload.RootElement.GetProperty("errorCode").GetString().Should().Be(ErrorCodes.Validation.InvalidValue);
+            payload.RootElement.GetProperty("userMessage").GetString().Should().Contain("matches 2 images, so none was selected");
+            var errorContext = payload.RootElement.GetProperty("context");
+            errorContext.GetProperty(PluginNameAmbiguity.CandidateIdsKey).GetString().Should().Be($"{imageA},{imageB}");
+            errorContext.GetProperty(PluginNameAmbiguity.MatchCountKey).GetString().Should().Be("2");
+            errorContext.GetProperty(PluginNameAmbiguity.MoreMatchesKey).GetString().Should().Be("False");
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
     }
 
     private static IQueryExecutor ExecutorReturning(
