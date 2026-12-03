@@ -1430,7 +1430,8 @@ namespace PPDS.Dataverse.BulkOperations
                             Index = d.RequestIndex,
                             RecordId = !string.IsNullOrEmpty(d.Id) ? Guid.Parse(d.Id) : null,
                             ErrorCode = d.StatusCode,
-                            Message = $"Bulk operation failed at index {d.RequestIndex}"
+                            // No position in the text: Index carries the record's position in the whole input.
+                            Message = "Bulk operation failed for this record"
                         }).ToList();
 
                         return true;
@@ -1471,7 +1472,8 @@ namespace PPDS.Dataverse.BulkOperations
                             Index = d.RequestIndex,
                             RecordId = d.RequestIndex < batch.Count ? batch[d.RequestIndex] : null,
                             ErrorCode = d.StatusCode,
-                            Message = $"Delete failed at index {d.RequestIndex}"
+                            // No position in the text: Index carries the record's position in the whole input.
+                            Message = "Delete failed for this record"
                         }).ToList();
 
                         return true;

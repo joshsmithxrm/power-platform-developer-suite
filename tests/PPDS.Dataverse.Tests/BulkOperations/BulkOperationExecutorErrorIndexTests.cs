@@ -70,6 +70,18 @@ public class BulkOperationExecutorErrorIndexTests
 
         result.Errors.Select(e => e.Index).Should().BeEquivalentTo(FailingPositions);
         result.FailureCount.Should().Be(FailingPositions.Length);
+        MessagesStateNoPosition(result);
+    }
+
+    /// <summary>
+    /// The message must not carry a position of its own that could disagree with <see cref="BulkOperationError.Index"/>
+    /// (it used to name the index within the batch).
+    /// </summary>
+    private static void MessagesStateNoPosition(BulkOperationResult result)
+    {
+        result.Errors.Should().NotBeEmpty();
+        result.Errors.Should().OnlyContain(e => !e.Message.Contains("index", StringComparison.OrdinalIgnoreCase)
+                                                && !e.Message.Any(char.IsDigit));
     }
 
     [Theory]
@@ -88,6 +100,11 @@ public class BulkOperationExecutorErrorIndexTests
 
         result.Errors.Select(e => e.Index).Should().BeEquivalentTo(FailingPositions);
         result.Errors.Should().OnlyContain(e => e.RecordId == ids[e.Index]);
+        if (elastic)
+        {
+            // Standard deletes carry Dataverse's own fault message; elastic deletes carry the executor's.
+            MessagesStateNoPosition(result);
+        }
     }
 
     [Fact]
