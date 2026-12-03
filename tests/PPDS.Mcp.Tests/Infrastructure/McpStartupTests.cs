@@ -64,7 +64,7 @@ public sealed class McpStartupTests
 
         startup.ExitCode.Should().BeNull();
         var options = startup.SessionOptions!;
-        options.ReadOnly.Should().BeFalse();
+        options.ReadOnly.Should().BeTrue("writes need --allow-writes (#1786)");
         options.Profile.Should().Be("Dev");
         options.Environment.Should().Be("https://contoso-dev.crm.dynamics.com");
         options.AllowedEnvironments.Should().HaveCount(2);
@@ -100,8 +100,39 @@ public sealed class McpStartupTests
         var startup = McpStartup.Decide(Array.Empty<string>(), null, _stdout, _stderr);
 
         startup.ExitCode.Should().BeNull();
-        startup.SessionOptions!.ReadOnly.Should().BeFalse();
+        startup.SessionOptions!.ReadOnly.Should().BeTrue("the server is read-only unless --allow-writes is given (#1786)");
         startup.LogLevel.Should().Be(LogLevel.Warning);
+    }
+
+    [Fact]
+    public void Decide_AllowWrites_RunsWritable()
+    {
+        var startup = McpStartup.Decide(new[] { "--profile", "Dev", "--allow-writes" }, null, _stdout, _stderr);
+
+        startup.ExitCode.Should().BeNull();
+        startup.SessionOptions!.ReadOnly.Should().BeFalse();
+        _stdout.ToString().Should().BeEmpty();
+        _stderr.ToString().Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("--allow-writes", "--read-only")]
+    [InlineData("--read-only", "--profile", "Dev", "--allow-writes")]
+    [InlineData("--allow-writes=true")]
+    [InlineData("--Allow-Writes")]
+    [InlineData("--allowwrites")]
+    [InlineData("--allow-writes", "--allow-writes")]
+    [InlineData("--profile", "--allow-writes")]
+    [InlineData("--environment", "https://org.crm.dynamics.com/--allow-writes")]
+    [InlineData("--allow-writes", "--environment", "https://org.crm.dynamics.com/--read-only")]
+    public void Decide_AllowWritesMistakes_ExitWithoutStarting(params string[] args)
+    {
+        var startup = McpStartup.Decide(args, null, _stdout, _stderr);
+
+        startup.ExitCode.Should().Be(McpStartup.InvalidArgumentsExitCode);
+        startup.SessionOptions.Should().BeNull();
+        _stdout.ToString().Should().BeEmpty();
+        _stderr.ToString().Should().Contain("The server did not start.").And.Contain("--allow-writes");
     }
 
     [Fact]

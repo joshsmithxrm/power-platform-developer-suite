@@ -69,7 +69,11 @@ public sealed partial class McpToolContext : IDisposable
         _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
     }
 
-    /// <summary>Whether DML and guarded form mutations are disabled for this session.</summary>
+    /// <summary>
+    /// Whether every writing tool is refused in this session: true unless the server was started with
+    /// <c>--allow-writes</c> (#1786). Copied from the start-up options in the constructor, so it is fixed for the life
+    /// of the server; no tool call can change it.
+    /// </summary>
     public bool IsReadOnly => _sessionOptions.ReadOnly;
 
     /// <summary>The overridden environment URL, if specified via --environment.</summary>

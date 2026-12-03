@@ -10,8 +10,9 @@ using PPDS.Mcp.Infrastructure;
 // The start-up decision runs before anything else. --version anywhere prints the resolved
 // package version to stdout and exits (version output is data; stdout is only reserved for
 // the protocol once the server runs; #1273/#1324). Any argument the server does not accept
-// is refused on stderr with a non-zero exit before the host is built, so a misspelled
-// --read-only can never start a writable server (#1718). The log level comes from
+// is refused on stderr with a non-zero exit before the host is built (#1718). The server is
+// read-only unless --allow-writes is given (#1786), so a misspelled or swallowed argument can
+// only lose write capability, never gain it. The log level comes from
 // --log-level, then PPDS_MCP_LOG_LEVEL, then Warning.
 var startup = McpStartup.Decide(
     args, Environment.GetEnvironmentVariable("PPDS_MCP_LOG_LEVEL"), Console.Out, Console.Error);

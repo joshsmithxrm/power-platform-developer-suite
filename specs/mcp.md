@@ -107,12 +107,15 @@ Environment selection checks explicit URLs against the captured current target a
 |----------|-------------|
 | `--profile <name>` | Lock to a specific profile (default: current active) |
 | `--environment <url>` | Lock to a specific environment (default: profile's default) |
-| `--read-only` | Disable all DML operations |
+| `--allow-writes` | Allow the writing tools for this session. Without it the session is read-only (#1786) |
+| `--read-only` | The default, stated explicitly: every writing tool is refused. Refused together with `--allow-writes` |
 | `--allowed-env <url>` | Repeatable. Restrict environment switching to these URLs only |
 | `--log-level <level>` or `--log-level=<level>` | Minimum log level (Trace, Debug, Information, Warning, Error, Critical, None); overrides `PPDS_MCP_LOG_LEVEL` |
 | `--version` | Print the package version to stdout and exit 0 without starting the server, whatever else is given |
 
-These are the only arguments the server accepts, spelled exactly as shown (#1718). Any other argument refuses start-up before the server reads a single request: the server writes a message naming the argument and the accepted ones to stderr (never stdout, which is reserved for the protocol) and exits with code 3. Refused are an unknown or differently cased option (`--readonly`, `--Read-Only`), a positional argument, a value given to `--read-only` (`--read-only=true`), the `--name=value` form of `--profile`, `--environment` or `--allowed-env`, a missing value, a value that is not valid for its option, and a repeat of any argument except `--allowed-env`. A value is valid only in these forms: `--profile` takes a profile name as the profile store accepts names (a letter or digit, then letters, digits, spaces, hyphens or underscores, ending with a letter or digit, at most 30 characters) or a profile index (`1` or `[1]`); the displayed form `[1] Name` is refused, because the profile is looked up by the index alone and the name would be ignored. `--environment` and `--allowed-env` take an absolute `http` or `https` URL without credentials, query or fragment (which the server requires of them later), whose host is a DNS name or an IP address, with no whitespace, control character, zero-width or other format character, or non-ASCII dash anywhere in the value; a port and a path are allowed. `--log-level` takes a level name in any case or its number `0` to `6`, with nothing around it. So a misplaced option given as a value (`--profile --read-only`, `--allowed-env -read-only`, `--allowed-env https://--read-only/`, the same with an en dash, a minus sign or another dash, or after a space) is refused. A `--profile` name or index that is valid but matches no profile starts the server, but every tool then fails with an error naming the requested profile, so nothing reaches Dataverse. The refusal names the option, what it expects and the value received. The arguments are not passed to the .NET host, so the host's own command-line configuration reads none of them.
+**Read-only by default (#1786).** This settles the default left open in #1718: the decision is recorded on #1786 (2026-12-03, taken under the maintainer's standing instruction for the 2.0 milestone). The server is read-only unless `--allow-writes` is given. In a read-only session every writing tool (the ten `ppds_metadata_*` authoring tools, `ppds_environment_variables_set`, `ppds_plugin_traces_delete`, `ppds_web_resources_publish`, `ppds_forms_add_field` except with `dryRun: true`, `ppds_forms_publish`, and SQL DML in `ppds_query_sql`) is refused with `Environment.ReadOnly` and a message that ends "Writes are refused unless the server is started with --allow-writes."; nothing is sent to Dataverse. The mode is read from the arguments once, copied into `McpToolContext` when it is created, and cannot be changed by a tool call; the server serves no resources or prompts. `--allow-writes` is a switch: it takes effect only as an argument of its own, spelled exactly, in a position where it is not the value of another option, so a misspelled, merged or swallowed argument can only lose write capability, never gain it. `--read-only` is still accepted and means the default; giving both is refused. Breaking: a configuration that expects to write must add `--allow-writes`.
+
+These are the only arguments the server accepts, spelled exactly as shown (#1718). Any other argument refuses start-up before the server reads a single request: the server writes a message naming the argument and the accepted ones to stderr (never stdout, which is reserved for the protocol) and exits with code 3. Refused are an unknown or differently cased option (`--readonly`, `--Read-Only`, `--Allow-Writes`), a positional argument, a value given to `--allow-writes` or `--read-only` (`--read-only=true`, `--allow-writes=true`), `--allow-writes` together with `--read-only`, the `--name=value` form of `--profile`, `--environment` or `--allowed-env`, a missing value, a value that is not valid for its option, and a repeat of any argument except `--allowed-env`. A value is valid only in these forms: `--profile` takes a profile name as the profile store accepts names (a letter or digit, then letters, digits, spaces, hyphens or underscores, ending with a letter or digit, at most 30 characters) or a profile index (`1` or `[1]`); the displayed form `[1] Name` is refused, because the profile is looked up by the index alone and the name would be ignored. `--environment` and `--allowed-env` take an absolute `http` or `https` URL without credentials, query or fragment (which the server requires of them later), whose host is a DNS name or an IP address, with no whitespace, control character, zero-width or other format character, or non-ASCII dash anywhere in the value; a port is allowed, and at most one path segment, the on-premises organisation name, made of ASCII letters, digits, `.`, `_` and `-` and starting with a letter or digit (so `https://org.crm.dynamics.com/--read-only`, a missing space, is refused). `--log-level` takes a level name in any case or its number `0` to `6`, with nothing around it. So a misplaced option given as a value (`--profile --read-only`, `--allowed-env -read-only`, `--allowed-env https://--read-only/`, the same with an en dash, a minus sign or another dash, or after a space) is refused. A `--profile` name or index that is valid but matches no profile starts the server, but every tool then fails with an error naming the requested profile, so nothing reaches Dataverse. The refusal names the option, what it expects and the value received. The arguments are not passed to the .NET host, so the host's own command-line configuration reads none of them.
 
 ### Session Isolation Model
 
@@ -124,16 +127,16 @@ See also: [CONSTITUTION.md — Session Laws](./CONSTITUTION.md#session-laws)
 
 ### Example Configurations
 
-**Development (permissive):**
+**Development (writes allowed):**
 
 ```json
 {
   "command": "ppds-mcp-server",
-  "args": ["--profile", "Dev"]
+  "args": ["--profile", "Dev", "--allow-writes"]
 }
 ```
 
-**Multi-environment (restricted):**
+**Multi-environment (restricted, read-only):**
 
 ```json
 {
@@ -147,7 +150,7 @@ See also: [CONSTITUTION.md — Session Laws](./CONSTITUTION.md#session-laws)
 }
 ```
 
-**Production read-only:**
+**Production read-only (`--read-only` is the default, stated explicitly):**
 
 ```json
 {
@@ -162,8 +165,8 @@ See also: [CONSTITUTION.md — Session Laws](./CONSTITUTION.md#session-laws)
 ### Security Model
 
 - Configuration is set by the user at MCP client configuration time
-- The AI agent cannot modify the allowlist or read-only flag
-- If no args are provided, the safest defaults apply: current active profile, its default environment, no switching, DML allowed
+- The AI agent cannot modify the allowlist or the write mode
+- If no args are provided, the safest defaults apply: current active profile, its default environment, no switching, every writing tool refused
 
 ---
 
@@ -175,7 +178,8 @@ See also: [CONSTITUTION.md — Session Laws](./CONSTITUTION.md#session-laws)
 2. **Auto-discovery of tools**: Classes with `[McpServerToolType]` discovered at startup
 3. **Long-lived pools**: Connection pools persist across tool invocations within a session
 4. **Profile-environment isolation**: Separate pools for each profile+environment combination
-5. **Strict start-up arguments**: An argument the server does not accept refuses start-up on stderr with exit code 3 before the host is built (see [Command-Line Arguments](#command-line-arguments)), so a misspelled `--read-only` never starts a writable server
+5. **Strict start-up arguments**: An argument the server does not accept refuses start-up on stderr with exit code 3 before the host is built (see [Command-Line Arguments](#command-line-arguments))
+6. **Read-only unless `--allow-writes`**: Only an exact, stand-alone `--allow-writes` makes the session writable, so a misspelled, merged or swallowed argument never starts a writable server (#1786)
 
 ### Primary Flows
 
@@ -335,7 +339,7 @@ Response:
 | `TimeoutException` | Pool creation timeout (5 min) | Retry; check device code flow |
 | `ArgumentException` | Invalid/missing parameters | Check tool description for requirements |
 | `SqlParseException` | Invalid SQL syntax | Fix SQL query |
-| `Environment.ReadOnly` | A write tool (or SQL DML) called in a session started with `--read-only`. Write tools refuse before creating a service scope, so before any connection. `ppds_query_sql` creates its service scope first (the connection pool is registered in it but not opened), then parses the SQL and refuses DML, so no sign-in, network call or Dataverse request happens before the refusal | Do not retry; the session cannot write |
+| `Environment.ReadOnly` | A write tool (or SQL DML) called in a session started without `--allow-writes` (#1786); the message ends by naming `--allow-writes`. Write tools refuse before creating a service scope, so before any connection. `ppds_query_sql` creates its service scope first (the connection pool is registered in it but not opened), then parses the SQL and refuses DML, so no sign-in, network call or Dataverse request happens before the refusal | Do not retry; the session cannot write. The operator restarts the server with `--allow-writes` if writing is intended |
 | `Operation.NotFound` | The named environment variable (`ppds_environment_variables_get`, `ppds_environment_variables_set`), connection reference, import job or plugin trace does not exist; the CLI reports the same code for these cases. `ppds_environment_variables_set` reports a missing variable this way, not as a result with `success: false` (the daemon's `environmentVariables/set` still answers `success: false`) | Check the name or ID with the matching list tool |
 | `WebResource.NotFound` | `ppds_web_resources_get` with `published: true` finds no web resource with that ID (the CLI's code for a missing web resource). With `published: false` (the default) a missing web resource is still the generic `Operation.Internal`: the shared service returns the same empty answer for a missing resource and for a failed read on that path, so the tool cannot tell absence from failure | Check the ID with `ppds_web_resources_list` |
 | `Connection.EnvironmentNotFound` | `ppds_env_select` with a name that no discovered environment matches (the daemon's `env/select` uses the same code) | Check the name with `ppds_env_list` |
@@ -539,7 +543,7 @@ public async Task GetOrCreatePoolAsync_ConcurrentCalls_SingleCreation()
 |------|--------|
 | 2026-03-18 | Added Surfaces frontmatter, Changelog per spec governance |
 | 2026-12-03 | Read-only refusals and not-found outcomes have their own error codes (#1719) |
-| 2026-12-03 | Any server argument not in the Command-Line Arguments table refuses start-up (#1718); the read-write default is unchanged pending the maintainer's decision |
+| 2026-12-03 | Any server argument not in the Command-Line Arguments table refuses start-up (#1718). The server is read-only unless `--allow-writes` is given; `--read-only` means the default and is refused together with `--allow-writes`; every writing tool, including the form writes, refuses with `Environment.ReadOnly` naming `--allow-writes` (#1786) |
 
 ## Roadmap
 

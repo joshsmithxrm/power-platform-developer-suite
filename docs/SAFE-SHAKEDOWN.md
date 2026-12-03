@@ -567,8 +567,11 @@ refused too).
 - `ppds version` passes only alone or with `--check`; `--update` replaces
   the CLI under test.
 - `ppds-mcp-server` during shakedown MUST be launched with `--read-only` —
-  the server can otherwise issue arbitrary writes via its tools, which
-  would defeat the write-block boundary. The flag counts as the server's
+  a server started with `--allow-writes` can issue arbitrary writes via its
+  tools, which would defeat the write-block boundary. Since #1786 the server
+  is read-only by default and refuses `--read-only` together with
+  `--allow-writes`, so the required flag states the default; the hook still
+  requires it. The flag counts as the server's
   own parser reads it: the exact token, not the value of `--profile`,
   `--environment` or `--allowed-env` (`--allowed-env --read-only` started
   the server writable before #1718; the server now refuses it). Through `dotnet run`, a `--read-only` before `--`

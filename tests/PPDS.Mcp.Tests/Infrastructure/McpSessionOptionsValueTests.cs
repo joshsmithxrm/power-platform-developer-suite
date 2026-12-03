@@ -58,7 +58,7 @@ public sealed class McpSessionOptionsValueTests
 
         foreach (var value in new[]
                  {
-                     " Dev", "Dev ", "Dev\t", "_Dev", "Dev!", "Dev-", "Dév", "Dev\u0001",
+                     " Dev", "Dev ", "Dev\t", "Dev\n", "_Dev", "Dev!", "Dev-", "Dév", "Dev\u0001",
                      new string('a', 31), "+1", " 1", "-1", "[]", "[x]", "[-1]", "[ 1]", "[1]x", "[1] -read-only", "[1] –read-only",
                      // [N] Name resolves by N alone and ignores the name (round 4, M1).
                      "[1] read-only", "[1] readonly", "[1] ro", "[1] Dev", "[2] my-dev profile", "[1] ",
@@ -85,6 +85,14 @@ public sealed class McpSessionOptionsValueTests
                          url + "/ --read-only", url + " --read-only", url + " -read-only", url + "\t--read-only",
                          " " + url, url + " ", url + "/\t", "https://org.crm.dynamics.com/a b",
                          "https://org–x.crm.dynamics.com", url + "/–read-only", url + "/−read-only",
+                         // A path that is a merged flag, an escaped or unusual character, or more than one segment
+                         // (round 4, R4-M1; S3).
+                         url + "/--read-only", url + "/-read-only", url + "/--readonly", url + "//--read-only",
+                         url + "/--Read-Only", url + "/%20--read-only", url + "/+--read-only", url + "/\"--read-only",
+                         url + "/'--read-only", url + "/;--read-only", url + "/,--read-only", url + "/&--read-only",
+                         url + "/|--read-only", url + "/\\--read-only", url + "/%E2%80%93read-only", url + "/ㅤ--read-only",
+                         url + "/--allow-writes", url + "/org/--read-only", url + "/a/b", url + "/.hidden", url + "/_org",
+                         url + "/,https://b.crm.dynamics.com", "http://localhost:5555/org/--read-only",
                      })
             {
                 yield return new object[] { option, value };
@@ -146,6 +154,17 @@ public sealed class McpSessionOptionsValueTests
         before.Should().BeNull();
     }
 
+    [Theory]
+    [MemberData(nameof(BadValues))]
+    public void TryParse_ValueNotValidForTheOption_IsRefusedAlongsideAllowWrites(string option, string value)
+    {
+        // A refused value never starts a writable server either, whichever side --allow-writes is on (#1786).
+        McpSessionOptions.TryParse(new[] { option, value, "--allow-writes" }, out var after, out _).Should().BeFalse();
+        after.Should().BeNull();
+        McpSessionOptions.TryParse(new[] { "--allow-writes", option, value }, out var before, out _).Should().BeFalse();
+        before.Should().BeNull();
+    }
+
     [Fact]
     public void TryParse_InvalidLogLevelInline_IsRefused()
     {
@@ -163,9 +182,10 @@ public sealed class McpSessionOptionsValueTests
 
     public static IEnumerable<object?[]> GoodLaunches()
     {
-        // README, specs/mcp.md examples, docs/SAFE-SHAKEDOWN.md.
-        yield return new object?[] { new string[0], null, null, new string[0], false };
-        yield return new object?[] { new[] { "--profile", "Dev" }, "Dev", null, new string[0], false };
+        // README, specs/mcp.md examples, docs/SAFE-SHAKEDOWN.md. Read-only unless --allow-writes is given (#1786).
+        yield return new object?[] { new string[0], null, null, new string[0], true };
+        yield return new object?[] { new[] { "--profile", "Dev" }, "Dev", null, new string[0], true };
+        yield return new object?[] { new[] { "--profile", "Dev", "--allow-writes" }, "Dev", null, new string[0], false };
         yield return new object?[]
         {
             new[]
@@ -174,11 +194,22 @@ public sealed class McpSessionOptionsValueTests
                 "--allowed-env", "https://contoso-dev.crm.dynamics.com", "--allowed-env", "https://contoso-test.crm.dynamics.com",
             },
             "Dev", "https://contoso-dev.crm.dynamics.com",
+            new[] { "https://contoso-dev.crm.dynamics.com", "https://contoso-test.crm.dynamics.com" }, true,
+        };
+        yield return new object?[]
+        {
+            new[]
+            {
+                "--profile", "Dev", "--environment", "https://contoso-dev.crm.dynamics.com",
+                "--allowed-env", "https://contoso-dev.crm.dynamics.com", "--allowed-env", "https://contoso-test.crm.dynamics.com",
+                "--allow-writes",
+            },
+            "Dev", "https://contoso-dev.crm.dynamics.com",
             new[] { "https://contoso-dev.crm.dynamics.com", "https://contoso-test.crm.dynamics.com" }, false,
         };
         yield return new object?[] { new[] { "--profile", "Prod", "--read-only" }, "Prod", null, new string[0], true };
         yield return new object?[] { new[] { "--read-only" }, null, null, new string[0], true };
-        yield return new object?[] { new[] { "--environment", "https://org.crm.dynamics.com" }, null, "https://org.crm.dynamics.com", new string[0], false };
+        yield return new object?[] { new[] { "--environment", "https://org.crm.dynamics.com" }, null, "https://org.crm.dynamics.com", new string[0], true };
 
         // Names and URLs with hyphens inside, index forms, trailing slash, upper case, http.
         foreach (var profile in new[] { "my-dev-profile", "My Profile", "dev_1", "a", "0", "1", "12", "[1]", "[12]", "read-only", "ro", new string('a', 30) })
@@ -191,10 +222,11 @@ public sealed class McpSessionOptionsValueTests
                      "https://contoso-dev.crm4.dynamics.com", "https://org.crm.dynamics.com/", "HTTPS://ORG.CRM.DYNAMICS.COM",
                      "https://Org.Crm.Dynamics.Com/", "http://localhost:5555/org", "https://org.crm.dynamics.com:443",
                      "https://org.crm.dynamics.com.", "https://org.crm.dynamics.com:8443/", "https://10.0.0.1", "https://[::1]:8443/org",
-                     "http://crm-server/contoso-org/", "https://org.crm.dynamics.com/a-b",
+                     "http://crm-server/contoso-org/", "https://org.crm.dynamics.com/a-b", "http://crm-server/org.1_x",
+                     "https://org.crm.dynamics.com/read-only",
                  })
         {
-            yield return new object?[] { new[] { "--environment", url, "--allowed-env", url }, null, url, new[] { url }, false };
+            yield return new object?[] { new[] { "--environment", url, "--allowed-env", url }, null, url, new[] { url }, true };
         }
     }
 

@@ -24,9 +24,17 @@ public sealed class McpSessionOptions
     public string? Environment { get; set; }
 
     /// <summary>
-    /// When true, DML and guarded form mutations are rejected. Other domains retain their existing guards.
+    /// When true (the default), every writing tool is refused with <c>Environment.ReadOnly</c> before anything is
+    /// sent to Dataverse. Only <c>--allow-writes</c> on the command line sets it to false (#1786).
     /// </summary>
-    public bool ReadOnly { get; set; }
+    public bool ReadOnly { get; set; } = true;
+
+    /// <summary>
+    /// The sentence every refusal of a write in a read-only session ends with: it names the start-up option that
+    /// allows writes (#1786).
+    /// </summary>
+    public const string AllowWritesHint =
+        "Writes are refused unless the server is started with --allow-writes.";
 
     /// <summary>
     /// Allowed environment URLs for ppds_env_select. If empty, environment
@@ -70,19 +78,20 @@ public sealed class McpSessionOptions
     /// The accepted server arguments, as named in a refusal message.
     /// </summary>
     public const string AcceptedArguments =
-        "--profile <name>, --environment <url>, --allowed-env <url> (repeatable), --read-only, " +
+        "--profile <name>, --environment <url>, --allowed-env <url> (repeatable), --allow-writes, --read-only, " +
         "--log-level <level> (or --log-level=<level>; Trace, Debug, Information, Warning, Error, Critical, None), --version";
 
     private const string ProfileOption = "--profile";
     private const string EnvironmentOption = "--environment";
     private const string AllowedEnvOption = "--allowed-env";
+    private const string AllowWritesSwitch = "--allow-writes";
     private const string ReadOnlySwitch = "--read-only";
     private const string LogLevelOption = "--log-level";
     private const string VersionSwitch = "--version";
 
     private static readonly string[] KnownNames =
     {
-        ProfileOption, EnvironmentOption, AllowedEnvOption, ReadOnlySwitch, LogLevelOption, VersionSwitch,
+        ProfileOption, EnvironmentOption, AllowedEnvOption, AllowWritesSwitch, ReadOnlySwitch, LogLevelOption, VersionSwitch,
     };
 
     /// <summary>
@@ -101,11 +110,13 @@ public sealed class McpSessionOptions
     }
 
     /// <summary>
-    /// Parses command-line arguments into session options. Every argument must be one the
-    /// server accepts, spelled exactly (see <see cref="AcceptedArguments"/>); anything else
-    /// is refused, so that a misspelled <c>--read-only</c> can never start a writable server
-    /// (#1718). Refused: an unknown or differently cased option, a positional argument, a
-    /// value given to <c>--read-only</c> or <c>--version</c>, a <c>--name=value</c> form other
+    /// Parses command-line arguments into session options. The session is read-only unless
+    /// <c>--allow-writes</c> is given as an argument of its own, in a position where it is not
+    /// the value of another option (#1786); <c>--read-only</c> is accepted and means the
+    /// default, and giving both is refused. Every argument must be one the server accepts,
+    /// spelled exactly (see <see cref="AcceptedArguments"/>); anything else is refused (#1718).
+    /// Refused: an unknown or differently cased option, a positional argument, a value given
+    /// to <c>--allow-writes</c>, <c>--read-only</c> or <c>--version</c>, a <c>--name=value</c> form other
     /// than <c>--log-level=</c>, a missing value, a value that is not valid for its option
     /// (see <see cref="IsValidProfileValue"/>, <see cref="IsValidEnvironmentUrl"/> and
     /// <see cref="TryParseLogLevelArgument"/>; so <c>--profile --read-only</c> and
@@ -152,6 +163,7 @@ public sealed class McpSessionOptions
 
             switch (arg)
             {
+                case AllowWritesSwitch:
                 case ReadOnlySwitch:
                 case VersionSwitch:
                     if (!seen.Add(arg))
@@ -160,9 +172,18 @@ public sealed class McpSessionOptions
                         return false;
                     }
 
-                    if (arg == ReadOnlySwitch)
+                    // The two modes contradict each other: refuse rather than pick one (#1786).
+                    if (seen.Contains(AllowWritesSwitch) && seen.Contains(ReadOnlySwitch))
                     {
-                        result.ReadOnly = true;
+                        error = Refusal($"'{AllowWritesSwitch}' and '{ReadOnlySwitch}' contradict each other; " +
+                            $"give '{AllowWritesSwitch}' to allow writes, or neither for a read-only server.");
+                        return false;
+                    }
+
+                    // The only place writes are allowed: an exact, stand-alone --allow-writes (#1786).
+                    if (arg == AllowWritesSwitch)
+                    {
+                        result.ReadOnly = false;
                     }
 
                     continue;
@@ -238,7 +259,7 @@ public sealed class McpSessionOptions
 
         if (equals > 0 && KnownNames.Contains(name, StringComparer.Ordinal))
         {
-            return name is ReadOnlySwitch or VersionSwitch
+            return name is AllowWritesSwitch or ReadOnlySwitch or VersionSwitch
                 ? $"'{name}' takes no value; give it on its own, not as '{name}=...'."
                 : $"'{name}' takes its value as the next argument ('{name} <value>'), not as '{name}=...'.";
         }
@@ -277,9 +298,10 @@ public sealed class McpSessionOptions
     /// An environment URL the server can use: what it later requires of <c>--environment</c>
     /// and <c>--allowed-env</c> values (an absolute http or https URL without credentials,
     /// query or fragment; <c>EnvironmentConfirmationService.NormalizeUrl</c>), whose host is a
-    /// DNS name or an IP address, with no whitespace, control, format (zero-width) or
-    /// dash-like non-ASCII character anywhere. So <c>https://--read-only/</c> and
-    /// <c>https://org.crm.dynamics.com/ --read-only</c> are refused (#1718).
+    /// DNS name or an IP address, with at most one path segment (see <see cref="EnvironmentPathPattern"/>) and
+    /// no whitespace, control, format (zero-width) or dash-like non-ASCII character anywhere. So
+    /// <c>https://--read-only/</c>, <c>https://org.crm.dynamics.com/ --read-only</c> and
+    /// <c>https://org.crm.dynamics.com/--read-only</c> are refused (#1718).
     /// </summary>
     internal static bool IsValidEnvironmentUrl(string value)
     {
@@ -299,8 +321,16 @@ public sealed class McpSessionOptions
 
         var uri = new Uri(value, UriKind.Absolute);
         var host = uri.IdnHost.TrimStart('[').TrimEnd(']');
-        return Uri.CheckHostName(host) is UriHostNameType.Dns or UriHostNameType.IPv4 or UriHostNameType.IPv6;
+        return Uri.CheckHostName(host) is UriHostNameType.Dns or UriHostNameType.IPv4 or UriHostNameType.IPv6
+            && EnvironmentPathPattern.IsMatch(uri.AbsolutePath);
     }
+
+    // The path an environment URL may have: none, or one on-premises organisation segment of ASCII letters, digits,
+    // '_', '.' and '-' that starts with a letter or digit, with an optional trailing '/'. So a merged flag
+    // (`https://org.crm.dynamics.com/--read-only`), an escaped character or a second segment is refused (#1718).
+    private static readonly Regex EnvironmentPathPattern = new(
+        @"\A/(?:[A-Za-z0-9][A-Za-z0-9._-]*/?)?\z",
+        RegexOptions.CultureInvariant);
 
     private static bool IsForbiddenInUrlValue(char c) =>
         char.IsWhiteSpace(c)
@@ -330,13 +360,13 @@ public sealed class McpSessionOptions
 
     // The profile store's name rule (ProfileService and `ppds auth create --name`).
     private static readonly Regex ProfileNamePattern = new(
-        @"^[a-zA-Z0-9](?:[a-zA-Z0-9 _-]*[a-zA-Z0-9])?$",
+        @"\A[a-zA-Z0-9](?:[a-zA-Z0-9 _-]*[a-zA-Z0-9])?\z",
         RegexOptions.CultureInvariant);
 
     private static string ValueDescription(string option) => option switch
     {
         ProfileOption => "a profile name (letters, digits, spaces, hyphens or underscores, starting and ending with a letter or digit, at most 30 characters) or index (1 or [1])",
-        EnvironmentOption or AllowedEnvOption => "an absolute http or https environment URL with a DNS name or IP address as host, without credentials, query, fragment or spaces",
+        EnvironmentOption or AllowedEnvOption => "an absolute http or https environment URL with a DNS name or IP address as host, at most one path segment (an organisation name of letters, digits, '.', '_' or '-' that starts with a letter or digit), without credentials, query, fragment or spaces",
         _ => "a log level (Trace, Debug, Information, Warning, Error, Critical, None, or 0 to 6)",
     };
 
