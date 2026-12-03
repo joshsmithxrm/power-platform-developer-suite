@@ -310,6 +310,44 @@ public class CmtSchemaWriterTests
         filterElement!.Value.Should().Contain("statecode");
     }
 
+    [Theory]
+    [InlineData(PPDS.Migration.Import.ImportMode.Create, "create")]
+    [InlineData(PPDS.Migration.Import.ImportMode.Update, "update")]
+    [InlineData(PPDS.Migration.Import.ImportMode.Upsert, "upsert")]
+    [InlineData(PPDS.Migration.Import.ImportMode.Skip, "skip")]
+    [InlineData(null, null)]
+    public async Task WriteAsync_ImportMode_RoundtripsThroughSchemaReader(
+        PPDS.Migration.Import.ImportMode? mode, string? attribute)
+    {
+        var schema = new MigrationSchema
+        {
+            Entities = new List<EntitySchema>
+            {
+                new()
+                {
+                    LogicalName = "account",
+                    DisplayName = "Account",
+                    PrimaryIdField = "accountid",
+                    PrimaryNameField = "name",
+                    ImportMode = mode,
+                    Fields = new List<FieldSchema>(),
+                    Relationships = new List<RelationshipSchema>()
+                }
+            }
+        };
+
+        using var stream = new MemoryStream();
+        await new CmtSchemaWriter().WriteAsync(schema, stream);
+
+        stream.Position = 0;
+        var doc = XDocument.Load(stream);
+        ((string?)doc.Root!.Element("entity")!.Attribute("importMode")).Should().Be(attribute);
+
+        stream.Position = 0;
+        var read = await new CmtSchemaReader().ReadAsync(stream);
+        read.Entities.Single().ImportMode.Should().Be(mode);
+    }
+
     [Fact]
     public async Task WriteAsync_ThrowsWhenSchemaIsNull()
     {

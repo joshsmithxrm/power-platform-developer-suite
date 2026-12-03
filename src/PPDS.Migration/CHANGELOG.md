@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `MigrationError.RecordIndex` (and `recordIndex` in the import error report) for a record that failed in bulk import is its position among the entity's records sent for import, also when the records went in more than one batch or were grouped by owner for impersonation. Before, it was the position within the record's batch (#1946).
-- `CmtDataWriter` now writes each table's `importMode` into the data archive's embedded schema, so per-table modes such as `skip` survive a write and read of the archive instead of being dropped (#1950).
+- `CmtDataWriter` writes each table's `importMode` into the archive's `data_schema.xml`, so an export, or a copy, followed by an import applies the schema file's per-table modes: a table marked `skip` is no longer written, and `create` or `update` is no longer replaced by the import's own mode. Before, the attribute was dropped from the archive. The export still includes the records of a table marked `skip`. An archive without the attribute imports as before (#1950).
 
 ## [1.2.2] - 2026-10-30
 
