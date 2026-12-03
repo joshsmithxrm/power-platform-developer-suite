@@ -60,9 +60,9 @@ public sealed class StartupUpdateNotifierTests
     [Fact]
     public void FormatNotification_StableUser_HidesPreRelease()
     {
-        // Stable user (even minor) should only see stable in startup notification
+        // Stable user (no pre-release label) should only see stable in startup notification
         var result = MakeResult(
-            currentVersion: "0.4.0", // even minor = stable track
+            currentVersion: "0.4.0", // no pre-release label = stable track
             stableUpdate: true,
             preReleaseUpdate: true,
             latestStable: "0.6.0",
@@ -82,9 +82,9 @@ public sealed class StartupUpdateNotifierTests
     [Fact]
     public void FormatNotification_PreReleaseUser_BothUpdatesAvailable_ReturnsTwoLines()
     {
-        // Pre-release user (odd minor) should see both
+        // Pre-release user (pre-release label) should see both
         var result = MakeResult(
-            currentVersion: "0.5.0-beta.1", // odd minor = pre-release track
+            currentVersion: "0.5.0-beta.1", // pre-release label = pre-release track
             stableUpdate: true,
             preReleaseUpdate: true,
             latestStable: "0.6.0",

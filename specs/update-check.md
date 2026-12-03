@@ -73,7 +73,7 @@ The update check system keeps PPDS CLI users informed about new versions and pro
 | Component | Responsibility |
 |-----------|----------------|
 | `NuGetVersion` | Immutable SemVer value type: parsing, comparison, pre-release segments, pre-release label detection |
-| `UpdateTrack` | Pure channel decision shared by the startup notice, the `--update` confirmation and `UpdateAsync`: the installed version's track (`IsPreReleaseTrack`) and the version an update installs (`SelectTarget`) |
+| `UpdateTrack` | Pure channel decision: the installed version's track (`IsPreReleaseTrack`, used by the startup notice and by `SelectTarget`) and the version an update targets with its `--prerelease` choice (`SelectTarget`, used by the `--update` confirmation and `UpdateAsync`) |
 | `IUpdateCheckService` | Service interface: cache reads (sync), NuGet queries (async), background refresh, self-update |
 | `UpdateCheckService` | Implementation: NuGet flat-container API, 24h cache at ~/.ppds/update-check.json, atomic writes, process spawning for self-update |
 | `UpdateCheckResult` | Sealed record: current/latest-stable/latest-pre-release versions, update commands, checked-at timestamp |
@@ -144,7 +144,7 @@ The odd/even minor convention applies to the extension only; the rule is in [doc
 | Stable (no pre-release label, any minor) | Latest stable, only when it is newer; a newer pre-release alone means "already up to date" | Latest stable | Latest pre-release |
 | Pre-release (pre-release label, any minor) | Highest newer version of either kind (what `dotnet tool update --prerelease` installs) | Latest stable | Latest pre-release |
 
-The startup notice, the `--update` confirmation and `UpdateAsync` take this decision from the one pure function `UpdateTrack.SelectTarget`, so the version confirmed is the version installed.
+The startup notice takes the user's track from `UpdateTrack.IsPreReleaseTrack`. The `--update` confirmation (`VersionCommand.GetConfirmationPrompt`) and `UpdateAsync` (through `UpdateCheckService.SelectUpdateTargetAsync`) take the version and the `--prerelease` choice from the one pure function `UpdateTrack.SelectTarget`, so both name the same version. On the default channel that version is the one `dotnet tool update` installs. With explicit `--prerelease` the confirmation and `UpdateAsync` name the latest pre-release and run `dotnet tool update PPDS.Cli -g --prerelease`, which installs the highest version of either kind, so when a newer stable is higher than every pre-release, the version installed is that stable, not the one confirmed. With explicit `--stable` they name the latest stable and run `dotnet tool update PPDS.Cli -g`. Both explicit flags proceed whenever any update exists, as before #1744.
 
 **Pre-Release Data Model:**
 
