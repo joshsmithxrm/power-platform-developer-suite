@@ -1,6 +1,7 @@
 using System.IO;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Auth.Profiles;
+using PPDS.Cli.Services.History;
 using PPDS.Cli.Services.Profile;
 using PPDS.Cli.Services.Query;
 using PPDS.Cli.Services.Settings;
@@ -9,6 +10,7 @@ using PPDS.Cli.Tui;
 using PPDS.Cli.Tui.Infrastructure;
 using PPDS.Cli.Tui.Screens;
 using PPDS.Dataverse.Query;
+using PPDS.Tests.Shared;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Tui;
@@ -162,6 +164,13 @@ public sealed class ProfileSwitchTabBindingTests : IDisposable
         Assert.Equal("a", _tabs.Tabs[0].ProfileName);
         await RunAsync(tabA.Presenter, Select);
         Assert.Single(await QueriesRunOnAsync(UrlA, "a"));
+
+        // Saving that query to history goes through the tab's own provider: once it is saved, no connection has been
+        // built on A as any profile other than the tab's ("b" is now the session default).
+        var history = (FakeQueryHistoryService)(await _session.GetServiceProviderAsync(UrlA, new ProfileBinding("a"), CancellationToken.None))
+            .GetRequiredService<IQueryHistoryService>();
+        await HangBackstop.WaitAsync(history.FirstAdded, "tab A's history save");
+        Assert.All(_factory.CreationLog.Where(c => c.EnvironmentUrl == UrlA), c => Assert.Equal("a", c.ProfileName));
 
         // The chosen profile's tab is active, shows B, and runs there as "b"; the status bar says so.
         Assert.Equal("SQL Query - Env B", tabB!.Title);
@@ -368,6 +377,26 @@ public sealed class ProfileSwitchTabBindingTests : IDisposable
     }
 
     [Fact]
+    public async Task ANonSqlTab_AfterChoosingAProfileAndReturning_SendsItsRequestAsItsOwnProfileAndEnvironment()
+    {
+        await StartOnAAsync();
+        var other = new RequestTab(_session);
+        _tabs.AddScreen(other, _session);
+        await ChooseAsync("b");
+
+        // Back to the non-SQL tab, which still shows Env A and Alice; its next request goes there as "a".
+        _tabs.ActivateTab(1);
+        Assert.Same(other, _tabs.ActiveTab!.Screen);
+        Assert.Equal("alice@contoso.com", _session.CurrentProfileIdentity);
+        await other.SendRequestAsync();
+
+        // Nothing was built on A as another profile (checked before the lookups below, which build providers).
+        Assert.All(_factory.CreationLog.Where(c => c.EnvironmentUrl == UrlA), c => Assert.Equal("a", c.ProfileName));
+        Assert.Single(await QueriesRunOnAsync(UrlA, "a"));
+        Assert.Empty(await QueriesRunOnAsync(UrlB, "b"));
+    }
+
+    [Fact]
     public async Task ATabCreatedAndUsedNormally_RunsAsItsProfile_OnOneProvider()
     {
         var tabA = await StartOnAAsync();
@@ -465,5 +494,31 @@ public sealed class ProfileSwitchTabBindingTests : IDisposable
         }
 
         protected override void OnDispose() => Presenter.Dispose();
+    }
+
+    /// <summary>
+    /// A non-SQL tab. Every other screen (solutions, plugin traces, metadata and so on) sends its requests through
+    /// <see cref="TuiScreenBase.GetProviderAsync"/> and a service from that provider, as this does; those screens
+    /// update their views through Terminal.Gui's main loop before the request, so they cannot run here themselves.
+    /// </summary>
+    private sealed class RequestTab : TuiScreenBase
+    {
+        public RequestTab(InteractiveSession session)
+            : base(session)
+        {
+        }
+
+        public override string Title => "Requests";
+
+        public async Task SendRequestAsync()
+        {
+            var provider = await GetProviderAsync(CancellationToken.None);
+            await provider.GetRequiredService<ISqlQueryService>()
+                .ExecuteAsync(new SqlQueryRequest { Sql = Select }, CancellationToken.None);
+        }
+
+        protected override void RegisterHotkeys(IHotkeyRegistry registry)
+        {
+        }
     }
 }
