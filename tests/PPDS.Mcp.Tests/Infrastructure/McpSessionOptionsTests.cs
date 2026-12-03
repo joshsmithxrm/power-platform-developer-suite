@@ -113,6 +113,106 @@ public sealed class McpSessionOptionsTests
         options.AllowedEnvironments.Should().Contain("https://staging.crm.dynamics.com");
     }
 
+    [Theory]
+    [InlineData("--log-level", "Debug")]
+    [InlineData("--log-level", "debug")]
+    [InlineData("--log-level=Information")]
+    public void Parse_WithLogLevel_SetsMinimumLogLevel(params string[] args)
+    {
+        var options = McpSessionOptions.Parse(args);
+
+        options.MinimumLogLevel.Should().NotBeNull();
+        options.ReadOnly.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Parse_WithoutLogLevel_LeavesMinimumLogLevelUnset()
+    {
+        McpSessionOptions.Parse(new[] { "--read-only" }).MinimumLogLevel.Should().BeNull();
+    }
+
+    [Fact]
+    public void Parse_ReadOnlyAnywhereAmongValuedOptions_IsReadOnly()
+    {
+        var options = McpSessionOptions.Parse(new[]
+        {
+            "--allowed-env", "https://dev.crm.dynamics.com", "--read-only", "--log-level", "Error",
+        });
+
+        options.ReadOnly.Should().BeTrue();
+        options.AllowedEnvironments.Should().Equal("https://dev.crm.dynamics.com");
+    }
+
+    #endregion
+
+    #region Refused arguments (#1718)
+
+    // Each of these used to be ignored (or swallowed as a value), so the server started
+    // read-write on the profile's environment. Each must now refuse start-up.
+    [Theory]
+    [InlineData("'--readonly'", "did you mean '--read-only'", "--readonly")]
+    [InlineData("'--Read-Only'", "did you mean '--read-only'", "--Read-Only")]
+    [InlineData("'--read_only'", "did you mean '--read-only'", "--read_only")]
+    [InlineData("'-read-only'", "did you mean '--read-only'", "-read-only")]
+    [InlineData("'--read-only'", "takes no value", "--read-only=true")]
+    [InlineData("'--read-only'", "takes no value", "--read-only=false")]
+    [InlineData("'--environment'", "next argument", "--environment=https://org.crm.dynamics.com")]
+    [InlineData("'--profile'", "next argument", "--profile=Dev", "--read-only")]
+    [InlineData("'--allowed-env'", "next argument", "--allowed-env=https://org.crm.dynamics.com")]
+    [InlineData("'--bogus'", "Unknown argument", "--bogus")]
+    [InlineData("'--client-secret=...'", "Unknown argument", "--client-secret=hidden")]
+    [InlineData("'stray'", "positional", "--read-only", "stray")]
+    [InlineData("'read-only'", "positional", "read-only")]
+    [InlineData("''", "positional", "")]
+    [InlineData("'--'", "Unknown argument", "--", "--read-only")]
+    [InlineData("'--profile'", "needs a value", "--profile", "--read-only")]
+    [InlineData("'--environment'", "needs a value", "--environment", "--read-only")]
+    [InlineData("'--allowed-env'", "needs a value", "--allowed-env", "--read-only")]
+    [InlineData("'--allowed-env'", "needs a value", "--allowed-env")]
+    [InlineData("'--profile'", "needs a value", "--profile", " ")]
+    [InlineData("'--profile'", "more than once", "--profile", "Dev", "--profile", "Prod")]
+    [InlineData("'--environment'", "more than once", "--environment", "https://a.crm.dynamics.com", "--environment", "https://b.crm.dynamics.com")]
+    [InlineData("'--read-only'", "more than once", "--read-only", "--read-only")]
+    [InlineData("'--log-level'", "more than once", "--log-level", "Debug", "--log-level=Error")]
+    [InlineData("'Verbose'", "not a log level", "--log-level", "Verbose")]
+    [InlineData("'--log-level=loud'", "not a log level", "--log-level=loud")]
+    [InlineData("'--Log-Level'", "did you mean '--log-level'", "--Log-Level", "Debug")]
+    public void TryParse_UnacceptedArgument_RefusesNamingItAndTheAcceptedOnes(
+        string named, string reason, params string[] args)
+    {
+        var accepted = McpSessionOptions.TryParse(args, out var options, out var error);
+
+        accepted.Should().BeFalse();
+        options.Should().BeNull();
+        error.Should().Contain(named).And.Contain(reason);
+        error.Should().Contain("The server did not start.");
+        error.Should().Contain("Accepted arguments: " + McpSessionOptions.AcceptedArguments);
+    }
+
+    [Fact]
+    public void TryParse_UnknownOptionWithValue_DoesNotEchoTheValue()
+    {
+        McpSessionOptions.TryParse(new[] { "--client-secret=s3cr3t" }, out _, out var error);
+
+        error.Should().NotContain("s3cr3t");
+    }
+
+    [Fact]
+    public void Parse_UnacceptedArgument_Throws()
+    {
+        var act = () => McpSessionOptions.Parse(new[] { "--readonly" });
+
+        act.Should().Throw<ArgumentException>().WithMessage("*'--readonly'*");
+    }
+
+    [Fact]
+    public void TryParse_NullArgs_Throws()
+    {
+        var act = () => McpSessionOptions.TryParse(null!, out _, out _);
+
+        act.Should().Throw<ArgumentNullException>();
+    }
+
     #endregion
 
     #region IsVersionRequested Tests

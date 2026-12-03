@@ -41,6 +41,11 @@ not redirect an existing server. Switching is disabled unless a destination is
 listed with `--allowed-env <url>`; permitted switches affect future calls in this
 session only. Calls already running retain their captured target.
 
+The server also accepts `--read-only`, `--log-level <level>` and `--version`.
+These are the only arguments it accepts, spelled exactly; any other argument,
+such as `--readonly` or `--read-only=true`, stops the server at start-up with a
+message on stderr and exit code 3.
+
 ## Available Tools
 
 ### Authentication & Environment

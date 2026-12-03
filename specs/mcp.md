@@ -109,6 +109,10 @@ Environment selection checks explicit URLs against the captured current target a
 | `--environment <url>` | Lock to a specific environment (default: profile's default) |
 | `--read-only` | Disable all DML operations |
 | `--allowed-env <url>` | Repeatable. Restrict environment switching to these URLs only |
+| `--log-level <level>` or `--log-level=<level>` | Minimum log level (Trace, Debug, Information, Warning, Error, Critical, None); overrides `PPDS_MCP_LOG_LEVEL` |
+| `--version` | Print the package version to stdout and exit 0 without starting the server, whatever else is given |
+
+These are the only arguments the server accepts, spelled exactly as shown (#1718). Any other argument refuses start-up before the server reads a single request: the server writes a message naming the argument and the accepted ones to stderr (never stdout, which is reserved for the protocol) and exits with code 3. Refused are an unknown or differently cased option (`--readonly`, `--Read-Only`), a positional argument, a value given to `--read-only` (`--read-only=true`), the `--name=value` form of `--profile`, `--environment` or `--allowed-env`, a missing or empty value, a value that is itself an option (`--profile --read-only`), a log level that is not a level name, and a repeat of any argument except `--allowed-env`. The arguments are not passed to the .NET host, so the host's own command-line configuration reads none of them.
 
 ### Session Isolation Model
 
@@ -171,6 +175,7 @@ See also: [CONSTITUTION.md — Session Laws](./CONSTITUTION.md#session-laws)
 2. **Auto-discovery of tools**: Classes with `[McpServerToolType]` discovered at startup
 3. **Long-lived pools**: Connection pools persist across tool invocations within a session
 4. **Profile-environment isolation**: Separate pools for each profile+environment combination
+5. **Strict start-up arguments**: An argument the server does not accept refuses start-up on stderr with exit code 3 before the host is built (see [Command-Line Arguments](#command-line-arguments)), so a misspelled `--read-only` never starts a writable server
 
 ### Primary Flows
 
@@ -459,7 +464,7 @@ public sealed class NewOperationResult
 | Setting | Type | Required | Default | Description |
 |---------|------|----------|---------|-------------|
 | Profile | File | Yes | `~/.ppds/profiles.json` | Active profile determines credentials |
-| Log level | Env | No | Warning | Minimum log level (`PPDS_LOG_LEVEL`) |
+| Log level | Arg / Env | No | Warning | Minimum log level (`--log-level`, else `PPDS_MCP_LOG_LEVEL`) |
 | Max pool size | Code | No | 52 | Connections per Application User |
 | Pool timeout | Code | No | 5 min | Device code flow timeout |
 
@@ -529,6 +534,7 @@ public async Task GetOrCreatePoolAsync_ConcurrentCalls_SingleCreation()
 | Date | Change |
 |------|--------|
 | 2026-03-18 | Added Surfaces frontmatter, Changelog per spec governance |
+| 2026-12-03 | Any server argument not in the Command-Line Arguments table refuses start-up (#1718); the read-write default is unchanged pending the maintainer's decision |
 
 ## Roadmap
 
