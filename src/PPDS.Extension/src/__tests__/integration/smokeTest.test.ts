@@ -58,6 +58,7 @@ vi.mock('vscode', () => {
             showSaveDialog: vi.fn(),
             showTextDocument: vi.fn(),
             showNotebookDocument: vi.fn(),
+            withProgress: vi.fn((_options: unknown, task: () => unknown) => task()),
             activeNotebookEditor: undefined,
             onDidChangeActiveNotebookEditor: vi.fn(() => disposable),
         },
@@ -278,6 +279,58 @@ describe('Extension Smoke Tests', () => {
         const languages = calls.map((c: any[]) => c[0]?.language);
         expect(languages).toContain('sql');
         expect(languages).toContain('fetchxml');
+    });
+
+    it('every "for environment" command opens its panel for the profile of the node that was clicked (#1727)', async () => {
+        const vscode = await import('vscode');
+        const ext = await import('../../extension.js');
+        const panels = {
+            query: (await import('../../panels/QueryPanel.js')).QueryPanel,
+            solutions: (await import('../../panels/SolutionsPanel.js')).SolutionsPanel,
+            importJobs: (await import('../../panels/ImportJobsPanel.js')).ImportJobsPanel,
+            pluginTraces: (await import('../../panels/PluginTracesPanel.js')).PluginTracesPanel,
+            connectionReferences: (await import('../../panels/ConnectionReferencesPanel.js')).ConnectionReferencesPanel,
+            environmentVariables: (await import('../../panels/EnvironmentVariablesPanel.js')).EnvironmentVariablesPanel,
+            webResources: (await import('../../panels/WebResourcesPanel.js')).WebResourcesPanel,
+            plugins: (await import('../../panels/PluginsPanel.js')).PluginsPanel,
+            metadataBrowser: (await import('../../panels/MetadataBrowserPanel.js')).MetadataBrowserPanel,
+        };
+        const shows = Object.fromEntries(Object.entries(panels).map(([key, panel]) => [key, vi.spyOn(panel, 'show').mockReturnValue({} as never)]));
+        const context = {
+            subscriptions: [],
+            extensionUri: { fsPath: '/test', scheme: 'file' },
+            extensionPath: '/test',
+            extensionMode: 1,
+            globalState: { get: vi.fn(), update: vi.fn() },
+            workspaceState: { get: vi.fn(), update: vi.fn() },
+        } as any;
+        ext.activate(context);
+        const handlers = new Map<string, (...args: unknown[]) => unknown>(
+            (vscode.commands.registerCommand as any).mock.calls.map((call: any[]) => [call[0], call[1]]));
+        const node = { envUrl: 'https://b.crm.dynamics.com', envDisplayName: 'B Env', profileName: 'Profile B' };
+        const cases: [string, keyof typeof panels, (args: unknown[]) => unknown][] = [
+            ['ppds.openDataExplorerForEnv', 'query', args => (args[5] as { profileName?: string } | undefined)?.profileName],
+            ['ppds.openSolutionsForEnv', 'solutions', args => args[4]],
+            ['ppds.openImportJobsForEnv', 'importJobs', args => args[4]],
+            ['ppds.openPluginTracesForEnv', 'pluginTraces', args => args[4]],
+            ['ppds.openConnectionReferencesForEnv', 'connectionReferences', args => args[4]],
+            ['ppds.openEnvironmentVariablesForEnv', 'environmentVariables', args => args[5]],
+            ['ppds.openWebResourcesForEnv', 'webResources', args => args[6]],
+            ['ppds.openPluginsForEnv', 'plugins', args => args[4]],
+            ['ppds.openMetadataBrowserForEnv', 'metadataBrowser', args => args[4]],
+        ];
+        for (const [command, key, profileOf] of cases) {
+            await handlers.get(command)!(node);
+            const args = shows[key].mock.calls.at(-1)!;
+            expect(args, command).toContain('https://b.crm.dynamics.com');
+            expect(profileOf(args), command).toBe('Profile B');
+        }
+
+        // Test Connection reads with the node's profile too.
+        const { DaemonClient } = await import('../../daemonClient.js');
+        const query = vi.spyOn(DaemonClient.prototype, 'querySql').mockResolvedValue({ records: [{ name: 'org' }], executionTimeMs: 1 } as never);
+        await handlers.get('ppds.testConnection')!(node);
+        expect(query.mock.calls.at(-1)![0]).toMatchObject({ environmentUrl: 'https://b.crm.dynamics.com', profileName: 'Profile B' });
     });
 
     it('DaemonClient class can be imported', async () => {

@@ -144,6 +144,14 @@ criteria are specified in [data-explorer.md](./data-explorer.md).
 4. Context picker button shows `ProfileName · EnvName`
 5. All RPC calls include both `profileName` and `environmentUrl`
 
+**Panel opens from an environment node of the Profiles tree:**
+
+1. User right-clicks an environment listed under a profile (active or not) and picks "Open … for environment" (Data Explorer, Solutions, Import Jobs, Plugin Traces, Connection References, Environment Variables, Web Resources, Plugins, Metadata Browser)
+2. The node carries the profile it is listed under, as the daemon resolves it: its name, or `[N]` (index N) for a profile without a name or whose name the daemon would read as an index (`profileSelector`)
+3. The panel uses that profile and the node's environment URL, never the active profile; its title, context picker and every RPC call show and send that profile. "Test Connection" on a node also reads with the node's profile
+4. The panel's environment id (Maker links, the Web Resources document mapping) comes from the panel's own URL: the profile's saved id only when its saved environment is the panel's environment, otherwise looked up with `envList` for the panel's profile; when none matches, or two entries share the URL with different ids, the panel has no id rather than another environment's
+5. A Web Resources panel registers its environment id, URL and profile with the document provider. A document's address starts with a key made of the environment id and the panel's profile selector (`webResourceDocumentKey`), so two panels on one environment under different profiles open different documents; every read, conflict check, save and publish of a document sends its own panel's URL and profile. A document whose key no panel has registered in this window (a tab restored after a reload, or an address from before the key carried the profile) is refused with "reopen it from the Web Resources panel"; it never falls back to the active profile's saved environment
+
 **User switches profile+environment via grouped picker:**
 
 1. User clicks the context picker button in the panel toolbar
@@ -195,7 +203,7 @@ The "Enter URL manually..." option appears for all profiles, enabling SPN users 
 
 ### Constraints
 
-- A panel's profile+environment binding is ephemeral — not persisted. Closing and reopening defaults back to the global active profile and its saved environment.
+- A panel's profile+environment binding is ephemeral — not persisted. Closing and reopening defaults back to the global active profile and its saved environment (or, when reopened from a tree node, that node's profile and environment).
 - Panel profile+environment selection does not change the global active profile or any profile's saved environment on disk.
 - Multiple panels can use different profiles simultaneously — the connection pool manager handles concurrent profile+environment combinations.
 - Each panel within the extension is an independent session in Constitution SS1 terms: "Running sessions are independent — changing the active profile or environment in one surface does not affect other running surfaces." The status bar's active profile is the default for new sessions (new panels), not a live binding to existing panels.
@@ -246,6 +254,8 @@ The "Enter URL manually..." option appears for all profiles, enabling SPN users 
 | AC-27 | SPN auth failure on cross-environment switch shows clear error: profile lacks permissions on target environment | Manual | 🔲 |
 | AC-28 | Panel context picker includes "Enter URL manually..." option | Manual | 🔲 |
 | AC-29 | Overriding a panel's profile+environment does not change the global active profile or any profile's saved environment on disk | TBD | 🔲 |
+| AC-30 | A panel opened from an environment node uses the profile the node is listed under, active or not: title, requests and environment lookup carry it; every "for environment" command and Test Connection pass it (#1727) | `profileTreeView.test.ts`: `the profile an environment node belongs to (#1727)` cases; `panelOwnTarget.test.ts`: `a panel opened from a non-active profile's environment node (#1727)` and `a Web Resources panel opened from a non-active profile's environment node (#1727)` cases; `WebResourceFileSystemProvider.test.ts`: `sends the panel profile on every read, conflict check, save and publish (#1727)` the conflict-resolution and open cases, and the `two panels on one environment` and `opening one resource from two panels` cases; `environmentDetailsCommand.test.ts`; `smokeTest.test.ts`: `every "for environment" command opens its panel for the profile of the node that was clicked (#1727)`; `profileSelector.test.ts` | ✅ |
+| AC-31 | A panel's environment id belongs to its own URL, never to the active profile's saved environment; two panels on different environments never share an id, so Web Resources documents are saved to the environment they were opened from (#1826) | `panelOwnTarget.test.ts`: `a panel opened for an environment (#1826)` cases; `WebResourceFileSystemProvider.test.ts`: `keeps two panels apart: a document of one is saved to its own URL and profile after the other registers (#1826, #1727)` and the two `refuses ... not registered (#1826)` cases; live check in the extension audit (#1696) not yet run | 🔲 |
 
 ### Edge Cases
 
