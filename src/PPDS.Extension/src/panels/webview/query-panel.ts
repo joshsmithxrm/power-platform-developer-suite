@@ -6,6 +6,7 @@ import { escapeHtml, escapeAttr, sanitizeValue } from './shared/dom-utils.js';
 import type { QueryPanelWebviewToHost, QueryPanelHostToWebview } from './shared/message-types.js';
 import type { QueryResultResponse, QueryColumnInfo } from '../../types.js';
 import { assertNever } from './shared/assert-never.js';
+import { escapeCancels, setCancelling as setCancelControl } from './shared/cancel-control.js';
 import { getVsCodeApi } from './shared/vscode-api.js';
 import { FilterBar } from './shared/filter-bar.js';
 import { installErrorHandler } from './shared/error-handler.js';
@@ -409,7 +410,7 @@ if (editor) editor.addAction({
 
 // ── Monaco keybinding: Escape to cancel query ──
 if (editor) editor.addCommand(monaco.KeyCode.Escape, function () {
-    if (isExecuting) {
+    if (escapeCancels(isExecuting, cancelBtn as HTMLButtonElement)) {
         vscode.postMessage({ command: 'cancelQuery' });
     }
 });
@@ -868,6 +869,7 @@ window.addEventListener('message', (event: MessageEvent<QueryPanelHostToWebview>
         case 'executionStarted':
             isExecuting = true;
             executeBtn.style.display = 'none';
+            setCancelling(false);
             cancelBtn.style.display = '';
             resultsWrapper.innerHTML = '<div class="empty-state"><div class="spinner" style="width:24px;height:24px;margin:0 auto 12px;"></div><div>Executing query...</div></div>';
             statusText.innerHTML = '<span class="spinner"></span> Executing...';
@@ -906,11 +908,19 @@ window.addEventListener('message', (event: MessageEvent<QueryPanelHostToWebview>
             break;
         case 'queryCancelled':
             isExecuting = false;
+            setCancelling(false);
             cancelBtn.style.display = 'none';
             executeBtn.style.display = '';
             showDmlFailure(undefined);
             statusText.textContent = 'Query cancelled';
             resultsWrapper.innerHTML = '<div class="empty-state">' + escapeHtml(msg.message ?? 'Query cancelled') + '</div>';
+            break;
+        case 'queryCancelling':
+            // Still executing: the final text comes with the daemon's answer.
+            setCancelling(true);
+            resultsWrapper.innerHTML = '<div class="empty-state"><div class="spinner" style="width:24px;height:24px;margin:0 auto 12px;"></div><div>'
+                + escapeHtml(msg.message) + '</div></div>';
+            statusText.innerHTML = '<span class="spinner"></span> Cancelling...';
             break;
         case 'completionResult': {
             const pending = pendingCompletions.get(msg.requestId);
@@ -957,8 +967,14 @@ window.addEventListener('message', (event: MessageEvent<QueryPanelHostToWebview>
     }
 });
 
+/** Marks the Cancel control as used while the daemon has not answered the cancelled request. */
+function setCancelling(cancelling: boolean): void {
+    setCancelControl(cancelBtn as HTMLButtonElement, cancelling);
+}
+
 function resetExecuteBtn(): void {
     isExecuting = false;
+    setCancelling(false);
     cancelBtn.style.display = 'none';
     executeBtn.style.display = '';
 }

@@ -41,6 +41,8 @@ export type QueryPanelHostToWebview =
     | { command: 'queryResult'; data: QueryResultResponse; dmlFailure?: string }
     /** message: why nothing ran (declined, review dismissed); the webview shows it instead of the default text. */
     | { command: 'queryCancelled'; message?: string }
+    /** The cancel was sent to the daemon, which has not answered yet; message states no outcome. */
+    | { command: 'queryCancelling'; message: string }
     | { command: 'queryError'; error: string; diagnostics?: Array<{ start: number; length: number; severity: string; message: string }> }
     | { command: 'appendResults'; data: QueryResultResponse }
     | { command: 'clipboardContent'; text: string }

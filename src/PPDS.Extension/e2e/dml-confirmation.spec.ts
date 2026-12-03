@@ -52,11 +52,13 @@ import { expect, test as base } from './fixtures.js';
  *   Cancel button was reachable and was clicked; in the narrower default local window VS Code
  *   places the prompt over it and the fallback runs. The `[finding]` line the fallback writes
  *   is an observation about VS Code's prompt placement at that width, not a product defect.
- * - Cases 4a/4b prove the surface settles only after the peer's error response is delivered
- *   (it stays pending while the peer holds the answer). specs/data-explorer.md does not require
- *   this; it is how the product behaves today, and the assertion is a tripwire on that current
- *   behaviour, not a check of stated policy. They cannot show that the error *data* is used:
- *   under cancellation the product writes its final text from local cancel state.
+ * - Cases 4a/4b/4c check what specs/data-explorer.md ("Cancelling a request the daemon has not
+ *   answered") states: while the peer holds its answer after `$/cancelRequest`, the surface says
+ *   "Cancelling… waiting for the daemon" and states no outcome; the final text appears only after
+ *   the peer's error is delivered. Cases 4b and 4c show the error data is read: 4b shows the
+ *   peer's code and message next to "records may already have been changed", 4c (a
+ *   rejected-before-execution code) does not say records may have changed. How long the real
+ *   daemon takes to answer a cancelled request is not measured here.
  *
  * No test signs in, reaches Dataverse or runs real DML.
  */
@@ -577,18 +579,19 @@ const notebook: Surface = {
     },
 };
 
+/** What every surface shows at once after a cancel, before the daemon answers (specs/data-explorer.md). */
+const CANCEL_PENDING_TEXT = 'Cancelling… waiting for the daemon';
+/** Message the peer sends with a structured error that is not a confirmation request (dml-confirmation-host.ts). */
+const PEER_FAILURE_MESSAGE = 'E2E peer: the statement failed while the request was being cancelled.';
+
 /**
- * Cancels a request the peer is holding and checks the surface waits for the peer's answer.
+ * Cancels a request the peer is holding, checks the surface says at once that it is cancelling
+ * without stating an outcome, and that it settles on `finalText` only after the peer's answer.
  *
  * vscode-jsonrpc sends `$/cancelRequest` and keeps the request pending until a response arrives;
  * the peer answers only HOLD_AFTER_CANCEL_MS later, with a structured error. If the client (or the
  * product) rejected the request locally at cancel time, `finalText` would already be on screen
- * while the peer is still holding its answer, and this check fails. The product writes the final
- * text from its local cancel state, so the error data itself is not observable on screen.
- *
- * Tripwire on current behaviour, not stated policy: specs/data-explorer.md does not require the
- * surface to stay pending until the daemon answers a cancelled request. If that behaviour is
- * changed on purpose, this check is expected to change with it.
+ * while the peer is still holding its answer, and this check fails.
  */
 async function expectSettlesOnlyAfterDeliveredError(
     run: SurfaceRun, peer: DmlPeer, mark: number, heldId: PeerLogEntry['id'], finalText: string, testInfo: TestInfo,
@@ -610,7 +613,10 @@ async function expectSettlesOnlyAfterDeliveredError(
     expect(answeredEarly, 'the pending check must happen before the peer answers; the window was missed').toBeUndefined();
     expect(pending, 'the surface settled before the peer answered: the cancel was resolved locally, not by the delivered error')
         .not.toContain(finalText);
-    expect(pending).not.toContain('Query cancelled');
+    expect(pending, 'the surface did not say at once that the cancel was sent').toContain(CANCEL_PENDING_TEXT);
+    for (const outcome of ['Query cancelled', 'No records were changed', 'records may already have been changed']) {
+        expect(pending, 'an outcome was stated before the daemon answered').not.toContain(outcome);
+    }
 
     await expect.poll(() => errorAnswer(peer, mark, heldId) !== undefined,
         { timeout: HOLD_AFTER_CANCEL_MS + 10_000, message: 'the peer never answered the held request' }).toBe(true);
@@ -907,6 +913,29 @@ for (const surface of [dataExplorer, notebook]) {
             const outcome = await run.outcome();
             observe(testInfo, 'surface after the structured error', outcome);
             expect(outcome).not.toContain('No records were changed');
+            // The delivered error is read: its code and message are shown with the final text.
+            expect(outcome).toContain(`Daemon (Query.ExecutionFailed): ${PEER_FAILURE_MESSAGE}`);
+            const counts = dispatches(dmlPeer, mark);
+            observe(testInfo, 'dispatches', counts);
+            expect(counts).toEqual({ unconfirmed: 1, confirmed: 1, cancelRequests: 1 });
+        });
+
+        test(`case 4c (${surface.name}): rejected-before-execution error answers a confirmed request the client is cancelling`, async ({ page, vscodeApp, dmlPeer }, testInfo) => {
+            updateControl(dmlPeer, {
+                confirmed: { kind: 'holdUntilCancelThenError', delayMs: HOLD_AFTER_CANCEL_MS, errorCode: 'Query.ParseError', confirmationRequired: false },
+            });
+            const session = await surface.open(page, vscodeApp, dmlPeer, testInfo);
+            const mark = lastSeq(dmlPeer);
+            const run = await session.run(SHORT_SQL);
+            await readDialog(page);
+            await clickDialogButton(page, EXECUTE);
+            await expect.poll(() => dispatches(dmlPeer, mark).confirmed, { timeout: 15_000 }).toBe(1);
+            const heldId = sqlRequests(dmlPeer, mark).find(isConfirmedSql)?.id;
+            await expectSettlesOnlyAfterDeliveredError(run, dmlPeer, mark, heldId, 'The daemon rejected the confirmed statement before running it.', testInfo);
+            const outcome = await run.outcome();
+            observe(testInfo, 'surface after the structured error', outcome);
+            expect(outcome).toContain(`Daemon (Query.ParseError): ${PEER_FAILURE_MESSAGE}`);
+            expect(outcome).not.toContain('records may');
             const counts = dispatches(dmlPeer, mark);
             observe(testInfo, 'dispatches', counts);
             expect(counts).toEqual({ unconfirmed: 1, confirmed: 1, cancelRequests: 1 });
