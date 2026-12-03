@@ -73,7 +73,7 @@ PPDS ships a companion MCP server — `ppds-mcp-server` — that exposes more th
 1. Install the extension from the Marketplace.
 2. Open the PPDS sidebar via the activity-bar icon.
 3. Create an authentication profile (or set the `PPDS_*` environment variables).
-4. Select an environment from the Profiles tree.
+4. Right-click an environment in the Profiles tree and choose **Set as Default**, then confirm. The default is shared with the PPDS CLI, TUI and MCP server; a single click on an environment only selects it.
 5. Create a new notebook and run your first query.
 
 ## Settings
