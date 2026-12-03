@@ -406,6 +406,80 @@ public class UnresolvedLookupTests
         set.Contains("account", d).Should().BeFalse();
     }
 
+    [Fact]
+    public void WrittenRecordSet_RecordSentOnceFailingTwice_DoesNotCoverAMissingOutcome()
+    {
+        // B is sent once and reported failed twice; D has no outcome at all. Two attributed failures
+        // must not count as two sends accounted for.
+        Guid b = Guid.NewGuid(), c = Guid.NewGuid(), d = Guid.NewGuid();
+        var set = new WrittenRecordSet();
+
+        set.MarkWritten("account",
+            new List<Entity> { new("account", b), new("account", c), new("account", d) },
+            new BulkOperationResult
+            {
+                SuccessCount = 1,
+                FailureCount = 2,
+                Errors = new[]
+                {
+                    new BulkOperationError { Index = 0, RecordId = b, ErrorCode = -1, Message = "rejected" },
+                    new BulkOperationError { Index = 0, RecordId = b, ErrorCode = -1, Message = "rejected" }
+                }
+            });
+
+        set.Contains("account", c).Should().BeFalse();
+        set.Contains("account", d).Should().BeFalse("D has no reported outcome");
+    }
+
+    [Fact]
+    public void WrittenRecordSet_FailureAttributedTwice_DoesNotCoverADuplicatesSuccess()
+    {
+        // A is sent once and reported failed twice; B is sent twice and C once, so three successes are
+        // owed and only two are reported.
+        Guid a = Guid.NewGuid(), b = Guid.NewGuid(), c = Guid.NewGuid();
+        var set = new WrittenRecordSet();
+
+        set.MarkWritten("account",
+            new List<Entity> { new("account", a), new("account", b), new("account", b), new("account", c) },
+            new BulkOperationResult
+            {
+                SuccessCount = 2,
+                FailureCount = 2,
+                Errors = new[]
+                {
+                    new BulkOperationError { Index = 0, RecordId = a, ErrorCode = -1, Message = "rejected" },
+                    new BulkOperationError { Index = 0, RecordId = a, ErrorCode = -1, Message = "rejected" }
+                }
+            });
+
+        set.Contains("account", b).Should().BeFalse();
+        set.Contains("account", c).Should().BeFalse();
+    }
+
+    [Fact]
+    public void WrittenRecordSet_SameFailureListedTwice_DoesNotCoverAMissingOutcome()
+    {
+        // Guard: B is sent twice and C once; one failure is listed twice, and one success is reported,
+        // so one send has no outcome and it may be C's.
+        Guid b = Guid.NewGuid(), c = Guid.NewGuid();
+        var set = new WrittenRecordSet();
+
+        set.MarkWritten("account",
+            new List<Entity> { new("account", b), new("account", b), new("account", c) },
+            new BulkOperationResult
+            {
+                SuccessCount = 1,
+                FailureCount = 1,
+                Errors = new[]
+                {
+                    new BulkOperationError { Index = 0, RecordId = b, ErrorCode = -1, Message = "rejected" },
+                    new BulkOperationError { Index = 0, RecordId = b, ErrorCode = -1, Message = "rejected" }
+                }
+            });
+
+        set.Contains("account", c).Should().BeFalse();
+    }
+
     private void AssertUnresolved(ImportResult result, bool skip, Guid expectedRecord, Guid expectedTarget)
     {
         var deferredErrors = result.Errors.Where(e => e.Phase == MigrationPhase.ProcessingDeferredFields).ToList();

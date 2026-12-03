@@ -18,11 +18,22 @@ namespace PPDS.Migration.Import
 
         /// <summary>
         /// Adds the records of one entity write that did not fail. A failure is attributed to a record
-        /// only by its record ID: an error's index is relative to the batch it came from, not to
-        /// <paramref name="sent"/>. When the result reports more failures than errors naming a record
-        /// that was sent, or fewer successes than records not attributed a failure, no record of that
-        /// write is added: which ones were written is not known, so lookups to them are treated as
-        /// unresolved, and the records not reported failed are remembered as unknown.
+        /// only by an error whose record ID names a record that was sent: an error's index is relative
+        /// to the batch it came from, not to <paramref name="sent"/>. The outcome is known only when all
+        /// three hold:
+        /// <list type="number">
+        /// <item><description><c>FailureCount</c> is at most the number of attributed errors, so no
+        /// failure is left that could belong to any record.</description></item>
+        /// <item><description><c>SuccessCount + FailureCount</c> is at least the number of records sent,
+        /// so every send has an outcome (checked as <c>SuccessCount</c> at least the records sent minus the
+        /// smaller of the attributed errors and <c>FailureCount</c>, which is the same once 1 holds).</description></item>
+        /// <item><description><c>SuccessCount</c> is at least the sum, over each distinct record sent, of
+        /// the times it was sent minus the failures attributed to it (never below zero), so a failure
+        /// attributed more than once cannot stand in for another record's missing success.</description></item>
+        /// </list>
+        /// Otherwise no record of that write is added: which ones were written is not known, so lookups
+        /// to them are treated as unresolved, and the records not reported failed are remembered as
+        /// unknown.
         /// </summary>
         public void MarkWritten(string entityName, IReadOnlyList<Entity> sent, BulkOperationResult result)
         {
@@ -36,19 +47,37 @@ namespace PPDS.Migration.Import
             // so a record listed twice that fails twice is two attributed failures, and a record listed
             // twice that fails once cannot cover a failure that names no record.
             var failedIds = new HashSet<Guid>();
+            var failuresById = new Dictionary<Guid, int>();
             var attributedFailures = 0;
             foreach (var error in result.Errors)
             {
                 if (error.RecordId is { } id && id != Guid.Empty && sentIds.Contains(id))
                 {
                     failedIds.Add(id);
+                    failuresById[id] = failuresById.TryGetValue(id, out var n) ? n + 1 : 1;
                     attributedFailures++;
                 }
             }
 
+            // Successes owed: for each distinct record, the times it was sent minus the failures
+            // attributed to it, never below zero.
+            var sendsById = new Dictionary<Guid, int>();
+            foreach (var record in sent)
+            {
+                sendsById[record.Id] = sendsById.TryGetValue(record.Id, out var n) ? n + 1 : 1;
+            }
+
+            var successesOwed = 0;
+            foreach (var (id, sends) in sendsById)
+            {
+                failuresById.TryGetValue(id, out var failures);
+                successesOwed += Math.Max(0, sends - failures);
+            }
+
             var key = entityName.ToLowerInvariant();
             if (result.FailureCount > attributedFailures
-                || result.SuccessCount < sent.Count - Math.Min(attributedFailures, result.FailureCount))
+                || result.SuccessCount < sent.Count - Math.Min(attributedFailures, result.FailureCount)
+                || result.SuccessCount < successesOwed)
             {
                 foreach (var record in sent)
                 {
