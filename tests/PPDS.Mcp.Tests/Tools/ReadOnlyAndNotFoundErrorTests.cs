@@ -1,18 +1,27 @@
+using System.ServiceModel;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 using ModelContextProtocol;
 using Moq;
 using PPDS.Auth.Credentials;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Services.ConnectionReferences;
+using PPDS.Cli.Services.Solutions;
 using PPDS.Cli.Services.EnvironmentVariables;
 using PPDS.Cli.Services.ImportJobs;
 using PPDS.Cli.Services.PluginTraces;
 using PPDS.Cli.Services.WebResources;
+using PPDS.Dataverse.Client;
+using PPDS.Dataverse.Pooling;
 using PPDS.Mcp.Infrastructure;
 using PPDS.Mcp.Tools;
 using Xunit;
+using IEnvironmentVariableService = PPDS.Cli.Services.EnvironmentVariables.IEnvironmentVariableService;
 
 namespace PPDS.Mcp.Tests.Tools;
 
@@ -61,6 +70,9 @@ public sealed class ReadOnlyAndNotFoundErrorTests
         var (code, message) = Parse(ex);
         Assert.Equal(ReadOnlyCode, code);
         Assert.Equal("DML operations (INSERT, UPDATE, DELETE) are disabled. This MCP session was started with --read-only.", message);
+        // Unchanged order: this tool creates its scope (and so its connection pool) before it parses the SQL and
+        // refuses; no query executor is registered, so nothing is executed against Dataverse.
+        Assert.Equal(1, fixture.ScopesCreated);
     }
 
     [Fact]
@@ -141,21 +153,80 @@ public sealed class ReadOnlyAndNotFoundErrorTests
         Assert.Equal("Connection reference 'new_missing' not found.", message);
     }
 
+    // ppds_web_resources_get runs through the real WebResourceService over a fake pooled client, so the tests see
+    // exactly what the service makes of an absent record and of a failed read on each path.
+
     [Fact]
-    public async Task WebResourcesGet_UnknownId_IsWebResourceNotFound_WithTheIdInContext()
+    public async Task WebResourcesGet_Published_NoRecord_IsWebResourceNotFound_WithTheIdInContext()
     {
-        var service = new Mock<IWebResourceService>(MockBehavior.Strict);
-        service.Setup(s => s.GetContentAsync(Guid.Parse(WebResourceId), false, It.IsAny<CancellationToken>()))
-            .ReturnsAsync((WebResourceContent?)null);
-        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(service.Object));
+        var client = new Mock<IPooledClient>(MockBehavior.Loose);
+        client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection());
+        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(RealWebResourceService(client)));
 
         var ex = await Assert.ThrowsAsync<McpException>(
-            () => new WebResourcesGetTool(fixture.Context).ExecuteAsync(WebResourceId));
+            () => new WebResourcesGetTool(fixture.Context).ExecuteAsync(WebResourceId, published: true));
 
         var (code, message) = Parse(ex);
         Assert.Equal(ErrorCodes.WebResource.NotFound, code);
         Assert.Equal("Web resource not found.", message);
         Assert.Equal(WebResourceId, Context(ex, "id"));
+    }
+
+    [Fact]
+    public async Task WebResourcesGet_Published_ReadFails_IsNotNotFound()
+    {
+        var client = new Mock<IPooledClient>(MockBehavior.Loose);
+        client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("synthetic throttling"));
+        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(RealWebResourceService(client)));
+
+        var ex = await Assert.ThrowsAsync<McpException>(
+            () => new WebResourcesGetTool(fixture.Context).ExecuteAsync(WebResourceId, published: true));
+
+        Assert.Equal(ErrorCodes.Operation.Internal, Parse(ex).Code);
+    }
+
+    [Fact]
+    public async Task WebResourcesGet_Unpublished_ReadFails_IsNotNotFound()
+    {
+        var client = new Mock<IPooledClient>(MockBehavior.Loose);
+        client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("synthetic throttling"));
+        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(RealWebResourceService(client)));
+
+        var ex = await Assert.ThrowsAsync<McpException>(
+            () => new WebResourcesGetTool(fixture.Context).ExecuteAsync(WebResourceId));
+
+        Assert.Equal(ErrorCodes.Operation.Internal, Parse(ex).Code);
+        Assert.DoesNotContain("synthetic throttling", ex.Message);
+    }
+
+    [Fact]
+    public async Task WebResourcesGet_Unpublished_NoRecord_StaysInternal_BecauseTheServiceCannotTellAbsenceFromFailure()
+    {
+        // The "does not exist" fault Dataverse returns for RetrieveUnpublished. The service turns it, like any other
+        // failure on this path, into null, so the tool cannot report it as not-found without being wrong for a failure.
+        var notFound = new FaultException<OrganizationServiceFault>(
+            new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040217), Message = "webresource With Id = x Does Not Exist" },
+            "webresource With Id = x Does Not Exist");
+        var client = new Mock<IPooledClient>(MockBehavior.Loose);
+        client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>())).ThrowsAsync(notFound);
+        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(RealWebResourceService(client)));
+
+        var ex = await Assert.ThrowsAsync<McpException>(
+            () => new WebResourcesGetTool(fixture.Context).ExecuteAsync(WebResourceId));
+
+        Assert.Equal(ErrorCodes.Operation.Internal, Parse(ex).Code);
+    }
+
+    private static IWebResourceService RealWebResourceService(Mock<IPooledClient> client)
+    {
+        var pool = new Mock<IDataverseConnectionPool>(MockBehavior.Strict);
+        pool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(client.Object);
+        return new WebResourceService(pool.Object, new Mock<ISolutionService>().Object,
+            new Mock<IShakedownGuard>().Object, NullLogger<WebResourceService>.Instance);
     }
 
     [Fact]

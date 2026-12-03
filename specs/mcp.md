@@ -330,8 +330,10 @@ Response:
 | `TimeoutException` | Pool creation timeout (5 min) | Retry; check device code flow |
 | `ArgumentException` | Invalid/missing parameters | Check tool description for requirements |
 | `SqlParseException` | Invalid SQL syntax | Fix SQL query |
-| `Environment.ReadOnly` | A write tool (or SQL DML) called in a session started with `--read-only`; refused before any connection | Do not retry; the session cannot write |
-| `Operation.NotFound`, `WebResource.NotFound`, `Connection.EnvironmentNotFound` | The named environment variable, connection reference, import job, plugin trace, web resource or environment does not exist (the code the CLI or daemon reports for the same case). `ppds_environment_variables_set` reports a missing variable this way, not as a result with `success: false` | Check the name or ID with the matching list tool |
+| `Environment.ReadOnly` | A write tool (or SQL DML) called in a session started with `--read-only`. Write tools refuse before creating a service scope, so before any connection. `ppds_query_sql` creates its scope (and so its connection pool) first, then parses the SQL and refuses DML; nothing is executed | Do not retry; the session cannot write |
+| `Operation.NotFound` | The named environment variable (`ppds_environment_variables_get`, `ppds_environment_variables_set`), connection reference, import job or plugin trace does not exist; the CLI reports the same code for these cases. `ppds_environment_variables_set` reports a missing variable this way, not as a result with `success: false` (the daemon's `environmentVariables/set` still answers `success: false`) | Check the name or ID with the matching list tool |
+| `WebResource.NotFound` | `ppds_web_resources_get` with `published: true` finds no web resource with that ID (the CLI's code for a missing web resource). With `published: false` (the default) a missing web resource is still the generic `Operation.Internal`: the shared service returns the same empty answer for a missing resource and for a failed read on that path, so the tool cannot tell absence from failure | Check the ID with `ppds_web_resources_list` |
+| `Connection.EnvironmentNotFound` | `ppds_env_select` with a name that no discovered environment matches (the daemon's `env/select` uses the same code) | Check the name with `ppds_env_list` |
 
 ### Recovery Strategies
 
