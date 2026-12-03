@@ -416,4 +416,32 @@ public class PluginTracesCommandGroupTests
     }
 
     #endregion
+
+    #region --record
+
+    [Theory]
+    [InlineData("/")]
+    [InlineData("a/b/c")]
+    [InlineData("account/00000000-0000-0000-0000-000000000000")]
+    [InlineData("account/+ccccccc-0000-0000-0000-000000000001")]
+    public void RecordOption_Refusal_GivesAnAcceptedExample(string record)
+    {
+        var result = PluginTracesCommandGroup.ParseRecordOption(record);
+
+        Assert.False(result.Success);
+        Assert.Contains($"Example: {PluginTracesCommandGroup.RecordExample}.", result.ErrorMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RecordOption_Example_IsAccepted()
+    {
+        foreach (var example in PluginTracesCommandGroup.RecordExample.Split(" or "))
+        {
+            Assert.True(PluginTracesCommandGroup.ParseRecordOption(example).Success, example);
+        }
+
+        Assert.Contains('/', PluginTracesCommandGroup.RecordExample);
+    }
+
+    #endregion
 }

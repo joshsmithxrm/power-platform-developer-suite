@@ -179,12 +179,13 @@ VS Code panel communicates through the daemon (JSON-RPC over stdio). TUI, MCP, a
 
 | Field | Rule | Error |
 |-------|------|-------|
-| `trace-id`, `--correlation-id`, `--request-id`, `--step-id` | Exactly one record id: 36 characters, hexadecimal digits with hyphens as 8-4-4-4-12 (either letter case), optionally in one pair of braces, no white space, not all zeros; refused before the command runs (#1949) | Parse error naming the option and the value, exit code 3 |
-| `--ids` | Record ids as above, separated by commas only (no spaces, no empty entries); one entry that is not an id refuses the whole list before the command runs | Parse error naming the entry, exit code 3 |
+| `trace-id`, `--correlation-id`, `--request-id`, `--step-id` (CLI) | Exactly one record id: 36 characters, hexadecimal digits with hyphens as 8-4-4-4-12 (either letter case), optionally in one pair of braces, no white space, not all zeros; refused before the command runs (#1949) | Parse error naming the option and the value, exit code 3 |
+| `--ids` (CLI) | Record ids as above, separated by commas only (no spaces, no empty entries); one entry that is not an id refuses the whole list before the command runs | Parse error naming the entry, exit code 3 |
+| Trace ids (MCP `plugin_traces_get`, `plugin_traces_timeline`, `plugin_traces_delete`; daemon `pluginTraces/get`, `pluginTraces/timeline`, `pluginTraces/delete`) | Not yet under the rule above: read with .NET's GUID parser, which accepts damaged ids (a `+` or `0x` inside a block read as hex digits), until the follow-up to #1949 | `ArgumentException` or the method's validation error when the parser refuses the value |
 | `--older-than` | One form only: a whole number from 1 (no sign, no leading zero) followed by `d`, `h` or `m` (7d, 24h, 30m), at most 36500 days; 0, negatives, a bare number, other units and trailing text are refused before connecting. Traces created strictly before now (UTC) minus the age are deleted (`lt` on the full date and time), the cut-off computed once for the count, the prompt and the delete | `Validation.InvalidValue` |
 | `--older-than` without `--force` | Needs the confirmation prompt (cut-off and count); with JSON output or redirected input it is refused before connecting | `Validation.InvalidValue` |
 | `--all` | Requires `--force` flag | Error message |
-| `--record` | Format: `entity` or `entity/guid` | Parse error with example |
+| `--record` (CLI) | Format: `entity` or `entity/guid`; the id after the slash is exactly a record id as above (#1949) | Error naming the format, with an accepted example, exit code 3, before connecting |
 | Min Duration (TUI filter) | Non-negative integer | "Duration must be a positive number" |
 | Max Duration (TUI filter) | Greater than Min Duration | "Max duration must be greater than min" |
 | Created After/Before (TUI filter) | Valid date format | "Enter date as YYYY-MM-DD or YYYY-MM-DD HH:mm" |

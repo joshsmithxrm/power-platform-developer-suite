@@ -24,7 +24,8 @@ internal static class RecordIdValues
     public static TSymbol IdOrName<TSymbol>(TSymbol symbol)
         where TSymbol : Symbol
         => OptionValueRules.Add(symbol, text => RecordIdText.IsDamagedId(text)
-            ? $"{OptionValueRules.Quote(text)} would be read as a different record id; {RecordIdText.Rule}"
+            ? $"{OptionValueRules.Quote(text)} would be read as a different record id; {RecordIdText.Rule}. " +
+              "If this is a name, give the record's exact id instead"
             : null);
 
     /// <summary>

@@ -46,7 +46,7 @@ public static class UpdateCommand
 
         var idOption = RecordIdValues.Id(new Option<string?>("--id")
         {
-            Description = "Record ID (GUID) to update"
+            Description = $"Record ID to update: {RecordIdText.Rule}"
         });
 
         var keyOption = new Option<string?>("--key", "-k")

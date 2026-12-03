@@ -343,6 +343,37 @@ public sealed class RecordIdOptionsTests : IDisposable
     }
 
     [Fact]
+    public void CustomParsers_AreOnlyTheKnownOnes()
+    {
+        // A custom parser can turn text into a Guid without the option being typed as one, which the test above cannot
+        // see. Only the known parsers exist; a new one must take a record id through RecordIdValues, not a GUID parser.
+        var customParsed = new List<string>();
+        Walk(Program.CreateRootCommand(includeInternal: true), "ppds", [], customParsed);
+
+        Assert.Contains("--output-format", customParsed); // the walk sees custom parsers at all
+        Assert.All(customParsed, name => Assert.Equal("--output-format", name));
+    }
+
+    [Fact]
+    public void IdOrNameRefusal_TellsANameToGiveTheExactId()
+    {
+        var parsed = Root.Value.Parse(["roles", "show", "cccccccc00000000000000000000000a"]);
+
+        var error = Assert.Single(parsed.Errors, e => e.Message.Contains("cccccccc00000000000000000000000a", StringComparison.Ordinal));
+        Assert.Contains("would be read as a different record id", error.Message, StringComparison.Ordinal);
+        Assert.Contains("If this is a name, give the record's exact id instead", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void DataUpdateIdHelp_StatesTheRule()
+    {
+        var option = Root.Value.Subcommands.Single(c => c.Name == "data").Subcommands.Single(c => c.Name == "update")
+            .Options.Single(o => o.Name == "--id");
+
+        Assert.Contains(RecordIdText.Rule, option.Description, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Quote_ShowsInvisibleCharacters()
     {
         Assert.Equal("' a\\u000A\\u00A0\\uFF43'", OptionValueRules.Quote(" a\n ｃ"));
@@ -351,13 +382,18 @@ public sealed class RecordIdOptionsTests : IDisposable
     private static string[] Arguments(string template, string value)
         => template.Split(' ').Select(token => token == Value ? value : token).ToArray();
 
-    private static void Walk(Command command, string path, List<string> guidTyped)
+    private static void Walk(Command command, string path, List<string> guidTyped, List<string>? customParsed = null)
     {
         foreach (var option in command.Options)
         {
             if (IsGuid(option.ValueType))
             {
                 guidTyped.Add($"{path} {option.Name}");
+            }
+
+            if (HasCustomParser(option))
+            {
+                customParsed?.Add(option.Name);
             }
         }
 
@@ -367,13 +403,21 @@ public sealed class RecordIdOptionsTests : IDisposable
             {
                 guidTyped.Add($"{path} <{argument.Name}>");
             }
+
+            if (HasCustomParser(argument))
+            {
+                customParsed?.Add($"<{argument.Name}>");
+            }
         }
 
         foreach (var sub in command.Subcommands)
         {
-            Walk(sub, $"{path} {sub.Name}", guidTyped);
+            Walk(sub, $"{path} {sub.Name}", guidTyped, customParsed);
         }
     }
+
+    private static bool HasCustomParser(Symbol symbol)
+        => symbol.GetType().GetProperty("CustomParser")?.GetValue(symbol) is not null;
 
     private static bool IsGuid(Type type)
     {
