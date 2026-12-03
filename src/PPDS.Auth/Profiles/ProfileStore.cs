@@ -701,7 +701,9 @@ public sealed class ProfileStore : IDisposable
     /// <summary>
     /// Takes the cross-process lock: opens <see cref="LockFilePath"/> exclusively, retrying with a short back-off until
     /// <see cref="LockTimeout"/>. Disposing the returned stream releases it. The caller holds <see cref="_lock"/>
-    /// (always taken first, so the two locks are never taken in the other order).
+    /// (always taken first, so the two locks are never taken in the other order). The lock is not fair: a waiter polls
+    /// (5 ms doubling to 25 ms), so a process that saved without pause could keep another waiting; PPDS processes save
+    /// once per user action.
     /// </summary>
     private async Task<FileStream> AcquireFileLockAsync(CancellationToken cancellationToken)
     {
@@ -716,7 +718,7 @@ public sealed class ProfileStore : IDisposable
             if (timedOut != null)
                 throw timedOut;
             await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
-            delay = TimeSpan.FromMilliseconds(Math.Min(delay.TotalMilliseconds * 2, 100));
+            delay = TimeSpan.FromMilliseconds(Math.Min(delay.TotalMilliseconds * 2, 25));
         }
     }
 
@@ -733,7 +735,7 @@ public sealed class ProfileStore : IDisposable
             if (timedOut != null)
                 throw timedOut;
             Thread.Sleep(delay);
-            delay = TimeSpan.FromMilliseconds(Math.Min(delay.TotalMilliseconds * 2, 100));
+            delay = TimeSpan.FromMilliseconds(Math.Min(delay.TotalMilliseconds * 2, 25));
         }
     }
 

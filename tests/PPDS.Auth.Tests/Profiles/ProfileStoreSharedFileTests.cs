@@ -376,6 +376,9 @@ public sealed class ProfileStoreSharedFileTests : IDisposable
                 var c = await writer.LoadAsync();
                 c.GetByName("p0")!.Username = new string((char)('a' + i++ % 26), 300 + i % 700);
                 await writer.SaveAsync(c);
+                // The lock is not fair (waiters poll): a writer that never paused could starve the reader. No PPDS
+                // process saves in a loop; a short pause stands for the time between two user actions.
+                await Task.Delay(2);
             }
         });
 
