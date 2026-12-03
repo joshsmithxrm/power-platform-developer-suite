@@ -157,9 +157,13 @@ public class VersionCommandTests
     {
         protected override Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            Task.FromResult(CreateResponse());
+
+        // Returned to HttpClient: the caller (UpdateCheckService) owns and disposes the response.
+        private HttpResponseMessage CreateResponse() =>
+            new(System.Net.HttpStatusCode.OK)
             {
                 Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json")
-            });
+            };
     }
 }
