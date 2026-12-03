@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Behaviour change:** `IMetadataQueryService.GetOptionSetAsync` throws `OptionSetNotFoundException` (inner exception: the original `FaultException<OrganizationServiceFault>`) when Dataverse reports the name not found and the published catalog holds it in no spelling. Before, it rethrew the `FaultException`. Code that caught `FaultException<OrganizationServiceFault>` to detect an unknown name must also catch `OptionSetNotFoundException`, or read `InnerException`. The `FaultException` is still thrown when the catalog lookup fails or several case variants exist (#1759).
 - Refreshed MSAL and its cache extensions from 4.90.1 to 4.92.0 (#1513).
+- The `DataverseConnectionPool(IOptions<DataverseOptions>, IThrottleTracker, ILogger<DataverseConnectionPool>)` constructor is no longer marked `[Obsolete]`: it is the supported constructor that `AddDataverseConnectionPool` uses, so calling it no longer raises warning CS0618. `AddDataverseConnectionPool` now registers the pool through a factory that calls this constructor, instead of leaving the choice between the two public constructors to the container; resolving the pool no longer fails as ambiguous when the service collection also registers a `ConnectionPoolOptions` (#1740).
 
 ### Fixed
 

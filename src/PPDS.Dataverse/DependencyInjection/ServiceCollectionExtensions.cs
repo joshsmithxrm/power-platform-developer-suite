@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Configuration;
 using PPDS.Dataverse.Metadata;
@@ -216,8 +218,13 @@ namespace PPDS.Dataverse.DependencyInjection
             services.RegisterDataverseServices();
 
             // Connection pool (singleton - long-lived, manages DOP tracking)
-            // Registered separately because CLI uses a factory delegate for IConnectionSource[]
-            services.AddSingleton<IDataverseConnectionPool, DataverseConnectionPool>();
+            // Registered separately because CLI uses a factory delegate for IConnectionSource[].
+            // The factory names the DataverseOptions-based constructor rather than leaving the
+            // choice between the two public constructors to the container.
+            services.AddSingleton<IDataverseConnectionPool>(sp => new DataverseConnectionPool(
+                sp.GetRequiredService<IOptions<DataverseOptions>>(),
+                sp.GetRequiredService<IThrottleTracker>(),
+                sp.GetRequiredService<ILogger<DataverseConnectionPool>>()));
         }
 
         /// <summary>
@@ -233,7 +240,7 @@ namespace PPDS.Dataverse.DependencyInjection
         /// <strong>Note:</strong> <see cref="IDataverseConnectionPool"/> is NOT registered here because
         /// the library and CLI use different construction patterns:
         /// <list type="bullet">
-        /// <item>Library: Direct type registration from configuration</item>
+        /// <item>Library: Factory delegate over the <see cref="DataverseOptions"/>-based constructor</item>
         /// <item>CLI: Factory delegate with <c>IConnectionSource[]</c> from auth profiles</item>
         /// </list>
         /// </para>
