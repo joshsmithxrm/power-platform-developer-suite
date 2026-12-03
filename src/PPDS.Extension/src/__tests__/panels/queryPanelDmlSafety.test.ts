@@ -535,7 +535,7 @@ describe('Data Explorer DML safety', () => {
         await vi.waitFor(() => expect(confirmed(daemon)).toHaveLength(1));
         await panel.handleMessage({ command: 'executeQuery', sql: 'SELECT name FROM account', language: 'sql' });
         await first;
-        await vi.waitFor(() => expect(host.warning).toHaveBeenCalledWith(expect.stringContaining('A newer execution replaced it')));
+        await vi.waitFor(() => expect(host.warning).toHaveBeenCalledWith(expect.stringContaining('It was sent to Target Env; a newer execution replaced it.')));
         expect(posted().at(-1).command).toBe('queryResult');
         expect(posted().some(message => message.command === 'queryError')).toBe(false);
     });
