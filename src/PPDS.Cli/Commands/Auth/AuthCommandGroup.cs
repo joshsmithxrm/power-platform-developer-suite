@@ -312,7 +312,7 @@ public static class AuthCommandGroup
                 }
 
                 // Service principals must provide a full URL - they can't use global discovery
-                // to resolve partial names like "Dev" or "Production"
+                // to resolve environment names like "Dev" or "Production"
                 if (!options.Environment.Contains("://"))
                 {
                     await CleanupCredentialsAsync();

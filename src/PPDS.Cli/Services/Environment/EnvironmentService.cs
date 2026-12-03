@@ -137,20 +137,7 @@ public sealed class EnvironmentService : IEnvironmentService
 
             if (!result.Success)
             {
-                if (result.ErrorCode == PPDS.Auth.AuthErrorCodes.EnvironmentAmbiguous)
-                {
-                    throw new PpdsException(ErrorCodes.Connection.AmbiguousEnvironment, result.ErrorMessage!);
-                }
-
-                // Check if it's a not-found vs other error
-                if (result.ErrorMessage?.Contains("not found", StringComparison.OrdinalIgnoreCase) is true)
-                {
-                    throw new PpdsNotFoundException("Environment", identifier);
-                }
-
-                throw new PpdsException(
-                    ErrorCodes.Connection.EnvironmentNotFound,
-                    result.ErrorMessage ?? "Failed to resolve environment.");
+                throw ResolutionFailure(result, identifier);
             }
 
             // Update profile with resolved environment
@@ -186,6 +173,28 @@ public sealed class EnvironmentService : IEnvironmentService
                 $"Failed to connect to environment: {ex.Message}",
                 ex);
         }
+    }
+
+    /// <summary>
+    /// The error for a failed resolution: <c>Connection.AmbiguousEnvironment</c> when the identifier names more than
+    /// one environment exactly (#1834); otherwise not found, or <c>Connection.EnvironmentNotFound</c> for other failures.
+    /// </summary>
+    internal static PpdsException ResolutionFailure(EnvironmentResolutionResult result, string identifier)
+    {
+        if (result.ErrorCode == PPDS.Auth.AuthErrorCodes.EnvironmentAmbiguous)
+        {
+            return new PpdsException(ErrorCodes.Connection.AmbiguousEnvironment, result.ErrorMessage!);
+        }
+
+        // Check if it's a not-found vs other error
+        if (result.ErrorMessage?.Contains("not found", StringComparison.OrdinalIgnoreCase) is true)
+        {
+            return new PpdsNotFoundException("Environment", identifier);
+        }
+
+        return new PpdsException(
+            ErrorCodes.Connection.EnvironmentNotFound,
+            result.ErrorMessage ?? "Failed to resolve environment.");
     }
 
     /// <inheritdoc />

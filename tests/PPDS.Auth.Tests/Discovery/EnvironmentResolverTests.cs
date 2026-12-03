@@ -300,6 +300,33 @@ public class EnvironmentResolverTests
     }
 
     [Fact]
+    public void Resolve_SameEnvironmentListedTwice_ResolvesToIt()
+    {
+        var id = Guid.Parse("66666666-6666-6666-6666-666666666666");
+        var environments = new List<DiscoveredEnvironment>
+        {
+            new() { Id = id, FriendlyName = "Sales", UniqueName = "unqsales", ApiUrl = "https://sales.crm.dynamics.com" },
+            new() { Id = id, FriendlyName = "Sales", UniqueName = "unqsales", ApiUrl = "https://sales.crm.dynamics.com" },
+        };
+
+        var result = EnvironmentResolver.Resolve(environments, "Sales");
+
+        result.Should().NotBeNull();
+        result!.ApiUrl.Should().Be("https://sales.crm.dynamics.com");
+    }
+
+    [Fact]
+    public void DescribeNoMatch_EnvironmentWithNoNameOrUrl_IsNotABlankLine()
+    {
+        var environments = new List<DiscoveredEnvironment> { new() };
+
+        var message = EnvironmentResolver.DescribeNoMatch(environments, "zzz");
+
+        message.Should().Contain("  - (no name)");
+        message.Split('\n').Should().NotContain(line => line.Trim() == "-");
+    }
+
+    [Fact]
     public void DescribeNoMatch_WithoutNearMatches_ListsAvailable()
     {
         var message = EnvironmentResolver.DescribeNoMatch(_environments, "zzz");

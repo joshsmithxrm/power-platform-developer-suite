@@ -90,7 +90,7 @@ public sealed class McpEnvironmentSelectionTests
     }
 
     [Theory]
-    [InlineData("QA One", "QA Two")]
+    [InlineData("qa", "QA")]
     [InlineData("QA", "QA")]
     public async Task AmbiguousName_DoesNotSwitch(string firstName, string secondName)
     {
@@ -98,7 +98,9 @@ public sealed class McpEnvironmentSelectionTests
         fixture.Discovered = [new() { FriendlyName = firstName, ApiUrl = Next }, new() { FriendlyName = secondName, ApiUrl = "https://another.example.test" }];
         using var context = await fixture.CreateAsync(new() { AllowedEnvironments = [Next, "https://another.example.test"] });
         var action = () => new EnvSelectTool(context).ExecuteAsync("QA");
-        await action.Should().ThrowAsync<McpException>();
+        var ex = (await action.Should().ThrowAsync<McpException>()).Which;
+        using var payload = System.Text.Json.JsonDocument.Parse(ex.Message);
+        payload.RootElement.GetProperty("errorCode").GetString().Should().Be("Connection.AmbiguousEnvironment");
         fixture.DirectCalls.Should().Be(0);
         (await context.GetActiveProfileAsync()).Environment!.Url.Should().Be(Initial);
     }

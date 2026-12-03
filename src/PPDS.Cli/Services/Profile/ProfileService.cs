@@ -173,10 +173,7 @@ public sealed class ProfileService : IProfileService
 
             if (!result.Success)
             {
-                var code = result.ErrorCode == PPDS.Auth.AuthErrorCodes.EnvironmentAmbiguous
-                    ? ErrorCodes.Connection.AmbiguousEnvironment
-                    : ErrorCodes.Connection.EnvironmentNotFound;
-                throw new PpdsException(code, result.ErrorMessage ?? "Environment not found.");
+                throw ResolutionFailure(result);
             }
 
             profile.Environment = result.Environment;
@@ -577,22 +574,7 @@ public sealed class ProfileService : IProfileService
             using var gds = new GlobalDiscoveryService(cloud, profile.TenantId, preferredAuthMethod: authMethod);
             var environments = await gds.DiscoverEnvironmentsAsync(cancellationToken);
 
-            DiscoveredEnvironment? resolved;
-            try
-            {
-                resolved = EnvironmentResolver.Resolve(environments, environment);
-            }
-            catch (AmbiguousMatchException ex)
-            {
-                throw new PpdsException(ErrorCodes.Connection.AmbiguousEnvironment, ex.Message, ex);
-            }
-
-            if (resolved == null)
-            {
-                throw new PpdsException(
-                    ErrorCodes.Connection.EnvironmentNotFound,
-                    EnvironmentResolver.DescribeNoMatch(environments, environment));
-            }
+            var resolved = ResolveDiscovered(environments, environment);
 
             // Validate access
             using var validationClient = await provider.CreateServiceClientAsync(
@@ -610,6 +592,39 @@ public sealed class ProfileService : IProfileService
                 Region = resolved.Region
             };
         }
+    }
+
+    /// <summary>
+    /// The error for a failed environment resolution on profile update: <c>Connection.AmbiguousEnvironment</c> when
+    /// the identifier names more than one environment exactly, otherwise <c>Connection.EnvironmentNotFound</c> (#1834).
+    /// </summary>
+    internal static PpdsException ResolutionFailure(EnvironmentResolutionResult result)
+        => new(
+            result.ErrorCode == PPDS.Auth.AuthErrorCodes.EnvironmentAmbiguous
+                ? ErrorCodes.Connection.AmbiguousEnvironment
+                : ErrorCodes.Connection.EnvironmentNotFound,
+            result.ErrorMessage ?? "Environment not found.");
+
+    /// <summary>
+    /// Picks the environment profile creation names from the discovered list by exact match only, refusing with
+    /// <c>Connection.EnvironmentNotFound</c> (near matches listed) or <c>Connection.AmbiguousEnvironment</c> (#1834).
+    /// </summary>
+    internal static DiscoveredEnvironment ResolveDiscovered(
+        IReadOnlyList<DiscoveredEnvironment> environments, string environment)
+    {
+        DiscoveredEnvironment? resolved;
+        try
+        {
+            resolved = EnvironmentResolver.Resolve(environments, environment);
+        }
+        catch (AmbiguousMatchException ex)
+        {
+            throw new PpdsException(ErrorCodes.Connection.AmbiguousEnvironment, ex.Message, ex);
+        }
+
+        return resolved ?? throw new PpdsException(
+            ErrorCodes.Connection.EnvironmentNotFound,
+            EnvironmentResolver.DescribeNoMatch(environments, environment));
     }
 
     private static string ExtractEnvironmentName(string url)

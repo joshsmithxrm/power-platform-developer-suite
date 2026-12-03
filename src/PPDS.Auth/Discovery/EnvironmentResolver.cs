@@ -40,6 +40,7 @@ public static class EnvironmentResolver
             EqualsIgnoreCase(e.UniqueName, identifier) ||
             EqualsIgnoreCase(e.UrlName, identifier) ||
             EqualsIgnoreCase(e.FriendlyName, identifier)).ToList();
+        matches = DistinctById(matches);
 
         if (matches.Count > 1)
         {
@@ -112,12 +113,22 @@ public static class EnvironmentResolver
     private static bool ContainsIgnoreCase(string? value, string identifier)
         => !string.IsNullOrEmpty(value) && value.Contains(identifier, StringComparison.OrdinalIgnoreCase);
 
+    // Discovery can list one environment twice: entries with the same organization ID are one environment.
+    private static List<DiscoveredEnvironment> DistinctById(IEnumerable<DiscoveredEnvironment> environments)
+    {
+        var seen = new HashSet<Guid>();
+        return environments.Where(e => e.Id == Guid.Empty || seen.Add(e.Id)).ToList();
+    }
+
     private static string ListByNameAndUrl(IReadOnlyList<DiscoveredEnvironment> environments)
     {
+        environments = DistinctById(environments);
         var lines = environments.Take(MaxListed).Select(e =>
         {
             var url = !string.IsNullOrWhiteSpace(e.ApiUrl) ? e.ApiUrl : e.Url;
-            var name = string.IsNullOrWhiteSpace(e.FriendlyName) ? e.UniqueName : e.FriendlyName;
+            var name = !string.IsNullOrWhiteSpace(e.FriendlyName) ? e.FriendlyName
+                : !string.IsNullOrWhiteSpace(e.UniqueName) ? e.UniqueName
+                : "(no name)";
             return string.IsNullOrWhiteSpace(url) ? $"  - {name}" : $"  - {name} ({url})";
         }).ToList();
 
