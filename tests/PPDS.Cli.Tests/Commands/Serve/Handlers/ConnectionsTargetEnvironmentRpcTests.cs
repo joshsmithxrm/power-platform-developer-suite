@@ -1,5 +1,7 @@
+using System.Net;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
+using Moq.Protected;
 using PPDS.Auth.Cloud;
 using PPDS.Auth.Credentials;
 using PPDS.Auth.Profiles;
@@ -176,22 +178,23 @@ public sealed class ConnectionsTargetEnvironmentRpcTests
         fixture.References.Verify(r => r.BindAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
-    // Should-fix: an API failure other than "not found" refuses the bind with its own code; it is never let through.
+    // An API failure other than "not found" refuses the bind before the write, with the code connections/list gives
+    // for the same answer. The real ConnectionService answers from a stubbed HTTP response.
     [Theory]
-    [InlineData(ErrorCodes.External.ServiceUnavailable)]
-    [InlineData(ErrorCodes.Auth.InsufficientPermissions)]
-    public async Task Bind_ConnectionsApiFails_IsRefusedWithItsCodeBeforeTheWrite(string code)
+    [InlineData(HttpStatusCode.Forbidden, ErrorCodes.Auth.InsufficientPermissions)]
+    [InlineData(HttpStatusCode.Unauthorized, ErrorCodes.Auth.InsufficientPermissions)]
+    [InlineData(HttpStatusCode.InternalServerError, ErrorCodes.External.ServiceUnavailable)]
+    public async Task Bind_ConnectionsApiFails_IsRefusedWithTheListsCodeBeforeTheWrite(HttpStatusCode status, string code)
     {
         using var fixture = await Fixture.CreateAsync(discovered: BothDiscovered);
-        fixture.Connections.Setup(c => c.GetAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(code == ErrorCodes.Auth.InsufficientPermissions
-                ? new PpdsAuthException(code, "denied")
-                : new PpdsException(code, "Power Apps Admin API error"));
+        fixture.UseRealConnectionService(status);
 
-        var ex = await Assert.ThrowsAsync<RpcException>(() => fixture.Handler.ConnectionReferencesBindAsync(
+        var bind = await Assert.ThrowsAsync<RpcException>(() => fixture.Handler.ConnectionReferencesBindAsync(
             "cr_test", "typed-id", TargetUrl));
+        var list = await Assert.ThrowsAsync<RpcException>(() => fixture.Handler.ConnectionsListAsync(environmentUrl: TargetUrl));
 
-        Assert.Equal(code, ex.StructuredErrorCode);
+        Assert.Equal(code, bind.StructuredErrorCode);
+        Assert.Equal(list.StructuredErrorCode, bind.StructuredErrorCode);
         fixture.References.Verify(r => r.BindAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -295,6 +298,24 @@ public sealed class ConnectionsTargetEnvironmentRpcTests
                         return Task.FromResult(Connections.Object);
                     })
             };
+        }
+
+        /// <summary>The resolver creates the real connection service, whose HTTP calls all get <paramref name="status"/>.</summary>
+        public void UseRealConnectionService(HttpStatusCode status)
+        {
+            var token = new Mock<IPowerPlatformTokenProvider>();
+            token.Setup(t => t.GetFlowApiTokenAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new PowerPlatformToken
+            {
+                AccessToken = "test-token", ExpiresOn = DateTimeOffset.UtcNow.AddHours(1), Resource = "https://service.powerapps.com"
+            });
+            var http = new Mock<HttpMessageHandler>();
+            http.Protected()
+                .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>())
+                .ReturnsAsync(() => new HttpResponseMessage(status) { Content = new StringContent("{}") });
+            Handler.ConnectionTargetResolver = new ConnectionTargetResolver(
+                (_, _) => Task.FromResult<IReadOnlyList<DiscoveredEnvironmentId>>(BothDiscovered),
+                (_, environmentId, logger, _) => Task.FromResult<IConnectionService>(
+                    new ConnectionService(token.Object, CloudEnvironment.Public, environmentId, logger, new HttpClient(http.Object))));
         }
 
         public void SetUpReferences()

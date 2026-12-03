@@ -403,7 +403,18 @@ public partial class RpcMethodHandler
         using var disposeConnectionService = connectionService as IDisposable;
 
         // GetAsync returns null only for the API's "not found"; every other failure throws and refuses the bind.
-        return await connectionService.GetAsync(connectionId, ct)
+        // A denied caller (401/403) is reported with the code connections/list gives for the same answer.
+        ConnectionInfo? found;
+        try
+        {
+            found = await connectionService.GetAsync(connectionId, ct);
+        }
+        catch (ConnectionService.ConnectionsApiDeniedException ex)
+        {
+            throw ex.AsAuthException();
+        }
+
+        return found
             ?? throw new PpdsException(
                 ErrorCodes.Operation.NotFound,
                 "The chosen connection was not found in the target environment, so it was not bound. Choose a connection from this environment.");
