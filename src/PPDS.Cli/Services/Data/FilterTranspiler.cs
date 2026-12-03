@@ -4,6 +4,8 @@ using System.Xml;
 using System.Xml.Linq;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Dataverse.Metadata;
+using PPDS.Dataverse.Metadata.Models;
 
 namespace PPDS.Cli.Services.Data;
 
@@ -21,35 +23,15 @@ namespace PPDS.Cli.Services.Data;
 /// laws and the negated operator. A negative operator (<c>&lt;&gt;</c>, <c>NOT IN</c>, <c>NOT LIKE</c>,
 /// <c>NOT BETWEEN</c>) is paired with a <c>not-null</c> condition, because FetchXML's <c>ne</c> and <c>not-*</c>
 /// operators also match a row whose column is NULL, which SQL's never do.
+/// What a value means can depend on the type of its column, which only the table's metadata tells: after connecting
+/// and before the schema is generated or written, <see cref="CheckColumnsAsync"/> refuses a column the table does not
+/// have and a date and time value in any form other than the one its column's behaviour fixes. Values compared with
+/// every other column type are stored as typed.
 /// </remarks>
 public static class FilterTranspiler
 {
     private static readonly Regex EntityNamePattern = new(@"^[a-z_][a-z0-9_]*$", RegexOptions.Compiled);
 
-    /// <summary>
-    /// A text value that starts with numeric date parts: year first (2024-01-02, 2024/01/02, 2024.01.02) or year last
-    /// (01/02/2024, 1.2.24, 1-2-2024). ASCII digits only, so the rule is the same in every culture.
-    /// </summary>
-    private static readonly Regex NumericDatePattern = new(
-        @"^\s*([0-9]{4}[-/.][0-9]{1,2}[-/.][0-9]{1,2}|[0-9]{1,2}[-/.][0-9]{1,2}[-/.][0-9]{2,4})",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
-
-    /// <summary>Eight digits, which a date parser may read as yyyyMMdd.</summary>
-    private static readonly Regex CompactDatePattern = new(
-        @"^\s*[0-9]{8}\s*$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-
-    /// <summary>An English month name or its three-letter abbreviation, as a whole word.</summary>
-    private static readonly Regex MonthNamePattern = new(
-        @"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec|january|february|march|april|june|july|august|september|october|november|december)\b",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-
-    private static readonly Regex AsciiDigitPattern = new(
-        "[0-9]", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-
-    /// <summary>The one date form admitted: a UTC date and time, with optional fractional seconds.</summary>
-    private static readonly Regex UtcDateTimePattern = new(
-        @"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,7})?Z$",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private const string Supported =
         "Supported: a column compared with a number or quoted text (=, <>, !=, <, <=, >, >=), " +
@@ -92,6 +74,166 @@ public static class FilterTranspiler
             : new XElement("filter", new XAttribute("type", "and"), translated);
 
         return root.ToString(SaveOptions.DisableFormatting);
+    }
+
+    /// <summary>A UTC date and time, with optional fractional seconds: the one form for a user-local column.</summary>
+    private static readonly Regex UtcDateTimePattern = new(
+        @"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,7})?Z$",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    /// <summary>A date and time without a zone: the one form for a time-zone-independent column.</summary>
+    private static readonly Regex ZonelessDateTimePattern = new(
+        @"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,7})?$",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    /// <summary>A calendar date: the one form for a date-only column.</summary>
+    private static readonly Regex DateOnlyPattern = new(
+        @"^[0-9]{4}-[0-9]{2}-[0-9]{2}$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly string[] DateTimeFormats =
+        { "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF", "yyyy-MM-dd" };
+
+    /// <summary>
+    /// Reads the columns of each table that has a filter and checks every filter against them (#1923): see
+    /// <see cref="CheckColumns"/>. Called after connecting and before the schema is generated or written.
+    /// </summary>
+    /// <param name="metadata">The metadata service of the connected environment.</param>
+    /// <param name="entityFilters">The stored FetchXML filter of each table, from <see cref="TranspileToFetchXmlFilter"/>.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <exception cref="PpdsException">
+    /// A filter names a column the table does not have, or a value does not suit its date and time column
+    /// (<see cref="ErrorCodes.Validation.InvalidValue"/>); or the table's columns could not be read
+    /// (<see cref="ErrorCodes.Query.ExecutionFailed"/>).
+    /// </exception>
+    public static async Task CheckColumnsAsync(
+        IMetadataQueryService metadata,
+        IReadOnlyDictionary<string, string> entityFilters,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(metadata);
+        ArgumentNullException.ThrowIfNull(entityFilters);
+
+        foreach (var (entityName, fetchXmlFilter) in entityFilters)
+        {
+            IReadOnlyList<AttributeMetadataDto> attributes;
+            try
+            {
+                attributes = await metadata.GetAttributesAsync(entityName, cancellationToken: cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException and not PpdsException)
+            {
+                throw new PpdsException(
+                    ErrorCodes.Query.ExecutionFailed,
+                    $"The columns of '{entityName}' could not be read, so its --filter cannot be checked: {ex.Message} " +
+                    "No record was read and the schema file was not written.",
+                    ex);
+            }
+
+            CheckColumns(entityName, fetchXmlFilter, attributes);
+        }
+    }
+
+    /// <summary>
+    /// Checks a stored filter against the table's columns (#1923). Every column it names must exist. A value compared
+    /// with a date and time column must be the one form whose meaning does not depend on the time zone or culture of the
+    /// user who runs the export, which depends on the column's behaviour:
+    /// <list type="bullet">
+    /// <item>User local (stored in UTC, shown in the user's time zone): <c>yyyy-MM-ddTHH:mm:ssZ</c>, optionally with 1 to 7
+    /// digits of fractional seconds before the <c>Z</c>.</item>
+    /// <item>Date only (a calendar date, no time zone): <c>yyyy-MM-dd</c>.</item>
+    /// <item>Time-zone independent (stored and shown as entered): <c>yyyy-MM-ddTHH:mm:ss</c>, optionally with fractional
+    /// seconds, without a zone.</item>
+    /// <item>A behaviour that is missing or unknown: no value is admitted (null tests still are).</item>
+    /// </list>
+    /// <c>LIKE</c> on a date and time column is refused. Values compared with every other column type are stored as
+    /// typed, with no date check.
+    /// </summary>
+    /// <param name="entityName">The table's logical name.</param>
+    /// <param name="fetchXmlFilter">The stored FetchXML filter.</param>
+    /// <param name="attributes">The table's columns.</param>
+    /// <exception cref="PpdsException">
+    /// A column does not exist or a value does not suit its date and time column (<see cref="ErrorCodes.Validation.InvalidValue"/>).
+    /// </exception>
+    public static void CheckColumns(string entityName, string fetchXmlFilter, IEnumerable<AttributeMetadataDto> attributes)
+    {
+        ArgumentNullException.ThrowIfNull(attributes);
+
+        var byName = new Dictionary<string, AttributeMetadataDto>(StringComparer.OrdinalIgnoreCase);
+        foreach (var attribute in attributes)
+            byName.TryAdd(attribute.LogicalName, attribute);
+
+        const string notWritten = "No record was read and the schema file was not written.";
+
+        foreach (var condition in XElement.Parse(fetchXmlFilter).Descendants("condition"))
+        {
+            var column = (string)condition.Attribute("attribute")!;
+            var op = (string)condition.Attribute("operator")!;
+
+            if (!byName.TryGetValue(column, out var attribute))
+            {
+                throw new PpdsException(
+                    ErrorCodes.Validation.InvalidValue,
+                    $"The filter for '{entityName}' names the column '{column}', which the table does not have. " +
+                    $"Use the column's logical name (ppds metadata attributes {entityName} lists them). {notWritten}");
+            }
+
+            if (!attribute.AttributeType.Equals("DateTime", StringComparison.OrdinalIgnoreCase)
+                || op is "null" or "not-null")
+            {
+                continue;
+            }
+
+            var (behaviour, form, example, pattern) = attribute.DateTimeBehavior switch
+            {
+                "UserLocal" => ("user local: stored in UTC and shown in each user's time zone",
+                    "a UTC date and time, yyyy-MM-ddTHH:mm:ssZ (fractional seconds allowed before the Z)",
+                    "'2024-01-02T00:00:00Z'", UtcDateTimePattern),
+                "DateOnly" => ("date only: a calendar date without a time zone",
+                    "a date, yyyy-MM-dd", "'2024-01-02'", DateOnlyPattern),
+                "TimeZoneIndependent" => ("time-zone independent: stored and shown as entered",
+                    "a date and time without a zone, yyyy-MM-ddTHH:mm:ss (fractional seconds allowed)",
+                    "'2024-01-02T00:00:00'", ZonelessDateTimePattern),
+                _ => ((string?)null, (string?)null, (string?)null, (Regex?)null),
+            };
+
+            if (pattern is null)
+            {
+                throw new PpdsException(
+                    ErrorCodes.Validation.InvalidValue,
+                    $"The filter for '{entityName}' compares the date and time column '{column}' with a value, but the " +
+                    $"column's date behaviour ('{attribute.DateTimeBehavior ?? "none"}') is not one PPDS knows, so the " +
+                    $"meaning of the value cannot be fixed. Test it with IS [NOT] NULL only. {notWritten}");
+            }
+
+            if (op is "like" or "not-like")
+            {
+                throw new PpdsException(
+                    ErrorCodes.Validation.InvalidValue,
+                    $"The filter for '{entityName}' uses LIKE on the date and time column '{column}' ({behaviour}). " +
+                    $"Compare it with {form} instead, for example {column} >= {example}. {notWritten}");
+            }
+
+            var values = condition.Attribute("value") is { } single
+                ? new[] { single.Value }
+                : condition.Elements("value").Select(v => v.Value).ToArray();
+
+            foreach (var value in values)
+            {
+                var core = pattern == UtcDateTimePattern ? value.TrimEnd('Z') : value;
+                if (pattern.IsMatch(value)
+                    && DateTime.TryParseExact(core, DateTimeFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
+                {
+                    continue;
+                }
+
+                throw new PpdsException(
+                    ErrorCodes.Validation.InvalidValue,
+                    $"The filter for '{entityName}' compares the date and time column '{column}' ({behaviour}) with " +
+                    $"'{value}', which is not {form}: Dataverse could read it in the time zone or culture of the user who " +
+                    $"runs the export. Write {form}, for example {column} >= {example}. {notWritten}");
+            }
+        }
     }
 
     private static BooleanExpression Parse(string entityName, string expression)
@@ -360,7 +502,6 @@ public static class FilterTranspiler
 
                 case StringLiteral text:
                     CheckText(text.Value, owner);
-                    CheckDate(text.Value, owner);
                     return text.Value;
 
                 case NullLiteral:
@@ -413,45 +554,6 @@ public static class FilterTranspiler
             }
         }
 
-        /// <summary>
-        /// Refuses text that reads as a date, unless it is a UTC date and time <c>yyyy-MM-ddTHH:mm:ss[.f]Z</c>. Text
-        /// reads as a date when (1) it starts with numeric date parts (2024-01-02, 2024/01/02, 2024.01.02, 01/02/2024,
-        /// 1.2.24), (2) it is eight digits that form a calendar date as yyyyMMdd (20240101), or (3) it holds an English
-        /// month name or abbreviation and an ASCII digit and the invariant-culture date parser reads it as a date
-        /// (Jan 1 2024, 1 January 2024). The rule uses ASCII digits and the invariant culture only, so it is the same on
-        /// every machine. Other text, such as May, 12345, 1.5 or 1,5, is sent as typed.
-        /// </summary>
-        private void CheckDate(string value, TSqlFragment owner)
-        {
-            if (UtcDateTimePattern.IsMatch(value)
-                && DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out _))
-            {
-                return;
-            }
-
-            if (!ReadsAsDate(value))
-                return;
-
-            throw Refuse(owner, "A date that is not a UTC date and time",
-                "Dataverse reads a date without a time zone in the time zone of the user who runs the export. " +
-                "Write it in UTC as yyyy-MM-ddTHH:mm:ssZ (for example '2024-01-02T00:00:00Z').");
-        }
-
-        private static bool ReadsAsDate(string value)
-        {
-            if (NumericDatePattern.IsMatch(value))
-                return true;
-
-            if (CompactDatePattern.IsMatch(value)
-                && DateTime.TryParseExact(value.Trim(), "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
-            {
-                return true;
-            }
-
-            return MonthNamePattern.IsMatch(value)
-                && AsciiDigitPattern.IsMatch(value)
-                && DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out _);
-        }
 
         private static XElement Condition(string column, string op, params XElement[] values) =>
             new("condition", new XAttribute("attribute", column), new XAttribute("operator", op), values);

@@ -126,11 +126,14 @@ public class FilterTranspilerTests
                 CV("revenue", "not-in", "1", "2"), NN("revenue"))
         },
 
-        // Dates: only a UTC date and time
+        // Text is stored as typed here; a value on a date and time column is checked against the column's behaviour
+        // once the table's metadata is read (FilterColumnCheckTests)
         { "createdon > '2024-01-01T00:00:00Z'", And(C("createdon", "gt", "2024-01-01T00:00:00Z")) },
         { "createdon > '2024-01-01T00:00:00.1234567Z'", And(C("createdon", "gt", "2024-01-01T00:00:00.1234567Z")) },
-
-        // Text that is not a date stays accepted, as typed, on every machine
+        { "createdon >= '2024-01'", And(C("createdon", "ge", "2024-01")) },
+        { "accountnumber = '20240101'", And(C("accountnumber", "eq", "20240101")) },
+        { "telephone1 = '01.23.45.67.89'", And(C("telephone1", "eq", "01.23.45.67.89")) },
+        { "name = 'March 2024'", And(C("name", "eq", "March 2024")) },
         { "name = 'May'", And(C("name", "eq", "May")) },
         { "name = 'may'", And(C("name", "eq", "may")) },
         { "name = 'May 5th shipment'", And(C("name", "eq", "May 5th shipment")) },
@@ -203,23 +206,6 @@ public class FilterTranspilerTests
         { "name = ''", "Empty text" },
         { "name = 'a\tb'", "control character" },
 
-        // Dates without a time zone are read in the user's time zone
-        { "createdon > '2024-01-01'", "A date that is not a UTC date and time" },
-        { "createdon > '2024-01-01T00:00:00'", "A date that is not a UTC date and time" },
-        { "createdon > '2024-01-01 00:00:00Z'", "A date that is not a UTC date and time" },
-        { "createdon > '2024-01-01T00:00:00+02:00'", "A date that is not a UTC date and time" },
-        { "createdon > '01/02/2024'", "A date that is not a UTC date and time" },
-        { "createdon IN ('2024-01-01')", "A date that is not a UTC date and time" },
-        { "createdon BETWEEN '2024-01-01' AND '2024-02-01'", "A date that is not a UTC date and time" },
-        { "createdon > '2024-13-45T00:00:00Z'", "A date that is not a UTC date and time" },
-        { "createdon > '2024/01/01'", "A date that is not a UTC date and time" },
-        { "createdon > '2024.01.01'", "A date that is not a UTC date and time" },
-        { "createdon > '20240101'", "A date that is not a UTC date and time" },
-        { "createdon > 'Jan 1 2024'", "A date that is not a UTC date and time" },
-        { "createdon > 'jan 1, 2024'", "A date that is not a UTC date and time" },
-        { "createdon > '1 January 2024'", "A date that is not a UTC date and time" },
-        { "createdon > '1 January 2024 10:00'", "A date that is not a UTC date and time" },
-        { "createdon IN ('20240101', '2024-01-02T00:00:00Z')", "A date that is not a UTC date and time" },
 
         // Comments: the parser drops them, so their text would be ignored
         { "a = 1 -- OR b = 2", "A comment (-- or /* */) is not supported (line 1, column 7)" },
