@@ -19,9 +19,10 @@ namespace PPDS.Mcp.Tests.Tools;
 
 /// <summary>
 /// Issue 1823: <c>ppds_plugin_traces_delete</c> counted an empty <c>typeName</c>, <c>messageName</c> or
-/// <c>primaryEntity</c> as a filter, and the shared service then deleted every trace. A blank value is
-/// now absent, so it alone gets the tool's "at least one parameter is required" refusal; a filter that
-/// restricts nothing for another reason is refused by the service. The tool's service is the real
+/// <c>primaryEntity</c> as a filter, and the shared service then deleted every trace. Blank values
+/// alone now get the tool's "at least one parameter is required" refusal; a blank value beside anything
+/// else is refused naming it (never dropped, which would widen the delete); a filter that restricts
+/// nothing for another reason is refused by the service. The tool's service is the real
 /// trace service over a faked trace table: no network.
 /// </summary>
 [Trait("Category", "Unit")]
@@ -35,7 +36,7 @@ public sealed class PluginTracesDeleteFilterGuardTests
     [InlineData(null, null, "", null)]
     [InlineData(null, null, "\t", null)]
     [InlineData("", " ", "", null)]
-    [InlineData("", null, null, false)]
+    [InlineData(null, null, null, false)]                  // errorsOnly false is no filter
     public async Task Delete_OnlyBlankFilterValues_IsRefusedAsNoParameter_AndNothingIsDeleted(
         string? typeName, string? messageName, string? primaryEntity, bool? errorsOnly)
     {
@@ -75,12 +76,96 @@ public sealed class PluginTracesDeleteFilterGuardTests
         fixture.Table.DeleteRequests.Should().Be(2);
     }
 
-    [Fact]
-    public async Task Delete_ABlankTypeNameWithErrorsOnly_DeletesOnlyTheTracesWithAnException()
+    /// <summary>
+    /// A blank value beside anything else is refused naming it, not dropped: dropping <c>typeName: " "</c>
+    /// beside <c>errorsOnly: true</c> deleted every trace with an exception, a wider delete than the one
+    /// asked for (the type-name condition <c>LIKE '% %'</c> was gone).
+    /// </summary>
+    [Theory]
+    [InlineData(" ", null, null, true, "typeName")]
+    [InlineData("", null, null, false, "typeName")]
+    [InlineData("\t", "Create", null, null, "typeName")]
+    [InlineData("Contoso", " ", null, null, "messageName")]
+    [InlineData("Contoso", null, "", null, "primaryEntity")]
+    public async Task Delete_ABlankFilterValueBesideAnotherValue_IsRefusedNamingIt_AndNothingIsDeleted(
+        string? typeName, string? messageName, string? primaryEntity, bool? errorsOnly, string field)
     {
         using var fixture = await ToolFixture.CreateAsync();
 
-        var result = await fixture.Tool.ExecuteAsync(typeName: " ", errorsOnly: true);
+        Func<Task> act = () => fixture.Tool.ExecuteAsync(
+            typeName: typeName, messageName: messageName, primaryEntity: primaryEntity, errorsOnly: errorsOnly);
+
+        (await act.Should().ThrowAsync<ArgumentException>()).Which.ParamName.Should().Be(field);
+        fixture.ScopesCreated.Should().Be(0);
+        fixture.Table.AssertUntouched();
+    }
+
+    [Fact]
+    public async Task Delete_ABlankTypeNameBesideIds_IsRefusedNamingIt_AndNothingIsDeleted()
+    {
+        using var fixture = await ToolFixture.CreateAsync();
+
+        Func<Task> act = () => fixture.Tool.ExecuteAsync(ids: [Guid.NewGuid().ToString()], typeName: "");
+
+        (await act.Should().ThrowAsync<ArgumentException>()).Which.ParamName.Should().Be("typeName");
+        fixture.ScopesCreated.Should().Be(0);
+        fixture.Table.AssertUntouched();
+    }
+
+    [Fact]
+    public async Task Delete_ABlankTypeNameBesideOlderThanDays_IsRefusedNamingIt_AndNothingIsDeleted()
+    {
+        using var fixture = await ToolFixture.CreateAsync();
+
+        Func<Task> act = () => fixture.Tool.ExecuteAsync(olderThanDays: 7, typeName: " ");
+
+        (await act.Should().ThrowAsync<ArgumentException>()).Which.ParamName.Should().Be("typeName");
+        fixture.ScopesCreated.Should().Be(0);
+        fixture.Table.AssertUntouched();
+    }
+
+    [Fact]
+    public async Task Delete_AnEmptyIdsArrayAlone_IsRefusedAsNoParameter_AndNothingIsDeleted()
+    {
+        using var fixture = await ToolFixture.CreateAsync();
+
+        Func<Task> act = () => fixture.Tool.ExecuteAsync(ids: []);
+
+        await act.Should().ThrowAsync<ArgumentException>().WithMessage("*At least one parameter is required*");
+        fixture.ScopesCreated.Should().Be(0);
+        fixture.Table.AssertUntouched();
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("not-a-guid")]
+    public async Task Delete_AnIdThatCannotBeRead_IsRefused_AndNothingIsDeleted(string id)
+    {
+        using var fixture = await ToolFixture.CreateAsync();
+
+        Func<Task> act = () => fixture.Tool.ExecuteAsync(ids: [id]);
+
+        await act.Should().ThrowAsync<ArgumentException>();
+        fixture.Table.AssertUntouched();
+    }
+
+    [Fact]
+    public async Task Delete_ErrorsOnlyWithAValidTypeName_DeletesOnlyTheMatchingTracesWithAnException()
+    {
+        using var fixture = await ToolFixture.CreateAsync();
+
+        var result = await fixture.Tool.ExecuteAsync(typeName: "Contoso", errorsOnly: true);
+
+        result.DeletedCount.Should().Be(1);
+        fixture.Table.RemainingTypeNames.Should().BeEquivalentTo("Contoso.Plugins.AccountCreate", "Fabrikam.Audit", "Fabrikam.Sync");
+    }
+
+    [Fact]
+    public async Task Delete_ErrorsOnlyAlone_DeletesOnlyTheTracesWithAnException()
+    {
+        using var fixture = await ToolFixture.CreateAsync();
+
+        var result = await fixture.Tool.ExecuteAsync(errorsOnly: true);
 
         result.DeletedCount.Should().Be(2);
         fixture.Table.RemainingTypeNames.Should().BeEquivalentTo("Contoso.Plugins.AccountCreate", "Fabrikam.Audit");

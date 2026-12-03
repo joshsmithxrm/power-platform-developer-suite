@@ -1,6 +1,9 @@
 using System;
+using System.Globalization;
 using System.Linq;
+using System.Text.RegularExpressions;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Services.Data;
 
 namespace PPDS.Cli.Services.PluginTraces;
 
@@ -44,6 +47,93 @@ public static class PluginTraceDeleteFilter
                 "The filter does not restrict which plug-in traces are deleted, so it would delete every trace. " +
                 "Give at least one filter value that is not empty. Deleting every trace is a separate, explicit operation.");
         }
+    }
+
+    /// <summary>How the one accepted form of a filter date is described in errors.</summary>
+    public const string InstantFormDescription =
+        "a date and time written yyyy-MM-ddTHH:mm:ss, optionally with a fraction of a second, followed directly by Z " +
+        "or an offset written +HH:mm or -HH:mm, for example 2026-11-25T09:30:00Z or 2026-11-25T09:30:00+05:30";
+
+    // \A and \z: `$` would also match before a trailing newline. [0-9], not \d, which matches any
+    // Unicode digit. Nothing around the value is trimmed.
+    private static readonly Regex InstantForm = new(
+        @"\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,7})?(Z|[+-][0-9]{2}:[0-9]{2})\z",
+        RegexOptions.CultureInvariant);
+
+    private static readonly string[] InstantFormats =
+    [
+        "yyyy-MM-dd'T'HH:mm:ssK",
+        "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK",
+    ];
+
+    /// <summary>
+    /// Reads a filter date written in the one accepted form (<see cref="InstantFormDescription"/>), in
+    /// the invariant culture and the Gregorian calendar whatever the process's culture, as that exact
+    /// instant in UTC.
+    /// </summary>
+    /// <param name="text">The date as given; it is not trimmed.</param>
+    /// <param name="field">The field named when the date is refused.</param>
+    /// <returns>The instant, with <see cref="DateTimeKind.Utc"/>.</returns>
+    /// <exception cref="PpdsValidationException">
+    /// <see cref="ErrorCodes.Validation.InvalidValue"/> naming <paramref name="field"/> for anything else.
+    /// </exception>
+    public static DateTime ParseInstant(string text, string field)
+    {
+        if (InstantForm.IsMatch(text)
+            && DateTimeOffset.TryParseExact(text, InstantFormats, CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var instant))
+        {
+            return instant.UtcDateTime;
+        }
+
+        throw new PpdsValidationException(field,
+            $"The filter's {field} must be {InstantFormDescription}; nothing was deleted.");
+    }
+
+    /// <summary>
+    /// Reads a filter mode: <c>Synchronous</c>, <c>Asynchronous</c>, or the short forms <c>Sync</c> and
+    /// <c>Async</c> that <c>pluginTraces/list</c> writes, in any letter case. No number, nothing around it.
+    /// </summary>
+    /// <param name="text">The mode as given; it is not trimmed.</param>
+    /// <param name="field">The field named when the mode is refused.</param>
+    /// <returns>The mode.</returns>
+    /// <exception cref="PpdsValidationException">
+    /// <see cref="ErrorCodes.Validation.InvalidValue"/> naming <paramref name="field"/> for anything else.
+    /// </exception>
+    public static PluginTraceMode ParseMode(string text, string field)
+    {
+        switch (text.ToLowerInvariant())
+        {
+            case "synchronous":
+            case "sync":
+                return PluginTraceMode.Synchronous;
+            case "asynchronous":
+            case "async":
+                return PluginTraceMode.Asynchronous;
+            default:
+                throw new PpdsValidationException(field,
+                    $"The filter's {field} must be Synchronous or Asynchronous (or Sync or Async); nothing was deleted.");
+        }
+    }
+
+    /// <summary>
+    /// Reads a filter correlation id in the one spelling the record-id rule accepts (<see cref="RecordIdText.Rule"/>).
+    /// </summary>
+    /// <param name="text">The id as given; it is not trimmed.</param>
+    /// <param name="field">The field named when the id is refused.</param>
+    /// <returns>The id.</returns>
+    /// <exception cref="PpdsValidationException">
+    /// <see cref="ErrorCodes.Validation.InvalidValue"/> naming <paramref name="field"/> for anything else.
+    /// </exception>
+    public static Guid ParseCorrelationId(string text, string field)
+    {
+        if (RecordIdText.TryParse(text, out var id))
+        {
+            return id;
+        }
+
+        throw new PpdsValidationException(field,
+            $"The filter's {field} must be a GUID: {RecordIdText.Rule}; nothing was deleted.");
     }
 
     /// <summary>

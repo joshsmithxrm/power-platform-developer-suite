@@ -317,12 +317,11 @@ public partial class RpcMethodHandler
 
     /// <summary>
     /// The filter of a delete, read strictly; nothing the caller supplied is dropped, which would widen
-    /// the delete. A property the filter does not declare is refused naming it. A typed criterion
-    /// (mode, start date, end date, correlation id) that is present must be readable: empty,
-    /// whitespace or unreadable is refused naming the field; omitted (or JSON <c>null</c>, which binds
-    /// the same) is absent. A date must be ISO 8601 with a time and <c>Z</c> or an explicit offset; it
-    /// becomes that exact instant in UTC. Free text (type name, message name, primary entity) that is
-    /// empty or whitespace is absent.
+    /// the delete. A property the filter does not declare is refused naming it. A string criterion
+    /// (type name, message name, primary entity, mode, start date, end date, correlation id) that is
+    /// present must be readable: empty, whitespace or unreadable is refused naming the field; omitted
+    /// (or JSON <c>null</c>, which binds the same) is absent. Dates, mode and correlation id are read by
+    /// the shared parsers in <see cref="PluginTraceDeleteFilter"/>.
     /// </summary>
     private static PluginTraceFilter MapTraceFilterForDelete(TraceDeleteFilterDto dto)
     {
@@ -335,20 +334,22 @@ public partial class RpcMethodHandler
                     "Recognised: typeName, messageName, primaryEntity, mode, hasException, correlationId, minDurationMs, startDate, endDate.")));
         }
 
+        const string mode = "filter.mode", correlationId = "filter.correlationId",
+            startDate = "filter.startDate", endDate = "filter.endDate";
+
         return new PluginTraceFilter
         {
-            TypeName = Present(dto.TypeName),
-            MessageName = Present(dto.MessageName),
-            PrimaryEntity = Present(dto.PrimaryEntity),
-            Mode = ParseDeleteMode(Typed(dto.Mode, "filter.mode")),
+            TypeName = Typed(dto.TypeName, "filter.typeName"),
+            MessageName = Typed(dto.MessageName, "filter.messageName"),
+            PrimaryEntity = Typed(dto.PrimaryEntity, "filter.primaryEntity"),
+            Mode = Typed(dto.Mode, mode) is { } m ? PluginTraceDeleteFilter.ParseMode(m, mode) : null,
             HasException = dto.HasException,
-            CorrelationId = ParseDeleteGuid(Typed(dto.CorrelationId, "filter.correlationId"), "filter.correlationId"),
+            CorrelationId = Typed(dto.CorrelationId, correlationId) is { } c
+                ? PluginTraceDeleteFilter.ParseCorrelationId(c, correlationId) : null,
             MinDurationMs = dto.MinDurationMs,
-            CreatedAfter = ParseDeleteDate(Typed(dto.StartDate, "filter.startDate"), "filter.startDate"),
-            CreatedBefore = ParseDeleteDate(Typed(dto.EndDate, "filter.endDate"), "filter.endDate")
+            CreatedAfter = Typed(dto.StartDate, startDate) is { } s ? PluginTraceDeleteFilter.ParseInstant(s, startDate) : null,
+            CreatedBefore = Typed(dto.EndDate, endDate) is { } e ? PluginTraceDeleteFilter.ParseInstant(e, endDate) : null
         };
-
-        static string? Present(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
 
         static string? Typed(string? value, string field)
         {
@@ -360,53 +361,6 @@ public partial class RpcMethodHandler
             }
             return value;
         }
-    }
-
-    private static PluginTraceMode? ParseDeleteMode(string? value)
-    {
-        if (value == null) return null;
-
-        // The enum's names, and the short form this daemon writes in pluginTraces/list. No numbers.
-        switch (value.Trim().ToLowerInvariant())
-        {
-            case "synchronous":
-            case "sync":
-                return PluginTraceMode.Synchronous;
-            case "asynchronous":
-            case "async":
-                return PluginTraceMode.Asynchronous;
-            default:
-                throw new PpdsValidationException("filter.mode",
-                    "The filter's mode (filter.mode) must be Synchronous or Asynchronous (or Sync or Async).");
-        }
-    }
-
-    private static Guid? ParseDeleteGuid(string? value, string field)
-    {
-        if (value == null) return null;
-        if (Guid.TryParse(value, out var guid)) return guid;
-        throw new PpdsValidationException(field, $"The filter's {field} must be a GUID.");
-    }
-
-    private static readonly System.Text.RegularExpressions.Regex DeleteDatePattern = new(
-        @"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,7})?)?(Z|[+-]\d{2}:\d{2})$",
-        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
-
-    private static DateTime? ParseDeleteDate(string? value, string field)
-    {
-        if (value == null) return null;
-
-        var text = value.Trim();
-        if (DeleteDatePattern.IsMatch(text)
-            && DateTimeOffset.TryParse(text, System.Globalization.CultureInfo.InvariantCulture,
-                System.Globalization.DateTimeStyles.None, out var instant))
-        {
-            return instant.UtcDateTime;
-        }
-
-        throw new PpdsValidationException(field,
-            $"The filter's {field} must be a date and time with Z or an explicit offset, " +
-            "for example 2026-11-25T09:30:00Z or 2026-11-25T09:30:00+05:30.");
     }
 
     private static PluginTraceInfoDto MapTraceInfoToDto(PluginTraceInfo trace)

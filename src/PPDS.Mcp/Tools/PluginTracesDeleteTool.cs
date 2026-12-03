@@ -56,12 +56,27 @@ public sealed class PluginTracesDeleteTool : McpToolBase
                     "Cannot delete plugin traces: this MCP session is read-only.");
             }
 
-            // An empty or whitespace value is absent: it is not a filter, so it alone is no mode.
+            // An empty or whitespace value is not a filter. Given alone, it is no mode ("at least one
+            // parameter is required"); given beside anything else, it is refused naming it, so that it is
+            // never dropped from a filter it was part of (which would widen the delete).
+            var blank = new[] { (nameof(typeName), typeName), (nameof(messageName), messageName), (nameof(primaryEntity), primaryEntity) }
+                .Where(p => p.Item2 != null && string.IsNullOrWhiteSpace(p.Item2))
+                .Select(p => p.Item1)
+                .ToList();
             typeName = string.IsNullOrWhiteSpace(typeName) ? null : typeName;
             messageName = string.IsNullOrWhiteSpace(messageName) ? null : messageName;
             primaryEntity = string.IsNullOrWhiteSpace(primaryEntity) ? null : primaryEntity;
 
             var hasFilter = typeName != null || messageName != null || primaryEntity != null || errorsOnly == true;
+            var givenOtherwise = ids != null || olderThanDays.HasValue || errorsOnly.HasValue
+                || typeName != null || messageName != null || primaryEntity != null;
+
+            if (blank.Count > 0 && givenOtherwise)
+            {
+                throw new ArgumentException(
+                    $"'{blank[0]}' is empty; nothing was deleted. Leave it out to not filter by it, or give a value.",
+                    blank[0]);
+            }
 
             int modeCount = (ids != null && ids.Length > 0 ? 1 : 0)
                 + (olderThanDays.HasValue ? 1 : 0)

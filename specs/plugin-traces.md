@@ -112,11 +112,13 @@ VS Code panel communicates through the daemon (JSON-RPC over stdio). TUI, MCP, a
 | `pluginTraces/list` | `{ filter?: TraceFilter, top?, environmentUrl? }` | `{ traces: PluginTraceInfo[] }` |
 | `pluginTraces/get` | `{ id, environmentUrl? }` | `{ trace: PluginTraceDetail }` |
 | `pluginTraces/timeline` | `{ correlationId, environmentUrl? }` | `{ nodes: TimelineNode[] }` |
-| `pluginTraces/delete` | `{ ids?, olderThanDays?, environmentUrl? }` | `{ deletedCount: number }` |
+| `pluginTraces/delete` | `{ ids?, olderThanDays?, filter?: TraceFilter, environmentUrl? }` (exactly one of `ids`, `olderThanDays`, `filter`) | `{ deletedCount: number }` |
 | `pluginTraces/traceLevel` | `{ environmentUrl? }` | `{ level: string }` |
 | `pluginTraces/setTraceLevel` | `{ level, environmentUrl? }` | `{ success: boolean }` |
 
 **TraceFilter fields:** typeName?, messageName?, primaryEntity?, mode? (Sync/Async), hasException?, correlationId?, minDuration?, startDate?, endDate?
+
+**The filter of `pluginTraces/delete`** is read strictly, before connecting, and nothing in it is dropped. A property the filter does not declare is refused naming it (`filter.<name>`). A string value that is present but empty, whitespace or unreadable is refused with `Validation.InvalidValue` naming the field (`filter.typeName`, `filter.mode`, ...); an omitted value or JSON `null` is absent. `mode` is `Synchronous`, `Asynchronous`, `Sync` or `Async` in any letter case. `correlationId` is 8-4-4-4-12 hexadecimal digits, optionally in braces. `startDate` and `endDate` are `yyyy-MM-ddTHH:mm:ss`, optionally with up to seven fraction digits, followed by `Z` or `+HH:mm`/`-HH:mm`, read in the invariant culture as that UTC instant. A filter that then adds no condition that can restrict which traces match (no value, only `%`/`_` text, `minDurationMs` of 0 or less, an end date less than a minute ago) is refused naming `filter`; `IPluginTraceService.DeleteByFilterAsync` refuses such a filter on its own as well. The daemon has no delete-all.
 
 **PluginTraceInfo fields (list):** id, createdOn, typeName, primaryEntity, messageName, operationType, mode, depth, duration, hasException
 
@@ -162,7 +164,7 @@ VS Code panel communicates through the daemon (JSON-RPC over stdio). TUI, MCP, a
 | `ppds_plugin_traces_list` | `{ filter?, top? }` | Filtered trace list | Exists |
 | `ppds_plugin_traces_get` | `{ id }` | Full trace detail | Exists |
 | `ppds_plugin_traces_timeline` | `{ correlationId }` | Execution tree | Exists |
-| `ppds_plugin_traces_delete` | `{ ids?, olderThanDays? }` | Deleted count | Exists |
+| `ppds_plugin_traces_delete` | `{ ids?, olderThanDays?, typeName?, messageName?, primaryEntity?, errorsOnly? }` (one mode; an empty or whitespace text value alone is no mode, beside anything else it is refused naming it) | Deleted count | Exists |
 
 ### Constraints
 
@@ -244,6 +246,8 @@ public interface IPluginTraceService
     Task<int> DeleteByIdsAsync(
         IEnumerable<Guid> traceIds, IProgress<int>? progress = null,
         CancellationToken cancellationToken = default);
+    // A filter that adds no restricting condition, or a non-UTC date, is refused with
+    // Validation.InvalidValue before anything is read; deleting every trace is DeleteAllAsync.
     Task<int> DeleteByFilterAsync(
         PluginTraceFilter filter, IProgress<int>? progress = null,
         CancellationToken cancellationToken = default);

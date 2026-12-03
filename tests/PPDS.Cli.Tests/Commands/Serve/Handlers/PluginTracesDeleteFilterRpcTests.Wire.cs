@@ -37,6 +37,9 @@ public sealed partial class PluginTracesDeleteFilterRpcTests
     [InlineData("correlationId", "\"\"")]
     [InlineData("correlationId", "\"  \"")]
     [InlineData("correlationId", "\"nope\"")]
+    [InlineData("messageName", "\"\"")]
+    [InlineData("messageName", "\"  \"")]
+    [InlineData("primaryEntity", "\"\\t\"")]
     public async Task Wire_ATypedCriterionPresentButBlankOrUnreadable_BesideAValidOne_IsRefused(string field, string json)
     {
         using var rpc = await RpcFixture.CreateAsync();
@@ -44,6 +47,126 @@ public sealed partial class PluginTracesDeleteFilterRpcTests
         var response = await SendAsync(rpc.Handler, "pluginTraces/delete", WithContoso(field, json));
 
         AssertRefusedBeforeConnecting(response, rpc, "filter." + field, allowBindingError: json == "5");
+    }
+
+    // ─── A value of the wrong JSON type: the binding refuses it ──────────────────
+
+    [Theory]
+    [InlineData("""{"filter":{"typeName":5}}""")]
+    [InlineData("""{"filter":{"typeName":"Contoso","messageName":true}}""")]
+    [InlineData("""{"filter":{"typeName":"Contoso","primaryEntity":{}}}""")]
+    [InlineData("""{"filter":{"typeName":"Contoso","startDate":20261125}}""")]
+    [InlineData("""{"filter":{"typeName":"Contoso","endDate":["2026-11-25T04:00:00Z"]}}""")]
+    [InlineData("""{"filter":{"typeName":"Contoso","correlationId":5}}""")]
+    [InlineData("""{"filter":{"typeName":"Contoso","hasException":"yes"}}""")]
+    [InlineData("""{"filter":{"typeName":"Contoso","hasException":1}}""")]
+    [InlineData("""{"filter":{"typeName":"Contoso","minDurationMs":"100"}}""")]
+    [InlineData("""{"filter":{"typeName":"Contoso","minDurationMs":1.5}}""")]
+    [InlineData("""{"filter":{"typeName":"Contoso","minDurationMs":99999999999}}""")]
+    [InlineData("""{"filter":"typeName=Contoso"}""")]
+    [InlineData("""{"filter":["Contoso"]}""")]
+    [InlineData("""{"filter":true}""")]
+    public async Task Wire_AFilterValueOfTheWrongType_IsRefused_AndNothingIsDeleted(string paramsJson)
+    {
+        using var rpc = await RpcFixture.CreateAsync();
+
+        var response = await SendAsync(rpc.Handler, "pluginTraces/delete", paramsJson);
+
+        response.RootElement.TryGetProperty("result", out _).Should().BeFalse(response.RootElement.GetRawText());
+        response.RootElement.GetProperty("error").GetProperty("code").GetInt32()
+            .Should().Be((int)StreamJsonRpc.Protocol.JsonRpcErrorCode.InvalidParams, response.RootElement.GetRawText());
+        rpc.AssertNothingReadOrDeleted();
+    }
+
+    // ─── Optional non-string values that restrict nothing alone ──────────────────
+
+    [Theory]
+    [InlineData("""{"filter":{"hasException":null}}""")]
+    [InlineData("""{"filter":{"minDurationMs":null}}""")]
+    [InlineData("""{"filter":{"minDurationMs":0}}""")]
+    [InlineData("""{"filter":{"minDurationMs":-1}}""")]
+    [InlineData("""{"filter":{"typeName":"%%"}}""")]
+    [InlineData("""{"filter":{"startDate":null,"endDate":null,"mode":null,"correlationId":null,"typeName":null}}""")]
+    public async Task Wire_AFilterWhoseOnlyValuesAreNullOrDefaults_IsRefusedAsRestrictingNothing(string paramsJson)
+    {
+        using var rpc = await RpcFixture.CreateAsync();
+
+        var response = await SendAsync(rpc.Handler, "pluginTraces/delete", paramsJson);
+
+        AssertRefusedBeforeConnecting(response, rpc, "filter");
+    }
+
+    [Fact]
+    public async Task Wire_HasExceptionFalseAlone_DeletesOnlyTheTracesWithoutAnException()
+    {
+        using var rpc = await RpcFixture.CreateAsync();
+
+        var response = await SendAsync(rpc.Handler, "pluginTraces/delete", """{"filter":{"hasException":false}}""");
+
+        response.RootElement.GetProperty("result").GetProperty("deletedCount").GetInt32().Should().Be(2);
+        rpc.DeletedTypeNames().Should().BeEquivalentTo("Contoso.Plugins.AccountCreate", "Fabrikam.Audit");
+    }
+
+    // ─── The other modes of the same method ──────────────────────────────────────
+
+    [Theory]
+    [InlineData("""{}""")]
+    [InlineData("""{"ids":[]}""")]
+    [InlineData("""{"ids":null}""")]
+    [InlineData("""{"olderThanDays":null}""")]
+    public async Task Wire_NoModeAtAll_IsRefusedAsRequired(string paramsJson)
+    {
+        using var rpc = await RpcFixture.CreateAsync();
+
+        var response = await SendAsync(rpc.Handler, "pluginTraces/delete", paramsJson);
+
+        response.RootElement.GetProperty("error").GetProperty("data").GetProperty("code").GetString()
+            .Should().Be(ErrorCodes.Validation.RequiredField);
+        rpc.AssertNothingReadOrDeleted();
+    }
+
+    [Theory]
+    [InlineData("""{"olderThanDays":0}""")]
+    [InlineData("""{"olderThanDays":-1}""")]
+    [InlineData("""{"olderThanDays":36501}""")]
+    public async Task Wire_AnAgeOutOfRange_IsRefusedBeforeConnecting(string paramsJson)
+    {
+        using var rpc = await RpcFixture.CreateAsync();
+
+        var response = await SendAsync(rpc.Handler, "pluginTraces/delete", paramsJson);
+
+        response.RootElement.GetProperty("error").GetProperty("data").GetProperty("code").GetString()
+            .Should().Be(ErrorCodes.Validation.InvalidValue);
+        rpc.AssertNothingReadOrDeleted();
+    }
+
+    [Theory]
+    [InlineData("""{"ids":[""]}""")]
+    [InlineData("""{"ids":["not-a-guid"]}""")]
+    [InlineData("""{"ids":["7d5b0f7e-0d5c-4bb1-9a7e-0c7f1f9d2a11","nope"]}""")]
+    public async Task Wire_AnIdThatCannotBeRead_IsRefused_AndNothingIsDeleted(string paramsJson)
+    {
+        using var rpc = await RpcFixture.CreateAsync();
+
+        var response = await SendAsync(rpc.Handler, "pluginTraces/delete", paramsJson);
+
+        response.RootElement.GetProperty("error").GetProperty("data").GetProperty("code").GetString()
+            .Should().Be(ErrorCodes.Validation.InvalidValue);
+        rpc.Table.DeleteRequests.Should().Be(0);
+        rpc.Table.Remaining.Should().Be(4);
+    }
+
+    [Theory]
+    [InlineData("""{"ids":["x"],"filter":{"typeName":"Contoso"}}""")]
+    [InlineData("""{"olderThanDays":7,"filter":{}}""")]
+    public async Task Wire_TwoModes_AreRefused(string paramsJson)
+    {
+        using var rpc = await RpcFixture.CreateAsync();
+
+        var response = await SendAsync(rpc.Handler, "pluginTraces/delete", paramsJson);
+
+        response.RootElement.TryGetProperty("result", out _).Should().BeFalse();
+        rpc.AssertNothingReadOrDeleted();
     }
 
     // ─── A filter property the delete does not recognise ─────────────────────────
@@ -108,16 +231,25 @@ public sealed partial class PluginTracesDeleteFilterRpcTests
         rpc.AssertNothingReadOrDeleted();
     }
 
-    [Theory]
-    [InlineData("""{"filter":{}}""")]
-    [InlineData("""{"filter":{"typeName":"","messageName":"  ","primaryEntity":"\t"}}""")]
-    public async Task Wire_AnEmptyFilterOrBlankTextAlone_IsStillRefusedAsRestrictingNothing(string paramsJson)
+    [Fact]
+    public async Task Wire_AnEmptyFilter_IsRefusedAsRestrictingNothing()
     {
         using var rpc = await RpcFixture.CreateAsync();
 
-        var response = await SendAsync(rpc.Handler, "pluginTraces/delete", paramsJson);
+        var response = await SendAsync(rpc.Handler, "pluginTraces/delete", """{"filter":{}}""");
 
         AssertRefusedBeforeConnecting(response, rpc, "filter");
+    }
+
+    [Fact]
+    public async Task Wire_BlankTextAlone_IsRefusedNamingTheFirstBlankField()
+    {
+        using var rpc = await RpcFixture.CreateAsync();
+
+        var response = await SendAsync(rpc.Handler, "pluginTraces/delete",
+            """{"filter":{"typeName":"","messageName":"  ","primaryEntity":"\t"}}""");
+
+        AssertRefusedBeforeConnecting(response, rpc, "filter.typeName");
     }
 
     [Fact]
