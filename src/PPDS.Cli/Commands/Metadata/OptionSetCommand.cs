@@ -444,6 +444,7 @@ public static class OptionSetCommand
 
             // #1649: a display-name or description edit (the only properties this command changes) was observed live to
             // be visible to a published read at once, so no publish is asked for. The fields are kept for the contract.
+            string? publishHint = null;
             var previewScope = MetadataDryRunScope.Inputs.WithUncheckedGlobalChoiceName(name);
 
             if (globalOptions.IsJsonMode)
@@ -454,7 +455,7 @@ public static class OptionSetCommand
                     updated = true,
                     dryRun,
                     requiresPublish = false,
-                    publishHint = (string?)null,
+                    publishHint,
                     validationMessages = MetadataLabelNotices.ForJson(labelResult)
                 });
             }
