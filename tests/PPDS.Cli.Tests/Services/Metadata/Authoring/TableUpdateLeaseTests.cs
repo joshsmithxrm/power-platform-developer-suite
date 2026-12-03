@@ -106,15 +106,25 @@ public sealed partial class TableUpdateLeaseTests(ITestOutputHelper output)
         {
             var error = await Record.ExceptionAsync(() => operation);
             Assert.NotNull(error);
-            if (boundary.EndsWith("checkout", StringComparison.Ordinal) && kind is not ("coded" or "cancel"))
+            // #1761: a cancelled publish after the committed, confirmed update is PUBLISH_NOT_COMPLETED, not a plain cancellation.
+            var publishCancel = kind == "cancel" && boundary.StartsWith("publish", StringComparison.Ordinal);
+            if (publishCancel)
+            {
+                var coded = Assert.IsType<PpdsException>(error);
+                Assert.Same(h.Injected, coded.InnerException);
+                Assert.StartsWith($"Table '{Harness.Table}' was updated. Its labels were confirmed. The change is saved, but publication (--publish)", coded.Message);
+                Assert.Contains($"Run 'ppds metadata publish {Harness.Table}' to publish it.", coded.Message);
+            }
+            else if (boundary.EndsWith("checkout", StringComparison.Ordinal) && kind is not ("coded" or "cancel"))
                 Assert.Same(h.Injected, Assert.IsAssignableFrom<PpdsException>(error).InnerException);
             else Assert.Same(h.Injected, error);
-            Assert.Equal(kind == "cancel", operation.IsCanceled);
-            Assert.Equal(kind != "cancel", operation.IsFaulted);
-            if (kind == "cancel") Assert.Equal(h.Token, Assert.IsType<OperationCanceledException>(error).CancellationToken);
+            Assert.Equal(kind == "cancel" && !publishCancel, operation.IsCanceled);
+            Assert.Equal(kind != "cancel" || publishCancel, operation.IsFaulted);
+            if (kind == "cancel") Assert.Equal(h.Token, Assert.IsType<OperationCanceledException>(publishCancel ? error.InnerException : error).CancellationToken);
             var expectedCode = kind switch
             {
                 "coded" => "Synthetic.Coded",
+                "cancel" when publishCancel => MetadataErrorCodes.PublishNotCompleted,
                 "cancel" => "Operation.Cancelled",
                 "timeout" or "pool" => "Connection.Timeout",
                 _ => "Operation.Internal"

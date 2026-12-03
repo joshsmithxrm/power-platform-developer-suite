@@ -186,10 +186,68 @@ public sealed class BaseLanguageLabelWriteTests
         var world = new World(French) { CancelAfterOptionWrite = true, Publish = Publishing.Contains(path) };
         var error = await Assert.ThrowsAsync<PpdsException>(() => world.RunAsync(path));
         Assert.Equal(MetadataErrorCodes.WriteNotConfirmed, error.ErrorCode);
-        Assert.Contains("could not be confirmed: the read was cancelled", error.Message);
+        // #1761: no read was sent, so the message does not say a read was cancelled.
+        Assert.Contains("could not be confirmed: the operation was cancelled before the confirmation read was sent", error.Message);
         Assert.Equal(world.Token, Assert.IsAssignableFrom<OperationCanceledException>(error.InnerException).CancellationToken);
         Assert.Single(world.Writes);
         Assert.DoesNotContain(world.Requests, r => r is PublishXmlRequest);
+    }
+
+    [Theory]
+    [MemberData(nameof(Paths))]
+    [Trait("AC", "AC-148")]
+    public async Task ACancellationBetweenTheWriteAndTheReadBack_SaysTheConfirmationDidNotRun(string path)
+    {
+        // #1761 case 2: the write was acknowledged and the caller cancelled before the read-back started. The outcome is
+        // WRITE_NOT_CONFIRMED (written, not confirmed); the wording says no confirmation read was sent.
+        var world = new World(French) { CancelAfterWrite = true, Publish = Publishing.Contains(path) };
+        var error = await Assert.ThrowsAsync<PpdsException>(() => world.RunAsync(path));
+        Assert.Equal(MetadataErrorCodes.WriteNotConfirmed, error.ErrorCode);
+        Assert.Contains("could not be confirmed: the operation was cancelled before the confirmation read was sent, so the confirmation did not run", error.Message);
+        Assert.DoesNotContain("the read was cancelled", error.Message);
+        Assert.Contains("re-running the command", error.Message);
+        Assert.Equal(world.Token, Assert.IsAssignableFrom<OperationCanceledException>(error.InnerException).CancellationToken);
+        Assert.Empty(world.ReadBacks);
+        Assert.DoesNotContain(world.Requests, r => r is PublishXmlRequest);
+    }
+
+    [Theory]
+    [MemberData(nameof(PublishingPaths))]
+    [Trait("AC", "AC-148")]
+    public async Task ACancelledPublishAfterAConfirmedWrite_IsPublishNotCompleted_NotAPlainCancellation(string path)
+    {
+        // #1761 case 1: the write was committed and its labels confirmed; the caller cancelled while the publish request
+        // was in flight. The outcome names what was written and the publish command, never a bare cancellation.
+        var world = new World(French) { Publish = true, CancelPublish = true };
+        var error = await Assert.ThrowsAsync<PpdsException>(() => world.RunAsync(path));
+        Assert.Equal(MetadataErrorCodes.PublishNotCompleted, error.ErrorCode);
+        Assert.Contains("The change is saved, but publication (--publish) was cancelled, so whether it is published is unknown.", error.Message);
+        Assert.Contains($"Run 'ppds metadata publish {(path == "create-table" ? "new_created" : World.Table)}' to publish it.", error.Message);
+        if (path is "create-table" or "update-table" or "create-column" or "update-column" or "update-finite-column")
+            Assert.Contains("Its labels were confirmed.", error.Message);
+        Assert.Contains(path.StartsWith("update", StringComparison.Ordinal) ? " was updated" : path.StartsWith("add", StringComparison.Ordinal) ? " was added" : " was created", error.Message);
+        Assert.Equal(world.Token, Assert.IsAssignableFrom<OperationCanceledException>(error.InnerException).CancellationToken);
+        Assert.NotEmpty(world.ReadBacks);
+        Assert.Single(world.Requests.OfType<PublishXmlRequest>());
+    }
+
+    [Fact]
+    [Trait("AC", "AC-148")]
+    public async Task ACreatedGlobalChoiceWithNoReturnedId_IsReadBackUnderItsStoredName()
+    {
+        // #1761 case 3: if the create returned no id, the read-back by name resolves the stored (lower-case) name the
+        // same way the other global choice reads do, instead of reporting a false WRITE_NOT_CONFIRMED.
+        var world = new World(French) { StoresChoiceNamesInLowerCase = true, CreateReturnsNoChoiceId = true };
+        var result = await world.Service.CreateGlobalChoiceAsync(new CreateGlobalChoiceRequest
+        {
+            SolutionUniqueName = World.Solution, SchemaName = "new_MixedCase", DisplayName = "Créé",
+            Options = [new OptionDefinition { Label = "Un", Value = 100000000 }]
+        }, ct: world.Token);
+        Assert.Equal(Guid.Empty, result.MetadataId);
+        var reads = world.All.OfType<RetrieveOptionSetRequest>().ToList();
+        Assert.Equal(["new_MixedCase", "new_mixedcase"], reads.Select(r => r.Name));
+        Assert.All(reads, r => Assert.True(r.RetrieveAsIfPublished));
+        Assert.Single(world.All.OfType<RetrieveAllOptionSetsRequest>());
     }
 
     [Theory]
@@ -563,6 +621,12 @@ public sealed class BaseLanguageLabelWriteTests
         public Exception? ReadBackFailure { get; init; }
         /// <summary>Cancels <see cref="Token"/> as an option write (insert or update of an option, status reason or state value) is acknowledged.</summary>
         public bool CancelAfterOptionWrite { get; init; }
+        /// <summary>Cancels <see cref="Token"/> as any write is acknowledged, before the read-back is sent.</summary>
+        public bool CancelAfterWrite { get; init; }
+        /// <summary>Cancels <see cref="Token"/> while the publish request is in flight (the request was sent; it throws).</summary>
+        public bool CancelPublish { get; init; }
+        /// <summary>The global choice create returns an empty OptionSetId (not expected of a real create).</summary>
+        public bool CreateReturnsNoChoiceId { get; init; }
         private readonly CancellationTokenSource _cancellation = new();
         public CancellationToken Token => _cancellation.Token;
 
@@ -616,6 +680,14 @@ public sealed class BaseLanguageLabelWriteTests
                 _store.Record(request);
                 if (CancelAfterOptionWrite && request is SdkUpdateOption or SdkUpdateState or InsertOptionValueRequest or InsertStatusValueRequest)
                     _cancellation.Cancel();
+                if (CancelAfterWrite && Writes.Contains(request))
+                    _cancellation.Cancel();
+                if (CancelPublish && request is PublishXmlRequest)
+                {
+                    // The publish request was sent and the caller cancelled while it was in flight.
+                    _cancellation.Cancel();
+                    throw new OperationCanceledException(Token);
+                }
             }
 
             if (StoresChoiceNamesInLowerCase && request is RetrieveOptionSetRequest { Name: { } asked } && asked != asked.ToLowerInvariant())
@@ -627,7 +699,7 @@ public sealed class BaseLanguageLabelWriteTests
                 RetrieveEntityRequest r => new RetrieveEntityResponse { Results = new ParameterCollection { ["EntityMetadata"] = Entity(r.LogicalName) } },
                 RetrieveAttributeRequest r => new RetrieveAttributeResponse { Results = new ParameterCollection { ["AttributeMetadata"] = Attribute(r.LogicalName) } },
                 RetrieveOptionSetRequest r => new RetrieveOptionSetResponse { Results = new ParameterCollection { ["OptionSetMetadata"] = GlobalChoice(r.Name) } },
-                RetrieveAllOptionSetsRequest => new RetrieveAllOptionSetsResponse { Results = new ParameterCollection { ["OptionSetMetadata"] = new OptionSetMetadataBase[] { GlobalChoice(Choice) } } },
+                RetrieveAllOptionSetsRequest => new RetrieveAllOptionSetsResponse { Results = new ParameterCollection { ["OptionSetMetadata"] = CatalogChoices() } },
                 RetrieveEntityKeyRequest r => new RetrieveEntityKeyResponse { Results = new ParameterCollection { ["EntityKeyMetadata"] = new EntityKeyMetadata { LogicalName = r.LogicalName } } },
                 CreateEntityRequest => new CreateEntityResponse { Results = new ParameterCollection { ["EntityId"] = Guid.NewGuid(), ["AttributeId"] = Guid.NewGuid() } },
                 UpdateEntityRequest => new UpdateEntityResponse(),
@@ -656,9 +728,21 @@ public sealed class BaseLanguageLabelWriteTests
 
         private CreateOptionSetResponse CreatedChoice(CreateOptionSetRequest request)
         {
-            CreatedChoiceId = Guid.NewGuid();
-            _store.ChoiceCreated(CreatedChoiceId.Value, request.OptionSet.Name);
+            CreatedChoiceId = CreateReturnsNoChoiceId ? Guid.Empty : Guid.NewGuid();
+            _createdChoiceName = request.OptionSet.Name;
+            if (!CreateReturnsNoChoiceId) _store.ChoiceCreated(CreatedChoiceId.Value, request.OptionSet.Name);
             return new CreateOptionSetResponse { Results = new ParameterCollection { ["OptionSetId"] = CreatedChoiceId.Value } };
+        }
+
+        private string? _createdChoiceName;
+
+        /// <summary>The global choice catalog: <c>new_choice</c> and any choice created here, under the name Dataverse stores.</summary>
+        private OptionSetMetadataBase[] CatalogChoices()
+        {
+            var choices = new List<OptionSetMetadataBase> { GlobalChoice(Choice) };
+            if (_createdChoiceName is { } created)
+                choices.Add(GlobalChoice(StoresChoiceNamesInLowerCase ? created.ToLowerInvariant() : created));
+            return choices.ToArray();
         }
 
         /// <summary>A stored label: base text, an optional stored translation, and what the caller is shown.</summary>
@@ -774,44 +858,44 @@ public sealed class BaseLanguageLabelWriteTests
             {
                 SolutionUniqueName = Solution, SchemaName = "new_created", DisplayName = "Créé", PluralDisplayName = "Créés", Description = "Décrit",
                 PrimaryAttributeDisplayName = "Nom créé", Publish = Publish
-            }),
+            }, ct: Token),
             "update-table" => Service.UpdateTableAsync(new UpdateTableRequest
             {
                 SolutionUniqueName = Solution, EntityLogicalName = Table, DisplayName = "Renommé", PluralDisplayName = "Renommés", Description = "Redécrit", Publish = Publish
-            }),
+            }, ct: Token),
             "create-column" => Service.CreateColumnAsync(new CreateColumnRequest
             {
                 SolutionUniqueName = Solution, EntityLogicalName = Table, SchemaName = "new_text", DisplayName = "Colonne", Description = "Décrite",
                 ColumnType = SchemaColumnType.String, MaxLength = 100, Publish = Publish
-            }),
+            }, ct: Token),
             "create-choice-column" => Service.CreateColumnAsync(new CreateColumnRequest
             {
                 SolutionUniqueName = Solution, EntityLogicalName = Table, SchemaName = "new_choicecolumn", DisplayName = "Colonne choix",
                 ColumnType = SchemaColumnType.Choice, Options = [new OptionDefinition { Label = "Un", Value = 100000000 }, new OptionDefinition { Label = "Deux", Value = 100000001 }]
-            }),
+            }, ct: Token),
             "create-boolean-column" => Service.CreateColumnAsync(new CreateColumnRequest
             {
                 SolutionUniqueName = Solution, EntityLogicalName = Table, SchemaName = "new_flag", DisplayName = "Booléen",
                 ColumnType = SchemaColumnType.Boolean, TrueLabel = "Oui", FalseLabel = "Non"
-            }),
+            }, ct: Token),
             "update-column" => Service.UpdateColumnAsync(new UpdateColumnRequest
             {
                 SolutionUniqueName = Solution, EntityLogicalName = Table, ColumnLogicalName = NameColumn, DisplayName = "Nom renommé", Description = "Nom redécrit", Publish = Publish
-            }),
+            }, ct: Token),
             "update-finite-column" => Service.UpdateColumnAsync(new UpdateColumnRequest
             {
                 SolutionUniqueName = Solution, EntityLogicalName = Table, ColumnLogicalName = "statuscode", DisplayName = "Statut renommé", Publish = Publish
-            }),
+            }, ct: Token),
             "create-one-to-many" => Service.CreateOneToManyAsync(new PPDS.Dataverse.Metadata.Authoring.CreateOneToManyRequest
             {
                 SolutionUniqueName = Solution, ReferencedEntity = Table, ReferencingEntity = "new_child", SchemaName = "new_table_child", LookupSchemaName = "new_parent", LookupDisplayName = "Parent"
-            }),
+            }, ct: Token),
             "create-choice" => Service.CreateGlobalChoiceAsync(new CreateGlobalChoiceRequest
             {
                 SolutionUniqueName = Solution, SchemaName = "new_created", DisplayName = "Créé", Description = "Décrit",
                 Options = [new OptionDefinition { Label = "Un", Value = 100000000 }, new OptionDefinition { Label = "Deux", Value = 100000001 }]
-            }),
-            "update-choice" => Service.UpdateGlobalChoiceAsync(new UpdateGlobalChoiceRequest { SolutionUniqueName = Solution, Name = Choice, DisplayName = "Renommé", Description = "Redécrit" }),
+            }, ct: Token),
+            "update-choice" => Service.UpdateGlobalChoiceAsync(new UpdateGlobalChoiceRequest { SolutionUniqueName = Solution, Name = Choice, DisplayName = "Renommé", Description = "Redécrit" }, ct: Token),
             "add-option" => Service.AddOptionValueAsync(new AddOptionValueRequest { OptionSetName = Choice, Label = "Ajouté", Description = "Ajouté décrit", Value = 100000005, SolutionUniqueName = Solution }, ct: Token),
             "update-option" => Service.UpdateOptionValueAsync(new PPDS.Dataverse.Metadata.Authoring.UpdateOptionValueRequest { OptionSetName = Choice, Value = 1, NewLabel = "Fermé", Description = "Fermé décrit", SolutionUniqueName = Solution }, ct: Token),
             "add-statusreason" => Service.AddStatusReasonAsync(new AddStatusReasonRequest { EntityLogicalName = Table, Label = "Nouveau statut", StateCode = 0, Value = 7, SolutionUniqueName = Solution, Publish = Publish }, ct: Token),
@@ -819,7 +903,7 @@ public sealed class BaseLanguageLabelWriteTests
             "add-column-option" => Service.AddColumnOptionAsync(new AddColumnOptionRequest { EntityLogicalName = Table, ColumnLogicalName = Pick, Label = "Ajouté", Value = 7, SolutionUniqueName = Solution, Publish = Publish }, ct: Token),
             "update-column-option" => Service.UpdateColumnOptionAsync(new UpdateColumnOptionRequest { EntityLogicalName = Table, ColumnLogicalName = Pick, Value = 1, NewLabel = "Fermé", SolutionUniqueName = Solution, Publish = Publish }, ct: Token),
             "update-state-value" => Service.UpdateStateValueAsync(new PPDS.Dataverse.Metadata.Authoring.UpdateStateValueRequest { EntityLogicalName = Table, AttributeLogicalName = "statecode", Value = 0, Label = "Actif renommé" }, ct: Token),
-            "create-key" => Service.CreateKeyAsync(new CreateKeyRequest { SolutionUniqueName = Solution, EntityLogicalName = Table, SchemaName = "new_key", DisplayName = "Clé", KeyAttributes = [NameColumn] }),
+            "create-key" => Service.CreateKeyAsync(new CreateKeyRequest { SolutionUniqueName = Solution, EntityLogicalName = Table, SchemaName = "new_key", DisplayName = "Clé", KeyAttributes = [NameColumn] }, ct: Token),
             _ => throw new ArgumentOutOfRangeException(nameof(path))
         };
 

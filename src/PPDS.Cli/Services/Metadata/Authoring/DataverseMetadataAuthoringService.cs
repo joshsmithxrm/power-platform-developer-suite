@@ -162,18 +162,18 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
 
         var created = request.SchemaName.ToLowerInvariant();
         reporter?.ReportPhase("Confirming table labels", created);
-        await ConfirmLabelsAsync("table", $"Table '{created}' was created.", request.Publish, lcid,
+        var tableConfirmed = await ConfirmLabelsAsync("table", $"Table '{created}' was created.", request.Publish, lcid,
             token => ReadTableForConfirmationAsync(created, token), ct,
             new LabelExpectation<EntityMetadata>("display name", request.DisplayName, t => t.DisplayName),
             new LabelExpectation<EntityMetadata>("plural name", request.PluralDisplayName, t => t.DisplayCollectionName),
             new LabelExpectation<EntityMetadata>("description", string.IsNullOrEmpty(request.Description) ? null : request.Description, t => t.Description)).ConfigureAwait(false);
         var primaryName = primaryAttrSchemaName.ToLowerInvariant();
-        await ConfirmLabelsAsync("table", $"Table '{created}' was created.", request.Publish, lcid,
+        var primaryConfirmed = await ConfirmLabelsAsync("table", $"Table '{created}' was created.", request.Publish, lcid,
             token => ReadColumnForConfirmationAsync(created, primaryName, token), ct,
             new LabelExpectation<AttributeMetadata>("primary column display name", primaryAttrDisplayName, a => a.DisplayName)).ConfigureAwait(false);
 
         if (request.Publish)
-            await PublishEntityInternalAsync(request.SchemaName.ToLowerInvariant(), ct).ConfigureAwait(false);
+            await PublishCommittedWriteAsync(created, $"Table '{created}' was created.", tableConfirmed || primaryConfirmed, ct).ConfigureAwait(false);
 
         reporter?.ReportInfo($"Table '{request.SchemaName}' created successfully.");
         _logger?.LogInformation("Created table {SchemaName} with MetadataId {MetadataId}", request.SchemaName, response.EntityId);
@@ -279,10 +279,11 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         _cacheProvider?.InvalidateEntityList();
         _cacheProvider?.InvalidateEntity(request.EntityLogicalName);
 
+        var labelsConfirmed = false;
         if (labelsRequested)
         {
             reporter?.ReportPhase("Confirming table labels", request.EntityLogicalName);
-            await ConfirmLabelsAsync("table", $"Table '{request.EntityLogicalName}' was updated.", request.Publish, lcid,
+            labelsConfirmed = await ConfirmLabelsAsync("table", $"Table '{request.EntityLogicalName}' was updated.", request.Publish, lcid,
                 token => ReadTableForConfirmationAsync(request.EntityLogicalName, token), ct,
                 new LabelExpectation<EntityMetadata>("display name", request.DisplayName, t => t.DisplayName),
                 new LabelExpectation<EntityMetadata>("plural name", request.PluralDisplayName, t => t.DisplayCollectionName),
@@ -290,7 +291,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         }
 
         if (request.Publish)
-            await PublishEntityInternalAsync(request.EntityLogicalName, ct).ConfigureAwait(false);
+            await PublishCommittedWriteAsync(request.EntityLogicalName, $"Table '{request.EntityLogicalName}' was updated.", labelsConfirmed, ct).ConfigureAwait(false);
 
         // Issue #1009: keep the message UI-agnostic. Surfaces format their own publish command.
         reporter?.ReportInfo(request.Publish
@@ -429,12 +430,13 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
 
         var createdColumn = request.SchemaName.ToLowerInvariant();
         reporter?.ReportPhase("Confirming column labels", createdColumn);
-        await ConfirmLabelsAsync("column", $"Column '{createdColumn}' was created on '{request.EntityLogicalName}'.", request.Publish, lcid,
+        var columnConfirmed = await ConfirmLabelsAsync("column", $"Column '{createdColumn}' was created on '{request.EntityLogicalName}'.", request.Publish, lcid,
             token => ReadColumnForConfirmationAsync(request.EntityLogicalName, createdColumn, token), ct,
             CreatedColumnExpectations(attribute, request).ToArray()).ConfigureAwait(false);
 
         if (request.Publish)
-            await PublishEntityInternalAsync(request.EntityLogicalName, ct).ConfigureAwait(false);
+            await PublishCommittedWriteAsync(request.EntityLogicalName,
+                $"Column '{createdColumn}' was created on '{request.EntityLogicalName}'.", columnConfirmed, ct).ConfigureAwait(false);
 
         reporter?.ReportInfo($"Column '{request.SchemaName}' created on '{request.EntityLogicalName}'.");
         _logger?.LogInformation("Created column {SchemaName} on {Entity} with MetadataId {MetadataId}",
@@ -540,10 +542,10 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         }
 
         _cacheProvider?.InvalidateEntity(request.EntityLogicalName);
-        await ConfirmColumnLabelsAsync(request, lcid, ct).ConfigureAwait(false);
+        var labelsConfirmed = await ConfirmColumnLabelsAsync(request, lcid, ct).ConfigureAwait(false);
 
         if (request.Publish)
-            await PublishEntityInternalAsync(request.EntityLogicalName, ct).ConfigureAwait(false);
+            await PublishCommittedWriteAsync(request.EntityLogicalName, ColumnUpdatedText(request), labelsConfirmed, ct).ConfigureAwait(false);
 
         // Issue #1009: keep the message UI-agnostic. Surfaces format their own publish command.
         reporter?.ReportInfo(request.Publish
@@ -929,7 +931,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             token => response.OptionSetId != Guid.Empty
                 ? ReadForConfirmationAsync(new RetrieveOptionSetRequest { MetadataId = response.OptionSetId, RetrieveAsIfPublished = true },
                     r => (r as RetrieveOptionSetResponse)?.OptionSetMetadata, $"global choice '{request.SchemaName}' (id {response.OptionSetId})", token)
-                : ReadChoiceForConfirmationAsync(request.SchemaName, token),
+                : ReadCreatedChoiceByNameForConfirmationAsync(request.SchemaName, token),
             ct, expectations.ToArray()).ConfigureAwait(false);
 
         reporter?.ReportInfo($"Global choice '{request.SchemaName}' created.");
@@ -2456,12 +2458,15 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         {
             await PublishEntityInternalAsync(entityLogicalName, ct).ConfigureAwait(false);
         }
+        catch (OperationCanceledException ex)
+        {
+            throw PublishNotCompleted(entityLogicalName, written, ex, ct);
+        }
         catch (Exception ex)
         {
             var (mapped, exit) = ExceptionMapper.MapWithExitCode(ex);
             var reason = ex switch
             {
-                OperationCanceledException => "publishing was cancelled",
                 PpdsException or MetadataValidationException => "publishing failed: " + ex.Message.TrimEnd('.'),
                 _ => "publishing failed"
             };
@@ -2473,6 +2478,37 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             throw new PpdsException(mapped.Code, message, ex);
         }
     }
+
+    /// <summary>
+    /// Publishes after a committed table or column write (#1761). A cancellation of the publish is never a plain
+    /// cancellation: it is <see cref="MetadataErrorCodes.PublishNotCompleted"/>, saying what was written (and that its
+    /// labels were confirmed, when <paramref name="labelsConfirmed"/>). Other publish failures keep their existing handling.
+    /// </summary>
+    private async Task PublishCommittedWriteAsync(string entityLogicalName, string written, bool labelsConfirmed, CancellationToken ct)
+    {
+        try
+        {
+            await PublishEntityInternalAsync(entityLogicalName, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException ex)
+        {
+            throw PublishNotCompleted(entityLogicalName, WithConfirmedLabels(written, labelsConfirmed), ex, ct);
+        }
+    }
+
+    /// <summary>What was written, followed by "Its labels were confirmed." when a label was sent and confirmed.</summary>
+    private static string WithConfirmedLabels(string written, bool labelsConfirmed)
+        => labelsConfirmed ? $"{written} Its labels were confirmed." : written;
+
+    /// <summary>
+    /// The error for a publish that was cancelled after the write was committed: the change is saved, and whether it is
+    /// published is unknown (the publish request may already have been sent), so the message names the publish command.
+    /// </summary>
+    private static PpdsException PublishNotCompleted(string entityLogicalName, string written, OperationCanceledException ex, CancellationToken ct)
+        => new(MetadataErrorCodes.PublishNotCompleted,
+            $"{written} The change is saved, but publication (--publish) {(ct.IsCancellationRequested ? "was cancelled" : "timed out or was cancelled")}, " +
+            $"so whether it is published is unknown. Run 'ppds metadata publish {entityLogicalName}' to publish it.",
+            ex);
 
     /// <summary>The cache entries a committed option write makes stale: the table for a local target, else the global choices.</summary>
     private void InvalidateOptionCache(string? entityLogicalName, string? attributeLogicalName)
