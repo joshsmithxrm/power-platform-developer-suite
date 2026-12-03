@@ -166,6 +166,24 @@ describe('ppds.setDefaultEnvironment', () => {
             + 'to Prod Org (https://prod.crm.dynamics.com).');
     });
 
+    it('shows an error, no success message and refreshes nothing when the confirmed env/select fails', async () => {
+        const daemon = fakeDaemon();
+        daemon.envSelect.mockRejectedValue(new Error('Environment not found'));
+        const onChanged = vi.fn();
+        registerDefaultEnvironmentCommands(makeContext(), daemon as never, onChanged);
+        vi.mocked(vscode.window.showWarningMessage).mockResolvedValue(CHANGE_DEFAULT_BUTTON as never);
+
+        await handlers.get('ppds.setDefaultEnvironment')!(
+            new EnvironmentTreeItem(PROD.url, PROD.displayName, null, false, 'discovered'));
+
+        expect(daemon.envSelect).toHaveBeenCalledExactlyOnceWith(PROD.url);
+        expect(vscode.window.showErrorMessage).toHaveBeenCalledOnce();
+        expect(vi.mocked(vscode.window.showErrorMessage).mock.calls[0][0]).toBe(
+            'Failed to set default environment: Environment not found');
+        expect(vscode.window.showInformationMessage).not.toHaveBeenCalled();
+        expect(onChanged).not.toHaveBeenCalled();
+    });
+
     it('sends nothing when the user cancels or dismisses the confirmation', async () => {
         const daemon = fakeDaemon();
         vi.mocked(vscode.window.showWarningMessage).mockResolvedValue(undefined);
