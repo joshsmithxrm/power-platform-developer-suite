@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Services.History;
 using PPDS.Cli.Services.Query;
 using PPDS.Cli.Tui.Infrastructure;
 using PPDS.Dataverse.Query;
@@ -482,13 +483,15 @@ internal sealed class SqlQueryPresenter : IDisposable
     }
 
     /// <summary>
-    /// Saves a successful query to history.
+    /// Saves a successful query to history, through the provider of the tab's own profile and environment that the
+    /// query has just run on, so saving builds no connection. The session default may be another account (#1824).
     /// </summary>
     private async Task SaveToHistoryAsync(string sql, int rowCount, long executionTimeMs)
     {
         try
         {
-            var historyService = await _session.GetQueryHistoryServiceAsync(_environmentUrl, CancellationToken.None);
+            var provider = await _session.GetServiceProviderAsync(_environmentUrl, _profile, CancellationToken.None);
+            var historyService = provider.GetRequiredService<IQueryHistoryService>();
             await historyService.AddQueryAsync(_environmentUrl, sql, rowCount, executionTimeMs);
         }
         catch (Exception ex)

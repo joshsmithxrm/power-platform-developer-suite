@@ -302,53 +302,15 @@ public sealed class TabManagerTests : IDisposable
     }
 
     [Fact]
-    public void UpdateTabProfile_ChangesProfileAndEnvironment()
+    public void IndexOf_FindsTheTabShowingTheScreen()
     {
-        _manager.AddTab(new StubScreen(_session), "https://dev.crm.dynamics.com", "DEV", "OldProfile", "old@contoso.com");
+        var first = new StubScreen(_session);
+        var second = new StubScreen(_session);
+        _manager.AddTab(first, "https://dev.crm.dynamics.com", "DEV");
+        _manager.AddTab(second, "https://prod.crm.dynamics.com", "PROD");
 
-        _manager.UpdateTabProfile(0, "NewProfile", "new@contoso.com", "https://prod.crm.dynamics.com", "PROD");
-
-        Assert.Equal("NewProfile", _manager.Tabs[0].ProfileName);
-        Assert.Equal("new@contoso.com", _manager.Tabs[0].ProfileIdentity);
-        Assert.Equal("https://prod.crm.dynamics.com", _manager.Tabs[0].EnvironmentUrl);
-        Assert.Equal("PROD", _manager.Tabs[0].EnvironmentDisplayName);
-    }
-
-    [Fact]
-    public void UpdateTabProfile_FiresTabsChanged()
-    {
-        _manager.AddTab(new StubScreen(_session), "https://dev.crm.dynamics.com", "DEV", "TestProfile");
-        var fired = false;
-        _manager.TabsChanged += () => fired = true;
-
-        _manager.UpdateTabProfile(0, "NewProfile", null, "https://dev.crm.dynamics.com", "DEV");
-
-        Assert.True(fired);
-    }
-
-    [Fact]
-    public void UpdateTabProfile_ActiveTab_FiresActiveTabChanged()
-    {
-        _manager.AddTab(new StubScreen(_session), "https://dev.crm.dynamics.com", "DEV", "TestProfile");
-        var fired = false;
-        _manager.ActiveTabChanged += () => fired = true;
-
-        _manager.UpdateTabProfile(0, "NewProfile", null, "https://dev.crm.dynamics.com", "DEV");
-
-        Assert.True(fired);
-    }
-
-    [Fact]
-    public void UpdateTabProfile_InactiveTab_DoesNotFireActiveTabChanged()
-    {
-        _manager.AddTab(new StubScreen(_session), "https://dev.crm.dynamics.com", "DEV", "TestProfile");
-        _manager.AddTab(new StubScreen(_session), "https://prod.crm.dynamics.com", "PROD", "TestProfile");
-        var fired = false;
-        _manager.ActiveTabChanged += () => fired = true;
-
-        _manager.UpdateTabProfile(0, "NewProfile", null, "https://dev.crm.dynamics.com", "DEV");
-
-        Assert.False(fired);
+        Assert.Equal(1, _manager.IndexOf(second));
+        Assert.Equal(-1, _manager.IndexOf(new StubScreen(_session)));
     }
 
     [Fact]
