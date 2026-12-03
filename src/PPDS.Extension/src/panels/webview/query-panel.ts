@@ -6,6 +6,7 @@ import { escapeHtml, escapeAttr, sanitizeValue } from './shared/dom-utils.js';
 import type { QueryPanelWebviewToHost, QueryPanelHostToWebview } from './shared/message-types.js';
 import type { QueryResultResponse, QueryColumnInfo } from '../../types.js';
 import { assertNever } from './shared/assert-never.js';
+import { escapeCancels, setCancelling as setCancelControl } from './shared/cancel-control.js';
 import { getVsCodeApi } from './shared/vscode-api.js';
 import { FilterBar } from './shared/filter-bar.js';
 import { installErrorHandler } from './shared/error-handler.js';
@@ -409,7 +410,7 @@ if (editor) editor.addAction({
 
 // ── Monaco keybinding: Escape to cancel query ──
 if (editor) editor.addCommand(monaco.KeyCode.Escape, function () {
-    if (isExecuting && !(cancelBtn as HTMLButtonElement).disabled) {
+    if (escapeCancels(isExecuting, cancelBtn as HTMLButtonElement)) {
         vscode.postMessage({ command: 'cancelQuery' });
     }
 });
@@ -968,8 +969,7 @@ window.addEventListener('message', (event: MessageEvent<QueryPanelHostToWebview>
 
 /** Marks the Cancel control as used while the daemon has not answered the cancelled request. */
 function setCancelling(cancelling: boolean): void {
-    (cancelBtn as HTMLButtonElement).disabled = cancelling;
-    cancelBtn.textContent = cancelling ? 'Cancelling…' : 'Cancel';
+    setCancelControl(cancelBtn as HTMLButtonElement, cancelling);
 }
 
 function resetExecuteBtn(): void {

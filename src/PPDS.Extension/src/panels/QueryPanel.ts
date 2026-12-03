@@ -10,7 +10,7 @@ import { queryDefaultTop } from '../utils/config.js';
 import {
     type DmlConfirmation, type DmlConfirmationOptions, type DmlTarget, UNCONFIRMED_DML_SAFETY, confirmDmlExecution, describeCancelledConfirmedError, describeDmlFailure,
     dmlMayHaveApplied, dmlRefusalMessage, dmlServerMessage, dmlWriteTargets, isDmlConfirmationRequired,
-    CANCEL_PENDING, CANCEL_PENDING_CONFIRMED, DML_SUBMITTED_MAY_HAVE_APPLIED as SUBMITTED_MAY_HAVE_APPLIED,
+    CANCEL_PENDING, CANCEL_PENDING_CONFIRMED, CANCEL_PENDING_LOCAL, DML_SUBMITTED_MAY_HAVE_APPLIED as SUBMITTED_MAY_HAVE_APPLIED,
 } from '../utils/dmlSafety.js';
 
 import { getNonce } from './webviewUtils.js';
@@ -72,8 +72,12 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
     }
 
     private queryCts: CancellationTokenSource | undefined;
-    /** The execution that has not ended yet, and whether it is the confirmed request of a DML statement. */
-    private activeExecution: { readonly token: CancellationToken; readonly confirmed: boolean } | undefined;
+    /**
+     * The execution that has not ended yet, whether it is the confirmed request of a DML statement,
+     * and whether its request is still with the daemon (false once answered, for example while the
+     * profile is pinned or the confirmation is open).
+     */
+    private activeExecution: { readonly token: CancellationToken; readonly confirmed: boolean; awaitingDaemon: boolean } | undefined;
     private allRecords: Record<string, unknown>[] = [];
     private lastResult: QueryResultResponse | undefined;
     private lastSql: string | undefined;
@@ -358,7 +362,8 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
         if (!cts || cts.token.isCancellationRequested) return;
         cts.cancel();
         if (active?.token === cts.token) {
-            this.postMessage({ command: 'queryCancelling', message: active.confirmed ? CANCEL_PENDING_CONFIRMED : CANCEL_PENDING });
+            const message = !active.awaitingDaemon ? CANCEL_PENDING_LOCAL : active.confirmed ? CANCEL_PENDING_CONFIRMED : CANCEL_PENDING;
+            this.postMessage({ command: 'queryCancelling', message });
         }
     }
 
@@ -432,7 +437,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
         const isConfirmed = confirmedTarget !== undefined;
         const target = confirmedTarget ?? this.captureTarget();
         const request = { environmentUrl: target.environmentUrl, profileName: target.profileName, profileIdentity: target.profileIdentity };
-        this.activeExecution = { token, confirmed: isConfirmed };
+        this.activeExecution = { token, confirmed: isConfirmed, awaitingDaemon: true };
 
         try {
             this.postMessage({ command: 'executionStarted' });
@@ -466,6 +471,8 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
                 ...(dmlFailure ? { dmlFailure } : {}),
             });
         } catch (error) {
+            // The daemon has answered: a cancel from here on has no request of this execution to wait for.
+            if (this.activeExecution?.token === token) this.activeExecution.awaitingDaemon = false;
             if (token.isCancellationRequested) {
                 // A newer execution replaced this one: it owns the webview state now. A confirmed
                 // request that was replaced still says it was submitted, in a separate notice.

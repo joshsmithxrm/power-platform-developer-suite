@@ -1116,7 +1116,7 @@ describe('DataverseNotebookController DML safety', () => {
         controller.dispose();
     });
 
-    it.each(['Query.ParseError', 'Auth.ProfileNotFound', 'Connection.EnvironmentNotFound', 'Query.DmlConfirmationRequired'])(
+    it.each(['Query.ParseError', 'Auth.ProfileNotFound', 'Connection.EnvironmentNotFound', 'Query.DmlConfirmationRequired', 'Query.DmlBlocked', 'Safety.ShakedownActive'])(
         'does not say records may have changed when the cancelled confirmed request is answered with %s, and shows the reason', async code => {
             const { daemon, controller, run, interrupt } = setup();
             const held = holdConfirmed(daemon);

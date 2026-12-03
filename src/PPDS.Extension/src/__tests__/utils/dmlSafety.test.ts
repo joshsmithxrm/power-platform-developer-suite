@@ -147,6 +147,16 @@ describe('dmlSafety helpers', () => {
             .toBe('Cancelled after the confirmed statement was submitted: records may already have been changed. Check the data before running it again.\nError: connection closed');
     });
 
+    it('treats safety-guard refusals as rejected before execution on the cancel path, but not the row cap', () => {
+        expect(describeCancelledConfirmedError(new ResponseError(-32000, 'Blocked.', { message: 'Blocked.', dmlBlocked: true })))
+            .toBe('The daemon rejected the confirmed statement before running it.\nDaemon: Blocked.');
+        expect(describeCancelledConfirmedError(new ResponseError(-32000, 'Shakedown.', { code: 'Safety.ShakedownActive' })))
+            .toContain('The daemon rejected the confirmed statement before running it.');
+        // No daemon raises the row cap error, so when it would be raised is not known: keep the cautious text.
+        expect(describeCancelledConfirmedError(new ResponseError(-32000, 'Cap.', { code: 'Query.DmlRowCapExceeded' })))
+            .toContain('records may already have been changed');
+    });
+
     it('never labels a target without a URL as this environment, even when the bound URL is unknown', async () => {
         await confirmDmlExecution('DELETE FROM X.account WHERE name = 1', { environmentName: 'Bound' }, {
             writeTargets: [{ label: 'NOURL', type: 'Development' }],

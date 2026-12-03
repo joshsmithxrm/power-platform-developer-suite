@@ -389,6 +389,20 @@ describe('Data Explorer DML safety', () => {
         expect(posted().at(-1)).toEqual({ command: 'queryCancelled' });
     });
 
+    it('does not say it waits for the daemon when cancelled while the profile is being pinned', async () => {
+        const { panel, daemon, posted } = setupPanel(false);
+        guardLike(daemon);
+        let release!: () => void;
+        daemon.authWho.mockImplementation(() => new Promise(resolve => { release = () => resolve({ name: 'p', index: 1, profileIdentity: 'id-p' }); }));
+        const running = panel.handleMessage({ command: 'executeQuery', sql: DML, language: 'sql' });
+        await vi.waitFor(() => expect(daemon.authWho).toHaveBeenCalledTimes(1));
+        await panel.handleMessage({ command: 'cancelQuery' });
+        expect(posted().at(-1)).toEqual({ command: 'queryCancelling', message: 'Cancelling…' });
+        release();
+        await running;
+        expect(posted().at(-1)).toEqual({ command: 'queryCancelled', message: 'Query cancelled. No records were changed.' });
+    });
+
     it('posts no cancelling state when nothing is running', async () => {
         const { panel, posted } = setupPanel();
         await panel.handleMessage({ command: 'executeQuery', sql: 'SELECT name FROM account', language: 'sql' });
@@ -397,7 +411,7 @@ describe('Data Explorer DML safety', () => {
         expect(posted().slice(before)).toEqual([]);
     });
 
-    it.each(['Query.ParseError', 'Auth.ProfileNotFound', 'Connection.EnvironmentNotFound', 'Query.DmlConfirmationRequired'])(
+    it.each(['Query.ParseError', 'Auth.ProfileNotFound', 'Connection.EnvironmentNotFound', 'Query.DmlConfirmationRequired', 'Query.DmlBlocked', 'Safety.ShakedownActive'])(
         'does not say records may have changed when the cancelled confirmed request is answered with %s, and shows the reason', async code => {
             const { panel, daemon, posted } = setupPanel();
             const held = holdConfirmed(daemon);
