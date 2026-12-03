@@ -128,6 +128,21 @@ public class FilterTranspilerTests
 
         // Dates: only a UTC date and time
         { "createdon > '2024-01-01T00:00:00Z'", And(C("createdon", "gt", "2024-01-01T00:00:00Z")) },
+        { "createdon > '2024-01-01T00:00:00.1234567Z'", And(C("createdon", "gt", "2024-01-01T00:00:00.1234567Z")) },
+
+        // Text that is not a date stays accepted, as typed, on every machine
+        { "name = 'May'", And(C("name", "eq", "May")) },
+        { "name = 'may'", And(C("name", "eq", "may")) },
+        { "name = 'May 5th shipment'", And(C("name", "eq", "May 5th shipment")) },
+        { "name = 'Order 12 March'", And(C("name", "eq", "Order 12 March")) },
+        { "accountnumber = '12345'", And(C("accountnumber", "eq", "12345")) },
+        { "accountnumber = '12345678'", And(C("accountnumber", "eq", "12345678")) },
+        { "accountnumber = '123456789'", And(C("accountnumber", "eq", "123456789")) },
+        { "name = '1.5'", And(C("name", "eq", "1.5")) },
+        { "name = '1,5'", And(C("name", "eq", "1,5")) },
+        { "name = '10.0.1'", And(C("name", "eq", "10.0.1")) },
+        { "name = 'Mayfield 2024'", And(C("name", "eq", "Mayfield 2024")) },
+        { "name = ' x '", And(C("name", "eq", " x ")) },
         {
             "createdon BETWEEN '2024-01-01T00:00:00Z' AND '2024-02-01T00:00:00.5Z'",
             And(CV("createdon", "between", "2024-01-01T00:00:00Z", "2024-02-01T00:00:00.5Z"))
@@ -197,7 +212,43 @@ public class FilterTranspilerTests
         { "createdon IN ('2024-01-01')", "A date that is not a UTC date and time" },
         { "createdon BETWEEN '2024-01-01' AND '2024-02-01'", "A date that is not a UTC date and time" },
         { "createdon > '2024-13-45T00:00:00Z'", "A date that is not a UTC date and time" },
+        { "createdon > '2024/01/01'", "A date that is not a UTC date and time" },
+        { "createdon > '2024.01.01'", "A date that is not a UTC date and time" },
+        { "createdon > '20240101'", "A date that is not a UTC date and time" },
+        { "createdon > 'Jan 1 2024'", "A date that is not a UTC date and time" },
+        { "createdon > 'jan 1, 2024'", "A date that is not a UTC date and time" },
+        { "createdon > '1 January 2024'", "A date that is not a UTC date and time" },
+        { "createdon > '1 January 2024 10:00'", "A date that is not a UTC date and time" },
+        { "createdon IN ('20240101', '2024-01-02T00:00:00Z')", "A date that is not a UTC date and time" },
+
+        // Comments: the parser drops them, so their text would be ignored
+        { "a = 1 -- OR b = 2", "A comment (-- or /* */) is not supported (line 1, column 7)" },
+        { "a = 1 /* OR b = 2 */", "A comment (-- or /* */) is not supported (line 1, column 7)" },
+        { "/* note */ a = 1", "A comment (-- or /* */) is not supported (line 1, column 1)" },
+
+        // Operators the old generator turned into eq
+        { "a !< 1", "The comparison operator" },
+        { "a !> 1", "The comparison operator" },
+
+        // Text that cannot be stored or whose meaning is not known
+        { "name = ' '", "Text of spaces only" },
+        { "name = '   '", "Text of spaces only" },
+        { "name = 'a￾b'", "a character that XML cannot carry" },
+        { "name LIKE '%￾%'", "a character that XML cannot carry" },
+
+        // Messages that name the part exactly
+        { "flag = true", "The word true as a value" },
+        { "flag <> FALSE", "The word FALSE as a value" },
     };
+
+    [Fact]
+    public void Exists_refusal_quotes_the_predicate_from_its_keyword()
+    {
+        var act = () => FilterTranspiler.TranspileToFetchXmlFilter("account", "a = 1 AND EXISTS (SELECT 1 FROM contact)");
+
+        act.Should().Throw<PpdsException>().Which.UserMessage
+            .Should().Contain("in: EXISTS (SELECT 1 FROM contact) (line 1, column 11)");
+    }
 
     [Theory]
     [MemberData(nameof(Refused))]

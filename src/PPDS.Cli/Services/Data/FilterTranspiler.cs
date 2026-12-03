@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using System.Xml;
 using System.Xml.Linq;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using PPDS.Cli.Infrastructure.Errors;
@@ -25,13 +26,30 @@ public static class FilterTranspiler
 {
     private static readonly Regex EntityNamePattern = new(@"^[a-z_][a-z0-9_]*$", RegexOptions.Compiled);
 
-    /// <summary>A text value that starts like a date (2024-01-02, 01/02/2024, 2.1.2024).</summary>
-    private static readonly Regex DateLikePattern = new(
-        @"^\s*(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4})", RegexOptions.Compiled);
+    /// <summary>
+    /// A text value that starts with numeric date parts: year first (2024-01-02, 2024/01/02, 2024.01.02) or year last
+    /// (01/02/2024, 1.2.24, 1-2-2024). ASCII digits only, so the rule is the same in every culture.
+    /// </summary>
+    private static readonly Regex NumericDatePattern = new(
+        @"^\s*([0-9]{4}[-/.][0-9]{1,2}[-/.][0-9]{1,2}|[0-9]{1,2}[-/.][0-9]{1,2}[-/.][0-9]{2,4})",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
-    /// <summary>The one date form admitted: a UTC date and time.</summary>
+    /// <summary>Eight digits, which a date parser may read as yyyyMMdd.</summary>
+    private static readonly Regex CompactDatePattern = new(
+        @"^\s*[0-9]{8}\s*$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    /// <summary>An English month name or its three-letter abbreviation, as a whole word.</summary>
+    private static readonly Regex MonthNamePattern = new(
+        @"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec|january|february|march|april|june|july|august|september|october|november|december)\b",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
+    private static readonly Regex AsciiDigitPattern = new(
+        "[0-9]", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    /// <summary>The one date form admitted: a UTC date and time, with optional fractional seconds.</summary>
     private static readonly Regex UtcDateTimePattern = new(
-        @"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,7})?Z$", RegexOptions.Compiled);
+        @"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,7})?Z$",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private const string Supported =
         "Supported: a column compared with a number or quoted text (=, <>, !=, <, <=, >, >=), " +
@@ -94,6 +112,18 @@ public static class FilterTranspiler
             throw new PpdsException(
                 ErrorCodes.Query.ParseError,
                 $"Failed to parse the filter for '{entityName}': {detail}. The filter must be one SQL condition, with nothing after it.");
+        }
+
+        // The parser drops comments, so text inside one would be ignored without a word.
+        var comment = condition.ScriptTokenStream?.FirstOrDefault(t =>
+            t.TokenType is TSqlTokenType.SingleLineComment or TSqlTokenType.MultilineComment);
+        if (comment is not null)
+        {
+            throw new PpdsException(
+                ErrorCodes.Validation.InvalidValue,
+                $"The filter for '{entityName}' cannot be stored exactly as FetchXML. A comment (-- or /* */) is not supported " +
+                $"(line {comment.Line}, column {comment.Column}): its text would be ignored. Remove the comment, or write what it " +
+                "holds as part of the condition. Nothing was read or written.");
         }
 
         return condition;
@@ -180,6 +210,17 @@ public static class FilterTranspiler
             {
                 throw Refuse(comparison, "A comparison with NULL",
                     "In SQL it never matches a row; write column IS NULL or column IS NOT NULL.");
+            }
+
+            if (comparison.SecondExpression is ColumnReferenceExpression
+                {
+                    MultiPartIdentifier.Identifiers: [{ QuoteType: QuoteType.NotQuoted } word]
+                }
+                && (word.Value.Equals("true", StringComparison.OrdinalIgnoreCase)
+                    || word.Value.Equals("false", StringComparison.OrdinalIgnoreCase)))
+            {
+                throw Refuse(comparison, $"The word {word.Value} as a value",
+                    "SQL has no true or false literal (it is read as a column name); for a yes/no column write 1 or 0.");
             }
 
             if (comparison.SecondExpression is ColumnReferenceExpression)
@@ -345,27 +386,71 @@ public static class FilterTranspiler
                     "Dataverse does not store empty text; test for a missing value with IS NULL.");
             }
 
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                throw Refuse(owner, "Text of spaces only",
+                    "How Dataverse compares it is not known; test for a missing value with IS NULL.");
+            }
+
             if (value.Any(char.IsControl))
             {
                 throw Refuse(owner, "Text with a control character (such as a tab or line break)",
                     "Remove the control character from the value.");
             }
+
+            for (var i = 0; i < value.Length; i++)
+            {
+                if (XmlConvert.IsXmlChar(value[i]))
+                    continue;
+                if (i + 1 < value.Length && XmlConvert.IsXmlSurrogatePair(value[i + 1], value[i]))
+                {
+                    i++;
+                    continue;
+                }
+
+                throw Refuse(owner, "Text with a character that XML cannot carry (such as U+FFFE or a lone surrogate)",
+                    "Remove that character from the value.");
+            }
         }
 
+        /// <summary>
+        /// Refuses text that reads as a date, unless it is a UTC date and time <c>yyyy-MM-ddTHH:mm:ss[.f]Z</c>. Text
+        /// reads as a date when (1) it starts with numeric date parts (2024-01-02, 2024/01/02, 2024.01.02, 01/02/2024,
+        /// 1.2.24), (2) it is eight digits that form a calendar date as yyyyMMdd (20240101), or (3) it holds an English
+        /// month name or abbreviation and an ASCII digit and the invariant-culture date parser reads it as a date
+        /// (Jan 1 2024, 1 January 2024). The rule uses ASCII digits and the invariant culture only, so it is the same on
+        /// every machine. Other text, such as May, 12345, 1.5 or 1,5, is sent as typed.
+        /// </summary>
         private void CheckDate(string value, TSqlFragment owner)
         {
-            if (!DateLikePattern.IsMatch(value))
-                return;
-
             if (UtcDateTimePattern.IsMatch(value)
                 && DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out _))
             {
                 return;
             }
 
+            if (!ReadsAsDate(value))
+                return;
+
             throw Refuse(owner, "A date that is not a UTC date and time",
                 "Dataverse reads a date without a time zone in the time zone of the user who runs the export. " +
                 "Write it in UTC as yyyy-MM-ddTHH:mm:ssZ (for example '2024-01-02T00:00:00Z').");
+        }
+
+        private static bool ReadsAsDate(string value)
+        {
+            if (NumericDatePattern.IsMatch(value))
+                return true;
+
+            if (CompactDatePattern.IsMatch(value)
+                && DateTime.TryParseExact(value.Trim(), "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
+            {
+                return true;
+            }
+
+            return MonthNamePattern.IsMatch(value)
+                && AsciiDigitPattern.IsMatch(value)
+                && DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out _);
         }
 
         private static XElement Condition(string column, string op, params XElement[] values) =>
@@ -400,23 +485,43 @@ public static class FilterTranspiler
 
         private PpdsException Refuse(TSqlFragment fragment, string what, string instead)
         {
-            var text = TextOf(fragment);
+            var stream = fragment.ScriptTokenStream;
+            if (stream is null || fragment.FirstTokenIndex < 0 || fragment.LastTokenIndex < fragment.FirstTokenIndex)
+            {
+                return new PpdsException(
+                    ErrorCodes.Validation.InvalidValue,
+                    $"The filter for '{_entityName}' cannot be stored exactly as FetchXML. {what} is not supported. " +
+                    $"{instead} Nothing was read or written. {Supported}");
+            }
+
+            var first = FirstTokenIndex(fragment, stream);
+            var text = string.Concat(stream
+                .Skip(first)
+                .Take(fragment.LastTokenIndex - first + 1)
+                .Select(t => t.Text)).Trim();
             return new PpdsException(
                 ErrorCodes.Validation.InvalidValue,
                 $"The filter for '{_entityName}' cannot be stored exactly as FetchXML. {what} is not supported, in: {text} " +
-                $"(line {fragment.StartLine}, column {fragment.StartColumn}). {instead} Nothing was read or written. {Supported}");
+                $"(line {stream[first].Line}, column {stream[first].Column}). {instead} Nothing was read or written. {Supported}");
         }
 
-        private static string TextOf(TSqlFragment fragment)
+        /// <summary>
+        /// The parser starts an EXISTS predicate at its subquery; the refusal quotes it from the EXISTS keyword.
+        /// </summary>
+        private static int FirstTokenIndex(TSqlFragment fragment, IList<TSqlParserToken> stream)
         {
-            if (fragment.ScriptTokenStream is null || fragment.FirstTokenIndex < 0 || fragment.LastTokenIndex < fragment.FirstTokenIndex)
-                return fragment.GetType().Name;
+            var first = fragment.FirstTokenIndex;
+            if (fragment is not ExistsPredicate)
+                return first;
 
-            var tokens = fragment.ScriptTokenStream
-                .Skip(fragment.FirstTokenIndex)
-                .Take(fragment.LastTokenIndex - fragment.FirstTokenIndex + 1)
-                .Select(t => t.Text);
-            return string.Concat(tokens).Trim();
+            for (var i = first - 1; i >= 0; i--)
+            {
+                if (stream[i].TokenType == TSqlTokenType.WhiteSpace)
+                    continue;
+                return stream[i].TokenType == TSqlTokenType.Exists ? i : first;
+            }
+
+            return first;
         }
 
         private static string KindOf(TSqlFragment fragment) => fragment switch
