@@ -1,0 +1,121 @@
+import * as path from 'path';
+
+/**
+ * The daemon RPC protocol version this extension speaks. It must equal `RpcMethodHandler.DaemonProtocolVersion`
+ * in `src/PPDS.Cli/Commands/Serve/Handlers/RpcMethodHandler.Hello.cs`; raise both together. The rule is in
+ * `specs/rpc-contracts.md`, "Protocol version and handshake".
+ */
+export const DAEMON_PROTOCOL_VERSION = 1;
+
+/**
+ * Setting (under `ppds.`) that lets the extension start a `ppds` found on PATH when neither the bundled binary nor
+ * a development build is present. Off by default: an unknown `ppds` on PATH may be any version.
+ */
+export const ALLOW_PATH_FALLBACK_SETTING = 'daemon.allowPathFallback';
+
+/** JSON-RPC "method not found": a daemon that predates `daemon/hello`. */
+const METHOD_NOT_FOUND = -32601;
+
+/** The daemon's error code when it refuses this extension's protocol version. */
+const PROTOCOL_MISMATCH_CODE = 'Operation.ProtocolMismatch';
+
+/** Where the daemon binary came from; logged at start-up so the log names the binary that was started. */
+export type DaemonBinarySource = 'bundled' | 'debug build' | 'PATH';
+
+export interface DaemonBinary {
+    readonly path: string;
+    readonly source: DaemonBinarySource;
+}
+
+/** What a compatible daemon reported in `daemon/hello`. */
+export interface DaemonHello {
+    readonly protocolVersion: number;
+    readonly capabilities: readonly string[];
+    readonly daemonVersion: string;
+}
+
+/** The daemon cannot be used with this extension; the message says what to update. */
+export class DaemonIncompatibleError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = 'DaemonIncompatibleError';
+    }
+}
+
+/**
+ * The protocol rule, kept in one place: the daemon is accepted only when it reports exactly this extension's
+ * protocol version. A lower, higher or missing version refuses the whole connection.
+ */
+function isDaemonProtocolAccepted(protocolVersion: unknown): protocolVersion is number {
+    return protocolVersion === DAEMON_PROTOCOL_VERSION;
+}
+
+/**
+ * Checks a `daemon/hello` result. Returns the hello when the protocol is accepted; otherwise throws
+ * {@link DaemonIncompatibleError} with a message that says which side to update.
+ */
+export function checkDaemonHello(result: unknown, binary: DaemonBinary): DaemonHello {
+    const hello = (result && typeof result === 'object' ? result : {}) as Partial<Record<keyof DaemonHello, unknown>>;
+    const daemonVersion = typeof hello.daemonVersion === 'string' ? hello.daemonVersion : 'unknown version';
+    const protocolVersion = hello.protocolVersion;
+
+    if (isDaemonProtocolAccepted(protocolVersion)) {
+        return {
+            protocolVersion,
+            capabilities: Array.isArray(hello.capabilities) ? hello.capabilities.filter((c): c is string => typeof c === 'string') : [],
+            daemonVersion,
+        };
+    }
+
+    if (typeof protocolVersion !== 'number') {
+        throw new DaemonIncompatibleError(missingProtocolMessage(binary));
+    }
+
+    const where = describeBinary(binary);
+    throw new DaemonIncompatibleError(protocolVersion < DAEMON_PROTOCOL_VERSION
+        ? `The PPDS daemon ${where} (${daemonVersion}) speaks protocol ${protocolVersion}, older than the protocol ${DAEMON_PROTOCOL_VERSION} this extension needs. Update the daemon to the version that ships with this extension.`
+        : `The PPDS daemon ${where} (${daemonVersion}) speaks protocol ${protocolVersion}, newer than the protocol ${DAEMON_PROTOCOL_VERSION} this extension speaks. Update the PPDS extension.`);
+}
+
+/**
+ * Turns a failed `daemon/hello` request into {@link DaemonIncompatibleError} when it means the protocols differ:
+ * the daemon has no such method (it predates the handshake) or it refused this extension's version. Any other
+ * failure is returned unchanged.
+ */
+export function classifyDaemonHelloError(err: unknown, binary: DaemonBinary): unknown {
+    const error = err as { code?: unknown; data?: unknown; message?: unknown } | null;
+    if (error?.code === METHOD_NOT_FOUND) {
+        return new DaemonIncompatibleError(missingProtocolMessage(binary));
+    }
+    const data = error?.data as { code?: unknown; message?: unknown } | undefined;
+    if (data?.code === PROTOCOL_MISMATCH_CODE) {
+        const daemonMessage = typeof data.message === 'string' ? data.message : String(error?.message ?? '');
+        return new DaemonIncompatibleError(`The PPDS daemon ${describeBinary(binary)} refused this extension: ${daemonMessage}`);
+    }
+    return err;
+}
+
+function missingProtocolMessage(binary: DaemonBinary): string {
+    return `The PPDS daemon ${describeBinary(binary)} does not report a protocol version, so it is older than this extension. Update the daemon to the version that ships with this extension.`;
+}
+
+function describeBinary(binary: DaemonBinary): string {
+    return `(${binary.source}: ${binary.path})`;
+}
+
+/**
+ * Finds `binaryName` in the directories of `envPath`, returning the first executable match or `undefined`.
+ * Used only when {@link ALLOW_PATH_FALLBACK_SETTING} is on, so the log can name the binary actually started.
+ */
+export function findOnPath(
+    binaryName: string,
+    envPath: string | undefined,
+    isExecutable: (candidate: string) => boolean,
+): string | undefined {
+    for (const dir of (envPath ?? '').split(path.delimiter)) {
+        if (!dir) continue;
+        const candidate = path.join(dir, binaryName);
+        if (isExecutable(candidate)) return candidate;
+    }
+    return undefined;
+}

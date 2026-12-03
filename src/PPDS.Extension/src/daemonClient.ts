@@ -63,6 +63,16 @@ import type {
     MetadataAuthoringResult,
     MetadataDeleteResult,
 } from './types.js';
+import {
+    ALLOW_PATH_FALLBACK_SETTING,
+    DAEMON_PROTOCOL_VERSION,
+    DaemonIncompatibleError,
+    checkDaemonHello,
+    classifyDaemonHelloError,
+    findOnPath,
+    type DaemonBinary,
+    type DaemonHello,
+} from './daemonProtocol.js';
 
 // Re-export AuthWhoResponse for profileCommands.ts convenience
 export type { AuthWhoResponse } from './types.js';
@@ -258,6 +268,8 @@ export class DaemonClient implements vscode.Disposable {
     private extensionPath: string;
     /** Temp directory holding shadow-copied daemon binaries (debug mode only). */
     private shadowCopyDir: string | null = null;
+    /** True once a refused start-up has been shown to the user. */
+    private _startupRefusalShown = false;
 
     constructor(extensionPath: string, private readonly log: vscode.LogOutputChannel) {
         this.extensionPath = extensionPath;
@@ -272,21 +284,29 @@ export class DaemonClient implements vscode.Disposable {
     get state(): DaemonState { return this._state; }
 
     /**
-     * Resolves the path to the ppds CLI binary.
+     * Resolves the ppds CLI binary to start.
      * Resolution order:
      *   1. Bundled binary in extension/bin/ (marketplace install)
      *   2. Debug build output from src/PPDS.Cli/ (F5 development)
-     *   3. PATH fallback (global dotnet tool)
+     *   3. `ppds` on PATH, only when `ppds.daemon.allowPathFallback` is on
+     * Throws when none applies, naming the setting.
      */
-    private resolvePpdsPath(): string {
+    private resolvePpdsPath(): DaemonBinary {
         const ext = process.platform === 'win32' ? '.exe' : '';
+        const isExecutable = (candidate: string): boolean => {
+            try {
+                fs.accessSync(candidate, fs.constants.X_OK);
+                return true;
+            } catch {
+                return false;
+            }
+        };
 
         // 1. Bundled binary (marketplace / bundle-cli.js output)
         const bundledPath = path.join(this.extensionPath, 'bin', `ppds${ext}`);
-        try {
-            fs.accessSync(bundledPath, fs.constants.X_OK);
-            return bundledPath;
-        } catch { /* not bundled */ }
+        if (isExecutable(bundledPath)) {
+            return { path: bundledPath, source: 'bundled' };
+        }
 
         // 2. Debug build output (F5 development — extensionPath is src/PPDS.Extension/)
         //    Shadow-copy to a temp directory so dotnet build can overwrite the originals
@@ -300,11 +320,23 @@ export class DaemonClient implements vscode.Disposable {
             const shadowDir = this.shadowCopyDebugBuild(debugDir);
             const shadowBinary = path.join(shadowDir, `ppds${ext}`);
             this.log.info(`Using shadow-copied debug build: ${shadowBinary} (source: ${debugDir})`);
-            return shadowBinary;
+            return { path: shadowBinary, source: 'debug build' };
         } catch { /* no debug build */ }
 
-        // 3. PATH fallback
-        return 'ppds';
+        // 3. PATH fallback, only when the user turned it on
+        const allowPathFallback = vscode.workspace
+            .getConfiguration('ppds')
+            .get<boolean>(ALLOW_PATH_FALLBACK_SETTING, false);
+        if (!allowPathFallback) {
+            throw new Error(
+                `The bundled PPDS daemon was not found at ${bundledPath}. Reinstall the extension, or set ` +
+                `"ppds.${ALLOW_PATH_FALLBACK_SETTING}": true to start a ppds found on PATH.`);
+        }
+        const onPath = findOnPath(`ppds${ext}`, process.env.PATH, isExecutable);
+        if (!onPath) {
+            this.log.warn(`ppds.${ALLOW_PATH_FALLBACK_SETTING} is on but no ppds${ext} was found in a PATH directory; trying "ppds"`);
+        }
+        return { path: onPath ?? 'ppds', source: 'PATH' };
     }
 
     /**
@@ -358,11 +390,17 @@ export class DaemonClient implements vscode.Disposable {
 
         this.setState('starting');
 
-        const ppdsPath = this.resolvePpdsPath();
-        this.log.info(`Starting ppds serve daemon (${ppdsPath})...`);
+        let binary: DaemonBinary;
+        try {
+            binary = this.resolvePpdsPath();
+        } catch (err) {
+            this.refuseStartup(err);
+            throw err;
+        }
+        this.log.info(`Starting ppds serve daemon from the ${binary.source} binary: ${binary.path}`);
 
         // Spawn the daemon process
-        this.process = spawn(ppdsPath, ['serve'], {
+        this.process = spawn(binary.path, ['serve'], {
             stdio: ['pipe', 'pipe', 'pipe']
         });
 
@@ -431,31 +469,20 @@ export class DaemonClient implements vscode.Disposable {
         }
         this.pendingNotificationHandlers = [];
 
-        // Startup handshake: race a health check against the process exit event
-        // and a startup timeout to detect immediate failures or hangs.
-        let timeoutId: ReturnType<typeof setTimeout> | undefined;
-        const timeoutPromise = new Promise<never>((_, reject) => {
-            timeoutId = setTimeout(
-                () => reject(new Error(`Daemon startup timed out after ${DaemonClient.STARTUP_TIMEOUT_MS / 1000}s`)),
-                DaemonClient.STARTUP_TIMEOUT_MS
-            );
-        });
-
+        let hello: DaemonHello;
         try {
-            await Promise.race([
-                this.connection.sendRequest('auth/list'),
-                exitPromise,
-                timeoutPromise,
-            ]);
+            hello = await this.handshake(this.connection, binary, exitPromise);
         } catch (err) {
             this.connection?.dispose();
             this.connection = null;
             this.process?.kill();
             this.process = null;
-            this.setState('error');
+            if (err instanceof DaemonIncompatibleError) {
+                this.refuseStartup(err);
+            } else {
+                this.setState('error');
+            }
             throw err;
-        } finally {
-            clearTimeout(timeoutId);
         }
 
         // Handshake succeeded — remove the startup exit listener to prevent
@@ -478,9 +505,49 @@ export class DaemonClient implements vscode.Disposable {
             });
         }
 
-        this.log.info('Daemon connection established');
+        this.log.info(`Daemon connection established (${hello.daemonVersion}, protocol ${hello.protocolVersion})`);
         this.setState('ready');
         this.startHeartbeat();
+    }
+
+    /**
+     * Startup handshake: daemon/hello states this extension's protocol version and checks the daemon's, raced
+     * against the process exit event and a startup timeout to detect immediate failures or hangs. A daemon on
+     * another (or no) protocol version is refused as a whole with {@link DaemonIncompatibleError} (#1729).
+     */
+    private async handshake(connection: MessageConnection, binary: DaemonBinary, exitPromise: Promise<never>): Promise<DaemonHello> {
+        let timeoutId: ReturnType<typeof setTimeout> | undefined;
+        const timeoutPromise = new Promise<never>((_, reject) => {
+            timeoutId = setTimeout(
+                () => reject(new Error(`Daemon startup timed out after ${DaemonClient.STARTUP_TIMEOUT_MS / 1000}s`)),
+                DaemonClient.STARTUP_TIMEOUT_MS
+            );
+        });
+        try {
+            const hello = connection
+                .sendRequest('daemon/hello', { protocolVersion: DAEMON_PROTOCOL_VERSION })
+                .then(
+                    (result: unknown) => checkDaemonHello(result, binary),
+                    (err: unknown) => { throw classifyDaemonHelloError(err, binary); });
+            return await Promise.race([hello, exitPromise, timeoutPromise]);
+        } finally {
+            clearTimeout(timeoutId);
+        }
+    }
+
+    /**
+     * Records a start-up the extension refused (no usable binary, or a daemon on another protocol version):
+     * logs it, sets the error state and shows the message once per client so repeated reconnects do not stack
+     * notifications.
+     */
+    private refuseStartup(err: unknown): void {
+        const message = err instanceof Error ? err.message : String(err);
+        this.log.error(message);
+        this.setState('error');
+        if (!this._startupRefusalShown) {
+            this._startupRefusalShown = true;
+            void vscode.window.showErrorMessage(message);
+        }
     }
 
     // ── Auth methods ────────────────────────────────────────────────────────

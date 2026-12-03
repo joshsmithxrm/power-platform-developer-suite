@@ -1,7 +1,7 @@
 # RPC Contracts
 
 **Status:** Draft
-**Last Updated:** 2026-04-25
+**Last Updated:** 2026-12-03
 **Code:** [tests/PPDS.Cli.DaemonTests/ProtocolContractTests.cs](../tests/PPDS.Cli.DaemonTests/ProtocolContractTests.cs), [src/PPDS.Cli/Commands/Serve/Handlers/](../src/PPDS.Cli/Commands/Serve/Handlers/)
 **Surfaces:** Extension
 
@@ -157,6 +157,28 @@ Verify consistent error response shapes across categories:
 | Auth error | `code`, `message`, `requiresReauthentication` | Methods requiring active session |
 | Parse error | `code`, `message`, `diagnostics[]` | `query/sql` with invalid SQL |
 
+### Protocol Version and Handshake
+
+The daemon and the extension each carry one integer, the RPC protocol version: `RpcMethodHandler.DaemonProtocolVersion` (`RpcMethodHandler.Hello.cs`) and `DAEMON_PROTOCOL_VERSION` (`src/PPDS.Extension/src/daemonProtocol.ts`). They are equal in every release and are raised together.
+
+**Rule.** Raise the protocol version by one in the same change whenever a method, parameter or response changes in a way that would make the other side behave differently from what it expects if it did not know about the change: a method removed or renamed, a parameter whose absence changes behaviour (for example a safety field such as `dmlSafety` that an older daemon would ignore), a changed meaning of an existing field, or a response field the client relies on being removed. A purely additive change that the other side can ignore safely (a new method, a new optional response field) does not need a new protocol version; add a name to the daemon's `capabilities` list instead when a client needs to detect it.
+
+**Handshake.** The first request the extension sends to a daemon it started is `daemon/hello` with `{ "protocolVersion": <its version> }`.
+
+| Case | Daemon | Extension |
+|------|--------|-----------|
+| Equal versions | Returns `{ protocolVersion, capabilities[], daemonVersion }` | Connects; logs `daemonVersion` and the protocol |
+| Client version lower or higher | Refuses with `Operation.ProtocolMismatch`; the message says which side to update | Refuses the whole connection with that message |
+| Client sends no version | Refuses with `Operation.ProtocolMismatch` | (does not happen) |
+| Daemon reports a lower or higher version | (does not happen) | Refuses the whole connection: "update the daemon" (lower) or "update the extension" (higher) |
+| Daemon reports no version, or has no `daemon/hello` (JSON-RPC `-32601`, every daemon before 2.0) | — | Refuses the whole connection: "update the daemon" |
+
+A refused connection stops the daemon process, sets the daemon state to `error`, and shows the message once. Other methods do not check the protocol version; `daemon/hello` is the only gate, so a client that skips it gets no protection.
+
+`daemonVersion` in `daemon/hello` and `_heartbeat` is the informational version (`AssemblyInformationalVersionAttribute`, for example `2.0.0-beta.1+<commit>`), not the assembly version, which the build fixes at `{major}.0.0.0`.
+
+**Which binary.** The extension starts, in order, the bundled binary, a development build, and only when `ppds.daemon.allowPathFallback` is on, the first `ppds` on PATH. The log names the source and full path of the binary started. The handshake applies to all three.
+
 ### Constraints
 
 - Tests run without a Dataverse connection — they validate protocol shape, not business logic
@@ -180,6 +202,10 @@ Verify consistent error response shapes across categories:
 | RC-08 | `query/sql` error response (no connection) has `code` and `message` | `ProtocolContractTests.QuerySqlError_HasExpectedShape` | ❌ |
 | RC-09 | Validation errors return `validationErrors[]` array with `field` and `message` | `ProtocolContractTests.ValidationError_HasExpectedFormat` | ✅ |
 | RC-10 | All Tier 1 methods (auth, env, query) have shape tests | Test class method count | ❌ |
+| RC-11 | `daemon/hello` accepts an equal client protocol version and refuses a lower, higher or missing one with `Operation.ProtocolMismatch`, in process and over the wire format | `RpcMethodHandlerHelloTests` | ✅ |
+| RC-12 | `daemonVersion` (hello and heartbeat) is the informational version, not the `{major}.0.0.0` assembly version | `RpcMethodHandlerHelloTests.DaemonVersion_IsTheInformationalVersion_NotTheAssemblyVersion`, `Heartbeat_ReportsTheSameInformationalVersion` | ✅ |
+| RC-13 | The extension connects to a daemon on its protocol version and refuses a lower, higher or missing one (including a daemon without `daemon/hello`) | `daemonHandshake.test.ts` | ✅ |
+| RC-14 | The extension starts a `ppds` from PATH only when `ppds.daemon.allowPathFallback` is on, and logs the source and path of the binary started | `daemonHandshake.test.ts` ("DaemonClient binary resolution") | ✅ |
 
 ### Edge Cases
 
@@ -233,3 +259,4 @@ Verify consistent error response shapes across categories:
 | Date | Change |
 |------|--------|
 | 2026-04-25 | Initial spec (#672) |
+| 2026-12-03 | Protocol version rule, `daemon/hello` handshake and PATH fallback setting (#1729) |

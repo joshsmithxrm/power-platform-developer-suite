@@ -122,6 +122,8 @@ internal sealed class ReadOnlyFixtureRpc(RpcMethodHandler handler, ProfileStore 
     public Task<AuthWhoResponse> WhoAsync(CancellationToken cancellationToken) => handler.AuthWhoAsync(cancellationToken);
     [JsonRpcMethod("_heartbeat")]
     public Task<RpcMethodHandler.HeartbeatResponse> HeartbeatAsync() => handler.HeartbeatAsync();
+    [JsonRpcMethod("daemon/hello")]
+    public Task<RpcMethodHandler.DaemonHelloResponse> HelloAsync(int? protocolVersion = null) => handler.DaemonHelloAsync(protocolVersion);
     [JsonRpcMethod("env/list")]
     public async Task<EnvListResponse> EnvironmentsAsync(string? filter = null, bool forceRefresh = false,
         string? profileName = null, CancellationToken cancellationToken = default)

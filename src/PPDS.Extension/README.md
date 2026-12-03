@@ -82,6 +82,7 @@ PPDS ships a companion MCP server — `ppds-mcp-server` — that exposes more th
 |---------|---------|-------------|
 | `ppds.queryDefaultTop` | 100 | Default TOP value for SQL queries when none is specified. |
 | `ppds.autoStartDaemon` | true | Start `ppds serve` automatically when the extension activates. |
+| `ppds.daemon.allowPathFallback` | false | When the bundled daemon is missing, start a `ppds` found on PATH instead. The extension still refuses a daemon on another protocol version. |
 
 ## Part of PPDS — a developer platform
 
