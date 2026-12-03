@@ -401,6 +401,7 @@ public sealed class SqlQueryPresenterTests : IDisposable
     {
         var fakeSqlService = await GetFakeSqlQueryService();
         fakeSqlService.NextResult = CreateDmlSummaryResult(sql, affected, failed);
+        fakeSqlService.NextResultKind = SqlQueryResultKind.Write;
 
         using var presenter = new SqlQueryPresenter(_session, TestEnvironmentUrl);
         string? statusText = null;
@@ -437,45 +438,61 @@ public sealed class SqlQueryPresenterTests : IDisposable
     }
 
     /// <summary>
-    /// A SELECT whose columns happen to be named affected_rows and failed_rows, but whose values
-    /// are not the 64-bit counts a write returns, still reads as a SELECT (same guard as the CLI).
+    /// A single SELECT that returns one row with exactly affected_rows and failed_rows as 64-bit
+    /// values is still a SELECT: the service says the result is rows, not a write.
     /// </summary>
-    [Fact]
-    public async Task ExecuteAsync_SelectAliasedLikeDmlSummary_StatusStillSaysReturnedRows()
+    [Theory]
+    [InlineData(SqlQueryResultKind.Rows)]
+    [InlineData(null)]
+    public async Task ExecuteAsync_SelectShapedLikeDmlSummary_StatusStillSaysReturnedRows(SqlQueryResultKind? kind)
+    {
+        const string sql = "SELECT CAST(1 AS bigint) AS affected_rows, CAST(3 AS bigint) AS failed_rows";
+        var fakeSqlService = await GetFakeSqlQueryService();
+        fakeSqlService.NextResult = CreateDmlSummaryResult(sql, 1L, 3L);
+        fakeSqlService.NextResultKind = kind;
+
+        var statusText = await RunAndGetStatusAsync(sql);
+
+        Assert.StartsWith("Returned 1 rows in ", statusText);
+        Assert.DoesNotContain("affected", statusText);
+    }
+
+    /// <summary>
+    /// A script passes on only its last result, so its count is never stated as the whole
+    /// script: the line says the result is the last one only and earlier statements are not included.
+    /// </summary>
+    [Theory]
+    [InlineData("UPDATE account SET name = 'a' WHERE name = 'x'; DELETE FROM account WHERE name = 'y'", true,
+        "Last result only, earlier statements not included: 1 row affected, 0 failed")]
+    [InlineData("SELECT accountid FROM account; UPDATE account SET name = 'a' WHERE name = 'x'", true,
+        "Last result only, earlier statements not included: 1 row affected, 0 failed")]
+    [InlineData("UPDATE account SET name = 'a' WHERE name = 'x'; SELECT accountid FROM account", false,
+        "Last result only, earlier statements not included: 3 rows returned")]
+    public async Task ExecuteAsync_TwoStatementScript_StatusSaysLastResultOnly(
+        string sql, bool endsInWrite, string expectedSuffix)
     {
         var fakeSqlService = await GetFakeSqlQueryService();
-        fakeSqlService.NextResult = new SqlQueryResult
-        {
-            OriginalSql = "SELECT 1 AS affected_rows, 3 AS failed_rows",
-            TranspiledFetchXml = null,
-            Result = new QueryResult
-            {
-                EntityLogicalName = "(expression)",
-                Columns = new[]
-                {
-                    new QueryColumn { LogicalName = "affected_rows" },
-                    new QueryColumn { LogicalName = "failed_rows" }
-                },
-                Records = new[]
-                {
-                    new Dictionary<string, QueryValue>
-                    {
-                        ["affected_rows"] = QueryValue.Simple(1),
-                        ["failed_rows"] = QueryValue.Simple(3)
-                    }
-                },
-                Count = 1
-            }
-        };
+        fakeSqlService.NextResult = endsInWrite ? CreateDmlSummaryResult(sql, 1L, 0L) : CreateResultWithRows(3);
+        fakeSqlService.NextResultKind = SqlQueryResultKind.Script;
 
+        var statusText = await RunAndGetStatusAsync(sql);
+
+        Assert.StartsWith("Script ran in ", statusText);
+        Assert.Contains("ms via Dataverse. ", statusText);
+        Assert.EndsWith(expectedSuffix, statusText);
+        Assert.DoesNotContain("Returned", statusText);
+    }
+
+    private async Task<string> RunAndGetStatusAsync(string sql)
+    {
         using var presenter = new SqlQueryPresenter(_session, TestEnvironmentUrl);
         string? statusText = null;
         presenter.ExecutionComplete += (text, _, _) => statusText = text;
 
-        await presenter.ExecuteAsync("SELECT 1 AS affected_rows, 3 AS failed_rows", CancellationToken.None);
+        await presenter.ExecuteAsync(sql, CancellationToken.None);
 
         Assert.NotNull(statusText);
-        Assert.StartsWith("Returned 1 rows in ", statusText);
+        return statusText!;
     }
 
     #region Helpers

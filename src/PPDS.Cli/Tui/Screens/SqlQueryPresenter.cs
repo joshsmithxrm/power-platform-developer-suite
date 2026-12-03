@@ -189,6 +189,7 @@ internal sealed class SqlQueryPresenter : IDisposable
             var isFirstChunk = true;
             QueryExecutionMode? executionMode = null;
             IReadOnlyDictionary<string, QueryValue>? firstRow = null;
+            SqlQueryResultKind? resultKind = null;
 
             await foreach (var chunk in service.ExecuteStreamingAsync(request, StreamingChunkSize, queryCt))
             {
@@ -221,6 +222,11 @@ internal sealed class SqlQueryPresenter : IDisposable
                     executionMode = chunk.ExecutionMode;
                 }
 
+                if (chunk.IsComplete)
+                {
+                    resultKind = chunk.ResultKind;
+                }
+
                 isFirstChunk = false;
             }
 
@@ -237,9 +243,7 @@ internal sealed class SqlQueryPresenter : IDisposable
             _isExecuting = false;
 
             var modeText = executionMode == QueryExecutionMode.Tds ? " via TDS" : " via Dataverse";
-            var statusText = totalRows == 1 && TryReadDmlSummary(firstRow, out var affected, out var failed)
-                ? $"{FormatRowCount(affected)} affected, {failed:N0} failed in {elapsedMs}ms{modeText}"
-                : $"Returned {totalRows:N0} rows in {elapsedMs}ms{modeText}";
+            var statusText = FormatCompletionStatus(resultKind, totalRows, firstRow, $"{elapsedMs}ms{modeText}");
 
             ExecutionComplete?.Invoke(statusText, elapsedMs, executionMode);
 
@@ -440,6 +444,34 @@ internal sealed class SqlQueryPresenter : IDisposable
 
     private static string FormatRowCount(long count)
         => count == 1 ? "1 row" : $"{count:N0} rows";
+
+    /// <summary>
+    /// The status line after a query completes. A count of rows affected is stated as the
+    /// whole result only for a single write; for a script the service passes on only the last
+    /// result, so the line says that earlier statements are not included.
+    /// </summary>
+    private static string FormatCompletionStatus(
+        SqlQueryResultKind? resultKind,
+        int totalRows,
+        IReadOnlyDictionary<string, QueryValue>? firstRow,
+        string timing)
+    {
+        long affected = 0, failed = 0;
+        var isSummary = totalRows == 1 && TryReadDmlSummary(firstRow, out affected, out failed);
+
+        if (resultKind == SqlQueryResultKind.Write && isSummary)
+            return $"{FormatRowCount(affected)} affected, {failed:N0} failed in {timing}";
+
+        if (resultKind == SqlQueryResultKind.Script)
+        {
+            var lastResult = isSummary
+                ? $"{FormatRowCount(affected)} affected, {failed:N0} failed"
+                : $"{FormatRowCount(totalRows)} returned";
+            return $"Script ran in {timing}. Last result only, earlier statements not included: {lastResult}";
+        }
+
+        return $"Returned {totalRows:N0} rows in {timing}";
+    }
 
     /// <summary>
     /// Saves a successful query to history.
