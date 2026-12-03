@@ -71,8 +71,8 @@ public sealed class SqlQueryStreamChunk
     public QueryExecutionMode? ExecutionMode { get; init; }
 
     /// <summary>
-    /// What the rows describe: a single statement's rows, a single write's summary, or the
-    /// last result of a script. Non-null only on the final chunk of an executed query.
+    /// What the rows describe: a single statement's rows, a single write's summary, or rows
+    /// passed on by a script. Non-null only on the final chunk of an executed query.
     /// </summary>
     public SqlQueryResultKind? ResultKind { get; init; }
 }

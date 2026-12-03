@@ -2310,5 +2310,29 @@ public class SqlQueryServiceTests
             Times.Exactly(expectedBulkCalls));
     }
 
+    /// <summary>
+    /// Statements planned as scripts are marked Script whatever rows they pass on: a lone DECLARE
+    /// or IF, and a SELECT after a DECLARE whose one row is shaped exactly like a write summary.
+    /// </summary>
+    [Theory]
+    [Trait("Category", "Unit")]
+    [InlineData("DECLARE @x int = 1", 0)]
+    [InlineData("IF 1 = 0 SELECT 1 AS a", 0)]
+    [InlineData("DECLARE @x int = 1; SELECT CAST(5 AS bigint) AS affected_rows, CAST(0 AS bigint) AS failed_rows", 1)]
+    public async Task ExecuteStreamingAsync_ScriptPlan_FinalChunkResultKindIsScript(string sql, int expectedRows)
+    {
+        var service = new SqlQueryService(
+            new Mock<IQueryExecutor>(MockBehavior.Strict).Object, guard: new InactiveFakeShakedownGuard());
+
+        var chunks = new List<SqlQueryStreamChunk>();
+        await foreach (var chunk in service.ExecuteStreamingAsync(new SqlQueryRequest { Sql = sql }))
+            chunks.Add(chunk);
+
+        Assert.Equal(SqlQueryResultKind.Script, chunks[^1].ResultKind);
+        var rows = chunks.SelectMany(c => c.Rows).ToList();
+        Assert.Equal(expectedRows, rows.Count);
+        Assert.All(rows.Where(r => r.ContainsKey("affected_rows")), r => Assert.IsType<long>(r["affected_rows"].Value));
+    }
+
     #endregion
 }

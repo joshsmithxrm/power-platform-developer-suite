@@ -15,8 +15,9 @@ public enum SqlQueryResultKind
     Write,
 
     /// <summary>
-    /// A script (several statements, or a control-flow block). The rows are only those of
-    /// the last statement that produced a result; earlier statements are not described.
+    /// A script (several statements, or a statement planned as a script, such as a lone
+    /// DECLARE, IF, WHILE, TRY or BEGIN ... END). The rows need not describe what the script
+    /// did, so they are not to be read as a count of rows written.
     /// </summary>
     Script
 }

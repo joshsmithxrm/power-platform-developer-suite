@@ -458,29 +458,62 @@ public sealed class SqlQueryPresenterTests : IDisposable
     }
 
     /// <summary>
-    /// A script passes on only its last result, so its count is never stated as the whole
-    /// script: the line says the result is the last one only and earlier statements are not included.
+    /// For any script the status line says only that it ran, how long it took and how many rows
+    /// the grid shows: never rows affected, failed or returned by the script, and never that
+    /// earlier statements exist. The rows passed on are whatever the script engine yields
+    /// (a last write's summary, a SELECT, a summary-shaped SELECT, the joined passes of a loop, nothing).
     /// </summary>
     [Theory]
-    [InlineData("UPDATE account SET name = 'a' WHERE name = 'x'; DELETE FROM account WHERE name = 'y'", true,
-        "Last result only, earlier statements not included: 1 row affected, 0 failed")]
-    [InlineData("SELECT accountid FROM account; UPDATE account SET name = 'a' WHERE name = 'x'", true,
-        "Last result only, earlier statements not included: 1 row affected, 0 failed")]
-    [InlineData("UPDATE account SET name = 'a' WHERE name = 'x'; SELECT accountid FROM account", false,
-        "Last result only, earlier statements not included: 3 rows returned")]
-    public async Task ExecuteAsync_TwoStatementScript_StatusSaysLastResultOnly(
-        string sql, bool endsInWrite, string expectedSuffix)
+    [InlineData("write then write", "UPDATE account SET name = 'a' WHERE name = 'x'; DELETE FROM account WHERE name = 'y'", "summary", 1, "1 row")]
+    [InlineData("SELECT then write", "SELECT accountid FROM account; UPDATE account SET name = 'a' WHERE name = 'x'", "summary", 1, "1 row")]
+    [InlineData("write then SELECT", "UPDATE account SET name = 'a' WHERE name = 'x'; SELECT accountid FROM account", "select", 3, "3 rows")]
+    [InlineData("summary-shaped SELECT", "DECLARE @x int = 1; SELECT CAST(5 AS bigint) AS affected_rows, CAST(0 AS bigint) AS failed_rows", "summary", 1, "1 row")]
+    [InlineData("lone DECLARE", "DECLARE @x int = 1", "select", 0, "0 rows")]
+    [InlineData("lone IF", "IF 1 = 0 SELECT 1 AS a", "select", 0, "0 rows")]
+    [InlineData("WHILE writing twice", "DECLARE @i int = 0; WHILE @i < 2 BEGIN SET @i = @i + 1; UPDATE account SET name = 'a' WHERE name = 'x' END", "summary", 2, "2 rows")]
+    [InlineData("empty last result", "UPDATE account SET name = 'a' WHERE name = 'x'; SELECT accountid FROM account WHERE 1 = 0", "select", 0, "0 rows")]
+    public async Task ExecuteAsync_Script_StatusSaysOnlyThatItRanAndWhatTheGridShows(
+        string scriptCase, string sql, string rowShape, int rowCount, string gridRows)
     {
+        _ = scriptCase;
         var fakeSqlService = await GetFakeSqlQueryService();
-        fakeSqlService.NextResult = endsInWrite ? CreateDmlSummaryResult(sql, 1L, 0L) : CreateResultWithRows(3);
+        fakeSqlService.NextResult = rowShape == "summary"
+            ? CreateDmlSummaryResult(sql, 5L, 0L, rowCount)
+            : CreateResultWithRows(rowCount);
         fakeSqlService.NextResultKind = SqlQueryResultKind.Script;
 
         var statusText = await RunAndGetStatusAsync(sql);
 
-        Assert.StartsWith("Script ran in ", statusText);
-        Assert.Contains("ms via Dataverse. ", statusText);
-        Assert.EndsWith(expectedSuffix, statusText);
+        Assert.Matches($"^Script ran in \\d+ms via Dataverse; the grid shows {gridRows}$", statusText);
+        Assert.DoesNotContain("affected", statusText);
+        Assert.DoesNotContain("failed", statusText);
+        Assert.DoesNotContain("earlier", statusText);
         Assert.DoesNotContain("Returned", statusText);
+    }
+
+    /// <summary>
+    /// A script whose statement fails ends on the error path: no completion status is raised,
+    /// so no line claims the script ran.
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_ScriptWithFailingStatement_RaisesErrorAndNoCompletionStatus()
+    {
+        var fakeSqlService = await GetFakeSqlQueryService();
+        fakeSqlService.ExceptionToThrow = new PpdsException(
+            ErrorCodes.Query.ExecutionFailed, "Statement 2 failed.");
+
+        using var presenter = new SqlQueryPresenter(_session, TestEnvironmentUrl);
+        string? statusText = null;
+        string? error = null;
+        presenter.ExecutionComplete += (text, _, _) => statusText = text;
+        presenter.ErrorOccurred += msg => error = msg;
+
+        await presenter.ExecuteAsync(
+            "UPDATE account SET name = 'a' WHERE name = 'x'; DELETE FROM account WHERE name = 'y'",
+            CancellationToken.None);
+
+        Assert.Null(statusText);
+        Assert.Equal("Statement 2 failed.", error);
     }
 
     private async Task<string> RunAndGetStatusAsync(string sql)
@@ -501,8 +534,16 @@ public sealed class SqlQueryPresenterTests : IDisposable
     /// The one-row result an executed INSERT, UPDATE or DELETE returns (see DmlExecuteNode):
     /// exactly affected_rows and failed_rows, both longs.
     /// </summary>
-    private static SqlQueryResult CreateDmlSummaryResult(string sql, long affected, long failed)
+    private static SqlQueryResult CreateDmlSummaryResult(string sql, long affected, long failed, int rowCount = 1)
     {
+        var records = Enumerable.Range(0, rowCount)
+            .Select(_ => new Dictionary<string, QueryValue>
+            {
+                ["affected_rows"] = QueryValue.Simple(affected),
+                ["failed_rows"] = QueryValue.Simple(failed)
+            })
+            .ToArray();
+
         return new SqlQueryResult
         {
             OriginalSql = sql,
@@ -515,15 +556,8 @@ public sealed class SqlQueryPresenterTests : IDisposable
                     new QueryColumn { LogicalName = "affected_rows" },
                     new QueryColumn { LogicalName = "failed_rows" }
                 },
-                Records = new[]
-                {
-                    new Dictionary<string, QueryValue>
-                    {
-                        ["affected_rows"] = QueryValue.Simple(affected),
-                        ["failed_rows"] = QueryValue.Simple(failed)
-                    }
-                },
-                Count = 1
+                Records = records,
+                Count = rowCount
             }
         };
     }

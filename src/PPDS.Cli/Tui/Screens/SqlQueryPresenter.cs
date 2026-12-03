@@ -446,9 +446,10 @@ internal sealed class SqlQueryPresenter : IDisposable
         => count == 1 ? "1 row" : $"{count:N0} rows";
 
     /// <summary>
-    /// The status line after a query completes. A count of rows affected is stated as the
-    /// whole result only for a single write; for a script the service passes on only the last
-    /// result, so the line says that earlier statements are not included.
+    /// The status line after a query completes. Rows affected and failed are stated only for a
+    /// single write, where the summary row is the whole result. For a script the service passes
+    /// on rows that need not describe what the script did (a last result, the joined passes of a
+    /// loop, or nothing), so the line says only that the script ran and how many rows the grid shows.
     /// </summary>
     private static string FormatCompletionStatus(
         SqlQueryResultKind? resultKind,
@@ -456,18 +457,14 @@ internal sealed class SqlQueryPresenter : IDisposable
         IReadOnlyDictionary<string, QueryValue>? firstRow,
         string timing)
     {
-        long affected = 0, failed = 0;
-        var isSummary = totalRows == 1 && TryReadDmlSummary(firstRow, out affected, out failed);
-
-        if (resultKind == SqlQueryResultKind.Write && isSummary)
-            return $"{FormatRowCount(affected)} affected, {failed:N0} failed in {timing}";
-
         if (resultKind == SqlQueryResultKind.Script)
+            return $"Script ran in {timing}; the grid shows {FormatRowCount(totalRows)}";
+
+        if (resultKind == SqlQueryResultKind.Write
+            && totalRows == 1
+            && TryReadDmlSummary(firstRow, out var affected, out var failed))
         {
-            var lastResult = isSummary
-                ? $"{FormatRowCount(affected)} affected, {failed:N0} failed"
-                : $"{FormatRowCount(totalRows)} returned";
-            return $"Script ran in {timing}. Last result only, earlier statements not included: {lastResult}";
+            return $"{FormatRowCount(affected)} affected, {failed:N0} failed in {timing}";
         }
 
         return $"Returned {totalRows:N0} rows in {timing}";
