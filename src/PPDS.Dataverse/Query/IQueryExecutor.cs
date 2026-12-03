@@ -27,9 +27,9 @@ public interface IQueryExecutor
 
     /// <summary>
     /// Executes a FetchXML query with optional execution options (bypass plugins/flows).
-    /// There is no default implementation, so the options are never dropped by a default: every implementer
-    /// must declare this overload and decide what to do with <paramref name="executionOptions"/>.
-    /// An implementation should apply them to the request it sends, or throw if it cannot.
+    /// <see cref="IQueryExecutor"/> supplies no default implementation of this overload, so a class that
+    /// implements <see cref="IQueryExecutor"/> directly must implement it. An implementation should apply
+    /// <paramref name="executionOptions"/> to the request it sends, or throw if it cannot.
     /// </summary>
     /// <param name="fetchXml">The FetchXML query to execute.</param>
     /// <param name="pageNumber">Optional page number for paging (1-based). If null, uses page 1.</param>
