@@ -22,6 +22,8 @@ export type PluginTreeAction = 'enableStep' | 'disableStep' | 'unregister' | 'do
 
 /** The `data-vscode-context` of a plugin tree node, as VS Code passes it to a context-menu command. */
 export interface PluginTreeNodeContext {
+    /** The id of the Plugin Registration panel the node belongs to (`data-panel-id` on its body). */
+    panelId?: unknown;
     nodeId?: unknown;
     nodeType?: unknown;
     nodeName?: unknown;
@@ -49,6 +51,28 @@ function formName(fields: Record<string, unknown>, fallback: string): string {
 function recordIdOf(nodeId: string): string {
     const colon = nodeId.indexOf(':');
     return colon >= 0 ? nodeId.slice(colon + 1) : nodeId;
+}
+
+/** Daemon error codes for an unregister refused because the record still has children (`force` is false). */
+const HAS_CHILDREN_CODES = new Set(['Plugin.HasChildren', 'ServiceEndpoint.HasDependents', 'CustomApi.HasDependents']);
+
+/** The panel's wording for that refusal, by node type: the daemon's own message tells CLI users to use --force. */
+const HAS_CHILDREN_REASONS: Readonly<Record<string, string>> = {
+    package: 'it still contains plug-in assemblies, which the panel does not delete with it.',
+    assembly: 'steps are registered on its plug-in types. Unregister those steps first.',
+    type: 'steps are registered on it. Unregister those steps first.',
+    step: 'it has images. Unregister those images first.',
+    serviceEndpoint: 'steps are registered on it. Unregister those steps first.',
+    customApi: 'it has request parameters or response properties, which the panel does not delete with it.',
+};
+
+/** Why an unregister failed: the panel's wording for a has-children refusal, else the daemon's message. */
+function unregisterFailure(nodeType: string, error: unknown): string {
+    const data: unknown = typeof error === 'object' && error !== null ? (error as { data?: unknown }).data : undefined;
+    const code = typeof data === 'object' && data !== null ? (data as { code?: unknown }).code : undefined;
+    const reason = HAS_CHILDREN_REASONS[nodeType];
+    if (reason !== undefined && typeof code === 'string' && HAS_CHILDREN_CODES.has(code)) return reason;
+    return error instanceof Error ? error.message : String(error);
 }
 
 function nodeLabel(nodeType: string): string {
@@ -88,18 +112,23 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
     }
 
     /**
-     * Runs a plugin tree context-menu command in the Plugin Registration panel it was invoked from.
-     * VS Code passes only the node's `data-vscode-context`, not the panel, and a right-click makes
-     * the panel active; so the target is the active panel, with that panel's own profile and
-     * environment. Without an active panel or a node, nothing is sent.
+     * Runs a plugin tree context-menu command in the Plugin Registration panel the node belongs to.
+     * VS Code passes only the node's `data-vscode-context`, which carries that panel's id, so the
+     * command acts with that panel's own profile and environment, whichever panel is active.
+     * Without a node, or when that panel has been closed, nothing is sent.
      */
     static async runTreeCommand(action: PluginTreeAction, context: PluginTreeNodeContext | undefined): Promise<void> {
-        const panel = PluginsPanel.instances.find(p => p.panel?.active === true);
         const nodeId = typeof context?.nodeId === 'string' ? context.nodeId : '';
         const nodeType = typeof context?.nodeType === 'string' ? context.nodeType : '';
         const nodeName = typeof context?.nodeName === 'string' && context.nodeName ? context.nodeName : nodeId;
-        if (!panel || !nodeId || !nodeType) {
+        if (typeof context?.panelId !== 'number' || !nodeId || !nodeType) {
             void vscode.window.showWarningMessage('Right-click a node in a Plugin Registration panel to use this command.');
+            return;
+        }
+        const panelId = context.panelId;
+        const panel = PluginsPanel.instances.find(p => p.panelId === panelId);
+        if (!panel) {
+            void vscode.window.showWarningMessage(`Plugin Registration #${panelId} has been closed, so nothing was done. Open the panel again and retry.`);
             return;
         }
         await panel.runTreeAction(action, nodeId, nodeType, nodeName);
@@ -536,13 +565,16 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
     }
 
     /**
-     * Unregisters a tree node. Never cascades (`force` is false): the daemon refuses a component
-     * that still has children, and the message says so.
+     * Unregisters a tree node. Never forces a cascade (`force` is false): the daemon refuses a
+     * package with assemblies, an assembly whose plug-in types have steps, a type with steps, a step
+     * with images, a service endpoint with steps and a custom API with parameters. An assembly
+     * without steps is removed together with its plug-in types, and the confirmation says so.
      */
     private async handleUnregister(nodeId: string, nodeType: string, nodeName: string): Promise<void> {
         const id = recordIdOf(nodeId);
         const label = nodeLabel(nodeType);
-        const target = await this.confirmWrite(`Unregister ${label} "${nodeName}"? This cannot be undone.`, 'Unregister');
+        const what = nodeType === 'assembly' ? `assembly "${nodeName}" and its plug-in types` : `${label} "${nodeName}"`;
+        const target = await this.confirmWrite(`Unregister ${what}? This cannot be undone.`, 'Unregister');
         if (!target) return;
 
         try {
@@ -560,8 +592,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             );
             this.postMessage({ command: 'nodeRemoved', nodeId });
         } catch (error) {
-            const msg = error instanceof Error ? error.message : String(error);
-            this.postMessage({ command: 'error', message: `Failed to unregister ${label} "${nodeName}": ${msg}` });
+            this.postMessage({ command: 'error', message: `Failed to unregister ${label} "${nodeName}": ${unregisterFailure(nodeType, error)}` });
         }
     }
 
@@ -596,8 +627,10 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
     /**
      * "Update Assembly Binary" / "Update Package Binary": uploads new content for the selected
      * assembly or package. The daemon upserts by name, so the name is read from the selected
-     * record (in the panel's environment) rather than taken from the file, and the upload can only
-     * replace that record. A package is refused by the daemon unless the name is the .nupkg's ID.
+     * record (in the panel's environment) rather than taken from the file. An assembly update also
+     * sends the selected id: the daemon refuses it unless the name resolves to exactly that
+     * assembly, and an assembly that belongs to a package is refused here before anything is sent.
+     * A package is refused by the daemon unless the name is the .nupkg's ID.
      */
     private async handleBinaryUpload(type: 'assembly' | 'package', nodeId: string, fields: Record<string, unknown>): Promise<void> {
         const target = this.captureWriteTarget();
@@ -606,11 +639,14 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
         const content = String(fields['content'] ?? '');
         const solutionName = fields['solutionName'] !== undefined ? String(fields['solutionName']) : undefined;
 
+        const recordId = recordIdOf(nodeId);
         let name = '';
+        let packageId: unknown;
         try {
-            const result = await this.daemon.pluginsGet(type, recordIdOf(nodeId), target.environmentUrl, target.profileName);
+            const result = await this.daemon.pluginsGet(type, recordId, target.environmentUrl, target.profileName);
             const record = type === 'assembly' ? result.assembly : result.package;
             name = typeof record?.['name'] === 'string' ? record['name'] : '';
+            packageId = type === 'assembly' ? record?.['packageId'] : undefined;
         } catch (error) {
             const msg = error instanceof Error ? error.message : String(error);
             this.postMessage({ command: 'error', message: `Failed to update ${type}: select the ${type} in the tree first (${msg})` });
@@ -618,6 +654,10 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
         }
         if (!name) {
             this.postMessage({ command: 'error', message: `Failed to update ${type}: select the ${type} in the tree first.` });
+            return;
+        }
+        if (typeof packageId === 'string' && packageId) {
+            this.postMessage({ command: 'error', message: `Assembly "${name}" belongs to a plug-in package. Select the package and use Update Package Binary instead.` });
             return;
         }
 
@@ -629,7 +669,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
                 { location: vscode.ProgressLocation.Notification, title: `Updating ${type} ${name}...` },
                 async () => {
                     if (type === 'assembly') {
-                        await this.daemon.pluginsRegisterAssembly(name, content, solutionName, confirmed.environmentUrl, confirmed.profileName);
+                        await this.daemon.pluginsRegisterAssembly(name, content, solutionName, confirmed.environmentUrl, confirmed.profileName, recordId);
                     } else {
                         await this.daemon.pluginsRegisterPackage(name, content, solutionName, confirmed.environmentUrl, confirmed.profileName);
                     }
@@ -780,7 +820,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
     <link rel="stylesheet" href="${panelCssUri}">
     <script type="module" nonce="${nonce}" src="${toolkitUri}"></script>
 </head>
-<body>
+<body data-panel-id="${this.panelId}">
 
 <div id="reconnect-banner" style="display:none; background: var(--vscode-inputValidation-infoBackground, #063b49); color: var(--vscode-foreground); padding: 6px 12px; text-align: center; font-size: 12px;">
     Connection restored. Data may be stale. <a href="#" id="reconnect-refresh" style="color: var(--vscode-textLink-foreground);">Refresh</a>

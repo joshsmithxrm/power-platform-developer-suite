@@ -564,6 +564,8 @@ function renderNode(flatNode: FlatNode): HTMLElement {
     // Right-click context menu data for VS Code
     row.setAttribute('data-vscode-context', JSON.stringify({
         webviewSection: 'pluginTreeNode',
+        // The host panel's id, so a context-menu command acts in this panel, not the active one.
+        panelId: Number(document.body.dataset['panelId']),
         nodeId: flatNode.node.id,
         nodeType: flatNode.node.nodeType,
         nodeName: flatNode.node.name,

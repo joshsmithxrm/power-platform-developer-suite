@@ -1363,12 +1363,15 @@ export class DaemonClient implements vscode.Disposable {
 
     /**
      * Creates or updates the plug-in assembly called `name` (the daemon upserts by name) with the
-     * base64 DLL `content`. `name` is required by `plugins/registerAssembly`.
+     * base64 DLL `content`. `name` is required by `plugins/registerAssembly`. With `id`, the daemon
+     * updates that assembly only, and refuses before any write when the name resolves to another
+     * assembly, to more than one, or when the assembly belongs to a package.
      */
-    async pluginsRegisterAssembly(name: string, content: string, solutionName?: string, environmentUrl?: string, profileName?: string): Promise<PluginsRegisterResponse> {
+    async pluginsRegisterAssembly(name: string, content: string, solutionName?: string, environmentUrl?: string, profileName?: string, id?: string): Promise<PluginsRegisterResponse> {
         await this.ensureConnected();
         const params: Record<string, unknown> = { name, content };
         if (solutionName !== undefined) params.solutionName = solutionName;
+        if (id !== undefined) params.id = id;
         if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
         if (profileName !== undefined) params.profileName = profileName;
         this.log.info(`Calling plugins/registerAssembly for ${name}...`);

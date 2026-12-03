@@ -56,7 +56,7 @@ function send(client: DaemonClient, request: ContractRequest): Promise<unknown> 
     const env = p.environmentUrl as string | undefined;
     const profile = p.profileName as string | undefined;
     switch (request.client) {
-        case 'pluginsRegisterAssembly': return client.pluginsRegisterAssembly(p.name, p.content, undefined, env, profile);
+        case 'pluginsRegisterAssembly': return client.pluginsRegisterAssembly(p.name, p.content, undefined, env, profile, p.id);
         case 'pluginsRegisterPackage': return client.pluginsRegisterPackage(p.name, p.content, undefined, env, profile);
         case 'pluginsToggleStep': return client.pluginsToggleStep(p.id, p.enabled, env, profile);
         case 'pluginsUnregister': return client.pluginsUnregister(p.type, p.id, p.force, env, profile);

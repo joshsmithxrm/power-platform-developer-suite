@@ -4,7 +4,7 @@
     {
       "client": "pluginsRegisterAssembly",
       "method": "plugins/registerAssembly",
-      "params": { "name": "Contoso.Plugins", "content": "TVqQAAMAAAAEAAAA", "environmentUrl": "https://contract.crm.dynamics.com", "profileName": "contract" }
+      "params": { "name": "Contoso.Plugins", "content": "TVqQAAMAAAAEAAAA", "id": "22222222-2222-2222-2222-222222222222", "environmentUrl": "https://contract.crm.dynamics.com", "profileName": "contract" }
     },
     {
       "client": "pluginsRegisterPackage",
