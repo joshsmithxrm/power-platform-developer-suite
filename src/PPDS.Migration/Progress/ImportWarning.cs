@@ -64,8 +64,10 @@ namespace PPDS.Migration.Progress
         public const string RoleMappingSkipped = "ROLE_MAPPING_SKIPPED";
 
         /// <summary>
-        /// A lookup could not be resolved and was left unset because
-        /// <see cref="Import.ImportOptions.SkipUnresolvedLookups"/> is true. One warning per lookup.
+        /// A deferred lookup was left unset, either because it could not be resolved and
+        /// <see cref="Import.ImportOptions.SkipUnresolvedLookups"/> is true, or, whatever that option,
+        /// because the record's entity-phase write reported a failure that names no record, so it is not
+        /// known whether the record was written. One warning per lookup.
         /// </summary>
         public const string UnresolvedLookupSkipped = "UNRESOLVED_LOOKUP_SKIPPED";
     }

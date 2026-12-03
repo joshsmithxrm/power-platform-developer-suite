@@ -80,11 +80,17 @@ namespace PPDS.Migration.Import
                 foreach (var record in records)
                 {
                     // A record the entity phase did not write (a filter skipped it or its write failed)
-                    // gets no deferred update: it does not exist to be updated, and its failure is
-                    // already reported by the entity phase.
+                    // gets no deferred update: it does not exist to be updated. A record whose write
+                    // reported a failure naming no record may or may not exist, so it gets no update
+                    // either, and each deferred lookup it carries is listed as left unset.
                     if (!context.IdMappings.TryGetNewId(entityName, record.Id, out var newId)
                         || (context.WrittenRecords != null && !context.WrittenRecords.Contains(entityName, record.Id)))
                     {
+                        if (context.WrittenRecords != null && context.WrittenRecords.IsUnknown(entityName, record.Id))
+                        {
+                            WarnWriteUnknown(context, entityName, record, fields);
+                        }
+
                         continue;
                     }
 
@@ -212,6 +218,29 @@ namespace PPDS.Migration.Import
                 Duration = stopwatch.Elapsed,
                 Errors = unresolvedErrors
             };
+        }
+
+        // The entity-phase failure that makes the write unknown is already an error in the result, so
+        // these lookups are listed as warnings and not counted as failures a second time.
+        private static void WarnWriteUnknown(
+            ImportContext context, string entityName, Entity record, IReadOnlyList<string> fields)
+        {
+            foreach (var fieldName in fields)
+            {
+                if (record.Contains(fieldName) && record[fieldName] is EntityReference er)
+                {
+                    context.Warnings.AddWarning(new ImportWarning
+                    {
+                        Code = ImportWarningCodes.UnresolvedLookupSkipped,
+                        Entity = entityName,
+                        Message = $"Record {record.Id}: lookup {fieldName} -> {er.LogicalName} {er.Id} was left unset: " +
+                                  $"the {entityName} write reported a failure that names no record, so it is not " +
+                                  "known whether this record was written. Check the entity-phase error, then " +
+                                  "import again.",
+                        Impact = "1 lookup left unset"
+                    });
+                }
+            }
         }
 
         private async Task<(int SuccessCount, int FailureCount)> ExecuteUpdatesAsync(

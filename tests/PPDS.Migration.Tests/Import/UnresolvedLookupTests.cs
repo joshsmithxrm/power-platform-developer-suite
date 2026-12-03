@@ -338,6 +338,74 @@ public class UnresolvedLookupTests
         set.Contains("account", c).Should().BeTrue("both failures are attributed to B");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WriteWithUnattributedFailure_ListsEachDeferredLookupLeftUnset(bool skip)
+    {
+        // A -> B, and B's entity-phase write fails with an error that names no record, so it is not
+        // known which account was written. Before, A's lookup was skipped without any report.
+        FailEntityPhaseWriteOf(_b, withRecordId: false);
+
+        var result = await _sut.ImportAsync(CreateChainData(), CreatePlan(),
+            new ImportOptions { RespectDisablePluginsSetting = false, SkipUnresolvedLookups = skip });
+
+        _deferredWrites.Should().BeEmpty("it is not known whether A or B exists in the target");
+        result.Success.Should().BeFalse("the entity-phase failure is an error");
+        result.Errors.Should().ContainSingle("the failure is counted once, in the entity phase")
+            .Which.Phase.Should().NotBe(MigrationPhase.ProcessingDeferredFields);
+        result.UnresolvedLookupFailures.Should().Be(0);
+        result.UnresolvedLookupsSkipped.Should().Be(1);
+        var warning = result.Warnings.Should().ContainSingle(w => w.Code == UnresolvedLookupSkippedCode).Subject;
+        warning.Entity.Should().Be("account");
+        warning.Message.Should().Contain(_a.ToString()).And.Contain("parentaccountid").And.Contain("not known");
+    }
+
+    [Fact]
+    public void WrittenRecordSet_DuplicateFailingOnce_DoesNotCoverAFailureWithoutRecordId()
+    {
+        // B is listed twice and fails once by ID; D fails with no ID. Counting B's two positions as
+        // attributed failures would hide D's failure.
+        Guid b = Guid.NewGuid(), c = Guid.NewGuid(), d = Guid.NewGuid();
+        var set = new WrittenRecordSet();
+
+        set.MarkWritten("account",
+            new List<Entity> { new("account", b), new("account", b), new("account", c), new("account", d) },
+            new BulkOperationResult
+            {
+                SuccessCount = 2,
+                FailureCount = 2,
+                Errors = new[]
+                {
+                    new BulkOperationError { Index = 0, RecordId = b, ErrorCode = -1, Message = "rejected" },
+                    new BulkOperationError { Index = 0, ErrorCode = -1, Message = "rejected" }
+                }
+            });
+
+        set.Contains("account", d).Should().BeFalse("D failed");
+        set.Contains("account", c).Should().BeFalse("the failure without an ID could be C's");
+    }
+
+    [Fact]
+    public void WrittenRecordSet_DuplicateFailingOnce_DoesNotCoverAMissingSuccess()
+    {
+        // B is listed twice and fails once by ID; the result reports no outcome at all for one record.
+        Guid b = Guid.NewGuid(), c = Guid.NewGuid(), d = Guid.NewGuid();
+        var set = new WrittenRecordSet();
+
+        set.MarkWritten("account",
+            new List<Entity> { new("account", b), new("account", b), new("account", c), new("account", d) },
+            new BulkOperationResult
+            {
+                SuccessCount = 2,
+                FailureCount = 1,
+                Errors = new[] { new BulkOperationError { Index = 0, RecordId = b, ErrorCode = -1, Message = "rejected" } }
+            });
+
+        set.Contains("account", c).Should().BeFalse();
+        set.Contains("account", d).Should().BeFalse();
+    }
+
     private void AssertUnresolved(ImportResult result, bool skip, Guid expectedRecord, Guid expectedTarget)
     {
         var deferredErrors = result.Errors.Where(e => e.Phase == MigrationPhase.ProcessingDeferredFields).ToList();
@@ -356,7 +424,7 @@ public class UnresolvedLookupTests
         }
     }
 
-    private void FailEntityPhaseWriteOf(Guid failedId)
+    private void FailEntityPhaseWriteOf(Guid failedId, bool withRecordId = true)
     {
         _bulkExecutor
             .Setup(x => x.UpsertMultipleAsync(
@@ -369,7 +437,7 @@ public class UnresolvedLookupTests
                 var errors = batch
                     .Select((e, i) => (e, i))
                     .Where(x => x.e.Id == failedId)
-                    .Select(x => new BulkOperationError { Index = x.i, RecordId = failedId, ErrorCode = -1, Message = "rejected" })
+                    .Select(x => new BulkOperationError { Index = x.i, RecordId = withRecordId ? failedId : null, ErrorCode = -1, Message = "rejected" })
                     .ToList();
                 lock (_phase1Writes) _phase1Writes.AddRange(batch.Where(e => e.Id != failedId));
                 return new BulkOperationResult
