@@ -48,7 +48,7 @@ public static class ImportCommand
 
         var modeOption = new Option<ImportMode>("--mode", "-m")
         {
-            Description = "Import mode: Create, Update, or Upsert",
+            Description = "Import mode: Create, Update, or Upsert. A table's own mode in the archive wins; a table marked skip is never written",
             DefaultValueFactory = _ => ImportMode.Upsert
         };
 
