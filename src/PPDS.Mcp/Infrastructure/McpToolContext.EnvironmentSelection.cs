@@ -1,3 +1,4 @@
+using PPDS.Auth;
 using PPDS.Auth.Discovery;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Services.Environment;
@@ -60,7 +61,9 @@ public sealed partial class McpToolContext
         cancellationToken.ThrowIfCancellationRequested();
         var resolved = ResolveUniqueEnvironment(environments, identifier);
         if (resolved is null)
-            return EnvironmentResolutionResult.Failed($"Environment '{identifier}' not found. Use ppds_env_list to see available environments.");
+            return EnvironmentResolutionResult.Failed(
+                $"Environment '{identifier}' not found. Use ppds_env_list to see available environments.",
+                AuthErrorCodes.EnvironmentNotFound);
         var resolvedUrl = EnvironmentConfirmationService.NormalizeUrl(resolved.ApiUrl);
         ValidateSelectionTarget(profile, resolvedUrl);
         return EnvironmentResolutionResult.Succeeded(new EnvironmentInfo

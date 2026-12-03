@@ -47,7 +47,8 @@ public sealed class WebResourcesGetTool : McpToolBase
             var service = serviceProvider.GetRequiredService<IWebResourceService>();
 
             var content = await service.GetContentAsync(resourceId, published, cancellationToken).ConfigureAwait(false)
-                ?? throw new KeyNotFoundException($"Web resource '{id}' not found.");
+                ?? throw new PpdsException(ErrorCodes.WebResource.NotFound, "Web resource not found.",
+                    new Dictionary<string, object> { ["id"] = id });
 
             var info = new WebResourceInfo(
                 content.Id, content.Name, null, content.WebResourceType,

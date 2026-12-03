@@ -330,6 +330,8 @@ Response:
 | `TimeoutException` | Pool creation timeout (5 min) | Retry; check device code flow |
 | `ArgumentException` | Invalid/missing parameters | Check tool description for requirements |
 | `SqlParseException` | Invalid SQL syntax | Fix SQL query |
+| `Environment.ReadOnly` | A write tool (or SQL DML) called in a session started with `--read-only`; refused before any connection | Do not retry; the session cannot write |
+| `Operation.NotFound`, `WebResource.NotFound`, `Connection.EnvironmentNotFound` | The named environment variable, connection reference, import job, plugin trace, web resource or environment does not exist (the code the CLI or daemon reports for the same case). `ppds_environment_variables_set` reports a missing variable this way, not as a result with `success: false` | Check the name or ID with the matching list tool |
 
 ### Recovery Strategies
 
@@ -529,6 +531,7 @@ public async Task GetOrCreatePoolAsync_ConcurrentCalls_SingleCreation()
 | Date | Change |
 |------|--------|
 | 2026-03-18 | Added Surfaces frontmatter, Changelog per spec governance |
+| 2026-12-03 | Read-only refusals and not-found outcomes have their own error codes (#1719) |
 
 ## Roadmap
 
