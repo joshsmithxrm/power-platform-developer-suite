@@ -121,7 +121,9 @@ public sealed partial class McpToolContext : IDisposable
                 ? collection.GetByNameOrIndex(_sessionOptions.Profile)
                 : collection.ActiveProfile;
             if (profile is null)
-                _startupError = "No active profile configured at session startup. Run 'ppds auth create', then restart this MCP server.";
+                _startupError = _sessionOptions.Profile is not null
+                    ? $"Profile '{_sessionOptions.Profile}' given with --profile was not found at session startup. Run 'ppds auth list' to see profiles, then restart this MCP server with a listed name or index."
+                    : "No active profile configured at session startup. Run 'ppds auth create', then restart this MCP server.";
             else
             {
                 _lockedProfile = CloneProfile(profile);

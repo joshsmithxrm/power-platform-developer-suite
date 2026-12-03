@@ -259,8 +259,9 @@ public sealed class McpSessionOptions
     /// A <c>--profile</c> value that can name a profile: a profile name as the profile store
     /// validates names (a letter or digit, then letters, digits, spaces, hyphens or
     /// underscores, ending with a letter or digit, at most 30 characters), a profile index
-    /// (<c>1</c>), or its bracket forms (<c>[1]</c>, <c>[1] Name</c>), which
-    /// <c>ProfileCollection.GetByNameOrIndex</c> resolves by the index.
+    /// (<c>1</c>) or <c>[1]</c>. The displayed form <c>[1] Name</c> is not accepted:
+    /// <c>ProfileCollection.GetByNameOrIndex</c> resolves it by the index alone and ignores
+    /// the name, so <c>[1] read-only</c> would select profile 1 writable (#1718).
     /// </summary>
     internal static bool IsValidProfileValue(string value)
     {
@@ -269,29 +270,20 @@ public sealed class McpSessionOptions
             return true;
         }
 
-        if (!value.StartsWith('['))
-        {
-            return false;
-        }
-
-        var close = value.IndexOf(']');
-        if (close < 2 || !IsIndex(value[1..close]))
-        {
-            return false;
-        }
-
-        var rest = value[(close + 1)..];
-        return rest.Length == 0 || (rest[0] == ' ' && IsProfileName(rest[1..]));
+        return value.Length > 2 && value[0] == '[' && value[^1] == ']' && IsIndex(value[1..^1]);
     }
 
     /// <summary>
-    /// An environment URL the server can use: exactly what it later requires of
-    /// <c>--environment</c> and <c>--allowed-env</c> values (an absolute http or https URL
-    /// without credentials, query or fragment; <c>EnvironmentConfirmationService.NormalizeUrl</c>).
+    /// An environment URL the server can use: what it later requires of <c>--environment</c>
+    /// and <c>--allowed-env</c> values (an absolute http or https URL without credentials,
+    /// query or fragment; <c>EnvironmentConfirmationService.NormalizeUrl</c>), whose host is a
+    /// DNS name or an IP address, with no whitespace, control, format (zero-width) or
+    /// dash-like non-ASCII character anywhere. So <c>https://--read-only/</c> and
+    /// <c>https://org.crm.dynamics.com/ --read-only</c> are refused (#1718).
     /// </summary>
     internal static bool IsValidEnvironmentUrl(string value)
     {
-        if (value.Any(char.IsControl))
+        if (value.Any(IsForbiddenInUrlValue))
         {
             return false;
         }
@@ -299,13 +291,23 @@ public sealed class McpSessionOptions
         try
         {
             PPDS.Cli.Services.Environment.EnvironmentConfirmationService.NormalizeUrl(value);
-            return true;
         }
         catch (PPDS.Cli.Infrastructure.Errors.PpdsException)
         {
             return false;
         }
+
+        var uri = new Uri(value, UriKind.Absolute);
+        var host = uri.IdnHost.TrimStart('[').TrimEnd(']');
+        return Uri.CheckHostName(host) is UriHostNameType.Dns or UriHostNameType.IPv4 or UriHostNameType.IPv6;
     }
+
+    private static bool IsForbiddenInUrlValue(char c) =>
+        char.IsWhiteSpace(c)
+        || char.IsControl(c)
+        || char.GetUnicodeCategory(c) == UnicodeCategory.Format
+        || (c != '-' && char.GetUnicodeCategory(c) == UnicodeCategory.DashPunctuation)
+        || c is '−' or '➖' or '˗' or '⁻' or '₋';
 
     /// <summary>
     /// A <c>--log-level</c> value: a level name in any case (Trace, Debug, Information,
@@ -333,8 +335,8 @@ public sealed class McpSessionOptions
 
     private static string ValueDescription(string option) => option switch
     {
-        ProfileOption => "a profile name (letters, digits, spaces, hyphens or underscores, starting and ending with a letter or digit, at most 30 characters) or index (1, [1] or [1] Name)",
-        EnvironmentOption or AllowedEnvOption => "an absolute http or https environment URL without credentials, query or fragment",
+        ProfileOption => "a profile name (letters, digits, spaces, hyphens or underscores, starting and ending with a letter or digit, at most 30 characters) or index (1 or [1])",
+        EnvironmentOption or AllowedEnvOption => "an absolute http or https environment URL with a DNS name or IP address as host, without credentials, query, fragment or spaces",
         _ => "a log level (Trace, Debug, Information, Warning, Error, Critical, None, or 0 to 6)",
     };
 

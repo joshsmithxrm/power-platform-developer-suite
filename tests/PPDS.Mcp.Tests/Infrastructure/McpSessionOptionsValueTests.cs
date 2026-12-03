@@ -36,6 +36,16 @@ public sealed class McpSessionOptionsValueTests
         "\u0007read-only",
     };
 
+    private static readonly string[] UnicodeDashes =
+    {
+        "‐", "‑", "‒", "–", "—", "―", "−", "﹘", "﹣", "－",
+    };
+
+    private static readonly string[] FormatCharacters =
+    {
+        "​", "‌", "‍", "‎", "‏", "⁠", "﻿",
+    };
+
     public static IEnumerable<object[]> BadValues()
     {
         foreach (var option in ValueOptions)
@@ -50,9 +60,48 @@ public sealed class McpSessionOptionsValueTests
                  {
                      " Dev", "Dev ", "Dev\t", "_Dev", "Dev!", "Dev-", "Dév", "Dev\u0001",
                      new string('a', 31), "+1", " 1", "-1", "[]", "[x]", "[-1]", "[ 1]", "[1]x", "[1] -read-only", "[1] –read-only",
+                     // [N] Name resolves by N alone and ignores the name (round 4, M1).
+                     "[1] read-only", "[1] readonly", "[1] ro", "[1] Dev", "[2] my-dev profile", "[1] ",
                  })
         {
             yield return new object[] { "--profile", value };
+        }
+
+        foreach (var format in FormatCharacters)
+        {
+            foreach (var value in new[] { format + "Dev", "De" + format + "v", "Dev" + format, "[1" + format + "]" })
+            {
+                yield return new object[] { "--profile", value };
+            }
+        }
+
+        const string url = "https://org.crm.dynamics.com";
+        foreach (var option in new[] { "--environment", "--allowed-env" })
+        {
+            foreach (var value in new[]
+                     {
+                         "https://--read-only/", "http://-read-only", "https://-read-only.crm.dynamics.com", "http:--read-only",
+                         "https:--read-only", "https://", "org.crm.dynamics.com/ --read-only",
+                         url + "/ --read-only", url + " --read-only", url + " -read-only", url + "\t--read-only",
+                         " " + url, url + " ", url + "/\t", "https://org.crm.dynamics.com/a b",
+                         "https://org–x.crm.dynamics.com", url + "/–read-only", url + "/−read-only",
+                     })
+            {
+                yield return new object[] { option, value };
+            }
+
+            foreach (var dash in UnicodeDashes)
+            {
+                yield return new object[] { option, url + "/" + dash + "read-only" };
+                yield return new object[] { option, "https://org" + dash + "x.crm.dynamics.com" };
+            }
+
+            foreach (var format in FormatCharacters)
+            {
+                yield return new object[] { option, format + url };
+                yield return new object[] { option, "https://org" + format + ".crm.dynamics.com" };
+                yield return new object[] { option, url + format };
+            }
         }
 
         foreach (var option in new[] { "--environment", "--allowed-env" })
@@ -90,11 +139,11 @@ public sealed class McpSessionOptionsValueTests
     [MemberData(nameof(BadValues))]
     public void TryParse_ValueNotValidForTheOption_IsRefusedAlongsideReadOnly(string option, string value)
     {
-        // The shape of the defect: a misplaced value before the real --read-only.
-        var accepted = McpSessionOptions.TryParse(new[] { option, value, "--read-only" }, out var options, out _);
-
-        accepted.Should().BeFalse();
-        options.Should().BeNull();
+        // The shape of the defect: a misplaced value with a real --read-only before or after it.
+        McpSessionOptions.TryParse(new[] { option, value, "--read-only" }, out var after, out _).Should().BeFalse();
+        after.Should().BeNull();
+        McpSessionOptions.TryParse(new[] { "--read-only", option, value }, out var before, out _).Should().BeFalse();
+        before.Should().BeNull();
     }
 
     [Fact]
@@ -132,7 +181,7 @@ public sealed class McpSessionOptionsValueTests
         yield return new object?[] { new[] { "--environment", "https://org.crm.dynamics.com" }, null, "https://org.crm.dynamics.com", new string[0], false };
 
         // Names and URLs with hyphens inside, index forms, trailing slash, upper case, http.
-        foreach (var profile in new[] { "my-dev-profile", "My Profile", "dev_1", "a", "0", "1", "12", "[1]", "[12]", "[1] Dev", "[2] my-dev profile", new string('a', 30) })
+        foreach (var profile in new[] { "my-dev-profile", "My Profile", "dev_1", "a", "0", "1", "12", "[1]", "[12]", "read-only", "ro", new string('a', 30) })
         {
             yield return new object?[] { new[] { "--profile", profile, "--read-only" }, profile, null, new string[0], true };
         }
@@ -141,6 +190,8 @@ public sealed class McpSessionOptionsValueTests
                  {
                      "https://contoso-dev.crm4.dynamics.com", "https://org.crm.dynamics.com/", "HTTPS://ORG.CRM.DYNAMICS.COM",
                      "https://Org.Crm.Dynamics.Com/", "http://localhost:5555/org", "https://org.crm.dynamics.com:443",
+                     "https://org.crm.dynamics.com.", "https://org.crm.dynamics.com:8443/", "https://10.0.0.1", "https://[::1]:8443/org",
+                     "http://crm-server/contoso-org/", "https://org.crm.dynamics.com/a-b",
                  })
         {
             yield return new object?[] { new[] { "--environment", url, "--allowed-env", url }, null, url, new[] { url }, false };
