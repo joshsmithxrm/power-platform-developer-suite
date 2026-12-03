@@ -31,6 +31,11 @@ public class QueryExecutor : IQueryExecutor
         "^[a-z][a-z0-9_]*$",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
+    /// <summary>
+    /// The most rows Dataverse returns in one page of a FetchXML query.
+    /// </summary>
+    private const int MaxPageSize = 5000;
+
     private readonly IDataverseConnectionPool _connectionPool;
     private readonly ILogger<QueryExecutor>? _logger;
 
@@ -288,9 +293,16 @@ public class QueryExecutor : IQueryExecutor
                 nameof(maxRecords), maxRecords, "maxRecords must be greater than zero, or null to read every page.");
         }
 
-        // A query with top is its own limit: Dataverse rejects top together with paging, and paging it
-        // (top rewritten as the page size) would read past top. Send it once, unpaged.
-        var hasTop = XDocument.Parse(fetchXml).Root?.Attribute("top") != null;
+        // A query with top is its own limit. Up to one page (5000 rows), send it once, unpaged, as written.
+        // Above that the server returns one page of 5000 and says more exist, so read it in pages
+        // (ExecuteFetchXmlAsync rewrites top as a 5000-row page size) and trim to top below.
+        // A top that is not a whole number is sent once as written and the server's answer is reported.
+        var topAttribute = XDocument.Parse(fetchXml).Root?.Attribute("top");
+        int? top = topAttribute != null && int.TryParse(topAttribute.Value, out var parsedTop) ? parsedTop : null;
+        var sendOnce = topAttribute != null && (top is null || top <= MaxPageSize);
+
+        // The most rows to return: the caller's cap, or top when that is lower.
+        var limit = top.HasValue && (!maxRecords.HasValue || top.Value < maxRecords.Value) ? top : maxRecords;
 
         var allRecords = new List<IReadOnlyDictionary<string, QueryValue>>();
         IReadOnlyList<QueryColumn>? columns = null;
@@ -299,7 +311,7 @@ public class QueryExecutor : IQueryExecutor
         string? executedFetchXml = null;
         var stopwatch = Stopwatch.StartNew();
 
-        int? pageNumber = hasTop ? null : 1;
+        int? pageNumber = sendOnce ? null : 1;
         string? pagingCookie = null;
         QueryResult lastPage;
 
@@ -325,7 +337,7 @@ public class QueryExecutor : IQueryExecutor
 
             // Stop at the cap: Dataverse pages hold up to 5000 rows, so a caller asking for 100
             // would otherwise receive the whole first page. The overshoot is trimmed below.
-            if (hasTop || !lastPage.MoreRecords || allRecords.Count >= maxRecords)
+            if (sendOnce || !lastPage.MoreRecords || allRecords.Count >= limit)
             {
                 break;
             }
@@ -351,16 +363,17 @@ public class QueryExecutor : IQueryExecutor
             pageNumber++;
         }
 
-        // Trim to maxRecords when the last page overshot the cap. Rows were dropped, so more exist.
+        // Trim to the cap or top when the last page overshot it.
         var trimmed = false;
-        if (maxRecords.HasValue && allRecords.Count > maxRecords.Value)
+        if (limit.HasValue && allRecords.Count > limit.Value)
         {
-            allRecords = allRecords.Take(maxRecords.Value).ToList();
+            allRecords = allRecords.Take(limit.Value).ToList();
             trimmed = true;
         }
 
-        // Never report a capped read as complete (Constitution I4). A top query is complete at top rows.
-        var moreRecords = trimmed || (!hasTop && lastPage.MoreRecords);
+        // Never report a short read as complete (Constitution I4). A top query is complete once it holds
+        // top rows; short of that, rows remain if any were dropped or the server says more exist.
+        var moreRecords = (!top.HasValue || allRecords.Count < top.Value) && (trimmed || lastPage.MoreRecords);
 
         stopwatch.Stop();
 
@@ -372,8 +385,9 @@ public class QueryExecutor : IQueryExecutor
             Count = allRecords.Count,
             TotalCount = null,
             MoreRecords = moreRecords,
-            // The last page's cookie continues the read only if none of its rows were dropped.
-            PagingCookie = moreRecords && !trimmed ? lastPage.PagingCookie : null,
+            // The last page's cookie continues the read only if none of its rows were dropped, and never
+            // for a top query: continuing page by page would not stop at top.
+            PagingCookie = moreRecords && !trimmed && topAttribute == null ? lastPage.PagingCookie : null,
             PageNumber = pageNumber ?? 1,
             ExecutionTimeMs = stopwatch.ElapsedMilliseconds,
             ExecutedFetchXml = executedFetchXml,

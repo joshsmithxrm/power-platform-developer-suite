@@ -1,3 +1,4 @@
+using System.ServiceModel;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
@@ -104,25 +105,24 @@ public class QueryExecutorAllPagesLiveTests : LiveTestBase
     }
 
     [SkippableFact]
-    public async Task ExecuteFetchXmlAllPagesAsync_TopAbove5000_RecordsWhatTheServerAnswers()
+    public async Task ExecuteFetchXmlAllPagesAsync_TopAbove5000_ReturnsTopRows_AndIsComplete()
     {
-        // Evidence only: the query is sent as written and the server decides. Nobody has observed
-        // the answer yet, so this records it rather than asserting it.
+        // Sent once, the server answers a top above 5,000 with one page of 5,000 and MoreRecords true
+        // (observed live). The method reads it in pages and trims to top.
         Skip.IfNot(Configuration.HasClientSecretCredentials, NoCredentials);
+        var table = LargeTable;
+        var rows = await CountWithAggregateAsync(table);
         using var source = await LiveTestHelpers.CreateConnectionSourceAsync(Configuration, "AllPagesTop8000Live");
         using var pool = LiveTestHelpers.CreateConnectionPool(new[] { source });
         var executor = new QueryExecutor(pool);
 
-        try
-        {
-            var result = await executor.ExecuteFetchXmlAllPagesAsync(IdFetch(LargeTable, " top='8000'"));
-            _output.WriteLine($"top 8000: {result.Count} rows, MoreRecords={result.MoreRecords}, sent {result.ExecutedFetchXml}");
-            result.Count.Should().BeLessThanOrEqualTo(8000);
-        }
-        catch (Exception ex) when (ex is not Xunit.Sdk.XunitException)
-        {
-            _output.WriteLine($"top 8000: server refused: {ex.GetType().Name}: {ex.Message}");
-        }
+        var result = await executor.ExecuteFetchXmlAllPagesAsync(IdFetch(table, " top='8000'"));
+        _output.WriteLine($"top 8000: {result.Count} rows, MoreRecords={result.MoreRecords}, last page {result.PageNumber}");
+
+        result.Count.Should().Be(Math.Min(8000, rows));
+        result.MoreRecords.Should().BeFalse();
+        result.PagingCookie.Should().BeNull();
+        result.Records.Select(r => r[$"{table}id"].Value).Distinct().Count().Should().Be(result.Count);
     }
 
     /// <summary>
@@ -155,12 +155,33 @@ public class QueryExecutorAllPagesLiveTests : LiveTestBase
         return count;
     }
 
-    private static bool IsAggregateLimitExceeded(Exception ex)
+    /// <summary>
+    /// The Dataverse fault code for an aggregate over more than 50,000 rows (observed live, with the message
+    /// "The maximum record limit of 50000 is exceeded. Reduce the number of aggregated or grouped records.").
+    /// </summary>
+    internal const int AggregateLimitErrorCode = unchecked((int)0x8004E023);
+
+    /// <summary>
+    /// Whether <paramref name="ex"/> or an inner exception is the Dataverse refusal of an aggregate over
+    /// more than 50,000 rows: by fault code or HRESULT first, then by the known message texts.
+    /// </summary>
+    internal static bool IsAggregateLimitExceeded(Exception ex)
     {
         for (var current = ex; current != null; current = current.InnerException)
         {
+            if (current is FaultException<OrganizationServiceFault> fault && fault.Detail?.ErrorCode == AggregateLimitErrorCode)
+            {
+                return true;
+            }
+
+            if (current.HResult == AggregateLimitErrorCode)
+            {
+                return true;
+            }
+
             if (current.Message.Contains("AggregateQueryRecordLimit", StringComparison.OrdinalIgnoreCase)
-                || current.Message.Contains("aggregate operation exceeded", StringComparison.OrdinalIgnoreCase))
+                || current.Message.Contains("aggregate operation exceeded", StringComparison.OrdinalIgnoreCase)
+                || current.Message.Contains("maximum record limit of 50000 is exceeded", StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }

@@ -73,8 +73,13 @@ public interface IQueryExecutor
     /// (<see cref="Execution.QueryErrorCode.ExecutionFailed"/>); the rows read so far are not returned.
     /// </para>
     /// <para>
-    /// A query with a <c>top</c> attribute is sent once, as written and without paging, and returns at most
-    /// that many rows; the server decides what a <c>top</c> above 5,000 does.
+    /// A query with a <c>top</c> attribute returns at most <c>top</c> rows. Up to 5,000 it is sent once, as
+    /// written and without paging. Above 5,000 it is read in pages of 5,000 (<c>top</c> is sent as the page
+    /// size) and trimmed to <c>top</c>. Such a result has <see cref="QueryResult.MoreRecords"/> set to
+    /// <c>false</c> only when it holds <c>top</c> rows or the server reports no more rows; it never carries
+    /// a <see cref="QueryResult.PagingCookie"/>, because continuing page by page would not stop at
+    /// <c>top</c>. A <c>top</c> that is not a whole number is sent once, as written, and the server's
+    /// <see cref="QueryResult.MoreRecords"/> is reported unchanged.
     /// </para>
     /// </remarks>
     /// <param name="fetchXml">The FetchXML query to execute.</param>
