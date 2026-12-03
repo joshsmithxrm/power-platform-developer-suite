@@ -38,11 +38,35 @@ instead of resolving a login-shell environment. The spec fails, rather than skip
 bundled (`bin/ppds`) or debug-built CLI would take precedence over the peer. It is skipped on
 Windows, where the POSIX shim cannot run. No test signs in, reaches Dataverse or runs real DML.
 
+### Button order: what is asserted and what is only recorded
+
+`specs/data-explorer.md` ("Buttons") says the product lists Show Full Statement first so that
+VS Code makes it the primary action, and that Escape or closing the dialog never executes. The
+tests assert that policy's rendered consequence on every DML modal in cases 1+5 and 1+2, on both
+surfaces:
+
+- Show Full Statement is the only primary (default) button and has keyboard focus; Execute
+  Anyway, when offered, is neither.
+- A real Enter keypress on the open dialog takes the safe path: the full statement opens with the
+  review prompt and no confirmed request reaches the peer.
+- A real Escape keypress declines, and nothing confirmed is dispatched.
+- For a long statement, no confirmed request reaches the peer before the review step; the
+  long-statement positive control checks that its one confirmed request arrives after the
+  review prompt was shown.
+
+The physical order is only recorded, never asserted: each dialog's `button order` observation
+holds the DOM order, each button's left edge and width on screen, the primary and focused
+buttons, and the order the product lists the buttons in (read from `src/utils/dmlSafety.ts`,
+not observed at runtime). VS Code arranges dialog buttons per platform. On Linux in a
+left-to-right layout it moves Cancel next to the first listed button and reverses the row, so
+Execute Anyway is drawn leftmost and Show Full Statement rightmost. That is VS Code's platform
+behaviour, not a product defect, and the tests do not expect any particular physical position.
+
 ### What the DML tests do not cover
 
-- **Native dialogs.** Button order and focus are checked only in VS Code's custom in-workbench
-  dialog. The default native dialog (GTK, Windows, macOS each order buttons their own way) is
-  never observed; that needs a manual check in a real window on each platform.
+- **Native dialogs.** Button order, primary and focus are checked only in VS Code's custom
+  in-workbench dialog. The default native dialog (GTK, Windows, macOS each order buttons their
+  own way) is never observed; that needs a manual check in a real window on each platform.
 - **Synthetic clicks.** A modal dialog blocks pointer input, so case 3a (abort while the
   warning modal is open) sends the cancel control its DOM click event. No user can do that; the
   case exercises the abort code path, not a user action. Case 3b checks first whether a pointer
@@ -61,8 +85,8 @@ Windows, where the POSIX shim cannot run. No test signs in, reaches Dataverse or
 
 ### Records a green run keeps
 
-Each test records `observation` annotations (dialog text and button order, rendered titles,
-dispatch counts, timings, the VS Code version). Every observation is written to the report, to
+Each test records `observation` annotations (dialog text, button order and geometry, rendered
+titles, dispatch counts after Enter, Escape and Cancel, timings, the VS Code version). Every observation is written to the report, to
 stdout (the CI job log) and to `test-results/dml-e2e-observations.log`. A product defect that
 has an issue, such as a warning modal left on screen after an abort (#1663), is recorded as a
 `[dml-e2e][known-issue #1663]` line and annotation, not asserted as correct. Behaviour that

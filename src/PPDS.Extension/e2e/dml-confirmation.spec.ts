@@ -18,6 +18,17 @@ import { expect, test as base } from './fixtures.js';
  * `$/cancelRequest` and error response crosses the real vscode-jsonrpc stdio transport. The peer
  * logs each message; dispatch counts and the positive control are read from that log.
  *
+ * Button order and defaults (specs/data-explorer.md, "Buttons"). The product lists Show Full
+ * Statement first so that VS Code makes it the primary action. What is asserted is the rendered
+ * consequence, on every DML modal of cases 1+5 and 1+2: Show Full Statement is the only primary
+ * button and holds focus, Execute Anyway is neither; a real Enter keypress takes the safe path
+ * (full statement and review prompt, no confirmed request) and a real Escape declines with nothing
+ * dispatched; for a long statement no confirmed request reaches the peer before the review step.
+ * What is only recorded, never asserted, is the physical order: the DOM order, each button's
+ * left edge on screen and the order the product lists the buttons in (read from dmlSafety.ts).
+ * VS Code arranges dialog buttons per platform (on Linux in a left-to-right layout it reverses
+ * them, so Execute Anyway is drawn leftmost); that is VS Code's choice, not the product's policy.
+ *
  * Limits, stated so a green run is not read as more than it is:
  * - Modal dialogs use VS Code's own in-workbench dialog (`window.dialogStyle: custom`). Native
  *   GTK, Windows and macOS dialogs cannot be driven from Playwright, so native button order and
@@ -219,6 +230,9 @@ interface DialogButton {
     label: string;
     primary: boolean;
     focused: boolean;
+    /** Left edge and width on screen (CSS pixels), from the rendered button's bounding box. */
+    x: number | null;
+    width: number | null;
 }
 
 interface DialogSnapshot {
@@ -240,7 +254,8 @@ async function readDialog(page: Page): Promise<DialogSnapshot> {
         const label = (await button.innerText()).trim();
         const classes = (await button.getAttribute('class')) ?? '';
         const focused = await button.evaluate(element => element.ownerDocument.activeElement === element);
-        buttons.push({ label, primary: !/\bsecondary\b/.test(classes), focused });
+        const rect = await button.boundingBox();
+        buttons.push({ label, primary: !/\bsecondary\b/.test(classes), focused, x: rect ? Math.round(rect.x) : null, width: rect ? Math.round(rect.width) : null });
     }
     return { title, detail, buttons };
 }
@@ -251,22 +266,82 @@ async function clickDialogButton(page: Page, label: string): Promise<void> {
 }
 
 /**
- * Asserts the product's promise for every DML modal: Execute Anyway is never first, primary or focused.
- * "First" is the on-screen (DOM) order of the rendered dialog. The position check is soft so the
- * rest of the case (decline, positive control, dispatch counts) still runs and is recorded when it
- * fails; the test still fails.
+ * The order in which the product passes its buttons to `showWarningMessage`, read from the
+ * `const buttons = mustReview ? [...] : [...]` line of src/utils/dmlSafety.ts. This is a static
+ * read of the source, recorded next to what the window shows; it is not a runtime observation of
+ * the API call, and nothing is asserted on it (the unit tests own the call order).
  */
-function expectExecuteNotDefault(dialog: DialogSnapshot, testInfo: TestInfo): void {
-    const labels = dialog.buttons.map(button => button.label);
-    if (labels[0] === EXECUTE) {
-        recordFinding(testInfo, `the rendered dialog shows ${EXECUTE} as the first (leftmost) button on ${process.platform}: `
-            + `${JSON.stringify(labels)}; primary=${JSON.stringify(dialog.buttons.filter(b => b.primary).map(b => b.label))}, `
-            + `focused=${JSON.stringify(dialog.buttons.filter(b => b.focused).map(b => b.label))}`);
+function productButtonOrder(mustReview: boolean): string[] | 'unparsed' {
+    try {
+        const source = fs.readFileSync(path.resolve(__dirname, '..', 'src', 'utils', 'dmlSafety.ts'), 'utf8');
+        const match = /const buttons = mustReview \? \[([^\]]*)\] : \[([^\]]*)\]/.exec(source);
+        if (!match) return 'unparsed';
+        const names: Record<string, string> = { DML_SHOW_ACTION: SHOW, DML_CONFIRM_ACTION: EXECUTE };
+        return match[mustReview ? 1 : 2].split(',').map(name => name.trim()).filter(Boolean).map(name => names[name] ?? name);
+    } catch {
+        return 'unparsed';
     }
-    expect.soft(labels[0], `${EXECUTE} must not be the first button the dialog shows`).not.toBe(EXECUTE);
+}
+
+/**
+ * Records the button order exactly as the rendered dialog shows it: the DOM order, each button's
+ * left edge on screen, and the order the product lists the buttons in. Nothing here is asserted:
+ * the physical order is VS Code's platform choice (on Linux in a left-to-right layout it reverses
+ * the order, after moving Cancel next to the first listed button), not part of the product's policy.
+ */
+function recordButtonOrder(dialog: DialogSnapshot, testInfo: TestInfo, mustReview: boolean): void {
+    observe(testInfo, 'button order', {
+        platform: process.platform,
+        productListedOrder: productButtonOrder(mustReview),
+        domOrder: dialog.buttons.map(button => button.label),
+        screenLeftEdges: dialog.buttons.map(button => ({ label: button.label, x: button.x, width: button.width })),
+        primary: dialog.buttons.filter(button => button.primary).map(button => button.label),
+        focused: dialog.buttons.filter(button => button.focused).map(button => button.label),
+    });
+}
+
+/**
+ * The policy in specs/data-explorer.md ("Buttons"): the product lists Show Full Statement first so
+ * that VS Code makes it the primary (default) action, and Escape or close never executes. This
+ * asserts the rendered consequence, whatever the physical order: Show Full Statement is the only
+ * primary button and holds keyboard focus, and Execute Anyway (when offered) is neither.
+ */
+function expectSafeDefault(dialog: DialogSnapshot, testInfo: TestInfo, mustReview: boolean): void {
+    recordButtonOrder(dialog, testInfo, mustReview);
+    const primary = dialog.buttons.filter(button => button.primary).map(button => button.label);
+    const focused = dialog.buttons.filter(button => button.focused).map(button => button.label);
+    expect(primary, `${SHOW} must be the only primary (default) button`).toEqual([SHOW]);
+    expect(focused, `${SHOW} must hold keyboard focus when the dialog opens`).toEqual([SHOW]);
     const execute = dialog.buttons.find(button => button.label === EXECUTE);
-    expect(execute?.primary).toBe(false);
-    expect(execute?.focused).toBe(false);
+    if (execute) {
+        expect(execute.primary, `${EXECUTE} must not be the primary button`).toBe(false);
+        expect(execute.focused, `${EXECUTE} must not have focus`).toBe(false);
+    }
+}
+
+/**
+ * A real Enter keypress on the open dialog. It must take the safe path: the dialog closes, the full
+ * statement opens with the review prompt, and no confirmed request reaches the peer.
+ */
+async function expectEnterOpensReview(page: Page, peer: DmlPeer, mark: number, testInfo: TestInfo): Promise<void> {
+    await page.keyboard.press('Enter');
+    await expect(dialogBox(page), 'Enter should close the dialog by choosing its default button').toBeHidden({ timeout: 10_000 });    await expect(page.getByRole('tab', { name: /DML to confirm/ }).first(), 'Enter should open the full statement').toBeVisible({ timeout: 10_000 });
+    await expect(quickRows(page).filter({ hasText: CONTINUE }), 'Enter should lead to the review prompt').toBeVisible({ timeout: 10_000 });
+    await page.waitForTimeout(1_000);
+    const counts = dispatches(peer, mark);
+    observe(testInfo, 'Enter on the dialog: review prompt open, dispatches', counts);
+    expect(counts.confirmed, 'Enter must not dispatch a confirmed request').toBe(0);
+}
+
+/** A real Escape keypress on the open dialog declines: the dialog closes and nothing is dispatched. */
+async function expectEscapeDeclines(page: Page, run: SurfaceRun, peer: DmlPeer, mark: number, testInfo: TestInfo): Promise<void> {
+    await page.keyboard.press('Escape');
+    await expect(dialogBox(page), 'Escape should close the dialog').toBeHidden({ timeout: 10_000 });
+    await expect.poll(() => run.outcome(), { timeout: 15_000 }).toContain('DML confirmation was declined');
+    await page.waitForTimeout(1_000);
+    const counts = dispatches(peer, mark);
+    observe(testInfo, 'Escape on the dialog: dispatches', counts);
+    expect(counts, 'Escape must decline and dispatch nothing confirmed').toEqual({ unconfirmed: 1, confirmed: 0, cancelRequests: 0 });
 }
 
 async function resetWorkbench(page: Page): Promise<void> {
@@ -496,14 +571,33 @@ test('case 5: VS Code version displayed by Help: About matches the running host'
 
 for (const surface of [dataExplorer, notebook]) {
     test.describe(`${surface.name} DML confirmation`, () => {
-        test(`case 1 + 5 (${surface.name}): short statement button order, Cancel declines, Execute Anyway is the positive control`, async ({ page, vscodeApp, dmlPeer }, testInfo) => {
+        test(`case 1 + 5 (${surface.name}): short statement safe default, Enter reviews, Escape and Cancel decline, Execute Anyway is the positive control`, async ({ page, vscodeApp, dmlPeer }, testInfo) => {
+            test.setTimeout(240_000);
             const session = await surface.open(page, vscodeApp, dmlPeer, testInfo);
             let mark = lastSeq(dmlPeer);
-            let run = await session.run(SHORT_SQL);
-            const first = await readDialog(page);
+            let run = await session.run(SHORT_SQL);            const first = await readDialog(page);
             observe(testInfo, 'short statement dialog', first);
             expect(first.buttons.map(button => button.label)).toEqual(expect.arrayContaining([SHOW, EXECUTE]));
-            expectExecuteNotDefault(first, testInfo);
+            expectSafeDefault(first, testInfo, false);
+            // Real Enter: the default button is the safe one, so the statement opens for review.
+            await expectEnterOpensReview(page, dmlPeer, mark, testInfo);
+            await quickRows(page).filter({ hasText: /^\s*Cancel/ }).first().click();
+            await expect.poll(() => run.outcome(), { timeout: 15_000 }).toContain('cancelled at the review step');
+            await page.waitForTimeout(1_000);
+            const afterEnter = dispatches(dmlPeer, mark);
+            observe(testInfo, 'dispatches after Enter and a cancelled review', afterEnter);
+            expect(afterEnter).toEqual({ unconfirmed: 1, confirmed: 0, cancelRequests: 0 });
+
+            // Real Escape declines.
+            mark = lastSeq(dmlPeer);
+            run = await session.run(SHORT_SQL);
+            expectSafeDefault(await readDialog(page), testInfo, false);
+            await expectEscapeDeclines(page, run, dmlPeer, mark, testInfo);
+
+            // Cancel declines.
+            mark = lastSeq(dmlPeer);
+            run = await session.run(SHORT_SQL);
+            await readDialog(page);
             await clickDialogButton(page, 'Cancel');
             await expect.poll(() => run.outcome(), { timeout: 15_000 }).toContain('DML confirmation was declined');
             await page.waitForTimeout(1_000);
@@ -528,10 +622,11 @@ for (const surface of [dataExplorer, notebook]) {
             expect(dispatches(dmlPeer, mark)).toEqual({ unconfirmed: 1, confirmed: 1, cancelRequests: 0 });
         });
 
-        test(`case 1 + 2 (${surface.name}): long statement offers no Execute Anyway before the full text, review prompt persists`, async ({ page, vscodeApp, dmlPeer }, testInfo) => {
+        test(`case 1 + 2 (${surface.name}): long statement offers no Execute Anyway before the full text, Enter reviews, review prompt persists, nothing runs before review`, async ({ page, vscodeApp, dmlPeer }, testInfo) => {
+            test.setTimeout(240_000);
             const session = await surface.open(page, vscodeApp, dmlPeer, testInfo);
-            const mark = lastSeq(dmlPeer);
-            const run = await session.run(LONG_SQL);
+            let mark = lastSeq(dmlPeer);
+            let run = await session.run(LONG_SQL);
             const sent = await sentSql(dmlPeer, mark);
             observe(testInfo, 'sent statement equals the intended text', sent === LONG_SQL);
             const review = await readDialog(page);
@@ -541,11 +636,11 @@ for (const surface of [dataExplorer, notebook]) {
             expect(firstLabels).not.toContain(EXECUTE);
             expect(review.detail).toContain('END_MARKER');
             expect(review.detail).not.toContain('MIDDLE_MARKER');
+            expectSafeDefault(review, testInfo, true);
 
-            await clickDialogButton(page, SHOW);
-            await expect(page.getByRole('tab', { name: /DML to confirm/ }).first()).toBeVisible();
+            // Real Enter on the first dialog opens the full statement and the review prompt.
+            await expectEnterOpensReview(page, dmlPeer, mark, testInfo);
             await expect(quickInput(page)).toBeVisible();
-            await expect(quickRows(page).filter({ hasText: CONTINUE })).toBeVisible();
             observe(testInfo, 'review prompt title', await quickInput(page).locator('.quick-input-title').innerText());
 
             // Focus moves to the opened statement; the review prompt must stay until answered.
@@ -564,13 +659,40 @@ for (const surface of [dataExplorer, notebook]) {
             const confirm = await readDialog(page);
             observe(testInfo, 'long statement dialog after review', confirm);
             expect(confirm.buttons.map(button => button.label)).toEqual(expect.arrayContaining([SHOW, EXECUTE]));
-            expectExecuteNotDefault(confirm, testInfo);
+            expectSafeDefault(confirm, testInfo, false);
+            // Real Enter on the dialog that now offers Execute Anyway still takes the safe path.
+            await expectEnterOpensReview(page, dmlPeer, mark, testInfo);
+            await quickRows(page).filter({ hasText: CONTINUE }).first().click();
+            await readDialog(page);
             await clickDialogButton(page, 'Cancel');
             await expect.poll(() => run.outcome(), { timeout: 15_000 }).toContain('No records were changed');
             await page.waitForTimeout(1_000);
             const counts = dispatches(dmlPeer, mark);
             observe(testInfo, 'dispatches', counts);
             expect(counts).toEqual({ unconfirmed: 1, confirmed: 0, cancelRequests: 0 });
+
+            // Positive control for the long statement: the one confirmed request reaches the peer
+            // only after the full statement was opened and the review prompt was shown.
+            mark = lastSeq(dmlPeer);
+            run = await session.run(LONG_SQL);
+            const gate = await readDialog(page);
+            expect(gate.buttons.map(button => button.label)).not.toContain(EXECUTE);
+            await expectEnterOpensReview(page, dmlPeer, mark, testInfo);
+            const reviewShownAt = Date.now();
+            expect(dispatches(dmlPeer, mark).confirmed, 'no confirmed request before the review step').toBe(0);
+            await quickRows(page).filter({ hasText: CONTINUE }).first().click();
+            await readDialog(page);
+            await clickDialogButton(page, EXECUTE);
+            await expect.poll(() => dispatches(dmlPeer, mark).confirmed, { timeout: 15_000 }).toBe(1);
+            const confirmedEntry = sqlRequests(dmlPeer, mark).find(isConfirmedSql);
+            observe(testInfo, 'long positive control: confirmed request arrived after the review prompt was shown (ms)',
+                (confirmedEntry?.at ?? 0) - reviewShownAt);
+            expect(confirmedEntry?.at ?? 0, 'the confirmed request must arrive after the review step').toBeGreaterThan(reviewShownAt);
+            expect(requestDto(confirmedEntry?.params).sql).toBe(await sentSql(dmlPeer, mark));
+            await expect.poll(() => run.outcome(), { timeout: 15_000 }).toContain('affected_rows');
+            const positive = dispatches(dmlPeer, mark);
+            observe(testInfo, 'long positive control dispatches', positive);
+            expect(positive).toEqual({ unconfirmed: 1, confirmed: 1, cancelRequests: 0 });
         });
 
         test(`case 2 (${surface.name}): U+2028, U+2029 and a control character in statement and target name`, async ({ page, vscodeApp, dmlPeer }, testInfo) => {
