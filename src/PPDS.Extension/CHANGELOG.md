@@ -213,12 +213,12 @@ Complete ground-up rebuild of the extension. The new architecture uses a thin VS
 
 - Direct Dataverse API calls (now handled by daemon)
 - In-extension MSAL authentication (now managed by CLI)
-- Plugin Trace viewer (will be re-added in a future release)
-- Connection References viewer (will be re-added in a future release)
-- Environment Variables viewer (will be re-added in a future release)
-- Metadata Browser (will be re-added in a future release)
-- Web Resources viewer (will be re-added in a future release)
-- Import Job viewer (will be re-added in a future release)
+- Plugin Trace viewer (re-added in 0.7.0)
+- Connection References viewer (re-added in 0.7.0)
+- Environment Variables viewer (re-added in 0.7.0)
+- Metadata Browser (re-added in 0.7.0)
+- Web Resources viewer (re-added in 0.7.0)
+- Import Job viewer (re-added in 0.7.0)
 
 ## [0.3.4] - 2026-01-01
 
