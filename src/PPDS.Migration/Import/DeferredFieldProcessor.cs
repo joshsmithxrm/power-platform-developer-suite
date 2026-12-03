@@ -42,7 +42,7 @@ namespace PPDS.Migration.Import
         }
 
         private const string NotWrittenReason =
-            "the referenced record was not written by this import (it is not in the data, a filter skipped it, or its write failed)";
+            "the referenced record was not written by this import (it is not in the data, a filter or a skipped entity left it out, or its write failed)";
 
         /// <inheritdoc />
         public string PhaseName => "Deferred Fields";
@@ -79,7 +79,11 @@ namespace PPDS.Migration.Import
                 var updates = new List<Entity>();
                 foreach (var record in records)
                 {
-                    if (!context.IdMappings.TryGetNewId(entityName, record.Id, out var newId))
+                    // A record the entity phase did not write (a filter skipped it or its write failed)
+                    // gets no deferred update: it does not exist to be updated, and its failure is
+                    // already reported by the entity phase.
+                    if (!context.IdMappings.TryGetNewId(entityName, record.Id, out var newId)
+                        || (context.WrittenRecords != null && !context.WrittenRecords.Contains(entityName, record.Id)))
                     {
                         continue;
                     }

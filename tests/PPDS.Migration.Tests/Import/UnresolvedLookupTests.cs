@@ -239,6 +239,105 @@ public class UnresolvedLookupTests
         AssertUnresolved(result, skip, expectedRecord: _a, expectedTarget: _b);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RecordWhoseOwnFirstWriteFailed_GetsNoDeferredUpdate(bool skip)
+    {
+        // A -> B, and A's own entity-phase write is rejected. Before, A's deferred update was still sent,
+        // to a record that does not exist in the target.
+        FailEntityPhaseWriteOf(_a);
+
+        var result = await _sut.ImportAsync(CreateChainData(), CreatePlan(),
+            new ImportOptions { RespectDisablePluginsSetting = false, SkipUnresolvedLookups = skip });
+
+        _deferredWrites.Should().BeEmpty("A was not written, so there is nothing to update");
+        result.Errors.Should().NotContain(e => e.Phase == MigrationPhase.ProcessingDeferredFields);
+        result.Errors.Should().ContainSingle().Which.RecordId.Should().Be(_a, "only A's entity-phase failure is reported");
+        result.RecordsImported.Should().Be(2);
+        result.UnresolvedLookupFailures.Should().Be(0);
+        result.Warnings.Should().NotContain(w => w.Code == UnresolvedLookupSkippedCode);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RecordDroppedByRecordFilter_GetsNoDeferredUpdate(bool skip)
+    {
+        // A -> B, and a record filter skips A. Before, A's deferred update was still sent.
+        var prober = new BulkOperationProber(_bulkExecutor.Object);
+        var importer = new TieredImporter(
+            _pool.Object, _bulkExecutor.Object, Mock.Of<ICmtDataReader>(), Mock.Of<IDependencyGraphBuilder>(),
+            Mock.Of<IExecutionPlanBuilder>(), _schemaValidator.Object,
+            new DeferredFieldProcessor(_pool.Object, prober), new RelationshipProcessor(_pool.Object), prober,
+            recordFilters: new IRecordFilter[] { new SkipRecordFilter(_a) });
+
+        var result = await importer.ImportAsync(CreateChainData(), CreatePlan(),
+            new ImportOptions { RespectDisablePluginsSetting = false, SkipUnresolvedLookups = skip });
+
+        _phase1Writes.Select(e => e.Id).Should().BeEquivalentTo(new[] { _b, _c });
+        _deferredWrites.Should().BeEmpty("A was filtered out, so there is nothing to update");
+        result.Success.Should().BeTrue();
+        result.Errors.Should().BeEmpty();
+        result.Warnings.Should().NotContain(w => w.Code == UnresolvedLookupSkippedCode);
+    }
+
+    [Fact]
+    public void WrittenRecordSet_FailureWithoutRecordId_CountsNothingWritten()
+    {
+        // The executor reports an error's index relative to its batch, not to the entity's whole list.
+        // D (second batch, index 0) failed without a record ID: index 0 of the whole list is B.
+        Guid b = Guid.NewGuid(), d = Guid.NewGuid(), e = Guid.NewGuid();
+        var sent = new List<Entity> { new("account", b), new("account", d), new("account", e) };
+        var set = new WrittenRecordSet();
+
+        set.MarkWritten("account", sent, new BulkOperationResult
+        {
+            SuccessCount = 2,
+            FailureCount = 1,
+            Errors = new[] { new BulkOperationError { Index = 0, ErrorCode = -1, Message = "rejected" } }
+        });
+
+        set.Contains("account", d).Should().BeFalse("the record that failed must never count as written");
+        set.Contains("account", b).Should().BeFalse("the failure is not attributed, so no record of the write counts");
+        set.Contains("account", e).Should().BeFalse();
+    }
+
+    [Fact]
+    public void WrittenRecordSet_FewerSuccessesThanRecords_CountsNothingWritten()
+    {
+        Guid b = Guid.NewGuid(), c = Guid.NewGuid();
+        var set = new WrittenRecordSet();
+
+        set.MarkWritten("account", new List<Entity> { new("account", b), new("account", c) },
+            new BulkOperationResult { SuccessCount = 0, FailureCount = 0, Errors = Array.Empty<BulkOperationError>() });
+
+        set.Contains("account", b).Should().BeFalse();
+        set.Contains("account", c).Should().BeFalse();
+    }
+
+    [Fact]
+    public void WrittenRecordSet_RecordTwiceInTheDataFailingTwice_OtherRecordsStillWritten()
+    {
+        Guid b = Guid.NewGuid(), c = Guid.NewGuid();
+        var set = new WrittenRecordSet();
+
+        set.MarkWritten("account", new List<Entity> { new("account", b), new("account", b), new("account", c) },
+            new BulkOperationResult
+            {
+                SuccessCount = 1,
+                FailureCount = 2,
+                Errors = new[]
+                {
+                    new BulkOperationError { Index = 0, RecordId = b, ErrorCode = -1, Message = "rejected" },
+                    new BulkOperationError { Index = 1, RecordId = b, ErrorCode = -1, Message = "rejected" }
+                }
+            });
+
+        set.Contains("account", b).Should().BeFalse();
+        set.Contains("account", c).Should().BeTrue("both failures are attributed to B");
+    }
+
     private void AssertUnresolved(ImportResult result, bool skip, Guid expectedRecord, Guid expectedTarget)
     {
         var deferredErrors = result.Errors.Where(e => e.Phase == MigrationPhase.ProcessingDeferredFields).ToList();

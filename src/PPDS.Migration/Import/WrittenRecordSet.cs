@@ -16,9 +16,11 @@ namespace PPDS.Migration.Import
         private readonly ConcurrentDictionary<(string Entity, Guid Id), byte> _written = new();
 
         /// <summary>
-        /// Adds the records of one entity write that did not fail. When the result reports more
-        /// failures than it identifies by record, no record of that write is added: which ones were
-        /// written is not known, so lookups to them are treated as unresolved.
+        /// Adds the records of one entity write that did not fail. A failure is attributed to a record
+        /// only by its record ID: an error's index is relative to the batch it came from, not to
+        /// <paramref name="sent"/>. When the result reports more failures than it attributes, or fewer
+        /// successes than records not reported failed, no record of that write is added: which ones
+        /// were written is not known, so lookups to them are treated as unresolved.
         /// </summary>
         public void MarkWritten(string entityName, IReadOnlyList<Entity> sent, BulkOperationResult result)
         {
@@ -29,13 +31,20 @@ namespace PPDS.Migration.Import
                 {
                     failedIds.Add(id);
                 }
-                else if (error.Index >= 0 && error.Index < sent.Count)
+            }
+
+            // Count positions, not distinct IDs, so a record that appears twice in the data and
+            // fails twice is still attributed.
+            var failedPositions = 0;
+            foreach (var record in sent)
+            {
+                if (failedIds.Contains(record.Id))
                 {
-                    failedIds.Add(sent[error.Index].Id);
+                    failedPositions++;
                 }
             }
 
-            if (result.FailureCount > failedIds.Count)
+            if (result.FailureCount > failedPositions || result.SuccessCount < sent.Count - failedPositions)
             {
                 return;
             }

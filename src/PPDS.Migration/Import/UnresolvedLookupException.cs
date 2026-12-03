@@ -23,7 +23,7 @@ namespace PPDS.Migration.Import
         {
             var first = errors.Count > 0 ? " " + errors[0].Message : string.Empty;
             return $"Import stopped after the records were written and before any deferred lookup, file upload, " +
-                   $"state or status change or many-to-many association was applied: {errors.Count} record(s) have a " +
+                   $"state or status change, duplicate rule publication or many-to-many association was applied: {errors.Count} record(s) have a " +
                    $"lookup that could not be resolved.{first}";
         }
     }

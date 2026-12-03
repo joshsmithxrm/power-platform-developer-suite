@@ -166,7 +166,7 @@ public static class ImportCommand
     /// </summary>
     internal static Option<bool> CreateSkipUnresolvedLookupsOption() => new("--skip-unresolved-lookups")
     {
-        Description = "Leave a deferred (self-referencing or circular) lookup unset and list it as a warning when the record it references was not written by the import (not in the data, filtered out, or its write failed). " +
+        Description = "Leave a deferred (self-referencing or circular) lookup unset and list it as a warning when the record it references was not written by the import (not in the data, filtered out, in a skipped entity, or its write failed), even if it exists in the target. " +
             "Without it the record fails (exit 2); with --continue-on-error false the run then stops after the records are written, before any deferred lookup, file upload, state change or many-to-many association. " +
             "Re-running in Upsert mode after fixing the data or passing this option rewrites the same records by ID",
         DefaultValueFactory = _ => false
