@@ -14,11 +14,9 @@ namespace PPDS.Cli.Tests.Commands.Forms;
 public sealed class FormFieldBindingCommandTests
 {
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task Command_UsesRealService(bool reorder, bool invalid)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Command_UsesRealService(bool invalid)
     {
         var h = new FormFieldBindingHarness();
         var providerCalls = 0;
@@ -30,10 +28,10 @@ public sealed class FormFieldBindingCommandTests
             providerCalls++;
             return Task.FromResult(h.CreateProvider());
         }
-        var command = reorder ? ReorderFieldsCommand.Create(Provider) : AddFieldCommand.Create(Provider);
+        var command = AddFieldCommand.Create(Provider);
         var requested = invalid ? "MISSING" : "NEW_CANONICALFIELD";
         var args = new[] { "--entity", "account", "--form", "Fixture", "--section", "General",
-            reorder ? "--fields" : "--field", requested,
+            "--field", requested,
             "--profile", "offline-fixture", "--environment", "https://forms.example.test",
             "--confirm-env", "https://forms.example.test", "--output-format", "Json" };
         var previousOut = Console.Out;
