@@ -162,40 +162,25 @@ public class UserService : IUserService
         query.Criteria.AddCondition(SystemUser.Fields.DomainName, ConditionOperator.Equal, domainName);
 
         // Read every page: one page with MoreRecords set is not proof that no other user has the name (#1937).
-        var rows = new List<Entity>();
-        string? pagingCookie = null;
-        var pageNumber = 1;
-        while (true)
-        {
-            query.PageInfo = new PagingInfo
-            {
-                PageNumber = pageNumber,
-                Count = 250,
-                PagingCookie = pagingCookie
-            };
-
-            var page = await client.RetrieveMultipleAsync(query, cancellationToken);
-            rows.AddRange(page.Entities);
-
-            if (!page.MoreRecords) break;
-
-            pagingCookie = page.PagingCookie;
-            pageNumber++;
-        }
+        var rows = await NameLookupPaging.RetrieveAllAsync(client, query, cancellationToken);
 
         if (rows.Count > 1)
         {
-            // Name each match by full name and business unit; the ids go in the context, not the message (#1937).
+            // Name each match by number, full name, email, business unit and whether it is disabled, so that two
+            // users with the same full name can be told apart; the ids go in the context, not the message (#1937).
             var users = rows.Select(MapToUserInfo).ToList();
-            static string Describe(UserInfo u) => $"'{u.FullName}' in business unit '{u.BusinessUnitName}'";
+            static string Describe(UserInfo u, int number) =>
+                $"{number}. '{u.FullName}' <{u.InternalEmailAddress ?? "no email"}> in business unit '{u.BusinessUnitName}'" +
+                (u.IsDisabled ? " (disabled)" : string.Empty);
             throw new PpdsException(
                 ErrorCodes.Validation.NameMatchesMultipleRecords,
                 $"The domain name '{domainName}' matches {users.Count} users, so it does not name one user. " +
-                "Nothing was changed. Matches: " + string.Join("; ", users.Select(Describe)) + ". " +
-                "Name the user by id (the ids are in the error details).",
+                "Nothing was changed. Matches: " + string.Join("; ", users.Select((u, i) => Describe(u, i + 1))) + ". " +
+                "Name the user by id (the ids are in the error details, numbered as here).",
                 new Dictionary<string, object>
                 {
-                    [ExceptionMapper.MatchesContextKey] = string.Join("; ", users.Select(u => $"{u.Id:D} {Describe(u)}"))
+                    [ExceptionMapper.MatchesContextKey] =
+                        string.Join("; ", users.Select((u, i) => $"{u.Id:D} {Describe(u, i + 1)}"))
                 });
         }
 

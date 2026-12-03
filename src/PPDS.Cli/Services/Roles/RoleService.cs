@@ -37,9 +37,6 @@ public class RoleService : IRoleService
     private const string OrgDbOrgSettingsField = "orgdborgsettings";
     private const string OwnershipAcrossBusinessUnitsSetting = "EnableOwnershipAcrossBusinessUnits";
 
-    // Page size for name lookups, which read every page before deciding whether a name matches one record.
-    private const int LookupPageSize = 250;
-
     private static readonly Dictionary<int, string> AccessModeNames = new()
     {
         { 0, "Read-Write" },
@@ -188,9 +185,77 @@ public class RoleService : IRoleService
             "Name the role by id, or by name with --business-unit. Nothing was changed.");
         var userScope = $"in business unit '{user.BusinessUnitName}', the user's business unit";
         return new RoleResolution(
-            await ResolveCoreAsync(role, null, userBusinessUnitId, null, anyBusinessUnit: false, userScope, cancellationToken),
+            await ResolveInUsersBusinessUnitAsync(role, userBusinessUnitId, userScope, cancellationToken),
             userScope,
             RoleNameScope.UsersBusinessUnit);
+    }
+
+    /// <summary>
+    /// Resolves a role name in the user's business unit, without depending on the organization setting having been
+    /// read correctly: the name is looked up in every business unit, and the one role of the user's business unit is
+    /// used only when every role of that name elsewhere is a copy of the same root role. A different role of the same
+    /// name in another business unit (one the user could be given where record ownership across business units is on)
+    /// is refused with <see cref="ErrorCodes.Validation.NameMatchesMultipleRecords"/>, listing every match.
+    /// </summary>
+    private async Task<RoleInfo?> ResolveInUsersBusinessUnitAsync(
+        string role,
+        Guid userBusinessUnitId,
+        string userScope,
+        CancellationToken cancellationToken)
+    {
+        var query = RoleNameQuery(role);
+        var matches = await RetrieveAllAsync(query, cancellationToken);
+
+        var inUsersUnit = matches
+            .Where(m => m.GetAttributeValue<EntityReference>(Role.Fields.BusinessUnitId)?.Id == userBusinessUnitId)
+            .ToList();
+        if (inUsersUnit.Count > 1)
+        {
+            throw AmbiguousRoleName(role, userScope, inUsersUnit);
+        }
+
+        if (inUsersUnit.Count == 0)
+        {
+            return null;
+        }
+
+        var root = RootRoleId(inUsersUnit[0]);
+        if (matches.Any(m => RootRoleId(m) != root))
+        {
+            throw AmbiguousRoleName(
+                role,
+                "in different business units, and they are not all copies of one role",
+                matches);
+        }
+
+        return MapToRoleInfo(inUsersUnit[0]);
+    }
+
+    /// <summary>
+    /// The root role a role was copied from (itself for a root role). A role whose root cannot be read counts as its
+    /// own root, so it is never taken for a copy of another role.
+    /// </summary>
+    private static Guid RootRoleId(Entity role) =>
+        role.GetAttributeValue<EntityReference>(Role.Fields.ParentRootRoleId)?.Id ?? role.Id;
+
+    private static QueryExpression RoleNameQuery(string role)
+    {
+        var query = new QueryExpression(Role.EntityLogicalName)
+        {
+            ColumnSet = new ColumnSet(
+                Role.Fields.RoleId,
+                Role.Fields.Name,
+                Role.Fields.Description,
+                Role.Fields.BusinessUnitId,
+                Role.Fields.ParentRoleId,
+                Role.Fields.ParentRootRoleId,
+                Role.Fields.IsManaged,
+                Role.Fields.IsCustomizable,
+                Role.Fields.CreatedOn,
+                Role.Fields.ModifiedOn)
+        };
+        query.Criteria.AddCondition(Role.Fields.Name, ConditionOperator.Equal, role);
+        return query;
     }
 
     /// <summary>
@@ -301,20 +366,7 @@ public class RoleService : IRoleService
             return await GetByIdAsync(roleId, cancellationToken);
         }
 
-        var query = new QueryExpression(Role.EntityLogicalName)
-        {
-            ColumnSet = new ColumnSet(
-                Role.Fields.RoleId,
-                Role.Fields.Name,
-                Role.Fields.Description,
-                Role.Fields.BusinessUnitId,
-                Role.Fields.ParentRoleId,
-                Role.Fields.IsManaged,
-                Role.Fields.IsCustomizable,
-                Role.Fields.CreatedOn,
-                Role.Fields.ModifiedOn)
-        };
-        query.Criteria.AddCondition(Role.Fields.Name, ConditionOperator.Equal, role);
+        var query = RoleNameQuery(role);
 
         if (businessUnit is not null)
         {
@@ -403,31 +455,8 @@ public class RoleService : IRoleService
     /// </summary>
     private async Task<List<Entity>> RetrieveAllAsync(QueryExpression query, CancellationToken cancellationToken)
     {
-        var rows = new List<Entity>();
-        string? pagingCookie = null;
-        var pageNumber = 1;
-
         await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
-        while (true)
-        {
-            query.PageInfo = new PagingInfo
-            {
-                PageNumber = pageNumber,
-                Count = LookupPageSize,
-                PagingCookie = pagingCookie
-            };
-
-            var page = await client.RetrieveMultipleAsync(query, cancellationToken);
-            rows.AddRange(page.Entities);
-
-            if (!page.MoreRecords)
-            {
-                return rows;
-            }
-
-            pagingCookie = page.PagingCookie;
-            pageNumber++;
-        }
+        return await NameLookupPaging.RetrieveAllAsync(client, query, cancellationToken);
     }
 
     /// <summary>

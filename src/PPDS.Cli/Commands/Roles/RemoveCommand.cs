@@ -134,7 +134,7 @@ public static class RemoveCommand
             // Remove the role
             if (!globalOptions.IsJsonMode)
             {
-                Console.Error.WriteLine($"Removing role '{roleInfo.Name}' from user '{userInfo.FullName ?? userInfo.DomainName}'...");
+                Console.Error.WriteLine($"Removing role '{roleInfo.Name}' of business unit '{roleInfo.BusinessUnitName ?? "(unknown)"}' from user '{userInfo.FullName ?? userInfo.DomainName}'...");
             }
 
             await roleService.RemoveRoleAsync(userInfo.Id, roleInfo.Id, cancellationToken);
@@ -147,6 +147,7 @@ public static class RemoveCommand
                     UserName = userInfo.FullName ?? userInfo.DomainName,
                     RoleId = roleInfo.Id,
                     RoleName = roleInfo.Name,
+                    RoleBusinessUnit = roleInfo.BusinessUnitName,
                     Success = true
                 };
                 writer.WriteSuccess(output);
@@ -181,6 +182,9 @@ public static class RemoveCommand
 
         [JsonPropertyName("roleName")]
         public string RoleName { get; set; } = string.Empty;
+
+        [JsonPropertyName("roleBusinessUnit")]
+        public string? RoleBusinessUnit { get; set; }
 
         [JsonPropertyName("success")]
         public bool Success { get; set; }

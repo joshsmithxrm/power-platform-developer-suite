@@ -772,7 +772,7 @@ Manage security roles.
 | `ppds roles assign <role> --user <user>` | Assign a role to a user |
 | `ppds roles remove <role> --user <user>` | Remove a role from a user |
 
-A role is given by id or by exact name. `assign` looks a name up among the roles of the user's business unit when the environment assigns a user only roles of their own business unit (record ownership across business units off, the default), and among the roles of every business unit when it is on; `remove` looks among the roles the user holds, and `show` among root roles. `--business-unit <name or id>` narrows a name to one business unit instead (a business unit name must itself match exactly one business unit; names are unique only under one parent, so use the id otherwise). A name that matches more than one role is refused, listing the matches, and nothing is changed: name the role by id, or add `--business-unit`.
+A role is given by id or by exact name. `assign` looks a name up among the roles of the user's business unit when the environment assigns a user only roles of their own business unit (record ownership across business units off, the default), refusing it when another business unit holds a different role of that name, and among the roles of every business unit when it is on; `remove` looks among the roles the user holds, and `show` among root roles. `--business-unit <name or id>` narrows a name to one business unit instead (a business unit name must itself match exactly one business unit; names are unique only under one parent, so use the id otherwise). A name that matches more than one role is refused, listing the matches, and nothing is changed: name the role by id, or add `--business-unit`.
 
 ### `ppds plugin-traces`
 

@@ -53,7 +53,8 @@ public interface IRoleService
     /// Resolves the role to assign to <paramref name="user"/>. A role id names one role. A name must match exactly
     /// one role of <paramref name="businessUnit"/> when it is given; otherwise, where the platform assigns a user
     /// only roles of the user's own business unit (record ownership across business units off, the default),
-    /// exactly one role of the user's business unit; and where it does not, exactly one role of any business unit.
+    /// exactly one role of the user's business unit, and no different role of that name (one that is not a copy of
+    /// the same root role) in another business unit; and where it does not, exactly one role of any business unit.
     /// </summary>
     /// <param name="role">A role id or an exact role name.</param>
     /// <param name="user">The user the role is for.</param>

@@ -204,12 +204,123 @@ public sealed class RoleAssignmentLookupTests
     }
 
     [Fact]
-    public async Task Assign_NameOfRootRolesInTwoBusinessUnits_AssignsTheOneInTheUsersBusinessUnit()
+    public async Task Assign_SettingOff_NameOfTwoDifferentRootRolesInTwoUnits_RefusedListingBoth_NothingWritten()
     {
-        var (exit, _) = await Run(AssignCommand.Create, "Planner", "--user", "ann@contoso.example");
+        // East's Planner is in Ann's business unit, but West's Planner is a different role, not a copy of it: the
+        // name is refused whatever the setting says, so a misread setting can never pick one of them silently.
+        _dataverse.OwnershipAcrossBusinessUnits(false);
+
+        var (exit, output) = await Run(AssignCommand.Create, "Planner", "--user", "ann@contoso.example");
+
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
+        var error = output.RootElement.GetProperty("error");
+        Assert.Equal("Validation.NameMatchesMultipleRecords", error.GetProperty("code").GetString());
+        var message = error.GetProperty("message").GetString()!;
+        Assert.Contains("'Planner' matches 2 roles in different business units, and they are not all copies of one role", message);
+        Assert.Contains("business unit 'East'", message);
+        Assert.Contains("business unit 'West'", message);
+        Assert.Contains("--business-unit", message);
+        Assert.DoesNotMatch(GuidPattern, message);
+        var details = error.GetProperty("details").GetString()!;
+        Assert.Contains(PlannerEast.ToString("D"), details);
+        Assert.Contains(PlannerWest.ToString("D"), details);
+        _dataverse.AssertNoWrites();
+    }
+
+    [Theory]
+    [InlineData("<OrgSettings xmlns=\"urn:x\"><EnableOwnershipAcrossBusinessUnits>true</EnableOwnershipAcrossBusinessUnits></OrgSettings>")]
+    [InlineData("<OrgSettings><enableownershipacrossbusinessunits>true</enableownershipacrossbusinessunits></OrgSettings>")]
+    [InlineData("<OrgSettings><Features><EnableOwnershipAcrossBusinessUnits>true</EnableOwnershipAcrossBusinessUnits></Features></OrgSettings>")]
+    [InlineData("<OrgSettings><EnableRecordOwnershipAcrossBusinessUnits>true</EnableRecordOwnershipAcrossBusinessUnits></OrgSettings>")]
+    public async Task Assign_SettingStoredInAShapeNotRead_NameOfTwoDifferentRoles_StillRefused_NothingWritten(string settings)
+    {
+        // Each shape is read as "off" (the setting's name and storage are unverified offline); with a different role of
+        // the same name in another business unit, assign must refuse rather than pick the user's business unit's one.
+        _dataverse.OrgDbOrgSettings(settings);
+
+        var (exit, output) = await Run(AssignCommand.Create, "Planner", "--user", "ann@contoso.example");
+
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
+        Assert.Equal("Validation.NameMatchesMultipleRecords",
+            output.RootElement.GetProperty("error").GetProperty("code").GetString());
+        _dataverse.AssertNoWrites();
+    }
+
+    [Fact]
+    public async Task Assign_Success_OutputNamesTheBusinessUnitOfTheRoleAssigned()
+    {
+        var (exit, output) = await Run(AssignCommand.Create, "Auditor", "--user", "ann@contoso.example");
 
         Assert.Equal(ExitCodes.Success, exit);
-        Assert.Equal([("associate", Ann, PlannerEast)], _dataverse.Writes);
+        var data = output.RootElement.GetProperty("data");
+        Assert.Equal(AuditorInEast, data.GetProperty("roleId").GetGuid());
+        Assert.Equal("East", data.GetProperty("roleBusinessUnit").GetString());
+    }
+
+    [Fact]
+    public async Task Remove_Success_OutputNamesTheBusinessUnitOfTheRoleRemoved()
+    {
+        var (exit, output) = await Run(RemoveCommand.Create, "Reviewer", "--user", "ann@contoso.example");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        var data = output.RootElement.GetProperty("data");
+        Assert.Equal(ReviewerNorthEast, data.GetProperty("roleId").GetGuid());
+        Assert.Equal("North", data.GetProperty("roleBusinessUnit").GetString());
+    }
+
+    [Fact]
+    public async Task Assign_Success_TextOutputNamesTheBusinessUnitOfTheRoleAssigned()
+    {
+        var (exit, stderr) = await RunText(AssignCommand.Create, "Auditor", "--user", "ann@contoso.example");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Contains("Assigning role 'Auditor' of business unit 'East' to user 'Ann Example'", stderr);
+    }
+
+    [Fact]
+    public async Task Remove_Success_TextOutputNamesTheBusinessUnitOfTheRoleRemoved()
+    {
+        var (exit, stderr) = await RunText(RemoveCommand.Create, "Auditor", "--user", "ann@contoso.example");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Contains("Removing role 'Auditor' of business unit 'East' from user 'Ann Example'", stderr);
+    }
+
+    [Fact]
+    public async Task DomainNameRefusal_UsersWithTheSameFullNameAndUnit_AreToldApart_AndDisabledIsMarked()
+    {
+        _dataverse.User(Guid.Parse("c0000000-0000-0000-0000-000000000011"), "twin@contoso.example", "Twin", East, email: "twin1@contoso.example");
+        _dataverse.User(Guid.Parse("c0000000-0000-0000-0000-000000000012"), "twin@contoso.example", "Twin", East, email: "twin2@contoso.example", disabled: true);
+
+        var (exit, output) = await Run(AssignCommand.Create, "Auditor", "--user", "twin@contoso.example");
+
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
+        var message = output.RootElement.GetProperty("error").GetProperty("message").GetString()!;
+        Assert.Contains("1. 'Twin' <twin1@contoso.example> in business unit 'East'; ", message);
+        Assert.Contains("2. 'Twin' <twin2@contoso.example> in business unit 'East' (disabled)", message);
+        Assert.DoesNotMatch(GuidPattern, message);
+        var details = output.RootElement.GetProperty("error").GetProperty("details").GetString()!;
+        Assert.Contains("c0000000-0000-0000-0000-000000000012 2. 'Twin'", details);
+        _dataverse.AssertNoWrites();
+    }
+
+    [Theory]
+    [InlineData("role")]
+    [InlineData("user")]
+    public async Task Assign_PageWithNoProgress_RefusedAndNothingWritten(string which)
+    {
+        _dataverse.PageSize = 1;
+        _dataverse.StallAfterFirstPage = true;
+
+        var (exit, output) = which == "role"
+            ? await Run(AssignCommand.Create, "Auditor", "--user", Ann.ToString("D"))
+            : await Run(AssignCommand.Create, AuditorInEast.ToString("D"), "--user", "dup@contoso.example");
+
+        Assert.NotEqual(ExitCodes.Success, exit);
+        var error = output.RootElement.GetProperty("error");
+        Assert.Equal(ErrorCodes.Operation.Dependency, error.GetProperty("code").GetString());
+        Assert.Contains("Nothing was changed", error.GetProperty("message").GetString()!);
+        _dataverse.AssertNoWrites();
     }
 
     [Fact]
@@ -633,8 +744,8 @@ public sealed class RoleAssignmentLookupTests
         var error = output.RootElement.GetProperty("error");
         Assert.Equal("Validation.NameMatchesMultipleRecords", error.GetProperty("code").GetString());
         var message = error.GetProperty("message").GetString()!;
-        Assert.Contains("'Dup One' in business unit 'East'", message);
-        Assert.Contains("'Dup Two' in business unit 'West'", message);
+        Assert.Contains("1. 'Dup One' <no email> in business unit 'East'", message);
+        Assert.Contains("2. 'Dup Two' <no email> in business unit 'West'", message);
         Assert.DoesNotMatch(GuidPattern, message);
         _dataverse.AssertNoWrites();
     }
@@ -743,6 +854,30 @@ public sealed class RoleAssignmentLookupTests
             Assert.Empty(parsed.Errors);
             var exit = await parsed.InvokeAsync();
             return (exit, JsonDocument.Parse(stdout.ToString()));
+        }
+        finally
+        {
+            Console.SetOut(previousOut);
+            Console.SetError(previousError);
+        }
+    }
+
+    private async Task<(int Exit, string Stderr)> RunText(
+        Func<Func<string?, string?, GlobalOptionValues, CancellationToken, Task<ServiceProvider>>?, System.CommandLine.Command> create,
+        params string[] args)
+    {
+        var previousOut = Console.Out;
+        var previousError = Console.Error;
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        try
+        {
+            Console.SetOut(stdout);
+            Console.SetError(stderr);
+            var parsed = create(Provider).Parse(args);
+            Assert.Empty(parsed.Errors);
+            var exit = await parsed.InvokeAsync();
+            return (exit, stderr.ToString());
         }
         finally
         {
@@ -880,14 +1015,21 @@ public sealed class RoleAssignmentLookupTests
             _tables["role"].Add(role);
         }
 
-        public void User(Guid id, string domainName, string fullName, Guid businessUnitId) =>
+        public void User(Guid id, string domainName, string fullName, Guid businessUnitId, string? email = null, bool disabled = false) =>
             _tables["systemuser"].Add(new Entity("systemuser", id)
             {
                 ["systemuserid"] = id,
                 ["domainname"] = domainName,
                 ["fullname"] = fullName,
-                ["businessunitid"] = BusinessUnitReference(businessUnitId)
+                ["businessunitid"] = BusinessUnitReference(businessUnitId),
+                ["internalemailaddress"] = email,
+                ["isdisabled"] = disabled
             });
+
+        /// <summary>
+        /// When set, every page after the first is empty but still says more records follow, as a stalled server would.
+        /// </summary>
+        public bool StallAfterFirstPage { get; set; }
 
         public void Holds(Guid userId, Guid roleId) =>
             _tables["systemuserroles"].Add(new Entity("systemuserroles", Guid.NewGuid())
@@ -915,6 +1057,10 @@ public sealed class RoleAssignmentLookupTests
             var page = query.PageInfo is { PageNumber: > 1 } paging ? paging.PageNumber : 1;
             var slice = all.Skip((page - 1) * size).Take(size).ToList();
             var more = all.Count > page * size;
+            if (StallAfterFirstPage && page > 1)
+            {
+                return new EntityCollection([]) { EntityName = query.EntityName, MoreRecords = true, PagingCookie = $"<cookie page=\"{page}\" />" };
+            }
             return new EntityCollection(slice)
             {
                 EntityName = query.EntityName,

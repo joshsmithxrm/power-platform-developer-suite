@@ -22,7 +22,7 @@ public static class AssignCommand
     {
         var roleArgument = new Argument<string>("role")
         {
-            Description = "Role ID (GUID) or name. A name must match exactly one role of --business-unit when given; otherwise one role of the user's business unit, or of any business unit where the environment allows roles of other business units"
+            Description = "Role ID (GUID) or name. A name must match exactly one role of --business-unit when given; otherwise one role of the user's business unit with no different role of that name elsewhere, or one role of any business unit where the environment allows roles of other business units"
         };
 
         var userOption = new Option<string>("--user", "-u")
@@ -138,7 +138,7 @@ public static class AssignCommand
             // Assign the role
             if (!globalOptions.IsJsonMode)
             {
-                Console.Error.WriteLine($"Assigning role '{roleInfo.Name}' to user '{userInfo.FullName ?? userInfo.DomainName}'...");
+                Console.Error.WriteLine($"Assigning role '{roleInfo.Name}' of business unit '{roleInfo.BusinessUnitName ?? "(unknown)"}' to user '{userInfo.FullName ?? userInfo.DomainName}'...");
             }
 
             await roleService.AssignRoleAsync(userInfo.Id, roleInfo.Id, cancellationToken);
@@ -151,6 +151,7 @@ public static class AssignCommand
                     UserName = userInfo.FullName ?? userInfo.DomainName,
                     RoleId = roleInfo.Id,
                     RoleName = roleInfo.Name,
+                    RoleBusinessUnit = roleInfo.BusinessUnitName,
                     Success = true
                 };
                 writer.WriteSuccess(output);
@@ -185,6 +186,9 @@ public static class AssignCommand
 
         [JsonPropertyName("roleName")]
         public string RoleName { get; set; } = string.Empty;
+
+        [JsonPropertyName("roleBusinessUnit")]
+        public string? RoleBusinessUnit { get; set; }
 
         [JsonPropertyName("success")]
         public bool Success { get; set; }
