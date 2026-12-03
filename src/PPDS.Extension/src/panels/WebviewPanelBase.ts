@@ -1,7 +1,9 @@
 import * as vscode from 'vscode';
 
 import type { DaemonClient } from '../daemonClient.js';
+import type { ProfileInfo } from '../types.js';
 import { showErrorWithReport } from '../utils/errorNotify.js';
+import { profileSelector } from '../utils/profileSelector.js';
 
 import { showContextPicker } from './environmentPicker.js';
 
@@ -35,6 +37,23 @@ export abstract class WebviewPanelBase<
     protected environmentColor: string | null = null;
     protected environmentId: string | null = null;
     protected profileName: string | undefined;
+    /** True when the panel was opened for a given profile (a tree node's), which initialization keeps. */
+    private _profilePreset = false;
+
+    /**
+     * Opens the panel for `profileName` (as the daemon resolves it, see `profileSelector`) instead
+     * of the active profile. Call from the constructor; `initializePanel` keeps it (#1727).
+     */
+    protected presetProfile(profileName: string | undefined): void {
+        if (!profileName) return;
+        this.profileName = profileName;
+        this._profilePreset = true;
+    }
+
+    /** True when the panel was opened for a given profile rather than the active one. */
+    protected get isProfilePreset(): boolean {
+        return this._profilePreset;
+    }
 
     /** Human-readable panel label for the title bar (e.g., "Import Jobs"). */
     protected abstract readonly panelLabel: string;
@@ -193,15 +212,24 @@ export abstract class WebviewPanelBase<
     protected async initializePanel(daemon: DaemonClient, panelId: number, multipleInstances: boolean): Promise<void> {
         try {
             const list = await daemon.authList();
-            const active = list.profiles.find(p => p.isActive);
-            this.profileName = active?.name ?? (active ? `Profile ${active.index}` : list.activeProfile ?? undefined);
-            const env = active?.environment ?? null;
+            // The panel's own profile: the one it was opened for (#1727), otherwise the active one.
+            let own: ProfileInfo | undefined;
+            if (this._profilePreset) {
+                own = list.profiles.find(p => profileSelector(p) === this.profileName);
+            } else {
+                own = list.profiles.find(p => p.isActive);
+                this.profileName = own?.name ?? (own ? `Profile ${own.index}` : list.activeProfile ?? undefined);
+            }
+            const env = own?.environment ?? null;
             if (!this.environmentUrl && env?.url) {
                 this.environmentUrl = env.url;
                 this.environmentDisplayName = env.displayName || env.url;
             }
             this.environmentType = null;
-            if (env?.environmentId) {
+            // The profile's saved environment id is used only when it is this panel's environment;
+            // otherwise the id is looked up by the panel's own URL (#1826).
+            const normalise = (u: string | undefined): string | undefined => u?.replace(/\/+$/, '').toLowerCase();
+            if (env?.environmentId && normalise(env.url) === normalise(this.environmentUrl)) {
                 this.environmentId = env.environmentId;
             } else {
                 this.environmentId = await this.resolveEnvironmentId(daemon);

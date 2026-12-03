@@ -490,6 +490,25 @@ describe('WebResourceFileSystemProvider', () => {
 
             expect(daemon.webResourcesGet).toHaveBeenCalledWith('wr-1', false, 'https://xyz.crm.dynamics.com');
         });
+
+        it('keeps two environments apart: a document of one is saved to its own URL after the other registers (#1826)', async () => {
+            const daemon = makeDaemon();
+            daemon.webResourcesUpdate.mockResolvedValue(undefined);
+            daemon.webResourcesGetModifiedOn.mockResolvedValue({ modifiedOn: '2026-01-02' });
+            mockShowInformationMessage.mockResolvedValue(undefined);
+            const fsp = new WebResourceFileSystemProvider(daemon as any);
+            // Panel for X, then a second panel for Y; the same solution-deployed resource id exists in both.
+            fsp.registerEnvironment('env-x', 'https://x.crm.dynamics.com');
+            fsp.registerEnvironment('env-y', 'https://y.crm.dynamics.com');
+
+            await fsp.writeFile(makeUri('/env-x/wr-1/file.js') as any, new TextEncoder().encode('for x'));
+            await fsp.writeFile(makeUri('/env-y/wr-1/file.js') as any, new TextEncoder().encode('for y'));
+
+            expect(daemon.webResourcesUpdate.mock.calls).toEqual([
+                ['wr-1', 'for x', 'https://x.crm.dynamics.com'],
+                ['wr-1', 'for y', 'https://y.crm.dynamics.com'],
+            ]);
+        });
     });
 
     // ── dispose ─────────────────────────────────────────────────────────

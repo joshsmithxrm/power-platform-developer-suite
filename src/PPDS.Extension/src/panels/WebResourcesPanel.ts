@@ -55,13 +55,14 @@ export class WebResourcesPanel extends WebviewPanelBase<WebResourcesPanelWebview
         envUrl?: string,
         envDisplayName?: string,
         fsp?: WebResourceFileSystemProvider,
+        profileName?: string,
     ): WebResourcesPanel {
         if (WebResourcesPanel.instances.length >= WebResourcesPanel.MAX_PANELS) {
             const oldest = WebResourcesPanel.instances[0];
             oldest.panel?.reveal();
             return oldest;
         }
-        const panel = new WebResourcesPanel(extensionUri, daemon, context, envUrl, envDisplayName, fsp);
+        const panel = new WebResourcesPanel(extensionUri, daemon, context, envUrl, envDisplayName, fsp, profileName);
         return panel;
     }
 
@@ -72,6 +73,7 @@ export class WebResourcesPanel extends WebviewPanelBase<WebResourcesPanelWebview
         initialEnvUrl?: string,
         initialEnvDisplayName?: string,
         fsp?: WebResourceFileSystemProvider,
+        initialProfileName?: string,
     ) {
         super();
         this.fsp = fsp;
@@ -80,6 +82,7 @@ export class WebResourcesPanel extends WebviewPanelBase<WebResourcesPanelWebview
             this.environmentUrl = initialEnvUrl;
             this.environmentDisplayName = initialEnvDisplayName ?? initialEnvUrl;
         }
+        this.presetProfile(initialProfileName);
 
         // Restore persisted filter state
         this.solutionId = this.context.globalState.get<string | null>('ppds.webResources.solutionId', null);

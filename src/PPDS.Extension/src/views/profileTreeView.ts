@@ -3,6 +3,7 @@ import * as vscode from 'vscode';
 import type { DaemonClient } from '../daemonClient.js';
 import { RpcTimeoutError, withRpcTimeout } from '../daemonClient.js';
 import type { ProfileInfo } from '../types.js';
+import { profileSelector } from '../utils/profileSelector.js';
 
 type ProfileTreeElement = ProfileTreeItem | EnvironmentTreeItem | ManualUrlTreeItem | ErrorTreeItem;
 
@@ -53,6 +54,11 @@ export class EnvironmentTreeItem extends vscode.TreeItem {
         public readonly envEnvironmentId: string | null,
         public readonly isActive: boolean,
         public readonly source: string,
+        /**
+         * The profile this node is listed under, as the daemon resolves it (`profileSelector`).
+         * Panels opened from the node use this profile, not whichever profile is active (#1727).
+         */
+        public readonly profileName?: string,
     ) {
         super(envDisplayName, vscode.TreeItemCollapsibleState.None);
 
@@ -226,6 +232,7 @@ export class ProfileTreeDataProvider
     private async getEnvironments(profile: ProfileInfo): Promise<ProfileTreeElement[]> {
         const items: ProfileTreeElement[] = [];
         const savedUrl = profile.environment?.url?.replace(/\/+$/, '').toLowerCase();
+        const owner = profileSelector(profile);
 
         // For the active profile, env/list returns discovered + configured (merged by daemon).
         // For non-active profiles, we can only show the saved environment.
@@ -245,6 +252,7 @@ export class ProfileTreeDataProvider
                         env.environmentId,
                         isDefault,
                         env.source,
+                        owner,
                     ));
                 }
 
@@ -256,6 +264,7 @@ export class ProfileTreeDataProvider
                         profile.environment!.environmentId ?? null,
                         true,
                         'saved',
+                        owner,
                     ));
                 }
             } catch (err) {
@@ -270,6 +279,7 @@ export class ProfileTreeDataProvider
                         profile.environment.environmentId ?? null,
                         true,
                         'saved',
+                        owner,
                     ));
                 }
             }
@@ -284,6 +294,7 @@ export class ProfileTreeDataProvider
                     profile.environment.environmentId ?? null,
                     true,
                     'saved',
+                    owner,
                 ));
             }
             items.push(new ManualUrlTreeItem());
