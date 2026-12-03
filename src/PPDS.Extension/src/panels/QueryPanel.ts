@@ -506,14 +506,19 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
                 // this request. A confirmed request still says it was submitted, in a separate notice;
                 // the daemon's answer is read: it can show the request was rejected before execution.
                 if (isConfirmed) {
-                    const note = answeredFor === 'replaced' ? 'A newer execution replaced it.' : 'The Data Explorer panel was closed.';
+                    const note = answeredFor === 'replaced'
+                        ? `It was sent to ${targetName}; a newer execution replaced it.`
+                        : `It was sent to ${targetName}; the Data Explorer panel was closed.`;
                     void vscode.window.showWarningMessage(`Data Explorer: ${describeCancelledConfirmedError(error, note)}`);
                 }
                 return;
             }
+            // Said whenever the answer to a confirmed request is shown under a target it did not run on.
+            const switchedNote = `This answer is for ${targetName}: the panel's environment or profile changed while the confirmed statement ran.`;
             if (token.isCancellationRequested) {
                 if (isConfirmed) {
-                    this.postMessage({ command: 'queryError', error: describeCancelledConfirmedError(error) });
+                    const text = describeCancelledConfirmedError(error);
+                    this.postMessage({ command: 'queryError', error: answeredFor === 'switched' ? `${text}\n${switchedNote}` : text });
                 } else {
                     this.postMessage({ command: 'queryCancelled' });
                 }
@@ -528,7 +533,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
                 const outcome = refusal ?? `${msg}${dmlMayHaveApplied(error) ? `\n${SUBMITTED_MAY_HAVE_APPLIED}` : ''}`;
                 this.postMessage({
                     command: 'queryError',
-                    error: isConfirmed ? `${outcome}\nThis answer is for ${targetName}: the panel's environment or profile changed while the confirmed statement ran.` : SWITCHED_NOT_SHOWN,
+                    error: isConfirmed ? `${outcome}\n${switchedNote}` : SWITCHED_NOT_SHOWN,
                 });
                 return;
             }
@@ -597,7 +602,9 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
             return;
         }
         if (!confirmedResult) return;
-        const note = owner === 'replaced' ? 'A newer execution replaced it, so its result is not shown.' : 'The Data Explorer panel was closed, so its result is not shown.';
+        const note = owner === 'replaced'
+            ? `It ran on ${targetName}; a newer execution replaced it, so its result is not shown.`
+            : `It ran on ${targetName}; the Data Explorer panel was closed, so its result is not shown.`;
         void vscode.window.showWarningMessage(`Data Explorer: ${describeUnshownConfirmedResult(confirmedResult, note)}`);
     }
 

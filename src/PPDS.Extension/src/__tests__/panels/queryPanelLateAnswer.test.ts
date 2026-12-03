@@ -164,7 +164,7 @@ describe('Data Explorer: an answer that arrives after a newer execution started'
         expect(panel.lastSql).toBe(SECOND);
         expect(panel.lastWasConfirmedDml).toBe(false);
         expect(host.warning).toHaveBeenLastCalledWith(
-            'Data Explorer: The confirmed statement completed: 3 row(s) affected. A newer execution replaced it, so its result is not shown.');
+            'Data Explorer: The confirmed statement completed: 3 row(s) affected. It ran on Target Env; a newer execution replaced it, so its result is not shown.');
     });
 
     it('the late result of a confirmed DML statement with failed rows says so in the notification', async () => {
@@ -177,7 +177,7 @@ describe('Data Explorer: an answer that arrives after a newer execution started'
         held.answer().resolve(response({ success: false, records: [], affectedRows: 1, failedRows: 2, dmlError: 'Record is locked.' }));
         await first;
         const notice: string = host.warning.mock.calls.at(-1)![0];
-        expect(notice).toContain('The confirmed statement ran with failures. A newer execution replaced it, so its result is not shown.');
+        expect(notice).toContain('The confirmed statement ran with failures. It ran on Target Env; a newer execution replaced it, so its result is not shown.');
         expect(notice).toContain('DML failed: 2 row(s) failed, 1 row(s) succeeded.\nRecord is locked.');
         expect(notice).toContain('Check the data before running it again.');
     });
@@ -293,6 +293,34 @@ describe('Data Explorer: an answer that arrives after the panel switched environ
         expect(panel.lastSql).toBeUndefined();
     });
 
+    it('a cancelled confirmed DML statement answered after the switch names the environment it was sent to', async () => {
+        const { panel, daemon, posted } = setupPanel();
+        const held = holdAnswer(daemon, DML);
+        host.warning.mockResolvedValue(CONFIRM);
+        const first = panel.handleMessage({ command: 'executeQuery', sql: DML, language: 'sql' });
+        await vi.waitFor(() => expect(held.sent()).toBe(true));
+        await panel.handleMessage({ command: 'cancelQuery' });
+        await switchTo(panel, OTHER_ENV);
+        held.answer().reject(new ResponseError(-32800, 'The request was cancelled.'));
+        await first;
+        const final = posted().at(-1);
+        expect(final.command).toBe('queryError');
+        expect(final.error).toContain('Cancelled after the confirmed statement was submitted: records may already have been changed.');
+        expect(final.error).toContain('Daemon: The request was cancelled.');
+        expect(final.error).toMatch(/\nThis answer is for Target Env: the panel's environment or profile changed while the confirmed statement ran\.$/);
+    });
+
+    it('in a panel opened from a notebook, picking the same environment and profile releases the pinned profile, so the answer is not shown', async () => {
+        const { panel, daemon, posted } = setupPanel(true);
+        const held = holdAnswer(daemon, FIRST);
+        const first = panel.handleMessage({ command: 'executeQuery', sql: FIRST, language: 'sql' });
+        await vi.waitFor(() => expect(held.sent()).toBe(true));
+        await switchTo(panel, { url: ENV, profileName: 'p', displayName: 'Target Env' });
+        held.answer().resolve(response());
+        await first;
+        expect(posted().at(-1)).toEqual({ command: 'queryError', error: NOT_SHOWN });
+    });
+
     it('the late success of a confirmed DML statement says it completed on the previous environment, without its result', async () => {
         const { panel, daemon, posted } = setupPanel();
         const held = holdAnswer(daemon, DML);
@@ -354,7 +382,7 @@ describe('Data Explorer: an answer that arrives after the panel was closed', () 
         held.answer().resolve(response({ records: [{ affected_rows: 2, failed_rows: 0 }] }));
         await first;
         expect(host.warning).toHaveBeenLastCalledWith(
-            'Data Explorer: The confirmed statement completed: 2 row(s) affected. The Data Explorer panel was closed, so its result is not shown.');
+            'Data Explorer: The confirmed statement completed: 2 row(s) affected. It ran on Target Env; the Data Explorer panel was closed, so its result is not shown.');
     });
 
     it('the late error of a confirmed DML statement still says records may have changed', async () => {
@@ -367,7 +395,7 @@ describe('Data Explorer: an answer that arrives after the panel was closed', () 
         held.answer().reject(new ResponseError(-32800, 'The request was cancelled.'));
         await first;
         const notice: string = host.warning.mock.calls.at(-1)![0];
-        expect(notice).toContain('Data Explorer: Cancelled after the confirmed statement was submitted: records may already have been changed. The Data Explorer panel was closed.');
+        expect(notice).toContain('Data Explorer: Cancelled after the confirmed statement was submitted: records may already have been changed. It was sent to Target Env; the Data Explorer panel was closed.');
         expect(notice).toContain('Daemon: The request was cancelled.');
     });
 });
