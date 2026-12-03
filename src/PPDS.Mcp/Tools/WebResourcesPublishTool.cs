@@ -37,7 +37,7 @@ public sealed class WebResourcesPublishTool : McpToolBase
         {
             if (Context.IsReadOnly)
             {
-                throw new InvalidOperationException(
+                throw ReadOnlyRefusal(
                     "Cannot publish web resources: this MCP session is read-only.");
             }
 

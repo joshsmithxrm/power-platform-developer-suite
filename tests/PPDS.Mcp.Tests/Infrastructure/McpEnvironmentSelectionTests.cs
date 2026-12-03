@@ -147,6 +147,27 @@ public sealed class McpEnvironmentSelectionTests
     }
 
     [Fact]
+    public async Task UnknownName_IsEnvironmentNotFound_NotInternal()
+    {
+        // #1719: a name no discovered environment matches is reported as not found, not as Operation.Internal.
+        using var fixture = new Fixture();
+        fixture.Profile.AuthMethod = AuthMethod.InteractiveBrowser;
+        fixture.Discovered = [new() { FriendlyName = "Next QA", UniqueName = "next-qa", ApiUrl = Next }];
+        using var context = await fixture.CreateAsync(new() { AllowedEnvironments = [Next] });
+
+        var action = () => new EnvSelectTool(context).ExecuteAsync("zzz");
+
+        var ex = (await action.Should().ThrowAsync<McpException>()).Which;
+        using var payload = System.Text.Json.JsonDocument.Parse(ex.Message);
+        payload.RootElement.GetProperty("errorCode").GetString().Should().Be("Connection.EnvironmentNotFound");
+        payload.RootElement.GetProperty("userMessage").GetString().Should()
+            .Be("Environment 'zzz' not found. Use ppds_env_list to see available environments.");
+        fixture.DiscoveryCalls.Should().Be(1);
+        fixture.DirectCalls.Should().Be(0);
+        (await context.GetActiveProfileAsync()).Environment!.Url.Should().Be(Initial);
+    }
+
+    [Fact]
     public async Task UnsupportedNameAuthentication_DoesNotResolve()
     {
         using var fixture = new Fixture();
