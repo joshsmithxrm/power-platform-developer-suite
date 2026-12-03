@@ -301,58 +301,16 @@ public sealed class TabManagerTests : IDisposable
         Assert.Equal("ProfileA", _manager.Tabs[0].ProfileName);
     }
 
-    // #1824: choosing a profile never changes an open tab's profile or environment; the profile gets a tab of its own.
-
     [Fact]
-    public void PlanProfileSwitch_NoTabs_ChangesNothingButTheDefault()
+    public void IndexOf_FindsTheTabShowingTheScreen()
     {
-        Assert.Equal(ProfileSwitchAction.NoTabs, _manager.PlanProfileSwitch("ProfileB", "https://prod.crm.dynamics.com").Action);
-    }
+        var first = new StubScreen(_session);
+        var second = new StubScreen(_session);
+        _manager.AddTab(first, "https://dev.crm.dynamics.com", "DEV");
+        _manager.AddTab(second, "https://prod.crm.dynamics.com", "PROD");
 
-    [Fact]
-    public void PlanProfileSwitch_ToAnotherProfile_OpensATab_AndLeavesTheOpenTabAsItWas()
-    {
-        _manager.AddTab(new StubScreen(_session), "https://dev.crm.dynamics.com", "DEV", "ProfileA", "a@contoso.com");
-        var before = _manager.Tabs[0];
-        var changes = 0;
-        _manager.TabsChanged += () => changes++;
-        _manager.ActiveTabChanged += () => changes++;
-
-        var plan = _manager.PlanProfileSwitch("ProfileB", "https://prod.crm.dynamics.com");
-
-        Assert.Equal(ProfileSwitchAction.OpenTab, plan.Action);
-        Assert.Equal(before, _manager.Tabs[0]);
-        Assert.Equal(0, changes);
-    }
-
-    [Fact]
-    public void PlanProfileSwitch_SameEnvironment_OtherProfile_OpensATab()
-    {
-        _manager.AddTab(new StubScreen(_session), "https://dev.crm.dynamics.com", "DEV", "ProfileA");
-
-        Assert.Equal(ProfileSwitchAction.OpenTab, _manager.PlanProfileSwitch("ProfileB", "https://dev.crm.dynamics.com").Action);
-    }
-
-    [Fact]
-    public void PlanProfileSwitch_ATabForTheProfileAndEnvironmentIsOpen_ActivatesIt()
-    {
-        _manager.AddTab(new StubScreen(_session), "https://prod.crm.dynamics.com", "PROD", "ProfileB");
-        _manager.AddTab(new StubScreen(_session), "https://dev.crm.dynamics.com", "DEV", "ProfileA");
-
-        var plan = _manager.PlanProfileSwitch("ProfileB", "https://PROD.crm.dynamics.com");
-
-        Assert.Equal(ProfileSwitchAction.ActivateTab, plan.Action);
-        Assert.Equal(0, plan.TabIndex);
-    }
-
-    [Fact]
-    public void PlanProfileSwitch_ProfileWithoutEnvironment_KeepsTheTabs()
-    {
-        _manager.AddTab(new StubScreen(_session), "https://dev.crm.dynamics.com", "DEV", "ProfileA");
-
-        Assert.Equal(ProfileSwitchAction.KeepTabs, _manager.PlanProfileSwitch("ProfileB", null).Action);
-        Assert.Equal("https://dev.crm.dynamics.com", _manager.Tabs[0].EnvironmentUrl);
-        Assert.Equal("ProfileA", _manager.Tabs[0].ProfileName);
+        Assert.Equal(1, _manager.IndexOf(second));
+        Assert.Equal(-1, _manager.IndexOf(new StubScreen(_session)));
     }
 
     [Fact]

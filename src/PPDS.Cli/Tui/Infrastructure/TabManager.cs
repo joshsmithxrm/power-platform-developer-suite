@@ -55,29 +55,56 @@ internal sealed class TabManager : ITuiStateCapture<TabManagerState>, IDisposabl
     }
 
     /// <summary>
-    /// Decides what choosing a profile does with the open tabs. A tab never changes its profile or environment,
-    /// so that what it shows is what its queries and writes run on (#1824): the profile gets a tab of its own.
+    /// Adds a tab for the screen and makes it active. The tab shows the screen's own environment, profile and the
+    /// identity of that profile (#1824); a screen that is not a <see cref="TuiScreenBase"/> shows the session's.
+    /// Every way of opening a tab goes through here.
     /// </summary>
-    /// <param name="profileName">The chosen profile's display identifier.</param>
-    /// <param name="environmentUrl">The chosen profile's environment, or null when it has none.</param>
-    public ProfileSwitchPlan PlanProfileSwitch(string profileName, string? environmentUrl)
+    public void AddScreen(ITuiScreen screen, InteractiveSession session)
     {
-        if (_tabs.Count == 0)
-            return new ProfileSwitchPlan(ProfileSwitchAction.NoTabs, -1);
+        ArgumentNullException.ThrowIfNull(screen);
+        ArgumentNullException.ThrowIfNull(session);
 
-        if (environmentUrl == null)
-            return new ProfileSwitchPlan(ProfileSwitchAction.KeepTabs, -1);
-
-        for (int i = 0; i < _tabs.Count; i++)
+        if (screen is TuiScreenBase screenBase)
         {
-            if (string.Equals(_tabs[i].EnvironmentUrl, environmentUrl, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(_tabs[i].ProfileName, profileName, StringComparison.OrdinalIgnoreCase))
-            {
-                return new ProfileSwitchPlan(ProfileSwitchAction.ActivateTab, i);
-            }
+            AddTab(
+                screen,
+                screenBase.EnvironmentUrl,
+                screenBase.EnvironmentDisplayName,
+                screenBase.ProfileName,
+                screenBase.ProfileIdentityDisplay);
+            return;
         }
 
-        return new ProfileSwitchPlan(ProfileSwitchAction.OpenTab, -1);
+        var profile = session.DefaultProfile;
+        AddTab(screen, session.CurrentEnvironmentUrl, session.CurrentEnvironmentDisplayName, profile.Name, profile.IdentityDisplay);
+    }
+
+    /// <summary>
+    /// Shows the active tab's profile, identity and environment in the status bar. The shell calls this whenever the
+    /// active tab changes.
+    /// </summary>
+    public void ShowActiveTabIn(InteractiveSession session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var tab = ActiveTab;
+        if (tab == null)
+            return;
+
+        session.UpdateDisplayedProfile(tab.ProfileName, tab.ProfileIdentity);
+        session.UpdateDisplayedEnvironment(tab.EnvironmentUrl, tab.EnvironmentDisplayName);
+    }
+
+    /// <summary>
+    /// The index of the tab showing the screen, or -1.
+    /// </summary>
+    public int IndexOf(ITuiScreen screen)
+    {
+        for (int i = 0; i < _tabs.Count; i++)
+        {
+            if (ReferenceEquals(_tabs[i].Screen, screen))
+                return i;
+        }
+        return -1;
     }
 
     /// <summary>
@@ -206,30 +233,6 @@ internal sealed class TabManager : ITuiStateCapture<TabManagerState>, IDisposabl
         _activeIndex = -1;
     }
 }
-
-/// <summary>
-/// What choosing a profile does with the open tabs.
-/// </summary>
-internal enum ProfileSwitchAction
-{
-    /// <summary>No tab is open; the chosen profile becomes the session default and is shown.</summary>
-    NoTabs,
-
-    /// <summary>The profile has no environment: the tabs stay as they are; new tabs use the profile.</summary>
-    KeepTabs,
-
-    /// <summary>A tab for the profile and its environment is open: activate it.</summary>
-    ActivateTab,
-
-    /// <summary>Open a new tab for the profile and its environment.</summary>
-    OpenTab,
-}
-
-/// <summary>
-/// The outcome of <see cref="TabManager.PlanProfileSwitch"/>: the action and, for <see cref="ProfileSwitchAction.ActivateTab"/>,
-/// the tab's index.
-/// </summary>
-internal readonly record struct ProfileSwitchPlan(ProfileSwitchAction Action, int TabIndex);
 
 /// <summary>
 /// Information about a single tab.

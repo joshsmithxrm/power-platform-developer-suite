@@ -10,6 +10,7 @@ using PPDS.Cli.Services.Settings;
 using PPDS.Cli.Tests.Mocks;
 using PPDS.Cli.Tests.Services.Shared;
 using PPDS.Cli.Tui;
+using PPDS.Cli.Tui.Infrastructure;
 using PPDS.Cli.Tui.Screens;
 using PPDS.Dataverse.Query;
 using Xunit;
@@ -189,10 +190,12 @@ public sealed class InteractiveSessionProfileIdentityTests : IDisposable
     }
 
     [Fact]
-    public async Task ScreenBoundToADeletedProfile_ThatWasRecreated_SaysSo_ANewTabForItIsTheNewAccount()
+    public async Task ScreenBoundToADeletedProfile_ThatWasRecreated_SaysSo_ChoosingTheProfileOpensANewTabAsTheNewAccount()
     {
         await SeedAsync();
-        using var screen = new StubScreen(_session, Url, "dev");
+        using var tabs = new TabManager(new TuiThemeService());
+        var screen = new StubScreen(_session, Url, "dev");
+        tabs.AddScreen(screen, _session);
         var alices = await screen.ProviderAsync();
 
         await DeleteAndRecreateAsync("dev", "bob@contoso.com");
@@ -201,9 +204,25 @@ public sealed class InteractiveSessionProfileIdentityTests : IDisposable
         Assert.Equal(ErrorCodes.Auth.ProfileNotFound, refused.ErrorCode);
         Assert.Equal(1, NamedCreations);
 
-        // Choosing the profile again (the status bar's profile selector) opens a tab for it (#1824): the user asking.
-        using var newTab = new StubScreen(_session, Url, "dev");
-        Assert.NotSame(alices, await newTab.ProviderAsync());
+        // Choosing "dev" again in the profile selector does not activate the tab bound to the deleted account: it
+        // signs in as another account, so a new tab opens for the new one (#1824). That is the user asking for it.
+        var dev = (await _session.GetProfileService().GetProfilesAsync()).Single(p => p.Name == "dev");
+        StubScreen? opened = null;
+        var action = await ProfileSwitchFlow.RunAsync(
+            _session,
+            tabs,
+            dev,
+            run => run(),
+            chosen =>
+            {
+                opened = new StubScreen(_session, chosen.EnvironmentUrl!, chosen.DisplayIdentifier);
+                tabs.AddScreen(opened, _session);
+            },
+            _ => { });
+
+        Assert.Equal(ProfileSwitchAction.OpenTab, action);
+        Assert.NotNull(opened);
+        Assert.NotSame(alices, await opened!.ProviderAsync());
         Assert.Equal(2, NamedCreations);
     }
 
@@ -477,7 +496,7 @@ public sealed class InteractiveSessionProfileIdentityTests : IDisposable
     private sealed class StubScreen : TuiScreenBase
     {
         public StubScreen(InteractiveSession session, string environmentUrl, string? profileName = null)
-            : base(session, environmentUrl, profileName)
+            : base(session, environmentUrl, profileName is null ? null : new TabProfile(profileName, null))
         {
         }
 

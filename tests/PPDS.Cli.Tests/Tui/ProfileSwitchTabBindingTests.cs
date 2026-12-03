@@ -1,12 +1,14 @@
 using System.IO;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Auth.Profiles;
+using PPDS.Cli.Services.Profile;
 using PPDS.Cli.Services.Query;
 using PPDS.Cli.Services.Settings;
 using PPDS.Cli.Tests.Mocks;
 using PPDS.Cli.Tui;
 using PPDS.Cli.Tui.Infrastructure;
 using PPDS.Cli.Tui.Screens;
+using PPDS.Dataverse.Query;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Tui;
@@ -15,8 +17,10 @@ namespace PPDS.Cli.Tests.Tui;
 /// Issue #1824: choosing another profile rebound the active tab in place, so the tab and status bar named the new
 /// profile and environment while the SQL screen's presenter went on running queries and confirmed writes on the old
 /// ones. A tab's profile and environment are now fixed when it is created, and choosing a profile gives it a tab of
-/// its own. <see cref="SwitchProfileAsync"/> does what the shell does when a profile is chosen
-/// (<c>TuiShell.SetActiveProfileForTabAsync</c>), which needs a Terminal.Gui driver to run itself.
+/// its own. These tests run the shell's own code: <see cref="ProfileSwitchFlow"/> (what the profile selector does),
+/// <see cref="TabManager.AddScreen"/> (every way of opening a tab) and <see cref="TabManager.ShowActiveTabIn"/>
+/// (the status bar on a tab change). Only the Terminal.Gui parts are replaced: <see cref="SqlTab"/> stands for
+/// <see cref="SqlQueryScreen"/>, built from the same base constructor, and the UI thread runs actions at once.
 /// </summary>
 [Trait("Category", "TuiUnit")]
 public sealed class ProfileSwitchTabBindingTests : IDisposable
@@ -30,6 +34,7 @@ public sealed class ProfileSwitchTabBindingTests : IDisposable
     private readonly MockServiceProviderFactory _factory;
     private readonly InteractiveSession _session;
     private readonly TabManager _tabs;
+    private readonly List<string> _messages = new();
 
     public ProfileSwitchTabBindingTests()
     {
@@ -40,6 +45,9 @@ public sealed class ProfileSwitchTabBindingTests : IDisposable
             null, _profiles.Store, _envStore,
             new TuiStateStore(Path.Combine(_profiles.TempDirectory, "tui-state.json")), _factory);
         _tabs = new TabManager(new TuiThemeService());
+
+        // As TuiShell.OnActiveTabChanged does.
+        _tabs.ActiveTabChanged += () => _tabs.ShowActiveTabIn(_session);
     }
 
     public void Dispose()
@@ -50,63 +58,73 @@ public sealed class ProfileSwitchTabBindingTests : IDisposable
         _profiles.Dispose();
     }
 
-    private static AuthProfile Account(string name, string user, string url, string envName)
+    private static AuthProfile Account(string name, string user, string? url, string? envName)
     {
         var profile = TempProfileStore.CreateTestProfile(name, environmentUrl: url, environmentName: envName);
         profile.Username = user;
         return profile;
     }
 
-    /// <summary>Profile "a" (Alice, environment A) is active; profile "b" (Bob) has environment B.</summary>
-    private async Task<SqlTab> SeedAndOpenTabOnAAsync()
+    /// <summary>
+    /// Profile "a" (Alice, environment A) is active; "b" (Bob) has environment B; "c" (Carol) has none. Starts the
+    /// session and opens the startup tab as the TUI does.
+    /// </summary>
+    private async Task<SqlTab> StartOnAAsync()
     {
         await _profiles.SeedProfilesAsync(
             "a",
             Account("a", "alice@contoso.com", UrlA, "Env A"),
-            Account("b", "bob@contoso.com", UrlB, "Env B"));
+            Account("b", "bob@contoso.com", UrlB, "Env B"),
+            Account("c", "carol@contoso.com", null, null));
         await _session.InitializeAsync();
+        return NewTab();
+    }
 
-        var tab = new SqlTab(_session, UrlA, "Env A", profileName: null);
-        AddTab(tab, "alice@contoso.com");
+    /// <summary>Ctrl+T, the Tools menu and the startup tab: a screen built with the session only.</summary>
+    private SqlTab NewTab()
+    {
+        var tab = new SqlTab(_session);
+        _tabs.AddScreen(tab, _session);
         return tab;
     }
 
-    private void AddTab(SqlTab tab, string identity)
+    /// <summary>The environment selector opening a tab on an environment no tab shows.</summary>
+    private SqlTab NewTabOnEnvironment(string url, string name)
     {
-        _tabs.AddTab(tab, tab.EnvironmentUrl, tab.EnvironmentDisplayName, tab.ProfileName, identity);
-
-        // As TuiShell.OnActiveTabChanged does: the status bar shows the active tab's profile and environment.
-        _session.UpdateDisplayedProfile(tab.ProfileName, identity);
-        _session.UpdateDisplayedEnvironment(tab.EnvironmentUrl, tab.EnvironmentDisplayName);
+        var tab = new SqlTab(_session, url, name);
+        _tabs.AddScreen(tab, _session);
+        return tab;
     }
 
-    /// <summary>What the shell does when a profile is chosen in the profile selector.</summary>
-    private async Task<SqlTab?> SwitchProfileAsync(string profile, string? url, string? envName, string identity)
+    /// <summary>Choosing a profile in the profile selector, with the summary the selector returns.</summary>
+    private async Task<(ProfileSwitchAction? Action, SqlTab? Opened)> ChooseAsync(string name)
     {
-        var tabsOpen = _tabs.TabCount > 0;
-        await _session.SetActiveProfileAsync(profile, url, envName, updateDisplay: !tabsOpen);
-
-        var plan = _tabs.PlanProfileSwitch(profile, url);
-        switch (plan.Action)
-        {
-            case ProfileSwitchAction.ActivateTab:
-                _tabs.ActivateTab(plan.TabIndex);
-                return (SqlTab)_tabs.Tabs[plan.TabIndex].Screen;
-            case ProfileSwitchAction.OpenTab:
-                var tab = new SqlTab(_session, url, envName, profile);
-                AddTab(tab, identity);
-                return tab;
-            default:
-                return null;
-        }
+        var chosen = (await _session.GetProfileService().GetProfilesAsync()).Single(p => p.Name == name);
+        SqlTab? opened = null;
+        var action = await ProfileSwitchFlow.RunAsync(
+            _session,
+            _tabs,
+            chosen,
+            run => run(),
+            profile =>
+            {
+                // As TuiShell.OpenSqlTabForProfile does.
+                opened = new SqlTab(_session, profile.EnvironmentUrl, profile.EnvironmentName, TabProfile.For(profile));
+                _tabs.AddScreen(opened, _session);
+            },
+            _messages.Add);
+        return (action, opened);
     }
 
-    /// <summary>The queries the provider for this profile and environment ran (null when it was never built).</summary>
-    private async Task<IReadOnlyList<SqlQueryRequest>> QueriesRunOnAsync(string url, string profile)
+    private async Task<FakeSqlQueryService> FakeOnAsync(string url, string profile)
     {
         var provider = await _session.GetServiceProviderAsync(url, new ProfileBinding(profile), CancellationToken.None);
-        return ((FakeSqlQueryService)provider.GetRequiredService<ISqlQueryService>()).ExecutedQueries;
+        return (FakeSqlQueryService)provider.GetRequiredService<ISqlQueryService>();
     }
+
+    /// <summary>The queries the provider for this profile and environment ran.</summary>
+    private async Task<IReadOnlyList<SqlQueryRequest>> QueriesRunOnAsync(string url, string profile) =>
+        (await FakeOnAsync(url, profile)).ExecutedQueries;
 
     private static async Task RunAsync(SqlQueryPresenter presenter, string sql)
     {
@@ -126,24 +144,26 @@ public sealed class ProfileSwitchTabBindingTests : IDisposable
     }
 
     [Fact]
-    public async Task AfterAProfileSwitch_EachTab_RunsOnTheEnvironmentAndProfileItShows()
+    public async Task AfterChoosingAProfile_EachTab_RunsOnTheEnvironmentAndProfileItShows()
     {
-        var tabA = await SeedAndOpenTabOnAAsync();
+        var tabA = await StartOnAAsync();
 
-        var tabB = await SwitchProfileAsync("b", UrlB, "Env B", "bob@contoso.com");
+        var (action, tabB) = await ChooseAsync("b");
 
         // The tab that was open still shows A, as profile "a", and runs there.
+        Assert.Equal(ProfileSwitchAction.OpenTab, action);
         Assert.NotNull(tabB);
-        Assert.NotSame(tabA, tabB);
         Assert.Equal("SQL Query - Env A", tabA.Title);
         Assert.Equal(UrlA, _tabs.Tabs[0].EnvironmentUrl);
         Assert.Equal("a", _tabs.Tabs[0].ProfileName);
         await RunAsync(tabA.Presenter, Select);
         Assert.Single(await QueriesRunOnAsync(UrlA, "a"));
 
-        // The chosen profile's tab shows B and runs there as "b".
+        // The chosen profile's tab is active, shows B, and runs there as "b"; the status bar says so.
         Assert.Equal("SQL Query - Env B", tabB!.Title);
         Assert.Same(tabB, _tabs.ActiveTab!.Screen);
+        Assert.Equal("bob@contoso.com", _session.CurrentProfileIdentity);
+        Assert.Equal(UrlB, _session.CurrentEnvironmentUrl);
         await RunAsync(tabB.Presenter, Select);
         Assert.Single(await QueriesRunOnAsync(UrlB, "b"));
 
@@ -153,31 +173,31 @@ public sealed class ProfileSwitchTabBindingTests : IDisposable
     }
 
     [Fact]
-    public async Task AConfirmedWrite_AfterAProfileSwitch_GoesToTheEnvironmentTheTabShows()
+    public async Task AConfirmedWrite_AfterChoosingAProfile_GoesToTheEnvironmentTheTabShows()
     {
-        var tabA = await SeedAndOpenTabOnAAsync();
-        await SwitchProfileAsync("b", UrlB, "Env B", "bob@contoso.com");
+        var tabA = await StartOnAAsync();
+        await ChooseAsync("b");
 
-        // The user goes back to the first tab, sees "Env A", confirms a DELETE.
+        // The user goes back to the first tab, sees "Env A" and profile a, confirms a DELETE.
         _tabs.ActivateTab(0);
         Assert.Equal("SQL Query - Env A", tabA.Title);
+        Assert.Equal("alice@contoso.com", _session.CurrentProfileIdentity);
         tabA.Presenter.ConfirmDml();
         await RunAsync(tabA.Presenter, "DELETE FROM account WHERE name = 'x'");
 
-        var onA = await QueriesRunOnAsync(UrlA, "a");
-        var write = Assert.Single(onA);
+        var write = Assert.Single(await QueriesRunOnAsync(UrlA, "a"));
         Assert.True(write.DmlSafety!.IsConfirmed);
         Assert.DoesNotContain(_factory.CreationLog, c => c.EnvironmentUrl == UrlB && c.ProfileName == "a");
     }
 
     [Fact]
-    public async Task AProfileSwitch_WhileAQueryIsRunning_LeavesThatQueryAndItsTabOnTheirEnvironment()
+    public async Task ChoosingAProfile_WhileAQueryIsRunning_LeavesThatQueryAndItsTabOnTheirEnvironment()
     {
-        var tabA = await SeedAndOpenTabOnAAsync();
+        var tabA = await StartOnAAsync();
         _factory.CreateDelay = TimeSpan.FromMilliseconds(200);
 
         var running = tabA.Presenter.ExecuteAsync(Select, CancellationToken.None);
-        await SwitchProfileAsync("b", UrlB, "Env B", "bob@contoso.com");
+        await ChooseAsync("b");
         await running;
 
         _factory.CreateDelay = TimeSpan.Zero;
@@ -187,11 +207,11 @@ public sealed class ProfileSwitchTabBindingTests : IDisposable
     }
 
     [Fact]
-    public async Task ReauthenticatingTheFirstTab_AfterAProfileSwitch_RebuildsItsOwnProfileOnItsOwnEnvironment()
+    public async Task ReauthenticatingTheFirstTab_AfterChoosingAProfile_RebuildsItsOwnProfileOnItsOwnEnvironment()
     {
-        var tabA = await SeedAndOpenTabOnAAsync();
+        var tabA = await StartOnAAsync();
         await RunAsync(tabA.Presenter, Select);
-        await SwitchProfileAsync("b", UrlB, "Env B", "bob@contoso.com");
+        await ChooseAsync("b");
         _factory.Reset();
 
         // As SqlQueryScreen.HandleReauthAndRetryAsync does, with the screen's environment and the presenter's binding.
@@ -204,62 +224,130 @@ public sealed class ProfileSwitchTabBindingTests : IDisposable
     }
 
     [Fact]
-    public async Task WhileATabIsOpen_ChoosingAProfile_NeverShowsItInTheStatusBar_BeforeItsTabIsActive()
+    public async Task ChoosingTheStartupTabsProfile_ActivatesThatTab_AlthoughTheSelectorNamesItDifferently()
     {
-        await SeedAndOpenTabOnAAsync();
+        var tabA = await StartOnAAsync();
+        var (_, tabB) = await ChooseAsync("b");
+        Assert.Same(tabB, _tabs.ActiveTab!.Screen);
+
+        // The startup tab holds "a"; the selector returns "[1] a". Both sign in as Alice.
+        var (action, opened) = await ChooseAsync("a");
+
+        Assert.Equal(ProfileSwitchAction.ActivateTab, action);
+        Assert.Null(opened);
+        Assert.Same(tabA, _tabs.ActiveTab!.Screen);
+        Assert.Equal(2, _tabs.TabCount);
+        Assert.Equal("alice@contoso.com", _session.CurrentProfileIdentity);
+        Assert.Equal(UrlA, _session.CurrentEnvironmentUrl);
+    }
+
+    [Fact]
+    public async Task ChoosingAProfileWithoutEnvironment_KeepsTheTabs_AndANewTab_ShowsAndRunsAsThatProfile()
+    {
+        var tabA = await StartOnAAsync();
+
+        var (action, opened) = await ChooseAsync("c");
+
+        Assert.Equal(ProfileSwitchAction.KeepTabs, action);
+        Assert.Null(opened);
+        Assert.Contains(_messages, m => m.Contains("[3] c has no environment", StringComparison.Ordinal));
+        Assert.Same(tabA, _tabs.ActiveTab!.Screen);
+        Assert.Equal("alice@contoso.com", _session.CurrentProfileIdentity);
+
+        // Ctrl+T: the new tab is bound to "c", so it shows Carol, in the tab and the status bar.
+        var tabC = NewTab();
+        Assert.Equal("[3] c", tabC.ProfileName);
+        Assert.Equal("carol@contoso.com", _tabs.ActiveTab!.ProfileIdentity);
+        Assert.Equal("carol@contoso.com", _session.CurrentProfileIdentity);
+        Assert.Equal("[3] c", _session.CurrentProfileName);
+        await tabC.ProviderAsync();
+        Assert.Contains(_factory.CreationLog, c => c.ProfileName == "[3] c" && c.EnvironmentUrl == UrlA);
+    }
+
+    [Fact]
+    public async Task ReturningToTheFirstTab_ThenOpeningATab_ShowsTheProfileTheNewTabRunsAs()
+    {
+        await StartOnAAsync();
+        await ChooseAsync("b");
+        _tabs.ActivateTab(0);
+        Assert.Equal("alice@contoso.com", _session.CurrentProfileIdentity);
+
+        // Ctrl+T (and the Tools menu): bound to the default profile, now "b".
+        var viaNewTab = NewTab();
+        Assert.Equal("[2] b", viaNewTab.ProfileName);
+        Assert.Equal("bob@contoso.com", _tabs.ActiveTab!.ProfileIdentity);
+        Assert.Equal("bob@contoso.com", _session.CurrentProfileIdentity);
+
+        // The environment selector, opening a tab on an environment no tab shows: also bound to "b".
+        var viaSelector = NewTabOnEnvironment("https://env-x.crm.dynamics.com", "Env X");
+        Assert.Equal("[2] b", viaSelector.ProfileName);
+        Assert.Equal("bob@contoso.com", _tabs.ActiveTab!.ProfileIdentity);
+        Assert.Equal("bob@contoso.com", _session.CurrentProfileIdentity);
+    }
+
+    [Fact]
+    public async Task RowsLoadedInATab_AreActedOnInTheEnvironmentTheyCameFrom_AfterChoosingAProfile()
+    {
+        var tabA = await StartOnAAsync();
+        var id = Guid.NewGuid().ToString();
+        (await FakeOnAsync(UrlA, "a")).NextResult = OneRow(id);
+        IReadOnlyList<IReadOnlyDictionary<string, QueryValue>>? rows = null;
+        tabA.Presenter.StreamingRowsReady += (loaded, _, _, _) => rows = loaded;
+        await RunAsync(tabA.Presenter, Select);
+        Assert.NotNull(rows);
+
+        await ChooseAsync("b");
+        _tabs.ActivateTab(0);
+
+        // Act on the loaded row: a confirmed UPDATE of that record, from the tab that shows Env A.
+        var rowId = rows![0]["accountid"].Value?.ToString();
+        Assert.Equal(id, rowId);
+        tabA.Presenter.ConfirmDml();
+        await RunAsync(tabA.Presenter, $"UPDATE account SET name = 'x' WHERE accountid = '{rowId}'");
+
+        var onA = await QueriesRunOnAsync(UrlA, "a");
+        Assert.Equal(2, onA.Count);
+        Assert.Contains(rowId!, onA[1].Sql, StringComparison.Ordinal);
+        Assert.Empty(await QueriesRunOnAsync(UrlB, "b"));
+        Assert.Empty(await QueriesRunOnAsync(UrlB, "a"));
+    }
+
+    [Fact]
+    public async Task WhileATabIsOpen_ChoosingAProfile_ChangesTheStatusBarOnlyThroughItsTab()
+    {
+        await StartOnAAsync();
         var shown = new List<string?>();
         _session.ProfileChanged += name => shown.Add(name);
-        _session.EnvironmentChanged += (url, _) => shown.Add(url);
 
-        await _session.SetActiveProfileAsync("b", UrlB, "Env B", updateDisplay: false);
+        await _session.SetActiveProfileAsync("[2] b", UrlB, "Env B", updateDisplay: false);
 
         Assert.Empty(shown);
         Assert.Equal("a", _session.CurrentProfileName);
         Assert.Equal(UrlA, _session.CurrentEnvironmentUrl);
-        Assert.Equal("b", _session.DefaultProfileName);
+        Assert.Equal(new TabProfile("[2] b", "bob@contoso.com"), _session.DefaultProfile);
     }
 
-    [Fact]
-    public async Task ChoosingTheProfileOfAnOpenTab_ActivatesThatTab()
+    private static SqlQueryResult OneRow(string id) => new()
     {
-        var tabA = await SeedAndOpenTabOnAAsync();
-        var tabB = await SwitchProfileAsync("b", UrlB, "Env B", "bob@contoso.com");
-
-        var again = await SwitchProfileAsync("a", UrlA, "Env A", "alice@contoso.com");
-
-        Assert.Same(tabA, again);
-        Assert.Same(tabA, _tabs.ActiveTab!.Screen);
-        Assert.Equal(2, _tabs.TabCount);
-        Assert.NotNull(tabB);
-    }
-
-    [Fact]
-    public async Task AScreenWithRows_KeepsActingOnTheEnvironmentItLoadedThemFrom()
-    {
-        await _profiles.SeedProfilesAsync(
-            "a",
-            Account("a", "alice@contoso.com", UrlA, "Env A"),
-            Account("b", "bob@contoso.com", UrlB, "Env B"));
-        await _session.InitializeAsync();
-        using var screen = new SqlTab(_session, UrlA, "Env A", profileName: null);
-        var loadedFrom = await screen.ProviderAsync();
-
-        await _session.SetActiveProfileAsync("b", UrlB, "Env B", updateDisplay: false);
-
-        // Every screen gets its provider from its own environment and profile at action time.
-        Assert.Same(loadedFrom, await screen.ProviderAsync());
-        Assert.Equal(UrlA, screen.EnvironmentUrl);
-        Assert.Equal("a", screen.ProfileName);
-    }
+        OriginalSql = Select,
+        TranspiledFetchXml = "<fetch><entity name='account'><attribute name='accountid'/></entity></fetch>",
+        Result = new QueryResult
+        {
+            EntityLogicalName = "account",
+            Columns = new[] { new QueryColumn { LogicalName = "accountid", DataType = QueryColumnType.Guid } },
+            Records = new[] { new Dictionary<string, QueryValue> { ["accountid"] = QueryValue.Simple(id) } },
+            Count = 1
+        }
+    };
 
     /// <summary>
-    /// A SQL tab as <see cref="SqlQueryScreen"/> builds it (its presenter takes the screen's environment and profile
-    /// binding; its title names the screen's environment), without the Terminal.Gui views.
+    /// A SQL tab as <see cref="SqlQueryScreen"/> builds it (the same base constructor; its presenter takes the
+    /// screen's environment and profile binding; its title names the screen's environment), without the views.
     /// </summary>
     private sealed class SqlTab : TuiScreenBase
     {
-        public SqlTab(InteractiveSession session, string? environmentUrl, string? environmentDisplayName, string? profileName)
-            : base(session, environmentUrl, profileName)
+        public SqlTab(InteractiveSession session, string? environmentUrl = null, string? environmentDisplayName = null, TabProfile? profile = null)
+            : base(session, environmentUrl, profile)
         {
             if (environmentDisplayName != null)
                 EnvironmentDisplayName = environmentDisplayName;

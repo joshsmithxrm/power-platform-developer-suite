@@ -40,6 +40,10 @@ internal sealed class InteractiveSession : IAsyncDisposable
     private static readonly TimeSpan DisposeTimeout = TimeSpan.FromSeconds(2);
 
     private string _profileName;
+
+    // The default profile's name and the identity shown for it, replaced together so a new tab never pairs one
+    // profile's name with another's identity (#1824).
+    private volatile TabProfile _defaultProfile;
     private readonly Action<DeviceCodeInfo>? _deviceCodeCallback;
     private readonly Func<Action<DeviceCodeInfo>?, PreAuthDialogResult>? _beforeInteractiveAuth;
     private readonly ProfileStore _profileStore;
@@ -105,6 +109,12 @@ internal sealed class InteractiveSession : IAsyncDisposable
     public string? DefaultProfileName => string.IsNullOrEmpty(_profileName) ? null : _profileName;
 
     /// <summary>
+    /// The session default profile for new tabs: its name and the identity (username or app ID) shown for it,
+    /// read together.
+    /// </summary>
+    internal TabProfile DefaultProfile => _defaultProfile;
+
+    /// <summary>
     /// Gets the identity for the currently displayed profile (username or app ID), or null if unavailable.
     /// </summary>
     public string? CurrentProfileIdentity => _displayedProfileIdentity;
@@ -135,7 +145,8 @@ internal sealed class InteractiveSession : IAsyncDisposable
         Func<Action<DeviceCodeInfo>?, PreAuthDialogResult>? beforeInteractiveAuth = null)
     {
         _profileName = profileName ?? string.Empty;
-        _profileStore = profileStore ?? throw new ArgumentNullException(nameof(profileStore));
+        _defaultProfile = new TabProfile(string.IsNullOrEmpty(profileName) ? null : profileName, null);
+        _profileStore =profileStore ?? throw new ArgumentNullException(nameof(profileStore));
         _envConfigStore = envConfigStore ?? throw new ArgumentNullException(nameof(envConfigStore));
         _tuiStateStore = tuiStateStore ?? throw new ArgumentNullException(nameof(tuiStateStore));
         _serviceProviderFactory = serviceProviderFactory ?? new ProfileBasedServiceProviderFactory();
@@ -193,6 +204,8 @@ internal sealed class InteractiveSession : IAsyncDisposable
             _profileName = profile.Name ?? collection.ActiveProfileName ?? $"[{profile.Index}]";
             TuiDebugLog.Log($"Using active profile: {_profileName}");
         }
+
+        _defaultProfile = new TabProfile(_profileName, profile.IdentityDisplay);
 
         if (profile.Environment?.Url != null)
         {
@@ -447,6 +460,25 @@ internal sealed class InteractiveSession : IAsyncDisposable
             RpcProfileIdentity.Create(builtWithout),
             RpcProfileIdentity.Create(resolvedWithout),
             StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The sign-in identity a binding stands for, without binding it: the identity it is bound to, or else the
+    /// identity of the profile its name (or the session default) leads to now; null when there is no such profile.
+    /// Two bindings with the same identity sign in as the same account, whatever name or index they were given.
+    /// </summary>
+    internal async Task<string?> GetProfileIdentityAsync(ProfileBinding binding, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(binding);
+        if (binding.Identity is { } bound)
+        {
+            return bound;
+        }
+
+        var requested = binding.ProfileName ?? (string.IsNullOrEmpty(_profileName) ? null : _profileName);
+        var collection = await _profileStore.LoadAsync(cancellationToken).ConfigureAwait(false);
+        var profile = requested is null ? collection.ActiveProfile : collection.GetByNameOrIndex(requested);
+        return profile is null ? null : RpcProfileIdentity.Create(profile);
     }
 
     /// <summary>
@@ -798,13 +830,14 @@ internal sealed class InteractiveSession : IAsyncDisposable
 
         TuiDebugLog.Log($"Switching to profile: {profileName}");
 
-        // Update the session default profile for future tabs
-        _profileName = profileName;
-
         // Load profile to get identity for status bar display
         var collection = await _profileStore.LoadAsync(cancellationToken).ConfigureAwait(false);
         var profile = collection.GetByNameOrIndex(profileName);
         var identity = profile?.IdentityDisplay;
+
+        // Update the session default profile for future tabs, with the identity shown for it
+        _profileName = profileName;
+        _defaultProfile = new TabProfile(profileName, identity);
 
         // Update displayed profile (for status bar)
         if (updateDisplay)
@@ -1028,4 +1061,14 @@ internal sealed class InteractiveSession : IAsyncDisposable
 
         public bool HasAlias(string alias) => _aliases.ContainsKey(alias);
     }
+}
+
+/// <summary>
+/// A profile as a tab is bound to it: its name (null when there is none) and the identity (username or app ID) the
+/// tab and status bar show for it (null when unknown). The name and the identity always describe the same profile.
+/// </summary>
+internal sealed record TabProfile(string? Name, string? IdentityDisplay)
+{
+    /// <summary>The profile as the profile selector returns it.</summary>
+    public static TabProfile For(ProfileSummary profile) => new(profile.DisplayIdentifier, profile.Identity);
 }

@@ -76,6 +76,12 @@ internal abstract class TuiScreenBase : ITuiScreen
     internal ProfileBinding ProfileBinding { get; }
 
     /// <summary>
+    /// The identity (username or app ID) of the profile this screen is bound to, as its tab and the status bar show
+    /// it; null when unknown. Captured with the profile, so it never names another profile's account (#1824).
+    /// </summary>
+    public string? ProfileIdentityDisplay { get; }
+
+    /// <summary>
     /// Cancellation token that fires when the screen is closed or disposed.
     /// Use this instead of CancellationToken.None for all async operations.
     /// </summary>
@@ -83,14 +89,17 @@ internal abstract class TuiScreenBase : ITuiScreen
 
     /// <param name="session">The interactive session.</param>
     /// <param name="environmentUrl">The environment to bind to (null for the session's current environment).</param>
-    /// <param name="profileName">The profile to bind to (null for the session's default profile).</param>
-    protected TuiScreenBase(InteractiveSession session, string? environmentUrl = null, string? profileName = null)
+    /// <param name="profile">The profile to bind to, with the identity to show for it (null for the session's
+    /// default profile).</param>
+    protected TuiScreenBase(InteractiveSession session, string? environmentUrl = null, TabProfile? profile = null)
     {
         Session = session ?? throw new ArgumentNullException(nameof(session));
         ErrorService = session.GetErrorService();
         EnvironmentUrl = environmentUrl ?? session.CurrentEnvironmentUrl;
         EnvironmentDisplayName = session.CurrentEnvironmentDisplayName;
-        ProfileBinding = new ProfileBinding(profileName ?? session.DefaultProfileName);
+        profile ??= session.DefaultProfile;
+        ProfileBinding = new ProfileBinding(profile.Name);
+        ProfileIdentityDisplay = profile.IdentityDisplay;
 
         Content = new View
         {
