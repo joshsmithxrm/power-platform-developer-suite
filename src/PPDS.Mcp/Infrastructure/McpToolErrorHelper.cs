@@ -67,6 +67,13 @@ public static class McpToolErrorHelper
             throw new McpException(JsonSerializer.Serialize(filePayload, SerializerOptions), McpErrorCode.InternalError);
         }
 
+        // The profiles file cannot be read: the message names the file and says what to do (#2001).
+        if (ex is PPDS.Auth.Profiles.ProfilesFileException profiles)
+        {
+            var profilesPayload = new StructuredErrorPayload { ErrorCode = profiles.ErrorCode, UserMessage = profiles.Message };
+            throw new McpException(JsonSerializer.Serialize(profilesPayload, SerializerOptions), McpErrorCode.InternalError);
+        }
+
         var payload = new StructuredErrorPayload
         {
             ErrorCode = ErrorCodes.Operation.Internal,

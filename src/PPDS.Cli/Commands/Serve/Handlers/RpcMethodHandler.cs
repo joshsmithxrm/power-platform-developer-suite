@@ -473,6 +473,18 @@ public partial class RpcMethodHandler : IDisposable
                 fileEx.ErrorCode);
             throw ToRpcException(fileEx);
         }
+        catch (ProfilesFileException profilesEx)
+        {
+            // The profiles file cannot be read: its message names the file and says what to do, so it is passed on (#2001).
+            _logger.LogDebug(
+                "rpc.end method={Method} correlationId={CorrelationId} durationMs={DurationMs} outcome=rpc-error code={Code}",
+                methodName,
+                correlationId,
+                Environment.TickCount64 - startTicks,
+                profilesEx.ErrorCode);
+            throw new RpcException(profilesEx.ErrorCode, profilesEx.Message,
+                new RpcErrorData { Code = profilesEx.ErrorCode, Message = profilesEx.Message });
+        }
         catch (OperationCanceledException)
         {
             // Cancellation is cooperative — surface as-is so StreamJsonRpc maps to the standard

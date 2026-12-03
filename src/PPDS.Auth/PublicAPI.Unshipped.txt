@@ -13,3 +13,7 @@ PPDS.Auth.Profiles.EnvironmentConfigFileException.ErrorCode.get -> string!
 PPDS.Auth.Profiles.EnvironmentConfigFileException.Field.get -> string?
 PPDS.Auth.Profiles.EnvironmentConfigFileException.FilePath.get -> string!
 const PPDS.Auth.Profiles.EnvironmentConfigFileException.Code = "Validation.EnvironmentConfigInvalid" -> string!
+PPDS.Auth.Profiles.ProfilesFileException
+PPDS.Auth.Profiles.ProfilesFileException.ErrorCode.get -> string!
+PPDS.Auth.Profiles.ProfilesFileException.FilePath.get -> string!
+const PPDS.Auth.Profiles.ProfilesFileException.Code = "Validation.ProfilesFileInvalid" -> string!

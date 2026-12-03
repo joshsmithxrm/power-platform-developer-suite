@@ -190,6 +190,12 @@ public static class ErrorCodes
         /// member name) or is not valid JSON. The message names the file, the entry and the field (#1829).
         /// </summary>
         public const string EnvironmentConfigInvalid = PPDS.Auth.Profiles.EnvironmentConfigFileException.Code;
+
+        /// <summary>
+        /// The profiles file exists but cannot be read: it is empty, cut short, not valid JSON or not the profile format.
+        /// The message names the file and says what to do; the file is left unchanged, never deleted (#2001).
+        /// </summary>
+        public const string ProfilesFileInvalid = PPDS.Auth.Profiles.ProfilesFileException.Code;
     }
 
     /// <summary>

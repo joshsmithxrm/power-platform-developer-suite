@@ -60,6 +60,7 @@ public static class ExceptionMapper
 
             // Validation/argument errors
             PPDS.Auth.Profiles.EnvironmentConfigFileException => ExitCodes.InvalidArguments,
+            PPDS.Auth.Profiles.ProfilesFileException => ExitCodes.InvalidArguments,
             ArgumentException => ExitCodes.InvalidArguments,
             ConfigurationException => ExitCodes.InvalidArguments,
 
@@ -135,6 +136,10 @@ public static class ExceptionMapper
             // The environments file holds a value PPDS cannot read (#1829)
             PPDS.Auth.Profiles.EnvironmentConfigFileException fileEx =>
                 (fileEx.ErrorCode, fileEx.Field),
+
+            // The profiles file cannot be read; it is left on disk unchanged (#2001)
+            PPDS.Auth.Profiles.ProfilesFileException profilesEx =>
+                (profilesEx.ErrorCode, null),
 
             // Configuration exceptions
             ConfigurationException configEx =>

@@ -22,6 +22,11 @@ public class ProfileStoreTests : IDisposable
         {
             File.Delete(_tempFilePath);
         }
+
+        if (File.Exists(_store.LockFilePath))
+        {
+            File.Delete(_store.LockFilePath);
+        }
     }
 
     [Fact]
