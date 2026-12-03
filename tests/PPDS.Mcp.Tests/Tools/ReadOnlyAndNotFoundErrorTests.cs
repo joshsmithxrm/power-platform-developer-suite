@@ -70,8 +70,9 @@ public sealed class ReadOnlyAndNotFoundErrorTests
         var (code, message) = Parse(ex);
         Assert.Equal(ReadOnlyCode, code);
         Assert.Equal("DML operations (INSERT, UPDATE, DELETE) are disabled. This MCP session was started with --read-only.", message);
-        // Unchanged order: this tool creates its scope (and so its connection pool) before it parses the SQL and
-        // refuses; no query executor is registered, so nothing is executed against Dataverse.
+        // Unchanged order: this tool creates its service scope before it parses the SQL and refuses. The connection
+        // pool is registered in that scope but not opened, so no sign-in, network call or Dataverse request happens
+        // before the refusal; no query executor is registered here either.
         Assert.Equal(1, fixture.ScopesCreated);
     }
 
