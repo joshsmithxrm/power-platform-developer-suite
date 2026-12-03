@@ -227,7 +227,9 @@ public static class UsersCommand
                 }
                 Console.ResetColor();
                 Console.Error.WriteLine();
-                Console.Error.WriteLine("  Usage:");
+                Console.Error.WriteLine(ambiguity == null
+                    ? "  Usage:"
+                    : "  Usage, once the ambiguous users are mapped in the file (until then their records go to the user who runs the import):");
                 Console.Error.WriteLine($"    ppds data import --data <file> --user-mapping \"{outputPath}\"");
             }
             else
@@ -268,8 +270,9 @@ public static class UsersCommand
 
         var message =
             $"{result.AmbiguousUsers.Count} source user(s) match more than one enabled target user and were left unmapped: " +
-            $"{named}{more}. Add a mapping for each to the mapping file by hand, or leave only one matching target " +
-            "user enabled and run the command again.";
+            $"{named}{more}. If you import with this mapping file as it is, their records are assigned to the user " +
+            "who runs the import. Add a mapping for each to the mapping file by hand, or leave only one matching " +
+            "target user enabled and run the command again.";
 
         var context = new Dictionary<string, object>
         {

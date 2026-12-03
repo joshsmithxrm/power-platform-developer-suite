@@ -64,8 +64,8 @@ namespace PPDS.Migration.UserMapping
                 .ToDictionary(g => g.Key, g => (IReadOnlyList<UserInfo>)g.ToList());
 
             var targetByDomain = targetUsers
-                .Where(u => !string.IsNullOrEmpty(u.DomainName))
-                .GroupBy(u => u.DomainName!.ToLowerInvariant())
+                .Where(u => !string.IsNullOrWhiteSpace(u.DomainName))
+                .GroupBy(u => DomainKey(u.DomainName!))
                 .ToDictionary(g => g.Key, g => (IReadOnlyList<UserInfo>)g.ToList());
 
             // Match users
@@ -85,8 +85,8 @@ namespace PPDS.Migration.UserMapping
                     matchedBy = "AadObjectId";
                 }
                 // Fallback to domain name
-                else if (!string.IsNullOrEmpty(sourceUser.DomainName) &&
-                         targetByDomain.TryGetValue(sourceUser.DomainName.ToLowerInvariant(), out candidates))
+                else if (!string.IsNullOrWhiteSpace(sourceUser.DomainName) &&
+                         targetByDomain.TryGetValue(DomainKey(sourceUser.DomainName!), out candidates))
                 {
                     matchedBy = "DomainName";
                 }
@@ -184,6 +184,9 @@ namespace PPDS.Migration.UserMapping
 
             _logger?.LogInformation("Wrote {Count} user mappings", result.Mappings.Count);
         }
+
+        // Domain names are compared ignoring case and surrounding white space.
+        private static string DomainKey(string domainName) => domainName.Trim().ToLowerInvariant();
 
         private static async Task<List<UserInfo>> QueryUsersAsync(
             IDataverseConnectionPool pool,

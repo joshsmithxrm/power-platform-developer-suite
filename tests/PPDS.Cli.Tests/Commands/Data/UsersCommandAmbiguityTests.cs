@@ -97,6 +97,9 @@ public class UsersCommandAmbiguityTests
         Assert.Contains("- Jane Doe (jdoe@contoso.com, business unit: Sales)", stderr);
         Assert.Contains("- Jane Doe (jdoe@contoso.com, business unit: Service)", stderr);
         Assert.Contains("Error: 1 source user(s) match more than one enabled target user and were left unmapped: Jane Doe (jdoe@contoso.com).", stderr);
+        Assert.Contains("If you import with this mapping file as it is, their records are assigned to the user who runs the import.", stderr);
+        Assert.Contains("Usage, once the ambiguous users are mapped in the file", stderr);
+        Assert.DoesNotContain("  Usage:", stderr);
         Assert.DoesNotContain("Success:", stderr);
         Assert.DoesNotContain(CandidateSales.SystemUserId.ToString(), stderr);
         Assert.DoesNotContain(CandidateService.SystemUserId.ToString(), stderr);

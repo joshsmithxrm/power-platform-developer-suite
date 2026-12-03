@@ -170,6 +170,27 @@ public class UserMappingGeneratorTests
     }
 
     [Fact]
+    public async Task GenerateAsync_DomainNamesDifferingOnlyBySurroundingSpaces_AreTheSameCandidate()
+    {
+        // A target user stored with surrounding spaces was not a candidate, so the source mapped silently to the other.
+        var source = NewUser(Guid.NewGuid(), " jdoe@contoso.com");
+        var plain = NewUser(Guid.NewGuid(), "jdoe@contoso.com");
+        var spaced = NewUser(Guid.NewGuid(), " JDoe@contoso.com ");
+        var blankSource = NewUser(Guid.NewGuid(), "   ");
+        var blankTarget = NewUser(Guid.NewGuid(), "   ");
+
+        var result = await new UserMappingGenerator().GenerateAsync(
+            SinglePage(source, blankSource).Object,
+            SinglePage(plain, spaced, blankTarget).Object);
+
+        result.Mappings.Should().BeEmpty("a blank domain name matches nothing");
+        var ambiguous = result.AmbiguousUsers.Should().ContainSingle().Subject;
+        ambiguous.Source.SystemUserId.Should().Be(source.Id);
+        ambiguous.Candidates.Select(c => c.SystemUserId).Should().BeEquivalentTo(new[] { plain.Id, spaced.Id });
+        result.UnmappedUsers.Select(u => u.SystemUserId).Should().Equal(blankSource.Id);
+    }
+
+    [Fact]
     public async Task GenerateAsync_UniqueAadObjectIdMatch_IsMapped_EvenWhenTheDomainNameIsShared()
     {
         var aadId = Guid.NewGuid();
