@@ -55,6 +55,7 @@ public class CycleImportTests
         };
         var schema = CyclePlanTests.SchemaNamed("self-referencing account in a cycle with contact");
         var target = new SimulatedTarget(schema);
+        var expectedLookups = SourceLookups(accounts.Concat(contacts));
 
         var result = await RunImportAsync(schema, target, mode, accounts, contacts);
 
@@ -66,7 +67,7 @@ public class CycleImportTests
         result.Success.Should().BeTrue(target.Report(result));
         result.RecordsImported.Should().Be(5);
         result.EntityResults.Should().HaveCount(2);
-        target.FinalLookups().Should().BeEquivalentTo(SourceLookups(accounts.Concat(contacts)), target.Report(result));
+        target.FinalLookups().Should().BeEquivalentTo(expectedLookups, target.Report(result));
     }
 
     [Theory]
@@ -88,6 +89,7 @@ public class CycleImportTests
             return Record(table.LogicalName, ids[table.LogicalName][i], $"{table.LogicalName}{i}", lookups);
         }).ToList()).ToArray();
         var target = new SimulatedTarget(schema);
+        var expectedLookups = SourceLookups(data.SelectMany(d => d));
 
         var result = await RunImportAsync(schema, target, ImportMode.Create, data);
 
@@ -101,7 +103,108 @@ public class CycleImportTests
 
         result.Success.Should().BeTrue(target.Report(result));
         result.RecordsImported.Should().Be(2 * schema.Entities.Count);
-        target.FinalLookups().Should().BeEquivalentTo(SourceLookups(data.SelectMany(d => d)), target.Report(result));
+        target.FinalLookups().Should().BeEquivalentTo(expectedLookups, target.Report(result));
+    }
+
+    [Theory]
+    [InlineData(ImportMode.Upsert)]
+    [InlineData(ImportMode.Create)]
+    public async Task Import_LookupToARecordNotInTheFile_IsSetInTheFirstWrite(ImportMode mode)
+    {
+        // Review finding M1: contact.parentcustomerid (account|contact) is a deferred column, because it can name
+        // a contact of the same import. A value that names a record outside the file (account AX, which exists in
+        // the target) must still go in the first write: the deferred phase only resolves records of this import.
+        var ax = Guid.NewGuid();
+        var c1 = Guid.NewGuid();
+        var c2 = Guid.NewGuid();
+        var contacts = new List<Entity>
+        {
+            Record("contact", c1, "C1", ("parentcustomerid", "account", ax)),
+            Record("contact", c2, "C2", ("parentcustomerid", "contact", c1))
+        };
+        var schema = CyclePlanTests.Schema(
+            CyclePlanTests.Table("contact", ("parentcustomerid", "customer", "account|contact")));
+        var target = new SimulatedTarget(schema, ("account", ax));
+        var expectedLookups = SourceLookups(contacts);
+
+        var result = await RunImportAsync(schema, target, mode, contacts);
+
+        _output.WriteLine(target.Report(result));
+        target.FirstWriteLookups("contact", c1).Should().ContainKey("parentcustomerid", target.Report(result));
+        target.FirstWriteLookups("contact", c2).Should().NotContainKey("parentcustomerid", target.Report(result));
+        AssertCleanImport(target, result, expectedLookups, recordCount: 2);
+    }
+
+    [Theory]
+    [InlineData(ImportMode.Upsert)]
+    [InlineData(ImportMode.Create)]
+    public async Task Import_SelfReferencingAccountInACycleWithContact_AndALookupOutsideTheFile_AllLookupsSet(ImportMode mode)
+    {
+        // The live scenario of the pull request: account AX exists in the target and is not in the file.
+        var ax = Guid.NewGuid();
+        var (a1, a2, a3) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var (c1, c2, c3) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var accounts = new List<Entity>
+        {
+            Record("account", a1, "A1", ("primarycontactid", "contact", c1)),
+            Record("account", a2, "A2", ("parentaccountid", "account", a1), ("primarycontactid", "contact", c2)),
+            Record("account", a3, "A3", ("parentaccountid", "account", a2))
+        };
+        var contacts = new List<Entity>
+        {
+            Record("contact", c1, "C1", ("parentcustomerid", "account", a1)),
+            Record("contact", c2, "C2", ("parentcustomerid", "contact", c1)),
+            Record("contact", c3, "C3", ("parentcustomerid", "account", ax))
+        };
+        var schema = CyclePlanTests.SchemaNamed("self-referencing account, customer lookup from contact");
+        var target = new SimulatedTarget(schema, ("account", ax));
+        var expectedLookups = SourceLookups(accounts.Concat(contacts));
+
+        var result = await RunImportAsync(schema, target, mode, accounts, contacts);
+
+        _output.WriteLine(target.Report(result));
+        target.FirstWriteLookups("contact", c3).Should().ContainKey("parentcustomerid", target.Report(result));
+        target.FirstWriteLookups("contact", c1).Should().ContainKey("parentcustomerid", "A1 is written in an earlier tier");
+        AssertCleanImport(target, result, expectedLookups, recordCount: 6);
+    }
+
+    [Fact]
+    public async Task Import_PartylistInACycle_IsSentInTheFirstWrite()
+    {
+        // Review point 2: a partylist column is never deferred, because the deferred phase writes only single lookups.
+        var contactId = Guid.NewGuid();
+        var activityId = Guid.NewGuid();
+        var party = new Entity("activityparty") { ["partyid"] = new EntityReference("contact", contactId) };
+        var activities = new List<Entity>
+        {
+            new Entity("new_activity", activityId) { ["name"] = "T1", ["new_parties"] = new EntityCollection(new List<Entity> { party }) }
+        };
+        var contacts = new List<Entity> { Record("contact", contactId, "C1", ("new_activityid", "new_activity", activityId)) };
+        var schema = CyclePlanTests.Schema(
+            CyclePlanTests.Table("new_activity", ("new_parties", "partylist", "new_activity|contact")),
+            CyclePlanTests.Table("contact", ("new_activityid", "lookup", "new_activity")));
+        var target = new SimulatedTarget(schema);
+
+        var result = await RunImportAsync(schema, target, ImportMode.Create, activities, contacts);
+
+        _output.WriteLine(target.Report(result));
+        var firstWrite = target.Fake.Requests.OfType<CreateMultipleRequest>()
+            .SelectMany(r => r.Targets.Entities)
+            .Single(e => e.LogicalName == "new_activity");
+        firstWrite.GetAttributeValue<EntityCollection>("new_parties").Entities.Should().ContainSingle()
+            .Which.GetAttributeValue<EntityReference>("partyid").Id.Should().Be(contactId);
+        result.Success.Should().BeTrue(target.Report(result));
+    }
+
+    private static void AssertCleanImport(
+        SimulatedTarget target, ImportResult result, Dictionary<string, Guid> expectedLookups, int recordCount)
+    {
+        target.Rejections.Should().BeEmpty(target.Report(result));
+        result.Success.Should().BeTrue(target.Report(result));
+        result.Errors.Should().BeEmpty(target.Report(result));
+        result.Warnings.Should().BeEmpty(target.Report(result));
+        result.RecordsImported.Should().Be(recordCount, target.Report(result));
+        target.FinalLookups().Should().BeEquivalentTo(expectedLookups, target.Report(result));
     }
 
     private static async Task<ImportResult> RunImportAsync(
@@ -185,11 +288,25 @@ public class CycleImportTests
         private readonly ConcurrentQueue<(string Table, Guid Id)> _firstWrites = new();
         private readonly object _lock = new();
 
-        public SimulatedTarget(MigrationSchema schema)
+        private readonly ConcurrentDictionary<(string Table, Guid Id), Dictionary<string, Guid>> _firstWriteLookups = new();
+
+        /// <param name="schema">The import's schema.</param>
+        /// <param name="existing">Records that already exist in the target and are not in the file.</param>
+        public SimulatedTarget(MigrationSchema schema, params (string Table, Guid Id)[] existing)
         {
             _tables = new HashSet<string>(schema.Entities.Select(e => e.LogicalName), StringComparer.OrdinalIgnoreCase);
+            foreach (var record in existing)
+            {
+                _tables.Add(record.Table);
+                _records[record] = new ConcurrentDictionary<string, Guid>();
+            }
+
             Fake = new FakeBulkDataverse { BeforeAnswer = AnswerAsync };
         }
+
+        /// <summary>The lookups a record's first write carried.</summary>
+        public Dictionary<string, Guid> FirstWriteLookups(string table, Guid id) =>
+            _firstWriteLookups.TryGetValue((table, id), out var lookups) ? lookups : new Dictionary<string, Guid>();
 
         public FakeBulkDataverse Fake { get; }
 
@@ -254,6 +371,9 @@ public class CycleImportTests
                         if (isFirstWrite)
                         {
                             _firstWrites.Enqueue((table, record.Id));
+                            _firstWriteLookups[(table, record.Id)] = record.Attributes
+                                .Where(a => a.Value is EntityReference)
+                                .ToDictionary(a => a.Key, a => ((EntityReference)a.Value).Id);
                             if (isCreate && _records.ContainsKey((table, record.Id)))
                             {
                                 problems.Add($"{table} {record.GetAttributeValue<string>("name")} already exists");

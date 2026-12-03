@@ -161,7 +161,9 @@ public class CyclePlanTests
                         .Select(_ => random.Next(0, 10) == 0 ? "outside" : names[random.Next(count)])
                         .Distinct()
                         .ToArray();
-                    var type = targets.Length > 1 ? "customer" : random.Next(0, 5) == 0 ? "owner" : "lookup";
+                    var type = random.Next(0, 8) == 0 ? "partylist"
+                        : targets.Length > 1 ? "customer"
+                        : random.Next(0, 5) == 0 ? "owner" : "lookup";
                     return ($"{name}_f{f}", type, string.Join("|", targets));
                 }).ToArray();
                 return Table(name, lookups);
@@ -174,6 +176,16 @@ public class CyclePlanTests
             var because = $"run {run}: {DescribeSchema(schema)} => {Describe(plan)}";
             plan.Tiers.SelectMany(t => t.Entities).Should().BeEquivalentTo(names, because: because);
             UnsafeLookups(schema, plan).Should().BeEmpty(because: because);
+            var partylists = schema.Entities.SelectMany(e => e.Fields
+                .Where(f => f.Type == "partylist")
+                .Select(f => (e.LogicalName, f.LogicalName)));
+            foreach (var (table, field) in partylists)
+            {
+                if (plan.DeferredFields.TryGetValue(table, out var deferred))
+                {
+                    deferred.Should().NotContain(field, because: because);
+                }
+            }
         }
     }
 
@@ -188,7 +200,9 @@ public class CyclePlanTests
         {
             var ownTier = TierOf(plan, table.LogicalName);
             plan.DeferredFields.TryGetValue(table.LogicalName, out var deferred);
-            foreach (var field in table.Fields.Where(f => f.IsLookup && !string.IsNullOrEmpty(f.LookupEntity)))
+            // A partylist column is never deferred (the deferred phase writes only single lookups).
+            foreach (var field in table.Fields.Where(f =>
+                         f.IsLookup && !string.IsNullOrEmpty(f.LookupEntity) && f.Type != "partylist"))
             {
                 if (deferred != null && deferred.Contains(field.LogicalName, StringComparer.OrdinalIgnoreCase))
                 {

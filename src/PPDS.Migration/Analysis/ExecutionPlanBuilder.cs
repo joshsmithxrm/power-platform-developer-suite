@@ -78,7 +78,10 @@ namespace PPDS.Migration.Analysis
 
                 foreach (var field in entitySchema.Fields)
                 {
-                    if (!field.IsLookup || string.IsNullOrEmpty(field.LookupEntity))
+                    // A partylist value is a collection of activity parties, which the deferred phase does not
+                    // write; it stays in the first write.
+                    if (!field.IsLookup || string.IsNullOrEmpty(field.LookupEntity) ||
+                        field.Type.Equals("partylist", StringComparison.OrdinalIgnoreCase))
                     {
                         continue;
                     }

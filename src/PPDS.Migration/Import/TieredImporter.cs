@@ -780,6 +780,13 @@ namespace PPDS.Migration.Import
                 }
             }
 
+            // Source IDs of the records in this import for each table a deferred column can name. A deferred lookup
+            // is left out of the first write only when it names one of these records that is not written yet;
+            // a lookup to a record that is not in the import goes in the first write, as the deferred phase
+            // could not resolve it (#2043).
+            var pendingTargets = BuildDeferredTargetIds(entitySchema, deferredSet, context.Data);
+            var sentDeferredFields = new List<string>();
+
             // Prepare records: apply handlers, remap lookups, null deferred fields, filter
             var preparedRecords = new List<Entity>();
             List<Guid?>? ownerMappingList = options.ImpersonateOwners ? new List<Guid?>() : null;
@@ -871,8 +878,17 @@ namespace PPDS.Migration.Import
                     ownerMappingList.Add(mappedOwner);
                 }
 
-                var prepared = PrepareRecordForImport(transformed, deferredSet, fieldMetadata, idMappings, options, effectiveMode);
+                sentDeferredFields.Clear();
+                var prepared = PrepareRecordForImport(
+                    transformed, deferredSet, pendingTargets, sentDeferredFields, fieldMetadata, idMappings, options, effectiveMode);
                 preparedRecords.Add(prepared);
+
+                // A deferred lookup sent in this first write is taken out of the source record, so the deferred
+                // phase neither writes it again nor reports it as unresolved.
+                foreach (var field in sentDeferredFields)
+                {
+                    record.Attributes.Remove(field);
+                }
             }
 
             // Convert to array for ExecuteWithOwnerGroupingAsync
@@ -1180,9 +1196,41 @@ namespace PPDS.Migration.Import
             };
         }
 
+        private static Dictionary<string, HashSet<Guid>> BuildDeferredTargetIds(
+            EntitySchema? entitySchema,
+            HashSet<string> deferredFields,
+            MigrationData data)
+        {
+            var targetIds = new Dictionary<string, HashSet<Guid>>(StringComparer.OrdinalIgnoreCase);
+            if (entitySchema == null || deferredFields.Count == 0)
+            {
+                return targetIds;
+            }
+
+            foreach (var field in entitySchema.Fields)
+            {
+                if (!deferredFields.Contains(field.LogicalName) || string.IsNullOrEmpty(field.LookupEntity))
+                {
+                    continue;
+                }
+
+                foreach (var target in field.LookupEntity.Split('|').Select(t => t.Trim()))
+                {
+                    if (!targetIds.ContainsKey(target) && data.EntityData.TryGetValue(target, out var targetRecords))
+                    {
+                        targetIds[target] = new HashSet<Guid>(targetRecords.Select(r => r.Id));
+                    }
+                }
+            }
+
+            return targetIds;
+        }
+
         private Entity PrepareRecordForImport(
             Entity record,
             HashSet<string> deferredFields,
+            IReadOnlyDictionary<string, HashSet<Guid>> pendingTargets,
+            List<string> sentDeferredFields,
             IReadOnlyDictionary<string, FieldValidity> fieldMetadata,
             IdMappingCollection idMappings,
             ImportOptions options,
@@ -1201,8 +1249,14 @@ namespace PPDS.Migration.Import
 
             foreach (var attr in record.Attributes)
             {
-                // Skip deferred fields
-                if (deferredFields.Contains(attr.Key))
+                // Skip deferred fields, unless the value names a record that is not in this import or is
+                // already written: the deferred phase only resolves records of this import.
+                var isDeferred = deferredFields.Contains(attr.Key);
+                if (isDeferred &&
+                    (attr.Value is not EntityReference deferredRef ||
+                     (pendingTargets.TryGetValue(deferredRef.LogicalName, out var targetIds) &&
+                      targetIds.Contains(deferredRef.Id) &&
+                      !idMappings.TryGetNewId(deferredRef.LogicalName, deferredRef.Id, out _))))
                 {
                     continue;
                 }
@@ -1226,6 +1280,10 @@ namespace PPDS.Migration.Import
                     if (mappedRef != null)
                     {
                         prepared[attr.Key] = mappedRef;
+                        if (isDeferred)
+                        {
+                            sentDeferredFields.Add(attr.Key);
+                        }
                     }
                     // If null, skip the field (can't be mapped)
                 }
