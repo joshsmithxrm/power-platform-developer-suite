@@ -19,6 +19,9 @@ namespace PPDS.Migration.Import
 
         public IReadOnlyList<MigrationError> Errors { get; }
 
+        /// <summary>The error-report pattern of the error that records this stop.</summary>
+        public const string ErrorPattern = "UNRESOLVED_LOOKUP";
+
         private static string BuildMessage(IReadOnlyList<MigrationError> errors)
         {
             var first = errors.Count > 0 ? " " + errors[0].Message : string.Empty;

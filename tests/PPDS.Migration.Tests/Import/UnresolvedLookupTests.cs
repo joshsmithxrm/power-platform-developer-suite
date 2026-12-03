@@ -167,6 +167,47 @@ public class UnresolvedLookupTests
         errorCallbacks.Should().Contain(e => e.RecordId == _b);
     }
 
+    [Fact]
+    public async Task Default_WithoutContinueOnError_StopErrorIsNotClassifiedAsDuplicate()
+    {
+        // The stop message names the steps it skipped, "duplicate rule publication" among them; the
+        // error report must not read that as a duplicate record.
+        var dir = Path.Combine(Path.GetTempPath(), $"UnresolvedLookupTests_{Guid.NewGuid()}");
+        try
+        {
+            ImportResult result;
+            using (var output = new ImportOutputManager(Path.Combine(dir, "run")))
+            {
+                result = await _sut.ImportAsync(CreateSelfReferencingData(), CreatePlan(),
+                    new ImportOptions
+                    {
+                        RespectDisablePluginsSetting = false,
+                        ContinueOnError = false,
+                        ErrorCallback = output.LogError
+                    });
+            }
+
+            var reportPath = Path.Combine(dir, "report.json");
+            await ErrorReportWriter.WriteAsync(reportPath, result, null, null);
+
+            using var report = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(reportPath));
+            var stop = report.RootElement.GetProperty("errors").EnumerateArray()
+                .Single(e => e.GetProperty("message").GetString()!.StartsWith("Import stopped"));
+            stop.GetProperty("pattern").GetString().Should().Be("UNRESOLVED_LOOKUP");
+            report.RootElement.GetProperty("summary").GetProperty("errorPatterns")
+                .TryGetProperty("DUPLICATE_RECORD", out _).Should().BeFalse();
+
+            var stopLine = File.ReadAllLines(Path.Combine(dir, "run.errors.jsonl"))
+                .Single(l => l.Contains("Import stopped"));
+            System.Text.Json.JsonDocument.Parse(stopLine).RootElement.GetProperty("pattern").GetString()
+                .Should().Be("UNRESOLVED_LOOKUP");
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

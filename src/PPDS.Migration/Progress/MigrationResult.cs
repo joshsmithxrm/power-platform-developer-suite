@@ -145,5 +145,11 @@ namespace PPDS.Migration.Progress
         /// about which record contains the problematic reference and the pattern detected.
         /// </remarks>
         public IReadOnlyList<BatchFailureDiagnostic>? Diagnostics { get; set; }
+
+        /// <summary>
+        /// The error pattern the importer assigned to this error. When set, error reports use it instead
+        /// of classifying the message text.
+        /// </summary>
+        internal string? Pattern { get; set; }
     }
 }

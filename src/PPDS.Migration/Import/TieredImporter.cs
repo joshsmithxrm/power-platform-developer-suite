@@ -732,7 +732,10 @@ namespace PPDS.Migration.Import
             var exceptionError = new MigrationError
             {
                 Phase = MigrationPhase.Importing,
-                Message = safeMessage
+                Message = safeMessage,
+                // Classify the stop explicitly: its message names the steps it skipped, and text matching
+                // would read "duplicate rule publication" as a duplicate record.
+                Pattern = ex is UnresolvedLookupException ? UnresolvedLookupException.ErrorPattern : null
             };
 
             options.ErrorCallback?.Invoke(exceptionError);
