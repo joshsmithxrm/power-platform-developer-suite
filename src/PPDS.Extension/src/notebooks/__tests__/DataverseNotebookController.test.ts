@@ -1067,6 +1067,76 @@ describe('DataverseNotebookController DML safety', () => {
         controller.dispose();
     });
 
+    /** Holds the confirmed request of a DML cell until the returned function answers it. */
+    function holdConfirmed(daemon: ReturnType<typeof setup>['daemon']): { answer: (error: unknown) => void } {
+        let reject!: (error: unknown) => void;
+        daemon.querySql.mockImplementation((params: any) => {
+            if (params.dmlSafety?.isConfirmed !== true) return Promise.reject(confirmationRequired());
+            return new Promise((_resolve, fail) => { reject = fail; });
+        });
+        return { answer: error => reject(error) };
+    }
+
+    it('says at once that the cancel was sent, states no outcome while the daemon holds the confirmed request, then shows its reason', async () => {
+        const { daemon, controller, run, interrupt } = setup();
+        const held = holdConfirmed(daemon);
+        answerDml(CONFIRM);
+        const nb = sqlNotebook('pending-confirmed', ['DELETE FROM account WHERE name = 1']);
+        const running = run(nb);
+        await vi.waitFor(() => expect(confirmedCalls(daemon)).toHaveLength(1));
+        interrupt(nb);
+        const pending = cellText(nb, 0);
+        expect(pending).toContain('Cancelling… waiting for the daemon. The confirmed statement was submitted and may still be running');
+        expect(pending).not.toContain('Query cancelled');
+        expect(pending).not.toContain('No records were changed');
+        expect(pending).not.toContain('records may already have been changed');
+        held.answer(new ResponseError(-32000, 'The statement failed.', { code: 'Query.ExecutionFailed', message: 'The statement failed.' }));
+        await running;
+        const text = cellText(nb, 0);
+        expect(text).toContain('Cancelled after the confirmed statement was submitted: records may already have been changed. Check the data before running it again.');
+        expect(text).toContain('Daemon (Query.ExecutionFailed): The statement failed.');
+        expect(text).not.toContain('Cancelling…');
+        controller.dispose();
+    });
+
+    it('says at once that the cancel was sent for an unconfirmed request, then says the query was cancelled', async () => {
+        const { daemon, controller, run, interrupt } = setup();
+        let reject!: (error: unknown) => void;
+        daemon.querySql.mockImplementation(() => new Promise((_resolve, fail) => { reject = fail; }));
+        const nb = sqlNotebook('pending-select', ['SELECT name FROM account']);
+        const running = run(nb);
+        await vi.waitFor(() => expect(daemon.querySql).toHaveBeenCalledTimes(1));
+        interrupt(nb);
+        expect(cellText(nb, 0)).toContain('Cancelling… waiting for the daemon to answer the cancelled request.');
+        expect(cellText(nb, 0)).not.toContain('Query cancelled');
+        reject(new ResponseError(-32800, 'The request was cancelled.'));
+        await running;
+        expect(cellText(nb, 0)).toContain('Query cancelled');
+        expect(cellText(nb, 0)).not.toContain('Cancelling…');
+        controller.dispose();
+    });
+
+    it.each(['Query.ParseError', 'Auth.ProfileNotFound', 'Connection.EnvironmentNotFound', 'Query.DmlConfirmationRequired'])(
+        'does not say records may have changed when the cancelled confirmed request is answered with %s, and shows the reason', async code => {
+            const { daemon, controller, run, interrupt } = setup();
+            const held = holdConfirmed(daemon);
+            answerDml(CONFIRM);
+            const nb = sqlNotebook('rejected', ['DELETE FROM account WHERE name = 1', 'SELECT 2']);
+            const running = run(nb);
+            await vi.waitFor(() => expect(confirmedCalls(daemon)).toHaveLength(1));
+            interrupt(nb);
+            held.answer(new ResponseError(-32000, 'Rejected by the daemon.', { code, message: 'Rejected by the daemon.' }));
+            await running;
+            const text = cellText(nb, 0);
+            expect(text).toContain('The daemon rejected the confirmed statement before running it.');
+            expect(text).toContain(`Daemon (${code}): Rejected by the daemon.`);
+            expect(text).not.toContain('records may');
+            expect(text).not.toContain('may have partly applied');
+            expect(modalCalls()).toHaveLength(1);
+            expect(executionsFor(nb, 1)).toHaveLength(0);
+            controller.dispose();
+        });
+
     it.each([
         ['a generic error', () => { throw new Error('connection reset'); }, 'an earlier DML cell failed', 'may have partly applied'],
         ['an authentication error', () => { throw new Error('token expired'); }, 'an earlier DML cell failed', 'may have partly applied'],

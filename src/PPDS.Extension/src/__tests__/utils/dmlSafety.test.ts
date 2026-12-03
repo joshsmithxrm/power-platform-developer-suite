@@ -7,7 +7,7 @@ import * as vscode from 'vscode';
 
 import type { QueryResultResponse } from '../../types.js';
 import {
-    confirmDmlExecution, describeDmlFailure, dmlMayHaveApplied, dmlRefusalMessage, dmlWriteTargets, isDmlConfirmationRequired, previewStatement, visibleText,
+    confirmDmlExecution, describeCancelledConfirmedError, describeDmlFailure, dmlMayHaveApplied, dmlRefusalMessage, dmlWriteTargets, isDmlConfirmationRequired, previewStatement, visibleText,
 } from '../../utils/dmlSafety.js';
 
 function response(overrides: Partial<QueryResultResponse> = {}): QueryResultResponse {
@@ -136,6 +136,15 @@ describe('dmlSafety helpers', () => {
         expect(dmlMayHaveApplied(coded('Auth.ProfileNotFound'))).toBe(false);
         expect(dmlMayHaveApplied(coded('Query.ExecutionFailed'))).toBe(true);
         expect(dmlMayHaveApplied(new Error('connection reset'))).toBe(true);
+    });
+
+    it('reads the answer to a cancelled confirmed request: rejected before execution, a daemon error, or a local error', () => {
+        expect(describeCancelledConfirmedError(new ResponseError(-32000, 'Bad SQL.', { code: 'Query.ParseError' }), 'A newer execution replaced it.'))
+            .toBe('The daemon rejected the confirmed statement before running it. A newer execution replaced it.\nDaemon (Query.ParseError): Bad SQL.');
+        expect(describeCancelledConfirmedError(new ResponseError(-32800, 'The request was cancelled.')))
+            .toBe('Cancelled after the confirmed statement was submitted: records may already have been changed. Check the data before running it again.\nDaemon: The request was cancelled.');
+        expect(describeCancelledConfirmedError(new Error('connection closed')))
+            .toBe('Cancelled after the confirmed statement was submitted: records may already have been changed. Check the data before running it again.\nError: connection closed');
     });
 
     it('never labels a target without a URL as this environment, even when the bound URL is unknown', async () => {

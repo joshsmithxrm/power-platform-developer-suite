@@ -357,6 +357,34 @@ export const DML_SUBMITTED_THEN_CANCELLED = 'Cancelled after the confirmed state
 /** Shown when a confirmed request failed after it was sent. */
 export const DML_SUBMITTED_MAY_HAVE_APPLIED = 'The confirmed statement had been submitted, so it may have partly applied. Check the data before running it again.';
 
+/** Shown at once when the user cancels a request the daemon has not answered yet. States no outcome. */
+export const CANCEL_PENDING = 'Cancelling… waiting for the daemon to answer the cancelled request.';
+/** Shown at once when the user cancels a confirmed request the daemon has not answered yet. States no outcome. */
+export const CANCEL_PENDING_CONFIRMED = 'Cancelling… waiting for the daemon. The confirmed statement was submitted and may still be running; '
+    + 'what happened to it is shown when the daemon answers.';
+
+/** The daemon's code and message of an error, or the error's own message when it is not a daemon answer. */
+function errorReason(error: unknown): string {
+    const message = (error instanceof Error ? error.message : String(error)).trim() || 'no message';
+    if (!(error instanceof ResponseError)) return `Error: ${message}`;
+    const code = optionalString(dmlErrorData(error)?.code);
+    return code ? `Daemon (${code}): ${message}` : `Daemon: ${message}`;
+}
+
+/**
+ * Final text when the user cancelled a confirmed request and the daemon answered that request with
+ * an error. The error is read, not assumed: an answer the daemon gives before it executes anything
+ * says so and nothing about changed records; any other answer keeps "records may already have been
+ * changed". Both show the daemon's code and message. `note` is added after the first sentence.
+ */
+export function describeCancelledConfirmedError(error: unknown, note?: string): string {
+    const extra = note ? ` ${note}` : '';
+    const first = dmlMayHaveApplied(error)
+        ? `${DML_SUBMITTED_THEN_CANCELLED}${extra} Check the data before running it again.`
+        : `The daemon rejected the confirmed statement before running it.${extra}`;
+    return `${first}\n${errorReason(error)}`;
+}
+
 /** Opens the full statement and runs the review prompt; `continue` means show the modal again with Execute. */
 async function openAndReview(statement: string, name: string, signal: AbortSignal | undefined): Promise<DmlConfirmation | 'continue'> {
     let opened: 'read-only' | 'copy';

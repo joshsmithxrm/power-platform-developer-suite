@@ -344,6 +344,78 @@ describe('Data Explorer DML safety', () => {
         expect(posted().some(message => message.command === 'queryCancelled')).toBe(false);
     });
 
+    /** Holds the confirmed request until the returned function answers it with an error. */
+    function holdConfirmed(daemon: any): { answer: (error: unknown) => void } {
+        let reject!: (error: unknown) => void;
+        daemon.querySql.mockImplementation((params: any) => {
+            if (params.dmlSafety?.isConfirmed !== true) return Promise.reject(confirmationRequired());
+            return new Promise((_resolve, fail) => { reject = fail; });
+        });
+        return { answer: error => reject(error) };
+    }
+
+    it('says at once that the cancel was sent, states no outcome while the daemon holds the confirmed request, then shows its reason', async () => {
+        const { panel, daemon, posted } = setupPanel();
+        const held = holdConfirmed(daemon);
+        host.warning.mockResolvedValue(CONFIRM);
+        const running = panel.handleMessage({ command: 'executeQuery', sql: DML, language: 'sql' });
+        await vi.waitFor(() => expect(confirmed(daemon)).toHaveLength(1));
+        const before = posted().length;
+        await panel.handleMessage({ command: 'cancelQuery' });
+        const pending = posted().slice(before);
+        expect(pending).toEqual([{ command: 'queryCancelling', message: expect.stringContaining('The confirmed statement was submitted and may still be running') }]);
+        expect(pending[0].message).not.toMatch(/Query cancelled|No records were changed|records may already have been changed/);
+        held.answer(new ResponseError(-32000, 'The statement failed.', { code: 'Query.ExecutionFailed', message: 'The statement failed.' }));
+        await running;
+        const final = posted().at(-1);
+        expect(final.command).toBe('queryError');
+        expect(final.error).toContain('Cancelled after the confirmed statement was submitted: records may already have been changed. Check the data before running it again.');
+        expect(final.error).toContain('Daemon (Query.ExecutionFailed): The statement failed.');
+    });
+
+    it('says at once that the cancel was sent for an unconfirmed request, then says the query was cancelled', async () => {
+        const { panel, daemon, posted } = setupPanel();
+        let reject!: (error: unknown) => void;
+        daemon.querySql.mockImplementation(() => new Promise((_resolve, fail) => { reject = fail; }));
+        const running = panel.handleMessage({ command: 'executeQuery', sql: 'SELECT name FROM account', language: 'sql' });
+        await vi.waitFor(() => expect(daemon.querySql).toHaveBeenCalledTimes(1));
+        await panel.handleMessage({ command: 'cancelQuery' });
+        expect(posted().at(-1)).toEqual({ command: 'queryCancelling', message: 'Cancelling… waiting for the daemon to answer the cancelled request.' });
+        // A second cancel while the daemon has not answered posts nothing more.
+        await panel.handleMessage({ command: 'cancelQuery' });
+        expect(posted().filter(message => message.command === 'queryCancelling')).toHaveLength(1);
+        reject(new ResponseError(-32800, 'The request was cancelled.'));
+        await running;
+        expect(posted().at(-1)).toEqual({ command: 'queryCancelled' });
+    });
+
+    it('posts no cancelling state when nothing is running', async () => {
+        const { panel, posted } = setupPanel();
+        await panel.handleMessage({ command: 'executeQuery', sql: 'SELECT name FROM account', language: 'sql' });
+        const before = posted().length;
+        await panel.handleMessage({ command: 'cancelQuery' });
+        expect(posted().slice(before)).toEqual([]);
+    });
+
+    it.each(['Query.ParseError', 'Auth.ProfileNotFound', 'Connection.EnvironmentNotFound', 'Query.DmlConfirmationRequired'])(
+        'does not say records may have changed when the cancelled confirmed request is answered with %s, and shows the reason', async code => {
+            const { panel, daemon, posted } = setupPanel();
+            const held = holdConfirmed(daemon);
+            host.warning.mockResolvedValue(CONFIRM);
+            const running = panel.handleMessage({ command: 'executeQuery', sql: DML, language: 'sql' });
+            await vi.waitFor(() => expect(confirmed(daemon)).toHaveLength(1));
+            await panel.handleMessage({ command: 'cancelQuery' });
+            held.answer(new ResponseError(-32000, 'Rejected by the daemon.', { code, message: 'Rejected by the daemon.' }));
+            await running;
+            const final = posted().at(-1);
+            expect(final.command).toBe('queryError');
+            expect(final.error).toContain('The daemon rejected the confirmed statement before running it.');
+            expect(final.error).toContain(`Daemon (${code}): Rejected by the daemon.`);
+            expect(final.error).not.toContain('records may');
+            expect(final.error).not.toContain('may have partly applied');
+            expect(modals()).toHaveLength(1);
+        });
+
     it.each([
         ['an index', '2', { name: 'x', index: 2 }],
         ['a bracketed index', '[2] x', { name: 'x', index: 2 }],
