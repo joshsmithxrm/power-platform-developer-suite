@@ -27,9 +27,8 @@ public static class StartupUpdateNotifier
         if (result is null || !result.UpdateAvailable)
             return null;
 
-        // Determine user's track from current version
-        var isPreReleaseTrack = NuGetVersion.TryParse(result.CurrentVersion, out var current)
-            && current!.IsOddMinor;
+        // Determine user's track from the installed version's SemVer label (shared decision)
+        var isPreReleaseTrack = UpdateTrack.IsPreReleaseTrack(result.CurrentVersion);
 
         // Pre-release track user with both updates — two lines
         if (isPreReleaseTrack
@@ -43,11 +42,14 @@ public static class StartupUpdateNotifier
                  + $"Pre-release available: {result.LatestPreReleaseVersion} (run: {result.PreReleaseUpdateCommand})";
         }
 
-        // Stable track user: only show stable update (even if pre-release exists in data model)
-        if (!isPreReleaseTrack && result.StableUpdateAvailable
-            && result.LatestStableVersion is not null && result.UpdateCommand is not null)
+        // Stable track user: only show stable update (even if pre-release exists in data model).
+        // A newer pre-release alone is never offered to a stable install.
+        if (!isPreReleaseTrack)
         {
-            return $"Update available: {result.LatestStableVersion} (run: {result.UpdateCommand})";
+            return result.StableUpdateAvailable
+                && result.LatestStableVersion is not null && result.UpdateCommand is not null
+                ? $"Update available: {result.LatestStableVersion} (run: {result.UpdateCommand})"
+                : null;
         }
 
         // Pre-release track, single update available
