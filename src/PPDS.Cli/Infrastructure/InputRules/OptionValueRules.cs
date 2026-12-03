@@ -73,9 +73,9 @@ internal static class OptionValueRules
 
             foreach (var child in command.Children)
             {
-                var symbol = child switch
+                Symbol? symbol = child switch
                 {
-                    OptionResult option => (Symbol)option.Option,
+                    OptionResult option => option.Option,
                     ArgumentResult argument => argument.Argument,
                     _ => null
                 };
