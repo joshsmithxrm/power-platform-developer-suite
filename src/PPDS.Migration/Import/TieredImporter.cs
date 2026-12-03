@@ -780,11 +780,11 @@ namespace PPDS.Migration.Import
                 }
             }
 
-            // Source IDs of the records in this import for each table a deferred column can name. A deferred lookup
-            // is left out of the first write only when it names one of these records that is not written yet;
-            // a lookup to a record that is not in the import goes in the first write, as the deferred phase
-            // could not resolve it (#2043).
-            var pendingTargets = BuildDeferredTargetIds(entitySchema, deferredSet, context.Data);
+            // A value of a deferred column is held back only when the record it names is written later in this
+            // import; every other value goes in the first write as it is in the data (#2043). The pending records
+            // are looked up from the reference's own table, so this does not depend on the schema listing the
+            // column's targets.
+            var pendingTargets = new Dictionary<string, HashSet<Guid>>(StringComparer.OrdinalIgnoreCase);
             var sentDeferredFields = new List<string>();
 
             // Prepare records: apply handlers, remap lookups, null deferred fields, filter
@@ -880,7 +880,8 @@ namespace PPDS.Migration.Import
 
                 sentDeferredFields.Clear();
                 var prepared = PrepareRecordForImport(
-                    transformed, deferredSet, pendingTargets, sentDeferredFields, fieldMetadata, idMappings, options, effectiveMode);
+                    transformed, deferredSet, er => IsWrittenLater(er, pendingTargets, context), sentDeferredFields,
+                    fieldMetadata, idMappings, options, effectiveMode);
                 preparedRecords.Add(prepared);
 
                 // A deferred lookup sent in this first write is taken out of the source record, so the deferred
@@ -1196,40 +1197,44 @@ namespace PPDS.Migration.Import
             };
         }
 
-        private static Dictionary<string, HashSet<Guid>> BuildDeferredTargetIds(
-            EntitySchema? entitySchema,
-            HashSet<string> deferredFields,
-            MigrationData data)
+        /// <summary>
+        /// Whether the record a reference names is written later in this import: it is in the import data, its
+        /// table is in the plan and not marked <c>importMode="skip"</c>, and it has not been written yet. A record
+        /// that a record filter drops is not known to be dropped until its own table is processed, which for a
+        /// held-back value is later, so it counts as written later; the deferred phase then finds it unwritten.
+        /// </summary>
+        private static bool IsWrittenLater(
+            EntityReference reference,
+            Dictionary<string, HashSet<Guid>> pendingByTable,
+            ImportContext context)
         {
-            var targetIds = new Dictionary<string, HashSet<Guid>>(StringComparer.OrdinalIgnoreCase);
-            if (entitySchema == null || deferredFields.Count == 0)
+            // pendingByTable is local to one entity's import, so it is not shared between threads.
+            if (!pendingByTable.TryGetValue(reference.LogicalName, out var ids))
             {
-                return targetIds;
-            }
-
-            foreach (var field in entitySchema.Fields)
-            {
-                if (!deferredFields.Contains(field.LogicalName) || string.IsNullOrEmpty(field.LookupEntity))
+                ids = new HashSet<Guid>();
+                var planned = context.Plan.Tiers.Any(t =>
+                    t.Entities.Contains(reference.LogicalName, StringComparer.OrdinalIgnoreCase));
+                var skipped = context.Data.Schema.Entities.Any(e =>
+                    e.LogicalName.Equals(reference.LogicalName, StringComparison.OrdinalIgnoreCase) &&
+                    e.ImportMode == ImportMode.Skip);
+                var records = context.Data.EntityData
+                    .FirstOrDefault(kv => kv.Key.Equals(reference.LogicalName, StringComparison.OrdinalIgnoreCase))
+                    .Value;
+                if (planned && !skipped && records != null)
                 {
-                    continue;
+                    ids.UnionWith(records.Select(r => r.Id));
                 }
 
-                foreach (var target in field.LookupEntity.Split('|').Select(t => t.Trim()))
-                {
-                    if (!targetIds.ContainsKey(target) && data.EntityData.TryGetValue(target, out var targetRecords))
-                    {
-                        targetIds[target] = new HashSet<Guid>(targetRecords.Select(r => r.Id));
-                    }
-                }
+                pendingByTable[reference.LogicalName] = ids;
             }
 
-            return targetIds;
+            return ids.Contains(reference.Id) && !context.IdMappings.TryGetNewId(reference.LogicalName, reference.Id, out _);
         }
 
         private Entity PrepareRecordForImport(
             Entity record,
             HashSet<string> deferredFields,
-            IReadOnlyDictionary<string, HashSet<Guid>> pendingTargets,
+            Func<EntityReference, bool> isWrittenLater,
             List<string> sentDeferredFields,
             IReadOnlyDictionary<string, FieldValidity> fieldMetadata,
             IdMappingCollection idMappings,
@@ -1249,14 +1254,10 @@ namespace PPDS.Migration.Import
 
             foreach (var attr in record.Attributes)
             {
-                // Skip deferred fields, unless the value names a record that is not in this import or is
-                // already written: the deferred phase only resolves records of this import.
+                // Hold a deferred field back only when its value names a record written later in this import;
+                // any other value goes in the first write as it is in the data (#2043).
                 var isDeferred = deferredFields.Contains(attr.Key);
-                if (isDeferred &&
-                    (attr.Value is not EntityReference deferredRef ||
-                     (pendingTargets.TryGetValue(deferredRef.LogicalName, out var targetIds) &&
-                      targetIds.Contains(deferredRef.Id) &&
-                      !idMappings.TryGetNewId(deferredRef.LogicalName, deferredRef.Id, out _))))
+                if (isDeferred && (attr.Value is not EntityReference deferredRef || isWrittenLater(deferredRef)))
                 {
                     continue;
                 }

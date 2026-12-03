@@ -7,6 +7,7 @@ using Moq;
 using PPDS.Migration.Analysis;
 using PPDS.Migration.Formats;
 using PPDS.Migration.Import;
+using PPDS.Migration.Import.Handlers;
 using PPDS.Migration.Models;
 using PPDS.Migration.Progress;
 using PPDS.Migration.Tests.Analysis;
@@ -196,6 +197,96 @@ public class CycleImportTests
         result.Success.Should().BeTrue(target.Report(result));
     }
 
+    [Theory]
+    [InlineData(ImportMode.Upsert)]
+    [InlineData(ImportMode.Create)]
+    public async Task Import_LookupToARecordInASkippedTable_IsSetInTheFirstWrite(ImportMode mode)
+    {
+        // Review round 2, MF2: account is in the file but marked importMode="skip", and A1 already exists in the
+        // target. A record of a skipped table is never written by this import, so contact's value naming it is
+        // not held back.
+        var a1 = Guid.NewGuid();
+        var c1 = Guid.NewGuid();
+        var c2 = Guid.NewGuid();
+        var accounts = new List<Entity> { Record("account", a1, "A1") };
+        var contacts = new List<Entity>
+        {
+            Record("contact", c1, "C1", ("parentcustomerid", "account", a1)),
+            Record("contact", c2, "C2", ("parentcustomerid", "contact", c1))
+        };
+        var account = CyclePlanTests.Table("account");
+        account.ImportMode = ImportMode.Skip;
+        var schema = CyclePlanTests.Schema(
+            account,
+            CyclePlanTests.Table("contact", ("parentcustomerid", "customer", "account|contact")));
+        var target = new SimulatedTarget(schema, ("account", a1));
+        var expectedLookups = SourceLookups(contacts);
+
+        var result = await RunImportAsync(schema, target, mode, accounts, contacts);
+
+        _output.WriteLine(target.Report(result));
+        target.FirstWritesPerRecord("account").Should().BeEmpty("account is skipped");
+        target.FirstWriteLookups("contact", c1).Should().ContainKey("parentcustomerid", target.Report(result));
+        target.FirstWriteLookups("contact", c2).Should().NotContainKey("parentcustomerid", target.Report(result));
+        AssertCleanImport(target, result, expectedLookups, recordCount: 2);
+    }
+
+    [Fact]
+    public async Task Import_CallersOwnPlan_WithNoFieldsInTheSchema_HoldsBackOnlyValuesNamingRecordsWrittenLater()
+    {
+        // Review round 2, MF1 second cause: a caller passes its own plan through the public overload, and the
+        // schema lists no fields. The pending records must come from the reference's own table, not the schema.
+        var ax = Guid.NewGuid();
+        var (a1, a2, a3) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var accounts = new List<Entity>
+        {
+            Record("account", a1, "A1"),
+            Record("account", a2, "A2", ("parentaccountid", "account", a1)),
+            Record("account", a3, "A3", ("parentaccountid", "account", ax))
+        };
+        var schema = CyclePlanTests.Schema(CyclePlanTests.Table("account"));
+        var plan = new ExecutionPlan
+        {
+            Tiers = new List<ImportTier> { new() { TierNumber = 0, Entities = new List<string> { "account" } } },
+            DeferredFields = new Dictionary<string, IReadOnlyList<string>> { ["account"] = new List<string> { "parentaccountid" } }
+        };
+        var target = new SimulatedTarget(schema, ("account", ax));
+        var expectedLookups = SourceLookups(accounts);
+
+        var result = await RunImportAsync(schema, target, ImportMode.Create, plan, Array.Empty<IRecordFilter>(), accounts);
+
+        _output.WriteLine(target.Report(result));
+        target.FirstWriteLookups("account", a2).Should().NotContainKey("parentaccountid", target.Report(result));
+        target.FirstWriteLookups("account", a3).Should().ContainKey("parentaccountid", target.Report(result));
+        AssertCleanImport(target, result, expectedLookups, recordCount: 3);
+    }
+
+    [Fact]
+    public async Task Import_LookupToARecordDroppedByARecordFilter_IsHeldBack()
+    {
+        // A record filter decides when its own table is processed, which for a held-back value is later (or the
+        // same table's pass), so the import does not know before the first write that the record will not be
+        // written. The value is held back; the deferred phase then finds the record unwritten (rule 3).
+        var c1 = Guid.NewGuid();
+        var c2 = Guid.NewGuid();
+        var contacts = new List<Entity>
+        {
+            Record("contact", c2, "C2", ("parentcustomerid", "contact", c1)),
+            Record("contact", c1, "C1")
+        };
+        var schema = CyclePlanTests.Schema(
+            CyclePlanTests.Table("contact", ("parentcustomerid", "customer", "account|contact")));
+        var target = new SimulatedTarget(schema);
+
+        var result = await RunImportAsync(
+            schema, target, ImportMode.Create, plan: null, new IRecordFilter[] { new DropRecordFilter("contact", c1) }, contacts);
+
+        _output.WriteLine(target.Report(result));
+        target.FirstWritesPerRecord("contact").Keys.Should().Equal(c2);
+        target.FirstWriteLookups("contact", c2).Should().NotContainKey("parentcustomerid", target.Report(result));
+        target.Rejections.Should().NotContain(r => r.Contains("C2.parentcustomerid"), "no premature reference in the first write");
+    }
+
     private static void AssertCleanImport(
         SimulatedTarget target, ImportResult result, Dictionary<string, Guid> expectedLookups, int recordCount)
     {
@@ -207,8 +298,14 @@ public class CycleImportTests
         target.FinalLookups().Should().BeEquivalentTo(expectedLookups, target.Report(result));
     }
 
+    private static Task<ImportResult> RunImportAsync(
+        MigrationSchema schema, SimulatedTarget target, ImportMode mode, params List<Entity>[] records) =>
+        RunImportAsync(schema, target, mode, plan: null, filters: Array.Empty<IRecordFilter>(), records);
+
+    /// <param name="plan">When set, imported through the public overload that takes a caller's plan.</param>
     private static async Task<ImportResult> RunImportAsync(
-        MigrationSchema schema, SimulatedTarget target, ImportMode mode, params List<Entity>[] records)
+        MigrationSchema schema, SimulatedTarget target, ImportMode mode, ExecutionPlan? plan,
+        IRecordFilter[] filters, params List<Entity>[] records)
     {
         var data = new MigrationData
         {
@@ -248,13 +345,22 @@ public class CycleImportTests
             new DeferredFieldProcessor(target.Fake.Pool.Object, prober),
             new RelationshipProcessor(target.Fake.Pool.Object),
             prober,
+            recordFilters: filters,
             migrationOptions: null,
             pluginStepManager: new Mock<IPluginStepManager>().Object,
             logger: null);
 
-        return await importer.ImportAsync(
-            "archive.zip",
-            new ImportOptions { Mode = mode, RespectDisablePluginsSetting = false, ContinueOnError = true });
+        var options = new ImportOptions { Mode = mode, RespectDisablePluginsSetting = false, ContinueOnError = true };
+        return plan == null
+            ? await importer.ImportAsync("archive.zip", options)
+            : await importer.ImportAsync(data, plan, options);
+    }
+
+    private sealed class DropRecordFilter(string table, Guid id) : IRecordFilter
+    {
+        public bool CanHandle(string entityLogicalName) => entityLogicalName == table;
+
+        public bool ShouldSkip(Entity record, ImportContext context) => record.Id == id;
     }
 
     private static Entity Record(string table, Guid id, string name, params (string Field, string Target, Guid Id)[] lookups)
