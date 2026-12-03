@@ -41,6 +41,9 @@ namespace PPDS.Migration.Import
             _logger = logger;
         }
 
+        private const string NotWrittenReason =
+            "the referenced record was not written by this import (it is not in the data, a filter skipped it, or its write failed)";
+
         /// <inheritdoc />
         public string PhaseName => "Deferred Fields";
 
@@ -89,7 +92,10 @@ namespace PPDS.Migration.Import
                     {
                         if (record.Contains(fieldName) && record[fieldName] is EntityReference er)
                         {
-                            if (context.IdMappings.TryGetNewId(er.LogicalName, er.Id, out var mappedId))
+                            // Resolved only if the referenced record was written by this import's entity
+                            // phase: not filtered out, and its write did not fail.
+                            if (context.IdMappings.TryGetNewId(er.LogicalName, er.Id, out var mappedId)
+                                && (context.WrittenRecords == null || context.WrittenRecords.Contains(er.LogicalName, er.Id)))
                             {
                                 update[fieldName] = new EntityReference(er.LogicalName, mappedId);
                                 hasUpdates = true;
@@ -113,7 +119,7 @@ namespace PPDS.Migration.Import
                                     Code = ImportWarningCodes.UnresolvedLookupSkipped,
                                     Entity = entityName,
                                     Message = $"Record {record.Id}: lookup {lookup} could not be resolved " +
-                                              "(the referenced record is not part of this import) and was left unset.",
+                                              $"({NotWrittenReason}) and was left unset.",
                                     Impact = "1 lookup left unset"
                                 });
                             }
@@ -126,7 +132,7 @@ namespace PPDS.Migration.Import
                                 EntityLogicalName = entityName,
                                 RecordId = record.Id,
                                 Message = $"Lookup {string.Join("; ", unresolved)} could not be resolved: " +
-                                          "the referenced record is not part of this import. None of the record's " +
+                                          $"{NotWrittenReason}. None of the record's " +
                                           $"deferred lookups ({fieldList}) was set; they are not part of the record's " +
                                           "entity-phase write. " +
                                           "To leave unresolved lookups unset instead, enable SkipUnresolvedLookups " +

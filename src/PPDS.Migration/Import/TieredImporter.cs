@@ -182,7 +182,8 @@ namespace PPDS.Migration.Import
             var context = new ImportContext(data, plan, options, idMappings, targetFieldMetadata, progress)
             {
                 OutputManager = options.OutputManager,
-                Warnings = warnings
+                Warnings = warnings,
+                WrittenRecords = new WrittenRecordSet()
             };
 
             // Disable plugins on entities with disableplugins=true
@@ -996,6 +997,10 @@ namespace PPDS.Migration.Import
                 var oldId = records[i].Id;
                 idMappings.AddMapping(entityName, oldId, oldId);
             }
+
+            // Record which records this write actually reached the target, so a deferred lookup
+            // to a record that was filtered out or whose write failed is treated as unresolved.
+            context.WrittenRecords?.MarkWritten(entityName, preparedRecords, bulkResult);
 
             // Convert BulkOperationErrors to MigrationErrors
             var allErrors = bulkResult.Errors.Select(e => new MigrationError

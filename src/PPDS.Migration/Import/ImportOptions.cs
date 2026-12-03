@@ -167,13 +167,15 @@ namespace PPDS.Migration.Import
         /// <remarks>
         /// <para>
         /// A deferred lookup (a self-referencing or circular lookup set after all records are written)
-        /// is unresolved when the record it references is not part of this import.
+        /// is resolved only when the entity phase of this import wrote the record it references; it is
+        /// unresolved when that record is not in the data, was skipped by a filter, or its write failed.
         /// </para>
         /// <para>
         /// When false (default), each record with an unresolved deferred lookup is a failure in
         /// <see cref="ImportResult.Errors"/> and none of its deferred lookups is set; the record's
         /// entity-phase write, which never includes deferred lookups, is not undone. If
-        /// <see cref="ContinueOnError"/> is false, the import stops before any deferred lookup is written.
+        /// <see cref="ContinueOnError"/> is false, the import stops after the entity phase: no deferred
+        /// lookup, file upload, state transition or many-to-many association is applied.
         /// </para>
         /// <para>
         /// When true, the unresolved lookup is not written, the record's other deferred lookups are set,

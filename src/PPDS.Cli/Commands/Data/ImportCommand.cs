@@ -166,9 +166,17 @@ public static class ImportCommand
     /// </summary>
     internal static Option<bool> CreateSkipUnresolvedLookupsOption() => new("--skip-unresolved-lookups")
     {
-        Description = "Leave a deferred (self-referencing or circular) lookup unset and list it as a warning when the record it references is not part of the import, instead of failing the record",
+        Description = "Leave a deferred (self-referencing or circular) lookup unset and list it as a warning when the record it references was not written by the import (not in the data, filtered out, or its write failed). " +
+            "Without it the record fails (exit 2); with --continue-on-error false the run then stops after the records are written, before any deferred lookup, file upload, state change or many-to-many association. " +
+            "Re-running in Upsert mode after fixing the data or passing this option rewrites the same records by ID",
         DefaultValueFactory = _ => false
     };
+
+    /// <summary>
+    /// The exit code for a finished import or copy: 0 when it succeeded, otherwise <see cref="ExitCodes.Failure"/> (2),
+    /// including when a record failed on an unresolved lookup.
+    /// </summary>
+    internal static int ToExitCode(ImportResult result) => result.Success ? ExitCodes.Success : ExitCodes.Failure;
 
     /// <summary>
     /// Lists on stderr the lookups that were left unset because --skip-unresolved-lookups was passed.
@@ -374,7 +382,7 @@ public static class ImportCommand
                     WriteUnresolvedLookupWarnings(result);
                 }
 
-                return result.Success ? ExitCodes.Success : ExitCodes.Failure;
+                return ToExitCode(result);
             }
             finally
             {

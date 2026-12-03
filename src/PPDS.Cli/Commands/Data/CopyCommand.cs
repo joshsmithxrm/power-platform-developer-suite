@@ -337,7 +337,7 @@ public static class CopyCommand
                 ImportCommand.WriteUnresolvedLookupWarnings(importResult);
             }
 
-            return importResult.Success ? ExitCodes.Success : ExitCodes.Failure;
+            return ImportCommand.ToExitCode(importResult);
         }
         catch (OperationCanceledException)
         {

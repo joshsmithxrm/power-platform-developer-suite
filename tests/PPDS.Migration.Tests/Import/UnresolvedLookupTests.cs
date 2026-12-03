@@ -8,6 +8,7 @@ using PPDS.Dataverse.Progress;
 using PPDS.Migration.Analysis;
 using PPDS.Migration.Formats;
 using PPDS.Migration.Import;
+using PPDS.Migration.Import.Handlers;
 using PPDS.Migration.Models;
 using PPDS.Migration.Progress;
 using Xunit;
@@ -111,7 +112,7 @@ public class UnresolvedLookupTests
         _deferredWrites[0].Id.Should().Be(_a);
         _deferredWrites[0].GetAttributeValue<EntityReference>("parentaccountid").Id.Should().Be(_b);
 
-        result.Success.Should().BeFalse("an unresolved lookup is an error by default, so the CLI exits 1");
+        result.Success.Should().BeFalse("an unresolved lookup is an error by default, so the CLI exits 2");
         result.RecordsImported.Should().Be(3, "the entity-phase write of B is reported, not hidden");
         var error = result.Errors.Should().ContainSingle().Subject;
         error.Phase.Should().Be(MigrationPhase.ProcessingDeferredFields);
@@ -198,6 +199,111 @@ public class UnresolvedLookupTests
         sent.GetAttributeValue<EntityReference>("parentcustomerid").Id.Should().Be(_missing);
         result.Success.Should().BeTrue("the fake accepts the write; a real target would reject it");
         result.Warnings.Should().NotContain(w => w.Code == UnresolvedLookupSkippedCode);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TargetWhoseFirstWriteFailed_IsUnresolved(bool skip)
+    {
+        // A -> B, and B's entity-phase write is rejected. Before, A's update pointing at B was sent
+        // and Dataverse's rejection of it was not reported.
+        FailEntityPhaseWriteOf(_b);
+        var errorCallbacks = new List<MigrationError>();
+
+        var result = await _sut.ImportAsync(CreateChainData(), CreatePlan(),
+            new ImportOptions { RespectDisablePluginsSetting = false, SkipUnresolvedLookups = skip, ErrorCallback = errorCallbacks.Add });
+
+        _deferredWrites.Should().NotContain(e => e.Id == _a, "B was not written, so A's lookup to B is not sent");
+        AssertUnresolved(result, skip, expectedRecord: _a, expectedTarget: _b);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TargetDroppedByRecordFilter_IsUnresolved(bool skip)
+    {
+        // A -> B, and a record filter skips B, so B is never sent. Before, A's update pointing at B was sent.
+        var prober = new BulkOperationProber(_bulkExecutor.Object);
+        var importer = new TieredImporter(
+            _pool.Object, _bulkExecutor.Object, Mock.Of<ICmtDataReader>(), Mock.Of<IDependencyGraphBuilder>(),
+            Mock.Of<IExecutionPlanBuilder>(), _schemaValidator.Object,
+            new DeferredFieldProcessor(_pool.Object, prober), new RelationshipProcessor(_pool.Object), prober,
+            recordFilters: new IRecordFilter[] { new SkipRecordFilter(_b) });
+
+        var result = await importer.ImportAsync(CreateChainData(), CreatePlan(),
+            new ImportOptions { RespectDisablePluginsSetting = false, SkipUnresolvedLookups = skip });
+
+        _phase1Writes.Select(e => e.Id).Should().BeEquivalentTo(new[] { _a, _c });
+        _deferredWrites.Should().NotContain(e => e.Id == _a, "B was filtered out, so A's lookup to B is not sent");
+        AssertUnresolved(result, skip, expectedRecord: _a, expectedTarget: _b);
+    }
+
+    private void AssertUnresolved(ImportResult result, bool skip, Guid expectedRecord, Guid expectedTarget)
+    {
+        var deferredErrors = result.Errors.Where(e => e.Phase == MigrationPhase.ProcessingDeferredFields).ToList();
+        if (skip)
+        {
+            deferredErrors.Should().BeEmpty();
+            result.Warnings.Should().ContainSingle(w => w.Code == UnresolvedLookupSkippedCode)
+                .Which.Message.Should().Contain(expectedRecord.ToString()).And.Contain(expectedTarget.ToString());
+        }
+        else
+        {
+            result.Success.Should().BeFalse();
+            var error = deferredErrors.Should().ContainSingle().Subject;
+            error.RecordId.Should().Be(expectedRecord);
+            error.Message.Should().Contain("parentaccountid").And.Contain(expectedTarget.ToString());
+        }
+    }
+
+    private void FailEntityPhaseWriteOf(Guid failedId)
+    {
+        _bulkExecutor
+            .Setup(x => x.UpsertMultipleAsync(
+                It.IsAny<string>(), It.IsAny<IEnumerable<Entity>>(), It.IsAny<BulkOperationOptions>(),
+                It.IsAny<DataverseClientOptions>(), It.IsAny<IProgress<ProgressSnapshot>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, IEnumerable<Entity> entities, BulkOperationOptions _, DataverseClientOptions? _,
+                IProgress<ProgressSnapshot>? _, CancellationToken _) =>
+            {
+                var batch = entities.ToList();
+                var errors = batch
+                    .Select((e, i) => (e, i))
+                    .Where(x => x.e.Id == failedId)
+                    .Select(x => new BulkOperationError { Index = x.i, RecordId = failedId, ErrorCode = -1, Message = "rejected" })
+                    .ToList();
+                lock (_phase1Writes) _phase1Writes.AddRange(batch.Where(e => e.Id != failedId));
+                return new BulkOperationResult
+                {
+                    SuccessCount = batch.Count - errors.Count,
+                    FailureCount = errors.Count,
+                    Errors = errors
+                };
+            });
+    }
+
+    /// <summary>A -> B, B and C have no parent; every one of them is in the data.</summary>
+    private MigrationData CreateChainData()
+    {
+        return new MigrationData
+        {
+            Schema = new MigrationSchema { Entities = new List<EntitySchema> { new() { LogicalName = "account", PrimaryIdField = "accountid" } } },
+            EntityData = new Dictionary<string, IReadOnlyList<Entity>>
+            {
+                ["account"] = new List<Entity>
+                {
+                    new("account", _a) { ["name"] = "A", ["parentaccountid"] = new EntityReference("account", _b) },
+                    new("account", _b) { ["name"] = "B" },
+                    new("account", _c) { ["name"] = "C" }
+                }
+            }
+        };
+    }
+
+    private sealed class SkipRecordFilter(Guid skippedId) : IRecordFilter
+    {
+        public bool CanHandle(string entityLogicalName) => true;
+        public bool ShouldSkip(Entity record, ImportContext context) => record.Id == skippedId;
     }
 
     [Fact]
