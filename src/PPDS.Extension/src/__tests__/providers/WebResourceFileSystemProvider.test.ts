@@ -64,6 +64,7 @@ vi.mock('vscode', () => ({
     FileSystemError: {
         NoPermissions: (uri?: any) => new Error(`NoPermissions: ${uri?.toString?.() ?? ''}`),
         FileNotFound: (uri?: any) => new Error(`FileNotFound: ${uri?.toString?.() ?? ''}`),
+        Unavailable: (message?: any) => new Error(`Unavailable: ${message?.toString?.() ?? ''}`),
     },
     window: {
         showInformationMessage: mockShowInformationMessage,
@@ -192,7 +193,7 @@ describe('WebResourceFileSystemProvider', () => {
             const uri = makeUri('/env-1/wr-1/file.js');
             const result = await fsp.readFile(uri as any);
 
-            expect(daemon.webResourcesGet).toHaveBeenCalledWith('wr-1', false, 'https://org.crm.dynamics.com');
+            expect(daemon.webResourcesGet).toHaveBeenCalledWith('wr-1', false, 'https://org.crm.dynamics.com', undefined);
             const text = new TextDecoder().decode(result);
             expect(text).toBe('console.log("hi");');
         });
@@ -208,7 +209,7 @@ describe('WebResourceFileSystemProvider', () => {
             const uri = makeUri('/env-1/wr-1/file.js', 'mode=published');
             const result = await fsp.readFile(uri as any);
 
-            expect(daemon.webResourcesGet).toHaveBeenCalledWith('wr-1', true, 'https://org.crm.dynamics.com');
+            expect(daemon.webResourcesGet).toHaveBeenCalledWith('wr-1', true, 'https://org.crm.dynamics.com', undefined);
             const text = new TextDecoder().decode(result);
             expect(text).toBe('published content');
         });
@@ -224,7 +225,7 @@ describe('WebResourceFileSystemProvider', () => {
             const uri = makeUri('/env-1/wr-1/file.js', 'mode=server-current');
             const result = await fsp.readFile(uri as any);
 
-            expect(daemon.webResourcesGet).toHaveBeenCalledWith('wr-1', false, 'https://org.crm.dynamics.com');
+            expect(daemon.webResourcesGet).toHaveBeenCalledWith('wr-1', false, 'https://org.crm.dynamics.com', undefined);
             const text = new TextDecoder().decode(result);
             expect(text).toBe('server content');
         });
@@ -233,6 +234,7 @@ describe('WebResourceFileSystemProvider', () => {
             const daemon = makeDaemon();
             daemon.webResourcesGet.mockResolvedValue({ resource: null });
             const fsp = new WebResourceFileSystemProvider(daemon as any);
+            fsp.registerEnvironment('env-1', 'https://org.crm.dynamics.com');
 
             const uri = makeUri('/env-1/wr-1/file.js');
             const result = await fsp.readFile(uri as any);
@@ -255,6 +257,7 @@ describe('WebResourceFileSystemProvider', () => {
                 resource: { content: 'content', modifiedOn: '2026-01-01' },
             });
             const fsp = new WebResourceFileSystemProvider(daemon as any);
+            fsp.registerEnvironment('env-1', 'https://org.crm.dynamics.com');
 
             const uri = makeUri('/env-1/wr-1/file.js');
             const [result1, result2] = await Promise.all([
@@ -295,7 +298,7 @@ describe('WebResourceFileSystemProvider', () => {
             await fsp.writeFile(uri as any, content);
 
             expect(daemon.webResourcesUpdate).toHaveBeenCalledWith(
-                'wr-1', 'new content', 'https://org.crm.dynamics.com',
+                'wr-1', 'new content', 'https://org.crm.dynamics.com', undefined,
             );
         });
 
@@ -359,7 +362,7 @@ describe('WebResourceFileSystemProvider', () => {
             await fsp.writeFile(uri as any, content);
 
             expect(daemon.webResourcesPublish).toHaveBeenCalledWith(
-                ['wr-1'], 'https://org.crm.dynamics.com',
+                ['wr-1'], 'https://org.crm.dynamics.com', undefined,
             );
         });
     });
@@ -488,26 +491,133 @@ describe('WebResourceFileSystemProvider', () => {
             const uri = makeUri('/env-xyz/wr-1/file.js');
             await fsp.readFile(uri as any);
 
-            expect(daemon.webResourcesGet).toHaveBeenCalledWith('wr-1', false, 'https://xyz.crm.dynamics.com');
+            expect(daemon.webResourcesGet).toHaveBeenCalledWith('wr-1', false, 'https://xyz.crm.dynamics.com', undefined);
         });
 
-        it('keeps two environments apart: a document of one is saved to its own URL after the other registers (#1826)', async () => {
+        it('keeps two panels apart: a document of one is saved to its own URL and profile after the other registers (#1826, #1727)', async () => {
             const daemon = makeDaemon();
             daemon.webResourcesUpdate.mockResolvedValue(undefined);
             daemon.webResourcesGetModifiedOn.mockResolvedValue({ modifiedOn: '2026-01-02' });
             mockShowInformationMessage.mockResolvedValue(undefined);
             const fsp = new WebResourceFileSystemProvider(daemon as any);
-            // Panel for X, then a second panel for Y; the same solution-deployed resource id exists in both.
-            fsp.registerEnvironment('env-x', 'https://x.crm.dynamics.com');
-            fsp.registerEnvironment('env-y', 'https://y.crm.dynamics.com');
+            // Panel for X under profile A, then a second panel for Y under profile B;
+            // the same solution-deployed resource id exists in both.
+            fsp.registerEnvironment('env-x', 'https://x.crm.dynamics.com', 'A');
+            fsp.registerEnvironment('env-y', 'https://y.crm.dynamics.com', 'B');
 
             await fsp.writeFile(makeUri('/env-x/wr-1/file.js') as any, new TextEncoder().encode('for x'));
             await fsp.writeFile(makeUri('/env-y/wr-1/file.js') as any, new TextEncoder().encode('for y'));
 
             expect(daemon.webResourcesUpdate.mock.calls).toEqual([
-                ['wr-1', 'for x', 'https://x.crm.dynamics.com'],
-                ['wr-1', 'for y', 'https://y.crm.dynamics.com'],
+                ['wr-1', 'for x', 'https://x.crm.dynamics.com', 'A'],
+                ['wr-1', 'for y', 'https://y.crm.dynamics.com', 'B'],
             ]);
+        });
+
+        it('sends the panel profile on every read, conflict check, save and publish (#1727)', async () => {
+            const daemon = makeDaemon();
+            daemon.webResourcesGet.mockResolvedValue({
+                resource: { content: 'server', modifiedOn: '2026-01-01' },
+            });
+            daemon.webResourcesGetModifiedOn.mockResolvedValue({ modifiedOn: '2026-01-01' });
+            daemon.webResourcesUpdate.mockResolvedValue(undefined);
+            daemon.webResourcesPublish.mockResolvedValue(undefined);
+            mockShowInformationMessage.mockResolvedValueOnce('Publish').mockResolvedValue(undefined);
+            const fsp = new WebResourceFileSystemProvider(daemon as any);
+            fsp.registerEnvironment('env-1', 'https://org.crm.dynamics.com', 'Dev');
+
+            await fsp.readFile(makeUri('/env-1/wr-1/file.js') as any);
+            await fsp.readFile(makeUri('/env-1/wr-1/file.js', 'mode=published') as any);
+            await fsp.readFile(makeUri('/env-1/wr-1/file.js', 'mode=server-current') as any);
+            await fsp.writeFile(makeUri('/env-1/wr-1/file.js') as any, new TextEncoder().encode('mine'));
+
+            expect(daemon.webResourcesGet.mock.calls).toEqual([
+                ['wr-1', false, 'https://org.crm.dynamics.com', 'Dev'],
+                ['wr-1', true, 'https://org.crm.dynamics.com', 'Dev'],
+                ['wr-1', false, 'https://org.crm.dynamics.com', 'Dev'],
+            ]);
+            // Conflict check, then the refresh after the save.
+            expect(daemon.webResourcesGetModifiedOn.mock.calls).toEqual([
+                ['wr-1', 'https://org.crm.dynamics.com', 'Dev'],
+                ['wr-1', 'https://org.crm.dynamics.com', 'Dev'],
+            ]);
+            expect(daemon.webResourcesUpdate.mock.calls).toEqual([
+                ['wr-1', 'mine', 'https://org.crm.dynamics.com', 'Dev'],
+            ]);
+            expect(daemon.webResourcesPublish.mock.calls).toEqual([
+                [['wr-1'], 'https://org.crm.dynamics.com', 'Dev'],
+            ]);
+        });
+
+        it('sends the panel profile when the save goes through the conflict resolution (#1727)', async () => {
+            const daemon = makeDaemon();
+            daemon.webResourcesGet.mockResolvedValue({
+                resource: { content: 'server', modifiedOn: '2026-01-01' },
+            });
+            daemon.webResourcesGetModifiedOn.mockResolvedValue({ modifiedOn: '2026-01-05' });
+            daemon.webResourcesUpdate.mockResolvedValue(undefined);
+            mockShowWarningMessage.mockResolvedValueOnce('Compare First').mockResolvedValueOnce('Save My Version');
+            mockExecuteCommand.mockResolvedValue(undefined);
+            mockShowInformationMessage.mockResolvedValue(undefined);
+            const fsp = new WebResourceFileSystemProvider(daemon as any);
+            fsp.registerEnvironment('env-1', 'https://org.crm.dynamics.com', 'Dev');
+
+            await fsp.readFile(makeUri('/env-1/wr-1/file.js') as any);
+            await fsp.writeFile(makeUri('/env-1/wr-1/file.js') as any, new TextEncoder().encode('mine'));
+
+            expect(daemon.webResourcesUpdate.mock.calls).toEqual([
+                ['wr-1', 'mine', 'https://org.crm.dynamics.com', 'Dev'],
+            ]);
+            expect(daemon.webResourcesGetModifiedOn.mock.calls).toEqual([
+                ['wr-1', 'https://org.crm.dynamics.com', 'Dev'],
+                ['wr-1', 'https://org.crm.dynamics.com', 'Dev'],
+            ]);
+        });
+
+        it('opens a resource with the panel profile on both fetches (#1727)', async () => {
+            const daemon = makeDaemon();
+            daemon.webResourcesGet.mockResolvedValue({
+                resource: { content: 'same', modifiedOn: '2026-01-01' },
+            });
+            mockOpenTextDocument.mockResolvedValue({ uri: makeUri('/env-1/wr-1/script.js') });
+            mockShowTextDocument.mockResolvedValue(undefined);
+            mockSetTextDocumentLanguage.mockResolvedValue(undefined);
+            const fsp = new WebResourceFileSystemProvider(daemon as any);
+
+            await fsp.openWebResource('env-1', 'https://org.crm.dynamics.com', 'wr-1', 'script.js', 3, 'Dev');
+            await fsp.readFile(makeUri('/env-1/wr-1/script.js', 'mode=published') as any);
+
+            expect(daemon.webResourcesGet.mock.calls).toEqual([
+                ['wr-1', true, 'https://org.crm.dynamics.com', 'Dev'],
+                ['wr-1', false, 'https://org.crm.dynamics.com', 'Dev'],
+                ['wr-1', true, 'https://org.crm.dynamics.com', 'Dev'],
+            ]);
+        });
+
+        it('refuses to read a document whose environment is not registered, instead of using the active profile (#1826)', async () => {
+            const daemon = makeDaemon();
+            daemon.webResourcesGet.mockResolvedValue({ resource: { content: 'wrong', modifiedOn: '2026-01-01' } });
+            const fsp = new WebResourceFileSystemProvider(daemon as any);
+            // A tab restored after a window reload: no panel has registered env-1 in this window.
+
+            for (const query of ['', 'mode=published', 'mode=server-current']) {
+                await expect(fsp.readFile(makeUri('/env-1/wr-1/file.js', query) as any))
+                    .rejects.toThrow(/Unavailable: .*reopen it from the Web Resources panel/);
+            }
+            expect(daemon.webResourcesGet).not.toHaveBeenCalled();
+        });
+
+        it('refuses to save or publish a document whose environment is not registered (#1826)', async () => {
+            const daemon = makeDaemon();
+            daemon.webResourcesUpdate.mockResolvedValue(undefined);
+            daemon.webResourcesGetModifiedOn.mockResolvedValue({ modifiedOn: '2026-01-02' });
+            const fsp = new WebResourceFileSystemProvider(daemon as any);
+
+            await expect(fsp.writeFile(makeUri('/env-1/wr-1/file.js') as any, new TextEncoder().encode('mine')))
+                .rejects.toThrow(/Unavailable: .*reopen it from the Web Resources panel/);
+            expect(daemon.webResourcesGetModifiedOn).not.toHaveBeenCalled();
+            expect(daemon.webResourcesUpdate).not.toHaveBeenCalled();
+            expect(daemon.webResourcesPublish).not.toHaveBeenCalled();
         });
     });
 

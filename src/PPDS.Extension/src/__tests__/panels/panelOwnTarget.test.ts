@@ -95,6 +95,18 @@ describe('a panel opened for an environment (#1826)', () => {
         expect(panel.environmentId).toBeNull();
     });
 
+    it('carries no id rather than guess when two listed environments share its URL with different ids', async () => {
+        const daemon = daemonFor([{ apiUrl: X, environmentId: 'id-x' }, { apiUrl: `${X}/`, environmentId: 'id-x-other' }]);
+        const panel = await ready(SolutionsPanel.show(uri, daemon as unknown as DaemonClient, X, 'X Org'));
+        expect(panel.environmentId).toBeNull();
+    });
+
+    it('resolves the id when the same environment is listed twice', async () => {
+        const daemon = daemonFor([{ apiUrl: X, environmentId: 'id-x' }, { apiUrl: X, environmentId: 'id-x' }]);
+        const panel = await ready(SolutionsPanel.show(uri, daemon as unknown as DaemonClient, X, 'X Org'));
+        expect(panel.environmentId).toBe('id-x');
+    });
+
     it('still uses the saved id when the panel is on the profile\'s saved environment', async () => {
         const daemon = daemonFor();
         const panel = await ready(SolutionsPanel.show(uri, daemon as unknown as DaemonClient, `${Y}/`, 'Y Org'));
@@ -108,7 +120,22 @@ describe('a panel opened for an environment (#1826)', () => {
         const provider = fsp as unknown as WebResourceFileSystemProvider;
         await ready(WebResourcesPanel.show(uri, daemon as unknown as DaemonClient, context, X, 'X Org', provider));
         await ready(WebResourcesPanel.show(uri, daemon as unknown as DaemonClient, context, undefined, undefined, provider));
-        expect(fsp.registerEnvironment.mock.calls).toEqual([['id-x', X], ['id-y', Y]]);
+        expect(fsp.registerEnvironment.mock.calls).toEqual([['id-x', X, 'main'], ['id-y', Y, 'main']]);
+    });
+});
+
+describe('a Web Resources panel opened from a non-active profile\'s environment node (#1727)', () => {
+    it('hands the node\'s profile to the document provider, so documents are read, saved and published with it', async () => {
+        const daemon = daemonFor();
+        const fsp = {
+            registerEnvironment: vi.fn(), openWebResource: vi.fn().mockResolvedValue(undefined),
+            onDidSaveWebResource: vi.fn(() => ({ dispose: vi.fn() })),
+        };
+        const provider = fsp as unknown as WebResourceFileSystemProvider;
+        const panel = await ready(WebResourcesPanel.show(uri, daemon as unknown as DaemonClient, context, Y, 'Y Org', provider, 'test-b'));
+        await panel.handleMessage({ command: 'openWebResource', id: 'wr-1', name: 'new_script.js', webResourceType: 3 });
+        expect(fsp.registerEnvironment.mock.calls).toEqual([['id-y', Y, 'test-b']]);
+        expect(fsp.openWebResource.mock.calls).toEqual([['id-y', Y, 'wr-1', 'new_script.js', 3, 'test-b']]);
     });
 });
 

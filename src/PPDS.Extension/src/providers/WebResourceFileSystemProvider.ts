@@ -10,6 +10,12 @@ import {
     type WebResourceContentMode,
 } from './webResourceUri.js';
 
+/** Where a document's calls go: the panel's environment URL and profile. */
+interface EnvironmentTarget {
+    url: string;
+    profileName?: string;
+}
+
 interface ServerState {
     modifiedOn: string;
     lastKnownContent: Uint8Array;
@@ -41,8 +47,8 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
     private readonly preFetchedContent = new Map<string, Uint8Array>();
     private readonly pendingSaveContent = new Map<string, Uint8Array>();
 
-    // Environment URL mapping (envId -> environmentUrl for RPC calls)
-    private readonly environmentUrls = new Map<string, string>();
+    // Environment mapping (envId -> the panel's URL and profile for RPC calls)
+    private readonly environments = new Map<string, EnvironmentTarget>();
 
     constructor(private readonly daemon: DaemonClient) {}
 
@@ -58,11 +64,27 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
     // ── Public API ────────────────────────────────────────────────────────
 
     /**
-     * Maps an environmentId to its URL for RPC calls.
-     * Called by WebResourcesPanel when the panel opens or the environment changes.
+     * Maps an environmentId to its URL and profile for RPC calls.
+     * Called by WebResourcesPanel when the panel opens or the environment changes,
+     * so a document's reads, saves and publishes go to the panel's own target.
      */
-    registerEnvironment(environmentId: string, environmentUrl: string): void {
-        this.environmentUrls.set(environmentId, environmentUrl);
+    registerEnvironment(environmentId: string, environmentUrl: string, profileName?: string): void {
+        this.environments.set(environmentId, { url: environmentUrl, profileName });
+    }
+
+    /**
+     * The registered target for a document. A document whose environment was never
+     * registered (a tab restored after a window reload, before its panel is reopened)
+     * is refused rather than sent to the active profile's saved environment.
+     */
+    private targetFor(parsed: { environmentId: string; filename: string }): EnvironmentTarget {
+        const target = this.environments.get(parsed.environmentId);
+        if (!target) {
+            throw vscode.FileSystemError.Unavailable(
+                `"${parsed.filename}" is not linked to an environment in this window: reopen it from the Web Resources panel.`,
+            );
+        }
+        return target;
     }
 
     // ── FileSystemProvider interface ──────────────────────────────────────
@@ -97,15 +119,14 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
     async readFile(uri: vscode.Uri): Promise<Uint8Array> {
         const parsed = parseWebResourceUri(uri);
         const key = `${parsed.environmentId}:${parsed.webResourceId}`;
-        const envUrl = this.environmentUrls.get(parsed.environmentId);
 
         switch (parsed.mode) {
             case 'unpublished':
-                return this.readUnpublished(key, parsed.webResourceId, envUrl);
+                return this.readUnpublished(key, parsed.webResourceId, this.targetFor(parsed));
             case 'published':
-                return this.readPublished(parsed.webResourceId, envUrl);
+                return this.readPublished(parsed.webResourceId, this.targetFor(parsed));
             case 'server-current':
-                return this.readServerCurrent(parsed.webResourceId, envUrl);
+                return this.readServerCurrent(parsed.webResourceId, this.targetFor(parsed));
             case 'local-pending':
                 return this.readLocalPending(key);
         }
@@ -120,7 +141,7 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
         }
 
         const key = `${parsed.environmentId}:${parsed.webResourceId}`;
-        const envUrl = this.environmentUrls.get(parsed.environmentId);
+        const target = this.targetFor(parsed);
         const textContent = new TextDecoder().decode(content);
 
         // No-change detection: skip save if content is identical to last known
@@ -132,7 +153,7 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
         // Conflict detection (only if we have prior server state)
         if (existing) {
             const conflictDetected = await this.checkForConflict(
-                key, parsed, envUrl, content, textContent,
+                key, parsed, target, content, textContent,
             );
             if (conflictDetected) {
                 return; // User chose to discard or cancelled
@@ -140,11 +161,11 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
         }
 
         // Save to server
-        await this.daemon.webResourcesUpdate(parsed.webResourceId, textContent, envUrl);
+        await this.daemon.webResourcesUpdate(parsed.webResourceId, textContent, target.url, target.profileName);
 
         // Refresh cached state
         const { modifiedOn } = await this.daemon.webResourcesGetModifiedOn(
-            parsed.webResourceId, envUrl,
+            parsed.webResourceId, target.url, target.profileName,
         );
         this.serverState.set(key, {
             modifiedOn: modifiedOn ?? new Date().toISOString(),
@@ -164,7 +185,7 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
             'Publish',
         );
         if (action === 'Publish') {
-            await this.daemon.webResourcesPublish([parsed.webResourceId], envUrl);
+            await this.daemon.webResourcesPublish([parsed.webResourceId], target.url, target.profileName);
             vscode.window.showInformationMessage(`Published: ${parsed.filename}`);
         }
     }
@@ -195,9 +216,10 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
         webResourceId: string,
         name: string,
         webResourceType: number,
+        profileName?: string,
     ): Promise<void> {
         // Register the environment mapping
-        this.registerEnvironment(environmentId, environmentUrl);
+        this.registerEnvironment(environmentId, environmentUrl, profileName);
 
         if (isBinaryType(webResourceType)) {
             vscode.window.showInformationMessage(
@@ -208,8 +230,8 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
 
         // Fetch published + unpublished in parallel
         const [publishedResult, unpublishedResult] = await Promise.all([
-            this.daemon.webResourcesGet(webResourceId, true, environmentUrl),
-            this.daemon.webResourcesGet(webResourceId, false, environmentUrl),
+            this.daemon.webResourcesGet(webResourceId, true, environmentUrl, profileName),
+            this.daemon.webResourcesGet(webResourceId, false, environmentUrl, profileName),
         ]);
 
         const publishedContent = publishedResult.resource?.content ?? '';
@@ -260,7 +282,7 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
     private async readUnpublished(
         key: string,
         webResourceId: string,
-        envUrl: string | undefined,
+        target: EnvironmentTarget,
     ): Promise<Uint8Array> {
         // Check pre-fetched content first (set by openWebResource for instant delivery)
         const preFetched = this.preFetchedContent.get(key);
@@ -278,7 +300,7 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
 
         const fetchPromise = (async (): Promise<Uint8Array> => {
             try {
-                const result = await this.daemon.webResourcesGet(webResourceId, false, envUrl);
+                const result = await this.daemon.webResourcesGet(webResourceId, false, target.url, target.profileName);
                 const content = result.resource?.content ?? '';
                 const encoded = new TextEncoder().encode(content);
 
@@ -302,19 +324,19 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
 
     private async readPublished(
         webResourceId: string,
-        envUrl: string | undefined,
+        target: EnvironmentTarget,
     ): Promise<Uint8Array> {
-        const result = await this.daemon.webResourcesGet(webResourceId, true, envUrl);
+        const result = await this.daemon.webResourcesGet(webResourceId, true, target.url, target.profileName);
         const content = result.resource?.content ?? '';
         return new TextEncoder().encode(content);
     }
 
     private async readServerCurrent(
         webResourceId: string,
-        envUrl: string | undefined,
+        target: EnvironmentTarget,
     ): Promise<Uint8Array> {
         // Fresh fetch — no caching, bypasses everything
-        const result = await this.daemon.webResourcesGet(webResourceId, false, envUrl);
+        const result = await this.daemon.webResourcesGet(webResourceId, false, target.url, target.profileName);
         const content = result.resource?.content ?? '';
         return new TextEncoder().encode(content);
     }
@@ -334,7 +356,7 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
     private async checkForConflict(
         key: string,
         parsed: { environmentId: string; webResourceId: string; filename: string },
-        envUrl: string | undefined,
+        target: EnvironmentTarget,
         content: Uint8Array,
         textContent: string,
     ): Promise<boolean> {
@@ -342,7 +364,7 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
         if (!existing) return false;
 
         const { modifiedOn } = await this.daemon.webResourcesGetModifiedOn(
-            parsed.webResourceId, envUrl,
+            parsed.webResourceId, target.url, target.profileName,
         );
 
         if (!modifiedOn || modifiedOn === existing.modifiedOn) {
@@ -414,10 +436,10 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
                     // Proceed with save — caller will continue to the save step
                     // Update textContent won't change since we already have it
                     await this.daemon.webResourcesUpdate(
-                        parsed.webResourceId, textContent, envUrl,
+                        parsed.webResourceId, textContent, target.url, target.profileName,
                     );
                     const freshModifiedOn = await this.daemon.webResourcesGetModifiedOn(
-                        parsed.webResourceId, envUrl,
+                        parsed.webResourceId, target.url, target.profileName,
                     );
                     this.serverState.set(key, {
                         modifiedOn: freshModifiedOn.modifiedOn ?? new Date().toISOString(),

@@ -3,6 +3,34 @@ import * as vscode from 'vscode';
 import type { DaemonClient } from '../daemonClient.js';
 import type { EnvironmentTreeItem } from '../views/profileTreeView.js';
 import { showErrorWithReport } from '../utils/errorNotify.js';
+import { profileSelector } from '../utils/profileSelector.js';
+
+type EnvironmentNode = Pick<EnvironmentTreeItem, 'envUrl' | 'envDisplayName' | 'profileName'>;
+
+async function showDetails(lines: string[]): Promise<void> {
+    const selection = await vscode.window.showInformationMessage(
+        lines.join('\n'),
+        { modal: true },
+        'Copy to Clipboard',
+    );
+    if (selection === 'Copy to Clipboard') {
+        void vscode.env.clipboard.writeText(lines.join('\n'));
+    }
+}
+
+/**
+ * Whether the live connection (env/who, which always uses the active profile and its
+ * environment) describes the node: same environment, and the node belongs to the active
+ * profile. A node of another profile is never described with the active profile's identity.
+ */
+async function isActiveConnection(daemonClient: DaemonClient, item: EnvironmentNode | undefined, targetUrl: string, liveUrl: string): Promise<boolean> {
+    const normalise = (u: string): string => u.replace(/\/+$/, '').toLowerCase();
+    if (normalise(liveUrl) !== normalise(targetUrl)) return false;
+    if (!item?.profileName) return true;
+    const list = await daemonClient.authList();
+    const active = list.profiles.find(p => p.isActive);
+    return active !== undefined && profileSelector(active) === item.profileName;
+}
 
 /**
  * Registers the environment details command.
@@ -17,7 +45,7 @@ export function registerEnvironmentDetailsCommand(
     daemonClient: DaemonClient,
 ): void {
     context.subscriptions.push(
-        vscode.commands.registerCommand('ppds.environmentDetails', async (item?: EnvironmentTreeItem) => {
+        vscode.commands.registerCommand('ppds.environmentDetails', async (item?: EnvironmentNode) => {
             try {
                 // Determine the target environment URL
                 let targetUrl: string;
@@ -32,27 +60,19 @@ export function registerEnvironmentDetailsCommand(
                     targetUrl = who.environment.url;
                 }
 
-                // envWho() queries the live Dataverse connection, which is
-                // always the active environment. Verify the target matches.
+                // envWho() queries the live Dataverse connection, which is always the active
+                // profile's environment. Verify it is the node's environment and profile.
                 const activeEnv = await daemonClient.envWho();
-                const normalise = (u: string): string => u.replace(/\/+$/, '').toLowerCase();
 
-                if (normalise(activeEnv.url) !== normalise(targetUrl)) {
-                    // Non-active environment — show what we know from the tree item
-                    const lines = [
+                if (!await isActiveConnection(daemonClient, item, targetUrl, activeEnv.url)) {
+                    // Another environment or another profile: show what we know from the tree item
+                    await showDetails([
                         `Environment: ${item?.envDisplayName ?? targetUrl}`,
                         `URL: ${targetUrl}`,
+                        ...(item?.profileName ? [`Profile: ${item.profileName}`] : []),
                         '',
-                        'Full details (version, org ID, user) are only available for the active environment.',
-                    ];
-                    const selection = await vscode.window.showInformationMessage(
-                        lines.join('\n'),
-                        { modal: true },
-                        'Copy to Clipboard',
-                    );
-                    if (selection === 'Copy to Clipboard') {
-                        void vscode.env.clipboard.writeText(lines.join('\n'));
-                    }
+                        'Full details (version, org ID, user) are only available for the active profile\'s environment.',
+                    ]);
                     return;
                 }
 
@@ -70,14 +90,7 @@ export function registerEnvironmentDetailsCommand(
                     lines.push(`Type: ${activeEnv.environmentType}`);
                 }
 
-                const selection = await vscode.window.showInformationMessage(
-                    lines.join('\n'),
-                    { modal: true },
-                    'Copy to Clipboard',
-                );
-                if (selection === 'Copy to Clipboard') {
-                    void vscode.env.clipboard.writeText(lines.join('\n'));
-                }
+                await showDetails(lines);
             } catch (error) {
                 const message = error instanceof Error ? error.message : String(error);
                 void showErrorWithReport(`Failed to get environment details: ${message}`);

@@ -119,6 +119,19 @@ function buildTooltip(profile: ProfileInfo): string {
     return lines.join('\n');
 }
 
+/** The node for a profile's saved environment, owned by that profile, or undefined when it has none. */
+function savedEnvironmentItem(profile: ProfileInfo, owner: string): EnvironmentTreeItem | undefined {
+    if (!profile.environment) return undefined;
+    return new EnvironmentTreeItem(
+        profile.environment.url,
+        profile.environment.displayName,
+        profile.environment.environmentId ?? null,
+        true,
+        'saved',
+        owner,
+    );
+}
+
 export function getProfileId(profile: ProfileInfo): string {
     return `profile://${profile.identity}//${profile.authMethod}//${profile.cloud}`;
 }
@@ -257,46 +270,24 @@ export class ProfileTreeDataProvider
                 }
 
                 // If the saved env wasn't in the list (shouldn't happen but defensive), add it
-                if (savedUrl && !items.some(i => i instanceof EnvironmentTreeItem && i.isActive)) {
-                    items.unshift(new EnvironmentTreeItem(
-                        profile.environment!.url,
-                        profile.environment!.displayName,
-                        profile.environment!.environmentId ?? null,
-                        true,
-                        'saved',
-                        owner,
-                    ));
+                const saved = savedEnvironmentItem(profile, owner);
+                if (saved && !items.some(i => i instanceof EnvironmentTreeItem && i.isActive)) {
+                    items.unshift(saved);
                 }
             } catch (err) {
                 const msg = err instanceof Error ? err.message : String(err);
                 this.log.warn(`Failed to list environments: ${msg}`);
 
                 // Fallback: show saved environment only
-                if (profile.environment) {
-                    items.push(new EnvironmentTreeItem(
-                        profile.environment.url,
-                        profile.environment.displayName,
-                        profile.environment.environmentId ?? null,
-                        true,
-                        'saved',
-                        owner,
-                    ));
-                }
+                const saved = savedEnvironmentItem(profile, owner);
+                if (saved) items.push(saved);
             }
 
             items.push(new ManualUrlTreeItem());
         } else {
             // Non-active profile: show saved environment only
-            if (profile.environment) {
-                items.push(new EnvironmentTreeItem(
-                    profile.environment.url,
-                    profile.environment.displayName,
-                    profile.environment.environmentId ?? null,
-                    true,
-                    'saved',
-                    owner,
-                ));
-            }
+            const saved = savedEnvironmentItem(profile, owner);
+            if (saved) items.push(saved);
             items.push(new ManualUrlTreeItem());
         }
 

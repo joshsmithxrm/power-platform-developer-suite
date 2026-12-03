@@ -63,7 +63,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
             const normalized = (url: string | undefined): string | undefined => url?.replace(/\/+$/, '').toLowerCase();
             if ((envUrl && normalized(oldest.environmentUrl) !== normalized(envUrl))
                 || (profile && (oldest.profileIdentity !== profile.profileIdentity || oldest.profileName !== profile.profileName))) {
-                void vscode.window.showWarningMessage('Close a Data Explorer panel before opening this notebook query. The existing panel uses a different environment or profile.');
+                void vscode.window.showWarningMessage('Close a Data Explorer panel before opening another. The existing panel uses a different environment or profile.');
                 return oldest;
             }
             if (initialSql) {

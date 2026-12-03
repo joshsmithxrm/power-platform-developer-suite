@@ -187,7 +187,7 @@ export class WebResourcesPanel extends WebviewPanelBase<WebResourcesPanelWebview
     protected override async onInitialized(): Promise<void> {
         // Register environment mapping for FSP
         if (this.fsp && this.environmentId && this.environmentUrl) {
-            this.fsp.registerEnvironment(this.environmentId, this.environmentUrl);
+            this.fsp.registerEnvironment(this.environmentId, this.environmentUrl, this.profileName);
         }
         await this.loadSolutionList();
         this.postMessage({ command: 'filterState', solutionId: this.solutionId, textOnly: this.textOnly });
@@ -197,7 +197,7 @@ export class WebResourcesPanel extends WebviewPanelBase<WebResourcesPanelWebview
     protected override async onEnvironmentChanged(): Promise<void> {
         // Register environment mapping for FSP
         if (this.fsp && this.environmentId && this.environmentUrl) {
-            this.fsp.registerEnvironment(this.environmentId, this.environmentUrl);
+            this.fsp.registerEnvironment(this.environmentId, this.environmentUrl, this.profileName);
         }
         // Reset solution filter on environment change
         this.solutionId = null;
@@ -367,6 +367,7 @@ export class WebResourcesPanel extends WebviewPanelBase<WebResourcesPanelWebview
                 id,
                 name,
                 webResourceType,
+                this.profileName,
             );
         } else if (this.environmentId) {
             // Fallback: open in Maker Portal when FSP is not available

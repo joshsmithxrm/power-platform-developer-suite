@@ -173,7 +173,8 @@ export abstract class WebviewPanelBase<
 
     /**
      * Resolve the environment ID (GUID) from the current environment URL.
-     * Used for Maker Portal deep links. Maps via `daemon.envList()`.
+     * Used for Maker Portal deep links and web resource documents. Maps via `daemon.envList()`.
+     * Returns null rather than guess when two listed environments share the URL with different ids.
      */
     protected async resolveEnvironmentId(daemon: DaemonClient): Promise<string | null> {
         if (!this.environmentUrl) return null;
@@ -181,10 +182,11 @@ export abstract class WebviewPanelBase<
             const normalise = (u: string): string => u.replace(/\/+$/, '').toLowerCase();
             const targetUrl = normalise(this.environmentUrl);
             const envResult = await daemon.envList(undefined, undefined, this.profileName);
-            const match = envResult.environments.find(
-                e => normalise(e.apiUrl) === targetUrl || (e.url && normalise(e.url) === targetUrl)
-            );
-            return match?.environmentId ?? null;
+            const ids = new Set(envResult.environments
+                .filter(e => normalise(e.apiUrl) === targetUrl || (e.url && normalise(e.url) === targetUrl))
+                .map(e => e.environmentId)
+                .filter((id): id is string => !!id));
+            return ids.size === 1 ? [...ids][0] : null;
         } catch {
             return null;
         }
@@ -211,29 +213,7 @@ export abstract class WebviewPanelBase<
      */
     protected async initializePanel(daemon: DaemonClient, panelId: number, multipleInstances: boolean): Promise<void> {
         try {
-            const list = await daemon.authList();
-            // The panel's own profile: the one it was opened for (#1727), otherwise the active one.
-            let own: ProfileInfo | undefined;
-            if (this._profilePreset) {
-                own = list.profiles.find(p => profileSelector(p) === this.profileName);
-            } else {
-                own = list.profiles.find(p => p.isActive);
-                this.profileName = own?.name ?? (own ? `Profile ${own.index}` : list.activeProfile ?? undefined);
-            }
-            const env = own?.environment ?? null;
-            if (!this.environmentUrl && env?.url) {
-                this.environmentUrl = env.url;
-                this.environmentDisplayName = env.displayName || env.url;
-            }
-            this.environmentType = null;
-            // The profile's saved environment id is used only when it is this panel's environment;
-            // otherwise the id is looked up by the panel's own URL (#1826).
-            const normalise = (u: string | undefined): string | undefined => u?.replace(/\/+$/, '').toLowerCase();
-            if (env?.environmentId && normalise(env.url) === normalise(this.environmentUrl)) {
-                this.environmentId = env.environmentId;
-            } else {
-                this.environmentId = await this.resolveEnvironmentId(daemon);
-            }
+            await this.resolveOwnTarget(daemon);
             if (this.environmentUrl) {
                 try {
                     const config = await daemon.envConfigGet(this.environmentUrl);
@@ -259,6 +239,35 @@ export abstract class WebviewPanelBase<
         } catch (error) {
             const msg = error instanceof Error ? error.message : String(error);
             this.postMessage({ command: 'error', message: `Failed to initialize: ${msg}` } as unknown as TOutgoing);
+        }
+    }
+
+    /**
+     * Resolves the panel's own profile (the one it was opened for, #1727, otherwise the active one),
+     * its environment when none was given, and the environment id for its own URL (#1826).
+     */
+    private async resolveOwnTarget(daemon: DaemonClient): Promise<void> {
+        const list = await daemon.authList();
+        let own: ProfileInfo | undefined;
+        if (this._profilePreset) {
+            own = list.profiles.find(p => profileSelector(p) === this.profileName);
+        } else {
+            own = list.profiles.find(p => p.isActive);
+            this.profileName = own?.name ?? (own ? `Profile ${own.index}` : list.activeProfile ?? undefined);
+        }
+        const env = own?.environment ?? null;
+        if (!this.environmentUrl && env?.url) {
+            this.environmentUrl = env.url;
+            this.environmentDisplayName = env.displayName || env.url;
+        }
+        this.environmentType = null;
+        // The profile's saved environment id is used only when it is this panel's environment;
+        // otherwise the id is looked up by the panel's own URL.
+        const normalise = (u: string | undefined): string | undefined => u?.replace(/\/+$/, '').toLowerCase();
+        if (env?.environmentId && normalise(env.url) === normalise(this.environmentUrl)) {
+            this.environmentId = env.environmentId;
+        } else {
+            this.environmentId = await this.resolveEnvironmentId(daemon);
         }
     }
 
