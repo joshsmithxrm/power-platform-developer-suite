@@ -40,8 +40,8 @@ namespace PPDS.Auth.Profiles;
 /// creation time and its sign-in identity (apart from the cached account fields) still match. A save that changes or
 /// selects a profile that another process has meanwhile deleted or replaced by another profile, or deletes one it
 /// replaced, is refused with <see cref="ProfileConflictException"/> and writes nothing (a profile both deleted stays
-/// deleted); so is a save that would leave the active profile pointing at no profile (including one that deletes the
-/// profile another process made active meanwhile) or two profiles with one name. <see cref="UpdateProfileAsync(AuthProfile, Action{AuthProfile}, CancellationToken)"/>
+/// deleted); so is a save that deletes the profile another process made active meanwhile, or that would leave two
+/// profiles with one name. <see cref="UpdateProfileAsync(AuthProfile, Action{AuthProfile}, CancellationToken)"/>
 /// changes the freshly read profile only when it is still the profile the caller holds.</description></item>
 /// <item><description>The file is written to a temporary file in the same folder and moved over the old one, so a reader
 /// sees the old or the new file, never part of one (#2001).</description></item>
@@ -217,8 +217,8 @@ public sealed class ProfileStore : IDisposable
     /// <exception cref="ProfilesFileException">The file exists but cannot be read; nothing is written.</exception>
     /// <exception cref="ProfileConflictException">The caller changed or selected a profile that another process has
     /// since deleted or replaced by another profile, or deleted one it replaced; both changed a profile's sign-in
-    /// identity; or the save would leave the active profile pointing at no profile (as when the caller deletes the
-    /// profile another process made active) or two profiles with one name. Nothing is written.</exception>
+    /// identity; the caller deleted the profile another process made active meanwhile; or the save would leave two
+    /// profiles with one name. Nothing is written.</exception>
     public async Task SaveAsync(ProfileCollection collection, CancellationToken cancellationToken = default)
     {
         if (collection == null)
