@@ -38,11 +38,35 @@ instead of resolving a login-shell environment. The spec fails, rather than skip
 bundled (`bin/ppds`) or debug-built CLI would take precedence over the peer. It is skipped on
 Windows, where the POSIX shim cannot run. No test signs in, reaches Dataverse or runs real DML.
 
-While a modal dialog is open it blocks pointer input, so the abort-during-modal cases send the
-cancel control its DOM click event directly. A modal that stays on screen after an abort is
-recorded as a `known-issue` annotation for #1663, not asserted as correct. Each test also
-records `observation` annotations (dialog text and button order, rendered titles, dispatch
-counts, the VS Code version) in the report and on stdout.
+### What the DML tests do not cover
+
+- **Native dialogs.** Button order and focus are checked only in VS Code's custom in-workbench
+  dialog. The default native dialog (GTK, Windows, macOS each order buttons their own way) is
+  never observed; that needs a manual check in a real window on each platform.
+- **Synthetic clicks.** A modal dialog blocks pointer input, so case 3a (abort while the
+  warning modal is open) sends the cancel control its DOM click event. No user can do that; the
+  case exercises the abort code path, not a user action. Case 3b checks first whether a pointer
+  click can reach the cancel control while the review prompt is open; if something is drawn
+  over it, the case records a `finding` and uses the DOM click event too.
+- **Error data on a cancelled request (cases 4a/4b): partly covered.** The peer holds the
+  request, receives `$/cancelRequest`, and answers that id with a structured error six seconds
+  later. The tests assert that the surface is still pending in the middle of that window and
+  settles only after the answer, so a local rejection at cancel time would fail them: the
+  delivered response is what settles the request. They cannot show that the error *data* is
+  used, because under cancellation the product writes its final text from local cancel state
+  and ignores the payload.
+- **Statement characters (case 2).** The sent statement must equal the intended one and contain
+  U+2028, U+2029 and U+0007, and the dialog must show `<U+XXXX>` for each. If a surface drops or
+  normalises a character, the case fails; the check is never skipped.
+
+### Records a green run keeps
+
+Each test records `observation` annotations (dialog text and button order, rendered titles,
+dispatch counts, timings, the VS Code version). Every observation is written to the report, to
+stdout (the CI job log) and to `test-results/dml-e2e-observations.log`. A product defect that
+has an issue, such as a warning modal left on screen after an abort (#1663), is recorded as a
+`[dml-e2e][known-issue #1663]` line and annotation, not asserted as correct. Behaviour that
+needs an owner's decision and has no issue yet is recorded as a `[dml-e2e][finding]` line.
 
 ## Native notebook host tests
 

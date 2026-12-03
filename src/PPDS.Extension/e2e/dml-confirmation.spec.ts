@@ -18,8 +18,18 @@ import { expect, test as base } from './fixtures.js';
  * `$/cancelRequest` and error response crosses the real vscode-jsonrpc stdio transport. The peer
  * logs each message; dispatch counts and the positive control are read from that log.
  *
- * Modal dialogs use VS Code's own in-workbench dialog (`window.dialogStyle: custom`): native GTK
- * dialogs cannot be driven from Playwright. No test signs in, reaches Dataverse or runs real DML.
+ * Limits, stated so a green run is not read as more than it is:
+ * - Modal dialogs use VS Code's own in-workbench dialog (`window.dialogStyle: custom`). Native
+ *   GTK, Windows and macOS dialogs cannot be driven from Playwright, so native button order and
+ *   focus are not observed here.
+ * - Case 3a sends the cancel control a synthetic DOM click while the modal is open. A user cannot
+ *   click behind a modal; the case exercises the abort code path, not a real user interaction.
+ *   Case 3b does the same, recorded as a finding, only when the review prompt covers the control.
+ * - Cases 4a/4b prove the surface settles only after the peer's error response is delivered
+ *   (it stays pending while the peer holds the answer). They cannot show that the error *data*
+ *   is used: under cancellation the product writes its final text from local cancel state.
+ *
+ * No test signs in, reaches Dataverse or runs real DML.
  */
 
 const EXECUTE = 'Execute Anyway';
@@ -36,11 +46,21 @@ const LONG_SQL = [
     `'${ACCOUNT_ID}'`,
     ') -- END_MARKER',
 ].join('\n');
-const SPECIAL_SQL = `UPDATE account SET name = 'line separator' WHERE accountid = '${ACCOUNT_ID}' /* paragraph separator bell\u0007 */`;
-const SPECIAL_ENVIRONMENT = 'E2E Env Name\u0007Bell';
+// U+2028 and U+2029 never appear raw in this file: a raw one is a line terminator to TypeScript
+// and breaks a regex literal. Strings build them from code points; regexes use \p{Zl} (U+2028,
+// the only Line_Separator) and \p{Zp} (U+2029, the only Paragraph_Separator) with the u flag.
+const LINE_SEPARATOR = String.fromCharCode(0x2028);
+const PARAGRAPH_SEPARATOR = String.fromCharCode(0x2029);
+const SPECIAL_SQL = `UPDATE account SET name = 'line${LINE_SEPARATOR}separator' WHERE accountid = '${ACCOUNT_ID}' /* paragraph${PARAGRAPH_SEPARATOR}separator bell\u0007 */`;
+const SPECIAL_ENVIRONMENT = 'E2E' + LINE_SEPARATOR + 'Env' + PARAGRAPH_SEPARATOR + 'Name\u0007Bell';
 const SPECIAL_ENVIRONMENT_VISIBLE = 'E2E<U+2028>Env<U+2029>Name<U+0007>Bell';
+/** The hidden characters in SPECIAL_SQL and the visible marker the product must show for each. */
+const SPECIAL_STATEMENT_CHARS = [[LINE_SEPARATOR, '<U+2028>'], [PARAGRAPH_SEPARATOR, '<U+2029>'], ['\u0007', '<U+0007>']] as const;
 /** Characters the product promises never to show raw in a dialog or prompt. */
-const RAW_HIDDEN = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F  ]/;
+const RAW_HIDDEN = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\p{Zl}\p{Zp}]/u;
+
+/** How long the peer holds its error answer after `$/cancelRequest` in cases 4a/4b. */
+const HOLD_AFTER_CANCEL_MS = 6_000;
 
 interface DmlPeer {
     readonly root: string;
@@ -101,13 +121,39 @@ test.skip(process.platform === 'win32', 'The peer shim is a POSIX shell script; 
 
 // ── Observation and peer-log helpers ─────────────────────────────────────────
 
-const showHidden = (text: string): string => text.replace(/[\u0000-\u001F\u007F-\u009F  ]/g,
+const showHidden = (text: string): string => text.replace(/[\u0000-\u001F\u007F-\u009F\p{Zl}\p{Zp}]/gu,
     char => `\\u${char.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}`);
+
+/**
+ * Every observation goes to the report annotations, the job log (stdout) and one plain-text file
+ * at the root of the Playwright output directory, so a green run keeps a readable record too.
+ */
+function record(testInfo: TestInfo, line: string): void {
+    console.log(line);
+    try {
+        fs.mkdirSync(testInfo.project.outputDir, { recursive: true });
+        fs.appendFileSync(path.join(testInfo.project.outputDir, 'dml-e2e-observations.log'), `${new Date().toISOString()} ${line}\n`);
+    } catch {
+        // The record on stdout and in the report still stands.
+    }
+}
 
 function observe(testInfo: TestInfo, label: string, value: unknown): void {
     const description = `${label}: ${showHidden(typeof value === 'string' ? value : JSON.stringify(value))}`;
     testInfo.annotations.push({ type: 'observation', description });
-    console.log(`[dml-e2e] ${testInfo.title} :: ${description}`);
+    record(testInfo, `[dml-e2e] ${testInfo.title} :: ${description}`);
+}
+
+/** A known product defect seen during a run: kept in the report, the job log and the observations file. */
+function recordKnownIssue(testInfo: TestInfo, issue: string, description: string): void {
+    testInfo.annotations.push({ type: 'known-issue', description: `${issue}: ${description}` });
+    record(testInfo, `[dml-e2e][known-issue ${issue}] ${testInfo.title} :: ${description}`);
+}
+
+/** A behaviour seen in the real window that has no issue yet and needs an owner's decision. */
+function recordFinding(testInfo: TestInfo, description: string): void {
+    testInfo.annotations.push({ type: 'finding', description });
+    record(testInfo, `[dml-e2e][finding] ${testInfo.title} :: ${description}`);
 }
 
 const lastSeq = (peer: DmlPeer): number => readPeerLog(peer.stateDir).at(-1)?.seq ?? 0;
@@ -142,6 +188,15 @@ async function sentSql(peer: DmlPeer, mark: number): Promise<string> {
 function updateControl(peer: DmlPeer, patch: Partial<PeerControl>): PeerControl {
     return writePeerControl(peer.stateDir, { ...readControl(peer.stateDir), ...patch });
 }
+
+/** The peer's error response to request `id`, once it has been written to the transport. */
+const errorAnswer = (peer: DmlPeer, mark: number, id: PeerLogEntry['id']): PeerLogEntry | undefined =>
+    since(peer, mark).find(entry => entry.direction === 'out' && entry.id === id && entry.error !== undefined);
+
+/** The peer's receipt of `$/cancelRequest` for request `id`. */
+const cancelReceipt = (peer: DmlPeer, mark: number, id: PeerLogEntry['id']): PeerLogEntry | undefined =>
+    since(peer, mark).find(entry => entry.direction === 'in' && entry.method === '$/cancelRequest'
+        && (entry.params as { id?: unknown } | undefined)?.id === id);
 
 // ── Workbench helpers ────────────────────────────────────────────────────────
 
@@ -195,10 +250,20 @@ async function clickDialogButton(page: Page, label: string): Promise<void> {
         .filter({ hasText: new RegExp(`^\\s*${escapeRegExp(label)}\\s*$`) }).first().click();
 }
 
-/** Asserts the product's promise for every DML modal: Execute Anyway is never first, primary or focused. */
-function expectExecuteNotDefault(dialog: DialogSnapshot): void {
+/**
+ * Asserts the product's promise for every DML modal: Execute Anyway is never first, primary or focused.
+ * "First" is the on-screen (DOM) order of the rendered dialog. The position check is soft so the
+ * rest of the case (decline, positive control, dispatch counts) still runs and is recorded when it
+ * fails; the test still fails.
+ */
+function expectExecuteNotDefault(dialog: DialogSnapshot, testInfo: TestInfo): void {
     const labels = dialog.buttons.map(button => button.label);
-    expect(labels[0]).not.toBe(EXECUTE);
+    if (labels[0] === EXECUTE) {
+        recordFinding(testInfo, `the rendered dialog shows ${EXECUTE} as the first (leftmost) button on ${process.platform}: `
+            + `${JSON.stringify(labels)}; primary=${JSON.stringify(dialog.buttons.filter(b => b.primary).map(b => b.label))}, `
+            + `focused=${JSON.stringify(dialog.buttons.filter(b => b.focused).map(b => b.label))}`);
+    }
+    expect.soft(labels[0], `${EXECUTE} must not be the first button the dialog shows`).not.toBe(EXECUTE);
     const execute = dialog.buttons.find(button => button.label === EXECUTE);
     expect(execute?.primary).toBe(false);
     expect(execute?.focused).toBe(false);
@@ -272,8 +337,22 @@ interface SurfaceRun {
     outcome(): Promise<string>;
     /** A real pointer click on the surface's cancel control (Data Explorer Cancel, notebook Interrupt). */
     cancel(): Promise<void>;
-    /** The same control's DOM click event, used while a modal dialog blocks pointer input. */
-    cancelBehindModal(): Promise<void>;
+    /** True when a pointer click would reach the cancel control (Playwright's actionability and hit-target check). */
+    cancelReachable(): Promise<boolean>;
+    /**
+     * The same control's DOM click event. Synthetic: used only where something covers the control
+     * (a modal dialog, or a prompt drawn over it), and always recorded as such by the caller.
+     */
+    cancelSynthetic(): Promise<void>;
+}
+
+async function reachable(control: Locator): Promise<boolean> {
+    try {
+        await control.click({ trial: true, timeout: 3_000 });
+        return true;
+    } catch {
+        return false;
+    }
 }
 
 interface SurfaceSession {
@@ -310,7 +389,8 @@ const dataExplorer: Surface = {
                 return {
                     outcome: () => explorer.locator('#results-wrapper').innerText(),
                     cancel: () => cancelButton.click(),
-                    cancelBehindModal: () => cancelButton.dispatchEvent('click'),
+                    cancelReachable: () => reachable(cancelButton),
+                    cancelSynthetic: () => cancelButton.dispatchEvent('click'),
                 };
             },
         };
@@ -321,8 +401,12 @@ const notebook: Surface = {
     name: 'notebook',
     async open(page, app, peer, testInfo) {
         await runCommand(page, 'PPDS: Open Query in Notebook');
-        const cellEditor = page.locator('.notebook-editor .code-cell-row .monaco-editor').first();
+        const codeCell = page.locator('.notebook-editor .code-cell-row').first();
+        const cellEditor = codeCell.locator('.monaco-editor').first();
         await expect(cellEditor).toBeVisible({ timeout: 30_000 });
+        // The cell's own run button. Its keyboard binding differs by version and platform (current
+        // VS Code on Linux binds Ctrl+Enter to Add Code Cell), so the test clicks the button.
+        const executeCell = codeCell.locator('[aria-label^="Execute Cell"]').first();
         const interrupt = page.locator('.notebook-editor').locator('[aria-label^="Interrupt"], [aria-label^="Stop Cell Execution"], .codicon-notebook-stop').first();
         return {
             async run(sql) {
@@ -332,9 +416,8 @@ const notebook: Surface = {
                 await page.keyboard.press('Control+KeyV');
                 await answerUnusualLineTerminators(page, testInfo);
                 const mark = lastSeq(peer);
-                // Ctrl+Enter in the focused cell editor runs the cell (notebook.cell.execute).
-                await cellEditor.locator('.view-lines').click();
-                await page.keyboard.press('Control+Enter');
+                await codeCell.hover();
+                await executeCell.click();
                 // The only controller for ppdsnb may still have to be picked once.
                 const kernel = quickRows(page).filter({ hasText: 'Power Platform Developer Suite' }).first();
                 const deadline = Date.now() + 20_000;
@@ -345,12 +428,53 @@ const notebook: Surface = {
                 return {
                     outcome: async () => frameTexts(page.frames().filter(frame => frame !== page.mainFrame())),
                     cancel: () => interrupt.click(),
-                    cancelBehindModal: () => interrupt.dispatchEvent('click'),
+                    cancelReachable: () => reachable(interrupt),
+                    cancelSynthetic: () => interrupt.dispatchEvent('click'),
                 };
             },
         };
     },
 };
+
+/**
+ * Cancels a request the peer is holding and checks the surface waits for the peer's answer.
+ *
+ * vscode-jsonrpc sends `$/cancelRequest` and keeps the request pending until a response arrives;
+ * the peer answers only HOLD_AFTER_CANCEL_MS later, with a structured error. If the client (or the
+ * product) rejected the request locally at cancel time, `finalText` would already be on screen
+ * while the peer is still holding its answer, and this check fails. The product writes the final
+ * text from its local cancel state, so the error data itself is not observable on screen.
+ */
+async function expectSettlesOnlyAfterDeliveredError(
+    run: SurfaceRun, peer: DmlPeer, mark: number, heldId: PeerLogEntry['id'], finalText: string, testInfo: TestInfo,
+): Promise<void> {
+    const clickedAt = Date.now();
+    await run.cancel();
+    await expect.poll(() => cancelReceipt(peer, mark, heldId) !== undefined,
+        { timeout: 10_000, message: 'the peer received no $/cancelRequest for the held request' }).toBe(true);
+    const cancelledAt = cancelReceipt(peer, mark, heldId)?.at ?? 0;
+    observe(testInfo, 'transport sent $/cancelRequest for the held request (ms after click)', cancelledAt - clickedAt);
+
+    // Look at the surface in the middle of the window in which the peer still holds its answer.
+    const midWindow = cancelledAt + HOLD_AFTER_CANCEL_MS / 2;
+    const wait = midWindow - Date.now();
+    if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
+    const pending = await run.outcome();
+    const answeredEarly = errorAnswer(peer, mark, heldId);
+    observe(testInfo, 'surface while the peer still holds its answer', pending);
+    expect(answeredEarly, 'the pending check must happen before the peer answers; the window was missed').toBeUndefined();
+    expect(pending, 'the surface settled before the peer answered: the cancel was resolved locally, not by the delivered error')
+        .not.toContain(finalText);
+    expect(pending).not.toContain('Query cancelled');
+
+    await expect.poll(() => errorAnswer(peer, mark, heldId) !== undefined,
+        { timeout: HOLD_AFTER_CANCEL_MS + 10_000, message: 'the peer never answered the held request' }).toBe(true);
+    const answeredAt = errorAnswer(peer, mark, heldId)?.at ?? 0;
+    await expect.poll(() => run.outcome(), { timeout: 15_000 }).toContain(finalText);
+    observe(testInfo, 'surface settled after the structured error was written (ms, upper bound)', Date.now() - answeredAt);
+    observe(testInfo, 'peer held the answer after $/cancelRequest (ms)', answeredAt - cancelledAt);
+    expect(answeredAt - cancelledAt).toBeGreaterThanOrEqual(HOLD_AFTER_CANCEL_MS - 50);
+}
 
 // ── Tests ────────────────────────────────────────────────────────────────────
 
@@ -379,7 +503,7 @@ for (const surface of [dataExplorer, notebook]) {
             const first = await readDialog(page);
             observe(testInfo, 'short statement dialog', first);
             expect(first.buttons.map(button => button.label)).toEqual(expect.arrayContaining([SHOW, EXECUTE]));
-            expectExecuteNotDefault(first);
+            expectExecuteNotDefault(first, testInfo);
             await clickDialogButton(page, 'Cancel');
             await expect.poll(() => run.outcome(), { timeout: 15_000 }).toContain('DML confirmation was declined');
             await page.waitForTimeout(1_000);
@@ -440,7 +564,7 @@ for (const surface of [dataExplorer, notebook]) {
             const confirm = await readDialog(page);
             observe(testInfo, 'long statement dialog after review', confirm);
             expect(confirm.buttons.map(button => button.label)).toEqual(expect.arrayContaining([SHOW, EXECUTE]));
-            expectExecuteNotDefault(confirm);
+            expectExecuteNotDefault(confirm, testInfo);
             await clickDialogButton(page, 'Cancel');
             await expect.poll(() => run.outcome(), { timeout: 15_000 }).toContain('No records were changed');
             await page.waitForTimeout(1_000);
@@ -463,9 +587,13 @@ for (const surface of [dataExplorer, notebook]) {
             expect(dialog.title).not.toMatch(RAW_HIDDEN);
             expect(dialog.detail).not.toMatch(RAW_HIDDEN);
             expect(dialog.title).toContain(SPECIAL_ENVIRONMENT_VISIBLE);
-            for (const [char, marker] of [[' ', '<U+2028>'], [' ', '<U+2029>'], ['\u0007', '<U+0007>']] as const) {
-                if (sent.includes(char)) expect(dialog.detail).toContain(marker);
+            // The statement half of the case is checked unconditionally: if the surface dropped or
+            // normalised a character before sending, the case fails rather than skipping the check.
+            for (const [char, marker] of SPECIAL_STATEMENT_CHARS) {
+                expect.soft(sent, `the ${surface.name} must send the statement with ${marker} intact`).toContain(char);
+                expect.soft(dialog.detail, `the dialog must show ${marker} for the statement`).toContain(marker);
             }
+            expect.soft(sent, 'the sent statement must equal the statement the user entered').toBe(SPECIAL_SQL);
 
             await clickDialogButton(page, SHOW);
             await answerUnusualLineTerminators(page, testInfo);
@@ -494,18 +622,17 @@ for (const surface of [dataExplorer, notebook]) {
             const mark = lastSeq(dmlPeer);
             const run = await session.run(SHORT_SQL);
             await readDialog(page);
-            // The modal overlay blocks pointer input, so the cancel control receives its DOM click event directly.
-            await run.cancelBehindModal();
+            // Synthetic: the modal overlay blocks pointer input, so no user can click the cancel
+            // control here. Its DOM click event exercises the abort path, not a user action.
+            await run.cancelSynthetic();
             await expect.poll(() => run.outcome(), { timeout: 15_000 }).toContain('No records were changed');
             observe(testInfo, 'outcome after abort', await run.outcome());
             await page.waitForTimeout(1_000);
             const modalStillOpen = await dialogBox(page).isVisible();
             observe(testInfo, 'warning modal still on screen after abort', modalStillOpen);
             if (modalStillOpen) {
-                testInfo.annotations.push({
-                    type: 'known-issue',
-                    description: '#1663: the abandoned DML warning modal stays on screen after the abort (recorded, not asserted as correct).',
-                });
+                recordKnownIssue(testInfo, '#1663',
+                    `the abandoned DML warning modal stays on screen after the abort in the ${surface.name} (recorded, not asserted as correct)`);
                 // Answering the abandoned modal must not dispatch anything.
                 await clickDialogButton(page, EXECUTE);
             }
@@ -523,7 +650,15 @@ for (const surface of [dataExplorer, notebook]) {
             await readDialog(page);
             await clickDialogButton(page, SHOW);
             await expect(quickRows(page).filter({ hasText: CONTINUE })).toBeVisible();
-            await run.cancel();
+            const pointerReachable = await run.cancelReachable();
+            observe(testInfo, 'cancel control reachable by a pointer while the review prompt is open', pointerReachable);
+            if (pointerReachable) {
+                await run.cancel();
+            } else {
+                recordFinding(testInfo, `the review prompt is drawn over the ${surface.name} cancel control, so a pointer click cannot reach it `
+                    + 'while the review is open; the abort path is exercised with a synthetic DOM click instead');
+                await run.cancelSynthetic();
+            }
             await expect(quickInput(page)).toBeHidden({ timeout: 10_000 });
             await expect.poll(() => run.outcome(), { timeout: 15_000 }).toContain('No records were changed');
             observe(testInfo, 'outcome after abort', await run.outcome());
@@ -535,27 +670,19 @@ for (const surface of [dataExplorer, notebook]) {
 
         test(`case 4a (${surface.name}): structured error answers an unconfirmed request the client is cancelling`, async ({ page, vscodeApp, dmlPeer }, testInfo) => {
             updateControl(dmlPeer, {
-                unconfirmed: { kind: 'holdUntilCancelThenError', delayMs: 1_500, errorCode: 'Query.DmlConfirmationRequired', confirmationRequired: true },
+                unconfirmed: { kind: 'holdUntilCancelThenError', delayMs: HOLD_AFTER_CANCEL_MS, errorCode: 'Query.DmlConfirmationRequired', confirmationRequired: true },
             });
             const session = await surface.open(page, vscodeApp, dmlPeer, testInfo);
             const mark = lastSeq(dmlPeer);
             const run = await session.run(SHORT_SQL);
             await expect.poll(() => since(dmlPeer, mark).some(entry => entry.note === 'held until $/cancelRequest'), { timeout: 30_000 }).toBe(true);
             const heldId = since(dmlPeer, mark).find(entry => entry.note === 'held until $/cancelRequest')?.id;
-            const clickedAt = Date.now();
-            await run.cancel();
-            await expect.poll(() => since(dmlPeer, mark).some(entry => entry.method === '$/cancelRequest'
-                && (entry.params as { id?: unknown } | undefined)?.id === heldId), { timeout: 10_000 }).toBe(true);
-            const cancelEntry = since(dmlPeer, mark).find(entry => entry.method === '$/cancelRequest');
-            observe(testInfo, 'transport sent $/cancelRequest for the held request (ms after click)', (cancelEntry?.at ?? 0) - clickedAt);
-            observe(testInfo, 'surface before the peer answered', await run.outcome());
-            await expect.poll(() => since(dmlPeer, mark).some(entry => entry.direction === 'out' && entry.id === heldId && entry.error !== undefined),
-                { timeout: 10_000 }).toBe(true);
-            await page.waitForTimeout(2_000);
+            await expectSettlesOnlyAfterDeliveredError(run, dmlPeer, mark, heldId, 'Query cancelled', testInfo);
             const outcome = await run.outcome();
             observe(testInfo, 'surface after the structured error', outcome);
+            // The delivered error asks for confirmation; a cancelled request must not open the modal.
+            await page.waitForTimeout(1_000);
             await expect(dialogBox(page)).toBeHidden();
-            expect(outcome).toContain('Query cancelled');
             const counts = dispatches(dmlPeer, mark);
             observe(testInfo, 'dispatches', counts);
             expect(counts).toEqual({ unconfirmed: 1, confirmed: 0, cancelRequests: 1 });
@@ -563,7 +690,7 @@ for (const surface of [dataExplorer, notebook]) {
 
         test(`case 4b (${surface.name}): structured error answers a confirmed request the client is cancelling`, async ({ page, vscodeApp, dmlPeer }, testInfo) => {
             updateControl(dmlPeer, {
-                confirmed: { kind: 'holdUntilCancelThenError', delayMs: 1_500, errorCode: 'Query.ExecutionFailed', confirmationRequired: false },
+                confirmed: { kind: 'holdUntilCancelThenError', delayMs: HOLD_AFTER_CANCEL_MS, errorCode: 'Query.ExecutionFailed', confirmationRequired: false },
             });
             const session = await surface.open(page, vscodeApp, dmlPeer, testInfo);
             const mark = lastSeq(dmlPeer);
@@ -572,10 +699,7 @@ for (const surface of [dataExplorer, notebook]) {
             await clickDialogButton(page, EXECUTE);
             await expect.poll(() => dispatches(dmlPeer, mark).confirmed, { timeout: 15_000 }).toBe(1);
             const heldId = sqlRequests(dmlPeer, mark).find(isConfirmedSql)?.id;
-            await run.cancel();
-            await expect.poll(() => since(dmlPeer, mark).some(entry => entry.direction === 'out' && entry.id === heldId && entry.error !== undefined),
-                { timeout: 10_000 }).toBe(true);
-            await expect.poll(() => run.outcome(), { timeout: 15_000 }).toContain('records may already have been changed');
+            await expectSettlesOnlyAfterDeliveredError(run, dmlPeer, mark, heldId, 'records may already have been changed', testInfo);
             const outcome = await run.outcome();
             observe(testInfo, 'surface after the structured error', outcome);
             expect(outcome).not.toContain('No records were changed');
