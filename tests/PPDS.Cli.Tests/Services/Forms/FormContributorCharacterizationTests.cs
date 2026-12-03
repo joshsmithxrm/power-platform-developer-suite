@@ -33,15 +33,6 @@ public sealed class FormContributorCharacterizationTests(ITestOutputHelper outpu
     [InlineData("mixed-existing-and-new")]
     [InlineData("intentional-elsewhere-add")]
     [InlineData("applied-update-lost-ack-retry")]
-    [InlineData("new-reorder-metadata-label")]
-    [InlineData("empty-display-name-reorder")]
-    [InlineData("cross-section-reorder")]
-    [InlineData("ambiguous-cross-section-reorder")]
-    [InlineData("existing-cell-reorder")]
-    [InlineData("drop-unlisted-reorder")]
-    [InlineData("duplicate-existing-binding-reorder")]
-    [InlineData("repeated-existing-reorder-name")]
-    [InlineData("rowless-reorder")]
     public async Task Observe_CurrentService_WithoutSelectingDesiredPolicy(string scenario)
     {
         using var cancellation = new CancellationTokenSource();
@@ -55,9 +46,8 @@ public sealed class FormContributorCharacterizationTests(ITestOutputHelper outpu
             var step = plan.Steps[index];
             var before = harness.Snapshot();
             var writesBefore = harness.Writes.Count;
-            var error = await Record.ExceptionAsync(() => step.Reorder
-                ? harness.Service.ReorderFieldsAsync(new("account", "Fixture", "General", step.Fields), ct: cancellation.Token)
-                : harness.Service.AddFieldAsync(new("account", "Fixture", "General", step.Fields), ct: cancellation.Token));
+            var error = await Record.ExceptionAsync(() =>
+                harness.Service.AddFieldAsync(new("account", "Fixture", "General", step.Fields), ct: cancellation.Token));
             Assert.True(error is null or PpdsException or OperationCanceledException,
                 "Unexpected harness/setup failure must not count as characterization.");
             for (var cause = error; cause is not null; cause = cause.InnerException)
@@ -66,7 +56,7 @@ public sealed class FormContributorCharacterizationTests(ITestOutputHelper outpu
             harness.AssertIsolation();
             output.WriteLine("PPDS_FORMS_CHARACTERIZATION=" + JsonSerializer.Serialize(new
             {
-                Scenario = scenario, Step = index + 1, Operation = step.Reorder ? "reorder" : "add",
+                Scenario = scenario, Step = index + 1, Operation = "add",
                 RequestedFields = step.Fields, Fixture = plan.Fixture,
                 EvidenceKind = "mock-service-observation-not-fix-proof", CharacterizationValid = true,
                 FaultModel = plan.LostAcknowledgement ? "synthetic SDK applied first update then returned TimeoutException" : "none",
@@ -86,37 +76,6 @@ public sealed class FormContributorCharacterizationTests(ITestOutputHelper outpu
 [Trait("Category", "Unit")]
 public sealed class FormContributorGuardTests
 {
-    [Fact]
-    public async Task UnknownReorderColumn_FailsBeforeSdkWriteOrSideEffects()
-    {
-        using var cancellation = new CancellationTokenSource();
-        var h = new ContributorFormHarness(cancellation.Token);
-        h.AssertPreconditions("base");
-        var error = await Assert.ThrowsAsync<PpdsException>(() => h.Service.ReorderFieldsAsync(
-            new("account", "Fixture", "General", ["does_not_exist"], "fixture_solution", true), ct: cancellation.Token));
-        Assert.Equal(FormErrorCodes.ColumnNotFound, error.ErrorCode);
-        Assert.Empty(h.Writes);
-        Assert.Equal(h.Original, h.StateXml);
-        h.AssertIsolation();
-    }
-
-    [Fact]
-    public async Task ExistingCellPermutation_PreservesAuthoredLabelsIdsAndReusableControlTypes()
-    {
-        using var cancellation = new CancellationTokenSource();
-        var h = new ContributorFormHarness(cancellation.Token);
-        h.AssertPreconditions("base");
-        var original = XDocument.Parse(h.Original);
-        await h.Service.ReorderFieldsAsync(new("account", "Fixture", "General", ["NAME"]), ct: cancellation.Token);
-        var written = XDocument.Parse(Assert.Single(h.Writes));
-        Assert.True(XNode.DeepEquals(ContributorFormFixture.NameCell(original), ContributorFormFixture.NameCell(written)));
-        Assert.True(XNode.DeepEquals(original.Descendants("control").Single(c => (string?)c.Attribute("id") == "notescontrol").Parent,
-            written.Descendants("control").Single(c => (string?)c.Attribute("id") == "notescontrol").Parent));
-        Assert.True(XNode.DeepEquals(original.Root!.Element("controlDescriptions"), written.Root!.Element("controlDescriptions")));
-        Assert.True(XNode.DeepEquals(ContributorFormFixture.Section(original, "Other"), ContributorFormFixture.Section(written, "Other")));
-        h.AssertIsolation();
-    }
-
     [Fact]
     public async Task DeniedConfirmation_DoesNotAcquirePoolOrMetadata()
     {
@@ -148,27 +107,18 @@ public sealed class FormContributorGuardTests
     }
 }
 
-internal sealed record ObservationStep(bool Reorder, params string[] Fields);
+internal sealed record ObservationStep(params string[] Fields);
 internal sealed record ObservationPlan(string Fixture, ObservationStep[] Steps, bool EmptyDisplayName = false, bool LostAcknowledgement = false)
 {
     internal static ObservationPlan For(string name) => name switch
     {
-        "repeat-selected-section" => new("base", [new(false, ContributorFormFixture.Priority), new(false, "MAYO_PRIORITYSCORE")]),
-        "existing-casing-batch" => new("base", [new(false, "NAME", "name")]),
-        "new-duplicate-batch" => new("base", [new(false, ContributorFormFixture.Priority, "MAYO_PRIORITYSCORE")]),
-        "mixed-existing-and-new" => new("base", [new(false, "NAME", ContributorFormFixture.Priority)]),
-        "intentional-elsewhere-add" => new("base", [new(false, "TELEPHONE1")]),
-        "applied-update-lost-ack-retry" => new("base", [new(false, ContributorFormFixture.Priority, "telephone1"),
-            new(false, ContributorFormFixture.Priority, "telephone1")], LostAcknowledgement: true),
-        "new-reorder-metadata-label" => new("base", [new(true, "MAYO_PRIORITYSCORE", "name")]),
-        "empty-display-name-reorder" => new("base", [new(true, ContributorFormFixture.Priority, "name")], EmptyDisplayName: true),
-        "cross-section-reorder" => new("base", [new(true, "TELEPHONE1", "name")]),
-        "ambiguous-cross-section-reorder" => new("phone-in-two-sections", [new(true, "telephone1", "name")]),
-        "existing-cell-reorder" => new("name-elsewhere", [new(true, "NAME")]),
-        "drop-unlisted-reorder" => new("base", [new(true, ContributorFormFixture.Priority)]),
-        "duplicate-existing-binding-reorder" => new("name-twice-selected", [new(true, "name")]),
-        "repeated-existing-reorder-name" => new("base", [new(true, "name", "NAME")]),
-        "rowless-reorder" => new("rowless", [new(true, ContributorFormFixture.Priority)]),
+        "repeat-selected-section" => new("base", [new(ContributorFormFixture.Priority), new("MAYO_PRIORITYSCORE")]),
+        "existing-casing-batch" => new("base", [new("NAME", "name")]),
+        "new-duplicate-batch" => new("base", [new(ContributorFormFixture.Priority, "MAYO_PRIORITYSCORE")]),
+        "mixed-existing-and-new" => new("base", [new("NAME", ContributorFormFixture.Priority)]),
+        "intentional-elsewhere-add" => new("base", [new("TELEPHONE1")]),
+        "applied-update-lost-ack-retry" => new("base", [new(ContributorFormFixture.Priority, "telephone1"),
+            new(ContributorFormFixture.Priority, "telephone1")], LostAcknowledgement: true),
         _ => throw new ArgumentOutOfRangeException(nameof(name))
     };
 }

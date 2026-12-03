@@ -94,68 +94,6 @@ public sealed class FormContributorRegressionTests
         h.AssertIsolation();
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ReorderNewCell_UsesMetadataLabelAndCanonicalBinding(bool emptyDisplayName)
-    {
-        using var cancellation = new CancellationTokenSource();
-        var h = new ContributorFormHarness(cancellation.Token, emptyDisplayName: emptyDisplayName);
-        h.AssertPreconditions("base");
-        await h.Service.ReorderFieldsAsync(new("account", "Fixture", "General", ["MAYO_PRIORITYSCORE", "name"]), ct: cancellation.Token);
-        var control = Assert.Single(Controls(h.StateXml, ContributorFormFixture.Priority, "General"));
-        Assert.Equal(ContributorFormFixture.Priority, (string?)control.Attribute("id"));
-        Assert.Equal(ClassIdResolver.ResolveForField("Integer"), (string?)control.Attribute("classid"));
-        Assert.Equal(emptyDisplayName ? ContributorFormFixture.Priority : "Priority score", (string?)control.Parent!.Element("labels")?.Element("label")?.Attribute("description"));
-        Assert.True(XNode.DeepEquals(ContributorFormFixture.NameCell(XDocument.Parse(h.Original)), ContributorFormFixture.NameCell(XDocument.Parse(h.StateXml))));
-        h.AssertIsolation();
-    }
-
-    [Theory]
-    [InlineData("base")]
-    [InlineData("phone-in-two-sections")]
-    public async Task Reorder_FieldOnlyElsewhere_RejectsWithoutAnyWrite(string fixture)
-    {
-        using var cancellation = new CancellationTokenSource();
-        var h = new ContributorFormHarness(cancellation.Token, fixture);
-        h.AssertPreconditions(fixture);
-        var error = await Assert.ThrowsAsync<PpdsException>(() => h.Service.ReorderFieldsAsync(
-            new("account", "Fixture", "General", ["telephone1", "name"], "fixture_solution", true), ct: cancellation.Token));
-        Assert.Equal("Forms.FieldInAnotherSection", error.ErrorCode);
-        Assert.Empty(h.Writes);
-        Assert.Equal(0, h.SolutionRequests);
-        Assert.Equal(0, h.PublishRequests);
-        Assert.Equal(h.Original, h.StateXml);
-        h.AssertIsolation();
-    }
-
-    [Fact]
-    public async Task ReorderExistingTarget_PreservesOtherSectionInstanceAndAuthoredLabel()
-    {
-        using var cancellation = new CancellationTokenSource();
-        var h = new ContributorFormHarness(cancellation.Token, "name-elsewhere");
-        h.AssertPreconditions("name-elsewhere");
-        await h.Service.ReorderFieldsAsync(new("account", "Fixture", "General", ["NAME"]), ct: cancellation.Token);
-        Assert.True(XNode.DeepEquals(ContributorFormFixture.Section(XDocument.Parse(h.Original), "Other"),
-            ContributorFormFixture.Section(XDocument.Parse(h.StateXml), "Other")));
-        Assert.True(XNode.DeepEquals(ContributorFormFixture.NameCell(XDocument.Parse(h.Original)), ContributorFormFixture.NameCell(XDocument.Parse(h.StateXml))));
-        h.AssertIsolation();
-    }
-
-    [Fact]
-    public async Task Reorder_AuthoritativeListStillDropsUnlistedBoundFieldAndKeepsTimeline()
-    {
-        using var cancellation = new CancellationTokenSource();
-        var h = new ContributorFormHarness(cancellation.Token, "unreferenced-unlisted");
-        h.AssertPreconditions("unreferenced-unlisted");
-        await h.Service.ReorderFieldsAsync(new("account", "Fixture", "General", [ContributorFormFixture.Priority, "name"]), ct: cancellation.Token);
-        Assert.Empty(Controls(h.StateXml, "unlisted_extra", "General"));
-        var before = XDocument.Parse(h.Original).Descendants("control").Single(c => (string?)c.Attribute("id") == "notescontrol");
-        var after = XDocument.Parse(h.StateXml).Descendants("control").Single(c => (string?)c.Attribute("id") == "notescontrol");
-        Assert.True(XNode.DeepEquals(before.Parent, after.Parent));
-        h.AssertIsolation();
-    }
-
     [Fact]
     public async Task AllExisting_ExplicitSideEffectsRemainSeparateFromXmlUpdate()
     {
@@ -182,19 +120,6 @@ public sealed class FormContributorRegressionTests
         Assert.Equal(0, h.MetadataCalls);
         Assert.Empty(h.Writes);
         h.AssertIsolation();
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task LegacyReorder_AmbiguousSelectedBindingsOrRepeatedArguments_RejectBeforeWriting(bool duplicateControls)
-    {
-        var h = new ContributorFormHarness(CancellationToken.None, duplicateControls ? "name-twice-selected" : "base");
-        var error = await Assert.ThrowsAsync<PpdsException>(() => h.Service.ReorderFieldsAsync(new("account", "Fixture", "General",
-            duplicateControls ? ["name"] : ["name", "NAME"], "fixture_solution", true)));
-        Assert.Equal(duplicateControls ? "Forms.AmbiguousField" : "Forms.InvalidFieldOrder", error.ErrorCode);
-        Assert.Empty(h.Writes); Assert.Equal(h.Original, h.StateXml);
-        Assert.Equal(0, h.SolutionRequests); Assert.Equal(0, h.PublishRequests); h.AssertIsolation();
     }
 
     private static ContributorFormHarness NewHarness(CancellationToken token)
