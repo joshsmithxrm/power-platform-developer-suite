@@ -21,7 +21,7 @@ A version not listed, such as PPDS.Plugins 2.x or 1.x, is not supported.
 
 When a package takes a new major version, its previous major receives no further releases: no security fixes and no data-correctness fixes, and no backports to the NuGet packages, the CLI native binaries or the VS Code extension. Users of the earlier major are directed to the data-correctness advisories and to the current major ([docs/VERSIONING.md](docs/VERSIONING.md), section 7).
 
-For support for 1.x after PPDS 2.0, the maintainer's decision is "2.x only" ([decision, 2026-11-19](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1746#issuecomment-7020941110)): once PPDS 2.0 is released, 1.x receives no further releases. The release notes for PPDS 2.0 list the version of every package in it.
+For support for 1.x after PPDS 2.0, the maintainer's decision is "2.x only" ([decision, 2026-11-19](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1746#issuecomment-7020941110)). It applies to each package on its own: once a package releases its 2.x, that package's 1.x gets the data-correctness advisory and NuGet deprecation, and no further releases. A package still on 1.x when PPDS 2.0 ships keeps 1.x as its supported current major until it releases a 2.x. The release notes for PPDS 2.0 list the version of every package in it.
 
 **Recommendation:** Always use the latest version for best security and features.
 
