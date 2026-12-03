@@ -44,6 +44,11 @@ public static class OptionSetCommand
         command.Subcommands.Add(CreateRemoveOptionCommand(serviceProviderFactory));
         command.Subcommands.Add(CreateReorderCommand());
 
+        foreach (var verb in command.Subcommands)
+        {
+            AddNameBeforeVerbValidator(verb, nameArgument);
+        }
+
         command.SetAction(async (parseResult, cancellationToken) =>
         {
             var name = parseResult.GetValue(nameArgument);
@@ -64,6 +69,28 @@ public static class OptionSetCommand
         });
 
         return command;
+    }
+
+    /// <summary>
+    /// Refuses 'optionset &lt;name&gt; &lt;verb&gt;' at parse time (#2000). The name binds to this
+    /// command's read-lookup argument, which no verb reads, so without this check it is silently
+    /// ignored and the verb acts on the option set named by --name.
+    /// </summary>
+    private static void AddNameBeforeVerbValidator(Command verb, Argument<string?> lookupArgument)
+    {
+        verb.Validators.Add(result =>
+        {
+            if (result.GetResult(lookupArgument) is not { Tokens.Count: > 0 } misplaced)
+            {
+                return;
+            }
+
+            var supported = verb.Name == "create"
+                ? "Name the new option set with --name: 'optionset create --name <schema name> ...'"
+                : $"Name the option set with --name: 'optionset {verb.Name} --name <option set> ...'";
+            result.AddError(
+                $"A name placed before the verb ('optionset {misplaced.Tokens[0].Value} {verb.Name}') is not supported. {supported}.");
+        });
     }
 
     private static async Task<int> ExecuteReadAsync(
