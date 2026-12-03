@@ -417,7 +417,7 @@ public class WebResourceSyncServiceTests : IDisposable
         await act.Should().ThrowAsync<PPDS.Cli.Infrastructure.Errors.PpdsException>()
             .Where(ex => ex.ErrorCode == PPDS.Cli.Infrastructure.Errors.ErrorCodes.Connection.InvalidEnvironmentUrl
                 && ex.Message.Contains("--allow-other-environment")
-                && ex.Message.Contains("pulled from 'https://org-A.crm.dynamics.com'")
+                && ex.Message.Contains("pulled from 'https://org-A.crm.dynamics.com'. Connect to the environment the folder was pulled from, or use --allow-other-environment")
                 && ex.Message.Contains("The conflict check still runs against the connected environment")
                 && !ex.Message.Contains("--overwrite-conflicts")
                 && !ex.Message.Contains("--force"));
@@ -436,6 +436,8 @@ public class WebResourceSyncServiceTests : IDisposable
         await act.Should().ThrowAsync<PPDS.Cli.Infrastructure.Errors.PpdsException>()
             .Where(ex => ex.ErrorCode == PPDS.Cli.Infrastructure.Errors.ErrorCodes.Connection.InvalidEnvironmentUrl
                 && ex.Message.Contains("the tracking file does not record the environment the folder was pulled from")
+                && ex.Message.Contains("Pull the folder again from the environment you mean to push to")
+                && !ex.Message.Contains("Connect to the environment the folder was pulled from")
                 && !ex.Message.Contains("''")
                 && ex.Message.Contains("--allow-other-environment")
                 && !ex.Message.Contains("--overwrite-conflicts"));
@@ -453,8 +455,12 @@ public class WebResourceSyncServiceTests : IDisposable
         var act = async () => await _service.PushAsync(
             PushOpts(overwriteConflicts: true, envUrl: "https://org-B.crm.dynamics.com"), null);
 
+        // The refusal must not claim a conflict check will protect a push that has turned it off.
         await act.Should().ThrowAsync<PPDS.Cli.Infrastructure.Errors.PpdsException>()
-            .Where(ex => ex.ErrorCode == PPDS.Cli.Infrastructure.Errors.ErrorCodes.Connection.InvalidEnvironmentUrl);
+            .Where(ex => ex.ErrorCode == PPDS.Cli.Infrastructure.Errors.ErrorCodes.Connection.InvalidEnvironmentUrl
+                && ex.Message.Contains("--allow-other-environment")
+                && !ex.Message.Contains("conflict check still runs")
+                && !ex.Message.Contains("--overwrite-conflicts"));
         _fake.UpdateContentCallCount.Should().Be(0);
     }
 

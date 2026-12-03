@@ -292,14 +292,20 @@ public class WebResourceSyncService : IWebResourceSyncService
         // Only AllowOtherEnvironment lifts this check; OverwriteConflicts never does (#1716).
         if (!options.AllowOtherEnvironment && !UrlsEqual(tracking.EnvironmentUrl, options.CurrentEnvironmentUrl))
         {
-            var pulledFrom = string.IsNullOrEmpty(tracking.EnvironmentUrl)
-                ? $"connected to '{options.CurrentEnvironmentUrl}' but the tracking file does not record the environment the folder was pulled from"
-                : $"connected to '{options.CurrentEnvironmentUrl}' but the folder was pulled from '{tracking.EnvironmentUrl}'";
+            // Message choice only; the refusal itself does not depend on these branches.
+            var situation = string.IsNullOrEmpty(tracking.EnvironmentUrl)
+                ? $"connected to '{options.CurrentEnvironmentUrl}' but the tracking file does not record the environment the folder was pulled from. " +
+                  "Pull the folder again from the environment you mean to push to"
+                : $"connected to '{options.CurrentEnvironmentUrl}' but the folder was pulled from '{tracking.EnvironmentUrl}'. " +
+                  "Connect to the environment the folder was pulled from";
+            // Only true when conflict detection will run, i.e. --overwrite-conflicts was not given.
+            var conflictNote = options.OverwriteConflicts
+                ? string.Empty
+                : " The conflict check still runs against the connected environment and compares it with the times recorded at the pull, " +
+                  "so it usually reports each changed resource as a conflict; the conflict message then says how to overwrite.";
             throw new PpdsException(
                 ErrorCodes.Connection.InvalidEnvironmentUrl,
-                $"Environment mismatch: {pulledFrom}. Connect to the environment the folder was pulled from, or use --allow-other-environment to push to the connected environment. " +
-                "The conflict check still runs against the connected environment and compares it with the times recorded at the pull, " +
-                "so it usually reports each changed resource as a conflict; the conflict message then says how to overwrite.");
+                $"Environment mismatch: {situation}, or use --allow-other-environment to push to the connected environment.{conflictNote}");
         }
 
         var skipped = new List<SkippedResource>();
