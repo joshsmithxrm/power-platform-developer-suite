@@ -14,7 +14,7 @@ The update check system keeps PPDS CLI users informed about new versions and pro
 ### Goals
 
 - **Non-disruptive awareness**: Startup notification from cached data (sub-millisecond), never blocking or slowing the CLI
-- **Pre-release track support**: Users who opted into pre-release (odd minor) see both stable and pre-release updates, not just stable
+- **Pre-release track support**: Users who opted into pre-release (an installed version with a SemVer pre-release label, such as `2.0.0-rc.1`) see both stable and pre-release updates, not just stable
 - **Self-update**: `ppds version --update` performs the update without copy-paste, respecting Constitution S2 (no shell: true)
 
 ### Non-Goals
@@ -64,7 +64,7 @@ The update check system keeps PPDS CLI users informed about new versions and pro
 │                       NuGetVersion                               │
 │  • SemVer 2.0 parsing and comparison                            │
 │  • Pre-release segment logic                                     │
-│  • Odd-minor detection                                           │
+│  • Pre-release label detection (IsPreRelease)                    │
 └──────────────────────────────────────────────────────────────────┘
 ```
 
@@ -72,7 +72,8 @@ The update check system keeps PPDS CLI users informed about new versions and pro
 
 | Component | Responsibility |
 |-----------|----------------|
-| `NuGetVersion` | Immutable SemVer value type: parsing, comparison, pre-release segments, odd-minor detection |
+| `NuGetVersion` | Immutable SemVer value type: parsing, comparison, pre-release segments, pre-release label detection |
+| `UpdateTrack` | Pure channel decision shared by the startup notice, the `--update` confirmation and `UpdateAsync`: the installed version's track (`IsPreReleaseTrack`) and the version an update installs (`SelectTarget`) |
 | `IUpdateCheckService` | Service interface: cache reads (sync), NuGet queries (async), background refresh, self-update |
 | `UpdateCheckService` | Implementation: NuGet flat-container API, 24h cache at ~/.ppds/update-check.json, atomic writes, process spawning for self-update |
 | `UpdateCheckResult` | Sealed record: current/latest-stable/latest-pre-release versions, update commands, checked-at timestamp |
@@ -91,7 +92,7 @@ The update check system keeps PPDS CLI users informed about new versions and pro
 
 ### Versioning Convention
 
-The odd/even minor convention applies to the extension only; the rule is in [docs/VERSIONING.md](../docs/VERSIONING.md#1-packages-and-versions) (1.5), and other packages mark pre-releases with a pre-release label. The CLI update check described in this spec still derives the pre-release track from an odd minor; that is tracked in #1744 and this section changes with it.
+The odd/even minor convention applies to the extension only; the rule is in [docs/VERSIONING.md](../docs/VERSIONING.md#1-packages-and-versions) (1.5), and other packages mark pre-releases with a pre-release label. The CLI update check derives the user's track from the installed version's SemVer pre-release label (`NuGetVersion.IsPreRelease`), never from minor parity: a stable 1.3.0 and a stable 1.4.0 are both on the stable track, and 2.0.0-rc.1 is on the pre-release track. An installed version that cannot be parsed is treated as stable (#1744).
 
 ### Core Requirements
 
@@ -140,8 +141,10 @@ The odd/even minor convention applies to the extension only; the rule is in [doc
 
 | Current | `--update` | `--update --stable` | `--update --prerelease` |
 |---------|-----------|---------------------|------------------------|
-| Stable (even minor) | Latest stable | Latest stable | Latest pre-release |
-| Pre-release (odd minor) | Latest pre-release | Latest stable | Latest pre-release |
+| Stable (no pre-release label, any minor) | Latest stable, only when it is newer; a newer pre-release alone means "already up to date" | Latest stable | Latest pre-release |
+| Pre-release (pre-release label, any minor) | Highest newer version of either kind (what `dotnet tool update --prerelease` installs) | Latest stable | Latest pre-release |
+
+The startup notice, the `--update` confirmation and `UpdateAsync` take this decision from the one pure function `UpdateTrack.SelectTarget`, so the version confirmed is the version installed.
 
 **Pre-Release Data Model:**
 
@@ -151,10 +154,10 @@ The odd/even minor convention applies to the extension only; the rule is in [doc
 
 `StartupUpdateNotifier.FormatNotification()` and `VersionCommand` apply track filtering:
 
-1. **User on stable** (even minor): Startup notification shows only stable updates. `ppds version --check` shows all versions.
-2. **User on pre-release** (odd minor), newer stable + newer pre-release exist: Show BOTH — two lines
-3. **User on pre-release** (odd minor), newer stable only: Show stable update
-4. **User on pre-release** (odd minor), newer pre-release only: Show pre-release update
+1. **User on stable** (no pre-release label, any minor): Startup notification shows only stable updates, and nothing when only a newer pre-release exists. `ppds version --check` shows all versions.
+2. **User on pre-release** (pre-release label), newer stable + newer pre-release exist: Show BOTH — two lines
+3. **User on pre-release** (pre-release label), newer stable only: Show stable update
+4. **User on pre-release** (pre-release label), newer pre-release only: Show pre-release update
 5. **Update commands**: Stable → `dotnet tool update PPDS.Cli -g`, Pre-release → `dotnet tool update PPDS.Cli -g --prerelease`
 
 ### Constraints
@@ -225,9 +228,9 @@ Status key: ✅ covered by passing test · ⚠️ test exists but failing · ❌
 | ID | Criterion | Test | Status |
 |----|-----------|------|--------|
 | AC-19 | CheckAsync() always populates both LatestStableVersion and LatestPreReleaseVersion when they exist on NuGet, regardless of user's track. Track-based filtering is a presentation concern (notifier/command), not a data model concern. | TBD | 🔲 |
-| AC-20 | User on pre-release (odd minor), newer stable + newer pre-release exist: BOTH populated | TBD | 🔲 |
-| AC-21 | User on pre-release (odd minor), newer stable only: LatestStableVersion populated, LatestPreReleaseVersion null | TBD | 🔲 |
-| AC-22 | User on pre-release (odd minor), newer pre-release only: LatestPreReleaseVersion populated | TBD | 🔲 |
+| AC-20 | User on pre-release (pre-release label), newer stable + newer pre-release exist: BOTH populated | TBD | 🔲 |
+| AC-21 | User on pre-release (pre-release label), newer stable only: LatestStableVersion populated, LatestPreReleaseVersion null | TBD | 🔲 |
+| AC-22 | User on pre-release (pre-release label), newer pre-release only: LatestPreReleaseVersion populated | TBD | 🔲 |
 | AC-23 | UpdateCommand uses `--prerelease` flag only when targeting a pre-release version | TBD | 🔲 |
 
 ### UpdateCheckService — Self-Update
@@ -238,9 +241,9 @@ Status key: ✅ covered by passing test · ⚠️ test exists but failing · ❌
 | AC-25 | Global install: writes platform-specific wrapper script, spawns it detached. Wrapper waits for parent PID exit, then runs `dotnet tool update`, writes status file, cleans up lock. | TBD | 🔲 |
 | AC-26 | Non-global install: returns instructions string, does not spawn process | TBD | 🔲 |
 | AC-27 | Resolves dotnet path via RuntimeEnvironment.GetRuntimeDirectory() (navigate up 3 levels) with fallback to DOTNET_ROOT + platform defaults. Does NOT use Process.MainModule (returns apphost shim, not dotnet). | TBD | 🔲 |
-| AC-28 | Default behavior: updates to latest on current track (stable→stable, pre-release→pre-release) | TBD | 🔲 |
-| AC-29 | --stable flag: switches to latest stable regardless of current track | TBD | 🔲 |
-| AC-30 | --prerelease flag: switches to latest pre-release regardless of current track | TBD | 🔲 |
+| AC-28 | Default behavior: updates to latest on current track (stable→stable, pre-release→pre-release); the track comes from the installed version's SemVer pre-release label, not minor parity, and a stable install with only a newer pre-release is already up to date | `UpdateCheckServiceTests.SelectUpdateTargetAsync_CurrentChannel_FollowsSemVerLabel`, `VersionCommandTests.GetConfirmationPrompt_*`, `StartupUpdateNotifierTests.FormatNotification_StableInstall_NeverOffersPreRelease`, `StartupUpdateNotifierTests.FormatNotification_PreReleaseInstall_*` | ✅ |
+| AC-29 | --stable flag: switches to latest stable regardless of current track | `UpdateCheckServiceTests.SelectUpdateTargetAsync_ExplicitChannel_Unchanged` | ✅ |
+| AC-30 | --prerelease flag: switches to latest pre-release regardless of current track | `UpdateCheckServiceTests.SelectUpdateTargetAsync_ExplicitChannel_Unchanged` | ✅ |
 | AC-31 | Writes status file (~/.ppds/update-status.json) after update attempt; next invocation reads, displays, and deletes | TBD | 🔲 |
 
 ### StartupUpdateNotifier
@@ -583,6 +586,7 @@ public void FormatNotification_BothUpdatesAvailable_ReturnsTwoLines()
 
 | Date | Change |
 |------|--------|
+| 2026-12-03 | The CLI's update track comes from the installed version's SemVer pre-release label, not minor parity (#1744); the shared `UpdateTrack` decision; AC-28 to AC-30 cite tests |
 | 2026-11-20 | The Versioning Convention section points to `docs/VERSIONING.md` for the odd/even rule |
 | 2026-03-18 | Added Surfaces frontmatter, Changelog per spec governance |
 
