@@ -106,7 +106,7 @@ criteria are specified in [data-explorer.md](./data-explorer.md).
 | `WebviewPanelBase` (enhanced) | Stores per-panel `profileName` + `environmentUrl`. Passes both on every RPC call. Title format: `ProfileName · EnvName — PanelLabel`. |
 | `DaemonClient` (enhanced) | All environment-scoped RPC methods gain optional `profileName` parameter alongside existing `environmentUrl`. `envList` gains optional `profileName`. |
 | `RpcMethodHandler` (enhanced) | `WithProfileAndEnvironmentAsync` gains optional `profileName` — loads specified profile instead of active profile when provided. `EnvListAsync` gains `profileName` with per-profile discovery cache. |
-| `DaemonConnectionPoolManager` | Unchanged — already caches pools per profile+environment combination. |
+| `DaemonConnectionPoolManager` | Caches pools per profile identity + environment; the profile name or index only selects the profile (see [connection-pooling.md](./connection-pooling.md), AC-DAEMON-IDENTITY-01). |
 
 ### Dependencies
 
@@ -176,11 +176,12 @@ criteria are specified in [data-explorer.md](./data-explorer.md).
 
 1. RPC method receives request with optional `profileName` and `environmentUrl`
 2. `WithProfileAndEnvironmentAsync`:
+   - Re-read `ProfileStore` if the profile file changed since the last request (for example, edited by the CLI)
    - If `profileName` provided → load that profile from `ProfileStore`
    - Else → use `collection.ActiveProfile`
    - If `environmentUrl` provided → use it
    - Else → use resolved profile's saved environment
-3. `DaemonConnectionPoolManager.GetOrCreatePoolAsync` caches/reuses pool for that profile+environment key
+3. `DaemonConnectionPoolManager.GetOrCreatePoolAsync` resolves the name again from the profile file, and caches/reuses a pool keyed by that profile's authentication identity and the environment; pools for identities no stored profile has any more are disposed
 4. Operation executes against the resolved profile and environment
 
 ### SPN Profile Behavior
