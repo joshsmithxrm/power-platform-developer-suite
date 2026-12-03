@@ -399,7 +399,8 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
         } catch (error) {
             if (!isCurrent()) return;
             const msg = error instanceof Error ? error.message : String(error);
-            this.postMessage({ command: 'error', message: `Failed to load connections: ${msg}` });
+            // Shown inside the open picker, which would otherwise stay on its loading state (#1827).
+            this.postMessage({ command: 'connectionsLoadFailed', logicalName, message: `Failed to load connections: ${msg}` });
         }
     }
 

@@ -451,14 +451,25 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
                 credentialStore,
                 sp.GetService<ILogger<TdsQueryExecutor>>()));
 
-        // Connection service — Power Apps Admin API for connection-reference enrichment.
-        // Overrides the AddCliApplicationServices registration that requires ResolvedConnectionInfo
-        // (not available in the daemon's per-profile container). Skipped when the environment ID
-        // is absent (direct-URL connections or profiles set before Global Discovery); those callers
-        // catch the InvalidOperationException from GetRequiredService and gracefully degrade to
-        // unenriched results — see connectionReferences/list and connectionReferences/get handlers.
-        var environmentId = profile.Environment?.EnvironmentId;
-        if (!string.IsNullOrEmpty(environmentId))
+        // Connection service — Power Apps Admin API, addressed by environment ID. Overrides the
+        // AddCliApplicationServices registration that requires ResolvedConnectionInfo. The saved ID
+        // belongs to the saved URL only, so a provider for any other URL (or a saved environment
+        // without an ID) holds no connection service and can never read another environment's
+        // connections (#1827). The daemon's connection methods do not use this registration: they
+        // resolve the ID for the call's URL on every call (ConnectionTargetResolver).
+        // RemoveAll is called fully qualified to keep this change out of the file's using block.
+        var savedEnvironment = profile.Environment;
+        var environmentId = savedEnvironment is not null && !string.IsNullOrWhiteSpace(savedEnvironment.Url)
+            && string.Equals(NormalizeUrl(savedEnvironment.Url), NormalizeUrl(environmentUrl), StringComparison.Ordinal)
+            ? savedEnvironment.EnvironmentId
+            : null;
+        if (string.IsNullOrEmpty(environmentId))
+        {
+            // Drop the CLI registration as well, so the provider holds no connection service at all.
+            Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions
+                .RemoveAll<IConnectionService>(services);
+        }
+        else
         {
             services.AddTransient<IConnectionService>(sp =>
             {

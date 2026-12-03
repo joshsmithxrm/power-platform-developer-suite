@@ -223,6 +223,30 @@ public class ConnectionServiceTests
         _mockTokenProvider.Verify(x => x.GetFlowApiTokenAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    // Guard (#1827): GetAsync keeps the code and message it has always given a denied caller, so CLI output is unchanged.
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden)]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    public async Task GetAsync_Denied_KeepsServiceUnavailable(HttpStatusCode status)
+    {
+        _mockTokenProvider
+            .Setup(x => x.GetFlowApiTokenAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PowerPlatformToken
+            {
+                AccessToken = "test-token",
+                ExpiresOn = DateTimeOffset.UtcNow.AddHours(1),
+                Resource = "https://service.powerapps.com"
+            });
+        var service = new ConnectionService(
+            _mockTokenProvider.Object, _cloud, _environmentId, _mockLogger.Object, CreateMockHttpClient(status, "{}"));
+
+        var ex = await Assert.ThrowsAnyAsync<PPDS.Cli.Infrastructure.Errors.PpdsException>(() => service.GetAsync("id"));
+
+        Assert.Equal(PPDS.Cli.Infrastructure.Errors.ErrorCodes.External.ServiceUnavailable, ex.ErrorCode);
+        Assert.Equal($"Power Apps Admin API error: {status}", ex.UserMessage);
+        Assert.IsNotType<PPDS.Cli.Infrastructure.Errors.PpdsAuthException>(ex);
+    }
+
     #endregion
 
     #region Cloud Environment Tests
