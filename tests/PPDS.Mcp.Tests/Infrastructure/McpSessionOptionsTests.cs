@@ -189,6 +189,31 @@ public sealed class McpSessionOptionsTests
         error.Should().Contain("Accepted arguments: " + McpSessionOptions.AcceptedArguments);
     }
 
+    // A value that begins with a dash looks like an option (#1718 review): no profile name
+    // (it must start with a letter or digit), environment URL or log level begins with one,
+    // so `--allowed-env -read-only` must refuse instead of starting writable.
+    [Theory]
+    [InlineData("--profile", "-read-only")]
+    [InlineData("--profile", "-ro")]
+    [InlineData("--profile", "-")]
+    [InlineData("--environment", "-read-only")]
+    [InlineData("--environment", "-ro")]
+    [InlineData("--environment", "-")]
+    [InlineData("--allowed-env", "-read-only")]
+    [InlineData("--allowed-env", "-ro")]
+    [InlineData("--allowed-env", "-")]
+    [InlineData("--log-level", "-read-only")]
+    [InlineData("--log-level", "-ro")]
+    [InlineData("--log-level", "-")]
+    public void TryParse_ValueStartingWithDash_IsRefused(string option, string value)
+    {
+        var accepted = McpSessionOptions.TryParse(new[] { option, value }, out var options, out var error);
+
+        accepted.Should().BeFalse();
+        options.Should().BeNull();
+        error.Should().Contain($"'{option}' needs a value").And.Contain("The server did not start.");
+    }
+
     [Fact]
     public void TryParse_UnknownOptionWithValue_DoesNotEchoTheValue()
     {

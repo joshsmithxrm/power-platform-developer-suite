@@ -22,6 +22,10 @@ public sealed class McpStartupTests
     [InlineData("--profile", "Prod", "--bogus")]
     [InlineData("--profile", "Prod", "positional")]
     [InlineData("--allowed-env", "--read-only")]
+    [InlineData("--allowed-env", "-read-only")]
+    [InlineData("--profile", "-read-only")]
+    [InlineData("--environment", "-ro")]
+    [InlineData("--allowed-env", "https://org.crm.dynamics.com", "--allowed-env", "-")]
     public void Decide_RefusedArguments_ExitsWithoutStartingAndWritesOnlyToStderr(params string[] args)
     {
         var startup = McpStartup.Decide(args, null, _stdout, _stderr);
@@ -65,6 +69,29 @@ public sealed class McpStartupTests
         options.Environment.Should().Be("https://contoso-dev.crm.dynamics.com");
         options.AllowedEnvironments.Should().HaveCount(2);
         startup.LogLevel.Should().Be(LogLevel.Warning);
+    }
+
+    [Fact]
+    public void Decide_ValuesWithInnerHyphens_RunAsBefore()
+    {
+        var startup = McpStartup.Decide(
+            new[]
+            {
+                "--profile", "my-dev-profile",
+                "--environment", "https://contoso-dev.crm.dynamics.com",
+                "--allowed-env", "https://contoso-test.crm.dynamics.com",
+                "--read-only",
+            },
+            null, _stdout, _stderr);
+
+        startup.ExitCode.Should().BeNull();
+        var options = startup.SessionOptions!;
+        options.Profile.Should().Be("my-dev-profile");
+        options.Environment.Should().Be("https://contoso-dev.crm.dynamics.com");
+        options.AllowedEnvironments.Should().Equal("https://contoso-test.crm.dynamics.com");
+        options.ReadOnly.Should().BeTrue();
+        _stdout.ToString().Should().BeEmpty();
+        _stderr.ToString().Should().BeEmpty();
     }
 
     [Fact]

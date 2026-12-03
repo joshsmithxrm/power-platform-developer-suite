@@ -104,8 +104,8 @@ public sealed class McpSessionOptions
     /// is refused, so that a misspelled <c>--read-only</c> can never start a writable server
     /// (#1718). Refused: an unknown or differently cased option, a positional argument, a
     /// value given to <c>--read-only</c> or <c>--version</c>, a <c>--name=value</c> form other
-    /// than <c>--log-level=</c>, a missing or empty value, a value that is itself an option
-    /// (<c>--profile --read-only</c>), a log level that is not a level name, and a repeat of
+    /// than <c>--log-level=</c>, a missing or empty value, a value that begins with <c>-</c>
+    /// (<c>--profile --read-only</c>, <c>--allowed-env -read-only</c>), a log level that is not a level name, and a repeat of
     /// any argument except <c>--allowed-env</c>. Parsing stops at the first refused argument.
     /// </summary>
     /// <param name="args">The process arguments.</param>
@@ -172,11 +172,19 @@ public sealed class McpSessionOptions
                         return false;
                     }
 
-                    if (i + 1 >= args.Length
-                        || string.IsNullOrWhiteSpace(args[i + 1])
-                        || args[i + 1].StartsWith("--", StringComparison.Ordinal))
+                    if (i + 1 >= args.Length || string.IsNullOrWhiteSpace(args[i + 1]))
                     {
-                        error = Refusal($"'{arg}' needs a value.");
+                        error = Refusal($"'{arg}' needs a value ({ValueDescription(arg)}).");
+                        return false;
+                    }
+
+                    // No profile name (it must start with a letter or digit), environment URL or
+                    // log level begins with a dash, so a value that does is a misplaced option:
+                    // `--allowed-env -read-only` must not start a writable server.
+                    if (args[i + 1].StartsWith("-", StringComparison.Ordinal))
+                    {
+                        error = Refusal(
+                            $"'{arg}' needs a value ({ValueDescription(arg)}), but '{args[i + 1]}' begins with '-' and looks like an option.");
                         return false;
                     }
 
@@ -253,6 +261,14 @@ public sealed class McpSessionOptions
             ? $"Unknown argument '{shown}'."
             : $"Unknown argument '{shown}'; did you mean '{suggestion}'?";
     }
+
+    private static string ValueDescription(string option) => option switch
+    {
+        ProfileOption => "a profile name or index",
+        EnvironmentOption => "an environment URL",
+        AllowedEnvOption => "an environment URL",
+        _ => "a log level",
+    };
 
     private static string Normalise(string name) =>
         new string(name.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
