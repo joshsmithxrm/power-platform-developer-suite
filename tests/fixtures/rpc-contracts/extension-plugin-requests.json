@@ -1,0 +1,45 @@
+{
+  "description": "Exact JSON-RPC requests the VS Code extension's DaemonClient sends for the Plugin Registration panel's writes and downloads, and for saving an environment URL. src/PPDS.Extension/src/__tests__/pluginRpcContract.test.ts checks that the client sends exactly these params; tests/PPDS.Cli.Tests/Commands/Serve/Handlers/ExtensionRpcContractTests.cs checks that each method's daemon handler declares every param and that every required handler parameter is present. Change both sides together.",
+  "requests": [
+    {
+      "client": "pluginsRegisterAssembly",
+      "method": "plugins/registerAssembly",
+      "params": { "name": "Contoso.Plugins", "content": "TVqQAAMAAAAEAAAA", "environmentUrl": "https://contract.crm.dynamics.com", "profileName": "contract" }
+    },
+    {
+      "client": "pluginsRegisterPackage",
+      "method": "plugins/registerPackage",
+      "params": { "name": "Contoso.Package", "content": "UEsDBBQAAAAIAA==", "environmentUrl": "https://contract.crm.dynamics.com", "profileName": "contract" }
+    },
+    {
+      "client": "pluginsToggleStep",
+      "method": "plugins/toggleStep",
+      "params": { "id": "11111111-1111-1111-1111-111111111111", "enabled": false, "environmentUrl": "https://contract.crm.dynamics.com", "profileName": "contract" }
+    },
+    {
+      "client": "pluginsUnregister",
+      "method": "plugins/unregister",
+      "params": { "type": "step", "id": "11111111-1111-1111-1111-111111111111", "force": false, "environmentUrl": "https://contract.crm.dynamics.com", "profileName": "contract" }
+    },
+    {
+      "client": "pluginsDownloadBinary",
+      "method": "plugins/downloadBinary",
+      "params": { "type": "assembly", "id": "22222222-2222-2222-2222-222222222222", "environmentUrl": "https://contract.crm.dynamics.com", "profileName": "contract" }
+    },
+    {
+      "client": "serviceEndpointsUnregister",
+      "method": "serviceEndpoints/unregister",
+      "params": { "id": "33333333-3333-3333-3333-333333333333", "force": false, "environmentUrl": "https://contract.crm.dynamics.com", "profileName": "contract" }
+    },
+    {
+      "client": "customApisUnregister",
+      "method": "customApis/unregister",
+      "params": { "id": "44444444-4444-4444-4444-444444444444", "force": false, "environmentUrl": "https://contract.crm.dynamics.com", "profileName": "contract" }
+    },
+    {
+      "client": "envConfigSet",
+      "method": "env/config/set",
+      "params": { "environmentUrl": "https://contract.crm.dynamics.com" }
+    }
+  ]
+}

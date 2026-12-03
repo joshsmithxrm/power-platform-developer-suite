@@ -566,6 +566,7 @@ function renderNode(flatNode: FlatNode): HTMLElement {
         webviewSection: 'pluginTreeNode',
         nodeId: flatNode.node.id,
         nodeType: flatNode.node.nodeType,
+        nodeName: flatNode.node.name,
         preventDefaultContextMenuItems: true,
     }));
 

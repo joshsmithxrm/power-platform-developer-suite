@@ -490,9 +490,8 @@ export type PluginsPanelWebviewToHost =
     | { command: 'applyFilter'; hideHidden: boolean; hideMicrosoft: boolean }
     | { command: 'registerEntity'; entityType: string; parentId?: string; fields: Record<string, unknown> }
     | { command: 'updateEntity'; entityType: string; id: string; fields: Record<string, unknown> }
-    | { command: 'toggleStep'; id: string; enabled: boolean }
-    | { command: 'unregister'; entityType: string; id: string; force: boolean }
-    | { command: 'downloadBinary'; entityType: string; id: string }
+    // Enable, disable, unregister and download are tree context-menu commands
+    // (`ppds.pluginTree*`), run by PluginsPanel.runTreeCommand, not webview messages.
     | { command: 'requestEnvironmentList' }
     | { command: 'openHelp' }
     | { command: 'webviewError'; error: string; stack?: string }

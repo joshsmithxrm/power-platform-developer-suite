@@ -9,6 +9,7 @@ import { registerEnvironmentConfigCommand } from './commands/environmentConfigCo
 import { registerDefaultEnvironmentCommands } from './commands/defaultEnvironmentCommands.js';
 import { registerBrowserCommands } from './commands/browserCommands.js';
 import { registerEnvironmentDetailsCommand } from './commands/environmentDetailsCommand.js';
+import { registerPluginTreeCommands } from './commands/pluginTreeCommands.js';
 import { ExplainDocumentProvider } from './providers/explainDocumentProvider.js';
 import { WebResourceFileSystemProvider } from './providers/WebResourceFileSystemProvider.js';
 import { WEB_RESOURCE_SCHEME } from './providers/webResourceUri.js';
@@ -132,24 +133,8 @@ function registerPanelCommands(
         vscode.commands.registerCommand('ppds.openPlugins', () => {
             PluginsPanel.show(context.extensionUri, client);
         }),
-        vscode.commands.registerCommand('ppds.pluginTreeEnableStep', () => {
-            // Context menu command — the active PluginsPanel handles this via data-vscode-context nodeId
-            vscode.window.showInformationMessage('Use the plugin tree to enable a step (right-click a step node).');
-        }),
-        vscode.commands.registerCommand('ppds.pluginTreeDisableStep', () => {
-            vscode.window.showInformationMessage('Use the plugin tree to disable a step (right-click a step node).');
-        }),
-        vscode.commands.registerCommand('ppds.pluginTreeUnregister', () => {
-            vscode.window.showInformationMessage('Use the plugin tree to unregister (right-click a node).');
-        }),
-        vscode.commands.registerCommand('ppds.pluginTreeDownload', () => {
-            vscode.window.showInformationMessage('Use the plugin tree to download a binary (right-click an assembly or package).');
-        }),
         vscode.commands.registerCommand('ppds.openQueryInNotebook', (sql?: string) => {
             void openQueryInNotebook(sql ?? '');
-        }),
-        vscode.commands.registerCommand('ppds.openNotebooks', () => {
-            void createNewNotebook();
         }),
         vscode.commands.registerCommand('ppds.showLogs', () => {
             logChannel?.show();
@@ -479,6 +464,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
     // ── Panel Commands ───────────────────────────────────────────────
     registerPanelCommands(context, client, webResourceFsp);
+    registerPluginTreeCommands(context);
 }
 
 export function deactivate(): void {

@@ -152,12 +152,6 @@
         "icon": "$(notebook)"
       },
       {
-        "command": "ppds.openNotebooks",
-        "title": "Open Notebooks",
-        "category": "PPDS",
-        "icon": "$(notebook)"
-      },
-      {
         "command": "ppds.openSolutions",
         "title": "Open Solutions",
         "category": "PPDS",
@@ -204,6 +198,11 @@
         "category": "PPDS",
         "title": "Set as Default",
         "icon": "$(star)"
+      },
+      {
+        "command": "ppds.switchProfileEnvironmentManual",
+        "category": "PPDS",
+        "title": "Set Default Environment by URL..."
       },
       {
         "command": "ppds.openDataExplorerForEnv",
@@ -528,14 +527,39 @@
         },
         {
           "command": "ppds.pluginTreeUnregister",
-          "when": "webviewSection == 'pluginTreeNode'",
+          "when": "webviewSection == 'pluginTreeNode' && nodeType =~ /^(package|assembly|type|step|image|serviceEndpoint|customApi)$/",
           "group": "2_destructive"
         },
         {
           "command": "ppds.pluginTreeDownload",
-          "when": "webviewSection == 'pluginTreeNode' && nodeType =~ /assembly|package/",
+          "when": "webviewSection == 'pluginTreeNode' && nodeType =~ /^(assembly|package)$/",
           "group": "3_export"
         }
+      ],
+      "commandPalette": [
+        { "command": "ppds.selectProfile", "when": "false" },
+        { "command": "ppds.deleteProfile", "when": "false" },
+        { "command": "ppds.renameProfile", "when": "false" },
+        { "command": "ppds.invalidateProfile", "when": "false" },
+        { "command": "ppds.moveProfileUp", "when": "false" },
+        { "command": "ppds.moveProfileDown", "when": "false" },
+        { "command": "ppds.setDefaultEnvironment", "when": "false" },
+        { "command": "ppds.testConnection", "when": "false" },
+        { "command": "ppds.copyEnvironmentUrl", "when": "false" },
+        { "command": "ppds.removeEnvironment", "when": "false" },
+        { "command": "ppds.openDataExplorerForEnv", "when": "false" },
+        { "command": "ppds.openSolutionsForEnv", "when": "false" },
+        { "command": "ppds.openImportJobsForEnv", "when": "false" },
+        { "command": "ppds.openPluginTracesForEnv", "when": "false" },
+        { "command": "ppds.openMetadataBrowserForEnv", "when": "false" },
+        { "command": "ppds.openConnectionReferencesForEnv", "when": "false" },
+        { "command": "ppds.openEnvironmentVariablesForEnv", "when": "false" },
+        { "command": "ppds.openWebResourcesForEnv", "when": "false" },
+        { "command": "ppds.openPluginsForEnv", "when": "false" },
+        { "command": "ppds.pluginTreeEnableStep", "when": "false" },
+        { "command": "ppds.pluginTreeDisableStep", "when": "false" },
+        { "command": "ppds.pluginTreeUnregister", "when": "false" },
+        { "command": "ppds.pluginTreeDownload", "when": "false" }
       ],
       "notebook/toolbar": [
         {

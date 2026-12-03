@@ -1003,8 +1003,8 @@ RPC endpoints support the Extension panel and other RPC clients. All endpoints u
 
 | Method | Parameters | Returns |
 |--------|-----------|---------|
-| `plugins/registerAssembly` | `path` (base64 content), `solutionName?` | `{ id }` |
-| `plugins/registerPackage` | `path` (base64 content), `solutionName?` | `{ id }` |
+| `plugins/registerAssembly` | `name` (upsert key), `content` (base64 DLL), `solutionName?` | `{ id }` |
+| `plugins/registerPackage` | `name` (must equal the .nuspec ID), `content` (base64 .nupkg), `solutionName?` | `{ id }` |
 | `plugins/registerStep` | `eventHandlerId`, `eventHandlerType` (pluginType\|serviceEndpoint), step config fields, `secureConfiguration?` | `{ id }` |
 | `plugins/registerImage` | Image config fields | `{ id }` |
 | `plugins/updateStep` | `id`, update fields | Success |
@@ -1100,9 +1100,11 @@ Available via right-click menu. Availability depends on node type:
 | Register Step | Type | Opens step registration form pre-bound to type |
 | Register Image | Step | Opens image registration form pre-bound to step |
 | Update | Assembly, Package, Step, Image | Opens update form |
-| Enable / Disable | Step | Toggles step state via `plugins/toggleStep` RPC |
-| Unregister | All | Confirmation dialog → `plugins/unregister` RPC |
-| Download Binary | Assembly, Package | Save dialog → `plugins/downloadBinary` RPC |
+| Enable / Disable | Step | Confirmation naming the panel's environment and profile → `plugins/toggleStep` RPC |
+| Unregister | Package, Assembly, Type, Step, Image, Service Endpoint, Custom API | Confirmation naming the node, environment and profile → `plugins/unregister` (`serviceEndpoints/unregister`, `customApis/unregister` for those nodes), never with `force` |
+| Download Binary | Assembly, Package | `plugins/downloadBinary` RPC → save dialog |
+
+Enable, Disable, Unregister and Download Binary are the `ppds.pluginTree*` commands of the webview context menu. They run in the right-clicked (active) panel against that panel's profile and environment, captured when the user confirms, and are hidden from the Command Palette.
 | View Traces | Step | Opens Plugin Traces panel filtered to this step |
 
 ### Registration Forms

@@ -35,7 +35,7 @@ export class ToolsTreeDataProvider
     implements vscode.TreeDataProvider<ToolTreeItem>, vscode.Disposable {
     private static readonly tools: { label: string; commandId: string; icon: string; alwaysEnabled?: boolean }[] = [
         { label: 'Data Explorer', commandId: 'ppds.dataExplorer', icon: 'database' },
-        { label: 'Notebooks', commandId: 'ppds.openNotebooks', icon: 'notebook' },
+        { label: 'New Notebook', commandId: 'ppds.newNotebook', icon: 'notebook' },
         { label: 'Solutions', commandId: 'ppds.openSolutions', icon: 'package' },
         { label: 'Import Jobs', commandId: 'ppds.openImportJobs', icon: 'history' },
         { label: 'Connection References', commandId: 'ppds.openConnectionReferences', icon: 'plug' },

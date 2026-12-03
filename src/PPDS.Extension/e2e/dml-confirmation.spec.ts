@@ -245,12 +245,12 @@ const dialogBox = (page: Page): Locator => page.locator('.monaco-dialog-box');
 const quickInput = (page: Page): Locator => page.locator('.quick-input-widget');
 const quickRows = (page: Page): Locator => page.locator('.quick-input-widget .monaco-list-row');
 
-async function runCommand(page: Page, title: string, index = 0): Promise<void> {
+async function runCommand(page: Page, title: string): Promise<void> {
     await page.keyboard.press('Control+Shift+KeyP');
     const input = page.locator('.quick-input-widget input');
     await expect(input).toBeVisible();
     await input.fill(`>${title}`);
-    const row = quickRows(page).filter({ hasText: title }).nth(index);
+    const row = quickRows(page).filter({ hasText: title }).first();
     await expect(row).toBeVisible();
     await row.click();
 }
@@ -498,12 +498,9 @@ interface Surface {
 const dataExplorer: Surface = {
     name: 'Data Explorer',
     async open(page, _app, peer, testInfo) {
-        let frame: Frame | undefined;
-        // Two palette entries share the title; only ppds.dataExplorer opens a panel without arguments.
-        for (let index = 0; index < 2 && !frame; index += 1) {
-            await runCommand(page, 'PPDS: Open Data Explorer', index);
-            frame = await frameWith(page, '#execute-btn', 10_000);
-        }
+        // One palette entry has this title: the environment-node variant is hidden from the palette.
+        await runCommand(page, 'PPDS: Open Data Explorer');
+        const frame = await frameWith(page, '#execute-btn', 10_000);
         if (!frame) throw new Error('The Data Explorer webview did not open.');
         const explorer = frame;
         await expect(explorer.locator('#env-picker-name')).toContainText(readControl(peer.stateDir).profileName, { timeout: 30_000 });
