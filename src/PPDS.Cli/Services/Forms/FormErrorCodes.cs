@@ -20,9 +20,6 @@ public static class FormErrorCodes
     /// <summary>The specified column does not exist on the entity.</summary>
     public const string ColumnNotFound = "Forms.ColumnNotFound";
 
-    /// <summary>A reorder would silently copy a field that is only placed in another section.</summary>
-    public const string FieldInAnotherSection = "Forms.FieldInAnotherSection";
-
     /// <summary>The order is incomplete, repeated, or has an invalid anchor.</summary>
     public const string InvalidFieldOrder = "Forms.InvalidFieldOrder";
 

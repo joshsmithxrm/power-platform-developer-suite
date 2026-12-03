@@ -230,10 +230,15 @@ public sealed class FormControlIdUniquenessTests
         Assert.True(XNode.DeepEquals(Phone(original, "Other"), Phone(written, "Other")));
         Assert.True(XNode.DeepEquals(Phone(original, "Third"), Phone(written, "Third")));
 
-        // Other writers still work on the duplicate-id form: a strict reorder (already in order, so no write) and a scoped removal.
-        await h.Service.ReorderFieldsStrictAsync(new("account", "Fixture", "Other", ["telephone1"]));
-        await h.Service.RemoveFieldAsync(new("account", "Fixture", "telephone1", "Third"));
+        // Other writers still work on the duplicate-id form: a strict reorder that swaps two cells and a scoped removal, each writing.
+        await h.Service.ReorderFieldsStrictAsync(new("account", "Fixture", "General", ["telephone1", "name"]));
         Assert.Equal(2, h.Writes.Count);
+        var reordered = XDocument.Parse(h.StateXml);
+        Assert.Equal(new[] { "telephone1", "name" }, ContributorFormFixture.Section(reordered, "General").Descendants("control")
+            .Select(c => (string?)c.Attribute("datafieldname")).Where(f => f is not null));
+        Assert.Equal("telephone11", IdIn(reordered, "General", "telephone1"));
+        await h.Service.RemoveFieldAsync(new("account", "Fixture", "telephone1", "Third"));
+        Assert.Equal(3, h.Writes.Count);
         var final = XDocument.Parse(h.StateXml);
         Assert.Equal(new[] { "telephone1", "telephone11" }, ControlIds(final, "telephone1").Order(StringComparer.Ordinal));
         AssertControlIdsUnique(final);

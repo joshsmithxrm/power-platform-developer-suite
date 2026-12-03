@@ -54,6 +54,28 @@ public sealed class FormFieldBindingTests
         Assert.IsAssignableFrom<PpdsException>(error);
         h.AssertNoWrites();
     }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("unsupported")]
+    public async Task Add_RowlessSection_InvalidField_DoesNotWrite(string field)
+    {
+        var h = new FormFieldBindingHarness(rowless: true);
+        var error = await Record.ExceptionAsync(() =>
+            h.Service.AddFieldAsync(new("account", "Fixture", "General", [field], "solution", true)));
+        Assert.IsAssignableFrom<PpdsException>(error);
+        h.AssertNoWrites();
+    }
+
+    [Fact]
+    public async Task Add_RowlessSection_ValidField_CreatesRowsAndAddsTheControl()
+    {
+        var h = new FormFieldBindingHarness(rowless: true);
+        Assert.Empty(XDocument.Parse(h.Original).Descendants("rows"));
+        await h.Service.AddFieldAsync(new("account", "Fixture", "General", ["NEW_CANONICALFIELD"]));
+        var control = Assert.Single(h.WrittenDocument().Descendants("rows").Single().Descendants("control"));
+        Assert.Equal(FormFieldBindingHarness.Canonical, (string?)control.Attribute("datafieldname"));
+    }
 }
 
 internal sealed class FormFieldBindingHarness

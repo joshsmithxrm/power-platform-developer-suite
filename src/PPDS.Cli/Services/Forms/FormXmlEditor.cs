@@ -514,13 +514,13 @@ internal static partial class FormXmlEditor
     /// parameter lookalikes included), case-insensitive. <c>&lt;hiddencontrols&gt;/&lt;data&gt;</c> ids are not controls
     /// and are deliberately not counted, so adding a column that is only a hidden data entry keeps its bare name.
     /// </summary>
-    internal static HashSet<string> UsedControlIds(XDocument formXml, Func<XElement, bool>? include = null)
-        => new(formXml.Descendants("control").Where(c => include?.Invoke(c) ?? true)
+    internal static HashSet<string> UsedControlIds(XDocument formXml)
+        => new(formXml.Descendants("control")
                 .Select(c => (string?)c.Attribute("id")).Where(id => !string.IsNullOrEmpty(id))!,
             StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Convenience overload over the document's current control ids. Not used by production code (callers that
-    /// plan several cells keep their own set); kept as the readable entry point for the id-rule tests.</summary>
+    /// <summary>Convenience overload over the document's current control ids. Not used by production code; kept as the
+    /// readable entry point for the id-rule tests.</summary>
     internal static string NextFieldControlId(XDocument formXml, string fieldLogicalName, IEnumerable<string>? tableColumnNames = null)
         => NextFieldControlId(UsedControlIds(formXml), fieldLogicalName, tableColumnNames);
 
