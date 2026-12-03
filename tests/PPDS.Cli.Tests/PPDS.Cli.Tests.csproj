@@ -52,6 +52,12 @@
     <Copy
       SourceFiles="$(PkgMicrosoft_NETFramework_ReferenceAssemblies_net462)\build\.NETFramework\v4.6.2\mscorlib.dll"
       DestinationFiles="$(OutDir)TestAssets\mscorlib.dll" />
+    <!-- The targeting pack this build compiled against, so extraction tests can compile a
+         modern .NET fixture that references System.Runtime as an SDK build does (#1331). -->
+    <Copy
+      SourceFiles="@(ReferencePath)"
+      Condition="'%(ReferencePath.FrameworkReferenceName)' == 'Microsoft.NETCore.App'"
+      DestinationFolder="$(OutDir)TestAssets\NetCoreAppRef" />
   </Target>
 
   <ItemGroup>
