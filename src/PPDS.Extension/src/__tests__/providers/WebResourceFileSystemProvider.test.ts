@@ -190,7 +190,7 @@ describe('WebResourceFileSystemProvider', () => {
             const fsp = new WebResourceFileSystemProvider(daemon as any);
             fsp.registerEnvironment('env-1', 'https://org.crm.dynamics.com');
 
-            const uri = makeUri('/env-1/wr-1/file.js');
+            const uri = makeUri('/env-1~/wr-1/file.js');
             const result = await fsp.readFile(uri as any);
 
             expect(daemon.webResourcesGet).toHaveBeenCalledWith('wr-1', false, 'https://org.crm.dynamics.com', undefined);
@@ -206,7 +206,7 @@ describe('WebResourceFileSystemProvider', () => {
             const fsp = new WebResourceFileSystemProvider(daemon as any);
             fsp.registerEnvironment('env-1', 'https://org.crm.dynamics.com');
 
-            const uri = makeUri('/env-1/wr-1/file.js', 'mode=published');
+            const uri = makeUri('/env-1~/wr-1/file.js', 'mode=published');
             const result = await fsp.readFile(uri as any);
 
             expect(daemon.webResourcesGet).toHaveBeenCalledWith('wr-1', true, 'https://org.crm.dynamics.com', undefined);
@@ -222,7 +222,7 @@ describe('WebResourceFileSystemProvider', () => {
             const fsp = new WebResourceFileSystemProvider(daemon as any);
             fsp.registerEnvironment('env-1', 'https://org.crm.dynamics.com');
 
-            const uri = makeUri('/env-1/wr-1/file.js', 'mode=server-current');
+            const uri = makeUri('/env-1~/wr-1/file.js', 'mode=server-current');
             const result = await fsp.readFile(uri as any);
 
             expect(daemon.webResourcesGet).toHaveBeenCalledWith('wr-1', false, 'https://org.crm.dynamics.com', undefined);
@@ -236,7 +236,7 @@ describe('WebResourceFileSystemProvider', () => {
             const fsp = new WebResourceFileSystemProvider(daemon as any);
             fsp.registerEnvironment('env-1', 'https://org.crm.dynamics.com');
 
-            const uri = makeUri('/env-1/wr-1/file.js');
+            const uri = makeUri('/env-1~/wr-1/file.js');
             const result = await fsp.readFile(uri as any);
 
             const text = new TextDecoder().decode(result);
@@ -247,7 +247,7 @@ describe('WebResourceFileSystemProvider', () => {
             const daemon = makeDaemon();
             const fsp = new WebResourceFileSystemProvider(daemon as any);
 
-            const uri = makeUri('/env-1/wr-1/file.js', 'mode=local-pending');
+            const uri = makeUri('/env-1~/wr-1/file.js', 'mode=local-pending');
             await expect(fsp.readFile(uri as any)).rejects.toThrow('FileNotFound');
         });
 
@@ -259,7 +259,7 @@ describe('WebResourceFileSystemProvider', () => {
             const fsp = new WebResourceFileSystemProvider(daemon as any);
             fsp.registerEnvironment('env-1', 'https://org.crm.dynamics.com');
 
-            const uri = makeUri('/env-1/wr-1/file.js');
+            const uri = makeUri('/env-1~/wr-1/file.js');
             const [result1, result2] = await Promise.all([
                 fsp.readFile(uri as any),
                 fsp.readFile(uri as any),
@@ -279,7 +279,7 @@ describe('WebResourceFileSystemProvider', () => {
             const daemon = makeDaemon();
             const fsp = new WebResourceFileSystemProvider(daemon as any);
 
-            const uri = makeUri('/env-1/wr-1/file.js', 'mode=published');
+            const uri = makeUri('/env-1~/wr-1/file.js', 'mode=published');
             const content = new TextEncoder().encode('new content');
 
             await expect(fsp.writeFile(uri as any, content)).rejects.toThrow('NoPermissions');
@@ -293,7 +293,7 @@ describe('WebResourceFileSystemProvider', () => {
             const fsp = new WebResourceFileSystemProvider(daemon as any);
             fsp.registerEnvironment('env-1', 'https://org.crm.dynamics.com');
 
-            const uri = makeUri('/env-1/wr-1/file.js');
+            const uri = makeUri('/env-1~/wr-1/file.js');
             const content = new TextEncoder().encode('new content');
             await fsp.writeFile(uri as any, content);
 
@@ -310,13 +310,13 @@ describe('WebResourceFileSystemProvider', () => {
             const fsp = new WebResourceFileSystemProvider(daemon as any);
             fsp.registerEnvironment('env-1', 'https://org.crm.dynamics.com');
 
-            const uri = makeUri('/env-1/wr-1/file.js');
+            const uri = makeUri('/env-1~/wr-1/file.js');
             const content = new TextEncoder().encode('new content');
             await fsp.writeFile(uri as any, content);
 
             expect(mockFireOnDidChangeFile).toHaveBeenCalled();
             expect(mockFireOnDidSaveWebResource).toHaveBeenCalledWith({
-                environmentId: 'env-1',
+                environmentId: 'env-1~', // the document key
                 webResourceId: 'wr-1',
             });
         });
@@ -333,11 +333,11 @@ describe('WebResourceFileSystemProvider', () => {
             fsp.registerEnvironment('env-1', 'https://org.crm.dynamics.com');
 
             // First read to populate server state
-            const readUri = makeUri('/env-1/wr-1/file.js');
+            const readUri = makeUri('/env-1~/wr-1/file.js');
             await fsp.readFile(readUri as any);
 
             // Now write the exact same content
-            const writeUri = makeUri('/env-1/wr-1/file.js');
+            const writeUri = makeUri('/env-1~/wr-1/file.js');
             const sameContent = new TextEncoder().encode('existing content');
             await fsp.writeFile(writeUri as any, sameContent);
 
@@ -357,7 +357,7 @@ describe('WebResourceFileSystemProvider', () => {
             const fsp = new WebResourceFileSystemProvider(daemon as any);
             fsp.registerEnvironment('env-1', 'https://org.crm.dynamics.com');
 
-            const uri = makeUri('/env-1/wr-1/file.js');
+            const uri = makeUri('/env-1~/wr-1/file.js');
             const content = new TextEncoder().encode('new content');
             await fsp.writeFile(uri as any, content);
 
@@ -488,7 +488,7 @@ describe('WebResourceFileSystemProvider', () => {
 
             fsp.registerEnvironment('env-xyz', 'https://xyz.crm.dynamics.com');
 
-            const uri = makeUri('/env-xyz/wr-1/file.js');
+            const uri = makeUri('/env-xyz~/wr-1/file.js');
             await fsp.readFile(uri as any);
 
             expect(daemon.webResourcesGet).toHaveBeenCalledWith('wr-1', false, 'https://xyz.crm.dynamics.com', undefined);
@@ -505,8 +505,8 @@ describe('WebResourceFileSystemProvider', () => {
             fsp.registerEnvironment('env-x', 'https://x.crm.dynamics.com', 'A');
             fsp.registerEnvironment('env-y', 'https://y.crm.dynamics.com', 'B');
 
-            await fsp.writeFile(makeUri('/env-x/wr-1/file.js') as any, new TextEncoder().encode('for x'));
-            await fsp.writeFile(makeUri('/env-y/wr-1/file.js') as any, new TextEncoder().encode('for y'));
+            await fsp.writeFile(makeUri('/env-x~A/wr-1/file.js') as any, new TextEncoder().encode('for x'));
+            await fsp.writeFile(makeUri('/env-y~B/wr-1/file.js') as any, new TextEncoder().encode('for y'));
 
             expect(daemon.webResourcesUpdate.mock.calls).toEqual([
                 ['wr-1', 'for x', 'https://x.crm.dynamics.com', 'A'],
@@ -526,10 +526,10 @@ describe('WebResourceFileSystemProvider', () => {
             const fsp = new WebResourceFileSystemProvider(daemon as any);
             fsp.registerEnvironment('env-1', 'https://org.crm.dynamics.com', 'Dev');
 
-            await fsp.readFile(makeUri('/env-1/wr-1/file.js') as any);
-            await fsp.readFile(makeUri('/env-1/wr-1/file.js', 'mode=published') as any);
-            await fsp.readFile(makeUri('/env-1/wr-1/file.js', 'mode=server-current') as any);
-            await fsp.writeFile(makeUri('/env-1/wr-1/file.js') as any, new TextEncoder().encode('mine'));
+            await fsp.readFile(makeUri('/env-1~Dev/wr-1/file.js') as any);
+            await fsp.readFile(makeUri('/env-1~Dev/wr-1/file.js', 'mode=published') as any);
+            await fsp.readFile(makeUri('/env-1~Dev/wr-1/file.js', 'mode=server-current') as any);
+            await fsp.writeFile(makeUri('/env-1~Dev/wr-1/file.js') as any, new TextEncoder().encode('mine'));
 
             expect(daemon.webResourcesGet.mock.calls).toEqual([
                 ['wr-1', false, 'https://org.crm.dynamics.com', 'Dev'],
@@ -562,8 +562,8 @@ describe('WebResourceFileSystemProvider', () => {
             const fsp = new WebResourceFileSystemProvider(daemon as any);
             fsp.registerEnvironment('env-1', 'https://org.crm.dynamics.com', 'Dev');
 
-            await fsp.readFile(makeUri('/env-1/wr-1/file.js') as any);
-            await fsp.writeFile(makeUri('/env-1/wr-1/file.js') as any, new TextEncoder().encode('mine'));
+            await fsp.readFile(makeUri('/env-1~Dev/wr-1/file.js') as any);
+            await fsp.writeFile(makeUri('/env-1~Dev/wr-1/file.js') as any, new TextEncoder().encode('mine'));
 
             expect(daemon.webResourcesUpdate.mock.calls).toEqual([
                 ['wr-1', 'mine', 'https://org.crm.dynamics.com', 'Dev'],
@@ -585,13 +585,80 @@ describe('WebResourceFileSystemProvider', () => {
             const fsp = new WebResourceFileSystemProvider(daemon as any);
 
             await fsp.openWebResource('env-1', 'https://org.crm.dynamics.com', 'wr-1', 'script.js', 3, 'Dev');
-            await fsp.readFile(makeUri('/env-1/wr-1/script.js', 'mode=published') as any);
+            await fsp.readFile(makeUri('/env-1~Dev/wr-1/script.js', 'mode=published') as any);
 
             expect(daemon.webResourcesGet.mock.calls).toEqual([
                 ['wr-1', true, 'https://org.crm.dynamics.com', 'Dev'],
                 ['wr-1', false, 'https://org.crm.dynamics.com', 'Dev'],
                 ['wr-1', true, 'https://org.crm.dynamics.com', 'Dev'],
             ]);
+        });
+
+        for (const order of [['A', 'B'], ['B', 'A']]) {
+            it(`two panels on one environment under profiles ${order.join(' then ')}: each document reads, saves and publishes under its own panel's profile (#1727)`, async () => {
+                const daemon = makeDaemon();
+                daemon.webResourcesGet.mockResolvedValue({ resource: { content: 'server', modifiedOn: '2026-01-01' } });
+                daemon.webResourcesGetModifiedOn.mockResolvedValue({ modifiedOn: '2026-01-01' });
+                daemon.webResourcesUpdate.mockResolvedValue(undefined);
+                daemon.webResourcesPublish.mockResolvedValue(undefined);
+                mockShowInformationMessage.mockImplementation(async (message: string) => (message.startsWith('Saved') ? 'Publish' : undefined));
+                const fsp = new WebResourceFileSystemProvider(daemon as any);
+                for (const profile of order) fsp.registerEnvironment('env-1', 'https://org.crm.dynamics.com', profile);
+
+                for (const profile of ['A', 'B']) {
+                    await fsp.readFile(makeUri(`/env-1~${profile}/wr-1/file.js`) as any);
+                    await fsp.readFile(makeUri(`/env-1~${profile}/wr-1/file.js`, 'mode=published') as any);
+                    await fsp.writeFile(makeUri(`/env-1~${profile}/wr-1/file.js`) as any, new TextEncoder().encode(`by ${profile}`));
+                }
+                mockShowInformationMessage.mockReset();
+
+                const profiles = (calls: unknown[][]) => calls.map(call => call[call.length - 1]);
+                expect(profiles(daemon.webResourcesGet.mock.calls)).toEqual(['A', 'A', 'B', 'B']);
+                expect(daemon.webResourcesUpdate.mock.calls).toEqual([
+                    ['wr-1', 'by A', 'https://org.crm.dynamics.com', 'A'],
+                    ['wr-1', 'by B', 'https://org.crm.dynamics.com', 'B'],
+                ]);
+                expect(profiles(daemon.webResourcesGetModifiedOn.mock.calls)).toEqual(['A', 'A', 'B', 'B']);
+                expect(profiles(daemon.webResourcesPublish.mock.calls)).toEqual(['A', 'B']);
+            });
+
+            it(`opening one resource from two panels on one environment (${order.join(' then ')}) gives two documents, each saved under its own profile (#1727)`, async () => {
+                const daemon = makeDaemon();
+                daemon.webResourcesGet.mockResolvedValue({ resource: { content: 'same', modifiedOn: '2026-01-01' } });
+                daemon.webResourcesGetModifiedOn.mockResolvedValue({ modifiedOn: '2026-01-01' });
+                daemon.webResourcesUpdate.mockResolvedValue(undefined);
+                mockOpenTextDocument.mockImplementation(async (uri: unknown) => ({ uri }));
+                mockShowTextDocument.mockResolvedValue(undefined);
+                mockSetTextDocumentLanguage.mockResolvedValue(undefined);
+                mockShowInformationMessage.mockResolvedValue(undefined);
+                const fsp = new WebResourceFileSystemProvider(daemon as any);
+
+                for (const profile of order) {
+                    await fsp.openWebResource('env-1', 'https://org.crm.dynamics.com', 'wr-1', 'script.js', 3, profile);
+                }
+                const opened = mockOpenTextDocument.mock.calls.map(call => call[0]);
+                expect(opened.map((uri: any) => uri.path)).toEqual(order.map(profile => `/env-1~${profile}/wr-1/script.js`));
+                for (const uri of opened) {
+                    await fsp.writeFile(uri, new TextEncoder().encode(`edit ${uri.path}`));
+                }
+                expect(daemon.webResourcesUpdate.mock.calls.map(call => [call[1], call[3]])).toEqual(
+                    order.map(profile => [`edit /env-1~${profile}/wr-1/script.js`, profile]),
+                );
+            });
+        }
+
+        it('refuses a document address from before the profile was part of it, instead of guessing a profile (#1727)', async () => {
+            const daemon = makeDaemon();
+            daemon.webResourcesGet.mockResolvedValue({ resource: { content: 'x', modifiedOn: '2026-01-01' } });
+            const fsp = new WebResourceFileSystemProvider(daemon as any);
+            fsp.registerEnvironment('env-1', 'https://org.crm.dynamics.com', 'A');
+
+            await expect(fsp.readFile(makeUri('/env-1/wr-1/file.js') as any))
+                .rejects.toThrow(/Unavailable: .*reopen it from the Web Resources panel/);
+            await expect(fsp.writeFile(makeUri('/env-1/wr-1/file.js') as any, new TextEncoder().encode('mine')))
+                .rejects.toThrow(/Unavailable: .*reopen it from the Web Resources panel/);
+            expect(daemon.webResourcesGet).not.toHaveBeenCalled();
+            expect(daemon.webResourcesUpdate).not.toHaveBeenCalled();
         });
 
         it('refuses to read a document whose environment is not registered, instead of using the active profile (#1826)', async () => {

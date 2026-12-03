@@ -31,6 +31,7 @@ import {
     parseWebResourceUri,
     getLanguageId,
     isBinaryType,
+    webResourceDocumentKey,
 } from '../../providers/webResourceUri.js';
 
 // ── createWebResourceUri ────────────────────────────────────────────────────
@@ -233,5 +234,28 @@ describe('isBinaryType', () => {
 
     it('identifies unknown type as non-binary', () => {
         expect(isBinaryType(99)).toBe(false);
+    });
+});
+
+// ── webResourceDocumentKey (#1727) ──────────────────────────────────────────
+
+describe('webResourceDocumentKey', () => {
+    it('gives each profile on one environment its own key', () => {
+        expect(webResourceDocumentKey('env-1', 'A')).not.toBe(webResourceDocumentKey('env-1', 'B'));
+        expect(webResourceDocumentKey('env-1', '[2]')).not.toBe(webResourceDocumentKey('env-1', '2'));
+    });
+
+    it('never equals a bare environment id, so an address from before the change matches no registration', () => {
+        expect(webResourceDocumentKey('env-1', undefined)).toBe('env-1~');
+        expect(webResourceDocumentKey('env-1', '')).not.toBe('env-1');
+    });
+
+    it('keeps the separator unique and the key a single path segment', () => {
+        const key = webResourceDocumentKey('env-1', 'a~b/c [2]');
+        expect(key).toBe('env-1~a%7Eb%2Fc%20%5B2%5D');
+        expect(key.split('~')).toHaveLength(2);
+        expect(key).not.toContain('/');
+        const parsed = parseWebResourceUri(createWebResourceUri(key, 'wr-1', 'file.js'));
+        expect(parsed.environmentId).toBe(key);
     });
 });

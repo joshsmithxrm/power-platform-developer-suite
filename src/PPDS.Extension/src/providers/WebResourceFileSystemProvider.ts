@@ -7,6 +7,7 @@ import {
     createWebResourceUri,
     getLanguageId,
     isBinaryType,
+    webResourceDocumentKey,
     type WebResourceContentMode,
 } from './webResourceUri.js';
 
@@ -24,7 +25,8 @@ interface ServerState {
 /**
  * VS Code FileSystemProvider for Dataverse web resources.
  *
- * URI scheme: ppds-webresource:///{environmentId}/{webResourceId}/{filename}?mode=...
+ * URI scheme: ppds-webresource:///{documentKey}/{webResourceId}/{filename}?mode=...
+ * where documentKey is `webResourceDocumentKey(environmentId, profileName)`, an opaque key.
  *
  * Content modes:
  * - unpublished (default) — latest saved content, editable
@@ -37,7 +39,7 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
     private readonly _onDidChangeFile = new vscode.EventEmitter<vscode.FileChangeEvent[]>();
     readonly onDidChangeFile = this._onDidChangeFile.event;
 
-    // Custom event for panel auto-refresh
+    // Custom event for panel auto-refresh (environmentId is the document key: environment id and profile)
     private readonly _onDidSaveWebResource = new vscode.EventEmitter<{ environmentId: string; webResourceId: string }>();
     readonly onDidSaveWebResource = this._onDidSaveWebResource.event;
 
@@ -47,7 +49,7 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
     private readonly preFetchedContent = new Map<string, Uint8Array>();
     private readonly pendingSaveContent = new Map<string, Uint8Array>();
 
-    // Environment mapping (envId -> the panel's URL and profile for RPC calls)
+    // Document key (environment id and profile) -> the panel's URL and profile for RPC calls
     private readonly environments = new Map<string, EnvironmentTarget>();
 
     constructor(private readonly daemon: DaemonClient) {}
@@ -64,12 +66,14 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
     // ── Public API ────────────────────────────────────────────────────────
 
     /**
-     * Maps an environmentId to its URL and profile for RPC calls.
+     * Maps an environment id and profile to the URL and profile for RPC calls.
      * Called by WebResourcesPanel when the panel opens or the environment changes,
-     * so a document's reads, saves and publishes go to the panel's own target.
+     * so a document's reads, saves and publishes go to the panel's own target. The key
+     * includes the profile, so a panel on the same environment under another profile
+     * registers its own entry and never redirects this panel's documents (#1727).
      */
     registerEnvironment(environmentId: string, environmentUrl: string, profileName?: string): void {
-        this.environments.set(environmentId, { url: environmentUrl, profileName });
+        this.environments.set(webResourceDocumentKey(environmentId, profileName), { url: environmentUrl, profileName });
     }
 
     /**
@@ -218,8 +222,9 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
         webResourceType: number,
         profileName?: string,
     ): Promise<void> {
-        // Register the environment mapping
+        // Register the environment mapping; the document is addressed by its environment and profile
         this.registerEnvironment(environmentId, environmentUrl, profileName);
+        const documentKey = webResourceDocumentKey(environmentId, profileName);
 
         if (isBinaryType(webResourceType)) {
             vscode.window.showInformationMessage(
@@ -238,7 +243,7 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
         const unpublishedContent = unpublishedResult.resource?.content ?? '';
 
         // Track server state for conflict detection
-        const key = `${environmentId}:${webResourceId}`;
+        const key = `${documentKey}:${webResourceId}`;
         if (unpublishedResult.resource?.modifiedOn) {
             const encoded = new TextEncoder().encode(unpublishedContent);
             this.serverState.set(key, {
@@ -266,7 +271,7 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
         const encoded = new TextEncoder().encode(content);
         this.preFetchedContent.set(key, encoded);
 
-        const uri = createWebResourceUri(environmentId, webResourceId, name, mode);
+        const uri = createWebResourceUri(documentKey, webResourceId, name, mode);
         const doc = await vscode.workspace.openTextDocument(uri);
         await vscode.window.showTextDocument(doc, { preview: false });
 
