@@ -305,46 +305,56 @@ public class WebResourceService : IWebResourceService
         bool published = false,
         CancellationToken cancellationToken = default)
     {
-        await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
-
         var contentColumns = new ColumnSet(
             WebResource.Fields.Content,
             WebResource.Fields.Name,
             WebResource.Fields.WebResourceType,
             WebResource.Fields.ModifiedOn);
 
-        Entity entity;
-        if (published)
-        {
-            // Standard retrieve returns published content
-            var query = new QueryExpression(WebResource.EntityLogicalName)
-            {
-                ColumnSet = contentColumns,
-                TopCount = 1
-            };
-            query.Criteria.AddCondition(WebResource.Fields.WebResourceId, ConditionOperator.Equal, id);
+        var what = published
+            ? "the published content of the web resource"
+            : "the unpublished content of the web resource";
 
-            var results = await client.RetrieveMultipleAsync(query, cancellationToken);
-            if (results.Entities.FirstOrDefault() is not { } found)
-            {
-                return null;
-            }
-            entity = found;
-        }
-        else
+        Entity? entity;
+        try
         {
-            // RetrieveUnpublished returns latest saved (unpublished) content
-            try
+            await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
+
+            if (published)
             {
+                // Standard retrieve returns published content; no row means the resource does not exist.
+                var query = new QueryExpression(WebResource.EntityLogicalName)
+                {
+                    ColumnSet = contentColumns,
+                    TopCount = 1
+                };
+                query.Criteria.AddCondition(WebResource.Fields.WebResourceId, ConditionOperator.Equal, id);
+
+                var results = await client.RetrieveMultipleAsync(query, cancellationToken);
+                entity = results.Entities.FirstOrDefault();
+            }
+            else
+            {
+                // RetrieveUnpublished returns latest saved (unpublished) content
                 entity = await client.RetrieveUnpublishedAsync(
                     WebResource.EntityLogicalName, id, contentColumns, cancellationToken);
             }
-            catch (Exception) when (!cancellationToken.IsCancellationRequested)
-            {
-                // RetrieveUnpublished throws if the resource doesn't exist;
-                // return null for consistency with the published path
-                return null;
-            }
+        }
+        catch (Exception ex) when (WebResourceReadFailure.IsDoesNotExist(ex))
+        {
+            // Only Dataverse's "does not exist" answer means not found (#2010); every other failure is reported as itself.
+            _logger.LogDebug("Web resource {Id} does not exist", id);
+            return null;
+        }
+        catch (Exception ex) when (WebResourceReadFailure.Translate(ex, what, cancellationToken) is { } failure)
+        {
+            _logger.LogDebug(ex, "Reading {What} {Id} failed", what, id);
+            throw failure;
+        }
+
+        if (entity is null)
+        {
+            return null;
         }
 
         var base64Content = entity.GetAttributeValue<string>(WebResource.Fields.Content);
@@ -363,8 +373,6 @@ public class WebResourceService : IWebResourceService
     /// <inheritdoc />
     public async Task<DateTime?> GetModifiedOnAsync(Guid id, CancellationToken cancellationToken = default)
     {
-        await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
-
         var query = new QueryExpression(WebResource.EntityLogicalName)
         {
             ColumnSet = new ColumnSet(WebResource.Fields.ModifiedOn),
@@ -374,7 +382,20 @@ public class WebResourceService : IWebResourceService
 
         _logger.LogDebug("Getting modifiedOn for web resource: {Id}", id);
 
-        var results = await client.RetrieveMultipleAsync(query, cancellationToken);
+        const string what = "the modified time of the web resource";
+        EntityCollection results;
+        try
+        {
+            await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
+            results = await client.RetrieveMultipleAsync(query, cancellationToken);
+        }
+        catch (Exception ex) when (WebResourceReadFailure.Translate(ex, what, cancellationToken) is { } failure)
+        {
+            // The conflict check of push and of the extension's save: a failed read is reported as itself (#2010).
+            _logger.LogDebug(ex, "Reading {What} {Id} failed", what, id);
+            throw failure;
+        }
+
         return results.Entities.FirstOrDefault()?.GetAttributeValue<DateTime?>(WebResource.Fields.ModifiedOn);
     }
 
@@ -387,12 +408,16 @@ public class WebResourceService : IWebResourceService
         var info = await GetAsync(id, cancellationToken);
         if (info == null)
         {
-            throw new KeyNotFoundException($"Web resource '{id}' not found.");
+            throw new PpdsException(
+                ErrorCodes.WebResource.NotFound,
+                "Web resource not found.",
+                new Dictionary<string, object> { ["id"] = id.ToString() });
         }
 
         if (!info.IsTextType)
         {
-            throw new InvalidOperationException(
+            throw new PpdsException(
+                ErrorCodes.WebResource.NotEditable,
                 $"Web resource '{info.Name}' is a {info.TypeName} file and cannot be edited. Binary types are read-only.");
         }
 

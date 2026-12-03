@@ -13,6 +13,12 @@ namespace PPDS.Cli.Commands.WebResources;
 /// </summary>
 public static class GetCommand
 {
+    /// <summary>
+    /// Test seam: when set, replaces the profile connection so the command can be run offline through the real
+    /// parser against fake services. Async-local, so a value set by one test does not reach another.
+    /// </summary>
+    internal static readonly AsyncLocal<Func<CancellationToken, Task<ServiceProvider>>?> ConnectOverride = new();
+
     public static Command Create()
     {
         var nameArgument = new Argument<string>("name")
@@ -69,13 +75,15 @@ public static class GetCommand
 
         try
         {
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
-                profile,
-                environment,
-                globalOptions.Verbose,
-                globalOptions.Debug,
-                ProfileServiceFactory.DefaultDeviceCodeCallback,
-                cancellationToken);
+            await using var serviceProvider = ConnectOverride.Value is { } connect
+                ? await connect(cancellationToken)
+                : await ProfileServiceFactory.CreateFromProfilesAsync(
+                    profile,
+                    environment,
+                    globalOptions.Verbose,
+                    globalOptions.Debug,
+                    ProfileServiceFactory.DefaultDeviceCodeCallback,
+                    cancellationToken);
 
             var webResourceService = serviceProvider.GetRequiredService<IWebResourceService>();
 

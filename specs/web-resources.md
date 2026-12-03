@@ -105,8 +105,8 @@ Browse, view, edit, and publish web resources. Features a FileSystemProvider for
 |--------|---------|
 | `ListAsync(solutionId?, textOnly?, top?)` | Query web resources with solution and type filters |
 | `GetAsync(id)` | Get web resource metadata |
-| `GetContentAsync(id, published?)` | Get content — uses RetrieveUnpublished for unpublished, standard query for published |
-| `GetModifiedOnAsync(id)` | Lightweight query for conflict detection (modifiedon only) |
+| `GetContentAsync(id, published?)` | Get content — uses RetrieveUnpublished for unpublished, standard query for published. Returns null only when the resource does not exist (no row, or Dataverse's ObjectDoesNotExist fault); any other failure throws `PpdsException` with `Connection.Throttled`, `Connection.Timeout`, `Connection.Failed`, `Auth.Expired`, `Auth.InsufficientPermissions` or `External.ServiceUnavailable`, and a requested cancellation stays a cancellation (#2010) |
+| `GetModifiedOnAsync(id)` | Lightweight query for conflict detection (modifiedon only); null when no row, and a failed read throws with the same codes as `GetContentAsync` |
 | `GetByNameAsync(name)` | Get web resource metadata by exact name (create-vs-update decision, update resolution) |
 | `CreateAsync(request)` | Create a new web resource via `CreateRequest`; optional atomic solution binding via the `SolutionUniqueName` parameter (SDK equivalent of the `MSCRM.SolutionUniqueName` header); fails `WebResource.AlreadyExists` if the name is taken — does NOT publish |
 | `UpdateContentAsync(id, content)` | Update content (base64 encoded) — does NOT publish |
@@ -160,7 +160,7 @@ Type shortcuts: `--type text` (HTML/CSS/JS/XML/XSL/SVG/RESX), `--type image` (PN
 
 **`ppds webresources get <name|id> [--unpublished] [--output <path>]`**
 
-Get web resource content. Defaults to published content (SDK convention). `--unpublished` fetches the latest saved draft via `RetrieveUnpublished`.
+Get web resource content. Defaults to published content (SDK convention). `--unpublished` fetches the latest saved draft via `RetrieveUnpublished`. A read that fails reports its own error code and exit code (for example `Connection.Throttled` with the connection-error exit code); only a resource that does not exist is `WebResource.NotFound` (#2010).
 
 Output: content to stdout (pipeable per Constitution I1). `--output <path>` writes to file. Binary types error on stdout with message to use `--output`.
 

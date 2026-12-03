@@ -181,13 +181,14 @@ public sealed class ReadOnlyAndNotFoundErrorTests
     {
         var client = new Mock<IPooledClient>(MockBehavior.Loose);
         client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new TimeoutException("synthetic throttling"));
+            .ThrowsAsync(new TimeoutException("synthetic timeout"));
         using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(RealWebResourceService(client)));
 
         var ex = await Assert.ThrowsAsync<McpException>(
             () => new WebResourcesGetTool(fixture.Context).ExecuteAsync(WebResourceId, published: true));
 
-        Assert.Equal(ErrorCodes.Operation.Internal, Parse(ex).Code);
+        // #2010: the read failure keeps its own code.
+        Assert.Equal(ErrorCodes.Connection.Timeout, Parse(ex).Code);
     }
 
     [Fact]
@@ -195,21 +196,57 @@ public sealed class ReadOnlyAndNotFoundErrorTests
     {
         var client = new Mock<IPooledClient>(MockBehavior.Loose);
         client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new TimeoutException("synthetic throttling"));
+            .ThrowsAsync(new TimeoutException("synthetic timeout"));
         using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(RealWebResourceService(client)));
 
         var ex = await Assert.ThrowsAsync<McpException>(
             () => new WebResourcesGetTool(fixture.Context).ExecuteAsync(WebResourceId));
 
-        Assert.Equal(ErrorCodes.Operation.Internal, Parse(ex).Code);
-        Assert.DoesNotContain("synthetic throttling", ex.Message);
+        Assert.Equal(ErrorCodes.Connection.Timeout, Parse(ex).Code);
+        Assert.DoesNotContain("synthetic timeout", ex.Message);
+    }
+
+    /// <summary>#2010: each failure kind of the unpublished read reaches the MCP client with its own code.</summary>
+    public static TheoryData<string, string> UnpublishedReadFailures => new()
+    {
+        { "throttled", ErrorCodes.Connection.Throttled },
+        { "privilege", ErrorCodes.Auth.InsufficientPermissions },
+        { "expired", ErrorCodes.Auth.Expired },
+        { "connection", ErrorCodes.Connection.Failed },
+        { "other fault", ErrorCodes.External.ServiceUnavailable },
+    };
+
+    [Theory]
+    [MemberData(nameof(UnpublishedReadFailures))]
+    public async Task WebResourcesGet_Unpublished_EachFailureKind_KeepsItsCode(string kind, string expectedCode)
+    {
+        Exception failure = kind switch
+        {
+            "throttled" => new FaultException<OrganizationServiceFault>(
+                new OrganizationServiceFault { ErrorCode = -2147015902, Message = "Number of requests exceeded the limit" }, "throttled"),
+            "privilege" => new FaultException<OrganizationServiceFault>(
+                new OrganizationServiceFault { ErrorCode = -2147180286, Message = "Principal user is missing prvReadWebResource privilege" }, "denied"),
+            "expired" => new PPDS.Dataverse.Resilience.DataverseAuthenticationException("Your session has expired.", requiresReauthentication: true),
+            "connection" => new HttpRequestException("No such host is known."),
+            "other fault" => new FaultException<OrganizationServiceFault>(
+                new OrganizationServiceFault { ErrorCode = -2147220891, Message = "Generic SQL error." }, "sql"),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind))
+        };
+        var client = new Mock<IPooledClient>(MockBehavior.Loose);
+        client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>())).ThrowsAsync(failure);
+        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(RealWebResourceService(client)));
+
+        var ex = await Assert.ThrowsAsync<McpException>(
+            () => new WebResourcesGetTool(fixture.Context).ExecuteAsync(WebResourceId));
+
+        Assert.Equal(expectedCode, Parse(ex).Code);
     }
 
     [Fact]
-    public async Task WebResourcesGet_Unpublished_NoRecord_StaysInternal_BecauseTheServiceCannotTellAbsenceFromFailure()
+    public async Task WebResourcesGet_Unpublished_NoRecord_IsWebResourceNotFound_WithTheIdInContext()
     {
-        // The "does not exist" fault Dataverse returns for RetrieveUnpublished. The service turns it, like any other
-        // failure on this path, into null, so the tool cannot report it as not-found without being wrong for a failure.
+        // #2010: the "does not exist" fault Dataverse returns for RetrieveUnpublished is the only failure the service
+        // turns into null, so the tool reports it as not-found.
         var notFound = new FaultException<OrganizationServiceFault>(
             new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040217), Message = "webresource With Id = x Does Not Exist" },
             "webresource With Id = x Does Not Exist");
@@ -220,7 +257,10 @@ public sealed class ReadOnlyAndNotFoundErrorTests
         var ex = await Assert.ThrowsAsync<McpException>(
             () => new WebResourcesGetTool(fixture.Context).ExecuteAsync(WebResourceId));
 
-        Assert.Equal(ErrorCodes.Operation.Internal, Parse(ex).Code);
+        var (code, message) = Parse(ex);
+        Assert.Equal(ErrorCodes.WebResource.NotFound, code);
+        Assert.Equal("Web resource not found.", message);
+        Assert.Equal(WebResourceId, Context(ex, "id"));
     }
 
     private static IWebResourceService RealWebResourceService(Mock<IPooledClient> client)
