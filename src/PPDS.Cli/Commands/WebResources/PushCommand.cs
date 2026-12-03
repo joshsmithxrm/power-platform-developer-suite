@@ -69,7 +69,9 @@ public static class PushCommand
             var environment = parseResult.GetValue(WebResourcesCommandGroup.EnvironmentOption);
             var overwriteConflicts = parseResult.GetValue(overwriteConflictsOption);
             var allowOtherEnvironment = parseResult.GetValue(allowOtherEnvironmentOption);
-            var forceGiven = parseResult.GetResult(removedForceOption) is not null;
+            // A bool option has an implicit (default) result when it was not written, so only a
+            // non-implicit result means the user typed --force (in any spelling or value).
+            var forceGiven = parseResult.GetResult(removedForceOption) is { Implicit: false };
             var dryRun = parseResult.GetValue(dryRunOption);
             var publish = parseResult.GetValue(publishOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);

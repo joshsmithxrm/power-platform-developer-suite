@@ -163,6 +163,64 @@ public sealed class PushCommandSafetyMatrixTests : IDisposable
         command.Parse(new[] { "folder", "--force" }).Errors.Should().BeEmpty();
     }
 
+    // ─── Through the real parser (webresources command group) ───────────────────
+    // A folder that does not exist: every invocation stops at the folder check or the
+    // --force refusal, both of which run before any connection is attempted.
+
+    [Theory]
+    [InlineData()]
+    [InlineData("--overwrite-conflicts")]
+    [InlineData("--allow-other-environment")]
+    [InlineData("--overwrite-conflicts", "--allow-other-environment")]
+    public async Task RealParser_PushWithoutForce_IsNotRefusedForForce(params string[] options)
+    {
+        var run = await InvokeThroughGroupAsync(options);
+
+        run.Stderr.Should().NotContain("'--force' was removed");
+        run.Stderr.Should().Contain("does not exist");
+        run.Exit.Should().Be(ExitCodes.InvalidArguments);
+    }
+
+    [Theory]
+    [InlineData("--force")]
+    [InlineData("--force", "true")]
+    [InlineData("--force", "false")]
+    [InlineData("--force=false")]
+    [InlineData("--force:false")]
+    [InlineData("--force", "--overwrite-conflicts", "--allow-other-environment")]
+    public async Task RealParser_EachSpellingOfForce_IsRefusedBeforeConnecting(params string[] options)
+    {
+        var run = await InvokeThroughGroupAsync(options);
+
+        run.Exit.Should().Be(ExitCodes.InvalidArguments);
+        run.Stderr.Should().Contain("'--force' was removed");
+        run.Stderr.Should().NotContain("does not exist");
+    }
+
+    private async Task<Run> InvokeThroughGroupAsync(string[] options)
+    {
+        var missingFolder = Path.Combine(_folder, "not-pulled");
+        var args = new[] { "push", missingFolder }.Concat(options).ToArray();
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        var oldOut = Console.Out;
+        var oldErr = Console.Error;
+        Console.SetOut(stdout);
+        Console.SetError(stderr);
+        try
+        {
+            var parse = WebResourcesCommandGroup.Create().Parse(args);
+            parse.Errors.Should().BeEmpty();
+            var exit = await parse.InvokeAsync();
+            return new Run(exit, 0, stdout.ToString(), stderr.ToString());
+        }
+        finally
+        {
+            Console.SetOut(oldOut);
+            Console.SetError(oldErr);
+        }
+    }
+
     // ─── Helpers ────────────────────────────────────────────────────────────────
 
     private async Task PullAndEditAsync(bool serverChanged)
