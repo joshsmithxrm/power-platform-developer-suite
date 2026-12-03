@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `MigrationError.RecordIndex` (and `recordIndex` in the import error report) for a record that failed in bulk import is its position among the entity's records sent for import, also when the records went in more than one batch or were grouped by owner for impersonation. Before, it was the position within the record's batch (#1946).
+- The import plan lists each table exactly once. A table that refers to itself and is also in a cycle with another table was listed twice in one tier, so each of its records was written twice, two writes at a time (in create mode the second copy failed; in upsert mode the counts were doubled). The tables of a cycle now go in successive tiers, and every lookup whose target table is not written in an earlier tier is deferred, including the targets of a customer lookup such as `account|contact`; before, a lookup to a table of the same tier could be sent in the first write and be rejected because the record it named was not written yet. A cycle that cannot be ordered now fails the plan instead of planning every remaining table in one tier (#2043).
 
 ## [1.2.2] - 2026-10-30
 

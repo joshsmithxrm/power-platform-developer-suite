@@ -163,7 +163,7 @@ The system achieves full parity with Microsoft's Configuration Migration Tool wh
 
 1. **Read data**: Load CMT ZIP via `ICmtDataReader.ReadAsync()` (includes file data if present)
 2. **Build dependency graph**: Analyze lookup relationships, detect cycles
-3. **Build execution plan**: Topological sort into tiers, identify deferred fields
+3. **Build execution plan**: Topological sort into tiers (each table in exactly one tier; the tables of a cycle in successive tiers), identify deferred fields (every lookup with a target table that is not written in an earlier tier, checked per target for a polymorphic lookup)
 4. **Resolve entity-specific handlers**: Match registered handlers to entities in the import data
 5. **Phase 1 — Entity Import** (sequential tiers, parallel within tier):
    - Validate schema against target environment
@@ -487,7 +487,8 @@ The `MigrationScreen` provides an interactive Terminal.Gui interface for configu
 | Scenario | Input | Expected Output |
 |----------|-------|-----------------|
 | Self-referential entity | account with parentaccountid | Deferred field updated in Phase 2 |
-| Mutual reference | A->B, B->A | Both in same tier, both deferred |
+| Mutual reference | A->B, B->A | A and B in successive tiers; the lookup of the first-written table to the other is deferred, the other is set in the first write |
+| Table in a cycle that also refers to itself | account->account, account->contact, contact->account | Each table in exactly one tier; account's self-lookup and every lookup to a table not written in an earlier tier are deferred |
 | No dependencies | 3 independent entities | All in Tier 0, parallel import |
 | Missing target column | Export has field X, target missing | `SchemaMismatchException` or warning |
 | Duplicate M2M | Same association twice | Second treated as success |

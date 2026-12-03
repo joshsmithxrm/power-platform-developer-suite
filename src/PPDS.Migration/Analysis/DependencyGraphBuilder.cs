@@ -116,9 +116,10 @@ namespace PPDS.Migration.Analysis
             }
 
             // Find circular references using Tarjan's algorithm (for multi-entity cycles)
-            var circularReferences = FindCircularReferences(entitySet, edges);
+            var multiEntityCycles = FindCircularReferences(entitySet, edges);
 
-            // Combine self-references with multi-entity cycles
+            // Combine self-references with multi-entity cycles for reporting
+            var circularReferences = new List<CircularReference>(multiEntityCycles);
             circularReferences.AddRange(selfReferences);
 
             if (circularReferences.Count > 0)
@@ -126,8 +127,10 @@ namespace PPDS.Migration.Analysis
                 _logger?.LogInformation("Detected {Count} circular reference groups (including self-references)", circularReferences.Count);
             }
 
-            // Build tiers using topological sort
-            var tiers = BuildTiers(entitySet, edges, circularReferences);
+            // Build tiers using topological sort. Only multi-entity cycles are condensed: a self-reference does not
+            // affect the order between tables, and a table that refers to itself may also belong to a multi-entity
+            // cycle, so condensing it a second time would place it in two groups (and in two tiers).
+            var tiers = BuildTiers(entitySet, edges, multiEntityCycles);
 
             // Assign tier numbers to nodes
             for (var tierIndex = 0; tierIndex < tiers.Count; tierIndex++)
@@ -313,19 +316,24 @@ namespace PPDS.Migration.Analysis
 
                 if (tier.Count == 0)
                 {
-                    // Should not happen after SCC processing, but handle gracefully
-                    _logger?.LogWarning("Unexpected cycle detected in condensed graph");
-                    tier = remaining.ToList();
+                    // The condensed graph of strongly connected components has no cycle, so this cannot happen.
+                    // Fail rather than plan the remaining tables in one tier, which would write records before
+                    // the records they refer to.
+                    throw new InvalidOperationException(
+                        $"Could not order {remaining.Count} table group(s) for import: the dependency graph still has a cycle after cycles were grouped.");
                 }
 
-                // Expand SCCs back to entities
+                // Expand SCCs back to entities. The tables of a cycle go into successive tiers, one table of each
+                // cycle per tier, so that a lookup to a table written earlier in the cycle is set in the first write
+                // and only lookups to a table written later (or to the same table) are deferred.
                 var expandedTier = new List<string>();
+                var cycleOrders = new List<List<string>>();
                 foreach (var node in tier)
                 {
                     if (node.StartsWith("__SCC_", StringComparison.Ordinal))
                     {
                         var sccId = int.Parse(node.Substring(6, node.Length - 8));
-                        expandedTier.AddRange(circularReferences[sccId].Entities);
+                        cycleOrders.Add(OrderCycleMembers(circularReferences[sccId], edges));
                     }
                     else
                     {
@@ -333,7 +341,20 @@ namespace PPDS.Migration.Analysis
                     }
                 }
 
-                tiers.Add(expandedTier);
+                var depth = cycleOrders.Count == 0 ? 1 : cycleOrders.Max(c => c.Count);
+                for (var position = 0; position < depth; position++)
+                {
+                    var subTier = position == 0 ? expandedTier : new List<string>();
+                    foreach (var order in cycleOrders)
+                    {
+                        if (position < order.Count)
+                        {
+                            subTier.Add(order[position]);
+                        }
+                    }
+
+                    tiers.Add(subTier);
+                }
 
                 // Update dependency counts: when we process a dependency, its dependents have one less unmet dependency
                 foreach (var node in tier)
@@ -353,6 +374,31 @@ namespace PPDS.Migration.Analysis
             _logger?.LogInformation("Built {Count} tiers", tiers.Count);
 
             return tiers;
+        }
+
+        /// <summary>
+        /// Orders the tables of a cycle for writing: tables with fewer lookup columns to other tables of the cycle
+        /// first (each such column of an earlier table is deferred), then by name for a stable order.
+        /// </summary>
+        private static List<string> OrderCycleMembers(CircularReference cycle, List<DependencyEdge> edges)
+        {
+            var members = new HashSet<string>(cycle.Entities, StringComparer.OrdinalIgnoreCase);
+            var lookupCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entity in cycle.Entities)
+            {
+                lookupCounts[entity] = edges
+                    .Where(e => e.FromEntity.Equals(entity, StringComparison.OrdinalIgnoreCase)
+                                && !e.ToEntity.Equals(entity, StringComparison.OrdinalIgnoreCase)
+                                && members.Contains(e.ToEntity))
+                    .Select(e => e.FieldName)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Count();
+            }
+
+            return cycle.Entities
+                .OrderBy(e => lookupCounts[e])
+                .ThenBy(e => e, StringComparer.OrdinalIgnoreCase)
+                .ToList();
         }
     }
 }

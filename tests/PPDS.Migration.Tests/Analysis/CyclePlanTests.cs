@@ -1,0 +1,247 @@
+using FluentAssertions;
+using PPDS.Migration.Analysis;
+using PPDS.Migration.Models;
+using Xunit;
+
+namespace PPDS.Migration.Tests.Analysis;
+
+/// <summary>
+/// Plans for schemas whose tables refer to each other (#2043): every table appears exactly once across the tiers,
+/// and every lookup whose target table is not written in an earlier tier is deferred, so no first write refers
+/// to a record that is not yet written.
+/// </summary>
+[Trait("Category", "Unit")]
+public class CyclePlanTests
+{
+    /// <summary>The schemas of the issue's table, then a three-table cycle in which one table refers to itself.</summary>
+    public static TheoryData<string> SchemaNames => new()
+    {
+        "self-referencing account in a cycle with contact",
+        "customer lookup and plain lookup from contact",
+        "self-referencing account, customer lookup from contact",
+        "two-table cycle",
+        "three-table cycle, one table refers to itself",
+        "three-table cycle, middle table refers to itself, with tables before and after"
+    };
+
+    internal static MigrationSchema SchemaNamed(string name) => name switch
+    {
+        "self-referencing account in a cycle with contact" => Schema(
+            Table("account", ("parentaccountid", "lookup", "account"), ("primarycontactid", "lookup", "contact")),
+            Table("contact", ("parentcustomerid", "lookup", "account"))),
+        "customer lookup and plain lookup from contact" => Schema(
+            Table("account", ("primarycontactid", "lookup", "contact")),
+            Table("contact", ("parentcustomerid", "customer", "account|contact"), ("new_accountid", "lookup", "account"))),
+        "self-referencing account, customer lookup from contact" => Schema(
+            Table("account", ("parentaccountid", "lookup", "account"), ("primarycontactid", "lookup", "contact")),
+            Table("contact", ("parentcustomerid", "customer", "account|contact"))),
+        "two-table cycle" => Schema(
+            Table("account", ("primarycontactid", "lookup", "contact")),
+            Table("contact", ("new_accountid", "lookup", "account"))),
+        "three-table cycle, one table refers to itself" => Schema(
+            Table("new_a", ("new_parentid", "lookup", "new_a"), ("new_bid", "lookup", "new_b")),
+            Table("new_b", ("new_cid", "lookup", "new_c")),
+            Table("new_c", ("new_aid", "lookup", "new_a"))),
+        "three-table cycle, middle table refers to itself, with tables before and after" => Schema(
+            Table("systemuser"),
+            Table("new_a", ("new_bid", "lookup", "new_b"), ("ownerid", "owner", "systemuser")),
+            Table("new_b", ("new_parentid", "lookup", "new_b"), ("new_cid", "lookup", "new_c")),
+            Table("new_c", ("new_aid", "lookup", "new_a")),
+            Table("new_d", ("new_aid", "lookup", "new_a"), ("new_cid", "lookup", "new_c"))),
+        _ => throw new ArgumentOutOfRangeException(nameof(name), name, null)
+    };
+
+    [Theory]
+    [MemberData(nameof(SchemaNames))]
+    public void Build_EveryTableAppearsExactlyOnceAcrossTheTiers(string schemaName)
+    {
+        var schema = SchemaNamed(schemaName);
+
+        var graph = new DependencyGraphBuilder().Build(schema);
+        var plan = new ExecutionPlanBuilder().Build(graph, schema);
+
+        var expected = schema.Entities.Select(e => e.LogicalName).ToList();
+        graph.Tiers.SelectMany(t => t).Should().BeEquivalentTo(expected, because: Describe(graph));
+        plan.Tiers.SelectMany(t => t.Entities).Should().BeEquivalentTo(expected, because: Describe(plan));
+    }
+
+    [Theory]
+    [MemberData(nameof(SchemaNames))]
+    public void Build_NoFirstWriteRefersToATableNotWrittenInAnEarlierTier(string schemaName)
+    {
+        var schema = SchemaNamed(schemaName);
+
+        var graph = new DependencyGraphBuilder().Build(schema);
+        var plan = new ExecutionPlanBuilder().Build(graph, schema);
+
+        UnsafeLookups(schema, plan).Should().BeEmpty(because: Describe(plan));
+    }
+
+    [Fact]
+    public void Build_SelfReferencingTableInACycle_DefersItsSelfLookupAndItsLookupToALaterTable()
+    {
+        // The issue's first schema: the plan deferred only account.parentaccountid and sent primarycontactid in
+        // account's first write, while contact was written in the same tier.
+        var schema = SchemaNamed("self-referencing account in a cycle with contact");
+
+        var plan = new ExecutionPlanBuilder().Build(new DependencyGraphBuilder().Build(schema), schema);
+
+        plan.Tiers.Should().HaveCount(2, because: Describe(plan));
+        plan.DeferredFields["account"].Should().Contain("parentaccountid");
+        TierOf(plan, "account").Should().NotBe(TierOf(plan, "contact"));
+        if (TierOf(plan, "account") < TierOf(plan, "contact"))
+        {
+            plan.DeferredFields["account"].Should().Contain("primarycontactid");
+        }
+        else
+        {
+            plan.DeferredFields["contact"].Should().Contain("parentcustomerid");
+        }
+    }
+
+    [Fact]
+    public void Build_TwoTableCycle_TablesGoInSuccessiveTiersAndOnlyTheForwardLookupIsDeferred()
+    {
+        // Unverified point 1 of the issue: both tables were planned in one tier and only one direction deferred,
+        // so the other direction's first write could refer to a record of the other table not yet written.
+        var schema = SchemaNamed("two-table cycle");
+
+        var plan = new ExecutionPlanBuilder().Build(new DependencyGraphBuilder().Build(schema), schema);
+
+        plan.Tiers.Select(t => t.Entities).Should().BeEquivalentTo(
+            new[] { new[] { "account" }, new[] { "contact" } },
+            options => options.WithStrictOrdering(),
+            because: Describe(plan));
+        plan.DeferredFields.Should().ContainKey("account").WhoseValue.Should().Equal("primarycontactid");
+        plan.DeferredFields.Should().NotContainKey("contact");
+    }
+
+    [Fact]
+    public void Build_CustomerLookupInACycle_IsDeferredAndCountedPerTarget()
+    {
+        // Unverified point 2 of the issue: the customer lookup "account|contact" was compared as one string, so it
+        // was never deferred, although it can point at a contact written in the same batch (a self-reference).
+        var schema = SchemaNamed("self-referencing account, customer lookup from contact");
+
+        var plan = new ExecutionPlanBuilder().Build(new DependencyGraphBuilder().Build(schema), schema);
+
+        plan.DeferredFields.Should().ContainKey("contact", because: Describe(plan))
+            .WhoseValue.Should().Contain("parentcustomerid");
+        plan.DeferredFields["account"].Should().Contain("parentaccountid");
+    }
+
+    [Fact]
+    public void Build_LookupToAnEarlierTier_IsNotDeferred()
+    {
+        var schema = Schema(
+            Table("account"),
+            Table("contact", ("parentcustomerid", "customer", "account")));
+
+        var plan = new ExecutionPlanBuilder().Build(new DependencyGraphBuilder().Build(schema), schema);
+
+        plan.Tiers.Should().HaveCount(2);
+        plan.DeferredFields.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Build_ManyGeneratedSchemas_EachTableOnceAndNoUnsafeLookup()
+    {
+        // Generated schemas of up to seven tables with plain, customer and owner lookups, some to tables outside
+        // the schema. The planner must never fall back to one tier for everything.
+        var random = new Random(2043);
+        for (var run = 0; run < 1000; run++)
+        {
+            var count = random.Next(1, 8);
+            var names = Enumerable.Range(0, count).Select(i => $"t{i}").ToList();
+            var tables = names.Select(name =>
+            {
+                var lookups = Enumerable.Range(0, random.Next(0, 4)).Select(f =>
+                {
+                    var targets = Enumerable.Range(0, random.Next(1, 3))
+                        .Select(_ => random.Next(0, 10) == 0 ? "outside" : names[random.Next(count)])
+                        .Distinct()
+                        .ToArray();
+                    var type = targets.Length > 1 ? "customer" : random.Next(0, 5) == 0 ? "owner" : "lookup";
+                    return ($"{name}_f{f}", type, string.Join("|", targets));
+                }).ToArray();
+                return Table(name, lookups);
+            }).ToArray();
+            var schema = Schema(tables);
+
+            var graph = new DependencyGraphBuilder().Build(schema);
+            var plan = new ExecutionPlanBuilder().Build(graph, schema);
+
+            var because = $"run {run}: {DescribeSchema(schema)} => {Describe(plan)}";
+            plan.Tiers.SelectMany(t => t.Entities).Should().BeEquivalentTo(names, because: because);
+            UnsafeLookups(schema, plan).Should().BeEmpty(because: because);
+        }
+    }
+
+    /// <summary>
+    /// Lookups that a first write would send although their target table is not written in an earlier tier:
+    /// each is "table.field -> target".
+    /// </summary>
+    internal static List<string> UnsafeLookups(MigrationSchema schema, ExecutionPlan plan)
+    {
+        var unsafeLookups = new List<string>();
+        foreach (var table in schema.Entities)
+        {
+            var ownTier = TierOf(plan, table.LogicalName);
+            plan.DeferredFields.TryGetValue(table.LogicalName, out var deferred);
+            foreach (var field in table.Fields.Where(f => f.IsLookup && !string.IsNullOrEmpty(f.LookupEntity)))
+            {
+                if (deferred != null && deferred.Contains(field.LogicalName, StringComparer.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                foreach (var target in field.LookupEntity!.Split('|').Select(t => t.Trim()))
+                {
+                    var targetTier = TierOf(plan, target);
+                    if (targetTier >= 0 && targetTier >= ownTier)
+                    {
+                        unsafeLookups.Add($"{table.LogicalName}.{field.LogicalName} -> {target}");
+                    }
+                }
+            }
+        }
+
+        return unsafeLookups;
+    }
+
+    internal static int TierOf(ExecutionPlan plan, string table)
+    {
+        foreach (var tier in plan.Tiers)
+        {
+            if (tier.Entities.Contains(table, StringComparer.OrdinalIgnoreCase))
+            {
+                return tier.TierNumber;
+            }
+        }
+
+        return -1;
+    }
+
+    internal static string Describe(DependencyGraph graph) =>
+        "graph tiers " + string.Join(" ", graph.Tiers.Select(t => $"[{string.Join(", ", t)}]"));
+
+    internal static string Describe(ExecutionPlan plan) =>
+        "plan tiers " + string.Join(" ", plan.Tiers.Select(t => $"[{string.Join(", ", t.Entities)}]")) +
+        "; deferred " + string.Join("; ", plan.DeferredFields.Select(d => $"{d.Key}: {string.Join(", ", d.Value)}"));
+
+    private static string DescribeSchema(MigrationSchema schema) =>
+        string.Join(" ", schema.Entities.Select(e =>
+            $"{e.LogicalName}{{{string.Join(", ", e.Fields.Select(f => $"{f.LogicalName}->{f.LookupEntity}"))}}}"));
+
+    internal static EntitySchema Table(string name, params (string Field, string Type, string Target)[] lookups) => new()
+    {
+        LogicalName = name,
+        DisplayName = name,
+        PrimaryIdField = $"{name}id",
+        Fields = lookups
+            .Select(l => new FieldSchema { LogicalName = l.Field, Type = l.Type, LookupEntity = l.Target })
+            .ToList()
+    };
+
+    internal static MigrationSchema Schema(params EntitySchema[] tables) => new() { Entities = tables.ToList() };
+}

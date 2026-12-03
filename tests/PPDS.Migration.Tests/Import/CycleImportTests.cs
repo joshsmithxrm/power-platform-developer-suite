@@ -1,0 +1,308 @@
+using System.Collections.Concurrent;
+using System.ServiceModel;
+using FluentAssertions;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
+using Moq;
+using PPDS.Migration.Analysis;
+using PPDS.Migration.Formats;
+using PPDS.Migration.Import;
+using PPDS.Migration.Models;
+using PPDS.Migration.Progress;
+using PPDS.Migration.Tests.Analysis;
+using PPDS.Tests.Shared;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace PPDS.Migration.Tests.Import;
+
+/// <summary>
+/// Imports schemas whose tables refer to each other (#2043) in-process, through the real dependency graph, plan
+/// builder, importer and bulk executor, against a fake that behaves like Dataverse for what matters here: a write
+/// that refers to a record not yet written is rejected, and in create mode a second create of the same record is
+/// rejected.
+/// </summary>
+[Trait("Category", "Unit")]
+public class CycleImportTests
+{
+    private const int NonRetryableErrorCode = -2147220891;
+    private readonly ITestOutputHelper _output;
+
+    public CycleImportTests(ITestOutputHelper output) => _output = output;
+
+    [Theory]
+    [InlineData(ImportMode.Upsert)]
+    [InlineData(ImportMode.Create)]
+    public async Task Import_SelfReferencingTableInACycle_WritesEachRecordOnceAndEveryLookupEndsSet(ImportMode mode)
+    {
+        // The issue's first schema: account refers to itself (parentaccountid) and to contact (primarycontactid);
+        // contact refers to account through a plain lookup.
+        var a1 = Guid.NewGuid();
+        var a2 = Guid.NewGuid();
+        var a3 = Guid.NewGuid();
+        var c1 = Guid.NewGuid();
+        var c2 = Guid.NewGuid();
+        var accounts = new List<Entity>
+        {
+            Record("account", a1, "A1", ("primarycontactid", "contact", c1)),
+            Record("account", a2, "A2", ("parentaccountid", "account", a1), ("primarycontactid", "contact", c2)),
+            Record("account", a3, "A3", ("parentaccountid", "account", a2))
+        };
+        var contacts = new List<Entity>
+        {
+            Record("contact", c1, "C1", ("parentcustomerid", "account", a1)),
+            Record("contact", c2, "C2", ("parentcustomerid", "account", a2))
+        };
+        var schema = CyclePlanTests.SchemaNamed("self-referencing account in a cycle with contact");
+        var target = new SimulatedTarget(schema);
+
+        var result = await RunImportAsync(schema, target, mode, accounts, contacts);
+
+        _output.WriteLine(target.Report(result));
+        target.FirstWritesPerRecord("account").Values.Should().AllSatisfy(n => n.Should().Be(1), target.Report(result));
+        target.FirstWritesPerRecord("contact").Values.Should().AllSatisfy(n => n.Should().Be(1), target.Report(result));
+        target.MaxConcurrentWrites("account").Should().Be(1, target.Report(result));
+        target.Rejections.Should().BeEmpty(target.Report(result));
+        result.Success.Should().BeTrue(target.Report(result));
+        result.RecordsImported.Should().Be(5);
+        result.EntityResults.Should().HaveCount(2);
+        target.FinalLookups().Should().BeEquivalentTo(SourceLookups(accounts.Concat(contacts)), target.Report(result));
+    }
+
+    [Theory]
+    [MemberData(nameof(CyclePlanTests.SchemaNames), MemberType = typeof(CyclePlanTests))]
+    public async Task Import_EachSchemaOfTheIssue_NoRejectionAndEveryLookupEndsSet(string schemaName)
+    {
+        // Two records per table; each record refers, through every lookup, to the other record of the target
+        // table, so every lookup into a cycle points at a record that may be written later.
+        var schema = CyclePlanTests.SchemaNamed(schemaName);
+        var ids = schema.Entities.ToDictionary(
+            e => e.LogicalName, _ => new[] { Guid.NewGuid(), Guid.NewGuid() }, StringComparer.OrdinalIgnoreCase);
+        var data = schema.Entities.Select(table => Enumerable.Range(0, 2).Select(i =>
+        {
+            var lookups = table.Fields
+                .Select(f => (f.LogicalName, Target: f.LookupEntity!.Split('|')[^1]))
+                .Where(f => ids.ContainsKey(f.Target))
+                .Select(f => (f.LogicalName, f.Target, ids[f.Target][1 - i]))
+                .ToArray();
+            return Record(table.LogicalName, ids[table.LogicalName][i], $"{table.LogicalName}{i}", lookups);
+        }).ToList()).ToArray();
+        var target = new SimulatedTarget(schema);
+
+        var result = await RunImportAsync(schema, target, ImportMode.Create, data);
+
+        _output.WriteLine(target.Report(result));
+        target.Rejections.Should().BeEmpty(target.Report(result));
+        foreach (var table in schema.Entities)
+        {
+            target.FirstWritesPerRecord(table.LogicalName).Should().HaveCount(2)
+                .And.AllSatisfy(kv => kv.Value.Should().Be(1), target.Report(result));
+        }
+
+        result.Success.Should().BeTrue(target.Report(result));
+        result.RecordsImported.Should().Be(2 * schema.Entities.Count);
+        target.FinalLookups().Should().BeEquivalentTo(SourceLookups(data.SelectMany(d => d)), target.Report(result));
+    }
+
+    private static async Task<ImportResult> RunImportAsync(
+        MigrationSchema schema, SimulatedTarget target, ImportMode mode, params List<Entity>[] records)
+    {
+        var data = new MigrationData
+        {
+            Schema = schema,
+            EntityData = records.ToDictionary(
+                r => r[0].LogicalName, r => (IReadOnlyList<Entity>)r, StringComparer.OrdinalIgnoreCase)
+        };
+
+        var dataReader = new Mock<ICmtDataReader>();
+        dataReader
+            .Setup(r => r.ReadAsync(It.IsAny<string>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(data);
+
+        var executor = target.Fake.CreateExecutor();
+        var prober = new BulkOperationProber(executor);
+        var schemaValidator = new Mock<ISchemaValidator>();
+        schemaValidator
+            .Setup(v => v.LoadTargetFieldMetadataAsync(
+                It.IsAny<IEnumerable<string>>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new FieldMetadataCollection(new Dictionary<string, Dictionary<string, FieldValidity>>()));
+        schemaValidator
+            .Setup(v => v.DetectMissingColumns(It.IsAny<MigrationData>(), It.IsAny<FieldMetadataCollection>()))
+            .Returns(new SchemaMismatchResult(new Dictionary<string, List<string>>()));
+        schemaValidator
+            .Setup(v => v.ShouldIncludeField(
+                It.IsAny<string>(), It.IsAny<ImportMode>(),
+                It.IsAny<IReadOnlyDictionary<string, FieldValidity>?>(), out It.Ref<string?>.IsAny))
+            .Returns(true);
+
+        var importer = new TieredImporter(
+            target.Fake.Pool.Object,
+            executor,
+            dataReader.Object,
+            new DependencyGraphBuilder(),
+            new ExecutionPlanBuilder(),
+            schemaValidator.Object,
+            new DeferredFieldProcessor(target.Fake.Pool.Object, prober),
+            new RelationshipProcessor(target.Fake.Pool.Object),
+            prober,
+            migrationOptions: null,
+            pluginStepManager: new Mock<IPluginStepManager>().Object,
+            logger: null);
+
+        return await importer.ImportAsync(
+            "archive.zip",
+            new ImportOptions { Mode = mode, RespectDisablePluginsSetting = false, ContinueOnError = true });
+    }
+
+    private static Entity Record(string table, Guid id, string name, params (string Field, string Target, Guid Id)[] lookups)
+    {
+        var record = new Entity(table, id) { ["name"] = name };
+        foreach (var (field, targetTable, targetId) in lookups)
+        {
+            record[field] = new EntityReference(targetTable, targetId);
+        }
+
+        return record;
+    }
+
+    private static Dictionary<string, Guid> SourceLookups(IEnumerable<Entity> records) =>
+        records
+            .SelectMany(r => r.Attributes
+                .Where(a => a.Value is EntityReference)
+                .Select(a => (Key: $"{r.LogicalName}:{r.Id}.{a.Key}", ((EntityReference)a.Value).Id)))
+            .ToDictionary(x => x.Key, x => x.Id);
+
+    /// <summary>
+    /// The fake's view of the target: records written so far, each write's concurrency, and every write it
+    /// rejected because the record referred to a record not yet written or (create) already existed.
+    /// </summary>
+    private sealed class SimulatedTarget
+    {
+        private readonly HashSet<string> _tables;
+        private readonly ConcurrentDictionary<(string Table, Guid Id), ConcurrentDictionary<string, Guid>> _records = new();
+        private readonly ConcurrentDictionary<string, int> _inFlight = new(StringComparer.OrdinalIgnoreCase);
+        private readonly ConcurrentDictionary<string, int> _maxInFlight = new(StringComparer.OrdinalIgnoreCase);
+        private readonly ConcurrentQueue<(string Table, Guid Id)> _firstWrites = new();
+        private readonly object _lock = new();
+
+        public SimulatedTarget(MigrationSchema schema)
+        {
+            _tables = new HashSet<string>(schema.Entities.Select(e => e.LogicalName), StringComparer.OrdinalIgnoreCase);
+            Fake = new FakeBulkDataverse { BeforeAnswer = AnswerAsync };
+        }
+
+        public FakeBulkDataverse Fake { get; }
+
+        public ConcurrentQueue<string> Rejections { get; } = new();
+
+        public Dictionary<Guid, int> FirstWritesPerRecord(string table) =>
+            _firstWrites.Where(w => w.Table == table).GroupBy(w => w.Id).ToDictionary(g => g.Key, g => g.Count());
+
+        public int MaxConcurrentWrites(string table) => _maxInFlight.GetValueOrDefault(table);
+
+        public Dictionary<string, Guid> FinalLookups() =>
+            _records.SelectMany(r => r.Value.Select(a => (Key: $"{r.Key.Table}:{r.Key.Id}.{a.Key}", a.Value)))
+                .ToDictionary(x => x.Key, x => x.Value);
+
+        public string Report(ImportResult result)
+        {
+            var writes = Fake.Requests
+                .Select(r => r switch
+                {
+                    CreateMultipleRequest c => $"CreateMultiple {c.Targets.EntityName} x{c.Targets.Entities.Count}",
+                    UpsertMultipleRequest u => $"UpsertMultiple {u.Targets.EntityName} x{u.Targets.Entities.Count}",
+                    UpdateMultipleRequest u => $"UpdateMultiple {u.Targets.EntityName} x{u.Targets.Entities.Count}",
+                    _ => r.RequestName
+                });
+            var perRecord = _firstWrites.GroupBy(w => w.Table)
+                .Select(g => $"{g.Key}: {string.Join(",", g.GroupBy(w => w.Id).Select(x => x.Count()))}");
+            return $"requests [{string.Join("; ", writes)}]; first writes per record [{string.Join("; ", perRecord)}]; " +
+                   $"max concurrent writes [{string.Join(", ", _maxInFlight.Select(m => $"{m.Key}={m.Value}"))}]; " +
+                   $"rejections [{string.Join("; ", Rejections)}]; result Success={result.Success} " +
+                   $"RecordsImported={result.RecordsImported} SourceRecordCount={result.SourceRecordCount} " +
+                   $"RecordsUpdated={result.RecordsUpdated} Errors={result.Errors.Count} " +
+                   $"EntityResults=[{string.Join(", ", result.EntityResults.Select(e => $"{e.EntityLogicalName}:{e.SuccessCount}/{e.RecordCount} failed {e.FailureCount}"))}]";
+        }
+
+        private async Task AnswerAsync(OrganizationRequest request, int attempt)
+        {
+            var (targets, isFirstWrite, isCreate) = request switch
+            {
+                CreateMultipleRequest c => (c.Targets, true, true),
+                UpsertMultipleRequest u => (u.Targets, true, false),
+                UpdateMultipleRequest u => (u.Targets, false, false),
+                _ => (null, false, false)
+            };
+            if (targets == null)
+            {
+                return;
+            }
+
+            var table = targets.EntityName;
+            var now = _inFlight.AddOrUpdate(table, 1, (_, n) => n + 1);
+            _maxInFlight.AddOrUpdate(table, now, (_, n) => Math.Max(n, now));
+            try
+            {
+                // Long enough for a second write of the same table, if one runs, to overlap this one.
+                await Task.Delay(50);
+
+                lock (_lock)
+                {
+                    var problems = new List<string>();
+                    foreach (var record in targets.Entities)
+                    {
+                        if (isFirstWrite)
+                        {
+                            _firstWrites.Enqueue((table, record.Id));
+                            if (isCreate && _records.ContainsKey((table, record.Id)))
+                            {
+                                problems.Add($"{table} {record.GetAttributeValue<string>("name")} already exists");
+                            }
+                        }
+                        else if (!_records.ContainsKey((table, record.Id)))
+                        {
+                            problems.Add($"{table} {record.Id} to update does not exist");
+                        }
+
+                        foreach (var attribute in record.Attributes)
+                        {
+                            if (attribute.Value is EntityReference er && _tables.Contains(er.LogicalName) &&
+                                !_records.ContainsKey((er.LogicalName, er.Id)))
+                            {
+                                problems.Add(
+                                    $"{table} {record.GetAttributeValue<string>("name")}.{attribute.Key} refers to a {er.LogicalName} not yet written");
+                            }
+                        }
+                    }
+
+                    if (problems.Count > 0)
+                    {
+                        foreach (var problem in problems)
+                        {
+                            Rejections.Enqueue(problem);
+                        }
+
+                        var fault = new OrganizationServiceFault { ErrorCode = NonRetryableErrorCode, Message = problems[0] };
+                        throw new FaultException<OrganizationServiceFault>(fault, new FaultReason(fault.Message));
+                    }
+
+                    foreach (var record in targets.Entities)
+                    {
+                        var stored = _records.GetOrAdd((table, record.Id), _ => new ConcurrentDictionary<string, Guid>());
+                        foreach (var attribute in record.Attributes)
+                        {
+                            if (attribute.Value is EntityReference er)
+                            {
+                                stored[attribute.Key] = er.Id;
+                            }
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                _inFlight.AddOrUpdate(table, 0, (_, n) => n - 1);
+            }
+        }
+    }
+}
