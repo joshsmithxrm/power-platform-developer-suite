@@ -106,10 +106,10 @@ public sealed class ProfileSwitchTabBindingTests : IDisposable
             _tabs,
             chosen,
             run => run(),
-            profile =>
+            (profile, tabProfile) =>
             {
                 // As TuiShell.OpenSqlTabForProfile does.
-                opened = new SqlTab(_session, profile.EnvironmentUrl, profile.EnvironmentName, TabProfile.For(profile));
+                opened = new SqlTab(_session, profile.EnvironmentUrl, profile.EnvironmentName, tabProfile);
                 _tabs.AddScreen(opened, _session);
             },
             _messages.Add);
@@ -126,7 +126,11 @@ public sealed class ProfileSwitchTabBindingTests : IDisposable
     private async Task<IReadOnlyList<SqlQueryRequest>> QueriesRunOnAsync(string url, string profile) =>
         (await FakeOnAsync(url, profile)).ExecutedQueries;
 
-    private static async Task RunAsync(SqlQueryPresenter presenter, string sql)
+    private static async Task RunAsync(SqlQueryPresenter presenter, string sql) =>
+        Assert.Null(await RunForErrorAsync(presenter, sql));
+
+    /// <summary>Runs the statement; returns the error the screen would show, or null.</summary>
+    private static async Task<string?> RunForErrorAsync(SqlQueryPresenter presenter, string sql)
     {
         string? error = null;
         void OnError(string message) => error = message;
@@ -140,7 +144,7 @@ public sealed class ProfileSwitchTabBindingTests : IDisposable
             presenter.ErrorOccurred -= OnError;
         }
 
-        Assert.Null(error);
+        return error;
     }
 
     [Fact]
@@ -324,7 +328,101 @@ public sealed class ProfileSwitchTabBindingTests : IDisposable
         Assert.Empty(shown);
         Assert.Equal("a", _session.CurrentProfileName);
         Assert.Equal(UrlA, _session.CurrentEnvironmentUrl);
-        Assert.Equal(new TabProfile("[2] b", "bob@contoso.com"), _session.DefaultProfile);
+        Assert.Equal("[2] b", _session.DefaultProfile.Name);
+        Assert.Equal("bob@contoso.com", _session.DefaultProfile.IdentityDisplay);
+        Assert.NotNull(_session.DefaultProfile.SignInIdentity);
+        Assert.Equal((await _session.GetTabProfileAsync("b", CancellationToken.None)).SignInIdentity, _session.DefaultProfile.SignInIdentity);
+    }
+
+    [Fact]
+    public async Task ATabThatRanNothing_WhoseProfileWasRecreatedForAnotherAccount_IsRefused_AndChoosingTheProfileOpensANewTab()
+    {
+        var tabA = await StartOnAAsync();
+        await ChooseAsync("b");
+
+        // Profile "a" is deleted and created again under the same name for Dave; the first tab has run nothing.
+        var collection = await _profiles.Store.LoadAsync();
+        Assert.True(collection.RemoveByName("a"));
+        collection.Add(Account("a", "dave@contoso.com", UrlA, "Env A"));
+        await _profiles.Store.SaveAsync(collection);
+
+        // Choosing "a" does not activate the first tab, which shows Alice: it opens a tab for Dave.
+        var (action, tabDave) = await ChooseAsync("a");
+        Assert.Equal(ProfileSwitchAction.OpenTab, action);
+        Assert.NotNull(tabDave);
+        Assert.Equal("dave@contoso.com", _tabs.ActiveTab!.ProfileIdentity);
+        Assert.Equal("dave@contoso.com", _session.CurrentProfileIdentity);
+
+        // Going back to the first tab, it still shows Alice; a confirmed DELETE there is refused, not run as Dave.
+        _tabs.ActivateTab(0);
+        Assert.Equal("alice@contoso.com", _session.CurrentProfileIdentity);
+        tabA.Presenter.ConfirmDml();
+        var error = await RunForErrorAsync(tabA.Presenter, "DELETE FROM account WHERE name = 'x'");
+        Assert.NotNull(error);
+        Assert.Contains("'a' was deleted, replaced, or its sign-in details changed since this tab was opened", error);
+        Assert.Empty(await QueriesRunOnAsync(UrlA, "a"));
+
+        // Dave's tab runs as Dave.
+        await RunAsync(tabDave!.Presenter, Select);
+        Assert.Single(await QueriesRunOnAsync(UrlA, "a"));
+    }
+
+    [Fact]
+    public async Task ATabCreatedAndUsedNormally_RunsAsItsProfile_OnOneProvider()
+    {
+        var tabA = await StartOnAAsync();
+
+        await RunAsync(tabA.Presenter, Select);
+        tabA.Presenter.ConfirmDml();
+        await RunAsync(tabA.Presenter, "DELETE FROM account WHERE name = 'x'");
+        var second = NewTab();
+        await RunAsync(second.Presenter, Select);
+
+        Assert.Equal(3, (await QueriesRunOnAsync(UrlA, "a")).Count);
+        var created = Assert.Single(_factory.CreationLog, c => c.ProfileName == "a");
+        Assert.Equal(UrlA, created.EnvironmentUrl);
+    }
+
+    [Fact]
+    public async Task StartupWithOneProfile_TheStartupTabAndANewTab_ShowAndRunAsThatProfile()
+    {
+        await _profiles.SeedProfilesAsync("only", Account("only", "alice@contoso.com", UrlA, "Env A"));
+        await _session.InitializeAsync();
+
+        var startup = NewTab();
+        Assert.Equal("alice@contoso.com", _session.CurrentProfileIdentity);
+        await RunAsync(startup.Presenter, Select);
+        var next = NewTab();
+        await RunAsync(next.Presenter, Select);
+
+        Assert.Equal("only", next.ProfileName);
+        Assert.Equal("alice@contoso.com", _tabs.ActiveTab!.ProfileIdentity);
+        Assert.Equal(2, (await QueriesRunOnAsync(UrlA, "only")).Count);
+    }
+
+    [Fact]
+    public async Task ATabOpenedBeforeTheProfileWasRead_IsRefused_AndChoosingTheProfileOpensANewTab()
+    {
+        await _profiles.SeedProfilesAsync(
+            "a",
+            Account("a", "alice@contoso.com", UrlA, "Env A"),
+            Account("b", "bob@contoso.com", UrlB, "Env B"));
+
+        // A tab opened while the session is still loading shows no account, so it never runs as one.
+        var early = NewTabOnEnvironment(UrlA, "Env A");
+        Assert.Null(_tabs.ActiveTab!.ProfileIdentity);
+        await _session.InitializeAsync();
+
+        var error = await RunForErrorAsync(early.Presenter, Select);
+        Assert.NotNull(error);
+        Assert.Contains("opened when its profile could not be read", error);
+        Assert.Empty(_factory.CreationLog);
+
+        var (action, opened) = await ChooseAsync("a");
+        Assert.Equal(ProfileSwitchAction.OpenTab, action);
+        Assert.Equal("alice@contoso.com", _tabs.ActiveTab!.ProfileIdentity);
+        await RunAsync(opened!.Presenter, Select);
+        Assert.Single(await QueriesRunOnAsync(UrlA, "a"));
     }
 
     private static SqlQueryResult OneRow(string id) => new()

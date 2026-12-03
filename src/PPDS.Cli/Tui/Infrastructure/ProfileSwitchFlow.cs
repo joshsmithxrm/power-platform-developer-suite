@@ -36,7 +36,8 @@ internal static class ProfileSwitchFlow
     /// <param name="tabs">The tabs. Read on the calling thread (the UI thread) before the first await.</param>
     /// <param name="profile">The chosen profile, as the profile selector returns it.</param>
     /// <param name="runOnUiThread">Runs an action on the UI thread.</param>
-    /// <param name="openTab">Opens a tab for the profile and its environment (on the UI thread).</param>
+    /// <param name="openTab">Opens a tab on the profile's environment, bound to the <see cref="TabProfile"/> given
+    /// with it (on the UI thread).</param>
     /// <param name="showMessage">Shows a status-line message (on the UI thread).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>What was done, or null when <paramref name="runOnUiThread"/> had not run the action by the time it returned.</returns>
@@ -45,7 +46,7 @@ internal static class ProfileSwitchFlow
         TabManager tabs,
         ProfileSummary profile,
         Action<Action> runOnUiThread,
-        Action<ProfileSummary> openTab,
+        Action<ProfileSummary, TabProfile> openTab,
         Action<string> showMessage,
         CancellationToken cancellationToken = default)
     {
@@ -69,28 +70,14 @@ internal static class ProfileSwitchFlow
             updateDisplay: !tabsOpen,
             cancellationToken).ConfigureAwait(false);
 
-        // Match tabs to the profile by the account they sign in as, never by the name or display text: the selector
-        // returns "[1] dev" where a tab may hold "dev", and a re-created "dev" is another account than a tab bound to
-        // the deleted one.
-        ITuiScreen? match = null;
-        var chosen = await session.GetProfileIdentityAsync(new ProfileBinding(profile.DisplayIdentifier), cancellationToken)
-            .ConfigureAwait(false);
-        if (chosen != null)
-        {
-            foreach (var screen in openScreens)
-            {
-                if (screen is not TuiScreenBase screenBase)
-                    continue;
-
-                var identity = await session.GetProfileIdentityAsync(screenBase.ProfileBinding, cancellationToken)
-                    .ConfigureAwait(false);
-                if (string.Equals(identity, chosen, StringComparison.Ordinal))
-                {
-                    match = screen;
-                    break;
-                }
-            }
-        }
+        // Match tabs to the profile by the account they sign in as, bound when each tab was created, never by the name
+        // or display text: the selector returns "[1] dev" where a tab may hold "dev", and a re-created "dev" is
+        // another account than a tab opened for the deleted one, whether or not that tab has run anything.
+        var chosen = await session.GetTabProfileAsync(profile.DisplayIdentifier, cancellationToken).ConfigureAwait(false);
+        var match = chosen.SignInIdentity is null
+            ? null
+            : openScreens.FirstOrDefault(screen => screen is TuiScreenBase screenBase
+                && string.Equals(screenBase.ProfileBinding.Identity, chosen.SignInIdentity, StringComparison.Ordinal));
 
         ProfileSwitchAction? done = null;
         runOnUiThread(() =>
@@ -99,7 +86,7 @@ internal static class ProfileSwitchFlow
             if (tabs.TabCount == 0)
             {
                 // All tabs may have closed meanwhile: show the session default.
-                session.UpdateDisplayedProfile(profile.DisplayIdentifier, profile.Identity);
+                session.UpdateDisplayedProfile(chosen.Name, chosen.IdentityDisplay);
                 if (profile.EnvironmentUrl != null)
                     session.UpdateDisplayedEnvironment(profile.EnvironmentUrl, profile.EnvironmentName);
                 done = ProfileSwitchAction.NoTabs;
@@ -116,7 +103,7 @@ internal static class ProfileSwitchFlow
             }
             else
             {
-                openTab(profile);
+                openTab(profile, chosen);
                 done = ProfileSwitchAction.OpenTab;
             }
         });

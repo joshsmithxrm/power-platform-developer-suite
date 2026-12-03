@@ -2,7 +2,8 @@ namespace PPDS.Cli.Tui;
 
 /// <summary>
 /// The profile a TUI tab (or one of its presenters) works under: the profile name or index it was
-/// opened with and, from its first connection on, the sign-in identity that name had then.
+/// opened with and the sign-in identity that name had when the tab was created (<see cref="ForTab"/>), or, for a
+/// binding created by name alone, at its first connection.
 /// </summary>
 /// <remarks>
 /// A profile name is only an alias: it can be deleted and given to another account, or renamed. Once
@@ -23,10 +24,34 @@ internal sealed class ProfileBinding
         ProfileName = string.IsNullOrEmpty(profileName) ? null : profileName;
     }
 
+    /// <summary>
+    /// Creates the binding of a tab, fixed when the tab is created (#1824): bound to the sign-in identity of the
+    /// profile the tab shows. A tab created when its profile could not be read has no identity and is refused once
+    /// a profile exists, rather than run as whichever account the name or the session default leads to later.
+    /// </summary>
+    internal static ProfileBinding ForTab(TabProfile profile)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        var identity = string.IsNullOrEmpty(profile.Name) ? null : profile.SignInIdentity;
+        var binding = new ProfileBinding(profile.Name) { OpenedWithoutAccount = identity is null };
+        if (identity is not null)
+        {
+            binding.Bind(identity);
+        }
+
+        return binding;
+    }
+
     /// <summary>The profile name or index this binding was created with, or null for the session default.</summary>
     public string? ProfileName { get; }
 
-    /// <summary>The sign-in identity bound at the first connection, or null before it.</summary>
+    /// <summary>
+    /// Whether this is a tab's binding created without a sign-in identity (see <see cref="ForTab"/>): it is refused
+    /// whenever a profile exists.
+    /// </summary>
+    internal bool OpenedWithoutAccount { get; private init; }
+
+    /// <summary>The bound sign-in identity, or null before it is bound.</summary>
     public string? Identity => Volatile.Read(ref _identity);
 
     /// <summary>Binds <paramref name="identity"/> unless an identity is already bound; returns the bound one.</summary>

@@ -70,8 +70,8 @@ internal abstract class TuiScreenBase : ITuiScreen
     public string? ProfileName => ProfileBinding.ProfileName;
 
     /// <summary>
-    /// The binding of this screen's profile to the sign-in identity of its first connection, so the screen never
-    /// goes on working as another account that has since been given the same profile name (#1825).
+    /// The binding of this screen's profile to that profile's sign-in identity when the screen was created, so the
+    /// screen never works as another account that has since been given the same profile name (#1825, #1824).
     /// </summary>
     internal ProfileBinding ProfileBinding { get; }
 
@@ -98,7 +98,7 @@ internal abstract class TuiScreenBase : ITuiScreen
         EnvironmentUrl = environmentUrl ?? session.CurrentEnvironmentUrl;
         EnvironmentDisplayName = session.CurrentEnvironmentDisplayName;
         profile ??= session.DefaultProfile;
-        ProfileBinding = new ProfileBinding(profile.Name);
+        ProfileBinding = ProfileBinding.ForTab(profile);
         ProfileIdentityDisplay = profile.IdentityDisplay;
 
         Content = new View

@@ -205,7 +205,7 @@ internal sealed class InteractiveSession : IAsyncDisposable
             TuiDebugLog.Log($"Using active profile: {_profileName}");
         }
 
-        _defaultProfile = new TabProfile(_profileName, profile.IdentityDisplay);
+        _defaultProfile = TabProfile.For(_profileName, profile);
 
         if (profile.Environment?.Url != null)
         {
@@ -463,27 +463,21 @@ internal sealed class InteractiveSession : IAsyncDisposable
     }
 
     /// <summary>
-    /// The sign-in identity a binding stands for, without binding it: the identity it is bound to, or else the
-    /// identity of the profile its name (or the session default) leads to now; null when there is no such profile.
-    /// Two bindings with the same identity sign in as the same account, whatever name or index they were given.
+    /// The profile a name or index leads to now, as a new tab for it is bound: its display identity and its sign-in
+    /// identity from one read of the session's store (both null when there is no such profile). Two tabs with the
+    /// same sign-in identity sign in as the same account, whatever name or index they were given.
     /// </summary>
-    internal async Task<string?> GetProfileIdentityAsync(ProfileBinding binding, CancellationToken cancellationToken)
+    internal async Task<TabProfile> GetTabProfileAsync(string profileName, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(binding);
-        if (binding.Identity is { } bound)
-        {
-            return bound;
-        }
-
-        var requested = binding.ProfileName ?? (string.IsNullOrEmpty(_profileName) ? null : _profileName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(profileName);
         var collection = await _profileStore.LoadAsync(cancellationToken).ConfigureAwait(false);
-        var profile = requested is null ? collection.ActiveProfile : collection.GetByNameOrIndex(requested);
-        return profile is null ? null : RpcProfileIdentity.Create(profile);
+        return TabProfile.For(profileName, collection.GetByNameOrIndex(profileName));
     }
 
     /// <summary>
     /// Resolves the profile a binding stands for, from the session's profile store, to the sign-in identity that
-    /// keys its provider. Binds the identity at the binding's first connection.
+    /// keys its provider. A tab's binding is bound when the tab is created (<see cref="ProfileBinding.ForTab"/>);
+    /// a binding created by name alone is bound at its first connection.
     /// </summary>
     /// <remarks>
     /// A bound binding is served only with its identity: if its name now leads to no profile or to another
@@ -502,6 +496,15 @@ internal sealed class InteractiveSession : IAsyncDisposable
         {
             // No profile at all: there is no identity to keep apart, and the factory reports the missing profile.
             return new ResolvedProfile(string.Empty, string.Empty, null, null, null);
+        }
+
+        if (binding.OpenedWithoutAccount)
+        {
+            // The tab showed no account when it was created; it never takes one on later (#1824).
+            throw new PpdsException(
+                ErrorCodes.Auth.ProfileNotFound,
+                "This tab was opened when its profile could not be read, so it has no account to run as. " +
+                "Open a new tab to choose a profile.");
         }
 
         var identity = profile is null ? null : RpcProfileIdentity.Create(profile);
@@ -534,7 +537,7 @@ internal sealed class InteractiveSession : IAsyncDisposable
 
         throw new PpdsException(
             ErrorCodes.Auth.ProfileNotFound,
-            $"Profile '{requested}' was deleted, replaced, or its sign-in details changed since this tab connected. " +
+            $"Profile '{requested}' was deleted, replaced, or its sign-in details changed since this tab was opened. " +
             "Open a new tab to choose a profile.");
     }
 
@@ -835,9 +838,9 @@ internal sealed class InteractiveSession : IAsyncDisposable
         var profile = collection.GetByNameOrIndex(profileName);
         var identity = profile?.IdentityDisplay;
 
-        // Update the session default profile for future tabs, with the identity shown for it
+        // Update the session default profile for future tabs, with the identity shown for it and the one they sign in as
         _profileName = profileName;
-        _defaultProfile = new TabProfile(profileName, identity);
+        _defaultProfile = TabProfile.For(profileName, profile);
 
         // Update displayed profile (for status bar)
         if (updateDisplay)
@@ -1064,11 +1067,13 @@ internal sealed class InteractiveSession : IAsyncDisposable
 }
 
 /// <summary>
-/// A profile as a tab is bound to it: its name (null when there is none) and the identity (username or app ID) the
-/// tab and status bar show for it (null when unknown). The name and the identity always describe the same profile.
+/// A profile as a tab is bound to it: its name (null when there is none), the identity (username or app ID) the tab
+/// and status bar show for it, and the sign-in identity the tab connects as (both null when the profile could not be
+/// read). All three come from one read of the same profile, so a tab shows the account it runs as (#1824).
 /// </summary>
-internal sealed record TabProfile(string? Name, string? IdentityDisplay)
+internal sealed record TabProfile(string? Name, string? IdentityDisplay, string? SignInIdentity = null)
 {
-    /// <summary>The profile as the profile selector returns it.</summary>
-    public static TabProfile For(ProfileSummary profile) => new(profile.DisplayIdentifier, profile.Identity);
+    /// <summary>The profile as the session's store holds it, under the name a tab is bound by.</summary>
+    public static TabProfile For(string? name, AuthProfile? profile) =>
+        new(name, profile?.IdentityDisplay, profile is null ? null : RpcProfileIdentity.Create(profile));
 }

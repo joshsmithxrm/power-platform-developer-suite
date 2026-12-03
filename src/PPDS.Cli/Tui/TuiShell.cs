@@ -864,9 +864,9 @@ internal sealed class TuiShell : Window, ITuiStateCapture<TuiShellState>
     }
 
     /// <summary>
-    /// Opens a SQL tab bound to the profile, with its identity, and its environment.
+    /// Opens a SQL tab on the profile's environment, bound to the profile with the identity it shows and signs in as.
     /// </summary>
-    private void OpenSqlTabForProfile(ProfileSummary profile)
+    private void OpenSqlTabForProfile(ProfileSummary profile, TabProfile tabProfile)
     {
         HideSplash();
 
@@ -877,7 +877,7 @@ internal sealed class TuiShell : Window, ITuiStateCapture<TuiShellState>
                 _session,
                 profile.EnvironmentUrl,
                 profile.EnvironmentName,
-                TabProfile.For(profile));
+                tabProfile);
             NavigateTo(sqlScreen);
 
             return false;
