@@ -114,6 +114,8 @@ public sealed partial class TableUpdateLeaseTests(ITestOutputHelper output)
                 Assert.Same(h.Injected, coded.InnerException);
                 Assert.StartsWith($"Table '{Harness.Table}' was updated. Its labels were confirmed. The change is saved, but publication (--publish)", coded.Message);
                 Assert.Contains($"Run 'ppds metadata publish {Harness.Table}' to publish it.", coded.Message);
+                // Cancelled while acquiring the connection: the request was not sent. Cancelled in the SDK call: unknown.
+                Assert.Contains(boundary == "publish-checkout" ? "before the publish request was sent, so it is not published" : "so whether it is published is unknown", coded.Message);
             }
             else if (boundary.EndsWith("checkout", StringComparison.Ordinal) && kind is not ("coded" or "cancel"))
                 Assert.Same(h.Injected, Assert.IsAssignableFrom<PpdsException>(error).InnerException);

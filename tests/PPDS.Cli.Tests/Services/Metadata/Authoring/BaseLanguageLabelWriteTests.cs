@@ -233,6 +233,23 @@ public sealed class BaseLanguageLabelWriteTests
 
     [Fact]
     [Trait("AC", "AC-148")]
+    public async Task AFailedReadBackOfACreatedGlobalChoice_KeepsItsIdOutOfTheUserMessage()
+    {
+        // AGENTS.md: no GUID in UserMessage. The read-back is by the returned id, but the message names the choice only.
+        var world = new World(French)
+        {
+            ReadBackFailure = new System.ServiceModel.FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = -2147220970, Message = "synthetic" }, "synthetic")
+        };
+        var error = await Assert.ThrowsAsync<PpdsException>(() => world.RunAsync("create-choice"));
+        Assert.Equal(MetadataErrorCodes.WriteNotConfirmed, error.ErrorCode);
+        Assert.Contains("Failed to read global choice 'new_created' to confirm the write", error.UserMessage);
+        Assert.NotNull(world.CreatedChoiceId);
+        Assert.DoesNotContain(world.CreatedChoiceId!.Value.ToString(), error.UserMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("(id ", error.UserMessage);
+    }
+
+    [Fact]
+    [Trait("AC", "AC-148")]
     public async Task ACreatedGlobalChoiceWithNoReturnedId_IsReadBackUnderItsStoredName()
     {
         // #1761 case 3: if the create returned no id, the read-back by name resolves the stored (lower-case) name the

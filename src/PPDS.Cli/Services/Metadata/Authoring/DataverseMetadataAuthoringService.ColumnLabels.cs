@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -81,13 +82,14 @@ public partial class DataverseMetadataAuthoringService
         var labelsConfirmed = await ConfirmColumnLabelsAsync(request, lcid, ct).ConfigureAwait(false);
         if (request.Publish)
         {
+            var publishSent = new StrongBox<bool>();
             try
             {
-                await PublishEntityInternalAsync(source.EntityLogicalName, ct).ConfigureAwait(false);
+                await PublishEntityInternalAsync(source.EntityLogicalName, ct, publishSent).ConfigureAwait(false);
             }
             catch (OperationCanceledException ex)
             {
-                throw PublishNotCompleted(source.EntityLogicalName, WithConfirmedLabels(ColumnUpdatedText(request), labelsConfirmed), ex, ct);
+                throw PublishNotCompleted(source.EntityLogicalName, WithConfirmedLabels(ColumnUpdatedText(request), labelsConfirmed), ex, ct, publishSent.Value);
             }
             catch (Exception ex) when (ex is not PpdsException and not MetadataValidationException)
             {

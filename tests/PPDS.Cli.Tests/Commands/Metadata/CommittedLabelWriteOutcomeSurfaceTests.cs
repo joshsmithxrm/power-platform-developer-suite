@@ -19,6 +19,9 @@ namespace PPDS.Cli.Tests.Commands.Metadata;
 /// #1761: a label write that was committed is reported by its own code and the service's message on every surface that
 /// reports a table or column label write: the CLI (text and JSON, exit 2) and the daemon RPC methods the extension calls.
 /// A committed write is never shown as a plain cancellation (Operation.Cancelled).
+/// The CLI cases characterise behaviour #1761 did not change (the CLI already passed any coded error through; the
+/// service is mocked here) and pin that the new codes keep reaching the user. The RPC case guards the #1761 fix: before
+/// it, the daemon turned these errors into a redacted Operation.Internal.
 /// </summary>
 [Trait("Category", "Unit")]
 [Collection(nameof(ConsoleCaptureCollection))]

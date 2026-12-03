@@ -343,6 +343,20 @@ public sealed class ColumnLabelOnlyTransitionTests(ITestOutputHelper output)
         Assert.Equal(1, h.CacheInvalidations);
     }
 
+    [Fact, Trait("AC", "AC-127")]
+    public async Task APublishCancelledBeforeItWasSent_SaysNotPublished()
+    {
+        // The cancellation arrives while the publish waits for a connection (the fourth checkout: read, update,
+        // read-back, publish), so no publish request was sent: the change is saved and not published.
+        using var h = new ColumnLabelHarness("state", output) { FaultCheckout = 4 };
+        h.CheckoutFault = new OperationCanceledException(h.Token);
+        var error = await Assert.ThrowsAsync<PpdsException>(() => h.UpdateAsync(Request("display", publish: true)));
+        Assert.Equal(MetadataErrorCodes.PublishNotCompleted, error.ErrorCode);
+        Assert.Contains("Its labels were confirmed. The change is saved, but publication (--publish) was cancelled before the publish request was sent, so it is not published.", error.Message);
+        Assert.DoesNotContain("unknown", error.Message);
+        Assert.DoesNotContain(h.Requests, r => r is PublishXmlRequest);
+    }
+
     [Theory, MemberData(nameof(AllShapes)), Trait("AC", "AC-148")]
     public async Task ReadBackWithNoMetadata_IsWriteNotConfirmed_AndPublishesNothing(string shape)
     {

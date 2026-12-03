@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Crm.Sdk.Messages;
@@ -930,7 +931,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         await ConfirmLabelsAsync("global choice", $"Global choice '{request.SchemaName}' was created.", publishRequested: false, lcid,
             token => response.OptionSetId != Guid.Empty
                 ? ReadForConfirmationAsync(new RetrieveOptionSetRequest { MetadataId = response.OptionSetId, RetrieveAsIfPublished = true },
-                    r => (r as RetrieveOptionSetResponse)?.OptionSetMetadata, $"global choice '{request.SchemaName}' (id {response.OptionSetId})", token)
+                    r => (r as RetrieveOptionSetResponse)?.OptionSetMetadata, $"global choice '{request.SchemaName}'", token) // no GUID in user text
                 : ReadCreatedChoiceByNameForConfirmationAsync(request.SchemaName, token),
             ct, expectations.ToArray()).ConfigureAwait(false);
 
@@ -2454,13 +2455,14 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
     /// </summary>
     private async Task PublishAfterWriteAsync(string entityLogicalName, string written, CancellationToken ct)
     {
+        var publishSent = new StrongBox<bool>();
         try
         {
-            await PublishEntityInternalAsync(entityLogicalName, ct).ConfigureAwait(false);
+            await PublishEntityInternalAsync(entityLogicalName, ct, publishSent).ConfigureAwait(false);
         }
         catch (OperationCanceledException ex)
         {
-            throw PublishNotCompleted(entityLogicalName, written, ex, ct);
+            throw PublishNotCompleted(entityLogicalName, written, ex, ct, publishSent.Value);
         }
         catch (Exception ex)
         {
@@ -2486,13 +2488,14 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
     /// </summary>
     private async Task PublishCommittedWriteAsync(string entityLogicalName, string written, bool labelsConfirmed, CancellationToken ct)
     {
+        var publishSent = new StrongBox<bool>();
         try
         {
-            await PublishEntityInternalAsync(entityLogicalName, ct).ConfigureAwait(false);
+            await PublishEntityInternalAsync(entityLogicalName, ct, publishSent).ConfigureAwait(false);
         }
         catch (OperationCanceledException ex)
         {
-            throw PublishNotCompleted(entityLogicalName, WithConfirmedLabels(written, labelsConfirmed), ex, ct);
+            throw PublishNotCompleted(entityLogicalName, WithConfirmedLabels(written, labelsConfirmed), ex, ct, publishSent.Value);
         }
     }
 
@@ -2501,13 +2504,19 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         => labelsConfirmed ? $"{written} Its labels were confirmed." : written;
 
     /// <summary>
-    /// The error for a publish that was cancelled after the write was committed: the change is saved, and whether it is
-    /// published is unknown (the publish request may already have been sent), so the message names the publish command.
+    /// The error for a publish that was cancelled after the write was committed: the change is saved. When the publish
+    /// request was sent (<paramref name="requestSent"/>), whether it is published is unknown; when the cancellation came
+    /// before it was sent (for example while waiting for a connection), it is not published. The message names the
+    /// publish command either way.
     /// </summary>
-    private static PpdsException PublishNotCompleted(string entityLogicalName, string written, OperationCanceledException ex, CancellationToken ct)
+    private static PpdsException PublishNotCompleted(
+        string entityLogicalName, string written, OperationCanceledException ex, CancellationToken ct, bool requestSent)
         => new(MetadataErrorCodes.PublishNotCompleted,
-            $"{written} The change is saved, but publication (--publish) {(ct.IsCancellationRequested ? "was cancelled" : "timed out or was cancelled")}, " +
-            $"so whether it is published is unknown. Run 'ppds metadata publish {entityLogicalName}' to publish it.",
+            requestSent
+                ? $"{written} The change is saved, but publication (--publish) {(ct.IsCancellationRequested ? "was cancelled" : "timed out or was cancelled")}, " +
+                  $"so whether it is published is unknown. Run 'ppds metadata publish {entityLogicalName}' to publish it."
+                : $"{written} The change is saved, but publication (--publish) was cancelled before the publish request was sent, " +
+                  $"so it is not published. Run 'ppds metadata publish {entityLogicalName}' to publish it.",
             ex);
 
     /// <summary>The cache entries a committed option write makes stale: the table for a local target, else the global choices.</summary>
@@ -2980,12 +2989,16 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         }
     }
 
-    private async Task PublishEntityInternalAsync(string entityLogicalName, CancellationToken ct)
+    /// <param name="entityLogicalName">The table to publish.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <param name="requestSent">Set to true once a connection is held and the publish request is handed to it (#1761).</param>
+    private async Task PublishEntityInternalAsync(string entityLogicalName, CancellationToken ct, StrongBox<bool>? requestSent = null)
     {
         var parameterXml = $"<importexportxml><entities><entity>{entityLogicalName}</entity></entities></importexportxml>";
         var publishRequest = new PublishXmlRequest { ParameterXml = parameterXml };
 
         await using var client = await GetMetadataClientAsync(ct).ConfigureAwait(false);
+        if (requestSent != null) requestSent.Value = true;
         await client.ExecuteAsync(publishRequest, ct).ConfigureAwait(false);
 
         _logger?.LogInformation("Published entity '{Entity}'", entityLogicalName);

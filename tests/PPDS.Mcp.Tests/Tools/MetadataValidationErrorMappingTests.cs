@@ -210,7 +210,8 @@ public sealed class MetadataValidationErrorMappingTests
     /// <summary>
     /// #1761: a label write that was committed but whose confirmation did not run (the operation was cancelled after the
     /// write) reaches MCP clients as WRITE_NOT_CONFIRMED with the service's message, on every authoring tool, never as a
-    /// plain cancellation.
+    /// plain cancellation. A characterisation test: MCP already passed coded errors through before #1761 (the service is
+    /// mocked); it pins that the new wording keeps reaching clients.
     /// </summary>
     [Theory]
     [MemberData(nameof(AuthoringTools))]
