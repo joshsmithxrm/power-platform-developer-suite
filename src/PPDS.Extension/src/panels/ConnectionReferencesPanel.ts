@@ -214,7 +214,7 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
             if (signal.aborted || !isCurrent()) return;
             const msg = error instanceof Error ? error.message : String(error);
 
-            if (await handleAuthError(this.daemon, error, isRetry, () => this.loadConnectionReferences(true))) {
+            if (await handleAuthError(this.daemon, error, isRetry, () => this.loadConnectionReferences(true), this.profileName)) {
                 return;
             }
             if (!isCurrent()) return;

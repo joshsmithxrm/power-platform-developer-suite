@@ -153,6 +153,17 @@ describe('Data Explorer DML safety', () => {
         expect(requests[3].profileIdentity).toBe('id-p');
     });
 
+    it('re-authentication invalidates the panel profile B, not the active profile A', async () => {
+        const { panel, daemon } = setupPanel(false);
+        panel.profileName = 'B';
+        daemon.authWho.mockResolvedValue({ name: 'A', index: 1, profileIdentity: 'id-a' });
+        daemon.querySql.mockRejectedValueOnce(new Error('token expired')).mockResolvedValueOnce(response());
+        host.error.mockResolvedValue('Re-authenticate');
+        await panel.handleMessage({ command: 'executeQuery', sql: 'SELECT name FROM account', language: 'sql' });
+        expect(daemon.profilesInvalidate.mock.calls).toEqual([['B']]);
+        expect(daemon.querySql.mock.calls.map((call: any[]) => call[0].profileName)).toEqual(['B', 'B']);
+    });
+
     it('refresh of a confirmed DML asks again', async () => {
         const { panel, daemon } = setupPanel();
         guardLike(daemon);

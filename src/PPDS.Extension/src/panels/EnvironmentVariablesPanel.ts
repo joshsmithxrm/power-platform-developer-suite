@@ -189,7 +189,7 @@ export class EnvironmentVariablesPanel extends WebviewPanelBase<EnvironmentVaria
             if (!isCurrent()) return;
             const msg = error instanceof Error ? error.message : String(error);
 
-            if (await handleAuthError(this.daemon, error, isRetry, () => this.loadEnvironmentVariables(true))) {
+            if (await handleAuthError(this.daemon, error, isRetry, () => this.loadEnvironmentVariables(true), this.profileName)) {
                 return;
             }
             if (!isCurrent()) return;
