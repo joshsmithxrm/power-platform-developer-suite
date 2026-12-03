@@ -230,7 +230,7 @@ public sealed class PluginsGetTool : McpToolBase
         };
     }
 
-    private static async Task<PluginsGetResult> GetStepAsync(
+    internal static async Task<PluginsGetResult> GetStepAsync(
         string nameOrId,
         IQueryExecutor queryExecutor,
         CancellationToken cancellationToken)
@@ -240,8 +240,9 @@ public sealed class PluginsGetTool : McpToolBase
             ? $@"<condition attribute=""sdkmessageprocessingstepid"" operator=""eq"" value=""{id}"" />"
             : $@"<condition attribute=""name"" operator=""eq"" value=""{QueryValueExtensions.EscapeXml(nameOrId)}"" />";
 
+        // A name lookup reads every match so that an ambiguous name is refused, not resolved to the first row.
         var fetchXml = $@"
-            <fetch top=""1"">
+            <fetch{(isGuid ? @" top=""1""" : string.Empty)}>
                 <entity name=""sdkmessageprocessingstep"">
                     <attribute name=""sdkmessageprocessingstepid"" />
                     <attribute name=""name"" />
@@ -275,7 +276,7 @@ public sealed class PluginsGetTool : McpToolBase
             </fetch>";
 
         var result = await queryExecutor.ExecuteFetchXmlAsync(fetchXml, null, null, false, cancellationToken).ConfigureAwait(false);
-        var record = result.Records.FirstOrDefault();
+        var record = SelectSingleNameMatch(result.Records, "Step", nameOrId, "sdkmessageprocessingstepid", DescribeStepCandidate);
 
         if (record == null)
             return new PluginsGetResult { Found = false };
@@ -310,7 +311,7 @@ public sealed class PluginsGetTool : McpToolBase
         };
     }
 
-    private static async Task<PluginsGetResult> GetImageAsync(
+    internal static async Task<PluginsGetResult> GetImageAsync(
         string nameOrId,
         IQueryExecutor queryExecutor,
         CancellationToken cancellationToken)
@@ -320,8 +321,9 @@ public sealed class PluginsGetTool : McpToolBase
             ? $@"<condition attribute=""sdkmessageprocessingstepimageid"" operator=""eq"" value=""{id}"" />"
             : $@"<condition attribute=""name"" operator=""eq"" value=""{QueryValueExtensions.EscapeXml(nameOrId)}"" />";
 
+        // A name lookup reads every match so that an ambiguous name is refused, not resolved to the first row.
         var fetchXml = $@"
-            <fetch top=""1"">
+            <fetch{(isGuid ? @" top=""1""" : string.Empty)}>
                 <entity name=""sdkmessageprocessingstepimage"">
                     <attribute name=""sdkmessageprocessingstepimageid"" />
                     <attribute name=""name"" />
@@ -344,7 +346,7 @@ public sealed class PluginsGetTool : McpToolBase
             </fetch>";
 
         var result = await queryExecutor.ExecuteFetchXmlAsync(fetchXml, null, null, false, cancellationToken).ConfigureAwait(false);
-        var record = result.Records.FirstOrDefault();
+        var record = SelectSingleNameMatch(result.Records, "Image", nameOrId, "sdkmessageprocessingstepimageid", DescribeImageCandidate);
 
         if (record == null)
             return new PluginsGetResult { Found = false };
@@ -370,6 +372,57 @@ public sealed class PluginsGetTool : McpToolBase
         };
     }
 
+    /// <summary>
+    /// Returns the only record a step or image name or id matched, or null when none matched. A name that
+    /// matches several records is refused with the candidate ids, the same rule the CLI applies (GH #1714).
+    /// </summary>
+    private static IReadOnlyDictionary<string, QueryValue>? SelectSingleNameMatch(
+        IReadOnlyList<IReadOnlyDictionary<string, QueryValue>> records,
+        string kind,
+        string name,
+        string idColumn,
+        Func<IReadOnlyDictionary<string, QueryValue>, string> describeCandidate)
+    {
+        if (records.Count <= 1)
+            return records.FirstOrDefault();
+
+        var candidates = records
+            .OrderBy(r => r.GetGuid(idColumn))
+            .Select(describeCandidate);
+
+        throw new PpdsException(
+            ErrorCodes.Validation.InvalidValue,
+            $"{kind} name '{name}' is ambiguous: it matches {records.Count} {kind.ToLowerInvariant()}s. " +
+            $"Nothing was changed. Retry with the id of the one you mean: {string.Join("; ", candidates)}.");
+    }
+
+    private static string DescribeStepCandidate(IReadOnlyDictionary<string, QueryValue> step)
+    {
+        var id = step.GetGuid("sdkmessageprocessingstepid");
+        var message = step.GetString("messagename");
+        var entity = step.GetString("primaryentity") ?? "none";
+        var pluginType = step.GetString("plugintypename");
+
+        var details = new List<string>();
+        if (!string.IsNullOrEmpty(message)) details.Add($"{message} of {entity}");
+        if (!string.IsNullOrEmpty(pluginType)) details.Add($"plugin type {pluginType}");
+
+        return details.Count == 0 ? id.ToString() : $"{id} ({string.Join(", ", details)})";
+    }
+
+    private static string DescribeImageCandidate(IReadOnlyDictionary<string, QueryValue> image)
+    {
+        var id = image.GetGuid("sdkmessageprocessingstepimageid");
+        var stepId = image.GetGuidNullable("sdkmessageprocessingstepid");
+        var stepName = image.GetString("stepname");
+
+        if (stepId is null)
+            return id.ToString();
+
+        return string.IsNullOrEmpty(stepName)
+            ? $"{id} (step {stepId})"
+            : $"{id} (step '{stepName}' {stepId})";
+    }
 }
 
 /// <summary>

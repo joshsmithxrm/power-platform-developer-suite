@@ -838,7 +838,8 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             }
         };
 
-        if (Guid.TryParse(nameOrId, out var id))
+        var byId = Guid.TryParse(nameOrId, out var id);
+        if (byId)
         {
             query.Criteria.AddCondition(SdkMessageProcessingStep.Fields.SdkMessageProcessingStepId, ConditionOperator.Equal, id);
         }
@@ -849,7 +850,9 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
 
         await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
         var results = await RetrieveMultipleAsync(query, client, cancellationToken);
-        var entity = results.Entities.FirstOrDefault();
+        var entity = byId
+            ? results.Entities.FirstOrDefault()
+            : SelectSingleNameMatch(results, "Step", nameOrId, DescribeStepCandidate);
 
         if (entity == null) return null;
 
@@ -926,7 +929,8 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             }
         };
 
-        if (Guid.TryParse(nameOrId, out var id))
+        var byId = Guid.TryParse(nameOrId, out var id);
+        if (byId)
         {
             query.Criteria.AddCondition(SdkMessageProcessingStepImage.Fields.SdkMessageProcessingStepImageId, ConditionOperator.Equal, id);
         }
@@ -937,7 +941,9 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
 
         await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
         var results = await RetrieveMultipleAsync(query, client, cancellationToken);
-        var entity = results.Entities.FirstOrDefault();
+        var entity = byId
+            ? results.Entities.FirstOrDefault()
+            : SelectSingleNameMatch(results, "Image", nameOrId, DescribeImageCandidate);
 
         if (entity == null) return null;
 
@@ -963,6 +969,62 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             CreatedOn = entity.GetAttributeValue<DateTime?>(SdkMessageProcessingStepImage.Fields.CreatedOn),
             ModifiedOn = entity.GetAttributeValue<DateTime?>(SdkMessageProcessingStepImage.Fields.ModifiedOn)
         };
+    }
+
+    /// <summary>
+    /// Returns the only row a step or image name matched, or null when it matched none.
+    /// A name that matches more than one row is refused rather than resolved to whichever row
+    /// Dataverse returned first (GH #1714): the caller would otherwise read, change or delete a
+    /// record the user did not mean. Matching itself is Dataverse's <c>Equal</c> condition on
+    /// <c>name</c>, so it is exact (no partial match) and follows the server's comparison rules.
+    /// </summary>
+    /// <exception cref="PpdsException">
+    /// <see cref="ErrorCodes.Validation.InvalidValue"/> (CLI exit code 3) when the name matched several rows;
+    /// the message lists every candidate id so the user can retry with one.
+    /// </exception>
+    private static Entity? SelectSingleNameMatch(
+        EntityCollection results,
+        string kind,
+        string name,
+        Func<Entity, string> describeCandidate)
+    {
+        if (results.Entities.Count <= 1)
+            return results.Entities.FirstOrDefault();
+
+        var candidates = results.Entities
+            .OrderBy(e => e.Id)
+            .Select(describeCandidate);
+
+        throw new PpdsException(
+            ErrorCodes.Validation.InvalidValue,
+            $"{kind} name '{name}' is ambiguous: it matches {results.Entities.Count} {kind.ToLowerInvariant()}s. " +
+            $"Nothing was changed. Retry with the id of the one you mean: {string.Join("; ", candidates)}.");
+    }
+
+    private static string DescribeStepCandidate(Entity step)
+    {
+        var message = step.GetAttributeValue<AliasedValue>($"message.{SdkMessage.Fields.Name}")?.Value?.ToString();
+        var entity = step.GetAttributeValue<AliasedValue>($"filter.{SdkMessageFilter.Fields.PrimaryObjectTypeCode}")?.Value?.ToString() ?? "none";
+        var pluginType = step.GetAttributeValue<AliasedValue>($"plugintype.{PluginType.Fields.TypeName}")?.Value?.ToString();
+
+        var details = new List<string>();
+        if (!string.IsNullOrEmpty(message)) details.Add($"{message} of {entity}");
+        if (!string.IsNullOrEmpty(pluginType)) details.Add($"plugin type {pluginType}");
+
+        return details.Count == 0 ? step.Id.ToString() : $"{step.Id} ({string.Join(", ", details)})";
+    }
+
+    private static string DescribeImageCandidate(Entity image)
+    {
+        var stepId = image.GetAttributeValue<EntityReference>(SdkMessageProcessingStepImage.Fields.SdkMessageProcessingStepId)?.Id;
+        var stepName = image.GetAttributeValue<AliasedValue>($"step.{SdkMessageProcessingStep.Fields.Name}")?.Value?.ToString();
+
+        if (stepId is null)
+            return image.Id.ToString();
+
+        return string.IsNullOrEmpty(stepName)
+            ? $"{image.Id} (step {stepId})"
+            : $"{image.Id} (step '{stepName}' {stepId})";
     }
 
     /// <summary>
@@ -1243,7 +1305,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
 
         await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
         var results = await RetrieveMultipleAsync(query, client, cancellationToken);
-        var entity = results.Entities.FirstOrDefault();
+        var entity = SelectSingleNameMatch(results, "Step", stepName, DescribeStepCandidate);
 
         if (entity == null)
             return null;

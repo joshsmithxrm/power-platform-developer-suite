@@ -945,6 +945,151 @@ public class PluginRegistrationServiceTests
 
     #endregion
 
+    #region Ambiguous step and image names (GH #1714)
+
+    private static SdkMessageProcessingStep AmbiguousStep(Guid id, string name, string pluginType)
+    {
+        var step = new SdkMessageProcessingStep
+        {
+            Id = id,
+            Name = name,
+            Stage = sdkmessageprocessingstep_stage.Preoperation,
+            Mode = sdkmessageprocessingstep_mode.Synchronous,
+            StateCode = sdkmessageprocessingstep_statecode.Enabled
+        };
+        step["message.name"] = new AliasedValue(SdkMessage.EntityLogicalName, SdkMessage.Fields.Name, "Update");
+        step["filter.primaryobjecttypecode"] = new AliasedValue(SdkMessageFilter.EntityLogicalName, SdkMessageFilter.Fields.PrimaryObjectTypeCode, "account");
+        step["plugintype.typename"] = new AliasedValue(PluginType.EntityLogicalName, PluginType.Fields.TypeName, pluginType);
+        return step;
+    }
+
+    private static SdkMessageProcessingStepImage AmbiguousImage(Guid id, string name, Guid stepId, string stepName)
+    {
+        var image = new SdkMessageProcessingStepImage
+        {
+            Id = id,
+            Name = name,
+            ImageType = sdkmessageprocessingstepimage_imagetype.PreImage,
+            SdkMessageProcessingStepId = new EntityReference(SdkMessageProcessingStep.EntityLogicalName, stepId)
+        };
+        image["step.name"] = new AliasedValue(SdkMessageProcessingStep.EntityLogicalName, SdkMessageProcessingStep.Fields.Name, stepName);
+        return image;
+    }
+
+    [Fact]
+    public async Task GetStepByNameOrIdAsync_NameMatchingTwoSteps_IsRefusedWithEveryCandidateId()
+    {
+        var first = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        var second = Guid.Parse("22222222-2222-2222-2222-222222222222");
+        _retrieveMultipleResult = new EntityCollection(new List<Entity>
+        {
+            AmbiguousStep(second, "Shared step", "Contoso.PluginB"),
+            AmbiguousStep(first, "Shared step", "Contoso.PluginA")
+        });
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(() => _sut.GetStepByNameOrIdAsync("Shared step"));
+
+        Assert.Equal(ErrorCodes.Validation.InvalidValue, ex.ErrorCode);
+        Assert.Equal(
+            "Step name 'Shared step' is ambiguous: it matches 2 steps. Nothing was changed. Retry with the id of the one you mean: " +
+            $"{first} (Update of account, plugin type Contoso.PluginA); {second} (Update of account, plugin type Contoso.PluginB).",
+            ex.UserMessage);
+    }
+
+    [Fact]
+    public async Task GetStepByNameOrIdAsync_NameLookup_SendsOneExactNameConditionWithoutRowLimit()
+    {
+        QueryBase? sent = null;
+        _mockPooledClient
+            .Setup(s => s.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .Callback<QueryBase, CancellationToken>((q, _) => sent = q)
+            .ReturnsAsync(new EntityCollection());
+
+        await _sut.GetStepByNameOrIdAsync("Shared step");
+
+        var query = Assert.IsType<QueryExpression>(sent);
+        Assert.Null(query.TopCount);
+        var condition = Assert.Single(query.Criteria.Conditions);
+        Assert.Equal(SdkMessageProcessingStep.Fields.Name, condition.AttributeName);
+        Assert.Equal(ConditionOperator.Equal, condition.Operator);
+        Assert.Equal("Shared step", Assert.Single(condition.Values));
+    }
+
+    [Fact]
+    public async Task GetStepByNameAsync_NameMatchingTwoSteps_IsRefusedWithEveryCandidateId()
+    {
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        _retrieveMultipleResult = new EntityCollection(new List<Entity>
+        {
+            AmbiguousStep(first, "Shared step", "Contoso.PluginA"),
+            AmbiguousStep(second, "Shared step", "Contoso.PluginB")
+        });
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(() => _sut.GetStepByNameAsync("Shared step"));
+
+        Assert.Equal(ErrorCodes.Validation.InvalidValue, ex.ErrorCode);
+        Assert.Contains(first.ToString(), ex.UserMessage);
+        Assert.Contains(second.ToString(), ex.UserMessage);
+    }
+
+    [Fact]
+    public async Task GetImageByNameOrIdAsync_NameMatchingImagesOnTwoSteps_IsRefusedWithIdsAndParentSteps()
+    {
+        var imageA = Guid.Parse("aaaaaaaa-0000-0000-0000-000000000001");
+        var imageB = Guid.Parse("bbbbbbbb-0000-0000-0000-000000000002");
+        var stepA = Guid.Parse("cccccccc-0000-0000-0000-000000000003");
+        var stepB = Guid.Parse("dddddddd-0000-0000-0000-000000000004");
+        _retrieveMultipleResult = new EntityCollection(new List<Entity>
+        {
+            AmbiguousImage(imageB, "PreImage", stepB, "Update of contact"),
+            AmbiguousImage(imageA, "PreImage", stepA, "Update of account")
+        });
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(() => _sut.GetImageByNameOrIdAsync("PreImage"));
+
+        Assert.Equal(ErrorCodes.Validation.InvalidValue, ex.ErrorCode);
+        Assert.Equal(
+            "Image name 'PreImage' is ambiguous: it matches 2 images. Nothing was changed. Retry with the id of the one you mean: " +
+            $"{imageA} (step 'Update of account' {stepA}); {imageB} (step 'Update of contact' {stepB}).",
+            ex.UserMessage);
+    }
+
+    [Fact]
+    public async Task GetImageByNameOrIdAsync_NamesDifferingOnlyByCase_AreBothCandidates()
+    {
+        // Dataverse compares names ignoring case, the rule #1977 applies to image names elsewhere,
+        // so "PreImage" and "preimage" are both matches for the name and the lookup is refused.
+        var imageA = Guid.NewGuid();
+        var imageB = Guid.NewGuid();
+        _retrieveMultipleResult = new EntityCollection(new List<Entity>
+        {
+            AmbiguousImage(imageA, "PreImage", Guid.NewGuid(), "Step A"),
+            AmbiguousImage(imageB, "preimage", Guid.NewGuid(), "Step B")
+        });
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(() => _sut.GetImageByNameOrIdAsync("PreImage"));
+
+        Assert.Contains(imageA.ToString(), ex.UserMessage);
+        Assert.Contains(imageB.ToString(), ex.UserMessage);
+    }
+
+    [Fact]
+    public async Task GetImageByNameOrIdAsync_ById_IsNotSubjectToTheNameRule()
+    {
+        var imageId = Guid.NewGuid();
+        _retrieveMultipleResult = new EntityCollection(new List<Entity>
+        {
+            AmbiguousImage(imageId, "PreImage", Guid.NewGuid(), "Step A")
+        });
+
+        var result = await _sut.GetImageByNameOrIdAsync(imageId.ToString());
+
+        Assert.Equal(imageId, result!.Id);
+    }
+
+    #endregion
+
     #region UpdateStepAsync Tests
 
     [Fact]
