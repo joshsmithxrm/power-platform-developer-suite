@@ -52,7 +52,7 @@ public sealed class PluginTracesDeleteTool : McpToolBase
         {
             if (Context.IsReadOnly)
             {
-                throw new InvalidOperationException(
+                throw ReadOnlyRefusal(
                     "Cannot delete plugin traces: this MCP session is read-only.");
             }
 

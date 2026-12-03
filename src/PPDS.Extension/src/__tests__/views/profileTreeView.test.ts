@@ -216,6 +216,14 @@ describe('ProfileTreeDataProvider', () => {
         expect(children[1]).toBeInstanceOf(ManualUrlTreeItem);
     });
 
+    it('environment nodes have no click command, default or not (#1726)', () => {
+        const nonDefault = new EnvironmentTreeItem('https://prod.crm.dynamics.com', 'Prod Org', null, false, 'discovered');
+        const isDefault = new EnvironmentTreeItem('https://dev.crm.dynamics.com', 'Dev Org', null, true, 'saved');
+        expect((nonDefault as { command?: unknown }).command).toBeUndefined();
+        expect((isDefault as { command?: unknown }).command).toBeUndefined();
+        expect(new ManualUrlTreeItem().label).toBe('Set Default Environment by URL...');
+    });
+
     it('getChildren returns empty array for a leaf element', async () => {
         const daemon = makeDaemonClient();
         const provider = new ProfileTreeDataProvider(daemon as any, makeLogChannel() as any);

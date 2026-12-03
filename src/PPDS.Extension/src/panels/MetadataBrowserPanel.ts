@@ -168,7 +168,7 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
             if (!isCurrent()) return;
             const msg = error instanceof Error ? error.message : String(error);
 
-            if (await handleAuthError(this.daemon, error, isRetry, () => this.loadEntities(true))) {
+            if (await handleAuthError(this.daemon, error, isRetry, () => this.loadEntities(true), this.profileName)) {
                 return;
             }
             if (!isCurrent()) return;
@@ -188,7 +188,7 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
             });
         } catch (error) {
             if (!isCurrent()) return;
-            if (await handleAuthError(this.daemon, error, isRetry, () => this.loadGlobalChoices(true))) {
+            if (await handleAuthError(this.daemon, error, isRetry, () => this.loadGlobalChoices(true), this.profileName)) {
                 return;
             }
             if (!isCurrent()) return;
@@ -212,7 +212,7 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
             if (!isCurrent()) return;
             const msg = error instanceof Error ? error.message : String(error);
 
-            if (await handleAuthError(this.daemon, error, isRetry, () => this.loadGlobalChoiceDetail(name, true))) {
+            if (await handleAuthError(this.daemon, error, isRetry, () => this.loadGlobalChoiceDetail(name, true), this.profileName)) {
                 return;
             }
             if (!isCurrent()) return;
@@ -235,7 +235,7 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
             if (!isCurrent()) return;
             const msg = error instanceof Error ? error.message : String(error);
 
-            if (await handleAuthError(this.daemon, error, isRetry, () => this.loadEntityDetail(logicalName, true))) {
+            if (await handleAuthError(this.daemon, error, isRetry, () => this.loadEntityDetail(logicalName, true), this.profileName)) {
                 return;
             }
             if (!isCurrent()) return;

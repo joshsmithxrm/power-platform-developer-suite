@@ -61,6 +61,12 @@ primary and focus.
 - For a long statement, no confirmed request reaches the peer before the review step; the
   long-statement positive control checks that its one confirmed request arrives after the
   review prompt was shown.
+- Every real Enter or Escape keypress on a dialog (including Help: About in case 5) is sent only
+  once the dialog is visible and its default button holds keyboard focus. VS Code's dialog acts
+  on Enter only through the focused button, and it does not take focus back from a webview: if
+  focus moves into the Data Explorer after the dialog opens, Enter does nothing and the dialog
+  stays open. A failure of that check names focus, not the key. For the same reason the Data
+  Explorer webview is given focus, and made the active editor, before Execute is clicked.
 
 The physical order is only recorded, never asserted: each dialog's `button order` observation
 holds the DOM order, each button's left edge and width on screen, the primary and focused
@@ -85,16 +91,14 @@ behaviour, not a product defect, and the tests do not expect any particular phys
   places the review prompt over that button and the fallback branch runs. That `finding` line
   is an observation about VS Code's prompt placement at one width, not a product defect. The
   notebook Interrupt control has been reachable in every run so far.
-- **Error data on a cancelled request (cases 4a/4b): partly covered.** The peer holds the
+- **Error data on a cancelled request (cases 4a/4b/4c): the peer only.** The peer holds the
   request, receives `$/cancelRequest`, and answers that id with a structured error six seconds
-  later. The tests assert that the surface is still pending in the middle of that window and
-  settles only after the answer, so a local rejection at cancel time would fail them: the
-  delivered response is what settles the request. `specs/data-explorer.md` does not require
-  the surface to stay pending until the daemon answers a cancelled request; this is how the
-  product behaves today, so the assertion is a tripwire on current behaviour, not a check of
-  stated policy. They cannot show that the error *data* is
-  used, because under cancellation the product writes its final text from local cancel state
-  and ignores the payload.
+  later. In the middle of that window the tests assert that the surface says "Cancelling…
+  waiting for the daemon" and states no outcome; it settles only after the answer, so a local
+  rejection at cancel time would fail them. Case 4b checks that the peer's code and message are
+  shown with "records may already have been changed"; case 4c answers with `Query.ParseError`
+  and checks that records are not said to have changed. How long the real daemon takes to
+  answer a cancelled request, and what it answers, is not observed here.
 - **Statement characters (case 2).** The sent statement must equal the intended one and contain
   U+2028, U+2029 and U+0007. The dialog's statement part (from its `Statement:` line on) must
   show each marker attached to the statement's own word: `line<U+2028>`, `paragraph<U+2029>`,

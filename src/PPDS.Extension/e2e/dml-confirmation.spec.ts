@@ -32,6 +32,9 @@ import { expect, test as base } from './fixtures.js';
  * long positive control's first dialog. The fourth checked dialog, case 1+5's Escape run,
  * receives a real Escape instead, which declines with nothing dispatched. For a long statement
  * no confirmed request reaches the peer before the review step.
+ * Every real Enter or Escape is sent only once the dialog's default button holds keyboard focus
+ * (pressOnDialog): VS Code's dialog acts on Enter only through the focused button and does not
+ * take focus back from a webview, so a key sent without that check can land outside the dialog.
  * What is only recorded, never asserted, is the physical order: the DOM order, each button's
  * left edge on screen and the order the product lists the buttons in (read from dmlSafety.ts).
  * VS Code arranges dialog buttons per platform (on Linux in a left-to-right layout it reverses
@@ -49,11 +52,13 @@ import { expect, test as base } from './fixtures.js';
  *   Cancel button was reachable and was clicked; in the narrower default local window VS Code
  *   places the prompt over it and the fallback runs. The `[finding]` line the fallback writes
  *   is an observation about VS Code's prompt placement at that width, not a product defect.
- * - Cases 4a/4b prove the surface settles only after the peer's error response is delivered
- *   (it stays pending while the peer holds the answer). specs/data-explorer.md does not require
- *   this; it is how the product behaves today, and the assertion is a tripwire on that current
- *   behaviour, not a check of stated policy. They cannot show that the error *data* is used:
- *   under cancellation the product writes its final text from local cancel state.
+ * - Cases 4a/4b/4c check what specs/data-explorer.md ("Cancelling a request the daemon has not
+ *   answered") states: while the peer holds its answer after `$/cancelRequest`, the surface says
+ *   "Cancelling… waiting for the daemon" and states no outcome; the final text appears only after
+ *   the peer's error is delivered. Cases 4b and 4c show the error data is read: 4b shows the
+ *   peer's code and message next to "records may already have been changed", 4c (a
+ *   rejected-before-execution code) does not say records may have changed. How long the real
+ *   daemon takes to answer a cancelled request is not measured here.
  *
  * No test signs in, reaches Dataverse or runs real DML.
  */
@@ -284,6 +289,23 @@ async function readDialog(page: Page): Promise<DialogSnapshot> {
     return { title, detail, buttons };
 }
 
+/** The open dialog's default button: VS Code marks every other dialog button `secondary`. */
+const dialogDefaultButton = (page: Page): Locator => dialogBox(page).locator('.dialog-buttons .monaco-button:not(.secondary)');
+
+/**
+ * Sends a real key to the open modal dialog once the dialog can receive it: the dialog is visible
+ * and its default button holds keyboard focus. VS Code's dialog acts on Enter only through the
+ * focused button, and it pulls focus back only from elements of the workbench page itself; focus
+ * that moves into a webview stays there, and the dialog then stays open with Enter inert. Checking
+ * focus first means a key is never sent to a dialog that cannot receive it, and a failure says
+ * where focus was rather than that the key did nothing.
+ */
+async function pressOnDialog(page: Page, key: 'Enter' | 'Escape'): Promise<void> {
+    await expect(dialogBox(page), `a dialog must be open before ${key} is sent`).toBeVisible();
+    await expect(dialogDefaultButton(page), `the dialog's default button must hold keyboard focus before ${key} is sent`).toBeFocused();
+    await page.keyboard.press(key);
+}
+
 async function clickDialogButton(page: Page, label: string): Promise<void> {
     await dialogBox(page).locator('.dialog-buttons .monaco-button')
         .filter({ hasText: new RegExp(`^\\s*${escapeRegExp(label)}\\s*$`) }).first().click();
@@ -348,8 +370,9 @@ function expectSafeDefault(dialog: DialogSnapshot, testInfo: TestInfo, mustRevie
  * statement opens with the review prompt, and no confirmed request reaches the peer.
  */
 async function expectEnterOpensReview(page: Page, peer: DmlPeer, mark: number, testInfo: TestInfo): Promise<void> {
-    await page.keyboard.press('Enter');
-    await expect(dialogBox(page), 'Enter should close the dialog by choosing its default button').toBeHidden({ timeout: 10_000 });    await expect(page.getByRole('tab', { name: /DML to confirm/ }).first(), 'Enter should open the full statement').toBeVisible({ timeout: 10_000 });
+    await pressOnDialog(page, 'Enter');
+    await expect(dialogBox(page), 'Enter should close the dialog by choosing its default button').toBeHidden({ timeout: 10_000 });
+    await expect(page.getByRole('tab', { name: /DML to confirm/ }).first(), 'Enter should open the full statement').toBeVisible({ timeout: 10_000 });
     await expect(quickRows(page).filter({ hasText: CONTINUE }), 'Enter should lead to the review prompt').toBeVisible({ timeout: 10_000 });
     await page.waitForTimeout(1_000);
     const counts = dispatches(peer, mark);
@@ -359,7 +382,7 @@ async function expectEnterOpensReview(page: Page, peer: DmlPeer, mark: number, t
 
 /** A real Escape keypress on the open dialog declines: the dialog closes and nothing is dispatched. */
 async function expectEscapeDeclines(page: Page, run: SurfaceRun, peer: DmlPeer, mark: number, testInfo: TestInfo): Promise<void> {
-    await page.keyboard.press('Escape');
+    await pressOnDialog(page, 'Escape');
     await expect(dialogBox(page), 'Escape should close the dialog').toBeHidden({ timeout: 10_000 });
     await expect.poll(() => run.outcome(), { timeout: 15_000 }).toContain('DML confirmation was declined');
     await page.waitForTimeout(1_000);
@@ -411,6 +434,15 @@ async function frameTexts(frames: Frame[]): Promise<string> {
         }
     }
     return texts.join('\n');
+}
+
+/**
+ * Clicks into a Monaco editor of the workbench and waits until it has keyboard focus (Monaco marks
+ * its root `focused`), so the shortcuts sent next reach that editor.
+ */
+async function focusEditor(editor: Locator): Promise<void> {
+    await editor.locator('.view-lines').first().click();
+    await expect(editor, 'the editor must hold keyboard focus before keys are sent to it').toHaveClass(/\bfocused\b/);
 }
 
 /** Clipboard of the VS Code process (Electron main), used to read and paste exact text. */
@@ -481,8 +513,20 @@ const dataExplorer: Surface = {
                 updateControl(peer, { historySql: sql });
                 await explorer.locator('#history-btn').click();
                 await expect(quickRows(page).filter({ hasText: 'UPDATE' }).first()).toBeVisible();
+                await expect(quickInput(page).locator('input'), 'the history picker must hold keyboard focus before Enter is sent').toBeFocused();
                 await page.keyboard.press('Enter');
                 await expect(explorer.locator('#sql-editor')).toContainText('UPDATE account');
+                // When the picker closes, VS Code gives focus back to the editor that last had it,
+                // which after a review is the full-statement editor, not the Data Explorer. A click
+                // on Execute from there moves focus into the webview while the confirmation opens,
+                // and VS Code's handling of that move can take focus from the dialog (see
+                // pressOnDialog). So the webview gets focus first, as a user's click in its editor
+                // would, and Execute is clicked only once VS Code has made it the active editor.
+                await explorer.locator('#sql-editor').click();
+                await expect.poll(() => explorer.locator('body').evaluate(body => body.ownerDocument.hasFocus()),
+                    { message: 'the Data Explorer webview must hold keyboard focus before Execute is clicked' }).toBe(true);
+                await expect(page.locator('.editor-group-container.active .tab.active'),
+                    'the Data Explorer must be the active editor before Execute is clicked').toContainText('Data Explorer');
                 await explorer.locator('#execute-btn').click();
                 const cancelButton = explorer.locator('#cancel-btn');
                 return {
@@ -510,7 +554,7 @@ const notebook: Surface = {
         return {
             async run(sql) {
                 await writeClipboard(app, sql);
-                await cellEditor.locator('.view-lines').click();
+                await focusEditor(cellEditor);
                 await page.keyboard.press('Control+KeyA');
                 await page.keyboard.press('Control+KeyV');
                 await answerUnusualLineTerminators(page, testInfo);
@@ -535,18 +579,19 @@ const notebook: Surface = {
     },
 };
 
+/** What every surface shows at once after a cancel, before the daemon answers (specs/data-explorer.md). */
+const CANCEL_PENDING_TEXT = 'Cancelling… waiting for the daemon';
+/** Message the peer sends with a structured error that is not a confirmation request (dml-confirmation-host.ts). */
+const PEER_FAILURE_MESSAGE = 'E2E peer: the statement failed while the request was being cancelled.';
+
 /**
- * Cancels a request the peer is holding and checks the surface waits for the peer's answer.
+ * Cancels a request the peer is holding, checks the surface says at once that it is cancelling
+ * without stating an outcome, and that it settles on `finalText` only after the peer's answer.
  *
  * vscode-jsonrpc sends `$/cancelRequest` and keeps the request pending until a response arrives;
  * the peer answers only HOLD_AFTER_CANCEL_MS later, with a structured error. If the client (or the
  * product) rejected the request locally at cancel time, `finalText` would already be on screen
- * while the peer is still holding its answer, and this check fails. The product writes the final
- * text from its local cancel state, so the error data itself is not observable on screen.
- *
- * Tripwire on current behaviour, not stated policy: specs/data-explorer.md does not require the
- * surface to stay pending until the daemon answers a cancelled request. If that behaviour is
- * changed on purpose, this check is expected to change with it.
+ * while the peer is still holding its answer, and this check fails.
  */
 async function expectSettlesOnlyAfterDeliveredError(
     run: SurfaceRun, peer: DmlPeer, mark: number, heldId: PeerLogEntry['id'], finalText: string, testInfo: TestInfo,
@@ -568,7 +613,10 @@ async function expectSettlesOnlyAfterDeliveredError(
     expect(answeredEarly, 'the pending check must happen before the peer answers; the window was missed').toBeUndefined();
     expect(pending, 'the surface settled before the peer answered: the cancel was resolved locally, not by the delivered error')
         .not.toContain(finalText);
-    expect(pending).not.toContain('Query cancelled');
+    expect(pending, 'the surface did not say at once that the cancel was sent').toContain(CANCEL_PENDING_TEXT);
+    for (const outcome of ['Query cancelled', 'No records were changed', 'records may already have been changed']) {
+        expect(pending, 'an outcome was stated before the daemon answered').not.toContain(outcome);
+    }
 
     await expect.poll(() => errorAnswer(peer, mark, heldId) !== undefined,
         { timeout: HOLD_AFTER_CANCEL_MS + 10_000, message: 'the peer never answered the held request' }).toBe(true);
@@ -594,7 +642,7 @@ test('case 5: VS Code version displayed by Help: About matches the running host'
     observe(testInfo, 'VS Code version (Electron app.getVersion)', used);
     observe(testInfo, 'VS Code version (Help: About)', displayed ?? about.detail);
     expect(displayed).toBe(used);
-    await page.keyboard.press('Escape');
+    await pressOnDialog(page, 'Escape');
 });
 
 for (const surface of [dataExplorer, notebook]) {
@@ -672,8 +720,7 @@ for (const surface of [dataExplorer, notebook]) {
             observe(testInfo, 'review prompt title', await quickInput(page).locator('.quick-input-title').innerText());
 
             // Focus moves to the opened statement; the review prompt must stay until answered.
-            const statementEditor = page.locator('.editor-group-container').nth(1).locator('.monaco-editor .view-lines').first();
-            await statementEditor.click();
+            await focusEditor(page.locator('.editor-group-container').nth(1).locator('.monaco-editor').first());
             await page.waitForTimeout(500);
             await expect(quickInput(page)).toBeVisible();
             await page.keyboard.press('Control+KeyA');
@@ -761,7 +808,7 @@ for (const surface of [dataExplorer, notebook]) {
             observe(testInfo, 'review prompt title rendering', reviewTitle);
             expect(reviewTitle).not.toMatch(RAW_HIDDEN);
             expect(reviewTitle).toContain(SPECIAL_ENVIRONMENT_VISIBLE);
-            await page.locator('.editor-group-container').nth(1).locator('.monaco-editor .view-lines').first().click();
+            await focusEditor(page.locator('.editor-group-container').nth(1).locator('.monaco-editor').first());
             await page.waitForTimeout(500);
             await expect(quickInput(page)).toBeVisible();
             await page.keyboard.press('Control+KeyA');
@@ -866,6 +913,29 @@ for (const surface of [dataExplorer, notebook]) {
             const outcome = await run.outcome();
             observe(testInfo, 'surface after the structured error', outcome);
             expect(outcome).not.toContain('No records were changed');
+            // The delivered error is read: its code and message are shown with the final text.
+            expect(outcome).toContain(`Daemon (Query.ExecutionFailed): ${PEER_FAILURE_MESSAGE}`);
+            const counts = dispatches(dmlPeer, mark);
+            observe(testInfo, 'dispatches', counts);
+            expect(counts).toEqual({ unconfirmed: 1, confirmed: 1, cancelRequests: 1 });
+        });
+
+        test(`case 4c (${surface.name}): rejected-before-execution error answers a confirmed request the client is cancelling`, async ({ page, vscodeApp, dmlPeer }, testInfo) => {
+            updateControl(dmlPeer, {
+                confirmed: { kind: 'holdUntilCancelThenError', delayMs: HOLD_AFTER_CANCEL_MS, errorCode: 'Query.ParseError', confirmationRequired: false },
+            });
+            const session = await surface.open(page, vscodeApp, dmlPeer, testInfo);
+            const mark = lastSeq(dmlPeer);
+            const run = await session.run(SHORT_SQL);
+            await readDialog(page);
+            await clickDialogButton(page, EXECUTE);
+            await expect.poll(() => dispatches(dmlPeer, mark).confirmed, { timeout: 15_000 }).toBe(1);
+            const heldId = sqlRequests(dmlPeer, mark).find(isConfirmedSql)?.id;
+            await expectSettlesOnlyAfterDeliveredError(run, dmlPeer, mark, heldId, 'The daemon rejected the confirmed statement before running it.', testInfo);
+            const outcome = await run.outcome();
+            observe(testInfo, 'surface after the structured error', outcome);
+            expect(outcome).toContain(`Daemon (Query.ParseError): ${PEER_FAILURE_MESSAGE}`);
+            expect(outcome).not.toContain('records may');
             const counts = dispatches(dmlPeer, mark);
             observe(testInfo, 'dispatches', counts);
             expect(counts).toEqual({ unconfirmed: 1, confirmed: 1, cancelRequests: 1 });

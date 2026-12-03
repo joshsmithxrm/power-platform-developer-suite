@@ -611,11 +611,33 @@ that is already cancelled. The Data Explorer sends the confirmed request only af
 that a newer Data Explorer execution replaced sends nothing and posts nothing over the newer
 execution.
 
+**Cancelling a request the daemon has not answered.** Cancel, Escape or a notebook interrupt
+sends `$/cancelRequest` at once, and the surface says at once that cancellation was requested and
+that it is waiting for the daemon ("Cancelling… waiting for the daemon"); the Data Explorer's
+Cancel control shows "Cancelling…" and is disabled. For a confirmed request it adds that the
+statement was submitted and may still be running. No outcome ("Query cancelled", "No records were
+changed", "records may already have been changed") is stated before the daemon answers the
+cancelled request. Today the extension does not bound the wait for that answer; whether it should,
+and what the surface says when the daemon does not answer, is an open maintainer decision. A
+Data Explorer cancel while no request of the execution is with the daemon (the daemon has answered
+"confirmation required" and the profile is being pinned or the confirmation is open) shows only
+"Cancelling…" until the execution ends.
+
 **After the confirmed request was sent.** A cancel then says "Cancelled after the confirmed
 statement was submitted: records may already have been changed" and keeps any result or
-failed-row information that came back. If a newer Data Explorer execution replaced a confirmed
-request in flight, a separate notification says the confirmed statement was submitted and records
-may have changed; the newer execution's view is not overwritten. A confirmed request that fails
+failed-row information that came back. When the daemon answers the cancelled confirmed request
+with an error, the error's code and message are read and shown: "Daemon (code): message", or
+"Daemon: message" when the error has no code, or "Error: message" for an error that did not come
+from the daemon (for example a closed connection). An answer that shows the request was rejected
+before execution (the codes listed below, and the safety-guard refusals `Query.DmlBlocked`,
+`data.dmlBlocked` and `Safety.ShakedownActive`, which the daemon raises while preparing the
+statement) says "The daemon rejected the confirmed statement before running it" instead, and does
+not say records may have changed. `Query.DmlRowCapExceeded` is not treated so, because no daemon
+raises it yet. Only the code and message are read on this path: other error data (diagnostics,
+and the committed-statement data of #1661) is not shown, and whether error information counts as
+information "that came back" is an open maintainer decision. If a newer Data Explorer execution replaced a confirmed request in flight, a
+separate notification says the same, by the same rules; the newer execution's view is not
+overwritten. A confirmed request that fails
 says it may have partly applied, unless the daemon's answer shows it was rejected before
 execution (`Query.DmlConfirmationRequired`, `Query.ParseError`, `Auth.ProfileNotFound`,
 `Auth.NoActiveProfile`, `Connection.EnvironmentNotFound`, `Validation.RequiredField`). When the
@@ -672,6 +694,7 @@ Load More.
 | AC-DML-10 | Cells skipped after a stop are marked one by one; a cell that cannot be marked does not affect any other cell; generic, authentication, unsuccessful and cell-cancelled DML cells stop the run. | `DataverseNotebookController.test.ts`: `marks skipped cells without touching another cell when one cannot be marked`, `stops the run when the confirmed request ends with %s`, `stops the run when a DML cell is cancelled through its own execution token during the confirmation` | ✅ |
 | AC-DML-11 | Write targets from `dmlTargets` are listed with other and production environments marked; without them the modal says other named environments are not listed. | `DataverseNotebookController.test.ts`: `lists every reported write target, marking other and production environments`, `says other named environments are not listed when the daemon does not report write targets`; `dmlSafety.test.ts`: `reads dmlTargets defensively`; `DataverseNotebookController.test.ts`: `says reported but unreadable write targets could not be read`, `marks a target with no type as protected and a target with no URL as another environment`; `queryPanelDmlSafety.test.ts`: `shows reported write targets and makes hidden characters in names visible`; `dmlSafety.test.ts`: `never labels a target without a URL as this environment, even when the bound URL is unknown` | ✅ |
 | AC-DML-12 | A cancel after the confirmed request was sent (including replacement by a newer Data Explorer execution) says records may have changed and keeps what came back; "may have partly applied" is not said for answers given before execution. | `DataverseNotebookController.test.ts`: `keeps the result and says records may have changed when cancelled after the confirmed request returned`, `says records may have changed when the confirmed request is cancelled in flight`; `queryPanelDmlSafety.test.ts`: `says records may have changed when cancelled after the confirmed request was sent`; `queryPanelDmlSafety.test.ts`: `a confirmed request replaced by a newer execution still says it was submitted, without posting over the newer one`; `dmlSafety.test.ts`: `treats only pre-execution answers as having changed nothing`; `DataverseNotebookController.test.ts`: `shows a confirmed request that is still confirmation-required as an error instead of prompting again` | ✅ |
+| AC-DML-14 | A cancel of a request the daemon has not answered is acknowledged at once ("Cancelling… waiting for the daemon", Cancel control marked as used) without stating an outcome; the error answering a cancelled confirmed request is read: a rejected-before-execution code does not say records may have changed, and any error shows the daemon's code and message. | `queryPanelDmlSafety.test.ts`: `says at once that the cancel was sent, states no outcome while the daemon holds the confirmed request, then shows its reason`, `says at once that the cancel was sent for an unconfirmed request, then says the query was cancelled`, `posts no cancelling state when nothing is running`, `does not say it waits for the daemon when cancelled while the profile is being pinned`, `does not say records may have changed when the cancelled confirmed request is answered with %s, and shows the reason`; `cancel-control.test.ts`: `shows that it was used while cancelling, and is restored afterwards`, `lets Escape cancel only while executing and before the Cancel control was used`; `DataverseNotebookController.test.ts`: `says at once that the cancel was sent, states no outcome while the daemon holds the confirmed request, then shows its reason`, `says at once that the cancel was sent for an unconfirmed request, then says the query was cancelled`, `does not say records may have changed when the cancelled confirmed request is answered with %s, and shows the reason`; `dmlSafety.test.ts`: `reads the answer to a cancelled confirmed request: rejected before execution, a daemon error, or a local error`, `treats safety-guard refusals as rejected before execution on the cancel path, but not the row cap`; `e2e/dml-confirmation.spec.ts` cases 4a, 4b, 4c | ✅ |
 | AC-DML-13 | Hidden characters (including U+2028/U+2029) in the statement, environment names and target labels are shown as `<U+XXXX>` with a note; the captured text is sent unchanged. | `DataverseNotebookController.test.ts`: `shows control and bidirectional characters visibly but sends the captured text unchanged`; `dmlSafety.test.ts`: `makes control and bidirectional characters visible and keeps line breaks`; `queryPanelDmlSafety.test.ts`: `shows reported write targets and makes hidden characters in names visible`; `DataverseNotebookController.test.ts`: `marks a target with no type as protected and a target with no URL as another environment` | ✅ |
 
 ### Monaco Editor Integration

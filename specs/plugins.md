@@ -129,12 +129,21 @@ embedded references. Local reuse must be explicitly reported as warm-cache-only
 verification and must not remove existing caches. Validate registrations, cold/warm cache behavior,
 explicit dependency resolution, and structured failure output without Dataverse access.
 
+The metadata resolver is seeded from the target assembly's directory, then `--reference-dir`
+directories, then the framework references; the first assembly of each simple name wins.
+For a .NET Framework or .NET Standard target the embedded net462 reference assemblies come
+before the process runtime directory. For a modern .NET target (no `mscorlib` reference, and
+a reference to `System.Private.CoreLib` or to `System.Runtime` 4.2 or later) the runtime
+directory comes first, so post-4.6.2 API surface resolves in framework-dependent runs; the
+embedded set remains the fallback where the runtime directory has no loose assemblies (#1331).
+
 | ID | Criterion | Test | Status |
 |----|-----------|------|--------|
 | AC-56 | Extraction fixture compilation uses portable restored net462 references, with no Windows framework installation paths | `Extract_WithoutRuntimeDirectory_SucceedsViaEmbeddedReferenceAssemblies` | ✅ |
 | AC-57 | The actual single-file executable extracts DLL registrations and images using fresh embedded references and returns identical metadata on cache reuse | `SingleFileExtractionTests.test_dll_extraction_cold_and_warm_cache` | ✅ |
 | AC-58 | The single-file executable extracts a local net462 NuGet plug-in package without bundled framework or Dataverse SDK assemblies | `SingleFileExtractionTests.test_package_extraction` | ✅ |
 | AC-59 | Missing plug-in dependencies fail with structured errors and resolve via `--reference-dir`; malformed packages fail instead of returning empty success | `SingleFileExtractionTests.test_missing_dependency_and_reference_dir`, `SingleFileExtractionTests.test_invalid_package_reports_error` | ✅ |
+| AC-140 | A modern .NET assembly that uses post-4.6.2 API surface extracts in a framework-dependent run because the runtime directory precedes the embedded net462 facades for it, while .NET Framework targets keep the embedded facades first | `Extract_ModernTargetReferencingPostNet462Surface_Succeeds`, `BuildResolverPaths_ModernTarget_PrefersRuntimeDirectoryOverEmbeddedFacades`, `BuildResolverPaths_NetFrameworkTarget_KeepsEmbeddedFacadesAheadOfRuntimeDirectory`, `TargetsModernDotNet_DistinguishesModernFromNetFrameworkTargets` | ✅ |
 
 ### NuGet Plugin Package Registration
 
@@ -1630,8 +1639,8 @@ This boundary protects against other unprivileged accounts on local filesystems 
 normal OS access control. Same-account attackers, administrators/root, hostile filesystems,
 and deliberate post-validation mutation by those trusted actors are non-goals. Cache
 hashes identify the embedded resource; they are not signatures over cached contents.
-Metadata inspection does not execute reference assemblies. Resolver ordering and modern
-TFM support (#1331) are unchanged.
+Metadata inspection does not execute reference assemblies. This boundary does not change
+resolver ordering, which is specified under single-file extraction verification (#1331).
 
 `reference-cache-trust.yml` runs the focused filesystem tests and the actual default-path
 probe on all five shipped native RIDs. `PrivateCache_IgnoresLegacySeed` uses only a marked,
