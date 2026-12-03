@@ -235,6 +235,115 @@ describe('plugin tree context-menu commands', () => {
         expect(JSON.stringify(posted())).not.toContain('--force');
     });
 
+    it.each([
+        ['assembly', ASM_ID, 'Plugin.NotFound', `Assembly with ID ${ASM_ID} not found.`],
+        ['serviceEndpoint', `serviceendpoint:${SE_ID}`, 'ServiceEndpoint.NotFound', `Service endpoint with ID '${SE_ID}' was not found.`],
+        ['customApi', `customapi:${API_ID}`, 'CustomApi.NotFound', `Custom API with ID '${API_ID}' was not found.`],
+    ])('words a not-found refusal of a %s by name and says to refresh the tree', async (nodeType, nodeId, code, daemonMessage) => {
+        const rejected = vi.fn().mockRejectedValue(refusal(code, daemonMessage));
+        const daemon = fakeDaemon({ pluginsUnregister: rejected, serviceEndpointsUnregister: rejected, customApisUnregister: rejected });
+        const panel = openPanel(daemon);
+        confirmWith('Unregister');
+
+        await run('ppds.pluginTreeUnregister', panel, { nodeId, nodeType, nodeName: 'Gone' });
+
+        expect(posted()).toContainEqual({
+            command: 'error',
+            message: expect.stringMatching(/ "Gone": it no longer exists in this environment\. Refresh the tree\.$/),
+        });
+    });
+
+    const PKG_ID = '55555555-5555-5555-5555-555555555555';
+    const packageOwned = `Cannot unregister assembly: Contoso.Plugins. Assembly is owned by plugin package ${PKG_ID}. `
+        + `Unregister the owning package instead: ppds plugins unregister package ${PKG_ID} --force.`;
+
+    it('words an assembly-in-a-package refusal with the package name from the tree, without an id or a CLI line', async () => {
+        const daemon = fakeDaemon({
+            pluginsList: vi.fn().mockResolvedValue({
+                assemblies: [], serviceEndpoints: [], customApis: [], dataSources: [],
+                packages: [{ id: PKG_ID, name: 'Contoso.Package', assemblies: [{ id: ASM_ID, name: 'Contoso.Plugins', types: [] }] }],
+            }),
+            pluginsUnregister: vi.fn().mockRejectedValue(refusal('Operation.NotSupported', packageOwned)),
+        });
+        const panel = openPanel(daemon);
+        await panel.loadTree();
+        confirmWith('Unregister');
+
+        await run('ppds.pluginTreeUnregister', panel, { nodeId: ASM_ID, nodeType: 'assembly', nodeName: 'Contoso.Plugins' });
+
+        expect(posted()).toContainEqual({
+            command: 'error',
+            message: 'Failed to unregister assembly "Contoso.Plugins": it belongs to plug-in package "Contoso.Package". Update or unregister the package instead.',
+        });
+    });
+
+    it('words an assembly-in-a-package refusal without a name when the tree does not have the package', async () => {
+        const daemon = fakeDaemon({ pluginsUnregister: vi.fn().mockRejectedValue(refusal('Operation.NotSupported', packageOwned)) });
+        const panel = openPanel(daemon);
+        confirmWith('Unregister');
+
+        await run('ppds.pluginTreeUnregister', panel, { nodeId: ASM_ID, nodeType: 'assembly', nodeName: 'Contoso.Plugins' });
+
+        expect(posted()).toContainEqual({
+            command: 'error',
+            message: 'Failed to unregister assembly "Contoso.Plugins": it belongs to a plug-in package. Update or unregister the package instead.',
+        });
+    });
+
+    it('shows another refusal holding an id as a generic sentence with its code', async () => {
+        const daemon = fakeDaemon({ pluginsUnregister: vi.fn().mockRejectedValue(refusal('Plugin.Other', `Step ${STEP_ID} is locked.`)) });
+        const panel = openPanel(daemon);
+        confirmWith('Unregister');
+
+        await run('ppds.pluginTreeUnregister', panel, { nodeId: STEP_ID, nodeType: 'step', nodeName: 'S' });
+
+        expect(posted()).toContainEqual({ command: 'error', message: 'Failed to unregister step "S": the daemon refused it (Plugin.Other).' });
+    });
+
+    it('shows an internal error without its correlation id', async () => {
+        const internal = refusal('Operation.Internal', `Internal error in PluginsUnregisterAsync. CorrelationId: ${SE_ID}.`);
+        const daemon = fakeDaemon({ pluginsUnregister: vi.fn().mockRejectedValue(internal) });
+        const panel = openPanel(daemon);
+        confirmWith('Unregister');
+
+        await run('ppds.pluginTreeUnregister', panel, { nodeId: STEP_ID, nodeType: 'step', nodeName: 'S' });
+
+        expect(posted()).toContainEqual({
+            command: 'error',
+            message: 'Failed to unregister step "S": the daemon reported an internal error (Operation.Internal). Its log has the details.',
+        });
+    });
+
+    it('lets no GUID-shaped text reach the panel from any of the three unregister methods', async () => {
+        const messages: Array<[string, string]> = [
+            ['Plugin.NotFound', `Step with ID ${STEP_ID} not found.`],
+            ['Operation.NotSupported', packageOwned],
+            ['Plugin.HasChildren', `Cannot unregister step ${STEP_ID}. Use --force to cascade delete all images.`],
+            ['ServiceEndpoint.NotFound', `Service endpoint with ID '${SE_ID}' was not found.`],
+            ['CustomApi.NotFound', `Custom API with ID '${API_ID}' was not found.`],
+            ['Operation.Internal', `Internal error in CustomApisUnregisterAsync. CorrelationId: ${API_ID}.`],
+            ['Some.FutureCode', `Record {${ASM_ID}} could not be removed.`],
+        ];
+        const nodes = [
+            { nodeId: STEP_ID, nodeType: 'step' },
+            { nodeId: ASM_ID, nodeType: 'assembly' },
+            { nodeId: `serviceendpoint:${SE_ID}`, nodeType: 'serviceEndpoint' },
+            { nodeId: `customapi:${API_ID}`, nodeType: 'customApi' },
+        ];
+        for (const [code, message] of messages) {
+            const rejected = vi.fn().mockRejectedValue(refusal(code, message));
+            const panel = openPanel(fakeDaemon({ pluginsUnregister: rejected, serviceEndpointsUnregister: rejected, customApisUnregister: rejected }));
+            confirmWith('Unregister');
+            for (const node of nodes) await run('ppds.pluginTreeUnregister', panel, { ...node, nodeName: 'N' });
+
+            const errors = posted().filter((m: any) => m.command === 'error');
+            expect(errors).toHaveLength(nodes.length);
+            for (const error of errors) expect(error.message).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+            panel.dispose(); // stay under the panel limit
+            opened.splice(opened.indexOf(panel), 1);
+        }
+    });
+
     it('Download Binary reads from the panel environment and saves where the user chose', async () => {
         const daemon = fakeDaemon();
         const panel = openPanel(daemon);

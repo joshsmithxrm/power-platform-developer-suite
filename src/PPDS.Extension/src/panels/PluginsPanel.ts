@@ -66,13 +66,34 @@ const HAS_CHILDREN_REASONS: Readonly<Record<string, string>> = {
     customApi: 'it has request parameters or response properties, which the panel does not delete with it.',
 };
 
-/** Why an unregister failed: the panel's wording for a has-children refusal, else the daemon's message. */
-function unregisterFailure(nodeType: string, error: unknown): string {
+/** Daemon error codes for an unregister of a record that no longer exists. */
+const NOT_FOUND_CODES = new Set(['Plugin.NotFound', 'Operation.NotFound', 'ServiceEndpoint.NotFound', 'CustomApi.NotFound']);
+
+/** GUID-shaped text: record and correlation ids, which the panel does not show. */
+const GUID_PATTERN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+
+/**
+ * Why an unregister failed, in the panel's words. Refusals the panel knows are worded by their
+ * code: the daemon's messages are written for the CLI and carry record ids and `ppds ... --force`
+ * command lines. Any other message is shown as it is, unless it holds an id; then a generic
+ * sentence with the code is shown instead.
+ */
+function unregisterFailure(nodeType: string, error: unknown, packageName: string | undefined): string {
     const data: unknown = typeof error === 'object' && error !== null ? (error as { data?: unknown }).data : undefined;
-    const code = typeof data === 'object' && data !== null ? (data as { code?: unknown }).code : undefined;
-    const reason = HAS_CHILDREN_REASONS[nodeType];
-    if (reason !== undefined && typeof code === 'string' && HAS_CHILDREN_CODES.has(code)) return reason;
-    return error instanceof Error ? error.message : String(error);
+    const rawCode = typeof data === 'object' && data !== null ? (data as { code?: unknown }).code : undefined;
+    const code = typeof rawCode === 'string' ? rawCode : undefined;
+    const hasChildren = HAS_CHILDREN_REASONS[nodeType];
+    if (code !== undefined && hasChildren !== undefined && HAS_CHILDREN_CODES.has(code)) return hasChildren;
+    if (code !== undefined && NOT_FOUND_CODES.has(code)) return 'it no longer exists in this environment. Refresh the tree.';
+    if (code === 'Operation.NotSupported' && nodeType === 'assembly') {
+        const pkg = packageName ? `plug-in package "${packageName}"` : 'a plug-in package';
+        return `it belongs to ${pkg}. Update or unregister the package instead.`;
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    if (!GUID_PATTERN.test(message)) return message;
+    return code === 'Operation.Internal'
+        ? 'the daemon reported an internal error (Operation.Internal). Its log has the details.'
+        : `the daemon refused it (${code ?? 'no error code'}).`;
 }
 
 function nodeLabel(nodeType: string): string {
@@ -88,6 +109,8 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
     private static instances: PluginsPanel[] = [];
     private static nextId = 1;
     private readonly panelId: number;
+    /** The name of the package each package-owned assembly node belongs to, from the last tree load. */
+    private readonly packageOfAssembly = new Map<string, string>();
 
     private static readonly MAX_PANELS = 5;
 
@@ -369,6 +392,11 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             })),
         });
 
+        this.packageOfAssembly.clear();
+        for (const pkg of pluginsResult.packages) {
+            for (const asm of pkg.assemblies) this.packageOfAssembly.set(asm.id ?? `assembly:${asm.name}`, pkg.name);
+        }
+
         const packages: PluginTreeNode[] = pluginsResult.packages.map(pkg => ({
             id: pkg.id ?? `package:${pkg.name}`,
             name: `${pkg.name}${pkg.version ? ` (${pkg.version})` : ''}`,
@@ -592,7 +620,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             );
             this.postMessage({ command: 'nodeRemoved', nodeId });
         } catch (error) {
-            this.postMessage({ command: 'error', message: `Failed to unregister ${label} "${nodeName}": ${unregisterFailure(nodeType, error)}` });
+            this.postMessage({ command: 'error', message: `Failed to unregister ${label} "${nodeName}": ${unregisterFailure(nodeType, error, this.packageOfAssembly.get(nodeId))}` });
         }
     }
 
