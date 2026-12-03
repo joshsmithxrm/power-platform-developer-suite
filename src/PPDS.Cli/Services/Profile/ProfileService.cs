@@ -173,7 +173,10 @@ public sealed class ProfileService : IProfileService
 
             if (!result.Success)
             {
-                throw new PpdsException(ErrorCodes.Connection.EnvironmentNotFound, result.ErrorMessage ?? "Environment not found.");
+                var code = result.ErrorCode == PPDS.Auth.AuthErrorCodes.EnvironmentAmbiguous
+                    ? ErrorCodes.Connection.AmbiguousEnvironment
+                    : ErrorCodes.Connection.EnvironmentNotFound;
+                throw new PpdsException(code, result.ErrorMessage ?? "Environment not found.");
             }
 
             profile.Environment = result.Environment;
@@ -586,7 +589,9 @@ public sealed class ProfileService : IProfileService
 
             if (resolved == null)
             {
-                throw new PpdsNotFoundException("Environment", environment);
+                throw new PpdsException(
+                    ErrorCodes.Connection.EnvironmentNotFound,
+                    EnvironmentResolver.DescribeNoMatch(environments, environment));
             }
 
             // Validate access

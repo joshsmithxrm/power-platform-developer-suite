@@ -44,6 +44,8 @@ public sealed class EnvSelectTool : McpToolBase
                 // Other resolution failures (for example a direct connection that failed) stay generic.
                 if (result.ErrorCode == AuthErrorCodes.EnvironmentNotFound)
                     throw new PpdsException(ErrorCodes.Connection.EnvironmentNotFound, result.ErrorMessage!);
+                if (result.ErrorCode == AuthErrorCodes.EnvironmentAmbiguous)
+                    throw new PpdsException(ErrorCodes.Connection.AmbiguousEnvironment, result.ErrorMessage!);
 
                 throw new InvalidOperationException(
                     result.ErrorMessage ?? $"Environment '{environment}' not found. Use ppds_env_list to see available environments.");

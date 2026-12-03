@@ -56,7 +56,7 @@ public static class AuthCommandGroup
 
         var environmentOption = new Option<string?>("--environment", "-env")
         {
-            Description = "Default environment (ID, url, unique name, or partial name)"
+            Description = "Default environment, named exactly: URL, unique name, display name or ID"
         };
 
         var cloudOption = new Option<CloudEnvironment>("--cloud", "-ci")
@@ -421,7 +421,7 @@ public static class AuthCommandGroup
 
                             if (resolved == null)
                             {
-                                Console.Error.WriteLine($"Error: Environment '{options.Environment}' not found.");
+                                Console.Error.WriteLine($"Error: {EnvironmentResolver.DescribeNoMatch(environments, options.Environment)}");
                                 Console.Error.WriteLine();
                                 Console.Error.WriteLine("Use 'ppds env list' to see available environments.");
                                 return ExitCodes.Failure;
@@ -1009,7 +1009,7 @@ public static class AuthCommandGroup
 
         var envOption = new Option<string?>("--environment", "-env")
         {
-            Description = "Default environment (ID, URL, unique name, or partial name)"
+            Description = "Default environment, named exactly: URL, unique name, display name or ID"
         };
 
         var command = new Command("update", "Update profile name or default environment")

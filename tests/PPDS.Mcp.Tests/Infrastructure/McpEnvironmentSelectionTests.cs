@@ -161,8 +161,48 @@ public sealed class McpEnvironmentSelectionTests
         using var payload = System.Text.Json.JsonDocument.Parse(ex.Message);
         payload.RootElement.GetProperty("errorCode").GetString().Should().Be("Connection.EnvironmentNotFound");
         payload.RootElement.GetProperty("userMessage").GetString().Should()
-            .Be("Environment 'zzz' not found. Use ppds_env_list to see available environments.");
+            .StartWith("Environment 'zzz' not found.").And.EndWith("Use ppds_env_list to see all environments.");
         fixture.DiscoveryCalls.Should().Be(1);
+        fixture.DirectCalls.Should().Be(0);
+        (await context.GetActiveProfileAsync()).Environment!.Url.Should().Be(Initial);
+    }
+
+    // #1834: a part of one environment's name or URL, even an allowed one, selects nothing.
+    [Theory]
+    [InlineData("Next")]
+    [InlineData("next.example")]
+    public async Task PartialName_IsEnvironmentNotFound_AndDoesNotSwitch(string identifier)
+    {
+        using var fixture = new Fixture();
+        fixture.Profile.AuthMethod = AuthMethod.InteractiveBrowser;
+        fixture.Discovered = [new() { FriendlyName = "Next QA", UniqueName = "next-qa", ApiUrl = Next }];
+        using var context = await fixture.CreateAsync(new() { AllowedEnvironments = [Next] });
+
+        var action = () => new EnvSelectTool(context).ExecuteAsync(identifier);
+
+        var ex = (await action.Should().ThrowAsync<McpException>()).Which;
+        using var payload = System.Text.Json.JsonDocument.Parse(ex.Message);
+        payload.RootElement.GetProperty("errorCode").GetString().Should().Be("Connection.EnvironmentNotFound");
+        payload.RootElement.GetProperty("userMessage").GetString().Should().Contain($"Next QA ({Next})");
+        fixture.DirectCalls.Should().Be(0);
+        (await context.GetActiveProfileAsync()).Environment!.Url.Should().Be(Initial);
+    }
+
+    [Fact]
+    public async Task DuplicateName_IsAmbiguousEnvironment_ListingBoth()
+    {
+        using var fixture = new Fixture();
+        fixture.Profile.AuthMethod = AuthMethod.InteractiveBrowser;
+        fixture.Discovered = [new() { FriendlyName = "QA", ApiUrl = Next }, new() { FriendlyName = "QA", ApiUrl = "https://another.example.test" }];
+        using var context = await fixture.CreateAsync(new() { AllowedEnvironments = [Next, "https://another.example.test"] });
+
+        var action = () => new EnvSelectTool(context).ExecuteAsync("qa");
+
+        var ex = (await action.Should().ThrowAsync<McpException>()).Which;
+        using var payload = System.Text.Json.JsonDocument.Parse(ex.Message);
+        payload.RootElement.GetProperty("errorCode").GetString().Should().Be("Connection.AmbiguousEnvironment");
+        payload.RootElement.GetProperty("userMessage").GetString().Should()
+            .Contain($"QA ({Next})").And.Contain("QA (https://another.example.test)");
         fixture.DirectCalls.Should().Be(0);
         (await context.GetActiveProfileAsync()).Environment!.Url.Should().Be(Initial);
     }

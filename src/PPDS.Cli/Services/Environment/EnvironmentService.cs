@@ -137,6 +137,11 @@ public sealed class EnvironmentService : IEnvironmentService
 
             if (!result.Success)
             {
+                if (result.ErrorCode == PPDS.Auth.AuthErrorCodes.EnvironmentAmbiguous)
+                {
+                    throw new PpdsException(ErrorCodes.Connection.AmbiguousEnvironment, result.ErrorMessage!);
+                }
+
                 // Check if it's a not-found vs other error
                 if (result.ErrorMessage?.Contains("not found", StringComparison.OrdinalIgnoreCase) is true)
                 {

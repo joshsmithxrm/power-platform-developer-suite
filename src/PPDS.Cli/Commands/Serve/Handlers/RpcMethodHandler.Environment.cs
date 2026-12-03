@@ -234,7 +234,9 @@ public partial class RpcMethodHandler
         if (!result.Success)
         {
             throw new RpcException(
-                ErrorCodes.Connection.EnvironmentNotFound,
+                result.ErrorCode == PPDS.Auth.AuthErrorCodes.EnvironmentAmbiguous
+                    ? ErrorCodes.Connection.AmbiguousEnvironment
+                    : ErrorCodes.Connection.EnvironmentNotFound,
                 result.ErrorMessage ?? $"Environment '{environment}' not found");
         }
 

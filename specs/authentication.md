@@ -155,7 +155,7 @@ The authentication system provides secure credential management, multi-method au
 2. **Name/ID + interactive auth** (InteractiveBrowser, DeviceCode) → Global Discovery Service
 3. **Name/ID + confidential-client auth** (ClientSecret, CertificateFile, CertificateStore) → BAP Environment Service
 4. **Name/ID + any other auth method** (UsernamePassword, ManagedIdentity, GitHubFederated, AzureDevOpsFederated) → returns a helpful error directing the caller to provide a full environment URL or switch to a supported auth method (no name-based discovery available today)
-5. **Name matching**: case-insensitive match on `FriendlyName` or `UniqueName`; exact match preferred, partial match throws `AmbiguousMatchException` if multiple candidates
+5. **Name matching** (`EnvironmentResolver.Resolve`): exact matches only, case-insensitive, surrounding spaces ignored: the organization ID, the full URL (a trailing slash ignored), the URL's host typed without a scheme, `UniqueName`, `UrlName` or `FriendlyName`. Part of a name or URL matches nothing, so a command never reaches an environment the user did not name: the result is not found, and the message (`EnvironmentResolver.DescribeNoMatch`) lists the environments whose name or URL contains the text, or else those available, by name and URL. An identifier that names more than one environment exactly (two with the same `FriendlyName`, or one's `FriendlyName` equal to another's `UniqueName`) throws `AmbiguousMatchException` listing them by name and URL; `EnvironmentResolutionService` reports it with `Auth.EnvironmentAmbiguous`, and the CLI, daemon and MCP surfaces with `Connection.AmbiguousEnvironment` (#1834)
 
 **Environment Variable Authentication (Stateless):**
 
@@ -664,8 +664,8 @@ public class MyCredentialProvider : ICredentialProvider
 | Env var values are whitespace | `PPDS_CLIENT_ID=" "` | Treated as not set (trimmed) |
 | BAP API 403 (SPN not registered) | SPN without management app registration | `AuthenticationException` with `ErrorCode = Auth.BapApiForbidden` and guidance to run `New-PowerAppManagementApp` |
 | BAP API returns no Dataverse environments | All environments are default/non-Dataverse | Empty list returned (no match possible) |
-| BAP API exact name matches multiple | Two environments with identical FriendlyName "QA" | First exact match returned (rare — BAP returns deterministic order) |
-| BAP API partial name matches multiple | Input "QA" matches "QA Dev" and "QA Test" | `AmbiguousMatchException` listing matching environment names |
+| Exact name matches multiple | Two environments with identical FriendlyName "QA" | `AmbiguousMatchException` listing both by name and URL; nothing resolves (#1834) |
+| Partial name or URL | Input "QA" with only "QA Dev" and "QA Test", or "test" with only `https://contoso-latest.crm.dynamics.com` | Not found; the message lists those environments as near matches, none is selected (#1834) |
 | BAP API network timeout | Endpoint unreachable | `AuthenticationException` with `ErrorCode = Auth.BapApiTimeout` wrapping inner `TaskCanceledException` |
 | BAP API 401 (invalid token) | Expired or malformed SPN token | `AuthenticationException` with `ErrorCode = Auth.BapApiUnauthorized` |
 | BAP API 429/5xx (transient) | Rate limited or server error | `AuthenticationException` with `ErrorCode = Auth.BapApiError` including status code |
