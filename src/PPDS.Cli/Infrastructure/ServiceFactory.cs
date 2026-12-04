@@ -46,6 +46,7 @@ public static class ServiceFactory
         // Only register services needed for offline analysis - no connection pool required
         services.AddTransient<ICmtSchemaReader, CmtSchemaReader>();
         services.AddTransient<IDependencyGraphBuilder, DependencyGraphBuilder>();
+        services.AddTransient<IExecutionPlanBuilder, ExecutionPlanBuilder>();
 
         return services.BuildServiceProvider();
     }
