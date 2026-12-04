@@ -62,7 +62,20 @@ public sealed class InteractiveSessionProfileIdentityTests : IDisposable
     {
         var profile = TempProfileStore.CreateTestProfile(name, environmentUrl: Url, environmentName: "Dev");
         profile.Username = user;
+        profile.ObjectId = user.Split('@')[0] + "-oid";
         return profile;
+    }
+
+    /// <summary>The HomeAccountId MSAL records for an account: its ObjectId, a dot and its tenant id.</summary>
+    private static string HomeId(string objectId) => objectId + ".tenant-id";
+
+    private async Task RecordHomeAccountIdAsync(string profileName, string homeAccountId)
+    {
+        // A sign-in (another process, or the TUI's own factory callback, which uses a store of its own).
+        using var signIn = new ProfileStore(_profiles.Store.FilePath);
+        var collection = await signIn.LoadAsync();
+        collection.GetByName(profileName)!.HomeAccountId = homeAccountId;
+        await signIn.SaveAsync(collection);
     }
 
     /// <summary>"other" (Carol) is active and first; "dev" (Alice) is the profile under test.</summary>
@@ -442,12 +455,7 @@ public sealed class InteractiveSessionProfileIdentityTests : IDisposable
         var alices = await session.GetServiceProviderAsync(Url, tab, CancellationToken.None);
 
         // The sign-in callback (a store of its own, as ProfileServiceFactory's) records Alice's HomeAccountId.
-        using (var signIn = new ProfileStore(_profiles.Store.FilePath))
-        {
-            var collection = await signIn.LoadAsync();
-            collection.GetByName("dev")!.HomeAccountId = "alice-home-account";
-            await signIn.SaveAsync(collection);
-        }
+        await RecordHomeAccountIdAsync("dev", HomeId("alice-oid"));
 
         Assert.Same(alices, await session.GetServiceProviderAsync(Url, tab, CancellationToken.None));
 
@@ -457,6 +465,85 @@ public sealed class InteractiveSessionProfileIdentityTests : IDisposable
         Assert.NotNull(alices.GetService<ResolvedConnectionInfo>());
         Assert.Same(alices, await session.GetServiceProviderAsync(Url, tab, CancellationToken.None));
         Assert.Equal(new[] { "alice@contoso.com" }, factory.SignedInAs);
+    }
+
+    /// <summary>
+    /// Sign-in records whatever account it got. After Alice's id was recorded (the tab is moved to it), a sign-in
+    /// elsewhere that got Bob records Bob's id on the same profile, whose Username and ObjectId still say Alice: the
+    /// tab is refused, also for a new connection, and nothing is built from the profile carrying Bob's id.
+    /// </summary>
+    [Fact]
+    public async Task HomeAccountIdChangedToAnotherAccountsId_AfterTheTabsOwnWasRecorded_IsRefused()
+    {
+        var factory = new FileReadingFactory(_profiles.Store.FilePath);
+        await using var session = new InteractiveSession(
+            null, _profiles.Store, _envStore,
+            new TuiStateStore(Path.Combine(_profiles.TempDirectory, Guid.NewGuid().ToString("N") + ".json")), factory);
+        await SeedAsync();
+        var tab = new ProfileBinding("dev");
+        var alices = await session.GetServiceProviderAsync(Url, tab, CancellationToken.None);
+
+        await RecordHomeAccountIdAsync("dev", HomeId("alice-oid"));
+        Assert.Same(alices, await session.GetServiceProviderAsync(Url, tab, CancellationToken.None));
+
+        await RecordHomeAccountIdAsync("dev", HomeId("bob-oid"));
+
+        var newConnection = await Assert.ThrowsAsync<PpdsException>(
+            () => session.GetServiceProviderAsync(TargetUrl, tab, CancellationToken.None));
+        Assert.Equal(ErrorCodes.Auth.ProfileNotFound, newConnection.ErrorCode);
+        Assert.Contains("deleted, replaced, or its sign-in details changed", newConnection.UserMessage);
+        await Assert.ThrowsAsync<PpdsException>(() => session.GetServiceProviderAsync(Url, tab, CancellationToken.None));
+        await Assert.ThrowsAsync<PpdsException>(
+            () => session.InvalidateAndReauthenticateAsync(tab, Url, CancellationToken.None));
+        Assert.Equal(new[] { "alice@contoso.com" }, factory.SignedInAs);
+    }
+
+    /// <summary>
+    /// The same, when the tab never saw Alice's id: an id recorded later counts as the profile's own account only when it
+    /// begins with the profile's ObjectId, so Bob's id on Alice's profile is refused at once.
+    /// </summary>
+    [Fact]
+    public async Task HomeAccountIdOfAnotherAccount_RecordedOnTheTabsProfile_IsRefused()
+    {
+        var factory = new FileReadingFactory(_profiles.Store.FilePath);
+        await using var session = new InteractiveSession(
+            null, _profiles.Store, _envStore,
+            new TuiStateStore(Path.Combine(_profiles.TempDirectory, Guid.NewGuid().ToString("N") + ".json")), factory);
+        await SeedAsync();
+        var tab = new ProfileBinding("dev");
+        await session.GetServiceProviderAsync(Url, tab, CancellationToken.None);
+
+        await RecordHomeAccountIdAsync("dev", HomeId("bob-oid"));
+
+        var refused = await Assert.ThrowsAsync<PpdsException>(
+            () => session.GetServiceProviderAsync(TargetUrl, tab, CancellationToken.None));
+        Assert.Equal(ErrorCodes.Auth.ProfileNotFound, refused.ErrorCode);
+        Assert.Equal(new[] { "alice@contoso.com" }, factory.SignedInAs);
+    }
+
+    /// <summary>
+    /// A profile without an ObjectId (for example one written by an older version) gives no evidence whose id was
+    /// recorded, so the tab is refused and the user opens a new tab, rather than going on as an unknown account.
+    /// </summary>
+    [Fact]
+    public async Task HomeAccountIdRecordedOnAProfileWithoutAnObjectId_IsRefused()
+    {
+        var factory = new FileReadingFactory(_profiles.Store.FilePath);
+        await using var session = new InteractiveSession(
+            null, _profiles.Store, _envStore,
+            new TuiStateStore(Path.Combine(_profiles.TempDirectory, Guid.NewGuid().ToString("N") + ".json")), factory);
+        var dev = Account("dev", "alice@contoso.com");
+        dev.ObjectId = null;
+        await _profiles.SeedProfilesAsync("other", Account("other", "carol@contoso.com"), dev);
+        var tab = new ProfileBinding("dev");
+        await session.GetServiceProviderAsync(Url, tab, CancellationToken.None);
+
+        await RecordHomeAccountIdAsync("dev", HomeId("alice-oid"));
+
+        var refused = await Assert.ThrowsAsync<PpdsException>(
+            () => session.GetServiceProviderAsync(TargetUrl, tab, CancellationToken.None));
+        Assert.Equal(ErrorCodes.Auth.ProfileNotFound, refused.ErrorCode);
+        Assert.Contains("Open a new tab", refused.UserMessage);
     }
 
     [Fact]
@@ -470,11 +557,12 @@ public sealed class InteractiveSessionProfileIdentityTests : IDisposable
         var tab = new ProfileBinding("dev");
         await session.GetServiceProviderAsync(Url, tab, CancellationToken.None);
 
-        // Signing in elsewhere records the account's HomeAccountId, which the session's store did not have.
+        // Signing in elsewhere records the account's HomeAccountId (its ObjectId, a dot and its tenant), which the
+        // profile did not have when the tab connected.
         using (var otherProcess = new ProfileStore(_profiles.Store.FilePath))
         {
             var collection = await otherProcess.LoadAsync();
-            collection.GetByName("dev")!.HomeAccountId = "alice-home-account";
+            collection.GetByName("dev")!.HomeAccountId = HomeId("alice-oid");
             await otherProcess.SaveAsync(collection);
         }
 

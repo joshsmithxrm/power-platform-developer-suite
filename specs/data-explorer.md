@@ -509,9 +509,12 @@ The daemon returns an opaque `profileIdentity` in `auth/who`, derived from
 non-secret authentication identity and profile creation fields, excluding mutable
 name/index. Notebook SQL, FetchXML, completion, and explain requests send it.
 Identity lookup must match exactly one profile; failure never falls back to a
-name/index. A profile whose sign-in has since recorded its HomeAccountId (the
-daemon reads the profiles file on every load, #1828) still matches an identity
-taken before; any other identity change does not. Pool creation uses the captured profile snapshot directly. Older
+name/index. The daemon reads the profiles file on every load (#1828), so a
+sign-in may have recorded a HomeAccountId since the identity was taken. An
+identity taken while the profile had none still matches only if the recorded id
+begins with the profile's own ObjectId and a dot; another account's id, an id on
+a profile without an ObjectId, and every other identity change are refused
+(start a new run). An identity taken with a HomeAccountId matches only that id. Pool creation uses the captured profile snapshot directly. Older
 clients can omit the field; notebooks require a daemon that supplies it.
 
 Native host coverage uses the production controller and serializer with deterministic

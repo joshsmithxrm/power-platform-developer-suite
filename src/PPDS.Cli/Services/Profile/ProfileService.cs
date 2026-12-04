@@ -106,11 +106,17 @@ public sealed class ProfileService : IProfileService
         // Capture environment URL before removal for orphan cleanup
         var deletedEnvUrl = profile.Environment?.Url;
 
-        // Clean up stored credentials for this profile (only if no other profiles share them)
-        await CleanupCredentialsAsync(collection, profile, cancellationToken);
-
         collection.RemoveByIndex(profile.Index);
         await _store.SaveAsync(collection, cancellationToken);
+
+        // Only after the save succeeded (it can be refused when another process changed the profiles): remove the
+        // stored secret unless a profile in the file as saved still uses it.
+        var saved = await _store.LoadAsync(cancellationToken);
+        var credentialStore = _credentialStoreFactory();
+        using (credentialStore as IDisposable)
+        {
+            await RemoveUnsharedCredentialAsync(saved.All, profile, credentialStore, cancellationToken);
+        }
 
         _logger.LogInformation("Deleted profile {ProfileIdentifier}", profile.DisplayIdentifier);
 
@@ -647,9 +653,16 @@ public sealed class ProfileService : IProfileService
         }
     }
 
-    private static async Task CleanupCredentialsAsync(
-        ProfileCollection collection,
+    /// <summary>
+    /// Removes a deleted profile's stored secret unless one of <paramref name="remaining"/> uses the same credential key.
+    /// Call only after the save that removed the profile succeeded, with the profiles as saved: a refused save then
+    /// never leaves a profile without its secret, and a profile another process created meanwhile with the same key
+    /// keeps it.
+    /// </summary>
+    internal static async Task RemoveUnsharedCredentialAsync(
+        IEnumerable<AuthProfile> remaining,
         AuthProfile profile,
+        ISecureCredentialStore credentialStore,
         CancellationToken cancellationToken)
     {
         string? credentialKey = null;
@@ -665,9 +678,8 @@ public sealed class ProfileService : IProfileService
 
         if (credentialKey == null) return;
 
-        // Check if any other profiles share this credential
-        var isShared = collection.All
-            .Where(p => p.Index != profile.Index)
+        // Check if any profile still in the file shares this credential
+        var isShared = remaining
             .Any(p =>
             {
                 if (!string.IsNullOrWhiteSpace(p.ApplicationId))
@@ -679,7 +691,6 @@ public sealed class ProfileService : IProfileService
 
         if (!isShared)
         {
-            using var credentialStore = new NativeCredentialStore();
             await credentialStore.RemoveAsync(credentialKey, cancellationToken);
         }
     }

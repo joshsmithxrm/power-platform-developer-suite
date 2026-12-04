@@ -237,4 +237,37 @@ public sealed class ProfileStoreSharedFileSurfaceTests : IDisposable
             .Should().ThrowAsync<RpcException>()).Which;
         rpc.StructuredErrorCode.Should().Be(ErrorCodes.Profile.ChangedElsewhere);
     }
+
+    /// <summary>
+    /// The profiles lock held by another command past the time-out: reported as <c>Profile.Locked</c> with exit 2, not as
+    /// a connection time-out (exit 4), on the CLI and in the daemon.
+    /// </summary>
+    [Fact]
+    public async Task ALockTimeOut_IsReportedAsProfileLocked_NotAsAConnectionError()
+    {
+        await SeedAsync();
+        using var store = new ProfileStore(_path);
+        typeof(ProfileStore).GetProperty("LockTimeout", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .SetValue(store, TimeSpan.FromMilliseconds(200));
+        var collection = await store.LoadAsync();
+        collection.SetActiveByName("two");
+
+        ProfileStoreLockException locked;
+        using (new FileStream(_path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+        {
+            locked = (await FluentActions.Awaiting(() => store.SaveAsync(collection))
+                .Should().ThrowAsync<ProfileStoreLockException>()).Which;
+        }
+
+        var (error, exitCode) = ExceptionMapper.MapWithExitCode(locked);
+        error.Code.Should().Be(ErrorCodes.Profile.Locked).And.Be("Profile.Locked");
+        exitCode.Should().Be(ExitCodes.Failure);
+        error.Message.Should().Contain("another PPDS command");
+
+        using var services = new ServiceCollection().AddSingleton(store).BuildServiceProvider();
+        var handler = new RpcMethodHandler(new Mock<IDaemonConnectionPoolManager>().Object, services);
+        var rpc = (await FluentActions.Awaiting(() => handler.SafeExecuteAsync<int>("any/method", () => throw locked))
+            .Should().ThrowAsync<RpcException>()).Which;
+        rpc.StructuredErrorCode.Should().Be(ErrorCodes.Profile.Locked);
+    }
 }

@@ -417,7 +417,8 @@ internal sealed class InteractiveSession : IAsyncDisposable
     /// <summary>
     /// Whether the provider the factory built signs in with the profile the session resolved. The factory loads the
     /// profile again by name from the file, so a change made by another process since the session's store read the
-    /// file shows up here. A HomeAccountId only one side has is ignored: signing in fills it in for the same account.
+    /// file shows up here. A HomeAccountId recorded in between is accepted only as
+    /// <see cref="RpcProfileIdentity.Matches"/> accepts it (the profile's own account); any other change is refused.
     /// </summary>
     private static bool FactoryUsedResolvedAccount(ServiceProvider provider, ResolvedProfile resolved)
     {
@@ -429,24 +430,7 @@ internal sealed class InteractiveSession : IAsyncDisposable
         }
 
         // Compared with the profile resolved now, not the binding's key: that key may predate a HomeAccountId.
-        if (string.Equals(RpcProfileIdentity.Create(built), RpcProfileIdentity.Create(resolved.Profile), StringComparison.Ordinal))
-        {
-            return true;
-        }
-
-        if (!string.IsNullOrEmpty(built.HomeAccountId) && !string.IsNullOrEmpty(resolved.Profile.HomeAccountId))
-        {
-            return false;
-        }
-
-        var builtWithout = built.Clone();
-        builtWithout.HomeAccountId = null;
-        var resolvedWithout = resolved.Profile.Clone();
-        resolvedWithout.HomeAccountId = null;
-        return string.Equals(
-            RpcProfileIdentity.Create(builtWithout),
-            RpcProfileIdentity.Create(resolvedWithout),
-            StringComparison.Ordinal);
+        return RpcProfileIdentity.Matches(built, RpcProfileIdentity.Create(resolved.Profile));
     }
 
     /// <summary>
@@ -457,10 +441,12 @@ internal sealed class InteractiveSession : IAsyncDisposable
     /// A bound binding is served only with its identity: if its name now leads to no profile or to another
     /// identity, the profile that still has the bound identity is used (it was renamed); if there is none, the
     /// binding is refused. The session's store reads the profiles file on every load, so a change another process
-    /// made is seen at the binding's next request (#1828). A HomeAccountId filled in since the binding connected is
-    /// the same account (see <see cref="RpcProfileIdentity.Matches"/>), and the provider stays keyed by the bound
-    /// identity. The factory reads the file again when building a new provider, and a provider for an account other
-    /// than the resolved one (changed between the two reads) is refused rather than used.
+    /// made is seen at the binding's next request (#1828). A HomeAccountId recorded since the binding connected is
+    /// accepted only when it is the profile's own account (<see cref="RpcProfileIdentity.Matches"/>); the binding is
+    /// then moved to the identity with that id, so any later change of it is refused, and the provider stays keyed by
+    /// the identity of the first connection (<see cref="ProfileBinding.Key"/>). The factory reads the file again when
+    /// building a new provider, and a provider for an account other than the resolved one (changed between the two
+    /// reads) is refused rather than used.
     /// </remarks>
     private async Task<ResolvedProfile> ResolveProfileAsync(ProfileBinding binding, CancellationToken cancellationToken)
     {
@@ -479,7 +465,7 @@ internal sealed class InteractiveSession : IAsyncDisposable
             ? null
             : identity is null ? binding.Identity : binding.Bind(identity);
 
-        if (bound is null || (profile is not null && RpcProfileIdentity.Matches(profile, bound)))
+        if (bound is null)
         {
             if (profile is null)
             {
@@ -488,7 +474,13 @@ internal sealed class InteractiveSession : IAsyncDisposable
                     $"Profile '{requested}' no longer exists. Open a new tab to choose a profile.");
             }
 
-            return new ResolvedProfile(bound ?? identity!, requested ?? string.Empty, requested, profile.DisplayIdentifier, profile);
+            return new ResolvedProfile(identity!, requested ?? string.Empty, requested, profile.DisplayIdentifier, profile);
+        }
+
+        if (profile is not null && RpcProfileIdentity.Matches(profile, bound))
+        {
+            binding.Rebind(bound, identity!);
+            return new ResolvedProfile(binding.Key ?? bound, requested!, requested, profile.DisplayIdentifier, profile);
         }
 
         // The name no longer leads to the identity this binding connected as. Follow a rename; never another account.
@@ -498,8 +490,9 @@ internal sealed class InteractiveSession : IAsyncDisposable
             .ToList();
         if (renamed.Count == 1)
         {
+            binding.Rebind(bound, RpcProfileIdentity.Create(renamed[0]));
             return new ResolvedProfile(
-                bound, requested!, renamed[0].DisplayIdentifier, renamed[0].DisplayIdentifier, renamed[0]);
+                binding.Key ?? bound, requested!, renamed[0].DisplayIdentifier, renamed[0].DisplayIdentifier, renamed[0]);
         }
 
         throw new PpdsException(

@@ -48,6 +48,9 @@ public static class ExceptionMapper
             DataverseAuthenticationException => ExitCodes.AuthError,
             AuthenticationException => ExitCodes.AuthError,
 
+            // The profiles lock is a local lock held by another PPDS command, not a connection (#1828)
+            PPDS.Auth.Profiles.ProfileStoreLockException => ExitCodes.Failure,
+
             // Connection errors
             DataverseConnectionException => ExitCodes.ConnectionError,
             ServiceProtectionException => ExitCodes.ConnectionError,

@@ -53,7 +53,7 @@ namespace PPDS.Auth.Profiles;
 /// an advisory <c>flock</c> on Linux and macOS), held for one read-merge-write (milliseconds), never across a
 /// sign-in or a network call. When a process dies holding it, the operating system closes its handle and the lock is
 /// released at once; the lock file itself stays. A caller that cannot get it within ten seconds gets a
-/// <see cref="TimeoutException"/> and nothing is read or written. The lock does not hold where .NET file locking is turned
+/// <see cref="ProfileStoreLockException"/> (code <c>Profile.Locked</c>) and nothing is read or written. The lock does not hold where .NET file locking is turned
 /// off (<c>DOTNET_SYSTEM_IO_DISABLEFILELOCKING</c>), on a network share that does not enforce the advisory lock, or across
 /// machines that sync the folder.
 /// </para>
@@ -711,7 +711,21 @@ public sealed class ProfileStore : IDisposable
         // The active profile is one value held in two fields (a file may have only the name). The caller selected a
         // profile only when the profile its fields point at changed, so reading the name-only form (which fills in the
         // index in memory) is not taken for a selection.
-        var callerSelected = ResolveActive(mine) != ResolveActive(baseline);
+        var baselineActive = ResolveActive(baseline);
+        var callerSelected = ResolveActive(mine) != baselineActive;
+
+        // Deleting the active profile moves the active pointer to another profile (ProfileCollection.RemoveByIndex);
+        // that is not a selection. If another process selected a different profile meanwhile, its choice is kept.
+        if (callerSelected
+            && baselineActive is { } deletedActive
+            && ProfilesByIndex(mine) is { } mineByIndex
+            && !mineByIndex.ContainsKey(deletedActive)
+            && ResolveActive(theirs) is { } theirActive
+            && theirActive != deletedActive)
+        {
+            callerSelected = false;
+        }
+
         var activeSource = callerSelected ? mine : theirs;
 
         var result = new JsonObject();
@@ -971,7 +985,7 @@ public sealed class ProfileStore : IDisposable
         }
     }
 
-    private FileStream? TryOpenFileLock(Stopwatch started, out TimeoutException? timedOut)
+    private FileStream? TryOpenFileLock(Stopwatch started, out ProfileStoreLockException? timedOut)
     {
         timedOut = null;
         Directory.CreateDirectory(DirectoryPath);
@@ -986,11 +1000,11 @@ public sealed class ProfileStore : IDisposable
             // read-only file system) look the same here, so the message names the last failure as well.
             if (started.Elapsed >= LockTimeout)
             {
-                timedOut = new TimeoutException(
+                timedOut = new ProfileStoreLockException(
                     $"PPDS could not take the profiles lock ({LockFilePath}) within " +
                     $"{LockTimeout.TotalSeconds:0.#} seconds, so the profiles were not read or changed. " +
                     "Usually another PPDS command is holding it: try again when it has finished. " +
-                    $"The last failure was: {ex.Message}", ex);
+                    $"The last failure was: {ex.Message}", FilePath, ex);
             }
 
             return null;

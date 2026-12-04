@@ -91,6 +91,13 @@ public static class ErrorCodes
         /// reads the profiles as they are now.
         /// </summary>
         public const string ChangedElsewhere = PPDS.Auth.Profiles.ProfileConflictException.Code;
+
+        /// <summary>
+        /// The profiles lock (<c>profiles.json.lock</c>) could not be taken in time, usually because another PPDS command
+        /// holds it; nothing was read or written (#1828). A local lock, not a connection: running the command again once
+        /// the other command has finished succeeds.
+        /// </summary>
+        public const string Locked = PPDS.Auth.Profiles.ProfileStoreLockException.Code;
     }
 
     /// <summary>

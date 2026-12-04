@@ -506,6 +506,70 @@ public sealed class ProfileStoreSharedFileTests : IDisposable
         file.ActiveProfile!.Name.Should().Be("two");
     }
 
+    /// <summary>
+    /// A stale delete of the caller's active profile moves the active pointer to the lowest index in its copy; that is
+    /// not a selection, so a profile another process selected meanwhile stays active.
+    /// </summary>
+    [Fact]
+    public async Task AStaleDeleteOfTheActiveProfile_KeepsASelectionAnotherProcessMadeMeanwhile()
+    {
+        await SeedAsync();
+        using (var seed = new ProfileStore(_path))
+        {
+            var collection = await seed.LoadAsync();
+            collection.Add(new AuthProfile { Name = "three", Username = "three@contoso.com" });
+            collection.SetActiveByName("two");
+            await seed.SaveAsync(collection);
+        }
+
+        using var b = new ProfileStore(_path);
+        var stale = await b.LoadAsync();
+        using (var a = new ProfileStore(_path))
+        {
+            var collection = await a.LoadAsync();
+            collection.SetActiveByName("three");
+            await a.SaveAsync(collection);
+        }
+
+        stale.RemoveByName("two");
+        stale.ActiveProfile!.Name.Should().Be("one", "the delete moved the caller's copy to the lowest index");
+        await b.SaveAsync(stale);
+
+        var file = FileState();
+        file.Profiles.Select(p => p.Name).Should().Equal("one", "three");
+        file.ActiveProfile!.Name.Should().Be("three");
+    }
+
+    /// <summary>Without a selection elsewhere, deleting the active profile still moves the active pointer as usual.</summary>
+    [Fact]
+    public async Task ADeleteOfTheActiveProfile_WithNoSelectionElsewhere_MovesTheActiveProfile()
+    {
+        await SeedAsync();
+        using (var seed = new ProfileStore(_path))
+        {
+            var collection = await seed.LoadAsync();
+            collection.Add(new AuthProfile { Name = "three", Username = "three@contoso.com" });
+            collection.SetActiveByName("two");
+            await seed.SaveAsync(collection);
+        }
+
+        using var b = new ProfileStore(_path);
+        var stale = await b.LoadAsync();
+        using (var a = new ProfileStore(_path))
+        {
+            var collection = await a.LoadAsync();
+            collection.GetByName("three")!.LastUsedAt = DateTimeOffset.UtcNow;
+            await a.SaveAsync(collection);
+        }
+
+        stale.RemoveByName("two");
+        await b.SaveAsync(stale);
+
+        var file = FileState();
+        file.Profiles.Select(p => p.Name).Should().Equal("one", "three");
+        file.ActiveProfile!.Name.Should().Be("one");
+    }
+
     /// <summary>A stale selection of a profile another process deleted is refused: the active profile never points at nothing.</summary>
     [Fact]
     public async Task AStaleSelectionOfADeletedProfile_IsRefused()
@@ -873,7 +937,7 @@ public sealed class ProfileStoreSharedFileTests : IDisposable
     // ---- the cross-process lock ---------------------------------------------------------------------------------------
 
     /// <summary>
-    /// A lock held elsewhere for longer than the timeout: the save gives up with a TimeoutException that says what
+    /// A lock held elsewhere for longer than the timeout: the save gives up with a ProfileStoreLockException (code Profile.Locked) that says what
     /// happened, and nothing is written. Once the holder lets go the next save succeeds. The lock file stays.
     /// </summary>
     [Fact]
@@ -887,8 +951,11 @@ public sealed class ProfileStoreSharedFileTests : IDisposable
 
         using (new FileStream(store.LockFilePath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
         {
-            (await FluentActions.Awaiting(() => store.SaveAsync(c)).Should().ThrowAsync<TimeoutException>())
-                .Which.Message.Should().Contain("profiles lock").And.Contain("were not read or changed");
+            var locked = (await FluentActions.Awaiting(() => store.SaveAsync(c)).Should()
+                .ThrowAsync<ProfileStoreLockException>()).Which;
+            locked.ErrorCode.Should().Be("Profile.Locked");
+            locked.FilePath.Should().Be(Path.GetFullPath(_path));
+            locked.Message.Should().Contain("profiles lock").And.Contain("were not read or changed");
             (await File.ReadAllTextAsync(_path)).Should().Be(before);
 
             // A load takes no lock, so it does not wait for a writer.
@@ -936,7 +1003,7 @@ public sealed class ProfileStoreSharedFileTests : IDisposable
                 }
             }
 
-            await FluentActions.Awaiting(() => store.SaveAsync(c)).Should().ThrowAsync<TimeoutException>();
+            await FluentActions.Awaiting(() => store.SaveAsync(c)).Should().ThrowAsync<ProfileStoreLockException>();
         }
         finally
         {

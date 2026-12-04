@@ -24,4 +24,7 @@ const PPDS.Auth.Profiles.ProfilesFileException.Code = "Validation.ProfilesFileIn
 PPDS.Auth.Profiles.ProfileConflictException
 override PPDS.Auth.Profiles.ProfileConflictException.ErrorCode.get -> string!
 const PPDS.Auth.Profiles.ProfileConflictException.Code = "Profile.ChangedElsewhere" -> string!
+PPDS.Auth.Profiles.ProfileStoreLockException
+override PPDS.Auth.Profiles.ProfileStoreLockException.ErrorCode.get -> string!
+const PPDS.Auth.Profiles.ProfileStoreLockException.Code = "Profile.Locked" -> string!
 PPDS.Auth.Profiles.ProfileStore.UpdateProfileAsync(PPDS.Auth.Profiles.AuthProfile! expected, System.Action<PPDS.Auth.Profiles.AuthProfile!>! updateAction, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
