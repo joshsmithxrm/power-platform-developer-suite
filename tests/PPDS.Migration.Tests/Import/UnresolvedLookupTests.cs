@@ -16,9 +16,10 @@ using Xunit;
 namespace PPDS.Migration.Tests.Import;
 
 /// <summary>
-/// ImportOptions.SkipUnresolvedLookups (#1709): an unresolved lookup fails the record by default;
-/// with the option set it is left unset and listed. The tests capture what is sent to the fake
-/// bulk executor in each phase.
+/// ImportOptions.SkipUnresolvedLookups (#1709): a deferred lookup held back because the record it
+/// names is written later in the same import (#2043), whose record was then not written, fails the
+/// record by default; with the option set it is left unset and listed. A value naming any other record
+/// goes in the first write. The tests capture what is sent to the fake bulk executor in each phase.
 /// </summary>
 [Trait("Category", "Unit")]
 public class UnresolvedLookupTests
@@ -98,33 +99,35 @@ public class UnresolvedLookupTests
     }
 
     [Fact]
-    public async Task Default_UnresolvedDeferredLookup_FailsTheRecordAndTheRun()
+    public async Task Default_LookupToARecordNotInTheData_GoesInTheFirstWrite_AndIsNotUnresolved()
     {
+        // #2043: a deferred column's value is held back only when the record it names is written later
+        // in the same import. B -> X (X is not in the data) goes in B's first write as it is, and
+        // Dataverse accepts or rejects it; A -> B is held back and set by the deferred update.
         var result = await _sut.ImportAsync(CreateSelfReferencingData(), CreatePlan(),
             new ImportOptions { RespectDisablePluginsSetting = false });
 
-        // Entity phase: all three records are written, never with the deferred lookup.
         _phase1Writes.Select(e => e.Id).Should().BeEquivalentTo(new[] { _a, _b, _c });
-        _phase1Writes.Should().OnlyContain(e => !e.Contains("parentaccountid"));
+        _phase1Writes.Single(e => e.Id == _a).Contains("parentaccountid").Should().BeFalse("B is written later in the same import");
+        _phase1Writes.Single(e => e.Id == _b).GetAttributeValue<EntityReference>("parentaccountid").Id.Should().Be(_missing);
 
-        // Deferred phase: only A's resolvable lookup is written; nothing is sent for B.
+        // Deferred phase: only A's held-back lookup is written; nothing is sent for B.
         _deferredWrites.Should().ContainSingle();
         _deferredWrites[0].Id.Should().Be(_a);
         _deferredWrites[0].GetAttributeValue<EntityReference>("parentaccountid").Id.Should().Be(_b);
 
-        result.Success.Should().BeFalse("an unresolved lookup is an error by default, so the CLI exits 2");
-        result.RecordsImported.Should().Be(3, "the entity-phase write of B is reported, not hidden");
-        var error = result.Errors.Should().ContainSingle().Subject;
-        error.Phase.Should().Be(MigrationPhase.ProcessingDeferredFields);
-        error.EntityLogicalName.Should().Be("account");
-        error.RecordId.Should().Be(_b);
-        error.Message.Should().Contain("parentaccountid").And.Contain(_missing.ToString());
+        result.Success.Should().BeTrue("the fake accepts B's first write; a target without X would reject it");
+        result.RecordsImported.Should().Be(3);
+        result.Errors.Should().BeEmpty();
+        result.UnresolvedLookupFailures.Should().Be(0);
         result.Warnings.Should().NotContain(w => w.Code == UnresolvedLookupSkippedCode);
     }
 
     [Fact]
-    public async Task Skip_UnresolvedDeferredLookup_IsLeftUnsetAndListed()
+    public async Task Skip_LookupToARecordNotInTheData_GoesInTheFirstWrite_AndIsNotListed()
     {
+        // The option covers only a held-back value whose record was then not written; B -> X was not
+        // held back, so the option changes nothing for it.
         var errorCallbacks = new List<MigrationError>();
         var result = await _sut.ImportAsync(CreateSelfReferencingData(), CreatePlan(),
             new ImportOptions
@@ -135,21 +138,24 @@ public class UnresolvedLookupTests
             });
 
         _phase1Writes.Select(e => e.Id).Should().BeEquivalentTo(new[] { _a, _b, _c });
+        _phase1Writes.Single(e => e.Id == _b).GetAttributeValue<EntityReference>("parentaccountid").Id.Should().Be(_missing);
         _deferredWrites.Should().ContainSingle().Which.Id.Should().Be(_a);
 
         result.Success.Should().BeTrue();
         result.Errors.Should().BeEmpty();
         errorCallbacks.Should().BeEmpty();
-        var warning = result.Warnings.Should().ContainSingle(w => w.Code == UnresolvedLookupSkippedCode).Subject;
-        warning.Entity.Should().Be("account");
-        warning.Message.Should().Contain(_b.ToString()).And.Contain("parentaccountid").And.Contain(_missing.ToString());
+        result.UnresolvedLookupsSkipped.Should().Be(0);
+        result.Warnings.Should().NotContain(w => w.Code == UnresolvedLookupSkippedCode);
     }
 
     [Fact]
     public async Task Default_WithoutContinueOnError_StopsBeforeAnyDeferredLookupIsWritten()
     {
+        // A -> B and C -> A are both held back (B and A are written later in the same import); a record
+        // filter then drops B, so A's lookup is unresolved and the run stops before C's resolvable
+        // lookup to A is written.
         var errorCallbacks = new List<MigrationError>();
-        var result = await _sut.ImportAsync(CreateSelfReferencingData(), CreatePlan(),
+        var result = await CreateImporter(new SkipRecordFilter(_b)).ImportAsync(CreateFilteredParentData(), CreatePlan(),
             new ImportOptions
             {
                 RespectDisablePluginsSetting = false,
@@ -157,14 +163,15 @@ public class UnresolvedLookupTests
                 ErrorCallback = errorCallbacks.Add
             });
 
-        _phase1Writes.Should().HaveCount(3);
-        _deferredWrites.Should().BeEmpty("A's resolvable lookup is not written once the run must stop");
+        _phase1Writes.Select(e => e.Id).Should().BeEquivalentTo(new[] { _a, _c });
+        _phase1Writes.Should().OnlyContain(e => !e.Contains("parentaccountid"));
+        _deferredWrites.Should().BeEmpty("C's resolvable lookup is not written once the run must stop");
 
         result.Success.Should().BeFalse();
-        result.RecordsImported.Should().Be(3);
-        result.Errors.Should().Contain(e => e.RecordId == _b && e.Phase == MigrationPhase.ProcessingDeferredFields);
+        result.RecordsImported.Should().Be(2);
+        result.Errors.Should().Contain(e => e.RecordId == _a && e.Phase == MigrationPhase.ProcessingDeferredFields);
         result.Errors.Should().Contain(e => e.Message.Contains("Import stopped"));
-        errorCallbacks.Should().Contain(e => e.RecordId == _b);
+        errorCallbacks.Should().Contain(e => e.RecordId == _a);
     }
 
     [Fact]
@@ -178,7 +185,7 @@ public class UnresolvedLookupTests
             ImportResult result;
             using (var output = new ImportOutputManager(Path.Combine(dir, "run")))
             {
-                result = await _sut.ImportAsync(CreateSelfReferencingData(), CreatePlan(),
+                result = await CreateImporter(new SkipRecordFilter(_b)).ImportAsync(CreateFilteredParentData(), CreatePlan(),
                     new ImportOptions
                     {
                         RespectDisablePluginsSetting = false,
@@ -278,6 +285,38 @@ public class UnresolvedLookupTests
         _phase1Writes.Select(e => e.Id).Should().BeEquivalentTo(new[] { _a, _c });
         _deferredWrites.Should().NotContain(e => e.Id == _a, "B was filtered out, so A's lookup to B is not sent");
         AssertUnresolved(result, skip, expectedRecord: _a, expectedTarget: _b);
+    }
+
+    [Fact]
+    public async Task Default_UnresolvedLookup_ErrorNamesOnlyTheHeldBackLookups_NotOneSentInTheFirstWrite()
+    {
+        // Both columns are deferred by the plan. A -> B is held back (B is written later in the same import)
+        // and a record filter then drops B, so it is unresolved. A -> contact X names a record outside the
+        // import, so it goes in A's first write (#2043). The error must not say X's lookup was not set.
+        var data = CreateChainData();
+        var a = data.EntityData["account"].Single(e => e.Id == _a);
+        a["primarycontactid"] = new EntityReference("contact", _missing);
+        var plan = new ExecutionPlan
+        {
+            Tiers = new List<ImportTier> { new() { TierNumber = 0, Entities = new List<string> { "account" } } },
+            DeferredFields = new Dictionary<string, IReadOnlyList<string>>
+            {
+                ["account"] = new List<string> { "parentaccountid", "primarycontactid" }
+            }
+        };
+
+        var result = await CreateImporter(new SkipRecordFilter(_b)).ImportAsync(data, plan,
+            new ImportOptions { RespectDisablePluginsSetting = false });
+
+        var firstWrite = _phase1Writes.Single(e => e.Id == _a);
+        firstWrite.GetAttributeValue<EntityReference>("primarycontactid").Id.Should().Be(_missing);
+        firstWrite.Contains("parentaccountid").Should().BeFalse();
+
+        var error = result.Errors.Where(e => e.Phase == MigrationPhase.ProcessingDeferredFields)
+            .Should().ContainSingle().Subject;
+        error.RecordId.Should().Be(_a);
+        error.Message.Should().Contain("held-back lookups (parentaccountid)")
+            .And.NotContain("primarycontactid", "that lookup was sent in the record's first write");
     }
 
     [Theory]
@@ -580,6 +619,34 @@ public class UnresolvedLookupTests
                 }
             }
         };
+    }
+
+    /// <summary>A -> B, C -> A, B has no parent; every one of them is in the data.</summary>
+    private MigrationData CreateFilteredParentData()
+    {
+        return new MigrationData
+        {
+            Schema = new MigrationSchema { Entities = new List<EntitySchema> { new() { LogicalName = "account", PrimaryIdField = "accountid" } } },
+            EntityData = new Dictionary<string, IReadOnlyList<Entity>>
+            {
+                ["account"] = new List<Entity>
+                {
+                    new("account", _a) { ["name"] = "A", ["parentaccountid"] = new EntityReference("account", _b) },
+                    new("account", _b) { ["name"] = "B" },
+                    new("account", _c) { ["name"] = "C", ["parentaccountid"] = new EntityReference("account", _a) }
+                }
+            }
+        };
+    }
+
+    private TieredImporter CreateImporter(params IRecordFilter[] recordFilters)
+    {
+        var prober = new BulkOperationProber(_bulkExecutor.Object);
+        return new TieredImporter(
+            _pool.Object, _bulkExecutor.Object, Mock.Of<ICmtDataReader>(), Mock.Of<IDependencyGraphBuilder>(),
+            Mock.Of<IExecutionPlanBuilder>(), _schemaValidator.Object,
+            new DeferredFieldProcessor(_pool.Object, prober), new RelationshipProcessor(_pool.Object), prober,
+            recordFilters: recordFilters);
     }
 
     private sealed class SkipRecordFilter(Guid skippedId) : IRecordFilter

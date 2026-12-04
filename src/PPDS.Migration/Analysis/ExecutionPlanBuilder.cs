@@ -61,50 +61,47 @@ namespace PPDS.Migration.Analysis
                 }
             }
 
-            // Identify deferred fields
+            // Identify deferred fields: a lookup is deferred when one of its target tables is not written in an
+            // earlier tier (a later table of the same cycle, or the table itself), so that no first write refers to
+            // a record that may not be written yet. Tables of one tier are written in parallel. A polymorphic lookup
+            // (for example a customer lookup "account|contact") is checked against each of its targets.
             var deferredFields = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
 
-            foreach (var circularRef in graph.CircularReferences)
+            foreach (var entitySchema in schema.Entities)
             {
-                var circularSet = new HashSet<string>(circularRef.Entities, StringComparer.OrdinalIgnoreCase);
-                var entityOrder = DetermineCircularProcessingOrder(circularRef, schema);
-
-                for (var i = 0; i < entityOrder.Count; i++)
+                if (!entityTierMap.TryGetValue(entitySchema.LogicalName, out var entityTier))
                 {
-                    var entityName = entityOrder[i];
-                    var entitySchema = schema.GetEntity(entityName);
-                    if (entitySchema == null) continue;
+                    continue;
+                }
 
-                    var deferred = new List<string>();
+                var deferred = new List<string>();
 
-                    foreach (var field in entitySchema.Fields)
+                foreach (var field in entitySchema.Fields)
+                {
+                    // A partylist value is a collection of activity parties, which the deferred phase does not
+                    // write; it stays in the first write.
+                    if (!field.IsLookup || string.IsNullOrEmpty(field.LookupEntity) ||
+                        field.Type.Equals("partylist", StringComparison.OrdinalIgnoreCase))
                     {
-                        if (!field.IsLookup || string.IsNullOrEmpty(field.LookupEntity))
-                        {
-                            continue;
-                        }
-
-                        // If target is in circular reference and processed after this entity, defer
-                        // Also defer self-referencing lookups (entity references itself) since parent
-                        // records may be in the same batch as children
-                        if (circularSet.Contains(field.LookupEntity))
-                        {
-                            var targetIndex = entityOrder.IndexOf(field.LookupEntity);
-                            var isSelfReference = field.LookupEntity.Equals(entityName, StringComparison.OrdinalIgnoreCase);
-                            if (targetIndex > i || isSelfReference)
-                            {
-                                deferred.Add(field.LogicalName);
-                                _logger?.LogDebug("Deferring {Entity}.{Field} -> {Target}{Reason}",
-                                    entityName, field.LogicalName, field.LookupEntity,
-                                    isSelfReference ? " (self-reference)" : "");
-                            }
-                        }
+                        continue;
                     }
 
-                    if (deferred.Count > 0)
+                    var notYetWritten = field.LookupEntity.Split('|')
+                        .Select(t => t.Trim())
+                        .Where(t => entityTierMap.TryGetValue(t, out var targetTier) && targetTier >= entityTier)
+                        .ToList();
+
+                    if (notYetWritten.Count > 0)
                     {
-                        deferredFields[entityName] = deferred;
+                        deferred.Add(field.LogicalName);
+                        _logger?.LogDebug("Deferring {Entity}.{Field} -> {Targets}",
+                            entitySchema.LogicalName, field.LogicalName, string.Join("|", notYetWritten));
                     }
+                }
+
+                if (deferred.Count > 0)
+                {
+                    deferredFields[entitySchema.LogicalName] = deferred;
                 }
             }
 
@@ -120,38 +117,6 @@ namespace PPDS.Migration.Analysis
                 DeferredFields = deferredFields,
                 ManyToManyRelationships = m2mRelationships
             };
-        }
-
-        private List<string> DetermineCircularProcessingOrder(CircularReference circularRef, MigrationSchema schema)
-        {
-            // Heuristic: Process entities in order of lookup count (fewer lookups first)
-            // This minimizes the number of deferred fields
-            var lookupCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            var circularSet = new HashSet<string>(circularRef.Entities, StringComparer.OrdinalIgnoreCase);
-
-            foreach (var entityName in circularRef.Entities)
-            {
-                var entitySchema = schema.GetEntity(entityName);
-                if (entitySchema == null)
-                {
-                    lookupCounts[entityName] = 0;
-                    continue;
-                }
-
-                // Count lookups to other entities in the circular reference
-                var count = entitySchema.Fields.Count(f =>
-                    f.IsLookup &&
-                    !string.IsNullOrEmpty(f.LookupEntity) &&
-                    circularSet.Contains(f.LookupEntity));
-
-                lookupCounts[entityName] = count;
-            }
-
-            // Sort by lookup count (ascending), then alphabetically for consistency
-            return circularRef.Entities
-                .OrderBy(e => lookupCounts.GetValueOrDefault(e, 0))
-                .ThenBy(e => e, StringComparer.OrdinalIgnoreCase)
-                .ToList();
         }
     }
 }
