@@ -37,6 +37,15 @@ namespace PPDS.Dataverse.BulkOperations
         public int NotAttemptedCount { get; init; }
 
         /// <summary>
+        /// Gets a value indicating whether the operation's cancellation token stopped at least one batch before its
+        /// answer arrived. The records of such batches are counted in <see cref="NotAttemptedCount"/>. False when every
+        /// batch was answered before the cancellation, and when records went unanswered for another reason (a fault
+        /// with <see cref="BulkOperationOptions.ContinueOnError"/> off, or a time-out that surfaces as a cancellation
+        /// while the token is not cancelled).
+        /// </summary>
+        public bool WasCancelled { get; init; }
+
+        /// <summary>
         /// Gets the errors that occurred during the operation.
         /// </summary>
         public IReadOnlyList<BulkOperationError> Errors { get; init; } = Array.Empty<BulkOperationError>();

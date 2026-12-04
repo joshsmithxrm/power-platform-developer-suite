@@ -216,6 +216,90 @@ public class BulkOperationExecutorUnansweredRequestTests
         result.IsSuccess.Should().BeFalse("four records were never answered");
     }
 
+    /// <summary>
+    /// <see cref="BulkOperationResult.WasCancelled"/> says whether the cancellation cut a batch short, so a caller can
+    /// tell a cancelled run from one whose records went unanswered for another reason.
+    /// </summary>
+    [Theory]
+    [InlineData(Operation.Create)]
+    [InlineData(Operation.Delete)]
+    public async Task Sequential_CancelledDuringTheSecondBatch_WasCancelled(Operation operation)
+    {
+        var fake = new FakeBulkDataverse();
+        using var cts = new CancellationTokenSource();
+        fake.BeforeAnswer = (_, attempt) =>
+        {
+            if (attempt == 2)
+            {
+                cts.Cancel();
+                throw new OperationCanceledException(cts.Token);
+            }
+
+            return Task.CompletedTask;
+        };
+        var options = new BulkOperationOptions { BatchSize = 2, MaxParallelBatches = 1, ContinueOnError = false };
+
+        var result = await RunAsync(fake.CreateExecutor(), operation, 6, options, cts.Token);
+
+        result.WasCancelled.Should().BeTrue();
+        result.NotAttemptedCount.Should().Be(4);
+    }
+
+    /// <summary>A request that times out (no answer, nothing cancelled) is not reported as a cancellation.</summary>
+    [Theory]
+    [InlineData(Operation.Create, false)]
+    [InlineData(Operation.Create, true)]
+    [InlineData(Operation.Delete, false)]
+    [InlineData(Operation.Delete, true)]
+    public async Task RequestTimesOut_NotAttempted_ButNotCancelled(Operation operation, bool parallel)
+    {
+        var fake = new FakeBulkDataverse(parallelism: parallel ? 4 : 1);
+        fake.BeforeAnswer = (request, _) =>
+        {
+            var carriesTheThirdRecord = request switch
+            {
+                CreateMultipleRequest create => create.Targets.Entities.Any(e => e.Id == IdFor(2)),
+                ExecuteMultipleRequest em => em.Requests.OfType<DeleteRequest>().Any(d => d.Target.Id == IdFor(2)),
+                _ => false
+            };
+            return carriesTheThirdRecord
+                ? Task.FromException(new TaskCanceledException("simulated request timeout"))
+                : Task.CompletedTask;
+        };
+        var options = new BulkOperationOptions { BatchSize = 2, MaxParallelBatches = parallel ? 4 : 1, ContinueOnError = true };
+
+        var result = await RunAsync(fake.CreateExecutor(maxParallelBatches: parallel ? 4 : 1), operation, 6, options);
+
+        result.NotAttemptedCount.Should().Be(2);
+        result.SuccessCount.Should().Be(4);
+        result.WasCancelled.Should().BeFalse();
+    }
+
+    /// <summary>
+    /// A cancellation that arrives after the last batch was answered did not cut anything short: records left
+    /// unanswered by a fault (ContinueOnError off) are not reported as cancelled.
+    /// </summary>
+    [Fact]
+    public async Task FaultLeavesRecordsUnanswered_CancelledAfterTheLastAnswer_IsNotCancelled()
+    {
+        var fake = new FakeBulkDataverse();
+        var ids = Ids(3);
+        fake.FailingIds.Add(ids[0]);
+        using var cts = new CancellationTokenSource();
+        fake.BeforeAnswer = (_, _) =>
+        {
+            cts.Cancel();
+            return Task.CompletedTask;
+        };
+
+        var result = await fake.CreateExecutor().DeleteMultipleAsync(
+            Entity, ids, DeleteOptions(batchSize: 10, continueOnError: false), cancellationToken: cts.Token);
+
+        cts.IsCancellationRequested.Should().BeTrue();
+        result.NotAttemptedCount.Should().Be(2);
+        result.WasCancelled.Should().BeFalse();
+    }
+
     /// <summary>A parallel run that is cancelled throws, so it cannot report the unanswered batches as succeeded.</summary>
     [Fact]
     public async Task Parallel_Cancelled_Throws()

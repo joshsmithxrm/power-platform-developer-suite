@@ -2311,6 +2311,56 @@ public class SqlQueryServiceTests
     }
 
     /// <summary>
+    /// A write whose rows did not all get an answer does not return a succeeded/failed summary row (#1944): the
+    /// service throws a <see cref="PpdsException"/> coded DmlIncomplete, or DmlCancelled when a cancellation cut it
+    /// short, whose message gives all three counts. Every surface (CLI, TUI, daemon and extension) shows it.
+    /// </summary>
+    [Theory]
+    [Trait("Category", "Unit")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ExecutedWrite_RowsWithNoAnswer_ThrowsACodedErrorWithTheCounts(bool cancelled, bool streaming)
+    {
+        var bulk = new Mock<IBulkOperationExecutor>();
+        bulk.Setup(b => b.CreateMultipleAsync(
+                It.IsAny<string>(),
+                It.IsAny<IEnumerable<Microsoft.Xrm.Sdk.Entity>>(),
+                It.IsAny<BulkOperationOptions?>(),
+                It.IsAny<PPDS.Dataverse.Client.DataverseClientOptions?>(),
+                It.IsAny<IProgress<PPDS.Dataverse.Progress.ProgressSnapshot>?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BulkOperationResult { SuccessCount = 1, FailureCount = 0, NotAttemptedCount = 2, WasCancelled = cancelled });
+        var service = new SqlQueryService(
+            new Mock<IQueryExecutor>().Object,
+            guard: new InactiveFakeShakedownGuard(),
+            bulkOperationExecutor: bulk.Object)
+        {
+            EnvironmentProtectionLevel = ProtectionLevel.Development
+        };
+        var request = new SqlQueryRequest
+        {
+            Sql = "INSERT INTO account (name) VALUES ('a'), ('b'), ('c')",
+            DmlSafety = new DmlSafetyOptions { IsConfirmed = true }
+        };
+
+        var ex = streaming
+            ? await Assert.ThrowsAsync<PpdsException>(async () =>
+            {
+                await foreach (var _ in service.ExecuteStreamingAsync(request))
+                {
+                }
+            })
+            : await Assert.ThrowsAsync<PpdsException>(() => service.ExecuteAsync(request));
+
+        Assert.Equal(cancelled ? ErrorCodes.Query.DmlCancelled : ErrorCodes.Query.DmlIncomplete, ex.ErrorCode);
+        Assert.Contains("1 row(s) inserted, 0 failed, and 2 got no answer from Dataverse", ex.UserMessage);
+        Assert.Contains("may or may not have been inserted", ex.UserMessage);
+        Assert.Equal(cancelled ? ExitCodes.Failure : ExitCodes.PartialSuccess, ExceptionMapper.ToExitCode(ex));
+    }
+
+    /// <summary>
     /// Statements planned as scripts are marked Script whatever rows they pass on: a lone DECLARE
     /// or IF, and a SELECT after a DECLARE whose one row is shaped exactly like a write summary.
     /// </summary>

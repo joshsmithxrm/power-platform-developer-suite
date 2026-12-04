@@ -64,6 +64,7 @@ public static class ExceptionMapper
             ConfigurationException => ExitCodes.InvalidArguments,
 
             // Query execution errors
+            QueryExecutionException { ErrorCode: QueryErrorCode.DmlIncomplete } => ExitCodes.PartialSuccess,
             QueryExecutionException => ExitCodes.Failure,
 
             // Cancellation
@@ -81,6 +82,8 @@ public static class ExceptionMapper
             PpdsAuthException => ExitCodes.AuthError,
             PpdsThrottleException => ExitCodes.ConnectionError,
             PpdsException { ErrorCode: ErrorCodes.Query.DmlConfirmationRequired } => ExitCodes.ConfirmationRequired,
+            // Some rows of a write got no answer: as for a partly failed write, exit 1 (a cancelled one exits 2).
+            PpdsException { ErrorCode: ErrorCodes.Query.DmlIncomplete } => ExitCodes.PartialSuccess,
             PpdsException { ErrorCode: PPDS.Cli.Services.Environment.EnvironmentConfirmationErrorCodes.ProtectionLoweringConfirmationRequired } => ExitCodes.ConfirmationRequired,
             PpdsException { ErrorCode: ErrorCodes.Operation.Timeout } => ExitCodes.ConnectionError,
             PpdsException { ErrorCode: var code } when code.StartsWith("Plugin.") => ExitCodes.Failure,

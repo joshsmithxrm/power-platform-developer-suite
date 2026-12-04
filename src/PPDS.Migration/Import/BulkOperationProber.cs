@@ -227,6 +227,7 @@ namespace PPDS.Migration.Import
                 SuccessCount = probeResult.SuccessCount + remainingResult.SuccessCount,
                 FailureCount = probeResult.FailureCount + remainingResult.FailureCount,
                 NotAttemptedCount = probeResult.NotAttemptedCount + remainingResult.NotAttemptedCount,
+                WasCancelled = probeResult.WasCancelled || remainingResult.WasCancelled,
                 CreatedCount = probeResult.CreatedCount + remainingResult.CreatedCount,
                 UpdatedCount = probeResult.UpdatedCount + remainingResult.UpdatedCount,
                 Errors = allErrors

@@ -73,6 +73,18 @@ public static class QueryErrorCode
     /// <summary>DML operation would affect more rows than the configured cap.</summary>
     public const string DmlRowCapExceeded = "Query.DmlRowCapExceeded";
 
+    /// <summary>
+    /// An INSERT, UPDATE or DELETE got no answer from Dataverse for some rows (for example a batch that timed out),
+    /// so its outcome for those rows is unknown. The message gives the rows that succeeded, failed and got no answer.
+    /// </summary>
+    public const string DmlIncomplete = "Query.DmlIncomplete";
+
+    /// <summary>
+    /// An INSERT, UPDATE or DELETE was cancelled before Dataverse answered for every row. The message gives the rows
+    /// that succeeded, failed and got no answer.
+    /// </summary>
+    public const string DmlCancelled = "Query.DmlCancelled";
+
     /// <summary>Scalar subquery returned more than one row.</summary>
     public const string SubqueryMultipleRows = "Query.SubqueryMultipleRows";
 

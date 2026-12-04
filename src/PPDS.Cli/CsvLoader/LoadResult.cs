@@ -6,9 +6,23 @@ namespace PPDS.Cli.CsvLoader;
 public sealed record LoadResult
 {
     /// <summary>
-    /// Whether the load completed without errors.
+    /// Whether the load completed without errors and Dataverse answered for every record.
     /// </summary>
-    public bool Success => FailureCount == 0;
+    public bool Success => FailureCount == 0 && NotAttemptedCount == 0;
+
+    /// <summary>
+    /// Number of records sent to Dataverse that got no answer (a batch that timed out, or one a cancellation cut
+    /// short): they may or may not have been written, and are in neither <see cref="SuccessCount"/> nor
+    /// <see cref="FailureCount"/>. <see cref="SuccessCount"/> + <see cref="FailureCount"/> + this is
+    /// <see cref="TotalRows"/>.
+    /// </summary>
+    public int NotAttemptedCount { get; init; }
+
+    /// <summary>
+    /// Whether a cancellation cut the load short before every batch was answered (a run of one batch at a time
+    /// returns its counts so far; a cancelled parallel run throws instead).
+    /// </summary>
+    public bool Cancelled { get; init; }
 
     /// <summary>
     /// Total number of rows in the CSV file.

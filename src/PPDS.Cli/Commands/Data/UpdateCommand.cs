@@ -472,9 +472,9 @@ public static class UpdateCommand
                 cancellationToken: cancellationToken);
 
             // A run of one batch at a time returns its partial counts when cancelled (a parallel run throws). Report it
-            // as a cancellation, with the counts so far, when records were left unanswered; a run whose every record
-            // was answered before the cancellation arrived finished, and is reported as such.
-            var cancelled = cancellationToken.IsCancellationRequested && result.NotAttemptedCount > 0;
+            // as a cancellation, with the counts so far, when the cancellation cut a batch short; a run whose every
+            // batch was answered before the cancellation arrived finished, and is reported as such.
+            var cancelled = result.WasCancelled;
 
             if (!globalOptions.IsJsonMode)
             {
@@ -799,7 +799,7 @@ public static class UpdateCommand
 
         if (result.NotAttemptedCount > 0)
         {
-            Console.Error.WriteLine($"  Not attempted: {result.NotAttemptedCount:N0} (no answer from Dataverse)");
+            Console.Error.WriteLine($"  No answer: {result.NotAttemptedCount:N0} (Dataverse did not answer for these records; they may or may not have been updated)");
         }
 
         Console.Error.WriteLine($"  Duration: {result.Duration:mm\\:ss\\.fff}");

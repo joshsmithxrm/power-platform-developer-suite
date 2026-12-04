@@ -224,6 +224,10 @@ public sealed class SqlQueryService : ISqlQueryService
         {
             result = await _planExecutor.ExecuteAsync(planResult, context, cancellationToken);
         }
+        catch (QueryExecutionException ex) when (IsDmlWithoutEveryAnswer(ex))
+        {
+            throw new PpdsException(ex.ErrorCode, ex.Message, ex);
+        }
         catch (Exception ex) when (
             request.UseTdsEndpoint
             && ContainsTdsScanNode(planResult.RootNode)
@@ -390,6 +394,10 @@ public sealed class SqlQueryService : ISqlQueryService
                         break;
                     row = streamEnumerator.Current;
                 }
+                catch (QueryExecutionException ex) when (IsDmlWithoutEveryAnswer(ex))
+                {
+                    throw new PpdsException(ex.ErrorCode, ex.Message, ex);
+                }
                 catch (Exception ex) when (
                     request.UseTdsEndpoint
                     && ContainsTdsScanNode(planResult.RootNode)
@@ -457,6 +465,14 @@ public sealed class SqlQueryService : ISqlQueryService
             ResultKind = DescribeResultKind(planResult.RootNode)
         };
     }
+
+    /// <summary>
+    /// A write some of whose rows got no answer from Dataverse (<see cref="DmlExecuteNode"/>). It reaches every surface
+    /// as a <see cref="PpdsException"/> with the same code, so the CLI, TUI, daemon and extension show the counts in its
+    /// message and the CLI exits by its code.
+    /// </summary>
+    private static bool IsDmlWithoutEveryAnswer(QueryExecutionException ex) =>
+        ex.ErrorCode is QueryErrorCode.DmlIncomplete or QueryErrorCode.DmlCancelled;
 
     private static SqlQueryResultKind DescribeResultKind(IQueryPlanNode rootNode) => rootNode switch
     {

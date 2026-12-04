@@ -36,6 +36,20 @@ namespace PPDS.Migration.Import
         public int RecordsUpdated { get; set; }
 
         /// <summary>
+        /// Gets or sets the number of record writes of the entity phase that got no answer from Dataverse (for example
+        /// a batch that timed out): they may or may not have been written, and are counted neither in
+        /// <see cref="RecordsImported"/> nor as failures. The import is not successful when this is above zero.
+        /// </summary>
+        public int RecordsNotAttempted { get; set; }
+
+        /// <summary>
+        /// Gets or sets the number of deferred-lookup updates that got no answer from Dataverse: they may or may not
+        /// have been applied, and are not counted in <see cref="RecordsUpdated"/>. The import is not successful when
+        /// this is above zero.
+        /// </summary>
+        public int DeferredUpdatesNotAttempted { get; set; }
+
+        /// <summary>
         /// Gets or sets the number of relationships processed.
         /// </summary>
         public int RelationshipsProcessed { get; set; }
@@ -138,6 +152,13 @@ namespace PPDS.Migration.Import
         public int FailureCount { get; set; }
 
         /// <summary>
+        /// Gets or sets the number of records sent that got no answer from Dataverse: they may or may not have been
+        /// written. <see cref="SuccessCount"/> + <see cref="FailureCount"/> + this is the number of records sent
+        /// (after record filters).
+        /// </summary>
+        public int NotAttemptedCount { get; set; }
+
+        /// <summary>
         /// Gets or sets the number of records created (for upsert operations).
         /// </summary>
         public int? CreatedCount { get; set; }
@@ -153,7 +174,7 @@ namespace PPDS.Migration.Import
         public TimeSpan Duration { get; set; }
 
         /// <summary>
-        /// Gets or sets whether this entity import was successful.
+        /// Gets or sets whether this entity import was successful: no record failed and every record was answered.
         /// </summary>
         public bool Success { get; set; } = true;
 

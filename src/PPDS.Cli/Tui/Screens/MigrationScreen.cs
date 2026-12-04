@@ -550,19 +550,26 @@ internal sealed class MigrationScreen : TuiScreenBase, ITuiStateCapture<Migratio
         return string.Join("\n", lines);
     }
 
-    private static string FormatImportResults(ImportResult result)
+    internal static string FormatImportResults(ImportResult result)
     {
         var lines = new List<string>
         {
             $"Imported {result.RecordsImported} of {result.SourceRecordCount} records in {FormatTimeSpan(result.Duration)} ({result.RecordsPerSecond:F0} rec/s)",
             $"Tiers: {result.TiersProcessed}  |  M2M: {result.RelationshipsProcessed}  |  Deferred: {result.RecordsUpdated}",
-            ""
         };
+
+        if (result.RecordsNotAttempted > 0)
+            lines.Add($"No answer: {result.RecordsNotAttempted} record(s) got no answer from Dataverse; they may or may not have been written");
+        if (result.DeferredUpdatesNotAttempted > 0)
+            lines.Add($"No answer: {result.DeferredUpdatesNotAttempted} deferred lookup update(s) got no answer from Dataverse; they may or may not have been applied");
+
+        lines.Add("");
 
         foreach (var entity in result.EntityResults)
         {
             var status = entity.Success ? "OK" : "FAIL";
-            lines.Add($"  {entity.EntityLogicalName} (tier {entity.TierNumber}): {entity.SuccessCount}/{entity.RecordCount} [{status}]");
+            var noAnswer = entity.NotAttemptedCount > 0 ? $", {entity.NotAttemptedCount} no answer" : string.Empty;
+            lines.Add($"  {entity.EntityLogicalName} (tier {entity.TierNumber}): {entity.SuccessCount}/{entity.RecordCount}{noAnswer} [{status}]");
         }
 
         if (result.Warnings.Count > 0)

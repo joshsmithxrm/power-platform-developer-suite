@@ -200,15 +200,28 @@ namespace PPDS.Migration.Progress
 
             // Source vs imported comparison when there are failures
             // Only show when failures exist to avoid confusion from deferred field/M2M counts inflating SuccessCount
-            if (result.SourceRecordCount.HasValue && result.FailureCount > 0)
+            var notAttempted = result.NotAttemptedCount.GetValueOrDefault();
+            if (result.SourceRecordCount.HasValue && (result.FailureCount > 0 || notAttempted > 0))
             {
                 // Exclude M2M relationship failures — SourceRecordCount only covers entity records.
                 // Exclude unresolved-lookup failures too: those records were written, without their deferred lookups.
                 var entityFailureCount = result.FailureCount
                     - result.RelationshipsFailed.GetValueOrDefault()
                     - result.UnresolvedLookupFailures.GetValueOrDefault();
-                var importedCount = result.SourceRecordCount.Value - entityFailureCount;
-                Console.Error.WriteLine($"        Source: {result.SourceRecordCount.Value:N0} | Imported: {importedCount:N0} | Failed: {entityFailureCount:N0}");
+                // Records that got no answer are neither imported nor failed.
+                var importedCount = result.SourceRecordCount.Value - entityFailureCount - notAttempted;
+                var noAnswer = notAttempted > 0 ? $" | No answer: {notAttempted:N0}" : "";
+                Console.Error.WriteLine($"        Source: {result.SourceRecordCount.Value:N0} | Imported: {importedCount:N0} | Failed: {entityFailureCount:N0}{noAnswer}");
+            }
+
+            if (notAttempted > 0)
+            {
+                Console.Error.WriteLine($"    {notAttempted:N0} record(s) got no answer from Dataverse: they may or may not have been written");
+            }
+
+            if (result.DeferredUpdatesNotAttempted.GetValueOrDefault() > 0)
+            {
+                Console.Error.WriteLine($"    {result.DeferredUpdatesNotAttempted:N0} deferred lookup update(s) got no answer from Dataverse: they may or may not have been applied");
             }
 
             if (result.UnresolvedLookupFailures.GetValueOrDefault() > 0)

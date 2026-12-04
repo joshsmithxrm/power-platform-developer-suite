@@ -661,6 +661,12 @@ unconfirmed requests are never read as a DML summary, so a SELECT cannot be flag
 notebook shows the failure as an error output above the table and the cell ends failed; the
 Data Explorer shows an error banner above the summary row.
 
+**Rows with no answer.** When Dataverse did not answer for some rows of a write (a batch that
+timed out, or a cancellation of a run of one batch at a time), the daemon returns no summary
+row: it fails the request with `Query.DmlIncomplete` or `Query.DmlCancelled`, whose message gives
+the rows written, failed and with no answer. Both are shown like any other failure of a confirmed
+request: as an error, saying the statement may have partly applied.
+
 **Notebook runs.** A cell counts as DML once the daemon has answered it with
 `Query.DmlConfirmationRequired`. When such a cell is declined, refused, cannot be confirmed,
 fails, does not succeed, has failed rows, or is cancelled through its own cell execution, the

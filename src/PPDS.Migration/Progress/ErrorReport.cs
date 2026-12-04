@@ -127,6 +127,12 @@ namespace PPDS.Migration.Progress
         public int FailureCount { get; set; }
 
         /// <summary>
+        /// Gets or sets the number of record writes and deferred lookup updates that got no answer from Dataverse:
+        /// they may or may not have been applied. Included in <see cref="TotalRecords"/>; null when there are none.
+        /// </summary>
+        public int? NotAttemptedCount { get; set; }
+
+        /// <summary>
         /// Gets or sets the total import duration.
         /// </summary>
         public TimeSpan Duration { get; set; }

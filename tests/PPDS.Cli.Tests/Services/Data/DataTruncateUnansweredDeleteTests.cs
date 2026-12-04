@@ -43,6 +43,7 @@ public class DataTruncateUnansweredDeleteTests
         fake.DeletedIds.Should().BeEmpty("Dataverse stopped at the first delete");
         result.DeletedCount.Should().Be(0, "it used to say 999");
         result.FailedCount.Should().Be(1);
+        result.NotAttemptedCount.Should().Be(999, "the deletes after the fault got no answer");
         result.RemainingCount.Should().Be(1000);
         result.StopReason.Should().Be(DataTruncateStopReason.StoppedOnError);
         TruncateCommand.ToExitCode(result).Should().Be(ExitCodes.PartialSuccess);

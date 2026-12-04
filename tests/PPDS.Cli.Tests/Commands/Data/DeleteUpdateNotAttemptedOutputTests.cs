@@ -76,7 +76,8 @@ public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
         Assert.Equal(ExitCodes.PartialSuccess, exit);
         Assert.Contains("Deleted: 0", stderr);
         Assert.Contains("Failed: 1", stderr);
-        Assert.Contains("Not attempted: 4", stderr);
+        Assert.Contains("No answer: 4 (Dataverse did not answer for these records; they may or may not have been deleted)", stderr);
+        Assert.DoesNotContain("Not attempted", stderr);
     }
 
     [Fact]
@@ -88,7 +89,7 @@ public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
         var (jsonExit, stdout, _) = await RunDeleteAsync(ids, json: true);
 
         Assert.Equal(ExitCodes.Success, textExit);
-        Assert.DoesNotContain("Not attempted", stderr);
+        Assert.DoesNotContain("No answer", stderr);
         Assert.Equal(ExitCodes.Success, jsonExit);
         using var output = JsonDocument.Parse(stdout);
         Assert.Equal(0, output.RootElement.GetProperty("notAttemptedCount").GetInt32());
@@ -107,7 +108,7 @@ public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
         Assert.DoesNotContain("Delete complete", stderr);
         // The counts so far are kept: the first batch was deleted, the other two were never answered.
         Assert.Contains("Deleted: 2", stderr);
-        Assert.Contains("Not attempted: 4", stderr);
+        Assert.Contains("No answer: 4", stderr);
         Assert.Equal(2, _fake.DeletedIds.Count);
     }
 
@@ -155,6 +156,41 @@ public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
         Assert.Equal(6, _fake.DeletedIds.Count);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Delete_FaultLeavesRecordsUnanswered_ThenCancelAfterTheLastAnswer_IsNotReportedAsCancelled(bool json)
+    {
+        // The only batch stops at its fault, leaving two records unanswered; the cancellation arrives while that answer
+        // is on its way back, after the last batch was sent. The run was not cut short by the cancellation: it is
+        // reported as complete with the no-answer records (exit 1), not as cancelled (exit 2).
+        var ids = Ids(3);
+        _fake.FailingIds.Add(ids[0]);
+        using var cts = new CancellationTokenSource();
+        _fake.BeforeAnswer = (_, _) =>
+        {
+            cts.Cancel();
+            return Task.CompletedTask;
+        };
+
+        var (exit, stdout, stderr) = await RunDeleteAsync(ids, json, cts.Token, "--batch-size", "5", "--continue-on-error", "false");
+
+        Assert.True(cts.IsCancellationRequested);
+        Assert.Equal(ExitCodes.PartialSuccess, exit);
+        if (json)
+        {
+            using var output = JsonDocument.Parse(stdout);
+            Assert.False(output.RootElement.GetProperty("cancelled").GetBoolean());
+            Assert.Equal(2, output.RootElement.GetProperty("notAttemptedCount").GetInt32());
+        }
+        else
+        {
+            Assert.Contains("Delete complete", stderr);
+            Assert.DoesNotContain("Delete cancelled.", stderr);
+            Assert.Contains("No answer: 2", stderr);
+        }
+    }
+
     [Fact]
     public async Task Update_NotAttemptedRecords_AreReported_InJsonAndText()
     {
@@ -176,7 +212,7 @@ public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
         Assert.Equal(0, output.RootElement.GetProperty("failedCount").GetInt32());
         Assert.Equal(2, output.RootElement.GetProperty("notAttemptedCount").GetInt32());
         Assert.Equal(ExitCodes.PartialSuccess, textExit);
-        Assert.Contains("Not attempted: 2", stderr);
+        Assert.Contains("No answer: 2 (Dataverse did not answer for these records; they may or may not have been updated)", stderr);
     }
 
     [Fact]
@@ -192,7 +228,7 @@ public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
         Assert.Contains("Update cancelled.", stderr);
         Assert.DoesNotContain("Update complete", stderr);
         Assert.Contains("Updated: 2", stderr);
-        Assert.Contains("Not attempted: 2", stderr);
+        Assert.Contains("No answer: 2", stderr);
     }
 
     [Fact]

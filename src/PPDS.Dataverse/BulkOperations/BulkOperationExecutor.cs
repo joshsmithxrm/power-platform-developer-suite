@@ -174,8 +174,8 @@ namespace PPDS.Dataverse.BulkOperations
             result = result with { Duration = stopwatch.Elapsed };
 
             _logger.LogInformation(
-                "CreateMultiple completed. Entity: {Entity}, Success: {Success}, Failed: {Failed}, Duration: {Duration}ms",
-                entityLogicalName, result.SuccessCount, result.FailureCount, stopwatch.ElapsedMilliseconds);
+                "CreateMultiple completed. Entity: {Entity}, Success: {Success}, Failed: {Failed}, NotAttempted: {NotAttempted}, Duration: {Duration}ms",
+                entityLogicalName, result.SuccessCount, result.FailureCount, result.NotAttemptedCount, stopwatch.ElapsedMilliseconds);
 
             return result;
         }
@@ -240,8 +240,8 @@ namespace PPDS.Dataverse.BulkOperations
             result = result with { Duration = stopwatch.Elapsed };
 
             _logger.LogInformation(
-                "UpdateMultiple completed. Entity: {Entity}, Success: {Success}, Failed: {Failed}, Duration: {Duration}ms",
-                entityLogicalName, result.SuccessCount, result.FailureCount, stopwatch.ElapsedMilliseconds);
+                "UpdateMultiple completed. Entity: {Entity}, Success: {Success}, Failed: {Failed}, NotAttempted: {NotAttempted}, Duration: {Duration}ms",
+                entityLogicalName, result.SuccessCount, result.FailureCount, result.NotAttemptedCount, stopwatch.ElapsedMilliseconds);
 
             return result;
         }
@@ -306,8 +306,8 @@ namespace PPDS.Dataverse.BulkOperations
             result = result with { Duration = stopwatch.Elapsed };
 
             _logger.LogInformation(
-                "UpsertMultiple completed. Entity: {Entity}, Success: {Success}, Failed: {Failed}, Duration: {Duration}ms",
-                entityLogicalName, result.SuccessCount, result.FailureCount, stopwatch.ElapsedMilliseconds);
+                "UpsertMultiple completed. Entity: {Entity}, Success: {Success}, Failed: {Failed}, NotAttempted: {NotAttempted}, Duration: {Duration}ms",
+                entityLogicalName, result.SuccessCount, result.FailureCount, result.NotAttemptedCount, stopwatch.ElapsedMilliseconds);
 
             return result;
         }
@@ -367,8 +367,8 @@ namespace PPDS.Dataverse.BulkOperations
             result = result with { Duration = stopwatch.Elapsed };
 
             _logger.LogInformation(
-                "DeleteMultiple completed. Entity: {Entity}, Success: {Success}, Failed: {Failed}, Duration: {Duration}ms",
-                entityLogicalName, result.SuccessCount, result.FailureCount, stopwatch.ElapsedMilliseconds);
+                "DeleteMultiple completed. Entity: {Entity}, Success: {Success}, Failed: {Failed}, NotAttempted: {NotAttempted}, Duration: {Duration}ms",
+                entityLogicalName, result.SuccessCount, result.FailureCount, result.NotAttemptedCount, stopwatch.ElapsedMilliseconds);
 
             return result;
         }
@@ -934,6 +934,8 @@ namespace PPDS.Dataverse.BulkOperations
                         SuccessCount = 0,
                         FailureCount = 0,
                         NotAttemptedCount = batch.Count,
+                        // A time-out that surfaces as a cancellation leaves the token uncancelled.
+                        WasCancelled = cancellationToken.IsCancellationRequested,
                         Errors = Array.Empty<BulkOperationError>(),
                         Duration = TimeSpan.Zero
                     };
@@ -1534,6 +1536,7 @@ namespace PPDS.Dataverse.BulkOperations
             var successCount = 0;
             var failureCount = 0;
             var notAttemptedCount = 0;
+            var wasCancelled = 0; // 0 = false, 1 = true (for thread-safe flag)
             var createdCount = 0;
             var updatedCount = 0;
             var hasUpsertCounts = 0; // 0 = false, 1 = true (for thread-safe flag)
@@ -1573,6 +1576,10 @@ namespace PPDS.Dataverse.BulkOperations
                     Interlocked.Add(ref successCount, batchResult.SuccessCount);
                     Interlocked.Add(ref failureCount, batchResult.FailureCount);
                     Interlocked.Add(ref notAttemptedCount, batchResult.NotAttemptedCount);
+                    if (batchResult.WasCancelled)
+                    {
+                        Interlocked.Exchange(ref wasCancelled, 1);
+                    }
 
                     foreach (var error in ToInputPositions(batchResult.Errors, inputOffset))
                         allErrors.Add(error);
@@ -1604,6 +1611,7 @@ namespace PPDS.Dataverse.BulkOperations
                 SuccessCount = successCount,
                 FailureCount = failureCount,
                 NotAttemptedCount = notAttemptedCount,
+                WasCancelled = wasCancelled == 1,
                 Errors = allErrors.OrderBy(e => e.Index).ToList(),
                 Duration = TimeSpan.Zero,
                 CreatedIds = allCreatedIds.Count > 0 ? allCreatedIds.ToList() : null,
@@ -1629,6 +1637,7 @@ namespace PPDS.Dataverse.BulkOperations
             var allCreatedIds = new List<Guid>();
             var successCount = 0;
             var notAttemptedCount = 0;
+            var wasCancelled = false;
             int? createdCount = null;
             int? updatedCount = null;
 
@@ -1647,6 +1656,7 @@ namespace PPDS.Dataverse.BulkOperations
 
                 successCount += batchResult.SuccessCount;
                 notAttemptedCount += batchResult.NotAttemptedCount;
+                wasCancelled |= batchResult.WasCancelled;
                 allErrors.AddRange(ToInputPositions(batchResult.Errors, inputOffset));
 
                 if (batchResult.CreatedIds != null)
@@ -1673,6 +1683,7 @@ namespace PPDS.Dataverse.BulkOperations
                 SuccessCount = successCount,
                 FailureCount = allErrors.Count,
                 NotAttemptedCount = notAttemptedCount,
+                WasCancelled = wasCancelled,
                 Errors = allErrors,
                 Duration = TimeSpan.Zero,
                 CreatedIds = allCreatedIds.Count > 0 ? allCreatedIds : null,

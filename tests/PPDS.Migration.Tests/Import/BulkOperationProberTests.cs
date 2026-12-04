@@ -456,6 +456,18 @@ public class BulkOperationProberTests
         merged.IsSuccess.Should().BeFalse();
     }
 
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    public void MergeBulkResults_KeepsWasCancelled(bool probeCancelled, bool remainingCancelled, bool expected)
+    {
+        var probe = new BulkOperationResult { SuccessCount = 1, WasCancelled = probeCancelled };
+        var remaining = new BulkOperationResult { SuccessCount = 2, NotAttemptedCount = 4, WasCancelled = remainingCancelled };
+
+        BulkOperationProber.MergeBulkResults(probe, remaining).WasCancelled.Should().Be(expected);
+    }
+
     [Fact]
     public void MergeBulkResults_AdjustsErrorIndices()
     {

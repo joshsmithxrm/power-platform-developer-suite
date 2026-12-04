@@ -77,6 +77,21 @@ namespace PPDS.Migration.Progress
         public int? UnresolvedLookupFailures { get; set; }
 
         /// <summary>
+        /// Gets or sets the number of record writes that got no answer from Dataverse (for example a batch that timed
+        /// out): they may or may not have been written, and are counted neither in <see cref="SuccessCount"/> nor in
+        /// <see cref="FailureCount"/>; <see cref="RecordsProcessed"/> includes them, and the operation is not successful.
+        /// Only populated for import operations when above zero; null otherwise.
+        /// </summary>
+        public int? NotAttemptedCount { get; set; }
+
+        /// <summary>
+        /// Gets or sets the number of deferred-lookup updates that got no answer from Dataverse: they may or may not
+        /// have been applied. Counted like <see cref="NotAttemptedCount"/>. Only populated for import operations when
+        /// above zero; null otherwise.
+        /// </summary>
+        public int? DeferredUpdatesNotAttempted { get; set; }
+
+        /// <summary>
         /// Gets or sets the number of unresolved lookups left unset instead of failing the record.
         /// Only populated for import operations; null otherwise.
         /// </summary>
