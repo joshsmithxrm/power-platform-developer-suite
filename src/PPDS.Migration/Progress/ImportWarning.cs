@@ -62,5 +62,13 @@ namespace PPDS.Migration.Progress
         /// Emitted by RelationshipProcessor when cross-environment role lookup by ID fails.
         /// </summary>
         public const string RoleMappingSkipped = "ROLE_MAPPING_SKIPPED";
+
+        /// <summary>
+        /// A deferred lookup was left unset, either because it could not be resolved and
+        /// <see cref="Import.ImportOptions.SkipUnresolvedLookups"/> is true, or, whatever that option,
+        /// because the outcome of the record's entity-phase write could not be matched to its records,
+        /// so it is not known whether the record was written. One warning per lookup.
+        /// </summary>
+        public const string UnresolvedLookupSkipped = "UNRESOLVED_LOOKUP_SKIPPED";
     }
 }
