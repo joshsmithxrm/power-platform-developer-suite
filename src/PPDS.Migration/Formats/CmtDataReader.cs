@@ -165,10 +165,12 @@ namespace PPDS.Migration.Formats
 
                 var entitySchema = schema.GetEntity(entityName);
                 var records = new List<Entity>();
+                var recordPosition = 0;
 
                 foreach (var recordElement in entityElement.Elements("records").Elements("record"))
                 {
-                    var record = ParseRecord(recordElement, entityName, entitySchema);
+                    recordPosition++;
+                    var record = ParseRecord(recordElement, entityName, entitySchema, recordPosition);
                     if (record != null)
                     {
                         records.Add(record);
@@ -237,7 +239,7 @@ namespace PPDS.Migration.Formats
             return result;
         }
 
-        private Entity? ParseRecord(XElement recordElement, string entityName, EntitySchema? entitySchema)
+        private Entity? ParseRecord(XElement recordElement, string entityName, EntitySchema? entitySchema, int recordPosition)
         {
             var idAttribute = recordElement.Attribute("id")?.Value;
             if (string.IsNullOrEmpty(idAttribute) || !Guid.TryParse(idAttribute, out var recordId))
@@ -261,7 +263,17 @@ namespace PPDS.Migration.Formats
                 var schemaField = entitySchema?.Fields.FirstOrDefault(f =>
                     f.LogicalName.Equals(fieldName, StringComparison.OrdinalIgnoreCase));
 
-                var parsedValue = ParseFieldValue(fieldValue, fieldType ?? schemaField?.Type, fieldElement);
+                var columnType = fieldType ?? schemaField?.Type;
+                object? parsedValue;
+                try
+                {
+                    parsedValue = ParseFieldValue(fieldValue, columnType, fieldElement);
+                }
+                catch (FormatException)
+                {
+                    throw CreateValueException(entityName, fieldName, columnType ?? string.Empty, recordPosition, fieldValue);
+                }
+
                 if (parsedValue != null)
                 {
                     entity[fieldName] = parsedValue;
@@ -271,6 +283,11 @@ namespace PPDS.Migration.Formats
             return entity;
         }
 
+        /// <summary>
+        /// Reads one field value by its column type. A number, yes/no, date and time, choice or id value that is not
+        /// in its type's archive format throws <see cref="FormatException"/>; the caller turns it into
+        /// <see cref="ArchiveValueFormatException"/> with the table, column and record position.
+        /// </summary>
         private object? ParseFieldValue(string? value, string? type, XElement element)
         {
             if (string.IsNullOrEmpty(value))
@@ -289,20 +306,51 @@ namespace PPDS.Migration.Formats
             return type switch
             {
                 "string" or "memo" or "nvarchar" => value,
-                "int" or "integer" or "number" => int.TryParse(value, out var i) ? i : null,
-                "bigint" => long.TryParse(value, out var l) ? l : null,
-                "decimal" or "money" => decimal.TryParse(value, NumberStyles.Any, CultureInfo.InvariantCulture, out var d) ? d : null,
-                "float" or "double" => double.TryParse(value, NumberStyles.Any, CultureInfo.InvariantCulture, out var f) ? f : null,
-                "bool" or "boolean" => value == "1" || (bool.TryParse(value, out var b) && b),
-                "datetime" => DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var dt) ? dt : null,
-                "guid" or "uniqueidentifier" => Guid.TryParse(value, out var g) ? g : null,
+                "int" or "integer" or "number" => CmtValueFormat.ParseInt32(value!),
+                "bigint" => CmtValueFormat.ParseInt64(value!),
+                "decimal" or "money" => CmtValueFormat.ParseDecimal(value!),
+                "float" or "double" => CmtValueFormat.ParseDouble(value!),
+                "bool" or "boolean" => CmtValueFormat.ParseBoolean(value!),
+                "datetime" => CmtValueFormat.ParseDateTime(value!),
+                "guid" or "uniqueidentifier" => CmtValueFormat.ParseGuid(value!),
                 "lookup" or "customer" or "owner" or "entityreference" or "partylist" => ParseEntityReference(element),
-                "optionset" or "optionsetvalue" or "picklist" => ParseOptionSetValue(value),
-                "state" or "status" => ParseOptionSetValue(value),
+                "optionset" or "optionsetvalue" or "picklist" => new OptionSetValue(CmtValueFormat.ParseInt32(value!)),
+                "state" or "status" => new OptionSetValue(CmtValueFormat.ParseInt32(value!)),
                 "file" => ParseFileColumnValue(value, element),
                 _ => value // Return as string for unknown types
             };
         }
+
+        private static ArchiveValueFormatException CreateValueException(
+            string entityName, string fieldName, string columnType, int recordPosition, string value)
+        {
+            var type = columnType.ToLowerInvariant();
+            var isId = type is "guid" or "uniqueidentifier";
+
+            // Ids stay out of the message; a long value is cut so the message stays readable.
+            string shown;
+            if (isId)
+            {
+                shown = "a value";
+            }
+            else if (value.Length <= MaxShownValueLength)
+            {
+                shown = $"'{value}'";
+            }
+            else
+            {
+                shown = $"a value of {value.Length.ToString(CultureInfo.InvariantCulture)} characters starting '{value.Substring(0, MaxShownValueLength)}'";
+            }
+
+            var message =
+                $"The data archive cannot be read: in table '{entityName}', record {recordPosition.ToString(CultureInfo.InvariantCulture)}, " +
+                $"the column '{fieldName}' ({columnType}) holds {shown}, which is not {CmtValueFormat.Describe(type)} " +
+                "No record from the archive was written. Correct the value in data.xml, then run the import again.";
+
+            return new ArchiveValueFormatException(message, entityName, fieldName, columnType, recordPosition);
+        }
+
+        private const int MaxShownValueLength = 40;
 
         private EntityReference? ParseEntityReference(XElement element)
         {
@@ -328,16 +376,6 @@ namespace PPDS.Migration.Formats
             }
 
             return new EntityReference(entityName, id) { Name = name };
-        }
-
-        private OptionSetValue? ParseOptionSetValue(string? value)
-        {
-            if (string.IsNullOrEmpty(value) || !int.TryParse(value, out var optionValue))
-            {
-                return null;
-            }
-
-            return new OptionSetValue(optionValue);
         }
 
         private static void StripFileColumnMarkers(IReadOnlyDictionary<string, IReadOnlyList<Entity>> entityData)

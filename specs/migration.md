@@ -794,6 +794,22 @@ data.zip
 </entities>
 ```
 
+#### Value formats
+
+Each `value` is written and read in one format per column type, independent of the machine's culture (#1943). `CmtDataReader` refuses an archive holding a value in another form, or a number outside its type's range, with `ArchiveValueFormatException` (`Validation.ArchiveValueInvalid`) before returning any record; the message names the table, the column and the record's position among the table's records, and repeats no id.
+
+| Column type (schema `type`) | Format | Example |
+|---|---|---|
+| `integer`, `int`, `number`, `bigint`; `picklist`, `optionsetvalue`, `optionset`, `state`, `status` | Optional sign and digits. A leading U+2212 minus sign is read as `-` (earlier PPDS versions wrote it under some cultures) | `-42` |
+| `decimal`, `money` | Optional sign, digits, at most one `.` followed by digits; no group separators or exponent | `-1234.5` |
+| `float`, `double` | As `decimal`, with an optional exponent; finite | `1E-05` |
+| `boolean`, `bool` | `True`, `False` (any case), `1`, `0` | `True` |
+| `datetime` | `yyyy-MM-ddTHH:mm:ss`, up to seven fraction digits, and a zone `Z` or `+hh:mm`/`-hh:mm`; read as that instant in UTC | `2026-01-15T09:30:00.0000000Z` |
+| `guid`, `uniqueidentifier` | 8-4-4-4-12 hexadecimal digits, optionally in braces | `00000000-0000-0000-0000-000000000001` |
+| `string`, `memo`, and types not listed | The text as written | |
+
+Lookups (`entityreference`, `lookup`, `customer`, `owner`, `partylist`) carry the id in `value` (or the element's text) and the table in `lookupentity`, as before.
+
 ### Format Interfaces
 
 | Interface | Implementation | Purpose |
