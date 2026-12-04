@@ -89,7 +89,7 @@ public class CmtDataReaderValueFormatTests
             ("decimal", "99999999999999999999999999999"),
             // Floating point: as decimal, with an optional exponent, finite.
             ("float", "1,5"), ("float", "NaN"), ("float", "Infinity"), ("float", "∞"), ("float", "1e400"),
-            ("float", "1.5e"), ("double", "1,234.5"),
+            ("float", "1.5e"), ("double", "1,234.5"), ("float", "1e-400"), ("float", "-0.5e-400"),
             // Yes/no: True, False, 1, 0.
             ("boolean", "yes"), ("boolean", "2"), ("boolean", "no"), ("boolean", " True"), ("bool", "-1"),
             // Date and time: ISO 8601 with seconds and a zone.
@@ -136,7 +136,7 @@ public class CmtDataReaderValueFormatTests
             ("integer", "−5", -5), ("bigint", "−9000000000", -9000000000L),
             ("decimal", "1.5", 1.5m), ("decimal", "-1234.5678", -1234.5678m), ("decimal", "100", 100m), ("money", "100.0000", 100.0000m),
             ("float", "1.5", 1.5d), ("float", "-1234.5", -1234.5d), ("float", "1E-05", 1E-05d), ("float", "1.5E+20", 1.5E+20d),
-            ("double", "2.5e3", 2500d),
+            ("double", "2.5e3", 2500d), ("float", "0.0", 0d), ("float", "0e-400", 0d),
             ("boolean", "True", true), ("boolean", "False", false), ("boolean", "true", true), ("bool", "1", true), ("bool", "0", false),
         };
 
@@ -255,6 +255,130 @@ public class CmtDataReaderValueFormatTests
         var ex = (await act.Should().ThrowAsync<ArchiveValueFormatException>()).Which;
         ex.Message.Should().NotContain("3333333-3333");
         Regex.IsMatch(ex.Message, "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}").Should().BeFalse();
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Ids outside id columns: lookups, record ids and many-to-many ids (#1943, review M2). Each was dropped
+    // without a word before; each now refuses the archive without repeating the id.
+    // ---------------------------------------------------------------------------------------------
+
+    public static IEnumerable<object[]> RefusedLookups()
+    {
+        var badIds = new[] { "zzz", "33333333333333333333333333333333", "(33333333-3333-3333-3333-333333333333)", " 33333333-3333-3333-3333-333333333333" };
+        foreach (var culture in new[] { "en-US", "de-DE", "sv-SE" })
+        {
+            foreach (var type in new[] { "entityreference", "lookup", "customer", "owner" })
+            {
+                foreach (var id in badIds)
+                {
+                    yield return new object[] { culture, type, id, true };
+                }
+
+                // A readable id without lookupentity names no table.
+                yield return new object[] { culture, type, "33333333-3333-3333-3333-333333333333", false };
+            }
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(RefusedLookups))]
+    public async Task Lookup_WithAnUnreadableIdOrNoTable_RefusesTheArchive(string culture, string type, string id, bool withTable)
+    {
+        await UnderCulture(culture, async () =>
+        {
+            var table = withTable ? @" lookupentity=""account""" : string.Empty;
+            var records =
+                $@"<record id=""{RecordId1}""><field name=""testfield"" value=""33333333-3333-3333-3333-333333333333"" lookupentity=""account"" /></record>" +
+                $@"<record id=""{RecordId2}""><field name=""testfield"" value=""{SecurityElement.Escape(id)}""{table} /></record>";
+            var stream = CreateRawArchive(
+                $@"<entities><entity name=""test"" displayname=""Test""><fields><field name=""testfield"" type=""{type}"" displayname=""Test Field"" /></fields></entity></entities>",
+                $@"<entities><entity name=""test""><records>{records}</records></entity></entities>");
+
+            var act = async () => await NewReader().ReadAsync(stream);
+
+            var ex = (await act.Should().ThrowAsync<ArchiveValueFormatException>()).Which;
+            ex.EntityName.Should().Be("test");
+            ex.FieldName.Should().Be("testfield");
+            ex.RecordPosition.Should().Be(2);
+            ex.Message.Should().NotContain("33333333").And.NotContain(RecordId2).And.Contain("lookupentity");
+        });
+    }
+
+    [Theory]
+    [MemberData(nameof(Cultures))]
+    public async Task Lookup_InElementContent_IsStillRead(string culture)
+    {
+        await UnderCulture(culture, async () =>
+        {
+            var stream = CreateRawArchive(
+                @"<entities><entity name=""test"" displayname=""Test""><fields><field name=""testfield"" type=""entityreference"" displayname=""Test Field"" /></fields></entity></entities>",
+                $@"<entities><entity name=""test""><records><record id=""{RecordId1}""><field name=""testfield"" lookupentity=""account"">{{33333333-3333-3333-3333-333333333333}}</field></record></records></entity></entities>");
+
+            var result = await NewReader().ReadAsync(stream);
+
+            ((EntityReference)result.EntityData["test"].Single()["testfield"]).Id.Should().Be(new Guid("33333333-3333-3333-3333-333333333333"));
+        });
+    }
+
+    [Theory]
+    [InlineData("en-US", @"id=""zz""")]
+    [InlineData("de-DE", @"id=""33333333333333333333333333333333""")]
+    [InlineData("sv-SE", @"id=""""")]
+    [InlineData("en-US", "")]
+    public async Task Record_WithAMissingOrUnreadableId_RefusesTheArchive(string culture, string idAttribute)
+    {
+        await UnderCulture(culture, async () =>
+        {
+            var records =
+                Record(RecordId1, "1.5") +
+                $@"<record {idAttribute}><field name=""testfield"" value=""2.5"" /></record>";
+            var stream = CreateArchive("decimal", records);
+
+            var act = async () => await NewReader().ReadAsync(stream);
+
+            var ex = (await act.Should().ThrowAsync<ArchiveValueFormatException>()).Which;
+            ex.EntityName.Should().Be("test");
+            ex.FieldName.Should().Be("id");
+            ex.ColumnType.Should().Be("id");
+            ex.RecordPosition.Should().Be(2);
+            ex.Message.Should().Contain("record 2").And.Contain("the record's id").And.NotContain("33333333");
+        });
+    }
+
+    public static IEnumerable<object[]> RefusedManyToMany()
+    {
+        const string good = "44444444-4444-4444-4444-444444444444";
+        foreach (var culture in new[] { "en-US", "de-DE", "sv-SE" })
+        {
+            yield return new object[] { culture, @"sourceid=""zz""", $"<targetid>{good}</targetid>", "the sourceid" };
+            yield return new object[] { culture, string.Empty, $"<targetid>{good}</targetid>", "the sourceid" };
+            yield return new object[] { culture, $@"sourceid=""{RecordId1}""", $"<targetid>{good}</targetid><targetid>44444444444444444444444444444444</targetid>", "target id 2" };
+            yield return new object[] { culture, $@"sourceid=""{RecordId1}""", "<targetid>not-an-id</targetid>", "target id 1" };
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(RefusedManyToMany))]
+    public async Task ManyToMany_WithAnUnreadableId_RefusesTheArchive(string culture, string sourceAttribute, string targets, string what)
+    {
+        await UnderCulture(culture, async () =>
+        {
+            var m2m =
+                $@"<m2mrelationship sourceid=""{RecordId1}"" targetentityname=""role"" targetentitynameidfield=""roleid"" m2mrelationshipname=""test_roles""><targetids><targetid>44444444-4444-4444-4444-444444444444</targetid></targetids></m2mrelationship>" +
+                $@"<m2mrelationship {sourceAttribute} targetentityname=""role"" targetentitynameidfield=""roleid"" m2mrelationshipname=""test_roles""><targetids>{targets}</targetids></m2mrelationship>";
+            var stream = CreateRawArchive(
+                @"<entities><entity name=""test"" displayname=""Test""><fields><field name=""testfield"" type=""string"" displayname=""Test Field"" /></fields></entity></entities>",
+                $@"<entities><entity name=""test""><records>{Record(RecordId1, "x")}</records><m2mrelationships>{m2m}</m2mrelationships></entity></entities>");
+
+            var act = async () => await NewReader().ReadAsync(stream);
+
+            var ex = (await act.Should().ThrowAsync<ArchiveValueFormatException>()).Which;
+            ex.EntityName.Should().Be("test");
+            ex.FieldName.Should().Be("test_roles");
+            ex.RecordPosition.Should().Be(2);
+            ex.Message.Should().Contain("many-to-many relationship 'test_roles', entry 2").And.Contain(what)
+                .And.NotContain("4444").And.NotContain(RecordId1);
+        });
     }
 
     [Fact]

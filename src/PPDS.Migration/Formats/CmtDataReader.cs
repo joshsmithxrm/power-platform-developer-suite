@@ -202,25 +202,43 @@ namespace PPDS.Migration.Formats
         private List<ManyToManyRelationshipData> ParseM2MRelationships(XElement element, string sourceEntityName)
         {
             var result = new List<ManyToManyRelationshipData>();
+            var position = 0;
 
             foreach (var m2mRel in element.Elements("m2mrelationship"))
             {
+                position++;
                 var sourceId = m2mRel.Attribute("sourceid")?.Value;
                 var targetEntityName = m2mRel.Attribute("targetentityname")?.Value;
                 var targetEntityPrimaryKey = m2mRel.Attribute("targetentitynameidfield")?.Value;
                 var relationshipName = m2mRel.Attribute("m2mrelationshipname")?.Value;
+                var where = $"many-to-many relationship '{relationshipName ?? string.Empty}', entry";
 
-                if (string.IsNullOrEmpty(sourceId) || !Guid.TryParse(sourceId, out var sourceGuid))
+                // An unreadable source or target id refuses the archive (#1943); before, it was skipped silently.
+                Guid sourceGuid;
+                try
                 {
-                    continue;
+                    sourceGuid = CmtValueFormat.ParseGuid(sourceId ?? string.Empty);
+                }
+                catch (FormatException)
+                {
+                    throw CreateIdException(sourceEntityName, relationshipName ?? string.Empty, "the sourceid", where, position);
                 }
 
-                var targetIdsElement = m2mRel.Element("targetids");
-                var targetIds = targetIdsElement?.Elements("targetid")
-                    .Select(e => Guid.TryParse(e.Value, out var g) ? g : (Guid?)null)
-                    .Where(g => g.HasValue)
-                    .Select(g => g!.Value)
-                    .ToList() ?? new List<Guid>();
+                var targetIds = new List<Guid>();
+                var targetPosition = 0;
+                foreach (var targetElement in m2mRel.Element("targetids")?.Elements("targetid") ?? Enumerable.Empty<XElement>())
+                {
+                    targetPosition++;
+                    try
+                    {
+                        targetIds.Add(CmtValueFormat.ParseGuid(targetElement.Value));
+                    }
+                    catch (FormatException)
+                    {
+                        throw CreateIdException(sourceEntityName, relationshipName ?? string.Empty,
+                            $"target id {targetPosition.ToString(CultureInfo.InvariantCulture)}", where, position);
+                    }
+                }
 
                 if (targetIds.Count > 0)
                 {
@@ -241,10 +259,16 @@ namespace PPDS.Migration.Formats
 
         private Entity? ParseRecord(XElement recordElement, string entityName, EntitySchema? entitySchema, int recordPosition)
         {
+            // A record without a readable id refuses the archive (#1943); before, the record was left out silently.
             var idAttribute = recordElement.Attribute("id")?.Value;
-            if (string.IsNullOrEmpty(idAttribute) || !Guid.TryParse(idAttribute, out var recordId))
+            Guid recordId;
+            try
             {
-                return null;
+                recordId = CmtValueFormat.ParseGuid(idAttribute ?? string.Empty);
+            }
+            catch (FormatException)
+            {
+                throw CreateIdException(entityName, "id", "the record's id", "record", recordPosition);
             }
 
             var entity = new Entity(entityName, recordId);
@@ -313,7 +337,8 @@ namespace PPDS.Migration.Formats
                 "bool" or "boolean" => CmtValueFormat.ParseBoolean(value!),
                 "datetime" => CmtValueFormat.ParseDateTime(value!),
                 "guid" or "uniqueidentifier" => CmtValueFormat.ParseGuid(value!),
-                "lookup" or "customer" or "owner" or "entityreference" or "partylist" => ParseEntityReference(element),
+                "lookup" or "customer" or "owner" or "entityreference" => ParseEntityReference(element, strict: true),
+                "partylist" => ParseEntityReference(element, strict: false),
                 "optionset" or "optionsetvalue" or "picklist" => new OptionSetValue(CmtValueFormat.ParseInt32(value!)),
                 "state" or "status" => new OptionSetValue(CmtValueFormat.ParseInt32(value!)),
                 "file" => ParseFileColumnValue(value, element),
@@ -325,7 +350,8 @@ namespace PPDS.Migration.Formats
             string entityName, string fieldName, string columnType, int recordPosition, string value)
         {
             var type = columnType.ToLowerInvariant();
-            var isId = type is "guid" or "uniqueidentifier";
+            var isId = type is "guid" or "uniqueidentifier" or "lookup" or "customer" or "owner" or "entityreference"
+                || LooksLikeId.IsMatch(value);
 
             // Ids stay out of the message; a long value is cut so the message stays readable.
             string shown;
@@ -352,7 +378,31 @@ namespace PPDS.Migration.Formats
 
         private const int MaxShownValueLength = 40;
 
-        private EntityReference? ParseEntityReference(XElement element)
+        // The start of an id (8 hexadecimal digits, a hyphen, 4 more), kept out of messages in any column.
+        private static readonly System.Text.RegularExpressions.Regex LooksLikeId =
+            new("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+        /// <summary>
+        /// The refusal for an id outside a column value: a record's <c>id</c>, or a many-to-many <c>sourceid</c> or
+        /// <c>targetid</c>. The id itself is never repeated.
+        /// </summary>
+        private static ArchiveValueFormatException CreateIdException(
+            string entityName, string fieldName, string what, string where, int position)
+        {
+            var message =
+                $"The data archive cannot be read: in table '{entityName}', {where} {position.ToString(CultureInfo.InvariantCulture)}, " +
+                $"{what} is missing or is not {CmtValueFormat.Describe("guid")} " +
+                "No record from the archive was written. Correct the value in data.xml, then run the import again.";
+
+            return new ArchiveValueFormatException(message, entityName, fieldName, "id", position);
+        }
+
+        /// <summary>
+        /// Reads a lookup. With <paramref name="strict"/>, an id that is not in the archive's id format or a
+        /// missing <c>lookupentity</c> throws <see cref="FormatException"/> (#1943); otherwise (party lists, #2117)
+        /// such a value is left out, as before.
+        /// </summary>
+        private static EntityReference? ParseEntityReference(XElement element, bool strict)
         {
             // CMT format: GUID is element content, entity name is lookupentity attribute
             var idValue = element.Value;  // Element content (CMT format)
@@ -364,6 +414,16 @@ namespace PPDS.Migration.Formats
 
             var entityName = element.Attribute("lookupentity")?.Value;
             var name = element.Attribute("lookupentityname")?.Value;
+
+            if (strict)
+            {
+                if (string.IsNullOrEmpty(idValue) || string.IsNullOrEmpty(entityName))
+                {
+                    throw new FormatException();
+                }
+
+                return new EntityReference(entityName, CmtValueFormat.ParseGuid(idValue!)) { Name = name };
+            }
 
             if (string.IsNullOrEmpty(idValue) || !Guid.TryParse(idValue, out var id))
             {

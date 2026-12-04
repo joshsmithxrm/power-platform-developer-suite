@@ -95,12 +95,32 @@ namespace PPDS.Migration.Formats
             if (FloatPattern.IsMatch(value)
                 && double.TryParse(value, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint | NumberStyles.AllowExponent, CultureInfo.InvariantCulture, out var result)
                 && !double.IsInfinity(result)
-                && !double.IsNaN(result))
+                && !double.IsNaN(result)
+                && !(result == 0 && HasNonZeroMantissa(value)))
             {
                 return result;
             }
 
             throw new FormatException();
+        }
+
+        // A literal such as 1e-400 underflows to 0; it is refused rather than read as a different value.
+        private static bool HasNonZeroMantissa(string value)
+        {
+            foreach (var c in value)
+            {
+                if (c == 'e' || c == 'E')
+                {
+                    break;
+                }
+
+                if (c >= '1' && c <= '9')
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         /// <summary>Reads a yes/no value: True or False in any letter case, or 1 or 0.</summary>
@@ -159,13 +179,15 @@ namespace PPDS.Migration.Formats
             "decimal" or "money" =>
                 "a decimal number in the archive format: an optional sign, digits, and at most one '.' as the decimal point followed by digits, for example -1234.5, with no spaces, group separators or exponent, within the type's range.",
             "float" or "double" =>
-                "a floating-point number in the archive format: an optional sign, digits, at most one '.' as the decimal point followed by digits, and optionally an exponent, for example -1234.5 or 1E-05, with no spaces or group separators.",
+                "a floating-point number in the archive format: an optional sign, digits, at most one '.' as the decimal point followed by digits, and optionally an exponent, for example -1234.5 or 1E-05, with no spaces or group separators, within the type's range.",
             "bool" or "boolean" =>
                 "a yes/no value in the archive format: True or False (any letter case), or 1 or 0.",
             "datetime" =>
                 "a date and time in the archive format: yyyy-MM-ddTHH:mm:ss with up to seven fraction digits and a zone, Z or +hh:mm, for example 2026-01-15T09:30:00.0000000Z.",
             "guid" or "uniqueidentifier" =>
                 "an id in the archive format: 32 hexadecimal digits in groups 8-4-4-4-12, optionally in braces.",
+            "lookup" or "customer" or "owner" or "entityreference" =>
+                "a lookup in the archive format: an id of 32 hexadecimal digits in groups 8-4-4-4-12 (optionally in braces), with the table named in lookupentity.",
             _ => "in the archive format of its type.",
         };
     }
