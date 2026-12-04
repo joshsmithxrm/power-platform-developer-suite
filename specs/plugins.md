@@ -1011,20 +1011,28 @@ Assembly and plugin type names follow the step and image rule above (#2018): one
 match selects it, none is not found, and more than one is refused with `Validation.InvalidValue` (exit 3),
 the candidate ids (each assembly's version; each plugin type's assembly name and version) in the message and
 in `Context`, before any further read or write. This covers `get`, `download`, `update` and `unregister`
-for an assembly or type, the assembly of `register type` and of `customapis register --assembly`, the type
-of `register step`, `dataproviders register` and `update`, and `customapis set-plugin`, and the daemon's
+for an assembly or type, the assembly of `register type` and of `custom-apis register --assembly`, the type
+of `register step`, `data-providers register` and `update`, and `custom-apis set-plugin`, and the daemon's
 `plugins/registerAssembly` and `customApis/setPlugin`. `register type`, `register step`,
-`customapis register --assembly` and `customapis set-plugin --plugin` also take an id. `customapis
-set-plugin --assembly` narrows the type lookup to types in that assembly, in the query itself.
+`custom-apis register --assembly` and `custom-apis set-plugin --plugin` also take an id. `custom-apis
+set-plugin --assembly` narrows the type lookup to types in that assembly, in the query itself. A Custom API
+nested under an assembly in a `deploy` configuration looks its plug-in type up in that assembly only; a
+root-level one searches every assembly and is refused when the name matches more than one type.
+
+`plugins register type` looks for the type by name inside its assembly, and `plugins register step` and the
+daemon's `plugins/registerStep` look for an existing step by name on its plug-in type. A name two existing
+records share there is refused the same way instead of updating the first. `deploy` is unchanged here: it
+already refused a type name its assembly holds twice (`Operation.Duplicate`) and matches steps by identity,
+not by name.
 
 `deploy`, `diff`, `clean`, `register assembly` and `update assembly` select the registered assembly by
 name only: no match creates it (`deploy`, `register assembly`) or reports it missing, one match is the
-assembly updated or compared, and more than one (for example side-by-side versions) is refused before the
-upload. The version in the file is not used to choose between them. `deploy` reports the refusal for that
-assembly (`errorCode` `Validation.InvalidValue`, exit 1) as it reports any per-assembly failure; assemblies
-earlier in the same configuration have already been processed. When a deploy or `register assembly`
-registers a type or a step by name inside one assembly or plugin type, a name two existing records share in
-that scope is refused the same way instead of updating the first.
+assembly updated or compared, and more than one is refused before the upload. The version in the file is
+not used to choose between them, so while two versions of one assembly are registered side by side these
+commands always refuse that name; a single version can still be read, downloaded or unregistered by its id
+(`plugins get|download|unregister assembly <id>`). `deploy` reports the refusal for that assembly
+(`errorCode` `Validation.InvalidValue`, exit 2) as it reports any per-assembly failure; assemblies earlier
+in the same configuration have already been processed.
 
 `ppds_plugins_get` refuses an ambiguous assembly, plugin type or package name the same way. A package name
 first matches the unique name, then the display name, as in the CLI; `ppds plugins get package` keeps its
@@ -1032,7 +1040,7 @@ earlier `Operation.Duplicate` refusal.
 
 | ID | Criterion | Test | Status |
 |----|-----------|------|--------|
-| AC-142 | An assembly, plugin type or (MCP) package name that matches more than one record is refused with `Validation.InvalidValue` (exit 3; per assembly with exit 1 in `deploy`), candidate ids with assembly versions in message and `Context`, before any write, by every command and daemon method that takes one; one match acts on it, none is not found; `customapis set-plugin --assembly` narrows the type query; types and steps registered by name within one assembly or type refuse a shared name (#2018). | `AssemblyTypeEndpointNameResolutionTests` (each assembly and type command with two, one and no matches, `diff` and `deploy` including dry run); `PluginRegistrationServiceTests.UpsertStepAsync_LegacyNullIdentity_NameSharedByTwoSteps_IsRefusedAndNothingIsWritten`, `UpsertPluginTypeAsync_NameSharedByTwoTypesInTheAssembly_IsRefusedAndNothingIsWritten`; `PluginReconciliationWriteTests.Rpc_RegisterAssembly_NameMatchingTwoAssemblies_IsRefusedBeforeAnyWrite`, `Rpc_SetPlugin_AmbiguousPluginTypeName_IsReportedWithItsCodeAndCandidates`; `CustomApiServiceTests.SetPlugin_*`; `PluginsGetToolTests` (assembly, type and package by name with two, one and no matches) | Passed offline; live behaviour unobserved |
+| AC-142 | An assembly, plugin type or (MCP) package name that matches more than one record is refused with `Validation.InvalidValue` (exit 3; per assembly with exit 2 in `deploy`), candidate ids with assembly versions in message and `Context`, before any write, by every command and daemon method that takes one; one match acts on it, none is not found; `custom-apis set-plugin --assembly` and a deploy configuration's nesting narrow the type lookup to that assembly; `register type`, `register step` and `plugins/registerStep` refuse a type or step name shared within the assembly or type (#2018). | `AssemblyTypeEndpointNameResolutionTests` (each assembly and type command with two, one and no matches; `diff`, `deploy` with and without dry run, `clean`; deploy Custom API lookup); `PluginRegistrationServiceTests.UpsertStepAsync_LegacyNullIdentity_NameSharedByTwoSteps_IsRefusedAndNothingIsWritten`, `UpsertPluginTypeAsync_NameSharedByTwoTypesInTheAssembly_IsRefusedAndNothingIsWritten`; `PluginReconciliationWriteTests.Rpc_RegisterAssembly_NameMatchingTwoAssemblies_IsRefusedBeforeAnyWrite`, `Rpc_RegisterAssembly_NameMatchingOneOrNoAssembly_UpdatesItOrCreatesOne`, `Rpc_RegisterStep_NameSharedByTwoStepsOnTheType_IsRefusedWithCandidatesBeforeAnyWrite`, `Rpc_SetPlugin_AmbiguousPluginTypeName_IsReportedWithItsCodeAndCandidates`; `CustomApiServiceTests.SetPlugin_*`; `PluginsGetToolTests` (assembly, type and package by name with two, one and no matches) | Passed offline; live behaviour unobserved |
 
 ---
 

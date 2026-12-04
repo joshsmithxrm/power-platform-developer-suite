@@ -351,7 +351,18 @@ public partial class RpcMethodHandler
             stepConfig.ExecutionOrder = executionOrder;
             stepConfig.PreserveLegacyPlaceholders();
             stepConfig.ResetFields = resetFields?.ToList() ?? [];
-            var stepId = await registrationService.UpsertStepAsync(typeId, eventHandlerType, stepConfig, messageId, filterId, solutionName, cancellationToken: ct);
+            Guid stepId;
+            try
+            {
+                stepId = await registrationService.UpsertStepAsync(typeId, eventHandlerType, stepConfig, messageId, filterId, solutionName, cancellationToken: ct);
+            }
+            catch (PpdsException ex) when (ex.ErrorCode == ErrorCodes.Validation.InvalidValue)
+            {
+                // GH #2018: a step name two steps on this event handler share is refused before any
+                // write. Pass the refusal on with its code and candidate ids instead of the redacted
+                // internal error, so the caller can update the one it means by id.
+                throw MapPpdsToRpcException(ex);
+            }
 
             return new PluginsRegisterResponse { Id = stepId.ToString() };
         }, cancellationToken);

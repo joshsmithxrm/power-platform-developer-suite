@@ -56,7 +56,7 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
     public static TheoryData<string> AssemblyCommands => new()
     {
         "unregister assembly", "get assembly", "download assembly", "update assembly", "register assembly",
-        "register type", "customapis register", "plugins clean"
+        "register type", "custom-apis register", "plugins clean"
     };
 
     [Theory]
@@ -78,7 +78,7 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
 
     public static TheoryData<string> AssemblyLookupCommands => new()
     {
-        "unregister assembly", "get assembly", "download assembly", "update assembly", "register type", "customapis register"
+        "unregister assembly", "get assembly", "download assembly", "update assembly", "register type", "custom-apis register"
     };
 
     [Theory]
@@ -157,7 +157,7 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
         var customApis = new Mock<ICustomApiService>(MockBehavior.Strict);
         using var output = new StringWriter();
 
-        var exit = await RunAssemblyCommandAsync("customapis register", AssemblyName, Provider(registration.Object, customApis.Object), output);
+        var exit = await RunAssemblyCommandAsync("custom-apis register", AssemblyName, Provider(registration.Object, customApis.Object), output);
 
         Assert.Equal(ExitCodes.InvalidArguments, exit);
         var message = AssertError(output, ErrorCodes.Validation.InvalidValue);
@@ -198,7 +198,7 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
                 .AddSingleton(customApis.Object).BuildServiceProvider()),
             outputWriter: new JsonOutputWriter(output));
 
-        // Deploy reports each assembly's failure in its result and exits 1 when any assembly failed.
+        // Deploy reports each assembly's failure in its result and exits 2 (Failure) when any assembly failed.
         Assert.Equal(ExitCodes.Failure, exit);
         using var document = JsonDocument.Parse(output.ToString());
         var assembly = document.RootElement.GetProperty("data")[0];
@@ -208,14 +208,157 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
         Assert.Empty(customApis.Invocations);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task Deploy_DryRun_AssemblyNameMatchingOneOrNoAssembly_PlansWithoutARefusal(int matches)
+    {
+        var client = matches == 1 ? ClientReturning(Assembly(AssemblyV1, "1.0.0.0")) : ClientReturning();
+        var customApis = new Mock<ICustomApiService>(MockBehavior.Strict);
+        using var output = new StringWriter();
+
+        var exit = await DeployCommand.ExecuteAsync(WriteConfig(new PluginRegistrationConfig { Assemblies = [AssemblyConfig()] }),
+            null, null, null, clean: false, dryRun: true, Json, CancellationToken.None,
+            _ => Task.FromResult(new ServiceCollection()
+                .AddSingleton<IPluginRegistrationService>(RealRegistration(client))
+                .AddSingleton(customApis.Object).BuildServiceProvider()),
+            outputWriter: new JsonOutputWriter(output));
+
+        Assert.True(exit == ExitCodes.Success, output.ToString());
+        using var document = JsonDocument.Parse(output.ToString());
+        var assembly = document.RootElement.GetProperty("data")[0];
+        Assert.True(assembly.GetProperty("success").GetBoolean(), output.ToString());
+        AssertOnlyReads(client);
+    }
+
+    [Fact]
+    public async Task Deploy_AssemblyNameMatchingOneAssembly_UpdatesThatAssembly()
+    {
+        var client = ClientReturning(Assembly(AssemblyV1, "1.0.0.0"));
+        client.Setup(c => c.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>())).ReturnsAsync(First);
+        var customApis = new Mock<ICustomApiService>(MockBehavior.Strict);
+        using var output = new StringWriter();
+
+        await DeployCommand.ExecuteAsync(WriteConfig(new PluginRegistrationConfig { Assemblies = [AssemblyConfig()] }),
+            null, null, null, clean: false, dryRun: false, Json, CancellationToken.None,
+            _ => Task.FromResult(new ServiceCollection()
+                .AddSingleton<IPluginRegistrationService>(RealRegistration(client))
+                .AddSingleton(customApis.Object).BuildServiceProvider()),
+            outputWriter: new JsonOutputWriter(output));
+
+        // The upload goes to the one matching assembly; no assembly is created.
+        client.Verify(c => c.UpdateAsync(It.Is<Entity>(e => e.LogicalName == PluginAssembly.EntityLogicalName && e.Id == AssemblyV1),
+            It.IsAny<CancellationToken>()), Times.Once);
+        client.Verify(c => c.CreateAsync(It.Is<Entity>(e => e.LogicalName == PluginAssembly.EntityLogicalName),
+            It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    // GH #2018: a Custom API nested under an assembly looks its plug-in type up in that assembly only, so the
+    // same type name in another assembly or version does not make it ambiguous; a root-level one searches all.
+    [Fact]
+    public async Task Deploy_CustomApis_NestedApiLooksUpItsTypeInItsOwnAssembly_RootApiSearchesAll()
+    {
+        var registration = new Mock<IPluginRegistrationService>(MockBehavior.Loose);
+        registration.Setup(s => s.UpsertAssemblyAsync(AssemblyName, It.IsAny<byte[]>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AssemblyV1);
+        registration.Setup(s => s.ListTypesForAssemblyAsync(AssemblyV1, It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        registration.Setup(s => s.UpsertPluginTypeAsync(AssemblyV1, TypeName, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(First);
+        registration.Setup(s => s.GetPluginTypeByNameAsync(TypeName, AssemblyName, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PluginTypeInfo { Id = First, TypeName = TypeName });
+        registration.Setup(s => s.GetPluginTypeByNameAsync("Contoso.Root.Plugin", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PluginTypeInfo { Id = Second, TypeName = "Contoso.Root.Plugin" });
+        var customApis = new Mock<ICustomApiService>(MockBehavior.Loose);
+        customApis.Setup(s => s.RegisterAsync(It.IsAny<CustomApiRegistration>(), It.IsAny<PPDS.Cli.Infrastructure.Progress.IProgressReporter?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Guid.NewGuid());
+        var assembly = AssemblyConfig();
+        assembly.CustomApis = [new CustomApiConfig { UniqueName = "contoso_Nested", PluginTypeName = TypeName }];
+        var config = new PluginRegistrationConfig
+        {
+            Assemblies = [assembly],
+            CustomApis = [new CustomApiConfig { UniqueName = "contoso_Root", PluginTypeName = "Contoso.Root.Plugin" }]
+        };
+        using var output = new StringWriter();
+
+        var exit = await DeployCommand.ExecuteAsync(WriteConfig(config),
+            null, null, null, clean: false, dryRun: false, Json, CancellationToken.None,
+            Provider(registration.Object, customApis.Object), outputWriter: new JsonOutputWriter(output));
+
+        Assert.True(exit == ExitCodes.Success, output.ToString());
+        registration.Verify(s => s.GetPluginTypeByNameAsync(TypeName, AssemblyName, It.IsAny<CancellationToken>()), Times.Once);
+        registration.Verify(s => s.GetPluginTypeByNameAsync(TypeName, It.IsAny<CancellationToken>()), Times.Never);
+        registration.Verify(s => s.GetPluginTypeByNameAsync("Contoso.Root.Plugin", It.IsAny<CancellationToken>()), Times.Once);
+        customApis.Verify(s => s.RegisterAsync(It.Is<CustomApiRegistration>(r => r.PluginTypeId == First),
+            It.IsAny<PPDS.Cli.Infrastructure.Progress.IProgressReporter?>(), It.IsAny<CancellationToken>()), Times.Once);
+        customApis.Verify(s => s.RegisterAsync(It.Is<CustomApiRegistration>(r => r.PluginTypeId == Second),
+            It.IsAny<PPDS.Cli.Infrastructure.Progress.IProgressReporter?>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    // GH #2018: the custom API's type lookup refuses a type name its assembly holds twice; deploy reports the
+    // refusal rather than registering the API against either type.
+    [Fact]
+    public async Task Deploy_CustomApis_TypeNameMatchingTwoTypes_IsRefusedAndTheApiIsNotRegistered()
+    {
+        var registration = new Mock<IPluginRegistrationService>(MockBehavior.Loose);
+        registration.Setup(s => s.GetPluginTypeByNameAsync("Contoso.Root.Plugin", It.IsAny<CancellationToken>()))
+            .ThrowsAsync(PluginNameAmbiguity.Create("Plugin type", "Contoso.Root.Plugin",
+                [(First, First.ToString()), (Second, Second.ToString())], moreRecords: false));
+        var customApis = new Mock<ICustomApiService>(MockBehavior.Strict);
+        var config = new PluginRegistrationConfig
+        {
+            CustomApis = [new CustomApiConfig { UniqueName = "contoso_Root", PluginTypeName = "Contoso.Root.Plugin" }]
+        };
+        using var output = new StringWriter();
+
+        var exit = await DeployCommand.ExecuteAsync(WriteConfig(config),
+            null, null, null, clean: false, dryRun: false, Json, CancellationToken.None,
+            Provider(registration.Object, customApis.Object), outputWriter: new JsonOutputWriter(output));
+
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
+        Assert.Empty(customApis.Invocations);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task Diff_AssemblyNameMatchingOneOrNoAssembly_IsNotRefused(int matches)
+    {
+        var client = matches == 1
+            ? ClientReturning(Assembly(AssemblyV1, "1.0.0.0"), Type(First, AssemblyV1, "1.0.0.0"))
+            : ClientReturning();
+
+        var (exit, output, _) = await PluginDiffReconciliationTests.Invoke(RealRegistration(client),
+            JsonSerializer.Serialize(new PluginRegistrationConfig { Assemblies = [AssemblyConfig()] }), json: true);
+
+        // One match is compared (no drift: the type is there with no steps); no match is reported as missing
+        // (drift, exit 1).
+        Assert.True(exit == (matches == 1 ? ExitCodes.Success : ExitCodes.PartialSuccess), $"exit {exit}: {output}");
+        if (matches == 0)
+            Assert.Contains("\"assemblyMissing\":true", output);
+        Assert.DoesNotContain(ErrorCodes.Validation.InvalidValue, output);
+        AssertOnlyReads(client);
+    }
+
+    [Fact]
+    public async Task PluginsClean_AssemblyNameMatchingNothing_ReportsItMissingAndDeletesNothing()
+    {
+        var client = ClientReturning();
+        using var output = new StringWriter();
+
+        var exit = await RunAssemblyCommandAsync("plugins clean", AssemblyName, Provider(client), output);
+
+        Assert.True(exit == ExitCodes.Success, output.ToString());
+        AssertOnlyReads(client);
+    }
+
     #endregion
 
     #region Plug-in type names
 
     private static readonly string[] TypeCommandNames =
     [
-        "unregister type", "get type", "register step", "dataproviders register", "dataproviders update",
-        "customapis set-plugin", "customapis set-plugin --assembly"
+        "unregister type", "get type", "register step", "data-providers register", "data-providers update",
+        "custom-apis set-plugin", "custom-apis set-plugin --assembly"
     ];
 
     public static TheoryData<string> TypeCommands => new(TypeCommandNames);
@@ -248,7 +391,7 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
         var exit = await RunTypeCommandAsync(command, TypeName, client, output);
 
         // set-plugin reports a missing type with its own code, CustomApi.PluginTypeNotFound, as before.
-        var expected = command.StartsWith("customapis set-plugin", StringComparison.Ordinal)
+        var expected = command.StartsWith("custom-apis set-plugin", StringComparison.Ordinal)
             ? ExceptionMapper.ToExitCode(new PpdsException(ErrorCodes.CustomApi.PluginTypeNotFound, "not found"))
             : ExitCodes.NotFoundError;
         Assert.Equal(expected, exit);
@@ -278,7 +421,7 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
         var client = ClientReturning(Type(First, AssemblyV1, "1.0.0.0"), CustomApi());
         using var output = new StringWriter();
 
-        var exit = await RunTypeCommandAsync("customapis set-plugin --assembly", TypeName, client, output, allowWrites: true);
+        var exit = await RunTypeCommandAsync("custom-apis set-plugin --assembly", TypeName, client, output, allowWrites: true);
 
         Assert.Equal(ExitCodes.Success, exit);
         var typeQuery = client.Invocations.SelectMany(i => i.Arguments).OfType<QueryExpression>()
@@ -381,7 +524,7 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
             "update assembly" => UpdateCommand.ExecuteAssemblyUpdateAsync(nameOrId, AssemblyFile(), null, null, null, Json, token, provider, writer),
             "register assembly" => RegisterCommand.ExecuteAssemblyAsync(AssemblyFile(), null, null, null, Json, token, provider, writer),
             "register type" => RegisterCommand.ExecuteTypeAsync(nameOrId, TypeName, null, null, null, Json, token, provider, writer),
-            "customapis register" => CustomApiRegisterCommand.ExecuteAsync("contoso_Api", TypeName, nameOrId, null, null, null, null,
+            "custom-apis register" => CustomApiRegisterCommand.ExecuteAsync("contoso_Api", TypeName, nameOrId, null, null, null, null,
                 false, false, null, null, null, null, Json, token, provider, writer),
             "plugins clean" => CleanCommand.ExecuteAsync(WriteConfig(new PluginRegistrationConfig { Assemblies = [AssemblyConfig()] }),
                 null, null, dryRun: false, Json, token, provider, outputWriter: writer),
@@ -411,12 +554,12 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
             "get type" => GetCommand.ExecuteAsync("type", nameOrId, null, null, Json, token, provider, writer),
             "register step" => RegisterCommand.ExecuteStepAsync(nameOrId, "Update", "account", "PostOperation", "Sync", 1, null, null, null,
                 "pluginType", null, null, null, Json, null, token, provider, writer),
-            "dataproviders register" => DataProviderRegisterCommand.ExecuteAsync("Contoso provider", Guid.NewGuid().ToString(), nameOrId,
+            "data-providers register" => DataProviderRegisterCommand.ExecuteAsync("Contoso provider", Guid.NewGuid().ToString(), nameOrId,
                 null, null, null, null, null, null, Json, token, provider, writer),
-            "dataproviders update" => DataProviderUpdateCommand.ExecuteAsync("Contoso provider", nameOrId, null, null, null, null,
+            "data-providers update" => DataProviderUpdateCommand.ExecuteAsync("Contoso provider", nameOrId, null, null, null, null,
                 null, null, Json, token, provider, writer),
-            "customapis set-plugin" => SetPluginCommand.ExecuteAsync("contoso_Api", nameOrId, null, false, null, null, Json, token, provider, writer),
-            "customapis set-plugin --assembly" => SetPluginCommand.ExecuteAsync("contoso_Api", nameOrId, AssemblyName, false, null, null, Json, token, provider, writer),
+            "custom-apis set-plugin" => SetPluginCommand.ExecuteAsync("contoso_Api", nameOrId, null, false, null, null, Json, token, provider, writer),
+            "custom-apis set-plugin --assembly" => SetPluginCommand.ExecuteAsync("contoso_Api", nameOrId, AssemblyName, false, null, null, Json, token, provider, writer),
             _ => throw new InvalidOperationException(command)
         };
     }
