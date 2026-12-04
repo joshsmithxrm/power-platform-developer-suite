@@ -5,6 +5,7 @@ using Microsoft.Xrm.Sdk.Query;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Progress;
 using PPDS.Cli.Infrastructure.Safety;
+using PPDS.Cli.Plugins.Registration;
 using PPDS.Dataverse.Generated;
 using PPDS.Dataverse.Pooling;
 
@@ -85,6 +86,21 @@ public sealed class ServiceEndpointService : IServiceEndpointService
     /// <inheritdoc />
     public async Task<ServiceEndpointInfo?> GetByNameAsync(string name, CancellationToken cancellationToken = default)
     {
+        var results = await QueryByNameAsync(name, cancellationToken);
+        if (results.Entities.Count <= 1 && !results.MoreRecords)
+            return results.Entities.FirstOrDefault() is { } entity ? MapToInfo(entity) : null;
+
+        // A duplicate name can come from the Plugin Registration Tool, the SDK or a solution import. Refuse it
+        // rather than act on whichever row Dataverse returned first (GH #2018).
+        throw PluginNameAmbiguity.Create(
+            "Service endpoint",
+            name,
+            results.Entities.Select(e => (e.Id, DescribeCandidate(MapToInfo(e)))).ToList(),
+            results.MoreRecords);
+    }
+
+    private async Task<EntityCollection> QueryByNameAsync(string name, CancellationToken cancellationToken)
+    {
         var query = BuildListQuery();
         query.Criteria.AddCondition(
             ServiceEndpoint.Fields.Name,
@@ -92,9 +108,11 @@ public sealed class ServiceEndpointService : IServiceEndpointService
             name);
 
         await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
-        var results = await RetrieveMultipleAsync(query, client, cancellationToken);
-        return results.Entities.FirstOrDefault() is { } entity ? MapToInfo(entity) : null;
+        return await RetrieveMultipleAsync(query, client, cancellationToken);
     }
+
+    private static string DescribeCandidate(ServiceEndpointInfo endpoint)
+        => string.IsNullOrEmpty(endpoint.ContractType) ? endpoint.Id.ToString() : $"{endpoint.Id} ({endpoint.ContractType})";
 
     #endregion
 
@@ -346,8 +364,9 @@ public sealed class ServiceEndpointService : IServiceEndpointService
 
     private async Task EnsureNameAvailableAsync(string name, CancellationToken cancellationToken)
     {
-        var existing = await GetByNameAsync(name, cancellationToken);
-        if (existing is not null)
+        // Any match, one or several, makes the name unavailable; this check never selects a record.
+        var existing = await QueryByNameAsync(name, cancellationToken);
+        if (existing.Entities.Count > 0)
         {
             throw new PpdsException(
                 ErrorCodes.ServiceEndpoint.NameInUse,

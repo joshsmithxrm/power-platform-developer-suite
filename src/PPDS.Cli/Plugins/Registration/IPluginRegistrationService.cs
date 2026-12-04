@@ -126,6 +126,10 @@ public interface IPluginRegistrationService
     /// </summary>
     /// <param name="name">The assembly name.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
+    /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
+    /// <c>Validation.InvalidValue</c> when the name matches more than one assembly; the message lists each
+    /// candidate's id and version.
+    /// </exception>
     Task<PluginAssemblyInfo?> GetAssemblyByNameAsync(
         string name,
         CancellationToken cancellationToken = default);
@@ -162,6 +166,10 @@ public interface IPluginRegistrationService
     /// </summary>
     /// <param name="nameOrId">The plugin type name or ID.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
+    /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
+    /// <c>Validation.InvalidValue</c> when a name matches more than one plugin type; the message lists each
+    /// candidate's id, assembly and assembly version.
+    /// </exception>
     Task<PluginTypeInfo?> GetPluginTypeByNameOrIdAsync(
         string nameOrId,
         CancellationToken cancellationToken = default);
@@ -229,9 +237,29 @@ public interface IPluginRegistrationService
     /// </summary>
     /// <param name="typeName">The fully qualified type name.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
+    /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
+    /// <c>Validation.InvalidValue</c> when the name matches more than one plugin type; the message lists each
+    /// candidate's id, assembly and assembly version.
+    /// </exception>
     Task<PluginTypeInfo?> GetPluginTypeByNameAsync(
         string typeName,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Gets a plugin type by its fully qualified type name, considering only types in an assembly of the given
+    /// name when <paramref name="assemblyName"/> is set.
+    /// </summary>
+    /// <param name="typeName">The fully qualified type name.</param>
+    /// <param name="assemblyName">The assembly name that narrows the lookup, or null for every assembly.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
+    /// <c>Validation.InvalidValue</c> when more than one plugin type still matches; the message lists each
+    /// candidate's id, assembly and assembly version.
+    /// </exception>
+    Task<PluginTypeInfo?> GetPluginTypeByNameAsync(
+        string typeName,
+        string? assemblyName,
+        CancellationToken cancellationToken);
 
     /// <summary>
     /// Gets a processing step by its display name.
