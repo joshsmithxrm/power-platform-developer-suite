@@ -60,6 +60,7 @@ public static class ExceptionMapper
 
             // Validation/argument errors
             PPDS.Auth.Profiles.EnvironmentConfigFileException => ExitCodes.InvalidArguments,
+            PPDS.Migration.Formats.SchemaAttributeException => ExitCodes.InvalidArguments,
             ArgumentException => ExitCodes.InvalidArguments,
             ConfigurationException => ExitCodes.InvalidArguments,
 
@@ -135,6 +136,10 @@ public static class ExceptionMapper
             // The environments file holds a value PPDS cannot read (#1829)
             PPDS.Auth.Profiles.EnvironmentConfigFileException fileEx =>
                 (fileEx.ErrorCode, fileEx.Field),
+
+            // A migration schema holds a per-table or per-field setting PPDS cannot read (#2081)
+            PPDS.Migration.Formats.SchemaAttributeException schemaEx =>
+                (schemaEx.ErrorCode, schemaEx.AttributeName),
 
             // Configuration exceptions
             ConfigurationException configEx =>

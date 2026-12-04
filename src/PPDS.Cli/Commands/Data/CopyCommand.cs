@@ -223,6 +223,9 @@ public static class CopyCommand
                 return ExitCodes.InvalidArguments;
             }
 
+            // Refuse a schema setting PPDS cannot read before signing in to either environment (#2081)
+            await SchemaAttributeRefusal.CheckSchemaFileAsync(schema.FullName, cancellationToken);
+
             tempDataFile = Path.Combine(tempDirectory, $"ppds-copy-{Guid.NewGuid():N}.zip");
 
             // Create source service provider - factory handles environment resolution
@@ -350,6 +353,11 @@ public static class CopyCommand
             Console.Error.WriteLine();
             Console.Error.WriteLine(ex.Message);
             return ExitCodes.Failure;
+        }
+        catch (SchemaAttributeException ex)
+        {
+            // The schema holds a setting PPDS cannot read; nothing was exported or imported (#2081)
+            return SchemaAttributeRefusal.Report(ex, outputFormat, debug);
         }
         catch (Exception ex)
         {

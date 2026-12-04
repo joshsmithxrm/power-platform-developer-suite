@@ -298,6 +298,17 @@ The schema `<entity>` element supports an optional `importMode` attribute:
 
 When not specified, falls back to `ImportOptions.Mode`. The `skip` mode is a PPDS extension not present in CMT (CMT uses `skipupdate` and `forcecreate` boolean attributes; we normalize to a single enum).
 
+#### Reading per-table and per-field settings
+
+The settings whose misreading changes what is written are read strictly, from a schema file and from the `data_schema.xml` of a data archive alike (`CmtSchemaReader`, which `CmtDataReader` uses): `importMode`, `disableplugins` and `etc` on `<entity>`, and `dateMode` on `<field>`.
+
+- **Value.** Read in any case, with surrounding white space ignored (`importMode=" SKIP "` is `skip`). Any other value is refused, an empty one included: `importMode="skipp"`, `importMode=""`, `disableplugins="ture"`, `dateMode="relativ"`, `etc="1x"`. An empty `etc` is read as no code, as before. Each attribute is checked wherever it is written, whether or not the import uses it (`etc` is checked also on a table that does not disable plugins).
+- **Name.** Read only as spelled above. A name that differs from one of them only by case (`importmode`, `ImportMode`, `disablePlugins`, `datemode`, `ETC`) is refused, with the spelling PPDS reads; it is not ignored and not read as the known attribute.
+- **Unknown attributes.** Any other attribute (CMT's `skipupdate`, `forcecreate` or `updateCompare`, an attribute of a later version, an attribute in another XML namespace) is ignored, as before. No other near-miss is matched.
+- **Refusal.** `SchemaAttributeException` (code `Validation.SchemaAttributeInvalid`), thrown while the schema is read, before any record is exported or imported. The message names the table (and the field for `dateMode`), the attribute as written, the spelling PPDS reads, the accepted values and the file that was read (the schema file's path, or the archive's schema entry and, when known, the archive's path). The CLI reports it as that coded error with exit code 3 from `data export`, `data import`, `data copy`, `data analyze` and `schema compare --data`; `data export`, `data copy` and `data import` read the schema (for an archive, only its schema entry, with `CmtDataReader.ReadSchemaAsync`) before they sign in. The TUI Data Migration screen shows the message.
+
+Accepted values: `importMode` `create`, `update`, `upsert`, `skip`; `disableplugins` `true`, `false`, `1`, `0`, `yes`, `no`; `dateMode` `absolute`, `relative`, `relativeDaily`, `relativeExact`; `etc` a whole number. Files written by `CmtSchemaWriter` and `CmtDataWriter`, and CMT files, use only these forms and read as before.
+
 ### Owner Impersonation
 
 When `ImportOptions.ImpersonateOwners = true` and `UserMappings` is provided:
@@ -423,8 +434,10 @@ The `MigrationScreen` provides an interactive Terminal.Gui interface for configu
 | Output path | Must be valid file path | `ArgumentException` |
 | Import data | Must have schema and entity data | `InvalidDataException` |
 | Target environment | Must have entities defined | `SchemaMismatchException` |
-| `importMode` attribute | Must be `create`, `update`, `upsert`, or `skip` | `InvalidDataException` |
-| `dateMode` attribute | Must be `absolute`, `relative`, `relativeDaily`, or `relativeExact` | `InvalidDataException` |
+| `importMode` attribute | Must be `create`, `update`, `upsert`, or `skip` (any case, surrounding white space ignored); empty is refused; a name differing only by case is refused | `SchemaAttributeException` |
+| `dateMode` attribute | Must be `absolute`, `relative`, `relativeDaily`, or `relativeExact` (same rules) | `SchemaAttributeException` |
+| `disableplugins` attribute | Must be `true`, `false`, `1`, `0`, `yes`, or `no` (same rules) | `SchemaAttributeException` |
+| `etc` attribute | A whole number when not empty; a name differing only by case is refused | `SchemaAttributeException` |
 | `ImpersonateOwners` | Requires `UserMappings` to be set | `InvalidOperationException` |
 
 ---
@@ -487,6 +500,7 @@ The `MigrationScreen` provides an interactive Terminal.Gui interface for configu
 | AC-52 | Empty `<filter>` element in schema produces warning via progress message | `ParallelExporterFilterFeedbackTests.SummarizeFilter_EmptyFilter_ReturnsNoConditionsMessage` | ✅ |
 | AC-53 | An opt-in positive per-entity export row cap skips count/partition reads, bounds each sequential request by remaining rows, requires a nonempty cookie before continuation, fails closed on row/paging overflow or any entity failure before artifact writing, and rejects declared relationship/binary expansion and fragment-based projection/join expansion before any pool access; CLI parsing preserves the unlimited default and rejects nonpositive caps. | `ParallelExporterBoundedTests.BoundedPagingHonorsRemainingBudget`, `BoundedContinuationWithoutCookieIsRefusedBeforeNextQuery`, `BoundedFilterExpansionRejectedBeforePoolAccess`, `BoundedFailureNeverWritesArtifact`, `OneBoundedEntityFailurePreventsAllWriting`, `BoundedFailureDoesNotInvokeJsonWriter`, `RowBudgetIsPerEntity`, `ExpansionRejectedBeforePoolAccess`; `ExportCommandTests.Parse_MaxRecordsPerEntity_ValidatesPositiveNullableCap` | ✅ |
 | AC-54 | An unresolved deferred lookup fails its record by default (no deferred update sent for it, error in the result, `Success=false`, CLI exit 2; a lookup to a record that a filter skipped or whose first write failed is unresolved too; a record the import did not write gets no deferred update, and one whose write could not be attributed has each deferred lookup listed as a warning; with `ContinueOnError=false` no deferred lookup is written); with `SkipUnresolvedLookups=true` only that lookup is left unset and each one is listed and counted; entity-phase lookups are sent with the source ID whatever the option; `data import` and `data copy` default `--skip-unresolved-lookups` to off | `UnresolvedLookupTests`, `UnresolvedLookupReportingTests`, `ImportCommandTests.SkipUnresolvedLookups_IsOffByDefault_AndCanBeTurnedOn`, `CopyCommandTests.SkipUnresolvedLookups_IsOffByDefault_AndCanBeTurnedOn`, `ImportCommandTests.ExitCode_FailedImportIsTwo` | ✅ |
+| AC-55 | An `importMode`, `disableplugins`, `etc` or `dateMode` value PPDS cannot read, or one of those names written in another case, is refused with `SchemaAttributeException` when a schema file or archive is read, before any record is exported or imported; a value in another case or with surrounding spaces is read; unknown attributes are ignored; released-format files read as before | `SchemaAttributeRulesTests` (PPDS.Migration.Tests), `SchemaAttributeRefusalTests` (PPDS.Cli.Tests) | ✅ |
 
 ### Edge Cases
 
@@ -505,6 +519,7 @@ The `MigrationScreen` provides an interactive Terminal.Gui interface for configu
 | Deferred lookup to a record the import did not write | `parentaccountid` -> account not exported, filtered out, in a skipped entity, or whose first write failed (even if it exists in the target) | Record fails, none of its deferred lookups set (default); with `SkipUnresolvedLookups=true` the lookup is left unset and listed as `UNRESOLVED_LOOKUP_SKIPPED` |
 | File column on BYOK org | 128MB limit, no chunking | Single block upload; fail if file > 128MB |
 | No dateMode attribute | Field without `dateMode` | Treated as `absolute` (default) |
+| Misspelled importMode | `importMode="skipp"`, `importMode=""` or `importmode="skip"` | `SchemaAttributeException` naming the table; nothing exported or imported |
 | importMode="skip" on all entities | All entities skipped | Return success with 0 counts |
 
 ---
