@@ -19,8 +19,9 @@ namespace PPDS.Cli.Tests.Commands.Data;
 /// <summary>
 /// <c>data delete</c> and <c>data update</c> through the real bulk executor against a fake that answers as Dataverse
 /// does (#1944): the records that got no answer are reported as not attempted, so deleted + failed + not attempted is
-/// the number of records given; and a cancelled run that goes one batch at a time is reported as a cancellation (exit
-/// 2), as a parallel run is.
+/// the number of records given; and a run that goes one batch at a time and is cancelled with records left unanswered
+/// is reported as a cancellation (exit 2) with its counts so far, in text and in JSON, while a run whose every record
+/// was answered before the cancellation arrived is reported as complete.
 /// </summary>
 [Trait("Category", "Unit")]
 [Collection(nameof(ConsoleCaptureCollection))]
@@ -104,6 +105,54 @@ public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
         Assert.Equal(ExitCodes.Failure, exit);
         Assert.Contains("Delete cancelled.", stderr);
         Assert.DoesNotContain("Delete complete", stderr);
+        // The counts so far are kept: the first batch was deleted, the other two were never answered.
+        Assert.Contains("Deleted: 2", stderr);
+        Assert.Contains("Not attempted: 4", stderr);
+        Assert.Equal(2, _fake.DeletedIds.Count);
+    }
+
+    [Fact]
+    public async Task Delete_CancelledDuringTheSecondBatch_Json_WritesTheResultWithTheCounts()
+    {
+        using var cts = new CancellationTokenSource();
+        CancelOnAttempt(2, cts);
+
+        var (exit, stdout, _) = await RunDeleteAsync(Ids(6), json: true, cts.Token, "--batch-size", "2");
+
+        Assert.Equal(ExitCodes.Failure, exit);
+        using var output = JsonDocument.Parse(stdout);
+        var root = output.RootElement;
+        Assert.False(root.GetProperty("success").GetBoolean());
+        Assert.True(root.GetProperty("cancelled").GetBoolean());
+        Assert.Equal(2, root.GetProperty("deletedCount").GetInt32());
+        Assert.Equal(0, root.GetProperty("failedCount").GetInt32());
+        Assert.Equal(4, root.GetProperty("notAttemptedCount").GetInt32());
+    }
+
+    [Fact]
+    public async Task Delete_CancelledWhileTheLastBatchIsAnswered_IsReportedAsComplete()
+    {
+        // The cancellation arrives while the third and last batch is being answered; the answer still comes back, so
+        // every record was answered and the run finished.
+        using var cts = new CancellationTokenSource();
+        _fake.BeforeAnswer = (_, n) =>
+        {
+            if (n == 3)
+            {
+                cts.Cancel();
+            }
+
+            return Task.CompletedTask;
+        };
+
+        var (exit, _, stderr) = await RunDeleteAsync(Ids(6), json: false, cts.Token, "--batch-size", "2");
+
+        Assert.True(cts.IsCancellationRequested);
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Contains("Delete complete", stderr);
+        Assert.DoesNotContain("Delete cancelled.", stderr);
+        Assert.Contains("Deleted: 6", stderr);
+        Assert.Equal(6, _fake.DeletedIds.Count);
     }
 
     [Fact]
@@ -142,6 +191,26 @@ public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
         Assert.Equal(ExitCodes.Failure, exit);
         Assert.Contains("Update cancelled.", stderr);
         Assert.DoesNotContain("Update complete", stderr);
+        Assert.Contains("Updated: 2", stderr);
+        Assert.Contains("Not attempted: 2", stderr);
+    }
+
+    [Fact]
+    public async Task Update_CancelledDuringTheSecondBatch_Json_WritesTheResultWithTheCounts()
+    {
+        using var cts = new CancellationTokenSource();
+        CancelOnAttempt(2, cts);
+        SetUpFilter(Ids(4));
+
+        var (exit, stdout, _) = await RunUpdateAsync(json: true, cts.Token, "--batch-size", "2");
+
+        Assert.Equal(ExitCodes.Failure, exit);
+        using var output = JsonDocument.Parse(stdout);
+        var root = output.RootElement;
+        Assert.False(root.GetProperty("success").GetBoolean());
+        Assert.True(root.GetProperty("cancelled").GetBoolean());
+        Assert.Equal(2, root.GetProperty("updatedCount").GetInt32());
+        Assert.Equal(2, root.GetProperty("notAttemptedCount").GetInt32());
     }
 
     private void CancelOnAttempt(int attempt, CancellationTokenSource cts) =>

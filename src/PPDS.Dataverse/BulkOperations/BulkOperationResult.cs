@@ -20,7 +20,8 @@ namespace PPDS.Dataverse.BulkOperations
 
         /// <summary>
         /// Gets the number of records for which no answer was received, counted neither as succeeded nor as failed.
-        /// For a batch that was already sent, such a record's outcome is unknown: it may have been written.
+        /// For a batch cancelled or timed out after it was sent, such a record's outcome is unknown: it may have been
+        /// written.
         /// </summary>
         /// <remarks>
         /// Two cases give such records. With <see cref="BulkOperationOptions.ContinueOnError"/> off, Dataverse stops a
