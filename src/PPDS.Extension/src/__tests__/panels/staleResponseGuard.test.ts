@@ -199,6 +199,50 @@ describe('WebviewPanelBase stale response guard', () => {
     });
 });
 
+describe('WebviewPanelBase environment picker: two quick picks (#2076)', () => {
+    const ENV_C = 'https://c.crm.dynamics.com';
+
+    it('a late config answer for the first pick changes neither the panel state, the title nor the toolbar', async () => {
+        const configB = deferred();
+        const { panel, daemon, posted } = importJobsPanel(vi.fn().mockResolvedValue(jobs('job')));
+        daemon.envConfigGet.mockImplementation((url: string) => url === ENV_B ? configB.promise : Promise.resolve({ resolvedColor: 'Blue' }));
+        vi.mocked(showContextPicker).mockResolvedValueOnce(toEnv(ENV_B)).mockResolvedValueOnce(toEnv(ENV_C));
+
+        const first = panel.handleMessage({ command: 'requestEnvironmentList' });
+        await vi.waitFor(() => expect(daemon.envConfigGet).toHaveBeenCalledWith(ENV_B));
+        await panel.handleMessage({ command: 'requestEnvironmentList' });
+        const loadsAfterSecond = daemon.importJobsList.mock.calls.length;
+        configB.resolve({ resolvedColor: 'Red', resolvedType: 'Development' });
+        await first;
+
+        expect(panel.environmentUrl).toBe(ENV_C);
+        expect(panel.environmentType).toBeNull();
+        expect(panel.environmentColor).toBe('Blue');
+        expect(host.panels.at(-1).title).toContain(ENV_C);
+        const toolbar = posted().filter((m: any) => m.command === 'updateEnvironment');
+        expect(toolbar.at(-1)).toMatchObject({ name: ENV_C, envType: null, envColor: 'Blue' });
+        expect(toolbar.map((m: any) => m.name)).not.toContain(ENV_B);
+        // The stale pick does not reload the panel's data either.
+        expect(daemon.importJobsList.mock.calls.length).toBe(loadsAfterSecond);
+    });
+
+    it('a late environment id for the first pick does not replace the second pick\'s', async () => {
+        const envListB = deferred();
+        const { panel, daemon, posted } = importJobsPanel(vi.fn().mockResolvedValue(jobs('job')));
+        daemon.envList.mockReturnValueOnce(envListB.promise).mockResolvedValueOnce({ environments: [{ apiUrl: ENV_C, environmentId: 'id-c' }] });
+        vi.mocked(showContextPicker).mockResolvedValueOnce(toEnv(ENV_B)).mockResolvedValueOnce(toEnv(ENV_C));
+
+        const first = panel.handleMessage({ command: 'requestEnvironmentList' });
+        await vi.waitFor(() => expect(daemon.envList).toHaveBeenCalledTimes(1));
+        await panel.handleMessage({ command: 'requestEnvironmentList' });
+        envListB.resolve({ environments: [{ apiUrl: ENV_B, environmentId: 'id-b' }] });
+        await first;
+
+        expect(panel.environmentId).toBe('id-c');
+        expect(posted().filter((m: any) => m.command === 'updateEnvironment').map((m: any) => m.name)).toEqual([ENV_C]);
+    });
+});
+
 describe('per-item scopes', () => {
     it('loads components for every expanded solution, not only the last one', async () => {
         const solutionsComponents = vi.fn().mockImplementation(async (name: string) => ({

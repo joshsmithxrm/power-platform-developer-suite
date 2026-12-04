@@ -304,16 +304,20 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
                         this.clearLastResult();
                         this.postMessage({ command: 'resultsCleared', message: `The environment or profile changed. Run a query to see results for ${env.displayName}.` });
                     }
+                    // A later pick of another target makes this one stale: its config answer must not
+                    // set the colour or type of that target, nor name this one in the toolbar (#2076).
+                    const pickCurrent = this.captureEnvironment();
+                    let config: Awaited<ReturnType<DaemonClient['envConfigGet']>> | undefined;
                     try {
-                        const config = await this.daemon.envConfigGet(env.url);
-                        this.environmentColor = config.resolvedColor ?? null;
-                        if (!this.environmentType && config.resolvedType) {
-                            this.environmentType = config.resolvedType;
-                        }
+                        config = await this.daemon.envConfigGet(env.url);
                     } catch (err) {
                         // eslint-disable-next-line no-console -- non-critical: color accent unavailable
                         console.warn(`[PPDS] Failed to fetch environment color: ${err instanceof Error ? err.message : String(err)}`);
-                        this.environmentColor = null;
+                    }
+                    if (!pickCurrent()) break;
+                    this.environmentColor = config?.resolvedColor ?? null;
+                    if (!this.environmentType && config?.resolvedType) {
+                        this.environmentType = config.resolvedType;
                     }
                     this.postMessage({ command: 'updateEnvironment', name: env.displayName, url: env.url, profileName: this.profileName, envType: this.environmentType, envColor: this.environmentColor });
                     this.updatePanelTitle(this.panelId, QueryPanel.instances.length > 1);

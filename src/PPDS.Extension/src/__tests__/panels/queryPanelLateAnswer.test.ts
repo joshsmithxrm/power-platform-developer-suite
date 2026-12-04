@@ -548,6 +548,66 @@ describe('Data Explorer: Cancel during Load More', () => {
     });
 });
 
+// #2076: with two quick picks, the first pick's environment config answer can arrive after the
+// second pick's. It must not name the first environment in the toolbar, nor give its colour or
+// type to the second, whose type the DML confirmation shows.
+describe('Data Explorer: two quick environment picks whose config answers arrive in the opposite order', () => {
+    const B = { url: 'https://b.crm.dynamics.com', profileName: 'p', displayName: 'Env B', type: null };
+    const C = { url: 'https://c.crm.dynamics.com', profileName: 'p', displayName: 'Env C', type: null };
+
+    /** Picks B, then C; B's config answer is held until C's pick has finished, then released. */
+    async function pickBThenC(panel: any, daemon: any): Promise<void> {
+        let releaseB!: (config: unknown) => void;
+        daemon.envConfigGet.mockImplementation((url: string) => url === B.url
+            ? new Promise(resolve => { releaseB = resolve; })
+            : Promise.resolve({ resolvedColor: 'Blue' }));
+        vi.mocked(showContextPicker).mockResolvedValueOnce(B).mockResolvedValueOnce(C);
+        const first = panel.handleMessage({ command: 'requestEnvironmentList' });
+        await vi.waitFor(() => expect(daemon.envConfigGet).toHaveBeenCalledWith(B.url));
+        await panel.handleMessage({ command: 'requestEnvironmentList' });
+        releaseB({ resolvedColor: 'Red', resolvedType: 'Development' });
+        await first;
+    }
+
+    it('the toolbar and the panel state stay on the second pick', async () => {
+        const { panel, daemon, posted } = setupPanel(false);
+        await pickBThenC(panel, daemon);
+        expect(panel.environmentUrl).toBe(C.url);
+        expect(panel.environmentType).toBeNull();
+        expect(panel.environmentColor).toBe('Blue');
+        const toolbar = posted().filter(message => message.command === 'updateEnvironment');
+        expect(toolbar.at(-1)).toEqual({ command: 'updateEnvironment', name: 'Env C', url: C.url, profileName: 'p', envType: null, envColor: 'Blue' });
+        expect(toolbar.map(message => message.name)).not.toContain('Env B');
+        expect(host.panels.at(-1).title).toContain('Env C');
+    });
+
+    it('the write confirmation shows the second environment with its own (unknown) type, and the statement goes there', async () => {
+        const { panel, daemon } = setupPanel(false);
+        await pickBThenC(panel, daemon);
+        daemon.querySql.mockRejectedValueOnce(confirmationRequired());
+        host.warning.mockResolvedValue(undefined);
+        await panel.handleMessage({ command: 'executeQuery', sql: DML, language: 'sql' });
+        expect(daemon.querySql).toHaveBeenCalledWith(expect.objectContaining({ environmentUrl: C.url }), expect.anything());
+        const modals = host.warning.mock.calls.filter(call => call[1]?.modal === true);
+        expect(modals).toHaveLength(1);
+        const detail: string = modals[0][1].detail;
+        expect(detail).toContain('Environment: Env C (type unknown)');
+        expect(detail).toContain(`URL: ${C.url}`);
+        expect(detail).not.toContain('Development');
+    });
+
+    it('picks whose config answers arrive in order still show the latest pick', async () => {
+        const { panel, daemon, posted } = setupPanel(false);
+        daemon.envConfigGet.mockImplementation(async (url: string) => (url === B.url ? { resolvedColor: 'Red', resolvedType: 'Development' } : { resolvedColor: 'Blue' }));
+        vi.mocked(showContextPicker).mockResolvedValueOnce(B).mockResolvedValueOnce(C);
+        await panel.handleMessage({ command: 'requestEnvironmentList' });
+        await panel.handleMessage({ command: 'requestEnvironmentList' });
+        expect(posted().filter(message => message.command === 'updateEnvironment').map(message => [message.name, message.envType, message.envColor]))
+            .toEqual([['Env B', 'Development', 'Red'], ['Env C', null, 'Blue']]);
+        expect(panel.environmentType).toBeNull();
+    });
+});
+
 describe('Data Explorer: an answer that arrives after the panel was closed', () => {
     it('the late success of a confirmed DML statement still says it completed', async () => {
         const { panel, daemon } = setupPanel();
