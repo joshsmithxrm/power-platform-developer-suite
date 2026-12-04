@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 
 import { DaemonClient } from './daemonClient.js';
+import { daemonStartFailureMessage } from './daemonProtocol.js';
 import type { ProfileInfo } from './types.js';
 import { ProfileTreeDataProvider, ProfileTreeItem, getProfileId } from './views/profileTreeView.js';
 import { ToolsTreeDataProvider } from './views/toolsTreeView.js';
@@ -223,8 +224,9 @@ export function activate(context: vscode.ExtensionContext): void {
     // Auto-start daemon if configured (default: true)
     if (config.get<boolean>('autoStartDaemon', true)) {
         void client.start().catch(err => {
-            const msg = err instanceof Error ? err.message : String(err);
-            void showErrorWithReport(`PPDS daemon failed to start: ${msg}`);
+            // A refused start-up (no usable binary, or another protocol version) was already shown by the client.
+            const message = daemonStartFailureMessage(err);
+            if (message) void showErrorWithReport(message);
         });
     }
 

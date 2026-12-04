@@ -175,7 +175,7 @@ Discover and select Dataverse environments.
 # List environments accessible to current profile
 ppds env list
 
-# Select by name (partial match supported)
+# Select by exact display name, unique name or ID (any case; part of a name selects nothing)
 ppds env select --environment "Dev"
 
 # Select by URL

@@ -308,6 +308,10 @@ public class WebResourceSyncService : IWebResourceSyncService
                 $"Environment mismatch: {situation}, or use --allow-other-environment to push to the connected environment.{conflictNote}");
         }
 
+        // Reached only with AllowOtherEnvironment when the environments differ. Such a push is
+        // never recorded in the tracking file (#2020).
+        var otherEnvironment = !UrlsEqual(tracking.EnvironmentUrl, options.CurrentEnvironmentUrl);
+
         var skipped = new List<SkippedResource>();
         var errors = new List<ErrorResource>();
         var pendingUpload = new List<(string Name, TrackedResource Tracked, string AbsolutePath, string Content)>();
@@ -401,7 +405,8 @@ public class WebResourceSyncService : IWebResourceSyncService
                     Skipped: skipped,
                     Errors: errors,
                     DryRun: options.DryRun,
-                    PublishedCount: 0);
+                    PublishedCount: 0,
+                    OtherEnvironment: otherEnvironment);
             }
         }
 
@@ -415,12 +420,13 @@ public class WebResourceSyncService : IWebResourceSyncService
                 Skipped: skipped,
                 Errors: errors,
                 DryRun: true,
-                PublishedCount: 0);
+                PublishedCount: 0,
+                OtherEnvironment: otherEnvironment);
         }
 
         // Phase 3: parallel uploads (R2). Per-item exceptions are recorded so partial successes
         // still flow into the tracking refresh below — otherwise tracking goes stale and the
-        // next push falsely flags successful uploads as conflicts.
+        // next push to the same environment falsely flags successful uploads as conflicts.
         progress?.ReportStatus($"Uploading {pendingUpload.Count} resource(s)...");
         var pushed = new List<PushedResource>();
         var uploadedIds = new List<Guid>();
@@ -483,7 +489,20 @@ public class WebResourceSyncService : IWebResourceSyncService
         // Phase 4: refresh tracking — re-query modifiedOn for uploaded resources, swap in new
         // hashes. Per-item refresh failures fall back to the prior tracked modifiedOn so the
         // tracking file at least stays consistent with what we sent.
-        if (uploadedIds.Count > 0)
+        //
+        // Only a push to the environment the tracking file records is recorded (#2020). The file
+        // holds one baseline, for that environment: writing another environment's modifiedOn and
+        // the new hashes into it would make the next push to the recorded environment skip files
+        // it never received and report conflicts that do not exist, and the next pull treat edits
+        // as already pulled. After a push to another environment the file is left exactly as it
+        // was, so every later push or pull compares with what the recorded environment had.
+        if (uploadedIds.Count > 0 && otherEnvironment)
+        {
+            _logger.LogDebug(
+                "Pushed {Count} web resource(s) to an environment other than the one the tracking file records; the tracking file is not updated",
+                uploadedIds.Count);
+        }
+        else if (uploadedIds.Count > 0)
         {
             using var refreshSemaphore = new SemaphoreSlim(DefaultUploadParallelism);
             var refreshedModifiedOn = new Dictionary<string, DateTime?>();
@@ -550,7 +569,8 @@ public class WebResourceSyncService : IWebResourceSyncService
             Skipped: skipped,
             Errors: errors,
             DryRun: false,
-            PublishedCount: publishedCount);
+            PublishedCount: publishedCount,
+            OtherEnvironment: otherEnvironment);
     }
 
     private static bool IsTextType(int code) => code is 1 or 2 or 3 or 4 or 9 or 11 or 12;
