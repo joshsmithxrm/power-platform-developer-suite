@@ -45,6 +45,10 @@ export type QueryPanelHostToWebview =
     | { command: 'queryCancelling'; message: string }
     | { command: 'queryError'; error: string; diagnostics?: Array<{ start: number; length: number; severity: string; message: string }> }
     | { command: 'appendResults'; data: QueryResultResponse }
+    /** The panel's environment or profile changed: the previous target's rows and paging state are dropped; message says why. */
+    | { command: 'resultsCleared'; message: string }
+    /** Cancel stopped a Load More page request: the rows already loaded stay and Load More is offered again. */
+    | { command: 'loadMoreCancelled'; message: string }
     | { command: 'clipboardContent'; text: string }
     | { command: 'completionResult'; requestId: number; items: CompletionItemDto[] }
     | { command: 'validationResult'; requestId: number; diagnostics: Array<{ start: number; length: number; severity: string; message: string }> }
