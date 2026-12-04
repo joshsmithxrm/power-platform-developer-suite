@@ -50,12 +50,107 @@ public class ImportErrorPatternTests : IDisposable
 
         var (result, errorLines, summaryPatterns, reportPatterns) = await ImportAsync(fake, records, ImportMode.Update);
 
+        // The record the message names is the missing one; its batch-mate exists and failed with the batch.
         result.Errors.Should().HaveCount(2);
-        result.Errors.Select(e => ErrorReportWriter.ClassifyError(e)).Should().AllBe("MISSING_RECORD");
-        errorLines.Select(l => l.GetProperty("pattern").GetString()).Should().Equal("MISSING_RECORD", "MISSING_RECORD");
+        result.Errors.Single(e => e.RecordId == missingId)
+            .Should().Match<MigrationError>(e => ErrorReportWriter.ClassifyError(e) == "MISSING_RECORD");
+        result.Errors.Single(e => e.RecordId == records[2].Id)
+            .Should().Match<MigrationError>(e => ErrorReportWriter.ClassifyError(e) == "MISSING_RECORD_IN_BATCH");
+        errorLines.ToDictionary(l => l.GetProperty("recordId").GetGuid(), l => l.GetProperty("pattern").GetString())
+            .Should().Equal(new Dictionary<Guid, string?>
+            {
+                [missingId] = "MISSING_RECORD",
+                [records[2].Id] = "MISSING_RECORD_IN_BATCH"
+            });
         errorLines.Select(l => l.GetProperty("errorCode").GetInt32()).Should().AllBeEquivalentTo(ObjectDoesNotExist);
-        summaryPatterns.Should().Equal(new Dictionary<string, int> { ["MISSING_RECORD"] = 2 });
-        reportPatterns.Should().Equal(new Dictionary<string, int> { ["MISSING_RECORD"] = 2 });
+        var expected = new Dictionary<string, int> { ["MISSING_RECORD"] = 1, ["MISSING_RECORD_IN_BATCH"] = 1 };
+        summaryPatterns.Should().BeEquivalentTo(expected);
+        reportPatterns.Should().BeEquivalentTo(expected);
+    }
+
+    [Fact]
+    public async Task UpdateMode_OneAtATime_RecordNotInTarget_KeepsTheCodeAndIsMissingRecord()
+    {
+        // Without bulk APIs each record is its own UpdateRequest; only r1's fails.
+        var records = Records(3);
+        var missingId = records[1].Id;
+        var fake = new FakeBulkDataverse
+        {
+            OtherRequests = request => request is UpdateRequest
+                ? new UpdateResponse()
+                : throw new InvalidOperationException($"unexpected {request.RequestName}")
+        };
+        fake.BeforeAnswer = (request, _) => request is UpdateRequest update && update.Target.Id == missingId
+            ? throw NotFoundFault($"{Entity} With Id = {missingId} Does Not Exist")
+            : Task.CompletedTask;
+
+        var (result, errorLines, summaryPatterns, reportPatterns) =
+            await ImportAsync(fake, records, ImportMode.Update, useBulkApis: false);
+
+        result.Errors.Should().ContainSingle().Which.RecordId.Should().Be(missingId);
+        result.Errors[0].ErrorCode.Should().Be(ObjectDoesNotExist, "the fault's code is kept, not -1");
+        errorLines.Should().ContainSingle();
+        errorLines[0].GetProperty("errorCode").GetInt32().Should().Be(ObjectDoesNotExist);
+        errorLines[0].GetProperty("pattern").GetString().Should().Be("MISSING_RECORD");
+        summaryPatterns.Should().Equal(new Dictionary<string, int> { ["MISSING_RECORD"] = 1 });
+        reportPatterns.Should().Equal(new Dictionary<string, int> { ["MISSING_RECORD"] = 1 });
+    }
+
+    [Fact]
+    public async Task ErrorWriters_TheExamplesOf2058_GetTheirPatternOrNone()
+    {
+        // #2058's examples plus two the review found, through the errors file, its summary and the error report.
+        var errors = new List<MigrationError>
+        {
+            new()
+            {
+                Message = "Import stopped after the records were written and before any deferred lookup, file upload, " +
+                          "state or status change, duplicate rule publication or many-to-many association was applied: " +
+                          "1 record(s) have a lookup that could not be resolved.",
+                Pattern = "UNRESOLVED_LOOKUP"
+            },
+            new()
+            {
+                EntityLogicalName = "duplicaterule",
+                Message = $"Principal user (Id={Guid.NewGuid()}, type=8), is missing prvReadDuplicateRule privilege " +
+                          $"(Id={Guid.NewGuid()}) on OTC=4414 for entity 'duplicaterule'."
+            },
+            new() { EntityLogicalName = "account", Message = $"Entity 'teamtemplate' With Id = {Guid.NewGuid()} Does Not Exist" },
+            new()
+            {
+                EntityLogicalName = "opportunity",
+                ErrorCode = unchecked((int)0x80040265),
+                Message = "You need permission from your manager to close this opportunity."
+            },
+            new() { EntityLogicalName = "queue", Message = "The required field mapping is missing for this queue" }
+        };
+        var expectedLines = new[] { "UNRESOLVED_LOOKUP", "PERMISSION_DENIED", "MISSING_REFERENCE", null, null };
+        var expectedCounts = new Dictionary<string, int>
+        {
+            ["UNRESOLVED_LOOKUP"] = 1, ["PERMISSION_DENIED"] = 1, ["MISSING_REFERENCE"] = 1
+        };
+        var result = new ImportResult { Errors = errors };
+
+        var basePath = Path.Combine(_tempDir, "examples");
+        await using (var output = new ImportOutputManager(basePath))
+        {
+            errors.ForEach(output.LogError);
+            await output.WriteSummaryAsync(result, null, null);
+        }
+
+        File.ReadAllLines($"{basePath}.errors.jsonl")
+            .Select(l => JsonDocument.Parse(l).RootElement.TryGetProperty("pattern", out var p) ? p.GetString() : null)
+            .Should().Equal(expectedLines);
+        ReadPatterns(File.ReadAllText($"{basePath}.summary.json"), "errorPatterns").Should().BeEquivalentTo(expectedCounts);
+
+        var reportPath = Path.Combine(_tempDir, "examples-report.json");
+        await ErrorReportWriter.WriteAsync(reportPath, result, null, null);
+        var reportJson = File.ReadAllText(reportPath);
+        ReadPatterns(reportJson, "summary", "errorPatterns").Should().BeEquivalentTo(expectedCounts);
+        using var report = JsonDocument.Parse(reportJson);
+        report.RootElement.GetProperty("errors").EnumerateArray()
+            .Select(e => e.TryGetProperty("pattern", out var p) ? p.GetString() : null)
+            .Should().Equal(expectedLines);
     }
 
     [Fact]
@@ -92,7 +187,7 @@ public class ImportErrorPatternTests : IDisposable
     }
 
     private async Task<(ImportResult Result, List<JsonElement> ErrorLines, Dictionary<string, int> SummaryPatterns, Dictionary<string, int> ReportPatterns)>
-        ImportAsync(FakeBulkDataverse fake, List<Entity> records, ImportMode mode)
+        ImportAsync(FakeBulkDataverse fake, List<Entity> records, ImportMode mode, bool useBulkApis = true)
     {
         var basePath = Path.Combine(_tempDir, "import");
         var importer = CreateImporter(fake);
@@ -104,6 +199,7 @@ public class ImportErrorPatternTests : IDisposable
             {
                 RespectDisablePluginsSetting = false,
                 Mode = mode,
+                UseBulkApis = useBulkApis,
                 ContinueOnError = true,
                 ErrorCallback = output.LogError
             };

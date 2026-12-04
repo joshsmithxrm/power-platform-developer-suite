@@ -398,9 +398,45 @@ public class ConsoleProgressReporterTests : IDisposable
         });
 
         output.Should().Contain("Record to update does not exist in target environment");
-        output.Should().Contain("Upsert mode");
+        output.Should().Contain("--mode Upsert");
+        output.Should().Contain("importMode=\"upsert\" on the table in the schema", "a table's importMode overrides --mode");
         output.Should().NotContain("parent records");
         output.Should().NotContain("Referenced record does not exist");
+    }
+
+    [Fact]
+    public void Complete_BatchMatesOfAMissingRecord_SayTheBatchFailed()
+    {
+        var output = CompleteWithErrors(Enumerable.Range(0, 5).Select(_ => new MigrationError
+        {
+            EntityLogicalName = "contact",
+            Message = "Entity 'contact' With Id = 6b7c1e2a-0d3f-4b5c-9e8a-1f2a3b4c5d6e Does Not Exist",
+            Pattern = "MISSING_RECORD_IN_BATCH"
+        }));
+
+        output.Should().Contain("another record to update in the same batch does not exist");
+        output.Should().Contain("--mode Upsert");
+        output.Should().NotContain("Unknown error pattern");
+    }
+
+    [Theory]
+    [InlineData("You need permission from your manager to close this opportunity.", unchecked((int)0x80040265))]
+    [InlineData("Only users with elevated privileges may change the status.", unchecked((int)0x80040265))]
+    [InlineData("'roleprivileges' entity doesn't contain attribute with Name = 'privilegedepthmask'", unchecked((int)0x80040203))]
+    [InlineData("The required field mapping is missing for this queue", null)]
+    public void Complete_WordsAlone_GiveNoPatternAndNoAdvice(string message, int? code)
+    {
+        var output = CompleteWithErrors(Enumerable.Range(0, 3).Select(_ => new MigrationError
+        {
+            EntityLogicalName = "opportunity",
+            ErrorCode = code,
+            Message = message
+        }));
+
+        output.Should().NotContain("Error Pattern");
+        output.Should().NotContain("Suggested fixes");
+        output.Should().NotContain("Insufficient permissions");
+        output.Should().Contain(message);
     }
 
     [Fact]

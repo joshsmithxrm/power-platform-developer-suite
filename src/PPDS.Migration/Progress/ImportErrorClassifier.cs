@@ -11,8 +11,9 @@ namespace PPDS.Migration.Progress
     /// </summary>
     /// <remarks>
     /// In order: the pattern the importer assigned (<see cref="MigrationError.Pattern"/>); then the Dataverse
-    /// fault code, when it is one listed here; then fixed Dataverse phrases in the message. An error none of
-    /// these recognises gets no pattern, so it is given no label and no advice.
+    /// fault code, when it is one listed here (any other Dataverse code means no pattern); then, only for an
+    /// error without a Dataverse code, fixed Dataverse phrases in the message. An error none of these
+    /// recognises gets no pattern, so it is given no label and no advice.
     /// </remarks>
     internal static class ImportErrorClassifier
     {
@@ -22,9 +23,9 @@ namespace PPDS.Migration.Progress
         internal const string MissingReference = "MISSING_REFERENCE";
         internal const string MissingParent = "MISSING_PARENT";
         internal const string MissingRecord = "MISSING_RECORD";
+        internal const string MissingRecordInBatch = "MISSING_RECORD_IN_BATCH";
         internal const string DuplicateRecord = "DUPLICATE_RECORD";
         internal const string PermissionDenied = "PERMISSION_DENIED";
-        internal const string RequiredField = "REQUIRED_FIELD";
         internal const string BulkNotSupported = "BULK_NOT_SUPPORTED";
 
         // Dataverse fault codes (Microsoft's published web service error codes).
@@ -48,10 +49,12 @@ namespace PPDS.Migration.Progress
             @"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-        // "Principal user (Id=...) is missing prvReadAccount privilege", "SecLib::AccessCheckEx failed ...".
+        // Dataverse's own wording only: "Principal user (Id=...) is missing prvReadAccount privilege",
+        // "SecLib::AccessCheckEx failed ...". Words such as "privilege" or "permission" alone decide nothing:
+        // a plug-in's message or a column name can contain them.
         // Checked before the duplicate phrases: a privilege name can contain "Duplicate" (prvReadDuplicateRule).
         private static readonly Regex PermissionRegex = new(
-            @"\bprivilege|\bpermission|SecLib::\w+ failed|\baccess (?:is )?denied\b",
+            @"\bis missing prv\w+ privilege\b|\bSecLib::\w+ failed\b",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         // "A record with these values already exists", "A record that has the attribute values ... already exists",
@@ -83,42 +86,56 @@ namespace PPDS.Migration.Progress
                     return ClassifyDoesNotExist(message);
             }
 
+            // Another Dataverse fault code (a plug-in's, an invalid argument, ...) says what the error is, and it
+            // is none of the patterns: its text is not read as one of them.
+            if (IsDataverseFaultCode(error.ErrorCode))
+                return string.Empty;
+
             return ClassifyText(message);
         }
 
         /// <summary>
-        /// Whether a failure of a write in Update mode says that one of the records being updated does not
-        /// exist: a "Does Not Exist" error naming the written table and the ID of a record that was sent.
-        /// Dataverse gives a missing lookup target the same text, so only the importer, which knows the
-        /// operation and the records sent, can tell the two apart.
+        /// Whether the code is a Dataverse fault code. Those are HRESULTs with the high bit set (negative as an
+        /// int). Not one: no code, -1 (what the importer records when there was none) or an elastic table's
+        /// per-record HTTP status (a small positive number).
         /// </summary>
-        internal static bool NamesMissingRecordOf(
+        private static bool IsDataverseFaultCode(int? code) => code is < 0 and not -1;
+
+        /// <summary>
+        /// For a failed write in Update mode: <see cref="MissingRecord"/> when the error says this record does
+        /// not exist, <see cref="MissingRecordInBatch"/> when it names another record sent for update (on a
+        /// standard table one missing record fails its whole batch with that one message), otherwise null.
+        /// Applies to a "Does Not Exist" error naming the written table, with the ObjectDoesNotExist code or no
+        /// Dataverse code. Dataverse gives a missing lookup target the same text, so only the importer, which
+        /// knows the operation and the records sent, can tell the two apart.
+        /// </summary>
+        internal static string? MissingRecordPatternFor(
             int? errorCode,
             string? message,
             string entityLogicalName,
+            Guid? recordId,
             ISet<Guid> recordIdsSent)
         {
-            if (IsListedCode(errorCode) && errorCode != ObjectDoesNotExistCode)
-                return false;
+            if (errorCode != ObjectDoesNotExistCode && IsDataverseFaultCode(errorCode))
+                return null;
 
             if (!TryParseDoesNotExist(message, out var table, out var ids, out _))
-                return false;
+                return null;
 
             if (!string.Equals(table, entityLogicalName, StringComparison.OrdinalIgnoreCase))
-                return false;
+                return null;
+
+            if (recordId.HasValue && ids.Contains(recordId.Value))
+                return MissingRecord;
 
             foreach (var id in ids)
             {
                 if (recordIdsSent.Contains(id))
-                    return true;
+                    return MissingRecordInBatch;
             }
 
-            return false;
+            return null;
         }
-
-        private static bool IsListedCode(int? code) => code is
-            ObjectDoesNotExistCode or PrivilegeDeniedCode or DuplicateKeyCode
-            or DuplicateRecordsFoundCode or DuplicateRecordEntityKeyCode;
 
         private static string ClassifyText(string message)
         {
@@ -142,12 +159,8 @@ namespace PPDS.Migration.Progress
             if (DuplicateRegex.IsMatch(message))
                 return DuplicateRecord;
 
-            // No Dataverse code or fixed wording is known for this one; it is checked after the others.
-            if (message.Contains("required", StringComparison.OrdinalIgnoreCase) &&
-                message.Contains("field", StringComparison.OrdinalIgnoreCase))
-            {
-                return RequiredField;
-            }
+            // REQUIRED_FIELD is not guessed: no Dataverse code or wording for it is known, and the words
+            // "required" and "field" also appear in errors about other things.
 
             if (message.Contains("not enabled on the entity", StringComparison.OrdinalIgnoreCase) ||
                 message.Contains("Multiple is not supported", StringComparison.OrdinalIgnoreCase))

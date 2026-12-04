@@ -392,6 +392,7 @@ namespace PPDS.Migration.Progress
             "MISSING_REFERENCE" => "Referenced record does not exist in target environment",
             "MISSING_PARENT" => "Referenced parent record does not exist in target environment",
             "MISSING_RECORD" => "Record to update does not exist in target environment",
+            "MISSING_RECORD_IN_BATCH" => "Record was not updated: another record to update in the same batch does not exist in target environment, and the batch failed as a whole",
             "DUPLICATE_RECORD" => "Record already exists (duplicate detected)",
             "PERMISSION_DENIED" => "Insufficient permissions to create/update records",
             "REQUIRED_FIELD" => "Required field is missing or null",
@@ -424,8 +425,10 @@ namespace PPDS.Migration.Progress
                         break;
 
                     case "MISSING_RECORD":
+                    case "MISSING_RECORD_IN_BATCH":
+                        // A table's importMode in the schema overrides --mode, so both are named.
                         suggestions.Add("Update mode only changes records that already exist in the target environment");
-                        suggestions.Add("Use Upsert mode to create the records that are missing, or Create mode for records that are all new");
+                        suggestions.Add("Use Upsert mode to create the records that are missing: --mode Upsert, or importMode=\"upsert\" on the table in the schema when the schema sets the table's mode (it overrides --mode); Create mode also works when none of the records exists");
                         break;
 
                     case "MISSING_REFERENCE":

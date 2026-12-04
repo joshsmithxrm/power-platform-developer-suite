@@ -1030,8 +1030,7 @@ namespace PPDS.Migration.Import
                 Message = e.Message,
                 Diagnostics = e.Diagnostics,
                 Pattern = idsSentForUpdate != null
-                    && ImportErrorClassifier.NamesMissingRecordOf(e.ErrorCode, e.Message, entityName, idsSentForUpdate)
-                    ? ImportErrorClassifier.MissingRecord
+                    ? ImportErrorClassifier.MissingRecordPatternFor(e.ErrorCode, e.Message, entityName, e.RecordId, idsSentForUpdate)
                     : null
             }).ToList();
 

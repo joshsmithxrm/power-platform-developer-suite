@@ -16,6 +16,8 @@ public class ImportErrorClassifierTests
     private const int DuplicateKey = unchecked((int)0x80040237);
     private const int DuplicateRecordsFound = unchecked((int)0x80040333);
     private const int DuplicateRecordEntityKey = unchecked((int)0x80060892);
+    private const int IsvAborted = unchecked((int)0x80040265);
+    private const int InvalidArgument = unchecked((int)0x80040203);
 
     private const string PrivilegeMessage =
         "Principal user (Id=8f1e3c52-1b7a-4c1e-9a52-6f0d0c1b2a33, type=8, roleCount=1, privilegeCount=500, accessMode=0), " +
@@ -113,9 +115,6 @@ public class ImportErrorClassifierTests
     [InlineData("Cannot insert duplicate key.", "DUPLICATE_RECORD")]
     [InlineData("A record was not created or updated because a duplicate of the current record already exists.", "DUPLICATE_RECORD")]
     [InlineData("SecLib::CheckPrivilege failed. User: x, PrivilegeName: prvCreateAccount", "PERMISSION_DENIED")]
-    [InlineData("Access denied", "PERMISSION_DENIED")]
-    [InlineData("You do not have permission to update this record", "PERMISSION_DENIED")]
-    [InlineData("Required field 'lastname' is missing", "REQUIRED_FIELD")]
     [InlineData("Connection pool exhausted after 30s", "POOL_EXHAUSTION")]
     [InlineData("PPDS.Dataverse.Pooling.PoolExhaustedException: no connection", "POOL_EXHAUSTION")]
     [InlineData("CreateMultiple is not enabled on the entity msdyn_x", "BULK_NOT_SUPPORTED")]
@@ -165,32 +164,70 @@ public class ImportErrorClassifierTests
         Classify(message, 400).Should().BeEmpty("an elastic table's per-record status code is not a Dataverse fault code");
     }
 
+    // Single words no longer decide PERMISSION_DENIED or REQUIRED_FIELD (review of #2149).
+    [Theory]
+    [InlineData("Access denied", null)]
+    [InlineData("You do not have permission to update this record", null)]
+    [InlineData("Required field 'lastname' is missing", null)]
+    [InlineData("The required field mapping is missing for this queue", null)]
+    [InlineData("You need permission from your manager to close this opportunity.", IsvAborted)]
+    [InlineData("Only users with elevated privileges may change the status.", IsvAborted)]
+    [InlineData("'roleprivileges' entity doesn't contain attribute with Name = 'privilegedepthmask'", InvalidArgument)]
+    public void WordsAlone_GiveNoPattern(string message, int? code)
+    {
+        Classify(message, code).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("Entity 'account' With Id = 6b7c1e2a-0d3f-4b5c-9e8a-1f2a3b4c5d6e Does Not Exist")]
+    [InlineData("A record with these values already exists")]
+    [InlineData("Principal user (Id=x), is missing prvCreateAccount privilege")]
+    public void AnotherDataverseCode_TheTextIsNotRead(string message)
+    {
+        // A plug-in's own message with IsvAborted says what the plug-in decided, not what the words suggest.
+        Classify(message, IsvAborted).Should().BeEmpty();
+        Classify(message).Should().NotBeEmpty("the same text without a Dataverse code is recognised");
+    }
+
     #endregion
 
     #region Update of a record that does not exist (#2129)
 
     [Fact]
-    public void NamesMissingRecordOf_TheWrittenTableAndASentRecord_IsTrue()
+    public void MissingRecordPatternFor_ThisRecord_IsMissingRecord()
     {
         var sent = new HashSet<Guid> { Id };
 
-        ImportErrorClassifier.NamesMissingRecordOf(
-            ObjectDoesNotExist, $"Entity 'contact' With Id = {Id} Does Not Exist", "contact", sent).Should().BeTrue();
-        ImportErrorClassifier.NamesMissingRecordOf(
-            -1, $"contact With Id = {Id} Does Not Exist", "contact", sent).Should().BeTrue();
+        ImportErrorClassifier.MissingRecordPatternFor(
+            ObjectDoesNotExist, $"Entity 'contact' With Id = {Id} Does Not Exist", "contact", Id, sent).Should().Be("MISSING_RECORD");
+        ImportErrorClassifier.MissingRecordPatternFor(
+            -1, $"contact With Id = {Id} Does Not Exist", "contact", Id, sent).Should().Be("MISSING_RECORD");
     }
 
     [Fact]
-    public void NamesMissingRecordOf_AnotherTableOrARecordNotSent_IsFalse()
+    public void MissingRecordPatternFor_AnotherRecordOfTheBatch_IsMissingRecordInBatch()
+    {
+        var other = Guid.NewGuid();
+        var sent = new HashSet<Guid> { Id, other };
+
+        ImportErrorClassifier.MissingRecordPatternFor(
+            ObjectDoesNotExist, $"Entity 'contact' With Id = {Id} Does Not Exist", "contact", other, sent)
+            .Should().Be("MISSING_RECORD_IN_BATCH");
+    }
+
+    [Fact]
+    public void MissingRecordPatternFor_AnotherTableARecordNotSentOrAnotherCode_IsNull()
     {
         var sent = new HashSet<Guid> { Id };
 
-        ImportErrorClassifier.NamesMissingRecordOf(
-            ObjectDoesNotExist, $"Entity 'account' With Id = {Id} Does Not Exist", "contact", sent).Should().BeFalse();
-        ImportErrorClassifier.NamesMissingRecordOf(
-            ObjectDoesNotExist, $"Entity 'contact' With Id = {Guid.NewGuid()} Does Not Exist", "contact", sent).Should().BeFalse();
-        ImportErrorClassifier.NamesMissingRecordOf(
-            PrivilegeDenied, $"Entity 'contact' With Id = {Id} Does Not Exist", "contact", sent).Should().BeFalse();
+        ImportErrorClassifier.MissingRecordPatternFor(
+            ObjectDoesNotExist, $"Entity 'account' With Id = {Id} Does Not Exist", "contact", Id, sent).Should().BeNull();
+        ImportErrorClassifier.MissingRecordPatternFor(
+            ObjectDoesNotExist, $"Entity 'contact' With Id = {Guid.NewGuid()} Does Not Exist", "contact", Id, sent).Should().BeNull();
+        ImportErrorClassifier.MissingRecordPatternFor(
+            PrivilegeDenied, $"Entity 'contact' With Id = {Id} Does Not Exist", "contact", Id, sent).Should().BeNull();
+        ImportErrorClassifier.MissingRecordPatternFor(
+            IsvAborted, $"Entity 'contact' With Id = {Id} Does Not Exist", "contact", Id, sent).Should().BeNull();
     }
 
     #endregion
