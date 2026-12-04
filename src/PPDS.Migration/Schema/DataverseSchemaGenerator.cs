@@ -84,10 +84,18 @@ namespace PPDS.Migration.Schema
 
             _logger?.LogInformation("Generating schema for {Count} entities", entityNames.Count);
 
+            // The one "Generating schema" line: the caller does not report its own (#2088).
+            var optionsText = new List<string>();
+            if (options.IncludeAttributes is { Count: > 0 })
+                optionsText.Add($"include: {string.Join(",", options.IncludeAttributes)}");
+            if (options.ExcludeAttributes is { Count: > 0 })
+                optionsText.Add($"exclude: {string.Join(",", options.ExcludeAttributes)}");
+
             progress.Report(new ProgressEventArgs
             {
                 Phase = MigrationPhase.Analyzing,
-                Message = $"Generating schema for {entityNames.Count} entities..."
+                Message = $"Generating schema for {entityNames.Count} entities..." +
+                          (optionsText.Count > 0 ? $" ({string.Join(", ", optionsText)})" : "")
             });
 
             await using var client = await _connectionPool.GetClientAsync(cancellationToken: cancellationToken)
