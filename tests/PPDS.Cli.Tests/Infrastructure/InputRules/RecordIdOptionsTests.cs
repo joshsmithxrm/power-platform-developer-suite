@@ -92,6 +92,7 @@ public sealed class RecordIdOptionsTests : IDisposable
         ["<name-or-id>", "plugins update step @"],
         ["<name-or-id>", "plugins update image @"],
         ["<name>", "plugins update package @ p.nupkg"],
+        ["<step>", "plugins register image @ --name i --type pre"],
         ["<name-or-id>", "service-endpoints get @"],
         ["<name-or-id>", "service-endpoints update @"],
         ["<name-or-id>", "service-endpoints unregister @"],
