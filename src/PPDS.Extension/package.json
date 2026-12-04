@@ -670,7 +670,7 @@
   },
   "dependencies": {
     "@vscode/webview-ui-toolkit": "^1.4.0",
-    "dompurify": "^3.4.17",
+    "dompurify": "^3.5.1",
     "monaco-editor": "0.55.1",
     "vscode-jsonrpc": "^10.0.0"
   },
