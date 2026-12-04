@@ -128,7 +128,7 @@ namespace PPDS.Migration.Progress
                 RecordIndex = error.RecordIndex,
                 ErrorCode = error.ErrorCode,
                 Message = error.Message,
-                Pattern = ErrorReportWriter.ClassifyError(error.Message),
+                Pattern = ErrorReportWriter.ClassifyError(error),
                 Timestamp = error.Timestamp,
                 Diagnostics = error.Diagnostics
             };
@@ -322,7 +322,7 @@ namespace PPDS.Migration.Progress
 
             foreach (var error in result.Errors)
             {
-                var pattern = ErrorReportWriter.ClassifyError(error.Message);
+                var pattern = ErrorReportWriter.ClassifyError(error);
                 if (!string.IsNullOrEmpty(pattern))
                 {
                     patterns.TryGetValue(pattern, out var count);

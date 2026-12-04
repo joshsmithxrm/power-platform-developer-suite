@@ -87,6 +87,10 @@ namespace PPDS.Migration.Import
         /// </summary>
         public StateTransitionCollection StateTransitions { get; } = new();
 
+        // The records the entity phase wrote; set by TieredImporter. When null (a context built
+        // without an entity phase), a deferred lookup is resolved by the ID mappings alone.
+        internal WrittenRecordSet? WrittenRecords { get; set; }
+
         /// <summary>
         /// Gets or sets the warning collector shared across the import pipeline.
         /// Phase processors write non-fatal warnings here (e.g., skipped role mappings)

@@ -239,7 +239,7 @@ public sealed class MetadataSdkDiagnosticPrivacyProbeTests
                     try { return await invoke(request, token); }
                     catch (Exception ex) { ServiceError = ex; throw; }
                 });
-            _context = new McpToolContext(_pools.Object, _store, _credentials.Object, new McpSessionOptions())
+            _context = new McpToolContext(_pools.Object, _store, _credentials.Object, new McpSessionOptions { ReadOnly = false })
             {
                 ServiceProviderFactory = (connection, _, _, _) =>
                 {

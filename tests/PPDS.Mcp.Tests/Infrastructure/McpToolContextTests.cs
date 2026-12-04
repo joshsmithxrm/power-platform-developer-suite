@@ -191,9 +191,9 @@ public sealed class McpToolContextTests
     #region Session Options Tests
 
     [Fact]
-    public void IsReadOnly_DefaultOptions_ReturnsFalse()
+    public void IsReadOnly_DefaultOptions_ReturnsTrue()
     {
-        // Arrange
+        // Arrange: writes are allowed only by --allow-writes (#1786).
         var context = new McpToolContext(
             new Mock<IMcpConnectionPoolManager>().Object,
             new ProfileStore(),
@@ -201,7 +201,24 @@ public sealed class McpToolContextTests
             new McpSessionOptions());
 
         // Act & Assert
-        context.IsReadOnly.Should().BeFalse();
+        context.IsReadOnly.Should().BeTrue();
+    }
+
+    [Fact]
+    public void IsReadOnly_IsFixedWhenTheContextIsCreated_ChangingTheOptionsObjectLaterHasNoEffect()
+    {
+        // The options object is a DI singleton; the context copies it, so nothing reachable later changes the mode.
+        var readOnlyOptions = new McpSessionOptions();
+        var readOnly = new McpToolContext(new Mock<IMcpConnectionPoolManager>().Object, new ProfileStore(),
+            new Mock<ISecureCredentialStore>().Object, readOnlyOptions);
+        readOnlyOptions.ReadOnly = false;
+        readOnly.IsReadOnly.Should().BeTrue();
+
+        var writableOptions = new McpSessionOptions { ReadOnly = false };
+        var writable = new McpToolContext(new Mock<IMcpConnectionPoolManager>().Object, new ProfileStore(),
+            new Mock<ISecureCredentialStore>().Object, writableOptions);
+        writableOptions.ReadOnly = true;
+        writable.IsReadOnly.Should().BeFalse();
     }
 
     [Fact]
