@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.RegularExpressions;
-using PPDS.Migration.Constants;
 
 namespace PPDS.Migration.Progress
 {
@@ -370,7 +368,7 @@ namespace PPDS.Migration.Progress
 
             foreach (var error in errors)
             {
-                var patternKey = ClassifyError(error.Message);
+                var patternKey = ImportErrorClassifier.Classify(error);
                 if (!string.IsNullOrEmpty(patternKey))
                 {
                     patterns.TryGetValue(patternKey, out var count);
@@ -385,64 +383,6 @@ namespace PPDS.Migration.Progress
         }
 
         /// <summary>
-        /// Classifies an error message into a pattern category.
-        /// </summary>
-        private static string ClassifyError(string message)
-        {
-            if (string.IsNullOrEmpty(message))
-                return string.Empty;
-
-            // systemuser/team does not exist - common cross-environment issue
-            if (message.Contains(EntityNames.SystemUser, StringComparison.OrdinalIgnoreCase) &&
-                message.Contains("Does Not Exist", StringComparison.OrdinalIgnoreCase))
-            {
-                return "MISSING_USER";
-            }
-
-            if (message.Contains(EntityNames.Team, StringComparison.OrdinalIgnoreCase) &&
-                message.Contains("Does Not Exist", StringComparison.OrdinalIgnoreCase))
-            {
-                return "MISSING_TEAM";
-            }
-
-            // Record does not exist (lookup reference)
-            if (Regex.IsMatch(message, @"Entity '\w+' With Id = .+ Does Not Exist", RegexOptions.IgnoreCase))
-            {
-                return "MISSING_REFERENCE";
-            }
-
-            // Self-referential parent doesn't exist
-            if (Regex.IsMatch(message, @"\w+ With Ids? = .+ Do(es)? Not Exist", RegexOptions.IgnoreCase))
-            {
-                return "MISSING_PARENT";
-            }
-
-            // Duplicate record
-            if (message.Contains("duplicate", StringComparison.OrdinalIgnoreCase) ||
-                message.Contains("already exists", StringComparison.OrdinalIgnoreCase))
-            {
-                return "DUPLICATE_RECORD";
-            }
-
-            // Permission/security
-            if (message.Contains("permission", StringComparison.OrdinalIgnoreCase) ||
-                message.Contains("privilege", StringComparison.OrdinalIgnoreCase) ||
-                message.Contains("access denied", StringComparison.OrdinalIgnoreCase))
-            {
-                return "PERMISSION_DENIED";
-            }
-
-            // Required field missing
-            if (message.Contains("required", StringComparison.OrdinalIgnoreCase) &&
-                message.Contains("field", StringComparison.OrdinalIgnoreCase))
-            {
-                return "REQUIRED_FIELD";
-            }
-
-            return string.Empty;
-        }
-
-        /// <summary>
         /// Gets a human-readable description for an error pattern.
         /// </summary>
         private static string GetPatternDescription(string patternKey) => patternKey switch
@@ -451,9 +391,13 @@ namespace PPDS.Migration.Progress
             "MISSING_TEAM" => "Referenced team does not exist in target environment",
             "MISSING_REFERENCE" => "Referenced record does not exist in target environment",
             "MISSING_PARENT" => "Referenced parent record does not exist in target environment",
+            "MISSING_RECORD" => "Record to update does not exist in target environment",
             "DUPLICATE_RECORD" => "Record already exists (duplicate detected)",
             "PERMISSION_DENIED" => "Insufficient permissions to create/update records",
             "REQUIRED_FIELD" => "Required field is missing or null",
+            "POOL_EXHAUSTION" => "No connection was available from the connection pool",
+            "BULK_NOT_SUPPORTED" => "The table does not support bulk operations",
+            "UNRESOLVED_LOOKUP" => "Deferred lookups could not be resolved; the import stopped after the entity phase",
             _ => "Unknown error pattern"
         };
 
@@ -469,9 +413,19 @@ namespace PPDS.Migration.Progress
                 switch (pattern)
                 {
                     case "MISSING_USER":
-                    case "MISSING_TEAM":
                         suggestions.Add("Use --strip-owner-fields to remove ownership references and let Dataverse assign the current user");
                         suggestions.Add("Or provide a --user-mapping file to remap user references to valid users in the target");
+                        break;
+
+                    case "MISSING_TEAM":
+                        // A --user-mapping file never resolves a team reference.
+                        suggestions.Add("Use --strip-owner-fields to remove ownership references and let Dataverse assign the current user");
+                        suggestions.Add("Or include the team in the data being imported, so that it exists in the target with the same id");
+                        break;
+
+                    case "MISSING_RECORD":
+                        suggestions.Add("Update mode only changes records that already exist in the target environment");
+                        suggestions.Add("Use Upsert mode to create the records that are missing, or Create mode for records that are all new");
                         break;
 
                     case "MISSING_REFERENCE":

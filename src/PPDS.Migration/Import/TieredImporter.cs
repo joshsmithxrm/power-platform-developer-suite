@@ -1014,7 +1014,12 @@ namespace PPDS.Migration.Import
             // to a record that was filtered out or whose write failed is treated as unresolved.
             context.WrittenRecords?.MarkWritten(entityName, preparedRecords, bulkResult);
 
-            // Convert BulkOperationErrors to MigrationErrors
+            // Convert BulkOperationErrors to MigrationErrors. In Update mode, a "Does Not Exist" error that names
+            // a record being updated is that record missing from the target, not a missing lookup target:
+            // Dataverse uses the same text for both, so the importer classifies it here.
+            var idsSentForUpdate = effectiveMode == ImportMode.Update
+                ? new HashSet<Guid>(preparedRecords.Select(r => r.Id))
+                : null;
             var allErrors = bulkResult.Errors.Select(e => new MigrationError
             {
                 Phase = MigrationPhase.Importing,
@@ -1023,7 +1028,11 @@ namespace PPDS.Migration.Import
                 RecordId = e.RecordId,
                 ErrorCode = e.ErrorCode,
                 Message = e.Message,
-                Diagnostics = e.Diagnostics
+                Diagnostics = e.Diagnostics,
+                Pattern = idsSentForUpdate != null
+                    && ImportErrorClassifier.NamesMissingRecordOf(e.ErrorCode, e.Message, entityName, idsSentForUpdate)
+                    ? ImportErrorClassifier.MissingRecord
+                    : null
             }).ToList();
 
             entityStopwatch.Stop();
@@ -1096,7 +1105,10 @@ namespace PPDS.Migration.Import
                     {
                         Index = i,
                         RecordId = record.Id != Guid.Empty ? record.Id : null,
-                        ErrorCode = -1,
+                        ErrorCode = ex is System.ServiceModel.FaultException<OrganizationServiceFault> fault
+                            && fault.Detail != null
+                            ? fault.Detail.ErrorCode
+                            : -1,
                         Message = ConnectionStringRedactor.RedactExceptionMessage(ex.Message)
                     });
 

@@ -303,6 +303,150 @@ public class ConsoleProgressReporterTests : IDisposable
 
     #endregion
 
+    #region Complete() — Error pattern and suggested fixes (#2058, #2125, #2129)
+
+    private string CompleteWithErrors(IEnumerable<MigrationError> errors)
+    {
+        var list = errors.ToList();
+        var reporter = new ConsoleProgressReporter { OperationName = "Import" };
+        reporter.Complete(new MigrationResult
+        {
+            Success = false,
+            SuccessCount = 0,
+            FailureCount = list.Count,
+            RecordsProcessed = list.Count,
+            Duration = TimeSpan.FromSeconds(1),
+            Errors = list
+        });
+        return GetOutput();
+    }
+
+    [Fact]
+    public void Complete_PrivilegeErrorNamingADuplicateRulePrivilege_SuggestsSecurityRoles()
+    {
+        var output = CompleteWithErrors(Enumerable.Range(0, 3).Select(_ => new MigrationError
+        {
+            EntityLogicalName = "duplicaterule",
+            Message = $"Principal user (Id={Guid.NewGuid()}, type=8), is missing prvReadDuplicateRule privilege " +
+                      $"(Id={Guid.NewGuid()}) on OTC=4414 for entity 'duplicaterule'."
+        }));
+
+        output.Should().Contain("Insufficient permissions");
+        output.Should().Contain("security role");
+        output.Should().NotContain("duplicate detected");
+        output.Should().NotContain("--mode Update");
+    }
+
+    [Fact]
+    public void Complete_MissingTeam_DoesNotSuggestUserMapping()
+    {
+        var output = CompleteWithErrors(Enumerable.Range(0, 3).Select(_ => new MigrationError
+        {
+            EntityLogicalName = "account",
+            ErrorCode = unchecked((int)0x80040217),
+            Message = $"team With Id = {Guid.NewGuid()} Does Not Exist"
+        }));
+
+        output.Should().Contain("Referenced team does not exist");
+        output.Should().Contain("--strip-owner-fields");
+        output.Should().Contain("include the team in the data being imported");
+        output.Should().NotContain("--user-mapping");
+    }
+
+    [Fact]
+    public void Complete_MissingUser_StillSuggestsUserMapping()
+    {
+        var output = CompleteWithErrors(Enumerable.Range(0, 3).Select(_ => new MigrationError
+        {
+            EntityLogicalName = "account",
+            Message = $"systemuser With Id = {Guid.NewGuid()} Does Not Exist"
+        }));
+
+        output.Should().Contain("Referenced systemuser");
+        output.Should().Contain("--user-mapping");
+    }
+
+    [Fact]
+    public void Complete_MissingTableWhoseNameContainsTeam_IsAMissingReference()
+    {
+        var output = CompleteWithErrors(Enumerable.Range(0, 3).Select(_ => new MigrationError
+        {
+            EntityLogicalName = "account",
+            Message = $"Entity 'teamtemplate' With Id = {Guid.NewGuid()} Does Not Exist"
+        }));
+
+        output.Should().Contain("Referenced record does not exist");
+        output.Should().NotContain("Referenced team");
+        output.Should().NotContain("--user-mapping");
+    }
+
+    [Fact]
+    public void Complete_UpdateOfARecordNotInTheTarget_AdvisesUpsertNotParentRecords()
+    {
+        // The importer assigns MISSING_RECORD to an Update whose own record does not exist (#2129).
+        var id = Guid.NewGuid();
+        var output = CompleteWithErrors(new[]
+        {
+            new MigrationError
+            {
+                EntityLogicalName = "contact",
+                RecordId = id,
+                ErrorCode = unchecked((int)0x80040217),
+                Message = $"Entity 'contact' With Id = {id} Does Not Exist",
+                Pattern = "MISSING_RECORD"
+            }
+        });
+
+        output.Should().Contain("Record to update does not exist in target environment");
+        output.Should().Contain("Upsert mode");
+        output.Should().NotContain("parent records");
+        output.Should().NotContain("Referenced record does not exist");
+    }
+
+    [Fact]
+    public void Complete_HonoursTheAssignedPattern()
+    {
+        var output = CompleteWithErrors(new[]
+        {
+            new MigrationError
+            {
+                Message = "Import stopped after the records were written and before any deferred lookup, file upload, " +
+                          "state or status change, duplicate rule publication or many-to-many association was applied.",
+                Pattern = "UNRESOLVED_LOOKUP"
+            }
+        });
+
+        output.Should().Contain("Deferred lookups could not be resolved");
+        output.Should().NotContain("duplicate detected");
+        output.Should().NotContain("--mode Update");
+    }
+
+    [Theory]
+    [InlineData("Connection pool exhausted after 30s", "No connection was available from the connection pool")]
+    [InlineData("CreateMultiple is not enabled on the entity msdyn_x", "The table does not support bulk operations")]
+    public void Complete_PatternsOnlyTheReportHadBefore_HaveADescription(string message, string description)
+    {
+        var output = CompleteWithErrors(new[] { new MigrationError { Message = message } });
+
+        output.Should().Contain(description);
+        output.Should().NotContain("Unknown error pattern");
+    }
+
+    [Fact]
+    public void Complete_UnrecognisedError_GetsNoPatternAndNoAdvice()
+    {
+        var output = CompleteWithErrors(new[]
+        {
+            new MigrationError { EntityLogicalName = "account", Message = "The duplicate detection job is still running" }
+        });
+
+        output.Should().NotContain("Error Pattern");
+        output.Should().NotContain("Suggested fixes");
+        output.Should().Contain("The duplicate detection job is still running");
+    }
+
+    #endregion
+
     #region Report() — Export Filter Feedback (#501)
 
     [Fact]
