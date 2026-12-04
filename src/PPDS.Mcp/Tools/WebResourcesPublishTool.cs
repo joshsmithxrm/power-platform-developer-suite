@@ -24,6 +24,7 @@ public sealed class WebResourcesPublishTool : McpToolBase
     /// Publishes specific web resources to make changes live.
     /// </summary>
     /// <param name="ids">Array of web resource IDs (GUIDs) to publish.</param>
+    /// <param name="confirmEnvironment">URL of the session's environment, acknowledging a protected target (#1720).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Result with count of published resources.</returns>
     [McpServerTool(Name = "ppds_web_resources_publish")]
@@ -31,6 +32,8 @@ public sealed class WebResourcesPublishTool : McpToolBase
     public async Task<WebResourcesPublishResult> ExecuteAsync(
         [Description("Array of web resource IDs (GUIDs) to publish")]
         string[] ids,
+        [Description(ConfirmEnvironmentDescription)]
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         try
@@ -59,6 +62,7 @@ public sealed class WebResourcesPublishTool : McpToolBase
             }
 
             await using var serviceProvider = await CreateScopeAsync(cancellationToken, (nameof(ids), ids)).ConfigureAwait(false);
+            await ConfirmEnvironmentAsync(serviceProvider, "ppds_web_resources_publish", confirmEnvironment, dryRun: false, cancellationToken).ConfigureAwait(false);
             var service = serviceProvider.GetRequiredService<IWebResourceService>();
 
             var count = await service.PublishAsync(parsedIds, cancellationToken).ConfigureAwait(false);

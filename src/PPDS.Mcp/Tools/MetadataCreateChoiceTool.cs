@@ -32,6 +32,7 @@ public sealed class MetadataCreateChoiceTool : McpToolBase
     /// <param name="description">A description of the global choice.</param>
     /// <param name="optionsJson">JSON array of option definitions: [{"label": "Active", "value": 1}, {"label": "Inactive", "value": 2}].</param>
     /// <param name="dryRun">If true, validates the request without persisting changes.</param>
+    /// <param name="confirmEnvironment">URL of the session's environment, acknowledging a protected target (#1720).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Result containing the name and metadata ID of the created choice.</returns>
     [McpServerTool(Name = "ppds_metadata_create_choice")]
@@ -43,6 +44,7 @@ public sealed class MetadataCreateChoiceTool : McpToolBase
         [Description("Description of the global choice.")] string description,
         [Description("JSON array of option definitions: [{\"label\": \"Active\", \"value\": 1}, {\"label\": \"Inactive\", \"value\": 2}].")] string optionsJson,
         [Description("If true, validates without persisting changes.")] bool dryRun = false,
+        [Description(ConfirmEnvironmentDescription)] string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         try
@@ -71,6 +73,8 @@ public sealed class MetadataCreateChoiceTool : McpToolBase
                     $"Invalid optionsJson: {ex.Message}. Expected JSON array of {{\"label\": \"...\", \"value\": N}}.",
                     nameof(optionsJson), ex);
             }
+
+            await ConfirmEnvironmentAsync(serviceProvider, "ppds_metadata_create_choice", confirmEnvironment, dryRun, cancellationToken).ConfigureAwait(false);
 
             var service = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 

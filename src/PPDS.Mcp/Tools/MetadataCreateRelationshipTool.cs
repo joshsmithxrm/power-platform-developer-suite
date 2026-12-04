@@ -33,6 +33,7 @@ public sealed class MetadataCreateRelationshipTool : McpToolBase
     /// <param name="lookupDisplayName">The display name of the lookup column (required for oneToMany).</param>
     /// <param name="relationshipType">The type of relationship: 'oneToMany' or 'manyToMany'.</param>
     /// <param name="dryRun">If true, validates the request without persisting changes.</param>
+    /// <param name="confirmEnvironment">URL of the session's environment, acknowledging a protected target (#1720).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Result containing the schema name and metadata ID of the created relationship.</returns>
     [McpServerTool(Name = "ppds_metadata_create_relationship")]
@@ -46,6 +47,7 @@ public sealed class MetadataCreateRelationshipTool : McpToolBase
         [Description("Schema name of the lookup column on the referencing entity (required for oneToMany, ignored for manyToMany).")] string? lookupSchemaName = null,
         [Description("Display name of the lookup column (required for oneToMany, ignored for manyToMany).")] string? lookupDisplayName = null,
         [Description("If true, validates without persisting changes.")] bool dryRun = false,
+        [Description(ConfirmEnvironmentDescription)] string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         try
@@ -59,6 +61,8 @@ public sealed class MetadataCreateRelationshipTool : McpToolBase
                 (nameof(referencingEntity), referencingEntity),
                 (nameof(schemaName), schemaName),
                 (nameof(relationshipType), relationshipType)).ConfigureAwait(false);
+
+            await ConfirmEnvironmentAsync(serviceProvider, "ppds_metadata_create_relationship", confirmEnvironment, dryRun, cancellationToken).ConfigureAwait(false);
 
             var service = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 

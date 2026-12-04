@@ -61,4 +61,41 @@ public abstract class McpToolBase
     /// <returns>The exception to throw.</returns>
     protected static PpdsException ReadOnlyRefusal(string message)
         => new(EnvironmentConfirmationErrorCodes.ReadOnly, message);
+
+    /// <summary>
+    /// The description of the <c>confirmEnvironment</c> parameter every writing tool takes (#1720).
+    /// </summary>
+    public const string ConfirmEnvironmentDescription =
+        "URL of the environment this session writes to, as ppds_auth_who reports it. Required for the first write " +
+        "in this session to an environment whose protection is not Development (Production, Test, or no saved type); " +
+        "a URL that does not match the session's environment is always refused.";
+
+    /// <summary>
+    /// Asks the shared environment confirmation service, the one the form tools use, whether this write may go to the
+    /// call's target (#1720). It compares <paramref name="confirmEnvironment"/>, normalised, with the environment URL the
+    /// scope was created for, and reads the target's protection from the local environment configuration; it sends
+    /// nothing to Dataverse. Call it after <see cref="CreateScopeAsync"/> and before resolving the service that writes,
+    /// so a refusal comes before any connection is opened. A refusal is a <see cref="PpdsException"/> with
+    /// <see cref="EnvironmentConfirmationErrorCodes.Required"/>, <see cref="EnvironmentConfirmationErrorCodes.TargetMismatch"/>
+    /// or <see cref="EnvironmentConfirmationErrorCodes.InvalidUrl"/>.
+    /// </summary>
+    /// <param name="scope">The service provider from <see cref="CreateScopeAsync"/>.</param>
+    /// <param name="operation">The operation named in a refusal, normally the tool name.</param>
+    /// <param name="confirmEnvironment">The tool's <c>confirmEnvironment</c> argument, or null when it was not given.</param>
+    /// <param name="dryRun">True for a write-free preview, which needs no acknowledgement (as for the form tools).</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    protected static Task ConfirmEnvironmentAsync(
+        IServiceProvider scope,
+        string operation,
+        string? confirmEnvironment,
+        bool dryRun,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        if (dryRun)
+            return Task.CompletedTask;
+
+        return scope.GetRequiredService<IEnvironmentConfirmationService>()
+            .EnsureConfirmedAsync(operation, confirmEnvironment, cancellationToken);
+    }
 }
