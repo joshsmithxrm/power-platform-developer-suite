@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -112,12 +113,14 @@ namespace PPDS.Migration.Formats
                 throw new InvalidOperationException("Entity element is missing required 'name' attribute.");
             }
             var displayName = element.Attribute("displayname")?.Value ?? logicalName;
-            var objectTypeCode = ParseInt(element.Attribute("etc")?.Value);
+            var objectTypeCode = ParseObjectTypeCode(
+                ReadKnownAttribute(element, "etc", ObjectTypeCodeValues, logicalName, fieldName: null), logicalName);
             var primaryIdField = element.Attribute("primaryidfield")?.Value ?? $"{logicalName}id";
             var primaryNameField = element.Attribute("primarynamefield")?.Value ?? "name";
-            var disablePlugins = ParseBool(element.Attribute("disableplugins")?.Value);
-            var importModeAttr = element.Attribute("importMode")?.Value;
-            var importMode = ParseImportMode(importModeAttr);
+            var disablePlugins = ParseDisablePlugins(
+                ReadKnownAttribute(element, "disableplugins", BooleanValues, logicalName, fieldName: null), logicalName);
+            var importMode = ParseImportMode(
+                ReadKnownAttribute(element, "importMode", ImportModeValues, logicalName, fieldName: null), logicalName);
 
             var fields = new List<FieldSchema>();
             var fieldsElement = element.Element("fields");
@@ -125,7 +128,7 @@ namespace PPDS.Migration.Formats
             {
                 foreach (var fieldElement in fieldsElement.Elements("field"))
                 {
-                    var field = ParseField(fieldElement);
+                    var field = ParseField(fieldElement, logicalName);
                     fields.Add(field);
                 }
             }
@@ -167,7 +170,7 @@ namespace PPDS.Migration.Formats
             };
         }
 
-        private FieldSchema ParseField(XElement element)
+        private FieldSchema ParseField(XElement element, string entityName)
         {
             var logicalName = element.Attribute("name")?.Value;
             if (string.IsNullOrWhiteSpace(logicalName))
@@ -184,8 +187,8 @@ namespace PPDS.Migration.Formats
             // Parse validity flags - default to true for backwards compatibility
             var isValidForCreate = ParseBool(element.Attribute("isValidForCreate")?.Value, defaultValue: true);
             var isValidForUpdate = ParseBool(element.Attribute("isValidForUpdate")?.Value, defaultValue: true);
-            var dateModeAttr = element.Attribute("dateMode")?.Value;
-            var dateMode = ParseDateMode(dateModeAttr);
+            var dateMode = ParseDateMode(
+                ReadKnownAttribute(element, "dateMode", DateModeValues, entityName, logicalName), entityName, logicalName);
 
             return new FieldSchema
             {
@@ -286,36 +289,105 @@ namespace PPDS.Migration.Formats
             return DateTime.TryParse(value, out var result) ? result : null;
         }
 
-        private static DateMode ParseDateMode(string? value)
+        // Settings whose misreading changes what is written (#2081). A value is read in any case with surrounding
+        // white space ignored; any other value, an empty one included, is refused. Their names are read only as
+        // spelled here: a name that differs only by case is refused. Attributes PPDS does not know are ignored.
+        private static readonly string[] ImportModeValues = { "create", "update", "upsert", "skip" };
+        private static readonly string[] BooleanValues = { "true", "false", "1", "0", "yes", "no" };
+        private static readonly string[] DateModeValues = { "absolute", "relative", "relativeDaily", "relativeExact" };
+        private static readonly string[] ObjectTypeCodeValues = { "a whole number" };
+
+        /// <summary>
+        /// Returns the value of the attribute spelled exactly <paramref name="expectedName"/>, or null when there is none.
+        /// Refuses an attribute (outside any namespace) whose name differs from it only by case.
+        /// </summary>
+        private static string? ReadKnownAttribute(
+            XElement element, string expectedName, IReadOnlyList<string> acceptedValues, string entityName, string? fieldName)
         {
-            if (string.IsNullOrEmpty(value))
+            foreach (var attribute in element.Attributes())
             {
-                return DateMode.Absolute;
+                var name = attribute.Name;
+                if (name.Namespace == XNamespace.None
+                    && !string.Equals(name.LocalName, expectedName, StringComparison.Ordinal)
+                    && string.Equals(name.LocalName, expectedName, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw SchemaAttributeException.MisspelledName(
+                        entityName, fieldName, name.LocalName, expectedName, attribute.Value, acceptedValues);
+                }
             }
 
-            return value.ToLowerInvariant() switch
-            {
-                "relative" => DateMode.Relative,
-                "relativedaily" => DateMode.RelativeDaily,
-                "relativeexact" => DateMode.RelativeExact,
-                _ => DateMode.Absolute
-            };
+            return element.Attribute(expectedName)?.Value;
         }
 
-        private static ImportMode? ParseImportMode(string? value)
+        private static bool ParseDisablePlugins(string? value, string entityName)
         {
-            if (string.IsNullOrEmpty(value))
+            if (value == null)
+            {
+                return false;
+            }
+
+            switch (value.Trim().ToLowerInvariant())
+            {
+                case "true":
+                case "1":
+                case "yes":
+                    return true;
+                case "false":
+                case "0":
+                case "no":
+                    return false;
+                default:
+                    throw SchemaAttributeException.UnreadableValue(entityName, null, "disableplugins", value, BooleanValues);
+            }
+        }
+
+        private static int? ParseObjectTypeCode(string? value, string entityName)
+        {
+            // An empty etc is read as no code, as before; CMT and PPDS write a number.
+            if (string.IsNullOrWhiteSpace(value))
             {
                 return null;
             }
 
-            return value.ToLowerInvariant() switch
+            if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var code))
+            {
+                return code;
+            }
+
+            throw SchemaAttributeException.UnreadableValue(entityName, null, "etc", value!, ObjectTypeCodeValues);
+        }
+
+        private static DateMode ParseDateMode(string? value, string entityName, string fieldName)
+        {
+            if (value == null)
+            {
+                return DateMode.Absolute;
+            }
+
+            return value.Trim().ToLowerInvariant() switch
+            {
+                "absolute" => DateMode.Absolute,
+                "relative" => DateMode.Relative,
+                "relativedaily" => DateMode.RelativeDaily,
+                "relativeexact" => DateMode.RelativeExact,
+                _ => throw SchemaAttributeException.UnreadableValue(entityName, fieldName, "dateMode", value, DateModeValues)
+            };
+        }
+
+        private static ImportMode? ParseImportMode(string? value, string entityName)
+        {
+            if (value == null)
+            {
+                return null;
+            }
+
+            return value.Trim().ToLowerInvariant() switch
             {
                 "create" => ImportMode.Create,
                 "update" => ImportMode.Update,
                 "upsert" => ImportMode.Upsert,
                 "skip" => ImportMode.Skip,
-                _ => null
+                _ => throw SchemaAttributeException.UnreadableValue(entityName, null, "importMode", value, ImportModeValues)
             };
         }
     }

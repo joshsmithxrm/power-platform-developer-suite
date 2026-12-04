@@ -340,6 +340,11 @@ public static class CopyCommand
             Console.Error.WriteLine(ex.Message);
             return ExitCodes.Failure;
         }
+        catch (SchemaAttributeException ex)
+        {
+            // The schema holds a setting PPDS cannot read; nothing was exported or imported (#2081)
+            return SchemaAttributeRefusal.Report(ex, outputFormat, debug);
+        }
         catch (Exception ex)
         {
             progressReporter.Error(ex, "Copy failed");

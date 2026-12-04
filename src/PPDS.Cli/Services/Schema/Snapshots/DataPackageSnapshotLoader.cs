@@ -107,6 +107,11 @@ public sealed class DataPackageSnapshotLoader : ISnapshotLoader
                 IncludesOptionSetValues = false
             };
         }
+        catch (PPDS.Migration.Formats.SchemaAttributeException ex)
+        {
+            // A setting in the package's schema that PPDS cannot read (#2081): keep the message that names it.
+            throw new PpdsException(ErrorCodes.Validation.SchemaAttributeInvalid, ex.Message, ex);
+        }
         catch (InvalidDataException ex)
         {
             throw new PpdsException(

@@ -190,6 +190,14 @@ public static class ErrorCodes
         /// member name) or is not valid JSON. The message names the file, the entry and the field (#1829).
         /// </summary>
         public const string EnvironmentConfigInvalid = PPDS.Auth.Profiles.EnvironmentConfigFileException.Code;
+
+        /// <summary>
+        /// A migration schema file, or the schema inside a data archive, holds a per-table or per-field setting
+        /// (<c>importMode</c>, <c>disableplugins</c>, <c>etc</c>, <c>dateMode</c>) that PPDS cannot read exactly: a value
+        /// that is not accepted, or a name that differs from the known one only by case. The message names the table,
+        /// the attribute as written and the accepted values; nothing is exported or imported (#2081).
+        /// </summary>
+        public const string SchemaAttributeInvalid = PPDS.Migration.Formats.SchemaAttributeException.Code;
     }
 
     /// <summary>

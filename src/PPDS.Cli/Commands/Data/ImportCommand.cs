@@ -360,6 +360,11 @@ public static class ImportCommand
             Console.Error.WriteLine(ex.Message);
             return ExitCodes.Failure;
         }
+        catch (SchemaAttributeException ex)
+        {
+            // The archive's schema holds a setting PPDS cannot read; nothing was imported (#2081)
+            return SchemaAttributeRefusal.Report(ex, outputFormat, debug);
+        }
         catch (Exception ex)
         {
             progressReporter.Error(ex, "Import failed");

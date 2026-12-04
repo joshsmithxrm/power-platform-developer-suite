@@ -101,6 +101,11 @@ public static class AnalyzeCommand
                 "Analysis cancelled by user."));
             return ExitCodes.Failure;
         }
+        catch (SchemaAttributeException ex)
+        {
+            // The schema holds a setting PPDS cannot read (#2081)
+            return SchemaAttributeRefusal.Report(ex, outputFormat, debug);
+        }
         catch (Exception ex)
         {
             var error = ExceptionMapper.Map(ex, context: "analyzing schema", debug: debug);
