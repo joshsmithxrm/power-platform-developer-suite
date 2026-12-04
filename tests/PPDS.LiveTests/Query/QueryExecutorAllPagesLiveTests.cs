@@ -65,19 +65,21 @@ public class QueryExecutorAllPagesLiveTests : LiveTestBase
 
         // A cap on a page boundary: rows remain, and the cookie continues the read.
         var capped = await executor.ExecuteFetchXmlAllPagesAsync(fetch, maxRecords: PageSize);
-        _output.WriteLine($"cap {PageSize}: {capped.Count} rows, MoreRecords={capped.MoreRecords}, cookie present={capped.PagingCookie != null}");
+        var cappedHasCookie = capped.PagingCookie != null;
+        _output.WriteLine($"cap {PageSize}: {capped.Count} rows, MoreRecords={capped.MoreRecords}, cookie present={cappedHasCookie}");
 
         capped.Count.Should().Be(PageSize);
         capped.MoreRecords.Should().BeTrue();
-        capped.PagingCookie.Should().NotBeNull();
+        cappedHasCookie.Should().BeTrue();
 
         // A cap inside a page: rows remain and there is no cookie to continue from.
         var small = await executor.ExecuteFetchXmlAllPagesAsync(fetch, maxRecords: 100);
-        _output.WriteLine($"cap 100: {small.Count} rows, MoreRecords={small.MoreRecords}, cookie present={small.PagingCookie != null}");
+        var smallHasCookie = small.PagingCookie != null;
+        _output.WriteLine($"cap 100: {small.Count} rows, MoreRecords={small.MoreRecords}, cookie present={smallHasCookie}");
 
         small.Count.Should().Be(100);
         small.MoreRecords.Should().BeTrue();
-        small.PagingCookie.Should().BeNull();
+        smallHasCookie.Should().BeFalse();
 
         // The options overload, on every page request.
         var bypass = await executor.ExecuteFetchXmlAllPagesAsync(
