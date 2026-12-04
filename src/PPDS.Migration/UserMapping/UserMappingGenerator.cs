@@ -47,12 +47,15 @@ namespace PPDS.Migration.UserMapping
         {
             options ??= new UserMappingOptions();
 
+            // Disabled source users are read too: records in the source still refer to them (owner, created by,
+            // modified by), and leaving them out hid that those records go to the importing user (#2035).
+            // Disabled target users are not read: no record is mapped to a user who is disabled in the target.
             _logger?.LogInformation("Querying users from source environment");
-            var sourceUsers = await QueryUsersAsync(sourcePool, cancellationToken).ConfigureAwait(false);
+            var sourceUsers = await QueryUsersAsync(sourcePool, includeDisabled: true, cancellationToken).ConfigureAwait(false);
             _logger?.LogInformation("Found {Count} users in source", sourceUsers.Count);
 
             _logger?.LogInformation("Querying users from target environment");
-            var targetUsers = await QueryUsersAsync(targetPool, cancellationToken).ConfigureAwait(false);
+            var targetUsers = await QueryUsersAsync(targetPool, includeDisabled: false, cancellationToken).ConfigureAwait(false);
             _logger?.LogInformation("Found {Count} users in target", targetUsers.Count);
 
             // Lookups by AAD Object ID and, as fallback, by domain name. Every target user that shares a key is kept,
@@ -123,8 +126,15 @@ namespace PPDS.Migration.UserMapping
                 }
             }
 
-            _logger?.LogInformation("Matched {Matched} users, {Unmapped} unmapped, {Ambiguous} ambiguous",
-                mappings.Count, unmapped.Count, ambiguous.Count);
+            var disabledSource = sourceUsers
+                .Where(u => u.IsDisabled)
+                .OrderBy(u => u.FullName, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(u => u.DomainName, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(u => u.SystemUserId)
+                .ToList();
+
+            _logger?.LogInformation("Matched {Matched} users, {Unmapped} unmapped, {Ambiguous} ambiguous, {Disabled} disabled in source",
+                mappings.Count, unmapped.Count, ambiguous.Count, disabledSource.Count);
 
             return new UserMappingResult
             {
@@ -133,6 +143,7 @@ namespace PPDS.Migration.UserMapping
                 Mappings = mappings,
                 UnmappedUsers = unmapped,
                 AmbiguousUsers = ambiguous,
+                DisabledSourceUsers = disabledSource,
                 MatchedByAadId = mappings.Count(m => m.MatchedBy == "AadObjectId"),
                 MatchedByDomain = mappings.Count(m => m.MatchedBy == "DomainName")
             };
@@ -153,10 +164,13 @@ namespace PPDS.Migration.UserMapping
                 new XElement("mappings",
                     new XAttribute("useCurrentUserAsDefault", "true"),
                     new XComment($" Generated {DateTime.UtcNow:O} "),
-                    new XComment($" Source: {result.SourceUserCount} users, Target: {result.TargetUserCount} users "),
+                    new XComment($" Source: {result.SourceUserCount} users ({result.DisabledSourceUsers.Count} disabled), Target: {result.TargetUserCount} enabled users "),
                     new XComment($" Matched: {result.Mappings.Count} (AAD: {result.MatchedByAadId}, Domain: {result.MatchedByDomain}) "),
                     result.AmbiguousUsers.Count > 0
                         ? new XComment($" Ambiguous, not mapped: {result.AmbiguousUsers.Count} (each matches more than one target user) ")
+                        : null,
+                    result.UnmappedUsers.Count + result.AmbiguousUsers.Count > 0
+                        ? new XComment($" Not mapped: {result.UnmappedUsers.Count + result.AmbiguousUsers.Count} source users; with useCurrentUserAsDefault=\"true\" their records are assigned to the user who runs the import ")
                         : null,
                     result.Mappings.Select(m => new XElement("mapping",
                         new XAttribute("sourceId", m.Source.SystemUserId),
@@ -190,6 +204,7 @@ namespace PPDS.Migration.UserMapping
 
         private static async Task<List<UserInfo>> QueryUsersAsync(
             IDataverseConnectionPool pool,
+            bool includeDisabled,
             CancellationToken cancellationToken)
         {
             // F2: Thread PageInfo through the query and loop until MoreRecords == false.
@@ -215,14 +230,6 @@ namespace PPDS.Migration.UserMapping
                         SystemUser.Fields.AccessMode,
                         SystemUser.Fields.BusinessUnitId
                     ),
-                    Criteria = new FilterExpression
-                    {
-                        Conditions =
-                        {
-                            // Exclude disabled users
-                            new ConditionExpression(SystemUser.Fields.IsDisabled, ConditionOperator.Equal, false)
-                        }
-                    },
                     PageInfo = new PagingInfo
                     {
                         Count = pageSize,
@@ -230,6 +237,11 @@ namespace PPDS.Migration.UserMapping
                         PagingCookie = pagingCookie
                     }
                 };
+
+                if (!includeDisabled)
+                {
+                    query.Criteria.AddCondition(SystemUser.Fields.IsDisabled, ConditionOperator.Equal, false);
+                }
 
                 // Acquire-per-page to comply with pool discipline.
                 EntityCollection results;
@@ -276,8 +288,11 @@ namespace PPDS.Migration.UserMapping
     public interface IUserMappingGenerator
     {
         /// <summary>
-        /// Generates user mappings between source and target environments. A source user whose key matches more than
-        /// one enabled target user is not mapped; it is returned in <see cref="UserMappingResult.AmbiguousUsers"/>.
+        /// Generates user mappings between source and target environments. Every source user is read, disabled ones
+        /// included (also returned in <see cref="UserMappingResult.DisabledSourceUsers"/>); only enabled target users
+        /// are read, so a source user whose only match in the target is disabled is unmapped. A source user whose key
+        /// matches more than one enabled target user is not mapped; it is returned in
+        /// <see cref="UserMappingResult.AmbiguousUsers"/>.
         /// </summary>
         Task<UserMappingResult> GenerateAsync(
             IDataverseConnectionPool sourcePool,
@@ -300,7 +315,8 @@ namespace PPDS.Migration.UserMapping
     public class UserMappingOptions
     {
         /// <summary>
-        /// Gets or sets whether to include disabled users.
+        /// Not used by <see cref="UserMappingGenerator"/>: disabled source users are always read and reported, and
+        /// disabled target users are never read.
         /// </summary>
         public bool IncludeDisabledUsers { get; set; }
     }
@@ -311,12 +327,12 @@ namespace PPDS.Migration.UserMapping
     public class UserMappingResult
     {
         /// <summary>
-        /// Gets or sets the number of users in the source environment.
+        /// Gets or sets the number of users in the source environment, disabled users included.
         /// </summary>
         public int SourceUserCount { get; set; }
 
         /// <summary>
-        /// Gets or sets the number of users in the target environment.
+        /// Gets or sets the number of enabled users in the target environment (disabled target users are not read).
         /// </summary>
         public int TargetUserCount { get; set; }
 
@@ -337,6 +353,13 @@ namespace PPDS.Migration.UserMapping
         /// <see cref="UnmappedUsers"/>.
         /// </summary>
         public IReadOnlyList<UserMappingAmbiguity> AmbiguousUsers { get; set; } = Array.Empty<UserMappingAmbiguity>();
+
+        /// <summary>
+        /// Gets or sets the source users that are disabled in the source environment, ordered by full name, then domain
+        /// name, then system user ID. They are counted in <see cref="SourceUserCount"/> and matched like any other source
+        /// user, so each is also in <see cref="Mappings"/>, <see cref="UnmappedUsers"/> or <see cref="AmbiguousUsers"/>.
+        /// </summary>
+        public IReadOnlyList<UserInfo> DisabledSourceUsers { get; set; } = Array.Empty<UserInfo>();
 
         /// <summary>
         /// Gets or sets the count of users matched by AAD Object ID.
