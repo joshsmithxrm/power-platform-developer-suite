@@ -87,7 +87,7 @@ function deferred<T>() {
 }
 
 function notebook(name: string, url?: string, languages = ['sql']): vscode.NotebookDocument {
-    const uri = { toString: () => `file:///${name}.ppdsnb` };
+    const uri = { path: `/${name}.ppdsnb`, toString: () => `file:///${name}.ppdsnb` };
     const value: any = { uri, notebookType: 'ppdsnb', isClosed: false, metadata: url ? { environmentUrl: url, environmentName: name } : {} };
     const cells = languages.map((language, i) => ({
         notebook: value, kind: 2,
@@ -121,7 +121,7 @@ function who(url: string | undefined = C, name = 'profile-one'): AuthWhoResponse
     };
 }
 
-function setup() {
+function setup(log?: vscode.LogOutputChannel) {
     const daemon = {
         authWho: vi.fn().mockResolvedValue(who()),
         envList: vi.fn().mockResolvedValue({ environments: [A, B, C].map((url, i) => ({ apiUrl: url, friendlyName: `Environment ${i}`, type: 'Development', id: String(i), environmentId: String(i) })) }),
@@ -131,7 +131,7 @@ function setup() {
         queryFetch: vi.fn().mockResolvedValue(result()),
         profilesInvalidate: vi.fn().mockResolvedValue({}),
     };
-    const controller = new DataverseNotebookController(daemon as unknown as DaemonClient);
+    const controller = new DataverseNotebookController(daemon as unknown as DaemonClient, log);
     const native = host.controllers.at(-1)!;
     return { daemon, controller, run: (nb: vscode.NotebookDocument) => native.executeHandler(nb.getCells(), nb, native) as Promise<void>, interrupt: (nb: vscode.NotebookDocument) => native.interruptHandler(nb) };
 }
@@ -1182,6 +1182,139 @@ describe('DataverseNotebookController DML safety', () => {
         expect(executionsFor(nb, 1)).toHaveLength(0);
         expect(daemon.querySql).toHaveBeenCalledTimes(1);
         controller.dispose();
+    });
+
+    describe('answer to a confirmed request after the notebook is closed or the extension shuts down (#2026)', () => {
+        /** Holds the confirmed request until it is resolved or rejected; the unconfirmed one asks for confirmation. */
+        function holdConfirmedAnswer(daemon: ReturnType<typeof setup>['daemon']) {
+            let settle!: { resolve: (value: QueryResultResponse) => void; reject: (error: unknown) => void };
+            daemon.querySql.mockImplementation((params: any) => {
+                if (params.dmlSafety?.isConfirmed !== true) return Promise.reject(confirmationRequired());
+                return new Promise((resolve, reject) => { settle = { resolve, reject }; });
+            });
+            return { resolve: (value: QueryResultResponse) => settle.resolve(value), reject: (error: unknown) => settle.reject(error) };
+        }
+
+        const notifications = (): string[] => host.window.showWarningMessage.mock.calls
+            .filter(call => !call[1]?.modal).map(call => String(call[0]));
+
+        const close = (nb: vscode.NotebookDocument): void => {
+            (nb as any).isClosed = true;
+            host.close?.(nb);
+        };
+
+        const logStub = () => ({ warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn(), trace: vi.fn() });
+
+        const summary = (affected: number, failed: number): QueryResultResponse => ({ ...result(), columns: [], records: [{ affected_rows: affected, failed_rows: failed }] });
+
+        it.each([
+            ['completed', (held: ReturnType<typeof holdConfirmedAnswer>) => held.resolve(summary(12, 0)),
+                ['The confirmed statement completed: 12 row(s) affected.', 'the notebook was closed, so its result is not shown'], ['records may']],
+            ['ran with failures', (held: ReturnType<typeof holdConfirmedAnswer>) => held.resolve({ ...result(), success: false, affectedRows: 3, failedRows: 2, dmlError: 'Row locked.' }),
+                ['The confirmed statement ran with failures.', '2 row(s) failed, 3 row(s) succeeded', 'Row locked.'], []],
+            ['did not succeed', (held: ReturnType<typeof holdConfirmedAnswer>) => held.resolve({ ...result(), success: false }),
+                ['The daemon reported that the confirmed statement did not succeed.'], []],
+            ['cancelled after it was submitted', (held: ReturnType<typeof holdConfirmedAnswer>) => held.reject(new ResponseError(-32800, 'The request was cancelled.')),
+                ['Cancelled after the confirmed statement was submitted: records may already have been changed.', 'the notebook was closed.', 'Daemon: The request was cancelled.'], []],
+            ['rejected before execution', (held: ReturnType<typeof holdConfirmedAnswer>) => held.reject(new ResponseError(-32000, 'Bad SQL.', { code: 'Query.ParseError', message: 'Bad SQL.' })),
+                ['The daemon rejected the confirmed statement before running it.', 'Daemon (Query.ParseError): Bad SQL.'], ['records may']],
+        ])('reports a confirmed request that %s in a notification naming the notebook and the environment', async (_label, answer, expected, absent) => {
+            const log = logStub();
+            const { daemon, controller, run } = setup(log as unknown as vscode.LogOutputChannel);
+            const held = holdConfirmedAnswer(daemon);
+            answerDml(CONFIRM);
+            const nb = sqlNotebook('closing', ['UPDATE account SET name = name WHERE statecode = 0', 'SELECT 2']);
+            const running = run(nb);
+            await vi.waitFor(() => expect(confirmedCalls(daemon)).toHaveLength(1));
+            close(nb);
+            // The close cancels the confirmed request, as before.
+            expect(daemon.querySql.mock.calls.at(-1)![1].isCancellationRequested).toBe(true);
+            expect(notifications()).toHaveLength(0);
+            answer(held);
+            await running;
+            const shown = notifications();
+            expect(shown).toHaveLength(1);
+            expect(shown[0]).toMatch(/^PPDS notebook closing\.ppdsnb: /);
+            expect(shown[0]).toContain(`Environment 0 (${A})`);
+            for (const text of expected) expect(shown[0]).toContain(text);
+            for (const text of absent) expect(shown[0]).not.toContain(text);
+            expect(log.warn).toHaveBeenCalledWith(shown[0]);
+            // Nothing else is sent and no cell is written after the close.
+            expect(daemon.querySql).toHaveBeenCalledTimes(2);
+            expect(executionsFor(nb, 1)).toHaveLength(0);
+            controller.dispose();
+        });
+
+        it('ends silently when the notebook is closed while the unconfirmed request is held', async () => {
+            const { daemon, controller, run } = setup();
+            let reject!: (error: unknown) => void;
+            daemon.querySql.mockImplementation(() => new Promise((_resolve, fail) => { reject = fail; }));
+            answerDml(CONFIRM);
+            const nb = sqlNotebook('closing', ['UPDATE account SET name = name WHERE statecode = 0']);
+            const running = run(nb);
+            await vi.waitFor(() => expect(daemon.querySql).toHaveBeenCalledTimes(1));
+            close(nb);
+            reject(confirmationRequired());
+            await running;
+            expect(notifications()).toHaveLength(0);
+            expect(modalCalls()).toHaveLength(0);
+            expect(confirmedCalls(daemon)).toHaveLength(0);
+            controller.dispose();
+        });
+
+        it('ends silently when the notebook is closed while the confirmation modal is open', async () => {
+            const { daemon, controller, run } = setup();
+            guardLikeDaemon(daemon);
+            const { answer, opened } = holdModal();
+            const nb = sqlNotebook('closing', ['UPDATE account SET name = name WHERE statecode = 0']);
+            const pending = run(nb);
+            await opened.promise;
+            close(nb);
+            answer.resolve(CONFIRM);
+            await pending;
+            expect(notifications()).toHaveLength(0);
+            expect(confirmedCalls(daemon)).toHaveLength(0);
+            controller.dispose();
+        });
+
+        it.each([
+            ['a result', (held: ReturnType<typeof holdConfirmedAnswer>) => held.resolve(summary(5, 0)), 'The confirmed statement completed: 5 row(s) affected.'],
+            ['a closed connection', (held: ReturnType<typeof holdConfirmedAnswer>) => held.reject(new Error('Pending response rejected since connection got disposed')),
+                'Cancelled after the confirmed statement was submitted: records may already have been changed.'],
+        ])('writes the answer (%s) to the PPDS log, without a notification, when the extension shuts down', async (_label, answer, expected) => {
+            const log = logStub();
+            const { daemon, controller, run } = setup(log as unknown as vscode.LogOutputChannel);
+            const held = holdConfirmedAnswer(daemon);
+            answerDml(CONFIRM);
+            const nb = sqlNotebook('closing', ['UPDATE account SET name = name WHERE statecode = 0']);
+            const running = run(nb);
+            await vi.waitFor(() => expect(confirmedCalls(daemon)).toHaveLength(1));
+            controller.logWaitingConfirmedRequests();
+            expect(log.warn).toHaveBeenCalledTimes(1);
+            expect(log.warn.mock.calls[0][0]).toContain(`PPDS notebook closing.ppdsnb: a confirmed statement sent to Environment 0 (${A}) was still waiting for the daemon when the extension shut down.`);
+            controller.dispose();
+            answer(held);
+            await running;
+            expect(log.warn).toHaveBeenCalledTimes(2);
+            const line = String(log.warn.mock.calls[1][0]);
+            expect(line).toMatch(/^PPDS notebook closing\.ppdsnb: /);
+            expect(line).toContain(expected);
+            expect(line).toContain(`Environment 0 (${A})`);
+            expect(line).toContain('the extension shut down');
+            expect(notifications()).toHaveLength(0);
+        });
+
+        it('logs nothing at shutdown once the confirmed request has been answered', async () => {
+            const log = logStub();
+            const { daemon, controller, run } = setup(log as unknown as vscode.LogOutputChannel);
+            guardLikeDaemon(daemon);
+            answerDml(CONFIRM);
+            await run(sqlNotebook('done', ['UPDATE account SET name = name WHERE statecode = 0']));
+            controller.logWaitingConfirmedRequests();
+            expect(log.warn).not.toHaveBeenCalled();
+            expect(notifications()).toHaveLength(0);
+            controller.dispose();
+        });
     });
 
     function targetsDaemon(daemon: ReturnType<typeof setup>['daemon'], dmlTargets: unknown) {

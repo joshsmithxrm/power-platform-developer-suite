@@ -36,6 +36,7 @@ import { logCommand, newClientCorrelationId } from './utils/structuredLog.js';
 
 let daemonClient: DaemonClient | undefined;
 let logChannel: vscode.LogOutputChannel | undefined;
+let notebookControllerInstance: DataverseNotebookController | undefined;
 
 /**
  * Wraps a command handler with structured start/end/error logging.
@@ -421,7 +422,8 @@ export function activate(context: vscode.ExtensionContext): void {
     );
 
     // ── Notebook Controller ───────────────────────────────────────────
-    const notebookController = new DataverseNotebookController(client);
+    const notebookController = new DataverseNotebookController(client, logChannel);
+    notebookControllerInstance = notebookController;
     context.subscriptions.push(notebookController);
 
     // ── Environment Config Command ────────────────────────────────────
@@ -482,5 +484,7 @@ export function activate(context: vscode.ExtensionContext): void {
 }
 
 export function deactivate(): void {
-    // Cleanup is handled by disposables
+    // Cleanup is handled by disposables. VS Code calls deactivate before it disposes them, so the
+    // PPDS log is still open here: record any confirmed notebook statement the daemon has not answered.
+    notebookControllerInstance?.logWaitingConfirmedRequests();
 }
