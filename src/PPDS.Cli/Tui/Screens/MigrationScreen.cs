@@ -27,6 +27,12 @@ internal sealed class MigrationScreen : TuiScreenBase, ITuiStateCapture<Migratio
     private readonly TextField _dataPathField;
     private readonly Label _dataPathHint;
     private readonly CheckBox _resolveLookupsCheckBox;
+
+    /// <summary>
+    /// Label of the "resolve external lookups" box. The importer does not resolve lookups through the target,
+    /// so the box has no effect; when checked, the import reports that as a warning (#2060).
+    /// </summary>
+    internal const string ResolveLookupsCheckBoxLabel = "Resolve lookups (no effect)";
     private readonly CheckBox _skipUnresolvedLookupsCheckBox;
     private readonly CheckBox _impersonateOwnersCheckBox;
     private readonly CheckBox _continueOnErrorCheckBox;
@@ -112,7 +118,7 @@ internal sealed class MigrationScreen : TuiScreenBase, ITuiStateCapture<Migratio
         //   Alt+P does not conflict with global hotkeys because TuiShell registers Alt+P via
         //   HotkeyRegistry (not as a label hotkey), and screen-level label hotkeys take precedence
         //   when the screen content is focused.
-        _resolveLookupsCheckBox = new CheckBox("Resolve external lookups") { X = 1, Y = 4, TabStop = true };
+        _resolveLookupsCheckBox = new CheckBox(ResolveLookupsCheckBoxLabel) { X = 1, Y = 4, TabStop = true };
         // Unchecked by default (#1709): an unresolved lookup fails the record unless the user opts to skip it.
         _skipUnresolvedLookupsCheckBox = new CheckBox("Skip unresolved lookups") { X = 1, Y = 5, TabStop = true };
         _impersonateOwnersCheckBox = new CheckBox("Im_personate owners") { X = 1, Y = 6, TabStop = true };
