@@ -20,12 +20,16 @@ namespace PPDS.Dataverse.BulkOperations
 
         /// <summary>
         /// Gets the number of records for which no answer was received, counted neither as succeeded nor as failed.
+        /// For a batch that was already sent, such a record's outcome is unknown: it may have been written.
         /// </summary>
         /// <remarks>
         /// Two cases give such records. With <see cref="BulkOperationOptions.ContinueOnError"/> off, Dataverse stops a
-        /// batch at its first fault and does not run the requests after it, so they have no response. When a batch is
-        /// cancelled or times out before its answer arrives, none of its records has a response; for a batch that was
-        /// already sent, the outcome of its records is not known.
+        /// batch at its first fault and does not run the requests after it, so they have no response and were not
+        /// written. When a batch is cancelled before its answer arrives, or its request times out in a way that
+        /// surfaces as a cancellation (<see cref="System.OperationCanceledException"/>, including
+        /// <see cref="System.Threading.Tasks.TaskCanceledException"/>), none of its records has a response, and for a
+        /// batch already sent their outcome is unknown. A timeout that surfaces as <see cref="System.TimeoutException"/>
+        /// counts the whole batch as failed instead.
         /// For a result returned by <see cref="BulkOperationExecutor"/>, <see cref="SuccessCount"/> +
         /// <see cref="FailureCount"/> + <see cref="NotAttemptedCount"/> is the number of records passed to the operation.
         /// </remarks>

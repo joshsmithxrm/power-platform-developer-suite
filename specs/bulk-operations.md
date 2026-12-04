@@ -302,7 +302,7 @@ Each diagnostic includes a `Suggestion` field with resolution guidance.
 | All fail (elastic) | Return with all errors, FailureCount = Total |
 | Batch fails (standard) | Entire batch counts as failure |
 | Fault with ContinueOnError off (standard delete) | The faulted record fails; the records after it in the batch have no response and count as `NotAttemptedCount` |
-| Cancellation during batch (sequential) | Return partial results; the records of the cancelled batch and of the batches after it count as `NotAttemptedCount` |
+| Cancellation during batch (sequential) | When the cancellation stops a request or the getting of a batch's client, return partial results: the records of the cancelled batch and of the batches after it count as `NotAttemptedCount`. A cancellation while the operation gets its first client, or during a retry back-off, throws `OperationCanceledException` instead |
 | Cancellation (parallel) | `OperationCanceledException` is thrown |
 
 ---

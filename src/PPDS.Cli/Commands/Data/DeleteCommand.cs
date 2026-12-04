@@ -434,6 +434,10 @@ public static class DeleteCommand
                 progress: progress,
                 cancellationToken: cancellationToken);
 
+            // A run of one batch at a time returns its partial counts when cancelled, where a parallel run throws:
+            // report both as a cancellation.
+            cancellationToken.ThrowIfCancellationRequested();
+
             if (!globalOptions.IsJsonMode)
             {
                 Console.Error.WriteLine();
@@ -448,6 +452,7 @@ public static class DeleteCommand
                     Success = result.IsSuccess,
                     DeletedCount = result.SuccessCount,
                     FailedCount = result.FailureCount,
+                    NotAttemptedCount = result.NotAttemptedCount,
                     DurationMs = result.Duration.TotalMilliseconds,
                     Errors = result.Errors.Select(e => new DeleteErrorInfo
                     {
@@ -501,6 +506,11 @@ public static class DeleteCommand
         if (result.FailureCount > 0)
         {
             Console.Error.WriteLine($"  Failed: {result.FailureCount:N0}");
+        }
+
+        if (result.NotAttemptedCount > 0)
+        {
+            Console.Error.WriteLine($"  Not attempted: {result.NotAttemptedCount:N0} (no answer from Dataverse)");
         }
 
         Console.Error.WriteLine($"  Duration: {result.Duration:mm\\:ss\\.fff}");
@@ -563,6 +573,7 @@ public static class DeleteCommand
         public int RecordCount { get; init; }
         public int DeletedCount { get; init; }
         public int FailedCount { get; init; }
+        public int NotAttemptedCount { get; init; }
         public double DurationMs { get; init; }
         public List<Guid>? RecordIds { get; init; }
         public List<DeleteErrorInfo>? Errors { get; init; }

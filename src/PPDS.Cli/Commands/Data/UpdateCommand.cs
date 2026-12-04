@@ -23,7 +23,11 @@ public static class UpdateCommand
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
 
-    public static Command Create()
+    public static Command Create() => Create(null);
+
+    /// <summary>Creates the command; tests pass <paramref name="providerFactory"/> to supply the services.</summary>
+    internal static Command Create(
+        Func<string?, string?, GlobalOptionValues, CancellationToken, Task<ServiceProvider>>? providerFactory)
     {
         var entityOption = new Option<string>("--entity", "-e")
         {
@@ -232,7 +236,7 @@ public static class UpdateCommand
                 force, dryRun, limit, batchSize,
                 bypassPlugins, bypassFlows, continueOnError,
                 profile, environment, globalOptions,
-                cancellationToken);
+                cancellationToken, providerFactory);
         });
 
         return command;
@@ -257,7 +261,8 @@ public static class UpdateCommand
         string? profileName,
         string? environment,
         GlobalOptionValues globalOptions,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<string?, string?, GlobalOptionValues, CancellationToken, Task<ServiceProvider>>? providerFactory = null)
     {
         try
         {
@@ -267,13 +272,15 @@ public static class UpdateCommand
                 Console.Error.WriteLine("Connecting to Dataverse...");
             }
 
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
-                profileName,
-                environment,
-                globalOptions.Verbose,
-                globalOptions.Debug,
-                ProfileServiceFactory.DefaultDeviceCodeCallback,
-                cancellationToken);
+            await using var serviceProvider = providerFactory is null
+                ? await ProfileServiceFactory.CreateFromProfilesAsync(
+                    profileName,
+                    environment,
+                    globalOptions.Verbose,
+                    globalOptions.Debug,
+                    ProfileServiceFactory.DefaultDeviceCodeCallback,
+                    cancellationToken)
+                : await providerFactory(profileName, environment, globalOptions, cancellationToken);
 
             if (!globalOptions.IsJsonMode)
             {
@@ -464,6 +471,10 @@ public static class UpdateCommand
                 progress: progress,
                 cancellationToken: cancellationToken);
 
+            // A run of one batch at a time returns its partial counts when cancelled, where a parallel run throws:
+            // report both as a cancellation.
+            cancellationToken.ThrowIfCancellationRequested();
+
             if (!globalOptions.IsJsonMode)
             {
                 Console.Error.WriteLine();
@@ -478,6 +489,7 @@ public static class UpdateCommand
                     Success = result.IsSuccess,
                     UpdatedCount = result.SuccessCount,
                     FailedCount = result.FailureCount,
+                    NotAttemptedCount = result.NotAttemptedCount,
                     DurationMs = result.Duration.TotalMilliseconds,
                     Errors = result.Errors.Select(e => new UpdateErrorInfo
                     {
@@ -778,6 +790,11 @@ public static class UpdateCommand
             Console.Error.WriteLine($"  Failed: {result.FailureCount:N0}");
         }
 
+        if (result.NotAttemptedCount > 0)
+        {
+            Console.Error.WriteLine($"  Not attempted: {result.NotAttemptedCount:N0} (no answer from Dataverse)");
+        }
+
         Console.Error.WriteLine($"  Duration: {result.Duration:mm\\:ss\\.fff}");
 
         if (result.Errors.Count > 0)
@@ -838,6 +855,7 @@ public static class UpdateCommand
         public int RecordCount { get; init; }
         public int UpdatedCount { get; init; }
         public int FailedCount { get; init; }
+        public int NotAttemptedCount { get; init; }
         public double DurationMs { get; init; }
         public List<Guid>? RecordIds { get; init; }
         public List<UpdateErrorInfo>? Errors { get; init; }

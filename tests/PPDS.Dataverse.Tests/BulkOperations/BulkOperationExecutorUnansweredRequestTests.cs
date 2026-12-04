@@ -85,6 +85,10 @@ public class BulkOperationExecutorUnansweredRequestTests
         result.NotAttemptedCount.Should().Be(2);
         (result.SuccessCount + result.FailureCount + result.NotAttemptedCount).Should().Be(ids.Count);
         result.Errors.Select(e => e.Index).Should().BeEquivalentTo(new[] { 1, 4 });
+
+        // This pins today's behaviour, not the intended one: with ContinueOnError off the executor still sends the
+        // batches after one that faulted, so ids 3 and 6 are deleted. Issue #2103 changes this on purpose; update
+        // this assertion (and the counts above) there.
         fake.DeletedIds.Should().BeEquivalentTo(new[] { ids[0], ids[3], ids[6] });
     }
 
