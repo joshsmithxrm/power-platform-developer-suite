@@ -1,9 +1,24 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Logging.Console;
+using Microsoft.Extensions.Options;
+using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Migration.Progress;
 
 namespace PPDS.Cli.Infrastructure;
+
+/// <summary>
+/// Options for <see cref="ElapsedTimeConsoleFormatter"/>.
+/// </summary>
+public sealed class ElapsedTimeConsoleFormatterOptions : ConsoleFormatterOptions
+{
+    /// <summary>
+    /// Gets or sets whether a logged exception is written in full, with its stack trace.
+    /// When false (the default), only the exception's error code or type and its message are written.
+    /// The CLI sets it for <c>--debug</c>.
+    /// </summary>
+    public bool IncludeStackTrace { get; set; }
+}
 
 /// <summary>
 /// Console formatter that displays elapsed time from operation start instead of wall clock time.
@@ -17,9 +32,24 @@ public sealed class ElapsedTimeConsoleFormatter : ConsoleFormatter
 {
     public const string FormatterName = "elapsed";
 
+    private readonly IOptionsMonitor<ElapsedTimeConsoleFormatterOptions>? _options;
+
     public ElapsedTimeConsoleFormatter() : base(FormatterName)
     {
     }
+
+    /// <summary>
+    /// Creates the formatter with options (used when the formatter is registered with the console logger).
+    /// </summary>
+    public ElapsedTimeConsoleFormatter(IOptionsMonitor<ElapsedTimeConsoleFormatterOptions> options) : base(FormatterName)
+    {
+        _options = options;
+    }
+
+    /// <summary>
+    /// Gets or sets whether a logged exception is written with its stack trace when no options are supplied.
+    /// </summary>
+    public bool IncludeStackTrace { get; init; }
 
     public override void Write<TState>(
         in LogEntry<TState> logEntry,
@@ -51,9 +81,33 @@ public sealed class ElapsedTimeConsoleFormatter : ConsoleFormatter
 
         if (logEntry.Exception != null)
         {
-            textWriter.WriteLine(logEntry.Exception.ToString());
+            var includeStackTrace = _options?.CurrentValue.IncludeStackTrace ?? IncludeStackTrace;
+            textWriter.WriteLine(includeStackTrace
+                ? logEntry.Exception.ToString()
+                : DescribeWithoutStackTrace(logEntry.Exception));
         }
     }
+
+    /// <summary>
+    /// One line naming the failure and each inner exception by error code (or exception type) and
+    /// message, joined by " ---> " as in <see cref="Exception.ToString"/>; no stack frames.
+    /// </summary>
+    private static string DescribeWithoutStackTrace(Exception exception)
+    {
+        var parts = new List<string>();
+        for (var current = exception; current != null; current = current.InnerException)
+        {
+            parts.Add(current is PpdsException ppds
+                ? $"{ppds.ErrorCode}: {OnOneLine(ppds.UserMessage)}"
+                : $"{current.GetType().FullName}: {OnOneLine(current.Message)}");
+        }
+
+        return "  " + string.Join(" ---> ", parts);
+    }
+
+    /// <summary>Replaces each run of line breaks (\r\n, \n, \r) with one space, so the summary stays on one line.</summary>
+    private static string OnOneLine(string? text) =>
+        System.Text.RegularExpressions.Regex.Replace(text ?? string.Empty, "[\r\n]+", " ");
 
     private static string GetLogLevelString(LogLevel logLevel) => logLevel switch
     {
