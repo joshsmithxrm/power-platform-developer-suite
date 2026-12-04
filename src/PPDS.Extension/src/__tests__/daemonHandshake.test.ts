@@ -1,3 +1,4 @@
+import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -331,6 +332,105 @@ describe('DaemonClient requests during the handshake', () => {
     });
 });
 
+/** A fake daemon process that, like a real one, emits 'exit' (code null) shortly after it is killed. */
+function killableProcess(): EventEmitter & { stdout: unknown; stdin: unknown; stderr: unknown; kill: ReturnType<typeof vi.fn> } {
+    const proc = Object.assign(new EventEmitter(), {
+        stdout: { on: vi.fn() }, stdin: { on: vi.fn() }, stderr: { on: vi.fn() },
+        kill: vi.fn(() => { setTimeout(() => proc.emit('exit', null), 0); return true; }),
+    });
+    return proc;
+}
+
+describe('DaemonClient restart during a pending start-up (#2099)', () => {
+    let extensionDir: string;
+    let client: DaemonClient;
+    let processes: Array<ReturnType<typeof killableProcess>>;
+    let hellos: Array<ReturnType<typeof deferred<unknown>>>;
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        extensionDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ppds-restart-'));
+        fs.mkdirSync(path.join(extensionDir, 'bin'));
+        makeExecutable(path.join(extensionDir, 'bin'));
+        fake.allowPathFallback = undefined;
+        processes = [];
+        hellos = [];
+        vi.mocked(spawn).mockImplementation(() => {
+            const proc = killableProcess();
+            processes.push(proc);
+            return proc as never;
+        });
+        fake.hello = () => {
+            const hello = deferred<unknown>();
+            hellos.push(hello);
+            return hello.promise;
+        };
+        client = new DaemonClient(extensionDir, log as never);
+    });
+
+    afterEach(() => {
+        client.dispose();
+        vi.mocked(spawn).mockImplementation(() => daemonProcess as never);
+        fs.rmSync(extensionDir, { recursive: true, force: true });
+    });
+
+    it('drops the pending start-up and ends with a fresh daemon that passed the handshake', async () => {
+        const activation = client.start().then(() => 'started', (e: unknown) => e);
+        await settle();
+        expect(hellos).toHaveLength(1); // the first start-up waits for daemon/hello
+
+        const restart = client.restart().then(() => 'restarted', (e: unknown) => e);
+        await settle();
+        expect(processes[0].kill).toHaveBeenCalled();
+        expect(spawn).toHaveBeenCalledTimes(2);
+
+        hellos[1].resolve(helloResult(DAEMON_PROTOCOL_VERSION));
+
+        expect(await restart).toBe('restarted');
+        expect(await activation).toBe('started'); // the activation start() follows the restart
+        expect(client.state).toBe('ready');
+        expect(processes[1].kill).not.toHaveBeenCalled();
+        expect(vscode.window.showErrorMessage).not.toHaveBeenCalled();
+    });
+
+    it('ends with the refusal when the fresh daemon is refused', async () => {
+        const activation = client.start().catch((e: unknown) => e);
+        await settle();
+
+        const restart = client.restart().catch((e: unknown) => e);
+        await settle();
+        hellos[1].resolve(helloResult(DAEMON_PROTOCOL_VERSION - 1));
+
+        const refusal = await restart;
+        expect(refusal).toBeInstanceOf(DaemonIncompatibleError);
+        expect(await activation).toBe(refusal);
+        expect(client.state).toBe('error');
+        expect(vscode.window.showErrorMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it('a late answer and late exit of the dropped daemon leave the fresh daemon connected', async () => {
+        const activation = client.start().then(() => 'started', (e: unknown) => e);
+        await settle();
+        processes[0].kill.mockImplementation(() => true); // this one exits only when the test says so
+
+        const restart = client.restart();
+        await settle();
+        hellos[1].resolve(helloResult(DAEMON_PROTOCOL_VERSION));
+        await restart;
+        expect(client.state).toBe('ready');
+
+        hellos[0].resolve(helloResult(DAEMON_PROTOCOL_VERSION)); // the dropped start-up's hello answers late
+        expect(await activation).toBe('started');
+        processes[0].emit('exit', null);
+        await settle();
+
+        expect(client.state).toBe('ready');
+        await expect(client.authList()).resolves.toEqual({ profiles: [] });
+        expect(spawn).toHaveBeenCalledTimes(2);
+        expect(vscode.window.showErrorMessage).not.toHaveBeenCalled();
+    });
+});
+
 describe('DaemonClient refusal is remembered', () => {
     let scratch: string;
     let extensionDir: string;
@@ -366,6 +466,19 @@ describe('DaemonClient refusal is remembered', () => {
     it('tries again when the binary changes', async () => {
         await client.start().catch(() => undefined);
         fs.writeFileSync(path.join(extensionDir, 'bin', `ppds${EXT}`), 'a newer build');
+        fake.hello = () => Promise.resolve(helloResult(DAEMON_PROTOCOL_VERSION));
+
+        await client.authList();
+
+        expect(spawn).toHaveBeenCalledTimes(2);
+        expect(client.state).toBe('ready');
+    });
+
+    it('tries again when only the ppds.dll beside the binary changes (a debug rebuild, #2099)', async () => {
+        const assembly = path.join(extensionDir, 'bin', 'ppds.dll');
+        fs.writeFileSync(assembly, 'the refused build');
+        await client.start().catch(() => undefined);
+        fs.writeFileSync(assembly, 'a rebuilt ppds.dll of another size');
         fake.hello = () => Promise.resolve(helloResult(DAEMON_PROTOCOL_VERSION));
 
         await client.authList();
