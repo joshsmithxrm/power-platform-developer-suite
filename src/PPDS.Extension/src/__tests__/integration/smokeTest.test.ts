@@ -1,4 +1,8 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // Mock vscode module
 vi.mock('vscode', () => {
@@ -278,6 +282,72 @@ describe('Extension Smoke Tests', () => {
         const languages = calls.map((c: any[]) => c[0]?.language);
         expect(languages).toContain('sql');
         expect(languages).toContain('fetchxml');
+    });
+
+    describe('activation start-up failure notifications (#2099)', () => {
+        let extensionDir: string;
+
+        beforeEach(() => {
+            extensionDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ppds-activate-'));
+        });
+
+        afterEach(() => {
+            fs.rmSync(extensionDir, { recursive: true, force: true });
+        });
+
+        async function activateAndCollectErrors(): Promise<string[]> {
+            const vscode = await import('vscode');
+            const ext = await import('../../extension.js');
+            const context = {
+                subscriptions: [] as { dispose(): unknown }[],
+                extensionUri: { fsPath: extensionDir, scheme: 'file' },
+                extensionPath: extensionDir,
+                extensionMode: 2, // ExtensionMode.Production
+                globalState: { get: vi.fn(), update: vi.fn() },
+                workspaceState: { get: vi.fn(), update: vi.fn() },
+            } as any;
+            ext.activate(context);
+            await new Promise(resolve => setTimeout(resolve, 50));
+            // Best effort: some mocked disposables are incomplete, but the daemon client and the rejection handler dispose.
+            for (const subscription of context.subscriptions) {
+                try { subscription.dispose(); } catch { /* mocked disposable */ }
+            }
+            return (vscode.window.showErrorMessage as any).mock.calls.map((call: any[]) => String(call[0]));
+        }
+
+        it('shows a refused start-up (no bundled binary) in exactly one notification', async () => {
+            const errors = await activateAndCollectErrors();
+
+            expect(errors).toHaveLength(1);
+            expect(errors[0]).toContain('The bundled PPDS daemon was not found');
+        });
+
+        it('shows any other start-up failure in one "PPDS daemon failed to start" notification', async () => {
+            fs.mkdirSync(path.join(extensionDir, 'bin'));
+            const binary = path.join(extensionDir, 'bin', `ppds${process.platform === 'win32' ? '.exe' : ''}`);
+            fs.writeFileSync(binary, '');
+            fs.chmodSync(binary, 0o755);
+            const jsonrpc = await import('vscode-jsonrpc/node');
+            (jsonrpc.createMessageConnection as any).mockImplementation(() => ({
+                listen: vi.fn(),
+                sendRequest: vi.fn(() => Promise.reject(new Error('boom'))),
+                onNotification: vi.fn(),
+                dispose: vi.fn(),
+            }));
+
+            let errors: string[];
+            try {
+                errors = await activateAndCollectErrors();
+            } finally {
+                (jsonrpc.createMessageConnection as any).mockImplementation(() => ({
+                    listen: vi.fn(), sendRequest: vi.fn(), onNotification: vi.fn(), dispose: vi.fn(),
+                }));
+            }
+
+            expect(errors.filter(message => message.startsWith('PPDS daemon failed to start'))).toEqual([
+                'PPDS daemon failed to start: boom',
+            ]);
+        });
     });
 
     it('DaemonClient class can be imported', async () => {

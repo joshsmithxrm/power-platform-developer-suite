@@ -247,6 +247,9 @@ const RPC_QUERY_EXPLAIN = new RequestType<Record<string, unknown>, QueryExplainR
 /** File name of the ppds CLI binary on this platform. */
 const PPDS_BINARY_NAME = `ppds${process.platform === 'win32' ? '.exe' : ''}`;
 
+/** File name of the CLI's managed assembly, which sits beside the ppds executable (apphost) in a build. */
+const PPDS_ASSEMBLY_NAME = 'ppds.dll';
+
 function isExecutableFile(candidate: string): boolean {
     try {
         fs.accessSync(candidate, fs.constants.X_OK);
@@ -266,6 +269,14 @@ function describeStart(binary: DaemonBinary): string {
     return path.isAbsolute(binary.path)
         ? `Starting ppds serve daemon from the ${binary.source} binary: ${binary.path}`
         : `Starting ppds serve daemon from PATH: no ppds was found in any PATH directory, so the name "${binary.path}" is left to the operating system`;
+}
+
+/** A start-up that {@link DaemonClient.restart} dropped; its callers wait for the start-up that replaced it. */
+class StartupSupersededError extends Error {
+    constructor() {
+        super('The daemon start-up was replaced by a restart');
+        this.name = 'StartupSupersededError';
+    }
 }
 
 export class DaemonClient implements vscode.Disposable {
@@ -295,6 +306,8 @@ export class DaemonClient implements vscode.Disposable {
     private shadowCopyDir: string | null = null;
     /** The last refused start-up and the binary fingerprint it applies to (see {@link refuseStartup}). */
     private _refusal: { fingerprint: string; error: Error } | undefined;
+    /** Counts start-ups; a start-up whose number is no longer current was dropped by {@link restart}. */
+    private _startGeneration = 0;
 
     constructor(extensionPath: string, private readonly log: vscode.LogOutputChannel) {
         this.extensionPath = extensionPath;
@@ -358,19 +371,23 @@ export class DaemonClient implements vscode.Disposable {
 
     /**
      * Identifies, without side effects, what {@link resolvePpdsPath} would start: the PATH fallback setting and
-     * the path, size and modification time of each candidate binary. A remembered refusal applies only while
-     * this value is unchanged.
+     * the path, size and modification time of each candidate binary and of the `ppds.dll` beside it (a debug
+     * build can change only the DLL and leave the apphost untouched, #2099). A remembered refusal applies only
+     * while this value is unchanged.
      */
     private binaryFingerprint(): string {
         const allow = isPathFallbackAllowed();
-        const candidates = [this.bundledBinaryPath(), path.join(this.debugBuildDir(), PPDS_BINARY_NAME)];
-        if (allow) candidates.push(findOnPath(PPDS_BINARY_NAME, process.env.PATH, isExecutableFile) ?? 'ppds');
-        return JSON.stringify([allow, ...candidates.map(candidate => {
+        const executables = [this.bundledBinaryPath(), path.join(this.debugBuildDir(), PPDS_BINARY_NAME)];
+        if (allow) executables.push(findOnPath(PPDS_BINARY_NAME, process.env.PATH, isExecutableFile) ?? 'ppds');
+        const files = executables.flatMap(executable => path.isAbsolute(executable)
+            ? [executable, path.join(path.dirname(executable), PPDS_ASSEMBLY_NAME)]
+            : [executable]);
+        return JSON.stringify([allow, ...files.map(file => {
             try {
-                const stat = fs.statSync(candidate);
-                return [candidate, stat.size, stat.mtimeMs];
+                const stat = fs.statSync(file);
+                return [file, stat.size, stat.mtimeMs];
             } catch {
-                return [candidate, null];
+                return [file, null];
             }
         })]);
     }
@@ -425,13 +442,23 @@ export class DaemonClient implements vscode.Disposable {
         if (this.connection) {
             return Promise.resolve(); // Already running and accepted
         }
-        this.connectingPromise ??= this.startCore().finally(() => {
-            this.connectingPromise = null;
+        if (!this.connectingPromise) {
+            const starting: Promise<void> = this.startCore().finally(() => {
+                if (this.connectingPromise === starting) this.connectingPromise = null;
+            });
+            this.connectingPromise = starting;
+        }
+        // A start-up dropped by restart() hands its callers on to the start-up that replaced it (#2099).
+        return this.connectingPromise.catch((err: unknown) => {
+            if (err instanceof StartupSupersededError && !this._disposed) return this.start();
+            throw err;
         });
-        return this.connectingPromise;
     }
 
     private async startCore(): Promise<void> {
+        // Each start-up owns its process; restart() drops a pending one by moving the generation on (#2099).
+        const generation = ++this._startGeneration;
+        const superseded = (): boolean => generation !== this._startGeneration;
         this.setState('starting');
 
         // A refused start-up is remembered while the binary and the setting are unchanged (S4 of #1729):
@@ -449,16 +476,17 @@ export class DaemonClient implements vscode.Disposable {
         this.log.info(describeStart(binary));
 
         // Spawn the daemon process
-        this.process = spawn(binary.path, ['serve'], {
+        const proc = spawn(binary.path, ['serve'], {
             stdio: ['pipe', 'pipe', 'pipe']
         });
+        this.process = proc;
 
-        if (!this.process.stdout || !this.process.stdin) {
+        if (!proc.stdout || !proc.stdin) {
             throw new Error('Failed to create daemon process streams');
         }
 
         // Log stderr with parsed log levels
-        this.process.stderr?.on('data', (data: Buffer) => {
+        proc.stderr?.on('data', (data: Buffer) => {
             const text = data.toString().trimEnd();
             for (const line of text.split('\n')) {
                 const trimmed = line.trimEnd();
@@ -468,7 +496,7 @@ export class DaemonClient implements vscode.Disposable {
             }
         });
 
-        this.process.on('error', (err) => {
+        proc.on('error', (err) => {
             this.log.error(`Daemon error: ${err.message}`);
             vscode.window.showErrorMessage(`PPDS daemon error: ${err.message}`);
         });
@@ -483,26 +511,27 @@ export class DaemonClient implements vscode.Disposable {
         // between handshake success and startupExitReject being nulled.
         exitPromise.catch(() => {});
 
+        // The exit and clean-up of this start-up's process touch the client's state only while it is still the
+        // client's process: after restart() it is not, and the replacement must be left alone.
         const onStartupExit = (code: number | null): void => {
             this.log.error(`Daemon exited during startup with code ${code}`);
-            this.connection = null;
-            this.process = null;
+            if (this.process === proc) this.process = null;
             if (startupExitReject) {
                 startupExitReject(new Error(`Daemon exited during startup with code ${code}`));
             }
         };
-        this.process.on('exit', onStartupExit);
+        proc.on('exit', onStartupExit);
 
         // Create JSON-RPC connection over stdio
-        const reader = new StreamMessageReader(this.process.stdout);
-        const writer = new StreamMessageWriter(this.process.stdin);
+        const reader = new StreamMessageReader(proc.stdout);
+        const writer = new StreamMessageWriter(proc.stdin);
         const connection = createMessageConnection(reader, writer);
 
         // Guard: if dispose() was called while we were setting up, clean up and abort
         if (this._disposed) {
             connection.dispose();
-            this.process?.kill();
-            this.process = null;
+            proc.kill();
+            if (this.process === proc) this.process = null;
             throw new Error('DaemonClient is disposed');
         }
 
@@ -514,11 +543,14 @@ export class DaemonClient implements vscode.Disposable {
         try {
             hello = await this.handshake(connection, binary, exitPromise);
             if (this._disposed) throw new Error('DaemonClient is disposed');
-            if (!this.process) throw new Error('Daemon exited during startup');
+            if (superseded()) throw new StartupSupersededError();
+            if (this.process !== proc) throw new Error('Daemon exited during startup');
         } catch (err) {
             connection.dispose();
-            this.process?.kill();
-            this.process = null;
+            proc.kill();
+            if (this.process === proc) this.process = null;
+            // A start-up that restart() dropped leaves the state and any refusal to the one that replaced it.
+            if (superseded()) throw new StartupSupersededError();
             if (err instanceof DaemonIncompatibleError) {
                 this.refuseStartup(err, fingerprint);
             } else {
@@ -537,23 +569,18 @@ export class DaemonClient implements vscode.Disposable {
 
         // Handshake succeeded — remove the startup exit listener to prevent
         // unhandled rejections, then install a post-startup exit listener for
-        // auto-reconnect cleanup.
-        // Guard: if the process exited in the narrow window between the handshake
-        // resolving and this line, onStartupExit has already set this.process to null.
-        // In that case we skip listener cleanup (nothing to remove) and skip the
-        // post-startup exit listener (process is already gone).
+        // auto-reconnect cleanup (checked above: proc is still this.process).
         startupExitReject = null;
-        if (this.process) {
-            this.process.removeListener('exit', onStartupExit);
-
-            this.process.on('exit', (code: number | null) => {
-                this.log.warn(`Daemon exited with code ${code}`);
-                this.connection = null;
-                this.process = null;
-                this.stopHeartbeat();
-                this.setState('error');
-            });
-        }
+        proc.removeListener('exit', onStartupExit);
+        proc.on('exit', (code: number | null) => {
+            this.log.warn(`Daemon exited with code ${code}`);
+            // A daemon killed by restart() is no longer the client's: its exit leaves the replacement alone.
+            if (this.process !== proc) return;
+            this.connection = null;
+            this.process = null;
+            this.stopHeartbeat();
+            this.setState('error');
+        });
 
         this.log.info(`Daemon connection established (${hello.daemonVersion}, protocol ${hello.protocolVersion})`);
         this.setState('ready');
@@ -1869,14 +1896,15 @@ export class DaemonClient implements vscode.Disposable {
         if (this.connection) return;
         // Joins a start-up already in flight (from activation's start(), restart() or another call), so a
         // request made during the daemon/hello handshake waits for it and is never sent to a refused daemon.
-        let starting = this.connectingPromise;
-        if (!starting) {
-            const wasConnectedBefore = this._state === 'error';
-            this.setState('reconnecting');
-            starting = this.start();
-            if (wasConnectedBefore) {
-                starting.then(() => this._onDidReconnect.fire(), () => undefined);
-            }
+        if (this.connectingPromise) {
+            await withRpcTimeout(this.start(), DaemonClient.CONNECT_TIMEOUT_MS, 'ensureConnected');
+            return;
+        }
+        const wasConnectedBefore = this._state === 'error';
+        this.setState('reconnecting');
+        const starting = this.start();
+        if (wasConnectedBefore) {
+            starting.then(() => this._onDidReconnect.fire(), () => undefined);
         }
         await withRpcTimeout(starting, DaemonClient.CONNECT_TIMEOUT_MS, 'ensureConnected');
     }
@@ -1922,6 +1950,10 @@ export class DaemonClient implements vscode.Disposable {
         this.stopHeartbeat();
         // A restart by command tries again even after a refused start-up.
         this._refusal = undefined;
+        // Drop a start-up still waiting for daemon/hello: it is not joined (its process is killed below), and
+        // its callers move on to the start-up begun here (#2099).
+        this._startGeneration++;
+        this.connectingPromise = null;
         if (this.connection) {
             this.connection.dispose();
             this.connection = null;
