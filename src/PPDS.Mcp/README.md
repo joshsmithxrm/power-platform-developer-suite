@@ -35,6 +35,15 @@ write, add `--allow-writes` to `args` on purpose (`ppds_query_sql` runs only SEL
 "args": ["--profile", "Dev", "--allow-writes"]
 ```
 
+Every tool that writes also takes `confirmEnvironment`: the URL of the environment the
+session writes to, as `ppds_auth_who` reports it. The first write in a session to an
+environment whose protection is not Development (type Production, an explicit Production or
+Test protection, or no saved type) is refused with `Environment.ConfirmationRequired`
+without it, and a URL that is not the session's environment is always refused with
+`Environment.ConfirmationTargetMismatch`; either way nothing is sent to Dataverse. The
+acknowledgement then lasts for that environment for the rest of the session; an environment
+chosen later with `ppds_env_select` needs its own. A `dryRun=true` preview needs none.
+
 ## Quick Start - Other MCP Clients
 
 PPDS.Mcp uses stdio transport. Launch the server and communicate over stdin/stdout:
@@ -97,7 +106,7 @@ supports row-version concurrency it is enforced; otherwise the result reports
 `preflight-only` protection, so avoid simultaneous editors. Managed forms can
 accept an unmanaged-layer edit only when their managed properties allow it.
 
-Protected form writes require `confirmEnvironment` equal to the exact resolved
+Protected form writes, like every other write, require `confirmEnvironment` equal to the exact resolved
 URL. Acknowledgements remain in memory for that session, identity, target and
 policy. Form writes also need a server started with `--allow-writes`; without it
 they are refused (a `dryRun=true` preview still runs). `--allowed-env` is independent
