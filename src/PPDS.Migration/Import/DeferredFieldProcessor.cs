@@ -42,7 +42,7 @@ namespace PPDS.Migration.Import
         }
 
         private const string NotWrittenReason =
-            "the referenced record was not written by this import (it is not in the data, a filter or a skipped entity left it out, or its write failed)";
+            "the referenced record was not written by this import (for example a record filter left it out, or its write failed)";
 
         /// <inheritdoc />
         public string PhaseName => "Deferred Fields";

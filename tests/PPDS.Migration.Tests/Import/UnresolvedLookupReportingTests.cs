@@ -8,6 +8,7 @@ using PPDS.Dataverse.Progress;
 using PPDS.Migration.Analysis;
 using PPDS.Migration.Formats;
 using PPDS.Migration.Import;
+using PPDS.Migration.Import.Handlers;
 using PPDS.Migration.Models;
 using PPDS.Migration.Progress;
 using Xunit;
@@ -57,11 +58,14 @@ public class UnresolvedLookupReportingTests
                 IProgress<ProgressSnapshot>? _, CancellationToken _) =>
                 new BulkOperationResult { SuccessCount = entities.Count(), Errors = Array.Empty<BulkOperationError>() });
 
+        // Each child's lookup names a parent in the data, so it is held back (#2043); a record filter
+        // then drops the parents, so each held-back lookup is unresolved.
         var prober = new BulkOperationProber(_bulkExecutor.Object);
         _sut = new TieredImporter(
             _pool.Object, _bulkExecutor.Object, Mock.Of<ICmtDataReader>(), Mock.Of<IDependencyGraphBuilder>(),
             Mock.Of<IExecutionPlanBuilder>(), _schemaValidator.Object,
-            new DeferredFieldProcessor(_pool.Object, prober), new RelationshipProcessor(_pool.Object), prober);
+            new DeferredFieldProcessor(_pool.Object, prober), new RelationshipProcessor(_pool.Object), prober,
+            recordFilters: new IRecordFilter[] { new DropParentsFilter() });
     }
 
     [Fact]
@@ -115,6 +119,7 @@ public class UnresolvedLookupReportingTests
 
     private static MigrationData CreateData()
     {
+        Guid parent1 = Guid.NewGuid(), parent2 = Guid.NewGuid();
         return new MigrationData
         {
             Schema = new MigrationSchema { Entities = new List<EntitySchema> { new() { LogicalName = "account", PrimaryIdField = "accountid" } } },
@@ -122,11 +127,23 @@ public class UnresolvedLookupReportingTests
             {
                 ["account"] = new List<Entity>
                 {
-                    new("account", Guid.NewGuid()) { ["parentaccountid"] = new EntityReference("account", Guid.NewGuid()) },
-                    new("account", Guid.NewGuid()) { ["parentaccountid"] = new EntityReference("account", Guid.NewGuid()) }
+                    new("account", Guid.NewGuid()) { ["parentaccountid"] = new EntityReference("account", parent1) },
+                    new("account", Guid.NewGuid()) { ["parentaccountid"] = new EntityReference("account", parent2) },
+                    new("account", parent1) { ["name"] = DropParentsFilter.DroppedName },
+                    new("account", parent2) { ["name"] = DropParentsFilter.DroppedName }
                 }
             }
         };
+    }
+
+    private sealed class DropParentsFilter : IRecordFilter
+    {
+        public const string DroppedName = "dropped by filter";
+
+        public bool CanHandle(string entityLogicalName) => true;
+
+        public bool ShouldSkip(Entity record, ImportContext context) =>
+            record.GetAttributeValue<string>("name") == DroppedName;
     }
 
     private static ExecutionPlan CreatePlan()
