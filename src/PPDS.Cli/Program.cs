@@ -205,6 +205,9 @@ public static class Program
         // Prepend [Required] to required option descriptions for scannability
         HelpCustomization.ApplyRequiredOptionStyle(rootCommand);
 
+        // A verb's help shows only the forms the parser accepts, not its parent's lookup argument (#2027)
+        HelpCustomization.OmitParentArgumentsFromSubcommandHelp(rootCommand);
+
         return rootCommand;
     }
 
