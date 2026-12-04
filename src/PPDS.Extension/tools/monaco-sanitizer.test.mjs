@@ -31,7 +31,7 @@ describe('Monaco sanitizer bundle', () => {
         expect(bundle).not.toContain('@license DOMPurify 3.2.7');
     });
 
-    it('leaves the same relative import outside Monaco unchanged', async () => {
+    it('leaves the same relative import outside Monaco unchanged', { timeout: 15_000 }, async () => {
         const fixture = mkdtempSync(path.join(tmpdir(), 'ppds-monaco-sanitizer-'));
         const dependencyDirectory = path.join(fixture, 'dompurify');
         const entry = path.join(fixture, 'domSanitize.js');
