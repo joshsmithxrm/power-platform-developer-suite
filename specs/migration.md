@@ -1062,6 +1062,18 @@ private static readonly Dictionary<string, string> MatchFields = new()
 | `DisablePluginsByDefault` | bool | No | false | Set `disableplugins=true` |
 | `IncludeAttributes` | list | No | null | Whitelist specific attributes |
 | `ExcludeAttributes` | list | No | null | Blacklist specific attributes |
+| `EntityFilters` | dictionary | No | null | FetchXML `<filter>` per entity, stored in the schema as given |
+
+`ppds data schema --filter entity:condition` fills `EntityFilters` from a SQL-like condition (#1923). The condition is translated exactly or refused, naming the part: a closed list of comparisons, `IN`, `LIKE`, `IS NULL` and `BETWEEN` joined by `AND`, `OR`, `NOT` and parentheses; anything else is refused before connecting. After connecting, and before the schema is generated or written, the columns of each filtered table are read and the filter is checked against them: a column the table does not have is refused, and a value compared with a date and time column must be the one form whose meaning does not depend on the user's time zone or culture, by the column's behaviour:
+
+| Date behaviour | Accepted form |
+|----------------|---------------|
+| User local | UTC date and time `yyyy-MM-ddTHH:mm:ssZ`, optionally with 1 to 7 digits of fractional seconds before the `Z` |
+| Date only | Date `yyyy-MM-dd` |
+| Time-zone independent | Date and time without a zone `yyyy-MM-ddTHH:mm:ss`, fractional seconds allowed |
+| Missing or unknown | No value; `IS [NOT] NULL` only |
+
+`LIKE` on a date and time column is refused. Values compared with every other column type are stored as typed.
 
 ---
 

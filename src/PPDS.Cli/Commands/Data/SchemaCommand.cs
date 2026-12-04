@@ -4,6 +4,7 @@ using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.Data;
+using PPDS.Dataverse.Metadata;
 using PPDS.Migration.Formats;
 using PPDS.Migration.Progress;
 using PPDS.Migration.Schema;
@@ -146,7 +147,7 @@ public static class SchemaCommand
                 profile, environment, entityList, output,
                 includeAuditFields, disablePlugins,
                 includeAttrList, excludeAttrList, entityFilters,
-                outputFormat, verbose, debug, cancellationToken);
+                outputFormat, outputWriter, verbose, debug, cancellationToken);
         });
 
         return command;
@@ -232,6 +233,7 @@ public static class SchemaCommand
         List<string>? excludeAttributes,
         Dictionary<string, string>? entityFilters,
         OutputFormat outputFormat,
+        IOutputWriter outputWriter,
         bool verbose,
         bool debug,
         CancellationToken cancellationToken)
@@ -257,6 +259,22 @@ public static class SchemaCommand
                 var connectionInfo = serviceProvider.GetRequiredService<ResolvedConnectionInfo>();
                 ConsoleHeader.WriteConnectedAs(connectionInfo);
                 Console.Error.WriteLine();
+            }
+
+            // The type of each column a filter names is known only from the table's metadata: check the filters
+            // against it before the schema is generated or written (#1923).
+            if (entityFilters is { Count: > 0 })
+            {
+                try
+                {
+                    await FilterTranspiler.CheckColumnsAsync(
+                        serviceProvider.GetRequiredService<IMetadataQueryService>(), entityFilters, cancellationToken);
+                }
+                catch (PpdsException ex) when (ex.ErrorCode == ErrorCodes.Validation.InvalidValue)
+                {
+                    outputWriter.WriteError(new StructuredError(ex.ErrorCode, ex.UserMessage, Target: "--filter"));
+                    return ExitCodes.InvalidArguments;
+                }
             }
 
             progressReporter.Report(new ProgressEventArgs
