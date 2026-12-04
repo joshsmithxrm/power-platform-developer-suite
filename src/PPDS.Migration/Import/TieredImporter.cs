@@ -182,7 +182,8 @@ namespace PPDS.Migration.Import
             var context = new ImportContext(data, plan, options, idMappings, targetFieldMetadata, progress)
             {
                 OutputManager = options.OutputManager,
-                Warnings = warnings
+                Warnings = warnings,
+                WrittenRecords = new WrittenRecordSet()
             };
 
             // Disable plugins on entities with disableplugins=true
@@ -206,6 +207,13 @@ namespace PPDS.Migration.Import
                 var deferredResult = await _deferredFieldProcessor.ProcessAsync(context, cancellationToken)
                     .ConfigureAwait(false);
                 var phase2Duration = deferredResult.Duration;
+
+                // Records that failed because a deferred lookup could not be resolved
+                foreach (var error in deferredResult.Errors)
+                {
+                    errors.Add(error);
+                    options.ErrorCallback?.Invoke(error);
+                }
 
                 // Phase 2.5: Upload file column data (before state transitions —
                 // records must still be mutable; closed/inactive records reject file uploads)
@@ -283,6 +291,15 @@ namespace PPDS.Migration.Import
             {
                 stopwatch.Stop();
                 _logger?.LogError(ex, "Import failed");
+
+                if (ex is UnresolvedLookupException unresolved)
+                {
+                    foreach (var error in unresolved.Errors)
+                    {
+                        errors.Add(error);
+                        options.ErrorCallback?.Invoke(error);
+                    }
+                }
 
                 // Same as happy path: re-enable before building the failure result
                 // so post-import plugin state is visible in the surfaced warnings.
@@ -635,6 +652,8 @@ namespace PPDS.Migration.Import
                 RecordsUpdated = deferredResult.SuccessCount,
                 RelationshipsProcessed = relationshipResult.SuccessCount,
                 RelationshipsFailed = relationshipResult.FailureCount,
+                UnresolvedLookupFailures = deferredResult.Errors.Count,
+                UnresolvedLookupsSkipped = CountUnresolvedLookupsSkipped(warnings),
                 Duration = duration,
                 Phase1Duration = phase1Duration,
                 Phase2Duration = phase2Duration,
@@ -669,7 +688,7 @@ namespace PPDS.Migration.Import
 
             var totalCreated = hasCreated ? (int?)createdAgg : null;
             var totalUpdated = hasUpdated ? (int?)updatedAgg : null;
-            var totalFailureCount = recordFailureCount + relationshipResult.FailureCount;
+            var totalFailureCount = recordFailureCount + relationshipResult.FailureCount + result.UnresolvedLookupFailures;
 
             progress.Complete(new MigrationResult
             {
@@ -682,6 +701,8 @@ namespace PPDS.Migration.Import
                 UpdatedCount = totalUpdated,
                 M2MCount = relationshipResult.SuccessCount > 0 ? relationshipResult.SuccessCount : null,
                 RelationshipsFailed = relationshipResult.FailureCount > 0 ? relationshipResult.FailureCount : null,
+                UnresolvedLookupFailures = result.UnresolvedLookupFailures > 0 ? result.UnresolvedLookupFailures : null,
+                UnresolvedLookupsSkipped = result.UnresolvedLookupsSkipped > 0 ? result.UnresolvedLookupsSkipped : null,
                 PoolStatistics = _connectionPool.Statistics,
                 Duration = result.Duration,
                 Errors = errors.ToArray()
@@ -711,7 +732,10 @@ namespace PPDS.Migration.Import
             var exceptionError = new MigrationError
             {
                 Phase = MigrationPhase.Importing,
-                Message = safeMessage
+                Message = safeMessage,
+                // Classify the stop explicitly: its message names the steps it skipped, and text matching
+                // would read "duplicate rule publication" as a duplicate record.
+                Pattern = ex is UnresolvedLookupException ? UnresolvedLookupException.ErrorPattern : null
             };
 
             options.ErrorCallback?.Invoke(exceptionError);
@@ -722,12 +746,19 @@ namespace PPDS.Migration.Import
                 TiersProcessed = plan.TierCount,
                 SourceRecordCount = sourceRecordCount,
                 RecordsImported = totalImported,
+                UnresolvedLookupFailures = ex is UnresolvedLookupException unresolved ? unresolved.Errors.Count : 0,
+                UnresolvedLookupsSkipped = CountUnresolvedLookupsSkipped(warnings),
                 Duration = duration,
                 EntityResults = entityResults.ToArray(),
                 Errors = errors.Append(exceptionError).ToArray(),
                 PoolStatistics = _connectionPool.Statistics,
                 Warnings = warnings.GetWarnings()
             };
+        }
+
+        private static int CountUnresolvedLookupsSkipped(IWarningCollector warnings)
+        {
+            return warnings.GetWarnings().Count(w => w.Code == ImportWarningCodes.UnresolvedLookupSkipped);
         }
 
         /// <summary>
@@ -969,6 +1000,10 @@ namespace PPDS.Migration.Import
                 var oldId = records[i].Id;
                 idMappings.AddMapping(entityName, oldId, oldId);
             }
+
+            // Record which records this write actually reached the target, so a deferred lookup
+            // to a record that was filtered out or whose write failed is treated as unresolved.
+            context.WrittenRecords?.MarkWritten(entityName, preparedRecords, bulkResult);
 
             // Convert BulkOperationErrors to MigrationErrors
             var allErrors = bulkResult.Errors.Select(e => new MigrationError

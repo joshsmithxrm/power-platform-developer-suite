@@ -113,7 +113,8 @@ internal sealed class MigrationScreen : TuiScreenBase, ITuiStateCapture<Migratio
         //   HotkeyRegistry (not as a label hotkey), and screen-level label hotkeys take precedence
         //   when the screen content is focused.
         _resolveLookupsCheckBox = new CheckBox("Resolve external lookups") { X = 1, Y = 4, TabStop = true };
-        _skipUnresolvedLookupsCheckBox = new CheckBox("Skip unresolved lookups", true) { X = 1, Y = 5, TabStop = true };
+        // Unchecked by default (#1709): an unresolved lookup fails the record unless the user opts to skip it.
+        _skipUnresolvedLookupsCheckBox = new CheckBox("Skip unresolved lookups") { X = 1, Y = 5, TabStop = true };
         _impersonateOwnersCheckBox = new CheckBox("Im_personate owners") { X = 1, Y = 6, TabStop = true };
         _continueOnErrorCheckBox = new CheckBox("Continue on error", true) { X = 1, Y = 7, TabStop = true };
         _skipMissingColumnsCheckBox = new CheckBox("Skip missing columns") { X = 40, Y = 4, TabStop = true };
