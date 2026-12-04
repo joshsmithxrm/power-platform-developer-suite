@@ -352,6 +352,8 @@ public class WebResourceService : IWebResourceService
             throw failure;
         }
 
+        // No row on the published path; on the unpublished path a successful reply with no entity, which Dataverse is
+        // not expected to send, is also read as "does not exist" (documented on IWebResourceService.GetContentAsync).
         if (entity is null)
         {
             return null;

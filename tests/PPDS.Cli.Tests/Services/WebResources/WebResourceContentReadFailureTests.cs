@@ -56,6 +56,8 @@ public sealed class WebResourceContentReadFailureTests
         { "throttled: execution time", ErrorCodes.Connection.Throttled },
         { "throttled: concurrent requests", ErrorCodes.Connection.Throttled },
         { "throttled: pool gave up waiting", ErrorCodes.Connection.Throttled },
+        { "throttled: HTTP 429", ErrorCodes.Connection.Throttled },
+        { "missing privilege (PrivilegeDenied fault)", ErrorCodes.Auth.InsufficientPermissions },
         { "missing privilege (pooled client)", ErrorCodes.Auth.InsufficientPermissions },
         { "missing privilege (raw fault)", ErrorCodes.Auth.InsufficientPermissions },
         { "sign-in expired (pooled client)", ErrorCodes.Auth.Expired },
@@ -75,6 +77,11 @@ public sealed class WebResourceContentReadFailureTests
         "throttled: execution time" => Fault(ServiceProtectionException.ErrorCodeExecutionTimeExceeded, "Combined execution time exceeded"),
         "throttled: concurrent requests" => Fault(ServiceProtectionException.ErrorCodeConcurrentRequestsExceeded, "Concurrent requests exceeded"),
         "throttled: pool gave up waiting" => new ServiceProtectionException("All connections throttled."),
+        "throttled: HTTP 429" => new HttpRequestException("Response status code does not indicate success: 429 (Too Many Requests).",
+            null, System.Net.HttpStatusCode.TooManyRequests),
+        // Dataverse's PrivilegeDenied (0x80040220); the shared authentication detector does not list it.
+        "missing privilege (PrivilegeDenied fault)" => Fault(unchecked((int)0x80040220),
+            "Principal user (Id=00000000-0000-0000-0000-000000000000, type=8) is missing prvReadWebResource privilege"),
         "missing privilege (pooled client)" => new DataverseAuthenticationException("You do not have permission.", requiresReauthentication: false),
         "missing privilege (raw fault)" => Fault(-2147180286, "Principal user is missing prvReadWebResource privilege"),
         "sign-in expired (pooled client)" => new DataverseAuthenticationException("Your session has expired.", requiresReauthentication: true),
@@ -154,6 +161,29 @@ public sealed class WebResourceContentReadFailureTests
         var result = await CreateService().GetContentAsync(Id, published: false);
 
         Assert.Null(result);
+    }
+
+    [Fact]
+    public async Task Unpublished_DoesNotExistFault_WrappedByTheSdk_IsStillNull()
+    {
+        _client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("The request failed.", new Exception("wrapper", DoesNotExist())));
+
+        Assert.Null(await CreateService().GetContentAsync(Id, published: false));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Unpublished_SuccessfulReplyWithNoEntity_IsReadAsDoesNotExist(bool entityKeyPresent)
+    {
+        // Documented on IWebResourceService.GetContentAsync: Dataverse is not expected to send this.
+        var response = new RetrieveUnpublishedResponse();
+        if (entityKeyPresent) response.Results["Entity"] = null;
+        _client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(response);
+
+        Assert.Null(await CreateService().GetContentAsync(Id, published: false));
     }
 
     [Fact]

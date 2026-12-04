@@ -70,6 +70,7 @@ public sealed class WebResourceSyncReadFailureTests : IDisposable
     {
         "throttled: number of requests",
         "missing privilege (raw fault)",
+        "missing privilege (PrivilegeDenied fault)",
         "sign-in expired (pooled client)",
         "connection: HTTP request failed",
         "timeout",

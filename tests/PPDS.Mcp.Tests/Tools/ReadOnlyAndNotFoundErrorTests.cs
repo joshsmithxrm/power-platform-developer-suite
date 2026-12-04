@@ -211,6 +211,7 @@ public sealed class ReadOnlyAndNotFoundErrorTests
     {
         { "throttled", ErrorCodes.Connection.Throttled },
         { "privilege", ErrorCodes.Auth.InsufficientPermissions },
+        { "privilege denied", ErrorCodes.Auth.InsufficientPermissions },
         { "expired", ErrorCodes.Auth.Expired },
         { "connection", ErrorCodes.Connection.Failed },
         { "other fault", ErrorCodes.External.ServiceUnavailable },
@@ -226,6 +227,9 @@ public sealed class ReadOnlyAndNotFoundErrorTests
                 new OrganizationServiceFault { ErrorCode = -2147015902, Message = "Number of requests exceeded the limit" }, "throttled"),
             "privilege" => new FaultException<OrganizationServiceFault>(
                 new OrganizationServiceFault { ErrorCode = -2147180286, Message = "Principal user is missing prvReadWebResource privilege" }, "denied"),
+            // Dataverse's PrivilegeDenied (0x80040220), which the shared authentication detector does not list.
+            "privilege denied" => new FaultException<OrganizationServiceFault>(
+                new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040220), Message = "Principal user is missing prvReadWebResource privilege" }, "denied"),
             "expired" => new PPDS.Dataverse.Resilience.DataverseAuthenticationException("Your session has expired.", requiresReauthentication: true),
             "connection" => new HttpRequestException("No such host is known."),
             "other fault" => new FaultException<OrganizationServiceFault>(

@@ -38,6 +38,8 @@ public sealed class GetCommandReadFailureTests
     {
         { "throttled: number of requests", ErrorCodes.Connection.Throttled, ExitCodes.ConnectionError },
         { "throttled: pool gave up waiting", ErrorCodes.Connection.Throttled, ExitCodes.ConnectionError },
+        { "throttled: HTTP 429", ErrorCodes.Connection.Throttled, ExitCodes.ConnectionError },
+        { "missing privilege (PrivilegeDenied fault)", ErrorCodes.Auth.InsufficientPermissions, ExitCodes.AuthError },
         { "missing privilege (pooled client)", ErrorCodes.Auth.InsufficientPermissions, ExitCodes.AuthError },
         { "missing privilege (raw fault)", ErrorCodes.Auth.InsufficientPermissions, ExitCodes.AuthError },
         { "sign-in expired (pooled client)", ErrorCodes.Auth.Expired, ExitCodes.AuthError },

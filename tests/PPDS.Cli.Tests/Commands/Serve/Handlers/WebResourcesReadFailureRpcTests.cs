@@ -36,6 +36,8 @@ public sealed class WebResourcesReadFailureRpcTests
     {
         { "throttled: number of requests", ErrorCodes.Connection.Throttled },
         { "missing privilege (raw fault)", ErrorCodes.Auth.InsufficientPermissions },
+        { "missing privilege (PrivilegeDenied fault)", ErrorCodes.Auth.InsufficientPermissions },
+        { "throttled: HTTP 429", ErrorCodes.Connection.Throttled },
         { "sign-in expired (pooled client)", ErrorCodes.Auth.Expired },
         { "connection: HTTP request failed", ErrorCodes.Connection.Failed },
         { "timeout", ErrorCodes.Connection.Timeout },

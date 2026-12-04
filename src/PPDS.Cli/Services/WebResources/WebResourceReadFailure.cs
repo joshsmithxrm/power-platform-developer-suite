@@ -13,9 +13,10 @@ namespace PPDS.Cli.Services.WebResources;
 /// <see cref="PpdsException"/> whose code says what went wrong (#2010).
 /// </summary>
 /// <remarks>
-/// Throttling is not retried here: the pooled client and the connection pool already handle service-protection
-/// limits, and what reaches this class is a limit they gave up on. A cancellation the caller asked for is left as
-/// it is.
+/// Throttling is not retried here, and nothing retries it on this path: these reads call the pooled client
+/// directly, which records a service-protection fault and rethrows it (the retry loop is in
+/// <c>DataverseConnectionPool.ExecuteAsync</c>, which this path does not use), so one throttled request fails the
+/// read at once, as it did before #2010. A cancellation the caller asked for is left as it is.
 /// </remarks>
 internal static class WebResourceReadFailure
 {
@@ -26,10 +27,32 @@ internal static class WebResourceReadFailure
     internal const int ObjectDoesNotExistErrorCode = unchecked((int)0x80040217);
 
     /// <summary>
-    /// True only when Dataverse answered that the record does not exist.
+    /// Dataverse's "missing privilege" fault code (PrivilegeDenied, 0x80040220), for example "Principal user is
+    /// missing prvReadWebResource privilege". The shared <see cref="AuthenticationErrorDetector"/> does not list it,
+    /// so the pooled client passes it on as a plain fault.
+    /// </summary>
+    internal const int PrivilegeDeniedErrorCode = unchecked((int)0x80040220);
+
+    /// <summary>
+    /// True only when Dataverse answered that the record does not exist: the fault itself, or the fault wrapped as an
+    /// inner exception by the SDK.
     /// </summary>
     internal static bool IsDoesNotExist(Exception ex)
-        => ex is FaultException<OrganizationServiceFault> { Detail.ErrorCode: ObjectDoesNotExistErrorCode };
+    {
+        for (var current = ex; current is not null; current = current.InnerException)
+        {
+            if (current is FaultException<OrganizationServiceFault> { Detail.ErrorCode: ObjectDoesNotExistErrorCode })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsTooManyRequests(Exception ex)
+        => ex is HttpRequestException { StatusCode: System.Net.HttpStatusCode.TooManyRequests }
+           || ex.InnerException is HttpRequestException { StatusCode: System.Net.HttpStatusCode.TooManyRequests };
 
     /// <summary>
     /// The <see cref="PpdsException"/> to throw for a failed read, or null when <paramref name="ex"/> should
@@ -58,8 +81,12 @@ internal static class WebResourceReadFailure
             case ServiceProtectionException:
             case FaultException<OrganizationServiceFault> throttled
                 when ServiceProtectionException.IsServiceProtectionError(throttled.Detail.ErrorCode):
+            case var _ when IsTooManyRequests(ex):
                 return new PpdsException(ErrorCodes.Connection.Throttled,
                     $"Dataverse is limiting requests (service protection), so {what} could not be read. Wait and try again.", ex);
+
+            case FaultException<OrganizationServiceFault> { Detail.ErrorCode: PrivilegeDeniedErrorCode }:
+                return Denied(what, ex);
 
             case DataverseAuthenticationException { RequiresReauthentication: true }:
                 return Expired(what, ex);

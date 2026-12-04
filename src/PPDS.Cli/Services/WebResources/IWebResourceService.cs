@@ -55,13 +55,15 @@ public interface IWebResourceService
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>
     /// The content, with <see cref="WebResourceContent.Content"/> null when the resource has none; null only when
-    /// the web resource does not exist (no row on the published path, Dataverse's "does not exist" fault on the
-    /// unpublished path).
+    /// the web resource does not exist: no row on the published path; on the unpublished path Dataverse's "does not
+    /// exist" fault (also when wrapped as an inner exception), or a successful reply that carries no entity.
     /// </returns>
     /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
-    /// Thrown when the read fails for any other reason, with <c>Connection.Throttled</c>, <c>Connection.Timeout</c>,
-    /// <c>Connection.Failed</c>, <c>Auth.Expired</c>, <c>Auth.InsufficientPermissions</c> or
-    /// <c>External.ServiceUnavailable</c> (#2010). A cancellation the caller requested is not wrapped.
+    /// Thrown when the read fails with a Dataverse or connection failure, with <c>Connection.Throttled</c>,
+    /// <c>Connection.Timeout</c>, <c>Connection.Failed</c>, <c>Auth.Expired</c>, <c>Auth.InsufficientPermissions</c>
+    /// or <c>External.ServiceUnavailable</c> (#2010). A cancellation the caller requested is not wrapped, and an
+    /// exception that is neither a Dataverse nor a connection failure (for example malformed base64 content)
+    /// propagates unchanged.
     /// </exception>
     Task<WebResourceContent?> GetContentAsync(
         Guid id,
