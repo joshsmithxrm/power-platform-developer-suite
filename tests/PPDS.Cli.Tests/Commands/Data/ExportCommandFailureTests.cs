@@ -32,7 +32,7 @@ public sealed class ExportCommandFailureTests
     };
 
     [Fact]
-    public void FailureIsCodedAndNamesEachTable()
+    public void FailureIsCodedAndNamesEachFailedTable()
     {
         var failure = ExportCommand.BuildFailure(FailedResult(), OutputPath);
 
@@ -61,14 +61,12 @@ public sealed class ExportCommandFailureTests
     }
 
     [Fact]
-    public void JsonOutputCarriesTheCodeAndEachTableOnStdout()
+    public void JsonOutputCarriesTheCodeAndEachFailedTableOnStdout()
     {
         var stdout = new StringWriter();
-        var stderr = new StringWriter();
 
-        ExportCommand.WriteFailure(ExportCommand.BuildFailure(FailedResult(), OutputPath), OutputFormat.Json, stdout, stderr);
+        ExportCommand.WriteFailure(ExportCommand.BuildFailure(FailedResult(), OutputPath), OutputFormat.Json, stdout);
 
-        Assert.Equal(string.Empty, stderr.ToString());
         using var json = JsonDocument.Parse(stdout.ToString());
         var root = json.RootElement;
         Assert.False(root.GetProperty("success").GetBoolean());
@@ -80,18 +78,15 @@ public sealed class ExportCommandFailureTests
     }
 
     [Fact]
-    public void TextOutputNamesEachTableAndWhyOnStderr()
+    public void TextOutputAddsNothingToWhatTheReporterPrinted()
     {
+        // With text output the exporter's progress reporter has already said, once on stderr, that no file was
+        // written and named each table and why (ParallelExporterFailedTableTests); the command adds nothing.
         var stdout = new StringWriter();
-        var stderr = new StringWriter();
 
-        ExportCommand.WriteFailure(ExportCommand.BuildFailure(FailedResult(), OutputPath), OutputFormat.Text, stdout, stderr);
+        ExportCommand.WriteFailure(ExportCommand.BuildFailure(FailedResult(), OutputPath), OutputFormat.Text, stdout);
 
         Assert.Equal(string.Empty, stdout.ToString());
-        var text = stderr.ToString();
-        Assert.StartsWith("Error: Export failed; no file was written to " + OutputPath, text);
-        Assert.Contains("  account: account.revenue refused", text);
-        Assert.Contains("  contact: M2M relationship 'contactleads' export failed: denied", text);
     }
 
     [Fact]

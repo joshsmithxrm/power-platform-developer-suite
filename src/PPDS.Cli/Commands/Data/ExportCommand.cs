@@ -213,7 +213,7 @@ public static class ExportCommand
             if (result.Success)
                 return ExitCodes.Success;
 
-            WriteFailure(BuildFailure(result, output.FullName), outputFormat, Console.Out, Console.Error);
+            WriteFailure(BuildFailure(result, output.FullName), outputFormat, Console.Out);
             return ExitCodes.Failure;
         }
         catch (OperationCanceledException)
@@ -236,7 +236,7 @@ public static class ExportCommand
     internal const string NoTableItemName = "(export)";
 
     /// <summary>
-    /// Describes a failed export as a <see cref="ErrorCodes.Data.ExportFailed"/> error with one item for each table
+    /// Describes a failed export as a <see cref="ErrorCodes.Data.ExportFailed"/> error with one item for each failed table
     /// (or other part of the export) that failed. The exporter writes no file when it fails (#2087).
     /// </summary>
     internal static CommandResult<object?> BuildFailure(ExportResult result, string outputPath)
@@ -269,19 +269,13 @@ public static class ExportCommand
     }
 
     /// <summary>
-    /// Writes a failed export: a JSON result on <paramref name="stdout"/> in JSON mode, otherwise the error and
-    /// each failure on <paramref name="stderr"/>.
+    /// Writes a failed export as a JSON result on <paramref name="stdout"/> in JSON mode. With text output nothing
+    /// more is written: the exporter has already reported the failure, with each table and why, once on stderr
+    /// through the progress reporter.
     /// </summary>
-    internal static void WriteFailure(CommandResult<object?> failure, OutputFormat outputFormat, TextWriter stdout, TextWriter stderr)
+    internal static void WriteFailure(CommandResult<object?> failure, OutputFormat outputFormat, TextWriter stdout)
     {
         if (outputFormat == OutputFormat.Json)
-        {
             new JsonOutputWriter(stdout).WriteResult(failure);
-            return;
-        }
-
-        stderr.WriteLine($"Error: {failure.Error!.Message}");
-        foreach (var item in failure.Results ?? Array.Empty<ItemResult>())
-            stderr.WriteLine($"  {item.Name}: {item.Error?.Message}");
     }
 }

@@ -214,9 +214,10 @@ namespace PPDS.Migration.Export
                 var relationshipData = await ExportM2MRelationshipsAsync(
                     schema, entityData, options, progress, errors, cancellationToken).ConfigureAwait(false);
 
-                // Download file column data if opted in
+                // Download file column data if opted in. Once a table or relationship has failed no archive will be
+                // written, so the (large, chunked) file downloads are skipped (#2087).
                 var fileData = new Dictionary<string, IReadOnlyList<FileColumnData>>(StringComparer.OrdinalIgnoreCase);
-                if (options.IncludeFileData && _fileTransferHelper != null)
+                if (options.IncludeFileData && _fileTransferHelper != null && errors.IsEmpty)
                 {
                     progress.Report(new ProgressEventArgs
                     {
@@ -336,18 +337,12 @@ namespace PPDS.Migration.Export
                 .Where(name => !string.IsNullOrEmpty(name))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToArray();
-            var message = failedEntities.Length > 0
-                ? $"No output file was written: {failedEntities.Length} table(s) could not be read completely ({string.Join(", ", failedEntities)}). A file already at the output path was left unchanged."
-                : "No output file was written: the export had errors. A file already at the output path was left unchanged.";
-
             _logger?.LogWarning("Export wrote no output file: {Count} error(s) in {Entities}",
                 errorList.Length, string.Join(", ", failedEntities));
 
-            progress.Report(new ProgressEventArgs
-            {
-                Phase = MigrationPhase.Exporting,
-                Message = message
-            });
+            // One report of the failure, through Error as for any other failed export (not Complete, whose summary
+            // would call the export "completed").
+            progress.Error(new ExportFailedException(DescribeFailure(errorList, failedEntities)), "Export failed");
 
             var results = entityResults.ToArray();
             var result = new ExportResult
@@ -362,17 +357,38 @@ namespace PPDS.Migration.Export
                 Warnings = warnings.GetWarnings()
             };
 
-            progress.Complete(new MigrationResult
-            {
-                Success = false,
-                RecordsProcessed = result.RecordsExported,
-                SuccessCount = result.RecordsExported,
-                FailureCount = errorList.Length,
-                Duration = result.Duration,
-                Errors = errorList
-            });
-
             return result;
+        }
+
+        /// <summary>
+        /// The message for an export that wrote no file: the tables that failed, then one line for each table (or
+        /// other part of the export) with its first error and how many more it had.
+        /// </summary>
+        internal static string DescribeFailure(IReadOnlyList<MigrationError> errors, IReadOnlyList<string?> failedEntities)
+        {
+            var lines = new List<string>
+            {
+                failedEntities.Count > 0
+                    ? $"No output file was written: {failedEntities.Count} table(s) could not be read completely ({string.Join(", ", failedEntities)}). A file already at the output path was left unchanged."
+                    : "No output file was written: the export had errors. A file already at the output path was left unchanged."
+            };
+
+            foreach (var group in errors.GroupBy(e => string.IsNullOrEmpty(e.EntityLogicalName) ? "(export)" : e.EntityLogicalName!,
+                         StringComparer.OrdinalIgnoreCase))
+            {
+                var more = group.Count() - 1;
+                lines.Add($"  {group.Key}: {group.First().Message}" + (more > 0 ? $" (and {more} more error(s) for this table)" : string.Empty));
+            }
+
+            return string.Join(Environment.NewLine, lines);
+        }
+
+        /// <summary>Carries the message of an export that wrote no file to <see cref="IProgressReporter.Error"/>.</summary>
+        private sealed class ExportFailedException : Exception
+        {
+            public ExportFailedException(string message) : base(message)
+            {
+            }
         }
 
         /// <summary>
@@ -380,6 +396,14 @@ namespace PPDS.Migration.Export
         /// once it is complete, so that a failed or cancelled write leaves no partial file and does not touch a file
         /// already at the output path.
         /// </summary>
+        /// <remarks>
+        /// A symbolic link at the output path is followed: the temporary file is written beside the link's final
+        /// target and replaces that target, so the link stays. A file being replaced keeps its permissions: on Unix
+        /// the temporary file gets the existing file's mode before any data is written; on Windows
+        /// <see cref="File.Replace(string, string, string)"/> keeps the existing file's access control. A new file is
+        /// created as before, with the process's default permissions. Errors name the output path or its folder,
+        /// never the temporary file.
+        /// </remarks>
         private async Task WriteArchiveAsync(
             MigrationData migrationData,
             string outputPath,
@@ -388,43 +412,105 @@ namespace PPDS.Migration.Export
             CancellationToken cancellationToken)
         {
             var fullOutputPath = Path.GetFullPath(outputPath);
-            var directory = Path.GetDirectoryName(fullOutputPath) ?? string.Empty;
-            var tempPath = Path.Combine(directory, $"{Path.GetFileName(fullOutputPath)}.{Guid.NewGuid():N}.tmp");
-
-            // Reserve the temporary name: CreateNew fails rather than reuse a file that is already there.
-            using (new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            {
-            }
-
-            var moved = false;
+            var targetPath = fullOutputPath;
+            var tempPath = string.Empty;
             try
             {
-                if (format == ExportDataFormat.Json)
+                targetPath = ResolveFinalTarget(fullOutputPath);
+                var directory = Path.GetDirectoryName(targetPath) ?? string.Empty;
+                tempPath = Path.Combine(directory, $"{Path.GetFileName(targetPath)}.{Guid.NewGuid():N}.tmp");
+                var targetExists = File.Exists(targetPath);
+
+                // Reserve the temporary name: CreateNew fails rather than reuse a file that is already there.
+                var streamOptions = new FileStreamOptions
                 {
-                    await _jsonDataWriter!.WriteAsync(migrationData, tempPath, progress, cancellationToken).ConfigureAwait(false);
-                }
-                else
+                    Mode = FileMode.CreateNew,
+                    Access = FileAccess.Write,
+                    Share = FileShare.None
+                };
+                UnixFileMode? targetMode = null;
+                if (!OperatingSystem.IsWindows() && targetExists)
                 {
-                    await _dataWriter.WriteAsync(migrationData, tempPath, progress, cancellationToken).ConfigureAwait(false);
+                    targetMode = File.GetUnixFileMode(targetPath);
+                    streamOptions.UnixCreateMode = targetMode.Value;
                 }
 
-                File.Move(tempPath, fullOutputPath, overwrite: true);
-                moved = true;
-            }
-            finally
-            {
-                if (!moved)
+                try
                 {
-                    try
+                    using (new FileStream(tempPath, streamOptions))
                     {
-                        File.Delete(tempPath);
                     }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                }
+                catch (UnauthorizedAccessException ex)
+                {
+                    tempPath = string.Empty;
+                    throw new OutputFolderNotWritableException(
+                        $"Could not write {fullOutputPath}: the export writes a temporary file in the folder {directory} " +
+                        "and then moves it into place, and that folder does not allow creating files.", ex);
+                }
+
+                // The creation mode is reduced by the umask; set the existing file's mode exactly.
+                if (!OperatingSystem.IsWindows() && targetMode.HasValue)
+                    File.SetUnixFileMode(tempPath, targetMode.Value);
+
+                var moved = false;
+                try
+                {
+                    if (format == ExportDataFormat.Json)
                     {
-                        _logger?.LogWarning(ex, "Could not remove the temporary export file {Path}", tempPath);
+                        await _jsonDataWriter!.WriteAsync(migrationData, tempPath, progress, cancellationToken).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await _dataWriter.WriteAsync(migrationData, tempPath, progress, cancellationToken).ConfigureAwait(false);
+                    }
+
+                    if (OperatingSystem.IsWindows() && File.Exists(targetPath))
+                        File.Replace(tempPath, targetPath, destinationBackupFileName: null);
+                    else
+                        File.Move(tempPath, targetPath, overwrite: true);
+                    moved = true;
+                }
+                finally
+                {
+                    if (!moved)
+                    {
+                        try
+                        {
+                            File.Delete(tempPath);
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        {
+                            _logger?.LogWarning(ex, "Could not remove the temporary export file {Path}", tempPath);
+                        }
                     }
                 }
             }
+            catch (Exception ex) when (ex is UnauthorizedAccessException ||
+                                       (ex is IOException && ex is not OutputFolderNotWritableException))
+            {
+                var reason = string.IsNullOrEmpty(tempPath) ? ex.Message : ex.Message.Replace(tempPath, targetPath);
+                throw new IOException($"Could not write {fullOutputPath}: {reason}", ex);
+            }
+        }
+
+        /// <summary>The output folder does not allow creating the temporary file; the message names the folder.</summary>
+        private sealed class OutputFolderNotWritableException : IOException
+        {
+            public OutputFolderNotWritableException(string message, Exception innerException)
+                : base(message, innerException)
+            {
+            }
+        }
+
+        /// <summary>The final target of a symbolic link at <paramref name="path"/>, or the path itself.</summary>
+        private static string ResolveFinalTarget(string path)
+        {
+            var info = new FileInfo(path);
+            if (info.LinkTarget == null)
+                return path;
+
+            return info.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? path;
         }
 
         private async Task<EntityExportResultWithData> ExportEntityAsync(

@@ -317,7 +317,7 @@ internal sealed class MigrationScreen : TuiScreenBase, ITuiStateCapture<Migratio
                 else if (result.Success)
                     CompleteOperation(MigrationOperationState.Completed);
                 else
-                    CompleteOperation(MigrationOperationState.Failed, "Export failed; no file was written.");
+                    CompleteOperation(MigrationOperationState.Failed, "no file was written.");
             });
         }
         catch (OperationCanceledException)
