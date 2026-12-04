@@ -32,6 +32,7 @@ public class TeamReferenceRemapTests
     private readonly TieredImporter _sut;
 
     private readonly List<(string Entity, Entity Record, Guid? CallerId)> _sent = new();
+    private readonly HashSet<Guid> _rejected = new();
 
     private static readonly Guid SalesTeamId = Guid.NewGuid();
     private static readonly Guid SupportTeamId = Guid.NewGuid();
@@ -88,11 +89,24 @@ public class TeamReferenceRemapTests
                     }
                 }
 
+                // The fake target rejects the records whose ids are in _rejected.
+                var errors = list
+                    .Select((e, index) => (e, index))
+                    .Where(x => _rejected.Contains(x.e.Id))
+                    .Select(x => new BulkOperationError
+                    {
+                        Index = x.index,
+                        RecordId = x.e.Id,
+                        ErrorCode = -2147220891,
+                        Message = "Rejected by the fake target"
+                    })
+                    .ToList();
+
                 return new BulkOperationResult
                 {
-                    SuccessCount = list.Count,
-                    FailureCount = 0,
-                    Errors = Array.Empty<BulkOperationError>()
+                    SuccessCount = list.Count - errors.Count,
+                    FailureCount = errors.Count,
+                    Errors = errors
                 };
             });
     }
@@ -302,6 +316,85 @@ public class TeamReferenceRemapTests
         ShouldBeTeam(SentRecord(account.Id), "ownerid", SalesTeamId);
         result.Warnings.Should().NotContain(w => w.Code == TeamNotImportedCode,
             "a team imported in the same run is resolved by the import");
+    }
+
+    // #2069: a team counts as written only when its write did not fail, not because it has an id mapping.
+    [Fact]
+    public async Task TeamInDataWhoseWriteFails_IsReported_WrittenTeamIsNot_TeamNotInDataStillIs()
+    {
+        var sales = new Entity("team") { Id = SalesTeamId, ["name"] = "Sales" };
+        var support = new Entity("team") { Id = SupportTeamId, ["name"] = "Support" };
+        _rejected.Add(SupportTeamId);
+
+        var referencesWrittenAndFailed = TeamOwnedAccount(); // ownerid Sales, new_reviewteamid Support
+        var referencesWrittenOnly = new Entity("account")
+        {
+            Id = Guid.NewGuid(),
+            ["ownerid"] = new EntityReference("team", SalesTeamId) { Name = "Sales" }
+        };
+        var referencesTeamNotInData = new Entity("account")
+        {
+            Id = Guid.NewGuid(),
+            ["ownerid"] = new EntityReference("team", Guid.NewGuid()) { Name = "Marketing" }
+        };
+
+        var result = await _sut.ImportAsync(
+            Data(new Dictionary<string, List<Entity>>
+            {
+                ["team"] = new() { sales, support },
+                ["account"] = new() { referencesWrittenAndFailed, referencesWrittenOnly, referencesTeamNotInData }
+            }),
+            Plan(new[] { "team" }, new[] { "account" }),
+            new ImportOptions { RespectDisablePluginsSetting = false });
+
+        var warning = result.Warnings.Should().ContainSingle(w => w.Code == TeamNotImportedCode).Subject;
+        warning.Entity.Should().Be("account");
+        warning.Message.Should().StartWith("2 record(s) reference a team that this import does not write",
+            "the record referencing the failed team and the one referencing a team not in the data are counted");
+        warning.Message.Should().Contain("\"Support\" (new_reviewteamid; 1 record(s))",
+            "the team's write failed, so the import did not write it");
+        warning.Message.Should().Contain("\"Marketing\" (ownerid; 1 record(s))",
+            "a team not in the data is counted as before");
+        warning.Message.Should().NotContain("\"Sales\"", "a team written in this run is not counted");
+    }
+
+    // #2069: the team warning and the deferred lookups use one rule for "written in this run".
+    [Fact]
+    public async Task TeamWhoseWriteFails_IsNotWrittenForTheTeamWarningNorForADeferredLookup()
+    {
+        var support = new Entity("team") { Id = SupportTeamId, ["name"] = "Support" };
+        _rejected.Add(SupportTeamId);
+
+        var account = new Entity("account")
+        {
+            Id = Guid.NewGuid(),
+            ["ownerid"] = new EntityReference("team", SupportTeamId) { Name = "Support" },
+            ["new_reviewteamid"] = new EntityReference("team", SupportTeamId) { Name = "Support" }
+        };
+
+        var plan = Plan(new[] { "team" }, new[] { "account" });
+        plan.DeferredFields = new Dictionary<string, IReadOnlyList<string>>
+        {
+            ["account"] = new[] { "new_reviewteamid" }
+        };
+
+        var result = await _sut.ImportAsync(
+            Data(new Dictionary<string, List<Entity>>
+            {
+                ["team"] = new() { support },
+                ["account"] = new() { account }
+            }),
+            plan,
+            new ImportOptions { RespectDisablePluginsSetting = false });
+
+        result.Warnings.Should().ContainSingle(w => w.Code == TeamNotImportedCode)
+            .Which.Message.Should().Contain("\"Support\" (ownerid; 1 record(s))",
+                "the team warning does not count the failed team as written");
+        result.Errors.Should().Contain(e =>
+                e.Phase == MigrationPhase.ProcessingDeferredFields
+                && e.RecordId == account.Id
+                && e.Message.Contains("new_reviewteamid"),
+            "the deferred lookup to the same team is unresolved by the same rule");
     }
 
     [Fact]
