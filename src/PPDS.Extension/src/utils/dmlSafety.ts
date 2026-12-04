@@ -173,7 +173,8 @@ export function visibleText(text: string): { text: string; changed: boolean } {
     return { text: escaped, changed: escaped !== text };
 }
 
-function visibleLine(text: string, changed: { value: boolean }): string {
+/** One line of text (a name, a label, a URL) with every hidden character, line breaks included, made visible; sets `changed.value` when any was. */
+export function visibleLine(text: string, changed: { value: boolean }): string {
     const escaped = text.replace(HIDDEN_IN_LINE, escapeChar);
     if (escaped !== text) changed.value = true;
     return escaped;

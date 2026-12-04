@@ -1245,6 +1245,34 @@ describe('DataverseNotebookController DML safety', () => {
             controller.dispose();
         });
 
+        it('shows hidden characters in the notebook and environment names as <U+XXXX>, in the notification and the log', async () => {
+            const log = logStub();
+            const { daemon, controller, run } = setup(log as unknown as vscode.LogOutputChannel);
+            const rlo = String.fromCharCode(0x202E);
+            const ls = String.fromCharCode(0x2028);
+            daemon.envList.mockResolvedValue({ environments: [{ apiUrl: A, friendlyName: `Dev${rlo}dorP${ls}fake`, type: 'Development', id: '0', environmentId: '0' }] });
+            const held = holdConfirmedAnswer(daemon);
+            answerDml(CONFIRM);
+            const nb = sqlNotebook(`clos${rlo}ing`, ['UPDATE account SET name = name WHERE statecode = 0']);
+            const running = run(nb);
+            await vi.waitFor(() => expect(confirmedCalls(daemon)).toHaveLength(1));
+            controller.logWaitingConfirmedRequests();
+            close(nb);
+            held.resolve(summary(1, 0));
+            await running;
+            const [shown] = notifications();
+            expect(shown).toMatch(/^PPDS notebook clos<U\+202E>ing\.ppdsnb: /);
+            expect(shown).toContain(`Dev<U+202E>dorP<U+2028>fake (${A})`);
+            expect(shown).toContain('shown as <U+XXXX>');
+            const lines = [...log.warn.mock.calls.map(call => String(call[0])), shown];
+            for (const line of lines) {
+                expect(line).not.toContain(rlo);
+                expect(line).not.toContain(ls);
+            }
+            expect(log.warn.mock.calls[0][0]).toContain('Dev<U+202E>dorP<U+2028>fake');
+            controller.dispose();
+        });
+
         it('ends silently when the notebook is closed while the unconfirmed request is held', async () => {
             const { daemon, controller, run } = setup();
             let reject!: (error: unknown) => void;

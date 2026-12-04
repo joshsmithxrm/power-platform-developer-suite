@@ -7,7 +7,7 @@ import { isAuthError } from '../utils/errorUtils.js';
 import { showErrorWithReport } from '../utils/errorNotify.js';
 import {
     UNCONFIRMED_DML_SAFETY, confirmDmlExecution, describeCancelledConfirmedError, describeDmlFailure, describeUnshownConfirmedResult, dmlMayHaveApplied, dmlRefusalMessage, dmlServerMessage,
-    dmlWriteTargets, isDmlConfirmationRequired, CANCEL_PENDING, CANCEL_PENDING_CONFIRMED,
+    dmlWriteTargets, isDmlConfirmationRequired, visibleLine, CANCEL_PENDING, CANCEL_PENDING_CONFIRMED,
     DML_SUBMITTED_MAY_HAVE_APPLIED as SUBMITTED_MAY_HAVE_APPLIED, DML_SUBMITTED_THEN_CANCELLED as SUBMITTED_THEN_CANCELLED,
 } from '../utils/dmlSafety.js';
 
@@ -327,8 +327,15 @@ export class DataverseNotebookController implements vscode.Disposable {
         }
     }
 
-    private describeTarget(context: NotebookExecutionContext): string {
-        return `${context.environmentName} (${context.environmentUrl})`;
+    /**
+     * Notebook and environment as a message names them, with hidden characters shown as <U+XXXX>
+     * (AC-DML-13); `note` says so when any were.
+     */
+    private visibleNames(notebook: vscode.NotebookDocument, context: NotebookExecutionContext): { name: string; where: string; note: string } {
+        const changed = { value: false };
+        const name = visibleLine(notebookLabel(notebook), changed);
+        const where = `${visibleLine(context.environmentName, changed)} (${visibleLine(context.environmentUrl, changed)})`;
+        return { name, where, note: changed.value ? ' Characters in names that are invisible or reorder text are shown as <U+XXXX>.' : '' };
     }
 
     /** Why a cell can no longer show its answer. */
@@ -340,9 +347,11 @@ export class DataverseNotebookController implements vscode.Disposable {
      * States the daemon's answer to a confirmed request whose cell is gone, because the notebook was
      * closed or the extension is shutting down. It is always written to the PPDS log, and shown as a
      * notification unless the extension is shutting down: a notification cannot be relied on then.
+     * `outcome` receives the environment as the message names it.
      */
-    private reportUnshownConfirmedAnswer(notebook: vscode.NotebookDocument, outcome: string): void {
-        const message = `PPDS notebook ${notebookLabel(notebook)}: ${outcome}`;
+    private reportUnshownConfirmedAnswer(notebook: vscode.NotebookDocument, context: NotebookExecutionContext, outcome: (where: string) => string): void {
+        const { name, where, note } = this.visibleNames(notebook, context);
+        const message = `PPDS notebook ${name}: ${outcome(where)}${note}`;
         try {
             this.log?.warn(message);
         } catch {
@@ -354,14 +363,15 @@ export class DataverseNotebookController implements vscode.Disposable {
     /**
      * Writes one PPDS log line for each confirmed request the daemon has not answered yet. Called when
      * the extension deactivates, before VS Code closes the log channel and the daemon client stops the
-     * daemon: the daemon's answer to such a request may never arrive, so this line may be the only record.
+     * daemon: the daemon is stopped, so its answer never arrives and this line is the only record.
      */
     logWaitingConfirmedRequests(): void {
         for (const waiting of this.waitingConfirmed) {
+            const { name, where, note } = this.visibleNames(waiting.notebook, waiting.context);
             try {
-                this.log?.warn(`PPDS notebook ${notebookLabel(waiting.notebook)}: a confirmed statement sent to ${this.describeTarget(waiting.context)} `
+                this.log?.warn(`PPDS notebook ${name}: a confirmed statement sent to ${where} `
                     + 'was still waiting for the daemon when the extension shut down. The daemon stops with the extension, so the statement '
-                    + 'may have run fully, partly or not at all. Check the data before running it again.');
+                    + `may have run fully, partly or not at all. Check the data before running it again.${note}`);
             } catch {
                 // The log channel may already be closed.
             }
@@ -463,8 +473,8 @@ export class DataverseNotebookController implements vscode.Disposable {
             if (!ownsExecution()) {
                 // The notebook was closed or the extension is shutting down: the cell is gone, the outcome is still stated.
                 if (confirmedDml) {
-                    this.reportUnshownConfirmedAnswer(state.notebook, describeUnshownConfirmedResult(
-                        result, `It ran on ${this.describeTarget(context)}; ${this.goneReason()}, so its result is not shown.`));
+                    this.reportUnshownConfirmedAnswer(state.notebook, context, where => describeUnshownConfirmedResult(
+                        result, `It ran on ${where}; ${this.goneReason()}, so its result is not shown.`));
                 }
                 return completed;
             }
@@ -487,8 +497,8 @@ export class DataverseNotebookController implements vscode.Disposable {
             if (confirmedDml && !ownsExecution()) {
                 // The notebook was closed or the extension is shutting down (both cancel the request). The
                 // daemon's answer is read by the same rules as for an open notebook.
-                this.reportUnshownConfirmedAnswer(state.notebook, describeCancelledConfirmedError(
-                    error, `It was sent to ${this.describeTarget(context)}; ${this.goneReason()}.`));
+                this.reportUnshownConfirmedAnswer(state.notebook, context, where => describeCancelledConfirmedError(
+                    error, `It was sent to ${where}; ${this.goneReason()}.`));
                 return stopIfDml('an earlier DML cell was cancelled');
             }
             if (entry.abort.signal.aborted || run.cancelled) {
