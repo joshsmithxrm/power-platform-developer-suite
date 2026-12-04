@@ -11,7 +11,7 @@
 
 ## Zero-config install
 
-Install from the Marketplace and you're done. The extension ships a platform-specific VSIX that bundles a self-contained, single-file `ppds` CLI daemon for your operating system. There is no separate download step, no global tool install, no .NET runtime to manage. The only thing you provide is a Dataverse authentication profile, and the sidebar walks you through creating one on first run. Stateless CI hosts can skip the profile entirely and authenticate through environment variables instead.
+Install from the Marketplace and you're done. The extension ships a platform-specific VSIX that bundles a self-contained, single-file `ppds` CLI daemon for your operating system. The only thing you provide is a Dataverse authentication profile, and the sidebar walks you through creating one on first run. Stateless CI hosts can skip the profile entirely and authenticate through environment variables instead.
 
 The bundled daemon uses .NET 10. Native OS dependencies and Microsoft's supported
 OS versions still apply; Linux VS Code additionally requires glibc 2.28. The
@@ -62,7 +62,7 @@ Sidebar tree groups every authentication profile and its discovered environments
 
 ## The `ppds` CLI daemon
 
-The extension is a thin UI over `ppds serve`, the same daemon you can run headlessly. Every capability surfaced in a panel is also reachable from the CLI — profile management, environment discovery, solution export, plugin deployment, schema extraction, bulk migration, query execution. That means the same code paths cover local exploration, scripted automation, and CI jobs. When you want to promote a workflow out of the IDE, run `ppds` in a terminal or wire it into GitHub Actions; nothing about the extension locks you in. The daemon starts automatically on activation and stops when VS Code closes, so there is no background process to manage.
+The extension is a thin UI over `ppds serve`, the same daemon you can run headlessly. Every capability surfaced in a panel is also reachable from the CLI — profile management, environment discovery, solution export, plugin deployment, schema extraction, bulk migration, query execution. When you want to promote a workflow out of the IDE, run `ppds` in a terminal or wire it into GitHub Actions; nothing about the extension locks you in. The daemon starts automatically on activation and stops when VS Code closes, so there is no background process to manage.
 
 ## AI-ready: MCP + scriptable CLI
 
@@ -82,7 +82,7 @@ PPDS ships a companion MCP server — `ppds-mcp-server` — that exposes more th
 |---------|---------|-------------|
 | `ppds.queryDefaultTop` | 100 | Default TOP value for SQL queries when none is specified. |
 | `ppds.autoStartDaemon` | true | Start `ppds serve` automatically when the extension activates. |
-| `ppds.daemon.allowPathFallback` | false | When the bundled daemon is missing, start a `ppds` found on PATH instead. User settings only; a workspace's settings cannot turn it on. The extension still refuses a daemon on another protocol version. |
+| `ppds.daemon.allowPathFallback` | false | User setting: when no bundled daemon exists, start `ppds` from PATH. |
 
 ## Part of PPDS — a developer platform
 
