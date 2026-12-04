@@ -92,13 +92,16 @@ public sealed record ErrorResource(string Name, string Error);
 /// <param name="Errors">Resources that errored during the push (per-item upload, refresh, or publish failures).</param>
 /// <param name="DryRun">True if this was a dry-run (no mutations applied).</param>
 /// <param name="PublishedCount">Number of resources published (only when Publish=true and not DryRun).</param>
+/// <param name="OtherEnvironment">True when the connected environment is not the one the tracking file records
+/// (allowed by <see cref="PushOptions.AllowOtherEnvironment"/>). Such a push never updates the tracking file.</param>
 public sealed record PushResult(
     IReadOnlyList<PushedResource> Pushed,
     IReadOnlyList<ConflictResource> Conflicts,
     IReadOnlyList<SkippedResource> Skipped,
     IReadOnlyList<ErrorResource> Errors,
     bool DryRun,
-    int PublishedCount);
+    int PublishedCount,
+    bool OtherEnvironment = false);
 
 /// <summary>A resource that was uploaded.</summary>
 public sealed record PushedResource(string Name, string LocalPath);

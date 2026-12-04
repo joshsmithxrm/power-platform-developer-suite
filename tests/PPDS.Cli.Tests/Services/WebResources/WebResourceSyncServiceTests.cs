@@ -637,8 +637,6 @@ internal sealed class FakeWebResourceService : IWebResourceService
         _byName[name].ModifiedOn = modifiedOn;
     }
 
-    public DateTime ModifiedOnOf(string name) => _byName[name].ModifiedOn;
-
     public void SetNextWriteModifiedOn(string name, DateTime modifiedOn)
     {
         _nextWriteModifiedOn[name] = modifiedOn;

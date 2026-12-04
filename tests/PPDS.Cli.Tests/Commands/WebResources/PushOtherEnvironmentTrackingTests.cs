@@ -90,6 +90,52 @@ public sealed class PushOtherEnvironmentTrackingTests : IDisposable
         tracking.Resources[ResA].ModifiedOn.Should().Be(PulledFromAAt);
     }
 
+    [Fact]
+    public async Task PushToOtherEnvironment_TextMode_SaysOnStderrThatTheTrackingFileWasLeftUnchanged()
+    {
+        await PullFromAAsync();
+        await EditLocalAsync(ResA, "a-2");
+
+        var run = await PushAsync(EnvB, overwriteConflicts: true, allowOtherEnvironment: true);
+
+        run.Exit.Should().Be(ExitCodes.Success, run.Output);
+        run.Stderr.Should().Contain(PushCommand.OtherEnvironmentNotRecordedMessage);
+        run.Stdout.Should().NotContain(PushCommand.OtherEnvironmentNotRecordedMessage);
+    }
+
+    [Fact]
+    public async Task PushToOtherEnvironment_JsonMode_SetsOtherEnvironment_AndStdoutIsOnlyTheJson()
+    {
+        await PullFromAAsync();
+        await EditLocalAsync(ResA, "a-2");
+
+        var run = await PushAsync(EnvB, overwriteConflicts: true, allowOtherEnvironment: true, json: true);
+
+        run.Exit.Should().Be(ExitCodes.Success, run.Output);
+        run.Output.Should().NotContain(PushCommand.OtherEnvironmentNotRecordedMessage);
+        using var doc = System.Text.Json.JsonDocument.Parse(run.Stdout);
+        doc.RootElement.GetProperty("data").GetProperty("otherEnvironment").GetBoolean().Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PushToRecordedEnvironment_SaysNothingAboutAnotherEnvironment(bool json)
+    {
+        await PullFromAAsync();
+        await EditLocalAsync(ResA, "a-2");
+
+        var run = await PushAsync(EnvA, overwriteConflicts: false, allowOtherEnvironment: true, json: json);
+
+        run.Exit.Should().Be(ExitCodes.Success, run.Output);
+        run.Output.Should().NotContain(PushCommand.OtherEnvironmentNotRecordedMessage);
+        if (json)
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(run.Stdout);
+            doc.RootElement.GetProperty("data").GetProperty("otherEnvironment").GetBoolean().Should().BeFalse();
+        }
+    }
+
     // ─── (1) edit, then push to A ───────────────────────────────────────────────
 
     [Fact]
@@ -160,8 +206,13 @@ public sealed class PushOtherEnvironmentTrackingTests : IDisposable
 
     // ─── (4) someone changes the resource in B, then push to B ──────────────────
 
+    /// <summary>
+    /// Pins the chosen design rather than a defect of the earlier code: before #2020 this push sent
+    /// nothing at all (b.js matched the hash recorded from B) and B kept the change, which was also
+    /// safe. Now the file holds A's baseline only, so the change in B is reported as a conflict.
+    /// </summary>
     [Fact]
-    public async Task Then_SomeoneChangesB_PushToB_ReportsTheConflict_AndWritesNothing()
+    public async Task Then_SomeoneChangesB_PushToB_ReportsItAsAConflictAgainstTheBaselineOfA()
     {
         await PullFromAPushToBAsync();
         _b.EditOnServer(ResB, "b-from-someone-in-B", BModifiedAt.AddDays(1));
