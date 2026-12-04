@@ -30,6 +30,20 @@ public sealed partial class PluginRegistrationService
     }
 
     /// <inheritdoc />
+    public async Task<Guid> UpdatePackageAsync(string existingSelector, byte[] nupkgContent,
+        string? solutionName = null, CancellationToken cancellationToken = default)
+    {
+        _guard.EnsureCanMutate("plugins.package.upsert");
+        // The explicit selector chooses the one package to update; resolution never creates one and
+        // refuses a package whose stored artifact has another root .nuspec ID.
+        var resolution = await ResolvePackageAsync(nupkgContent, solutionName, existingSelector, cancellationToken);
+        var packageId = await UpsertResolvedPackageAsync(resolution, nupkgContent, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        await VerifyUploadedPackageAsync(resolution, packageId, cancellationToken);
+        return packageId;
+    }
+
+    /// <inheritdoc />
     public async Task<PluginPackageResolution> ResolvePackageForCleanupAsync(byte[] nupkgContent,
         string? solutionName = null, string? existingSelector = null,
         CancellationToken cancellationToken = default, IProgressReporter? progress = null)

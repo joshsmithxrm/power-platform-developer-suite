@@ -290,6 +290,39 @@ public interface IPluginRegistrationService
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Replaces the content of the one plugin assembly with this ID (for classic DLL assemblies only).
+    /// The record is never looked up by name, so a name other assemblies share cannot redirect the upload.
+    /// The record keeps its own name, and the file must be that assembly: its assembly name must equal
+    /// the record's name. An assembly owned by a plugin package is refused; update the package instead.
+    /// </summary>
+    /// <param name="assemblyId">The ID of the registered assembly to update.</param>
+    /// <param name="content">The assembly DLL content.</param>
+    /// <param name="solutionName">Optional solution to add the assembly to.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The assembly ID.</returns>
+    Task<Guid> UpdateAssemblyContentAsync(
+        Guid assemblyId,
+        byte[] content,
+        string? solutionName = null,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Replaces the content of one existing plugin package chosen by an explicit selector (its ID,
+    /// unique name or an unambiguous name). It never creates a package, and the selected package's
+    /// stored artifact must have the same root .nuspec ID as the new file.
+    /// </summary>
+    /// <param name="existingSelector">The package ID, unique name or unambiguous name.</param>
+    /// <param name="nupkgContent">The raw .nupkg file content.</param>
+    /// <param name="solutionName">Optional solution unique name.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The package ID.</returns>
+    Task<Guid> UpdatePackageAsync(
+        string existingSelector,
+        byte[] nupkgContent,
+        string? solutionName = null,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Creates or updates a plugin package (for NuGet packages).
     /// </summary>
     /// <param name="packageName">The expected package name. It must match the root .nuspec ID.</param>

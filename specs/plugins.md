@@ -1024,8 +1024,8 @@ RPC endpoints support the Extension panel and other RPC clients. All endpoints u
 
 | Method | Parameters | Returns |
 |--------|-----------|---------|
-| `plugins/registerAssembly` | `path` (base64 content), `solutionName?` | `{ id }` |
-| `plugins/registerPackage` | `path` (base64 content), `solutionName?` | `{ id }` |
+| `plugins/registerAssembly` | `name` or `id` (not both), `content` (base64 DLL), `solutionName?`. `name` creates or updates the assembly with that name; `id` replaces the content of that one assembly, never looked up by name, and refuses a file whose assembly name is not the record's name or a package-owned assembly | `{ id }` |
+| `plugins/registerPackage` | `name` (root .nuspec ID) or `id` (not both), `content` (base64 .nupkg), `solutionName?`. `id` replaces the content of that one package, never creates one, and refuses a package whose stored artifact has another .nuspec ID | `{ id }` |
 | `plugins/registerStep` | `eventHandlerId`, `eventHandlerType` (pluginType\|serviceEndpoint), step config fields, `secureConfiguration?` | `{ id }` |
 | `plugins/registerImage` | Image config fields | `{ id }` |
 | `plugins/updateStep` | `id`, update fields | Success |
