@@ -126,6 +126,26 @@ public class ElapsedTimeConsoleFormatterTests
     }
 
     [Fact]
+    public void Write_KeepsInnerExceptionMessages_WithoutStackTrace()
+    {
+        OperationClock.Start();
+        var formatter = new ElapsedTimeConsoleFormatter();
+        using var writer = new StringWriter();
+
+        // A wrapper whose own message says nothing about the cause, as the connection pool's does.
+        var cause = Thrown(new ArgumentException("Profile ApplicationId is required"));
+        var wrapper = Thrown(new InvalidOperationException("Failed to create seed after 3 attempts", cause));
+
+        formatter.Write(ErrorEntry(wrapper), null, writer);
+        var output = writer.ToString();
+
+        Assert.Contains(
+            "  System.InvalidOperationException: Failed to create seed after 3 attempts ---> System.ArgumentException: Profile ApplicationId is required",
+            output);
+        Assert.DoesNotMatch(@"(?m)^\s+at\s", output);
+    }
+
+    [Fact]
     public void Write_IncludesStackTrace_WhenAskedFor()
     {
         OperationClock.Start();

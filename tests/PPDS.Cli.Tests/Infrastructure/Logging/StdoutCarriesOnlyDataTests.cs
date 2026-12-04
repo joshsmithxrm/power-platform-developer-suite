@@ -1,7 +1,10 @@
+using System.Diagnostics;
+using System.Reflection;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Tests.TestHelpers;
+using PPDS.Migration.Progress;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Infrastructure.Logging;
@@ -95,6 +98,11 @@ public sealed class StdoutCarriesOnlyDataTests
     [Fact]
     public async Task Debug_LogLinesGoToStderr_WithAStackTrace_AndARunningElapsedStamp()
     {
+        // Put the process-wide clock back in its never-started state, so the stamp check below
+        // cannot pass because some earlier test started it: the command itself must start it.
+        ResetOperationClockToNeverStarted();
+        Assert.Equal(TimeSpan.Zero, OperationClock.Elapsed);
+
         var (_, stdout, stderr) = await RunWithFixtureProfile($"solutions list --environment {FixtureUrl} --debug");
 
         Assert.DoesNotMatch(LogLine, stdout);
@@ -109,6 +117,55 @@ public sealed class StdoutCarriesOnlyDataTests
         Assert.Contains(stamps, s => s != "00:00:00.000");
     }
 
+    /// <summary>
+    /// The command runs above reach one console sink. This check covers every other place a
+    /// console logger is added in the CLI or the MCP server: each must send all levels to stderr.
+    /// </summary>
+    [Fact]
+    public void EveryConsoleLoggerInTheCliAndMcpServer_SendsEveryLevelToStderr()
+    {
+        var root = PathHelpers.RepoRoot();
+        var addConsole = new Regex(@"\.Add(Simple|Json|Systemd)?Console\(");
+        var checkedCalls = new List<string>();
+        var violations = new List<string>();
+
+        foreach (var project in new[] { "PPDS.Cli", "PPDS.Mcp" })
+        {
+            var projectDir = Path.Combine(root, "src", project);
+            var files = Directory.GetFiles(projectDir, "*.cs", SearchOption.AllDirectories)
+                .Where(f => !f.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Any(p => p is "obj" or "bin"));
+
+            foreach (var file in files)
+            {
+                var text = File.ReadAllText(file);
+                foreach (Match match in addConsole.Matches(text))
+                {
+                    var lineStart = text.LastIndexOf('\n', match.Index) + 1;
+                    if (text[lineStart..match.Index].TrimStart().StartsWith("//", StringComparison.Ordinal))
+                        continue;
+
+                    var location = $"{Path.GetRelativePath(root, file)}:{text[..match.Index].Count(c => c == '\n') + 1}";
+                    checkedCalls.Add(location);
+
+                    // The options lambda of this call: from the call to the first "});" after it.
+                    var end = text.IndexOf("});", match.Index, StringComparison.Ordinal);
+                    var call = end < 0 ? text[match.Index..] : text[match.Index..end];
+                    if (text[match.Index + match.Length] == ')'
+                        || !call.Contains("LogToStandardErrorThreshold = LogLevel.Trace", StringComparison.Ordinal))
+                    {
+                        violations.Add(location);
+                    }
+                }
+            }
+        }
+
+        // The CLI's connected-command logger and the MCP server's host logger.
+        Assert.True(checkedCalls.Count >= 2, $"Expected to find the known console loggers; found: {string.Join(", ", checkedCalls)}");
+        Assert.True(violations.Count == 0,
+            "A console logger without 'LogToStandardErrorThreshold = LogLevel.Trace' writes log lines to stdout, " +
+            $"which carries only data (#2028):\n{string.Join("\n", violations)}");
+    }
+
     [Fact]
     public async Task LocalCommand_JsonOutput_StdoutParsesAsJson()
     {
@@ -119,6 +176,17 @@ public sealed class StdoutCarriesOnlyDataTests
         Assert.DoesNotMatch(LogLine, stdout);
         using var document = JsonDocument.Parse(stdout);
         Assert.Equal(JsonValueKind.Object, document.RootElement.ValueKind);
+    }
+
+    /// <summary>
+    /// Stops and zeroes the private stopwatch behind <see cref="OperationClock"/>, which has no public reset.
+    /// This class runs in a collection that is not run in parallel with any other, so no test races it.
+    /// </summary>
+    private static void ResetOperationClockToNeverStarted()
+    {
+        var field = typeof(OperationClock).GetField("Stopwatch", BindingFlags.NonPublic | BindingFlags.Static)
+            ?? throw new InvalidOperationException("OperationClock's private Stopwatch field was not found; update this test.");
+        ((Stopwatch)field.GetValue(null)!).Reset();
     }
 
     private static async Task<(int Exit, string Stdout, string Stderr)> RunWithFixtureProfile(string commandLine)

@@ -89,11 +89,21 @@ public sealed class ElapsedTimeConsoleFormatter : ConsoleFormatter
     }
 
     /// <summary>
-    /// One line naming the failure by its error code (or exception type) and message; no stack trace.
+    /// One line naming the failure and each inner exception by error code (or exception type) and
+    /// message, joined by " ---> " as in <see cref="Exception.ToString"/>; no stack frames.
     /// </summary>
-    private static string DescribeWithoutStackTrace(Exception exception) => exception is PpdsException ppds
-        ? $"  {ppds.ErrorCode}: {ppds.UserMessage}"
-        : $"  {exception.GetType().FullName}: {exception.Message}";
+    private static string DescribeWithoutStackTrace(Exception exception)
+    {
+        var parts = new List<string>();
+        for (var current = exception; current != null; current = current.InnerException)
+        {
+            parts.Add(current is PpdsException ppds
+                ? $"{ppds.ErrorCode}: {ppds.UserMessage}"
+                : $"{current.GetType().FullName}: {current.Message}");
+        }
+
+        return "  " + string.Join(" ---> ", parts);
+    }
 
     private static string GetLogLevelString(LogLevel logLevel) => logLevel switch
     {
