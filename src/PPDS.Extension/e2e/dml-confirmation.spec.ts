@@ -13,8 +13,8 @@ import { expect, test as base } from './fixtures.js';
 /**
  * DML confirmation in a real VS Code development host (issue #1657).
  *
- * The production extension is loaded unchanged. Its DaemonClient spawns `ppds` from PATH, which
- * here is a shim that starts the deterministic peer in dml-confirmation-host.ts, so every request,
+ * The production extension is loaded unchanged. Its DaemonClient spawns `ppds` from PATH (the
+ * worker turns on `ppds.daemon.allowPathFallback`), which here is a shim that starts the deterministic peer in dml-confirmation-host.ts, so every request,
  * `$/cancelRequest` and error response crosses the real vscode-jsonrpc stdio transport. The peer
  * logs each message; dispatch counts and the positive control are read from that log.
  *
@@ -147,7 +147,8 @@ const test = base.extend<{}, { dmlPeer: DmlPeer }>({
 
     vscodeLaunchOptions: [async ({ dmlPeer }, use) => {
         await use({
-            settings: { 'window.dialogStyle': 'custom' },
+            // The peer is reached through the PATH fallback, which is off unless this setting is on.
+            settings: { 'window.dialogStyle': 'custom', 'ppds.daemon.allowPathFallback': true },
             env: {
                 PATH: `${dmlPeer.binDir}${path.delimiter}${process.env.PATH ?? ''}`,
                 // Launched as if from the CLI so VS Code does not replace PATH with a login-shell PATH.
