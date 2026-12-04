@@ -223,7 +223,18 @@ public partial class RpcMethodHandler
             var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
 
             var bytes = Convert.FromBase64String(content);
-            var assemblyId = await registrationService.UpsertAssemblyAsync(name, bytes, solutionName, ct);
+            Guid assemblyId;
+            try
+            {
+                assemblyId = await registrationService.UpsertAssemblyAsync(name, bytes, solutionName, ct);
+            }
+            catch (PpdsException ex) when (ex.ErrorCode == ErrorCodes.Validation.InvalidValue)
+            {
+                // GH #2018: a name shared by more than one registered assembly is refused before the
+                // upload. Pass the refusal on with its code and candidate ids instead of the redacted
+                // internal error, so the caller can retry with the assembly it means.
+                throw MapPpdsToRpcException(ex);
+            }
 
             return new PluginsRegisterResponse { Id = assemblyId.ToString() };
         }, cancellationToken);
