@@ -6,6 +6,7 @@ using PPDS.Auth.DependencyInjection;
 using PPDS.Cli.Commands.Serve.Handlers;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Tests.TestHelpers;
 using StreamJsonRpc;
 using Xunit;
 
@@ -97,6 +98,19 @@ public class RpcMethodHandlerHelloTests
         var heartbeat = await handler.HeartbeatAsync();
 
         Assert.Equal(InformationalVersion(), heartbeat.DaemonVersion);
+    }
+
+    [Fact]
+    public void ProtocolVersion_EqualsTheExtensionConstant()
+    {
+        // The extension carries the same number; specs/rpc-contracts.md says the two are equal in every release.
+        var source = File.ReadAllText(Path.Combine(
+            PathHelpers.RepoRoot(), "src", "PPDS.Extension", "src", "daemonProtocol.ts"));
+        var match = System.Text.RegularExpressions.Regex.Match(
+            source, @"export const DAEMON_PROTOCOL_VERSION = (\d+);");
+
+        Assert.True(match.Success, "DAEMON_PROTOCOL_VERSION not found in daemonProtocol.ts");
+        Assert.Equal(RpcMethodHandler.DaemonProtocolVersion, int.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture));
     }
 
     // ── Over the daemon's wire format, with named parameters as the extension sends them ──

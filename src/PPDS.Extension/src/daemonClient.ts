@@ -67,6 +67,7 @@ import {
     ALLOW_PATH_FALLBACK_SETTING,
     DAEMON_PROTOCOL_VERSION,
     DaemonIncompatibleError,
+    DaemonStartupRefusedError,
     checkDaemonHello,
     classifyDaemonHelloError,
     findOnPath,
@@ -243,6 +244,30 @@ const RPC_QUERY_HISTORY_DELETE = new RequestType<Record<string, unknown>, QueryH
 const RPC_QUERY_EXPORT = new RequestType<Record<string, unknown>, QueryExportResponse, void>('query/export', ParameterStructures.byPosition);
 const RPC_QUERY_EXPLAIN = new RequestType<Record<string, unknown>, QueryExplainResponse, void>('query/explain', ParameterStructures.byPosition);
 
+/** File name of the ppds CLI binary on this platform. */
+const PPDS_BINARY_NAME = `ppds${process.platform === 'win32' ? '.exe' : ''}`;
+
+function isExecutableFile(candidate: string): boolean {
+    try {
+        fs.accessSync(candidate, fs.constants.X_OK);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/** The `ppds.daemon.allowPathFallback` setting (application scope: user settings only). */
+function isPathFallbackAllowed(): boolean {
+    return vscode.workspace.getConfiguration('ppds').get<boolean>(ALLOW_PATH_FALLBACK_SETTING, false);
+}
+
+/** The start-up log line: names the source and full path, or says no ppds was found on PATH. */
+function describeStart(binary: DaemonBinary): string {
+    return path.isAbsolute(binary.path)
+        ? `Starting ppds serve daemon from the ${binary.source} binary: ${binary.path}`
+        : `Starting ppds serve daemon from PATH: no ppds was found in any PATH directory, so the name "${binary.path}" is left to the operating system`;
+}
+
 export class DaemonClient implements vscode.Disposable {
     private static readonly STARTUP_TIMEOUT_MS = 30_000;
     private static readonly CONNECT_TIMEOUT_MS = 15_000;
@@ -268,8 +293,8 @@ export class DaemonClient implements vscode.Disposable {
     private extensionPath: string;
     /** Temp directory holding shadow-copied daemon binaries (debug mode only). */
     private shadowCopyDir: string | null = null;
-    /** True once a refused start-up has been shown to the user. */
-    private _startupRefusalShown = false;
+    /** The last refused start-up and the binary fingerprint it applies to (see {@link refuseStartup}). */
+    private _refusal: { fingerprint: string; error: Error } | undefined;
 
     constructor(extensionPath: string, private readonly log: vscode.LogOutputChannel) {
         this.extensionPath = extensionPath;
@@ -292,51 +317,62 @@ export class DaemonClient implements vscode.Disposable {
      * Throws when none applies, naming the setting.
      */
     private resolvePpdsPath(): DaemonBinary {
-        const ext = process.platform === 'win32' ? '.exe' : '';
-        const isExecutable = (candidate: string): boolean => {
-            try {
-                fs.accessSync(candidate, fs.constants.X_OK);
-                return true;
-            } catch {
-                return false;
-            }
-        };
-
         // 1. Bundled binary (marketplace / bundle-cli.js output)
-        const bundledPath = path.join(this.extensionPath, 'bin', `ppds${ext}`);
-        if (isExecutable(bundledPath)) {
+        const bundledPath = this.bundledBinaryPath();
+        if (isExecutableFile(bundledPath)) {
             return { path: bundledPath, source: 'bundled' };
         }
 
         // 2. Debug build output (F5 development — extensionPath is src/PPDS.Extension/)
         //    Shadow-copy to a temp directory so dotnet build can overwrite the originals
         //    while the daemon holds locks on the copies.
-        const debugDir = path.join(
-            this.extensionPath, '..', 'PPDS.Cli', 'bin', 'Debug', 'net8.0'
-        );
-        const debugBinary = path.join(debugDir, `ppds${ext}`);
+        const debugDir = this.debugBuildDir();
         try {
-            fs.accessSync(debugBinary, fs.constants.X_OK);
+            fs.accessSync(path.join(debugDir, PPDS_BINARY_NAME), fs.constants.X_OK);
             const shadowDir = this.shadowCopyDebugBuild(debugDir);
-            const shadowBinary = path.join(shadowDir, `ppds${ext}`);
+            const shadowBinary = path.join(shadowDir, PPDS_BINARY_NAME);
             this.log.info(`Using shadow-copied debug build: ${shadowBinary} (source: ${debugDir})`);
             return { path: shadowBinary, source: 'debug build' };
         } catch { /* no debug build */ }
 
         // 3. PATH fallback, only when the user turned it on
-        const allowPathFallback = vscode.workspace
-            .getConfiguration('ppds')
-            .get<boolean>(ALLOW_PATH_FALLBACK_SETTING, false);
-        if (!allowPathFallback) {
-            throw new Error(
+        if (!isPathFallbackAllowed()) {
+            throw new DaemonStartupRefusedError(
                 `The bundled PPDS daemon was not found at ${bundledPath}. Reinstall the extension, or set ` +
-                `"ppds.${ALLOW_PATH_FALLBACK_SETTING}": true to start a ppds found on PATH.`);
+                `"ppds.${ALLOW_PATH_FALLBACK_SETTING}": true in your user settings to start a ppds found on PATH.`);
         }
-        const onPath = findOnPath(`ppds${ext}`, process.env.PATH, isExecutable);
+        const onPath = findOnPath(PPDS_BINARY_NAME, process.env.PATH, isExecutableFile);
         if (!onPath) {
-            this.log.warn(`ppds.${ALLOW_PATH_FALLBACK_SETTING} is on but no ppds${ext} was found in a PATH directory; trying "ppds"`);
+            this.log.warn(`ppds.${ALLOW_PATH_FALLBACK_SETTING} is on but no ${PPDS_BINARY_NAME} was found in any PATH directory; leaving the name "ppds" to the operating system`);
         }
         return { path: onPath ?? 'ppds', source: 'PATH' };
+    }
+
+    private bundledBinaryPath(): string {
+        return path.join(this.extensionPath, 'bin', PPDS_BINARY_NAME);
+    }
+
+    private debugBuildDir(): string {
+        return path.join(this.extensionPath, '..', 'PPDS.Cli', 'bin', 'Debug', 'net8.0');
+    }
+
+    /**
+     * Identifies, without side effects, what {@link resolvePpdsPath} would start: the PATH fallback setting and
+     * the path, size and modification time of each candidate binary. A remembered refusal applies only while
+     * this value is unchanged.
+     */
+    private binaryFingerprint(): string {
+        const allow = isPathFallbackAllowed();
+        const candidates = [this.bundledBinaryPath(), path.join(this.debugBuildDir(), PPDS_BINARY_NAME)];
+        if (allow) candidates.push(findOnPath(PPDS_BINARY_NAME, process.env.PATH, isExecutableFile) ?? 'ppds');
+        return JSON.stringify([allow, ...candidates.map(candidate => {
+            try {
+                const stat = fs.statSync(candidate);
+                return [candidate, stat.size, stat.mtimeMs];
+            } catch {
+                return [candidate, null];
+            }
+        })]);
     }
 
     /**
@@ -381,23 +417,36 @@ export class DaemonClient implements vscode.Disposable {
     }
 
     /**
-     * Starts the daemon process and establishes JSON-RPC connection
+     * Starts the daemon process and establishes the JSON-RPC connection. Concurrent callers (and
+     * {@link ensureConnected}) share one start-up: none of them returns before the daemon/hello handshake has
+     * accepted the daemon, and no request is sent to a daemon before that.
      */
-    async start(): Promise<void> {
+    start(): Promise<void> {
         if (this.connection) {
-            return; // Already running
+            return Promise.resolve(); // Already running and accepted
         }
+        this.connectingPromise ??= this.startCore().finally(() => {
+            this.connectingPromise = null;
+        });
+        return this.connectingPromise;
+    }
 
+    private async startCore(): Promise<void> {
         this.setState('starting');
+
+        // A refused start-up is remembered while the binary and the setting are unchanged (S4 of #1729):
+        // later calls fail at once with the same message instead of starting the same daemon again.
+        const fingerprint = this.binaryFingerprint();
+        this.throwIfRefusalRemembered(fingerprint);
 
         let binary: DaemonBinary;
         try {
             binary = this.resolvePpdsPath();
         } catch (err) {
-            this.refuseStartup(err);
+            this.refuseStartup(err, fingerprint);
             throw err;
         }
-        this.log.info(`Starting ppds serve daemon from the ${binary.source} binary: ${binary.path}`);
+        this.log.info(describeStart(binary));
 
         // Spawn the daemon process
         this.process = spawn(binary.path, ['serve'], {
@@ -438,7 +487,6 @@ export class DaemonClient implements vscode.Disposable {
             this.log.error(`Daemon exited during startup with code ${code}`);
             this.connection = null;
             this.process = null;
-            this.connectingPromise = null;
             if (startupExitReject) {
                 startupExitReject(new Error(`Daemon exited during startup with code ${code}`));
             }
@@ -458,32 +506,34 @@ export class DaemonClient implements vscode.Disposable {
             throw new Error('DaemonClient is disposed');
         }
 
-        this.connection = connection;
-
-        // Start listening for messages
-        this.connection.listen();
-
-        // Flush any notification handlers that were registered before connect
-        for (const pending of this.pendingNotificationHandlers) {
-            this.connection.onNotification(pending.method, pending.handler);
-        }
-        this.pendingNotificationHandlers = [];
+        // The connection stays local until daemon/hello has accepted the daemon: this.connection is what
+        // every request goes through, so nothing but the handshake can reach a daemon not yet accepted.
+        connection.listen();
 
         let hello: DaemonHello;
         try {
-            hello = await this.handshake(this.connection, binary, exitPromise);
+            hello = await this.handshake(connection, binary, exitPromise);
+            if (this._disposed) throw new Error('DaemonClient is disposed');
+            if (!this.process) throw new Error('Daemon exited during startup');
         } catch (err) {
-            this.connection?.dispose();
-            this.connection = null;
+            connection.dispose();
             this.process?.kill();
             this.process = null;
             if (err instanceof DaemonIncompatibleError) {
-                this.refuseStartup(err);
+                this.refuseStartup(err, fingerprint);
             } else {
                 this.setState('error');
             }
             throw err;
         }
+
+        this.connection = connection;
+
+        // Flush any notification handlers that were registered before the daemon was accepted
+        for (const pending of this.pendingNotificationHandlers) {
+            this.connection.onNotification(pending.method, pending.handler);
+        }
+        this.pendingNotificationHandlers = [];
 
         // Handshake succeeded — remove the startup exit listener to prevent
         // unhandled rejections, then install a post-startup exit listener for
@@ -537,17 +587,23 @@ export class DaemonClient implements vscode.Disposable {
 
     /**
      * Records a start-up the extension refused (no usable binary, or a daemon on another protocol version):
-     * logs it, sets the error state and shows the message once per client so repeated reconnects do not stack
-     * notifications.
+     * logs it, sets the error state, shows the message in one notification, and remembers the refusal for this
+     * binary and setting ({@link binaryFingerprint}) until they change or the daemon is restarted by command.
      */
-    private refuseStartup(err: unknown): void {
-        const message = err instanceof Error ? err.message : String(err);
-        this.log.error(message);
-        this.setState('error');
-        if (!this._startupRefusalShown) {
-            this._startupRefusalShown = true;
-            void vscode.window.showErrorMessage(message);
+    private throwIfRefusalRemembered(fingerprint: string): void {
+        if (this._refusal && this._refusal.fingerprint === fingerprint) {
+            this.setState('error');
+            throw this._refusal.error;
         }
+        this._refusal = undefined;
+    }
+
+    private refuseStartup(err: unknown, fingerprint: string): void {
+        const error = err instanceof Error ? err : new Error(String(err));
+        this._refusal = { fingerprint, error };
+        this.log.error(error.message);
+        this.setState('error');
+        void vscode.window.showErrorMessage(error.message);
     }
 
     // ── Auth methods ────────────────────────────────────────────────────────
@@ -1811,18 +1867,18 @@ export class DaemonClient implements vscode.Disposable {
     private async ensureConnected(): Promise<void> {
         if (this._disposed) throw new Error('DaemonClient is disposed');
         if (this.connection) return;
-        if (!this.connectingPromise) {
+        // Joins a start-up already in flight (from activation's start(), restart() or another call), so a
+        // request made during the daemon/hello handshake waits for it and is never sent to a refused daemon.
+        let starting = this.connectingPromise;
+        if (!starting) {
             const wasConnectedBefore = this._state === 'error';
             this.setState('reconnecting');
-            this.connectingPromise = this.start().then(() => {
-                if (wasConnectedBefore) {
-                    this._onDidReconnect.fire();
-                }
-            }).finally(() => {
-                this.connectingPromise = null;
-            });
+            starting = this.start();
+            if (wasConnectedBefore) {
+                starting.then(() => this._onDidReconnect.fire(), () => undefined);
+            }
         }
-        await withRpcTimeout(this.connectingPromise, DaemonClient.CONNECT_TIMEOUT_MS, 'ensureConnected');
+        await withRpcTimeout(starting, DaemonClient.CONNECT_TIMEOUT_MS, 'ensureConnected');
     }
 
     private startHeartbeat(): void {
@@ -1864,6 +1920,8 @@ export class DaemonClient implements vscode.Disposable {
     async restart(): Promise<void> {
         if (this._disposed) throw new Error('DaemonClient is disposed');
         this.stopHeartbeat();
+        // A restart by command tries again even after a refused start-up.
+        this._refusal = undefined;
         if (this.connection) {
             this.connection.dispose();
             this.connection = null;

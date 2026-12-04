@@ -615,7 +615,8 @@
         "ppds.daemon.allowPathFallback": {
           "type": "boolean",
           "default": false,
-          "description": "When the bundled ppds daemon is missing (and there is no development build), start a ppds found on PATH instead. Off by default. The extension still refuses a daemon whose protocol version differs from its own; the log names the binary it started."
+          "scope": "application",
+          "description": "When the bundled ppds daemon is missing (and there is no development build), start a ppds found on PATH instead. Off by default. User settings only: a workspace cannot turn it on. The extension still refuses a daemon whose protocol version differs from its own; the log names the binary it started."
         }
       }
     },

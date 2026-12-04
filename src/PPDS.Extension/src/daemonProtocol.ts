@@ -3,7 +3,7 @@ import * as path from 'path';
 /**
  * The daemon RPC protocol version this extension speaks. It must equal `RpcMethodHandler.DaemonProtocolVersion`
  * in `src/PPDS.Cli/Commands/Serve/Handlers/RpcMethodHandler.Hello.cs`; raise both together. The rule is in
- * `specs/rpc-contracts.md`, "Protocol version and handshake".
+ * `specs/rpc-contracts.md`, "Protocol Version and Handshake".
  */
 export const DAEMON_PROTOCOL_VERSION = 1;
 
@@ -34,12 +34,33 @@ export interface DaemonHello {
     readonly daemonVersion: string;
 }
 
+/**
+ * The extension refused to start or use a daemon: no usable binary, or one on another protocol version. The
+ * daemon client has already shown the message, and it remembers the refusal until the binary or the setting
+ * changes or the daemon is restarted by command.
+ */
+export class DaemonStartupRefusedError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = 'DaemonStartupRefusedError';
+    }
+}
+
 /** The daemon cannot be used with this extension; the message says what to update. */
-export class DaemonIncompatibleError extends Error {
+export class DaemonIncompatibleError extends DaemonStartupRefusedError {
     constructor(message: string) {
         super(message);
         this.name = 'DaemonIncompatibleError';
     }
+}
+
+/**
+ * The notification to show when starting the daemon at activation fails, or `undefined` when the failure is a
+ * refusal the daemon client has already shown, so the user sees one notification, not two.
+ */
+export function daemonStartFailureMessage(err: unknown): string | undefined {
+    if (err instanceof DaemonStartupRefusedError) return undefined;
+    return `PPDS daemon failed to start: ${err instanceof Error ? err.message : String(err)}`;
 }
 
 /**

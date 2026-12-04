@@ -59,7 +59,9 @@ vi.mock('child_process', () => ({ spawn: vi.fn(() => daemonProcess) }));
 import * as vscode from 'vscode';
 import { spawn } from 'child_process';
 import { DaemonClient } from '../daemonClient.js';
-import { DAEMON_PROTOCOL_VERSION, DaemonIncompatibleError, findOnPath } from '../daemonProtocol.js';
+import {
+    DAEMON_PROTOCOL_VERSION, DaemonIncompatibleError, DaemonStartupRefusedError, daemonStartFailureMessage, findOnPath,
+} from '../daemonProtocol.js';
 
 const EXT = process.platform === 'win32' ? '.exe' : '';
 
@@ -186,7 +188,222 @@ describe('DaemonClient start-up handshake (daemon/hello)', () => {
         await client.start().catch(() => undefined);
 
         expect(vscode.window.showErrorMessage).toHaveBeenCalledTimes(1);
-        expect(log.error).toHaveBeenCalledTimes(2);
+        expect(log.error).toHaveBeenCalledTimes(1);
+    });
+
+    it('activation adds no second notification for a refused start-up (one notification in all)', async () => {
+        fake.hello = () => Promise.resolve(helloResult(DAEMON_PROTOCOL_VERSION - 1));
+
+        // What extension.ts does with the rejection of the activation start().
+        const activationMessage = await client.start().then(() => 'started', (err: unknown) => daemonStartFailureMessage(err));
+
+        expect(activationMessage).toBeUndefined();
+        expect(vscode.window.showErrorMessage).toHaveBeenCalledTimes(1);
+        // Any other start-up failure is still reported at activation.
+        expect(daemonStartFailureMessage(new Error('boom'))).toBe('PPDS daemon failed to start: boom');
+    });
+});
+
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (err: unknown) => void } {
+    let resolve!: (value: T) => void;
+    let reject!: (err: unknown) => void;
+    const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+    return { promise, resolve, reject };
+}
+
+function sentMethods(): string[] {
+    return connection.sendRequest.mock.calls.map(call => String(call[0]));
+}
+
+/** Lets pending promise callbacks run, so a request that would be sent early is sent. */
+async function settle(): Promise<void> {
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    await new Promise(resolve => setTimeout(resolve, 0));
+}
+
+describe('DaemonClient requests during the handshake', () => {
+    let extensionDir: string;
+    let client: DaemonClient;
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        extensionDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ppds-window-'));
+        fs.mkdirSync(path.join(extensionDir, 'bin'));
+        makeExecutable(path.join(extensionDir, 'bin'));
+        fake.allowPathFallback = undefined;
+        client = new DaemonClient(extensionDir, log as never);
+    });
+
+    afterEach(() => {
+        client.dispose();
+        fs.rmSync(extensionDir, { recursive: true, force: true });
+    });
+
+    it('sends nothing but daemon/hello before the verdict, and fails waiting calls with the refusal', async () => {
+        const hello = deferred<unknown>();
+        fake.hello = () => hello.promise;
+
+        const activation = client.start().catch((e: unknown) => e);
+        const call = client.authList().catch((e: unknown) => e);
+        const secondStart = client.start().catch((e: unknown) => e);
+        await settle();
+
+        expect(sentMethods()).toEqual(['daemon/hello']);
+
+        hello.resolve(helloResult(DAEMON_PROTOCOL_VERSION - 1));
+        const [first, waiting, second] = await Promise.all([activation, call, secondStart]);
+
+        expect(first).toBeInstanceOf(DaemonIncompatibleError);
+        expect(waiting).toBe(first);
+        expect(second).toBe(first);
+        expect(sentMethods()).toEqual(['daemon/hello']);
+        expect(spawn).toHaveBeenCalledTimes(1);
+    });
+
+    it('sends a waiting call after the daemon is accepted', async () => {
+        const hello = deferred<unknown>();
+        fake.hello = () => hello.promise;
+
+        const activation = client.start();
+        const call = client.authList();
+        await settle();
+        expect(sentMethods()).toEqual(['daemon/hello']);
+
+        hello.resolve(helloResult(DAEMON_PROTOCOL_VERSION));
+        await activation;
+        await expect(call).resolves.toEqual({ profiles: [] });
+
+        expect(sentMethods()).toEqual(['daemon/hello', 'auth/list']);
+        expect(spawn).toHaveBeenCalledTimes(1);
+    });
+
+    it('holds calls during the handshake of a restart', async () => {
+        fake.hello = () => Promise.resolve(helloResult(DAEMON_PROTOCOL_VERSION));
+        await client.start();
+        connection.sendRequest.mockClear();
+
+        const hello = deferred<unknown>();
+        fake.hello = () => hello.promise;
+        const restart = client.restart().catch((e: unknown) => e);
+        const call = client.authList().catch((e: unknown) => e);
+        await settle();
+        expect(sentMethods()).toEqual(['daemon/hello']);
+
+        hello.resolve(helloResult(DAEMON_PROTOCOL_VERSION + 1));
+        expect(await restart).toBeInstanceOf(DaemonIncompatibleError);
+        expect(await call).toBeInstanceOf(DaemonIncompatibleError);
+        expect(sentMethods()).toEqual(['daemon/hello']);
+    });
+
+    it('holds calls during the handshake of a reconnect after the daemon exited', async () => {
+        fake.hello = () => Promise.resolve(helloResult(DAEMON_PROTOCOL_VERSION));
+        await client.start();
+        const exitHandlers = daemonProcess.on.mock.calls.filter(call => call[0] === 'exit');
+        (exitHandlers[exitHandlers.length - 1][1] as (code: number) => void)(1); // the daemon crashed
+        connection.sendRequest.mockClear();
+
+        const hello = deferred<unknown>();
+        fake.hello = () => hello.promise;
+        const first = client.authList().catch((e: unknown) => e);
+        const second = client.authWho().catch((e: unknown) => e);
+        await settle();
+        expect(sentMethods()).toEqual(['daemon/hello']);
+
+        hello.reject(Object.assign(new Error('Unhandled method daemon/hello'), { code: -32601 }));
+        expect(await first).toBeInstanceOf(DaemonIncompatibleError);
+        expect(await second).toBeInstanceOf(DaemonIncompatibleError);
+        expect(sentMethods()).toEqual(['daemon/hello']);
+    });
+
+    it('a client re-created after dispose also waits for the handshake', async () => {
+        client.dispose();
+        client = new DaemonClient(extensionDir, log as never);
+        const hello = deferred<unknown>();
+        fake.hello = () => hello.promise;
+
+        const call = client.authList().catch((e: unknown) => e);
+        await settle();
+        expect(sentMethods()).toEqual(['daemon/hello']);
+
+        hello.resolve(helloResult(undefined));
+        expect(await call).toBeInstanceOf(DaemonIncompatibleError);
+        expect(sentMethods()).toEqual(['daemon/hello']);
+    });
+});
+
+describe('DaemonClient refusal is remembered', () => {
+    let scratch: string;
+    let extensionDir: string;
+    let client: DaemonClient;
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ppds-refusal-'));
+        extensionDir = path.join(scratch, 'ext');
+        fs.mkdirSync(path.join(extensionDir, 'bin'), { recursive: true });
+        makeExecutable(path.join(extensionDir, 'bin'));
+        fake.allowPathFallback = undefined;
+        fake.hello = () => Promise.resolve(helloResult(DAEMON_PROTOCOL_VERSION - 1));
+        client = new DaemonClient(extensionDir, log as never);
+    });
+
+    afterEach(() => {
+        client.dispose();
+        vi.unstubAllEnvs();
+        fs.rmSync(scratch, { recursive: true, force: true });
+    });
+
+    it('fails later calls at once with the same message without starting the daemon again', async () => {
+        const refusal = await client.start().catch((e: unknown) => e);
+        const later = await client.authList().catch((e: unknown) => e);
+
+        expect(later).toBe(refusal);
+        expect(spawn).toHaveBeenCalledTimes(1);
+        expect(vscode.window.showErrorMessage).toHaveBeenCalledTimes(1);
+        expect(client.state).toBe('error');
+    });
+
+    it('tries again when the binary changes', async () => {
+        await client.start().catch(() => undefined);
+        fs.writeFileSync(path.join(extensionDir, 'bin', `ppds${EXT}`), 'a newer build');
+        fake.hello = () => Promise.resolve(helloResult(DAEMON_PROTOCOL_VERSION));
+
+        await client.authList();
+
+        expect(spawn).toHaveBeenCalledTimes(2);
+        expect(client.state).toBe('ready');
+    });
+
+    it('tries again on a restart by command', async () => {
+        await client.start().catch(() => undefined);
+        fake.hello = () => Promise.resolve(helloResult(DAEMON_PROTOCOL_VERSION));
+
+        await client.restart();
+
+        expect(spawn).toHaveBeenCalledTimes(2);
+        expect(client.state).toBe('ready');
+    });
+
+    it('remembers a missing binary until the setting changes', async () => {
+        client.dispose();
+        const pathDir = path.join(scratch, 'path-bin');
+        fs.mkdirSync(pathDir);
+        makeExecutable(pathDir);
+        vi.stubEnv('PATH', pathDir);
+        client = new DaemonClient(path.join(scratch, 'ext-without-binary'), log as never);
+        fake.hello = () => Promise.resolve(helloResult(DAEMON_PROTOCOL_VERSION));
+
+        const refusal = await client.start().catch((e: unknown) => e);
+        expect(refusal).toBeInstanceOf(DaemonStartupRefusedError);
+        expect(daemonStartFailureMessage(refusal)).toBeUndefined();
+        expect(await client.authList().catch((e: unknown) => e)).toBe(refusal);
+        expect(vscode.window.showErrorMessage).toHaveBeenCalledTimes(1);
+
+        fake.allowPathFallback = true;
+        await client.authList();
+
+        expect(spawn).toHaveBeenCalledTimes(1);
+        expect(client.state).toBe('ready');
     });
 });
 
@@ -247,6 +464,17 @@ describe('DaemonClient binary resolution', () => {
 
         expect(spawn).toHaveBeenCalledWith(onPath, ['serve'], expect.anything());
         expect(loggedInfo()).toContain(`Starting ppds serve daemon from the PATH binary: ${onPath}`);
+    });
+
+    it('says in the log when the fallback finds no ppds on PATH', async () => {
+        vi.stubEnv('PATH', path.join(scratch, 'empty'));
+        fake.allowPathFallback = true;
+        client = new DaemonClient(path.join(scratch, 'ext-without-binary'), log as never);
+
+        await client.start();
+
+        expect(spawn).toHaveBeenCalledWith('ppds', ['serve'], expect.anything());
+        expect(loggedInfo().some(line => line.includes('no ppds was found in any PATH directory'))).toBe(true);
     });
 
     it('still refuses a ppds on PATH that speaks another protocol', async () => {

@@ -11,7 +11,7 @@ public partial class RpcMethodHandler
     /// response would make an older client or an older daemon behave differently from what the other side expects
     /// (for example a new safety field that an older daemon would ignore). The VS Code extension carries the same
     /// number (<c>DAEMON_PROTOCOL_VERSION</c> in <c>src/PPDS.Extension/src/daemonProtocol.ts</c>); the two must be
-    /// raised together. The rule is in <c>specs/rpc-contracts.md</c>, "Protocol version and handshake".
+    /// raised together. The rule is in <c>specs/rpc-contracts.md</c>, "Protocol Version and Handshake".
     /// </summary>
     public const int DaemonProtocolVersion = 1;
 
