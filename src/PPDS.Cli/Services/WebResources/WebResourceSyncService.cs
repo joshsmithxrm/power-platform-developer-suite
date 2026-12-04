@@ -289,11 +289,23 @@ public class WebResourceSyncService : IWebResourceSyncService
                 ErrorCodes.Validation.FileNotFound,
                 $"Tracking file '{WebResourceTrackingFile.TrackingFileRelativePath}' not found in '{options.Folder}'. Run 'ppds webresources pull {options.Folder}' first.");
 
-        if (!options.Force && !UrlsEqual(tracking.EnvironmentUrl, options.CurrentEnvironmentUrl))
+        // Only AllowOtherEnvironment lifts this check; OverwriteConflicts never does (#1716).
+        if (!options.AllowOtherEnvironment && !UrlsEqual(tracking.EnvironmentUrl, options.CurrentEnvironmentUrl))
         {
+            // Message choice only; the refusal itself does not depend on these branches.
+            var situation = string.IsNullOrEmpty(tracking.EnvironmentUrl)
+                ? $"connected to '{options.CurrentEnvironmentUrl}' but the tracking file does not record the environment the folder was pulled from. " +
+                  "Pull the folder again from the environment you mean to push to"
+                : $"connected to '{options.CurrentEnvironmentUrl}' but the folder was pulled from '{tracking.EnvironmentUrl}'. " +
+                  "Connect to the environment the folder was pulled from";
+            // Only true when conflict detection will run, i.e. --overwrite-conflicts was not given.
+            var conflictNote = options.OverwriteConflicts
+                ? string.Empty
+                : " The conflict check still runs against the connected environment and compares it with the times recorded at the pull, " +
+                  "so it usually reports each changed resource as a conflict; the conflict message then says how to overwrite.";
             throw new PpdsException(
                 ErrorCodes.Connection.InvalidEnvironmentUrl,
-                $"Environment mismatch: connected to '{options.CurrentEnvironmentUrl}' but tracking file was created from '{tracking.EnvironmentUrl}'. Use --force to override.");
+                $"Environment mismatch: {situation}, or use --allow-other-environment to push to the connected environment.{conflictNote}");
         }
 
         var skipped = new List<SkippedResource>();
@@ -334,7 +346,7 @@ public class WebResourceSyncService : IWebResourceSyncService
         // single transient error does not abort the whole push (D4 — wrap, don't propagate raw).
         progress?.ReportStatus($"Checking {pendingUpload.Count} resource(s) for server conflicts...");
         var conflicts = new List<ConflictResource>();
-        if (!options.Force && pendingUpload.Count > 0)
+        if (!options.OverwriteConflicts && pendingUpload.Count > 0)
         {
             using var conflictSemaphore = new SemaphoreSlim(DefaultUploadParallelism);
             var serverModifiedOnByName = new Dictionary<string, DateTime?>();

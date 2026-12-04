@@ -131,8 +131,6 @@
       "PowerShell(git tag -fa:*)",
       "Bash(gh pr close:*)",
       "PowerShell(gh pr close:*)",
-      "Bash(gh issue close:*)",
-      "PowerShell(gh issue close:*)",
       "Bash(gh release create:*)",
       "PowerShell(gh release create:*)",
       "Bash(gh repo create:*)",

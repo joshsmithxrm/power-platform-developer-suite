@@ -277,7 +277,7 @@ Download web resources from Dataverse to a local folder with tracking metadata.
 
 ##### Push Command
 
-**`ppds webresources push <path> [--force] [--dry-run] [--publish]`**
+**`ppds webresources push <path> [--overwrite-conflicts] [--allow-other-environment] [--dry-run] [--publish]`**
 
 Upload modified web resources from a local folder back to Dataverse with conflict detection.
 
@@ -285,19 +285,35 @@ Upload modified web resources from a local folder back to Dataverse with conflic
 - `<path>` — folder containing pulled web resources (must have `.ppds/webresources.json`)
 
 **Options:**
-- `--force` — skip conflict detection (push even if server has changed) and skip environment URL validation
-- `--dry-run` — preview what would be pushed without making changes (per dry-run convention)
+- `--overwrite-conflicts` — skip conflict detection: push even if resources have changed on the server since the pull, overwriting those changes. Does not lift the environment check.
+- `--allow-other-environment` — allow a push to the connected environment when the folder was pulled from a different one. Does not skip conflict detection: the connected environment's `modifiedOn` values are compared with those recorded at the pull, which usually differ, so a cross-environment push of a changed resource normally also needs `--overwrite-conflicts`.
+- `--dry-run` — preview what would be pushed without making changes (per dry-run convention); still connects and, unless `--overwrite-conflicts` is set, queries `modifiedOn` for conflict detection
 - `--publish` — publish all successfully pushed web resources after upload
 
+`--force` was removed in 2.0 because it lifted both checks at once (#1716). It is refused before connecting with `Validation.InvalidArguments` (exit 3), and the message names the two options that replace it.
+
 **Flow:**
-1. Read `.ppds/webresources.json` — error if missing. **Environment validation:** verify current connection's environment URL matches tracking file's `environmentUrl`. Error if mismatch unless `--force`.
+1. Read `.ppds/webresources.json` — error if missing. **Environment validation:** verify current connection's environment URL matches tracking file's `environmentUrl`. On a mismatch, error (`Connection.InvalidEnvironmentUrl`, exit 4) suggesting `--allow-other-environment`, unless `--allow-other-environment` is set; `--overwrite-conflicts` does not lift this check. Unless `--overwrite-conflicts` was given, the message also says that the conflict check still runs against the connected environment and usually reports changed resources as conflicts; it does not name `--overwrite-conflicts`, which the conflict message suggests. A tracking file that records no environment URL is refused the same way; the message says the tracking file does not record the environment and suggests pulling the folder again from the environment to push to, instead of connecting to the environment it was pulled from.
 2. For each tracked resource: if local file is missing from disk, warn and skip (does not delete from server). If resource is a binary type (`IsTextType` = false), skip (binary files are pulled for reference only). Otherwise compute local file SHA256. If hash matches tracked hash, skip (no local changes).
-3. For each locally modified text resource, query server `modifiedOn` in parallel with CancellationToken threading (R2).
-4. **Conflict detection:** If server modifiedOn differs from tracked modifiedOn and `--force` not set, the entire push is blocked — list all conflicting resources to stderr, exit code 10 (`PreconditionFailed`). Suggest: "Run `ppds webresources pull <path>` to fetch latest changes." All-or-nothing: partial push is not supported to avoid ambiguous state.
+3. Unless `--overwrite-conflicts` is set, for each locally modified text resource, query server `modifiedOn` in parallel with CancellationToken threading (R2).
+4. **Conflict detection:** If server modifiedOn differs from tracked modifiedOn and `--overwrite-conflicts` not set, the entire push is blocked — list all conflicting resources to stderr, exit code 10 (`PreconditionFailed`). Suggest: "Run `ppds webresources pull <path>` to fetch latest changes, or use `--overwrite-conflicts` to push anyway." All-or-nothing: partial push is not supported to avoid ambiguous state. `--allow-other-environment` does not skip this step.
 5. If `--dry-run`: report what would be pushed (resource names, change summary), then exit 0.
 6. Upload modified content in parallel via `UpdateContentAsync`. On cancellation, in-flight uploads are cancelled and tracking file is not updated for incomplete uploads.
 7. If `--publish`: publish only the IDs of resources successfully uploaded in step 6, via `PublishAsync`.
 8. Update tracking file: for each successfully uploaded resource, record new modifiedOn from server + new SHA256 hash of the uploaded content.
+
+**What each combination does** (a write is sent only in the rows marked "push"; "server changed" for a different environment means its `modifiedOn` differs from the one recorded at the pull, which is the usual case, so the "different / no / `--allow-other-environment`" row is rarely reached in practice):
+
+| Environment | Server changed since pull | Options | Result |
+|---|---|---|---|
+| same | no | none, or either, or both | push |
+| same | yes | none or `--allow-other-environment` | blocked, exit 10 |
+| same | yes | `--overwrite-conflicts` (with or without `--allow-other-environment`) | push |
+| different | any | none or `--overwrite-conflicts` | refused, exit 4 |
+| different | no | `--allow-other-environment` | push |
+| different | yes | `--allow-other-environment` | blocked, exit 10 |
+| different | any | both | push |
+| any | any | `--force` | refused before connecting, exit 3 |
 
 **Conflict detection limitation:** The modifiedOn check is best-effort — a TOCTOU window exists between step 3 (query) and step 6 (upload). The Dataverse `Update` API does not support optimistic concurrency tokens for web resource content. For the developer workflow use case, the modifiedOn pre-check catches the common case (someone else edited while you were working). True concurrent-edit races are rare and acceptable.
 
@@ -402,14 +418,14 @@ Upload modified web resources from a local folder back to Dataverse with conflic
 | AC-WR-42 | `push` reads `.ppds/webresources.json` and errors if missing | `WebResourceSyncServiceTests.PushErrorsOnMissingTrackingFile` | ✅ |
 | AC-WR-43 | `push` detects locally modified files by comparing SHA256 hash, skips unchanged | `WebResourceSyncServiceTests.PushSkipsUnchangedFiles` | ✅ |
 | AC-WR-44 | `push` detects server conflicts by comparing modifiedOn, exits PreconditionFailed (10) | `WebResourceSyncServiceTests.PushDetectsServerConflict` + `PushCommandTests.PushConflictReturnsExitCode10` | ✅ |
-| AC-WR-45 | `push --force` skips conflict detection and uploads regardless | `WebResourceSyncServiceTests.PushForceSkipsConflictCheck` | ✅ |
+| AC-WR-45 | `push --overwrite-conflicts` skips conflict detection and uploads regardless | `WebResourceSyncServiceTests.PushOverwriteConflictsSkipsConflictCheck` | ✅ |
 | AC-WR-46 | `push --dry-run` reports what would be pushed without making changes | `WebResourceSyncServiceTests.PushDryRunNoMutation` | ✅ |
 | AC-WR-47 | `push --publish` publishes only successfully uploaded resource IDs | `WebResourceSyncServiceTests.PushWithPublishCallsPublishAsync` | ✅ |
 | AC-WR-48 | `push` updates tracking file after successful upload (new modifiedOn, new hash) | `WebResourceSyncServiceTests.PushUpdatesTrackingFile` | ✅ |
 | AC-WR-49 | Pull/push business logic lives in `IWebResourceSyncService` (Constitution A1), including filtering | `WebResourceSyncServiceTests.*` | ✅ |
 | AC-WR-50 | Tracking file keyed by Dataverse resource name, supports round-trip pull→edit→push | `WebResourceSyncServiceTests.RoundTripPullEditPush` | ✅ |
 | AC-WR-51 | `pull` rejects resource names with path traversal segments that escape target folder | `WebResourceSyncServiceTests.PullRejectsPathTraversal` | ✅ |
-| AC-WR-52 | `push` validates environment URL matches tracking file, errors on mismatch unless `--force` | `WebResourceSyncServiceTests.PushErrorsOnEnvironmentMismatch_WhenNotForced` | ✅ |
+| AC-WR-52 | `push` validates environment URL matches tracking file, errors on mismatch unless `--allow-other-environment`; `--overwrite-conflicts` does not lift it | `WebResourceSyncServiceTests.PushErrorsOnEnvironmentMismatch_WhenNotAllowed` + `PushEnvironmentMismatch_OverwriteConflictsAlone_IsRefused` | ✅ |
 | AC-WR-53 | `push` skips binary types (only uploads text types) with warning | `WebResourceSyncServiceTests.PushSkipsBinaryTypes` | ✅ |
 | AC-WR-54 | `push` warns and skips tracked files that are missing from disk | `WebResourceSyncServiceTests.PushSkipsDeletedFiles` | ✅ |
 | AC-WR-55 | `pull` merges tracking file: skipped resources retain prior entries, removed resources are pruned | `WebResourceSyncServiceTests.PullMergesTrackingFile` | ✅ |
@@ -419,6 +435,7 @@ Upload modified web resources from a local folder back to Dataverse with conflic
 | AC-WR-59 | `update <name|id> <file>` resolves by exact name or GUID only (no partial matching for mutations) | `UpdateCommandTests.*` + `WebResourceServiceTests.GetByNameAsync_FiltersOnExactName` | ✅ |
 | AC-WR-60 | Byte-payload `UpdateContentAsync` accepts binary types (no text-type restriction) | `WebResourceServiceTests.UpdateContentAsync_Bytes_EncodesAndSaves_WithoutTextTypeCheck` | ✅ |
 | AC-WR-61 | `CreateAsync` and byte-payload `UpdateContentAsync` are shakedown-guarded mutations | `WebResourceServiceGuardTests.EveryMutationMethod_Blocks` | ✅ |
+| AC-WR-64 | `push` follows the combination table: no write to an environment other than the one pulled from without `--allow-other-environment`, no write over a server change without `--overwrite-conflicts`; each refusal suggests only the option that applies, and the mismatch refusal says the conflict check still runs (unless `--overwrite-conflicts` was given); a tracking file without an environment URL is refused with wording that says so; `--force` is refused before connecting (exit 3) naming both options | `PushCommandSafetyMatrixTests.*` + `WebResourceSyncServiceTests.PushErrorsOnEnvironmentMismatch_*` | ✅ |
 
 ---
 
@@ -474,7 +491,7 @@ Upload modified web resources from a local folder back to Dataverse with conflic
 
 **Decision:** Track both SHA256 hash of local file content and server modifiedOn timestamp.
 
-**Rationale:** Hash detects local modifications without touching the server — fast, offline-capable. ModifiedOn detects server-side changes with a single lightweight query per resource. Together they enable the full conflict matrix: no changes (skip), local-only (safe to push), server-only (warn, suggest pull), both changed (conflict, block without --force).
+**Rationale:** Hash detects local modifications without touching the server — fast, offline-capable. ModifiedOn detects server-side changes with a single lightweight query per resource. Together they enable the full conflict matrix: no changes (skip), local-only (safe to push), server-only (warn, suggest pull), both changed (conflict, block without --overwrite-conflicts).
 
 ### Why a separate IWebResourceSyncService?
 
@@ -502,6 +519,7 @@ them in structured output. A missing solution/publisher remains a resolution err
 
 | Date | Change |
 |------|--------|
+| 2026-12-03 | Split `push --force` into `--overwrite-conflicts` and `--allow-other-environment`; `--force` is refused with a pointer to both (#1716). Added the combination table and AC-WR-64. |
 | 2026-06-10 | Added create/update from local file (#1207): `CreateAsync` with atomic solution binding, binary-capable `UpdateContentAsync(byte[])`, `GetByNameAsync`, `create`/`update` CLI commands with extension-based type inference, ACs 56–61. Dropped the "creation managed through solutions" non-goal. |
 | 2026-04-25 | Added pull/push workflow specification (#161, #162): IWebResourceSyncService, tracking file, pull/push CLI commands, ACs 34–55. Post-review fixes: path traversal protection, TOCTOU documentation, binary type scope, environment URL validation, tracking file merge semantics, deleted file handling. Dropped `--solution` from `push` because both `UpdateContentAsync` and `PublishAsync` are solution-independent — the option had nowhere to plumb through and would have been dead code. |
 | 2026-03-23 | Added CLI surface (list, get, url), name resolution, publish alias; removed "offline editing" from non-goals (deferred to post-v1) |

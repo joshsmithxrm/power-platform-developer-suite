@@ -48,13 +48,15 @@ public sealed record PullOptions(
 /// </summary>
 /// <param name="Folder">Folder containing pulled web resources.</param>
 /// <param name="CurrentEnvironmentUrl">Environment URL of the current connection.</param>
-/// <param name="Force">If true, skips conflict detection and environment URL validation.</param>
+/// <param name="OverwriteConflicts">If true, skips server-conflict detection: resources changed on the server since the pull are overwritten. Does not affect the environment check.</param>
+/// <param name="AllowOtherEnvironment">If true, allows a push to a connected environment other than the one the folder was pulled from. Does not affect conflict detection.</param>
 /// <param name="DryRun">If true, reports what would be pushed without making changes.</param>
 /// <param name="Publish">If true, publishes successfully uploaded resources after upload.</param>
 public sealed record PushOptions(
     string Folder,
     string CurrentEnvironmentUrl,
-    bool Force,
+    bool OverwriteConflicts,
+    bool AllowOtherEnvironment,
     bool DryRun,
     bool Publish);
 

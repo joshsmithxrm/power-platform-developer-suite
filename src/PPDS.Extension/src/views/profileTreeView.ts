@@ -43,7 +43,8 @@ export class ProfileTreeItem extends vscode.TreeItem {
 /**
  * Tree item representing an environment under a profile.
  * Right-click for context menu: Set as Default, Open Data Explorer, Open Maker, etc.
- * Click non-active env to set as default.
+ * Clicking only selects the row: it has no command, because the default environment is shared with
+ * the CLI, TUI and MCP server and changes only through the confirmed "Set as Default" action (#1726).
  */
 export class EnvironmentTreeItem extends vscode.TreeItem {
     constructor(
@@ -60,26 +61,17 @@ export class EnvironmentTreeItem extends vscode.TreeItem {
         // Use 'environment' for all — package.json handles remove visibility
         this.contextValue = 'environment';
 
-        if (isActive) {
-            this.iconPath = new vscode.ThemeIcon('star-full');
-        } else {
-            this.iconPath = new vscode.ThemeIcon('circle-outline');
-            // Pass plain data to avoid circular reference (this.command.arguments[0] → this)
-            this.command = {
-                command: 'ppds.setDefaultEnvironment',
-                title: 'Set as Default',
-                arguments: [{ envUrl, envDisplayName }],
-            };
-        }
+        this.iconPath = new vscode.ThemeIcon(isActive ? 'star-full' : 'circle-outline');
     }
 }
 
 /**
- * Tree item for "Enter URL manually..." under a profile.
+ * Tree item for "Set Default Environment by URL..." under a profile. Clicking it asks for a URL and
+ * then for confirmation before the default changes.
  */
 export class ManualUrlTreeItem extends vscode.TreeItem {
     constructor() {
-        super('Enter URL manually...', vscode.TreeItemCollapsibleState.None);
+        super('Set Default Environment by URL...', vscode.TreeItemCollapsibleState.None);
         this.iconPath = new vscode.ThemeIcon('link');
         this.contextValue = 'manualUrl';
         this.command = {
