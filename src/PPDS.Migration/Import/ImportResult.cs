@@ -52,8 +52,8 @@ namespace PPDS.Migration.Import
 
         /// <summary>
         /// Gets or sets the number of records that failed because a deferred lookup could not be resolved.
-        /// None of their deferred lookups was set, but their entity-phase write (which never includes
-        /// deferred lookups) is not undone and is counted in <see cref="RecordsImported"/>.
+        /// None of their held-back lookups was set, but their entity-phase write (which never includes
+        /// held-back lookups) is not undone and is counted in <see cref="RecordsImported"/>.
         /// Each one has an entry in <see cref="Errors"/>.
         /// </summary>
         public int UnresolvedLookupFailures { get; set; }

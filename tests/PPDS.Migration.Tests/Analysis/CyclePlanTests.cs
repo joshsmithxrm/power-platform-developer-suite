@@ -130,6 +130,27 @@ public class CyclePlanTests
         plan.DeferredFields["account"].Should().Contain("parentaccountid");
     }
 
+    [Theory]
+    [InlineData("new_activity")]
+    [InlineData("a_activity")] // sorts before "contact"
+    public void Build_PartylistInACycle_TheTableItNamesIsWrittenFirst(string activityTable)
+    {
+        // A partylist column is never deferred, so the table it names must be in an earlier tier than the table that
+        // carries it, whatever the tables are called.
+        var schema = Schema(
+            Table(activityTable, ("new_parties", "partylist", $"{activityTable}|contact")),
+            Table("contact", ("new_activityid", "lookup", activityTable)));
+
+        var plan = new ExecutionPlanBuilder().Build(new DependencyGraphBuilder().Build(schema), schema);
+
+        plan.Tiers.Select(t => t.Entities).Should().BeEquivalentTo(
+            new[] { new[] { "contact" }, new[] { activityTable } },
+            options => options.WithStrictOrdering(),
+            because: Describe(plan));
+        plan.DeferredFields.Should().ContainKey("contact").WhoseValue.Should().Equal("new_activityid");
+        plan.DeferredFields.Should().NotContainKey(activityTable);
+    }
+
     [Fact]
     public void Build_LookupToAnEarlierTier_IsNotDeferred()
     {

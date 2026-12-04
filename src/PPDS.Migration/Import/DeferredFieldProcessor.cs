@@ -98,10 +98,16 @@ namespace PPDS.Migration.Import
                     var hasUpdates = false;
                     List<string>? unresolved = null;
 
+                    // The deferred columns this record still carries are the ones held back from its first
+                    // write: a value sent in the first write was taken out of the record by the entity phase.
+                    var heldBack = new List<string>();
+
                     foreach (var fieldName in fields)
                     {
                         if (record.Contains(fieldName) && record[fieldName] is EntityReference er)
                         {
+                            heldBack.Add(fieldName);
+
                             // Resolved only if the referenced record was written by this import's entity
                             // phase: not filtered out, and its write did not fail.
                             if (context.IdMappings.TryGetNewId(er.LogicalName, er.Id, out var mappedId)
@@ -143,8 +149,8 @@ namespace PPDS.Migration.Import
                                 RecordId = record.Id,
                                 Message = $"Lookup {string.Join("; ", unresolved)} could not be resolved: " +
                                           $"{NotWrittenReason}. None of the record's " +
-                                          $"deferred lookups ({fieldList}) was set; they are not part of the record's " +
-                                          "entity-phase write. " +
+                                          $"held-back lookups ({string.Join(", ", heldBack)}) was set; they were held " +
+                                          "back from the record's first write. " +
                                           "To leave unresolved lookups unset instead, enable SkipUnresolvedLookups " +
                                           "(--skip-unresolved-lookups)."
                             });

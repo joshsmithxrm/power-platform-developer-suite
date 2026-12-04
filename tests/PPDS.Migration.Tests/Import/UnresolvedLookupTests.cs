@@ -287,6 +287,38 @@ public class UnresolvedLookupTests
         AssertUnresolved(result, skip, expectedRecord: _a, expectedTarget: _b);
     }
 
+    [Fact]
+    public async Task Default_UnresolvedLookup_ErrorNamesOnlyTheHeldBackLookups_NotOneSentInTheFirstWrite()
+    {
+        // Both columns are deferred by the plan. A -> B is held back (B is written later in the same import)
+        // and a record filter then drops B, so it is unresolved. A -> contact X names a record outside the
+        // import, so it goes in A's first write (#2043). The error must not say X's lookup was not set.
+        var data = CreateChainData();
+        var a = data.EntityData["account"].Single(e => e.Id == _a);
+        a["primarycontactid"] = new EntityReference("contact", _missing);
+        var plan = new ExecutionPlan
+        {
+            Tiers = new List<ImportTier> { new() { TierNumber = 0, Entities = new List<string> { "account" } } },
+            DeferredFields = new Dictionary<string, IReadOnlyList<string>>
+            {
+                ["account"] = new List<string> { "parentaccountid", "primarycontactid" }
+            }
+        };
+
+        var result = await CreateImporter(new SkipRecordFilter(_b)).ImportAsync(data, plan,
+            new ImportOptions { RespectDisablePluginsSetting = false });
+
+        var firstWrite = _phase1Writes.Single(e => e.Id == _a);
+        firstWrite.GetAttributeValue<EntityReference>("primarycontactid").Id.Should().Be(_missing);
+        firstWrite.Contains("parentaccountid").Should().BeFalse();
+
+        var error = result.Errors.Where(e => e.Phase == MigrationPhase.ProcessingDeferredFields)
+            .Should().ContainSingle().Subject;
+        error.RecordId.Should().Be(_a);
+        error.Message.Should().Contain("held-back lookups (parentaccountid)")
+            .And.NotContain("primarycontactid", "that lookup was sent in the record's first write");
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

@@ -166,7 +166,7 @@ public static class ImportCommand
     /// </summary>
     internal static Option<bool> CreateSkipUnresolvedLookupsOption() => new("--skip-unresolved-lookups")
     {
-        Description = "Leave a deferred (self-referencing or circular) lookup unset and list it as a warning when it was held back because the record it names is written later in the same import, and that record was then not written (filtered out, or its write failed). " +
+        Description = "Leave a deferred (self-referencing or circular) lookup unset and list it as a warning when it was held back because the record it names is written later in the same import, and that record was then not written (filtered out, its write failed, or the outcome of its write is unknown). " +
             "A lookup to any other record (not in the data, or in a skipped entity) goes in the record's first write as it is, and Dataverse accepts or rejects the record whatever this option (#2073). " +
             "Without it the record fails (exit 2); with --continue-on-error false the run then stops after the records are written, before any deferred lookup, file upload, state change, duplicate rule publication or many-to-many association. " +
             "Re-running in Upsert mode after fixing the data or passing this option rewrites the same records by ID. " +

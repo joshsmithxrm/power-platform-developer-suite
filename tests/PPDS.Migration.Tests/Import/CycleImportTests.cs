@@ -169,29 +169,33 @@ public class CycleImportTests
         AssertCleanImport(target, result, expectedLookups, recordCount: 6);
     }
 
-    [Fact]
-    public async Task Import_PartylistInACycle_IsSentInTheFirstWrite()
+    [Theory]
+    [InlineData("new_activity")]
+    [InlineData("a_activity")] // sorts before "contact", so only the partylist rule puts contact first
+    public async Task Import_PartylistInACycle_IsSentInTheFirstWrite(string activityTable)
     {
-        // Review point 2: a partylist column is never deferred, because the deferred phase writes only single lookups.
+        // Review point 2: a partylist column is never deferred, because the deferred phase writes only single lookups,
+        // so the table it names must be written before the table that carries it, whatever their names.
         var contactId = Guid.NewGuid();
         var activityId = Guid.NewGuid();
         var party = new Entity("activityparty") { ["partyid"] = new EntityReference("contact", contactId) };
         var activities = new List<Entity>
         {
-            new Entity("new_activity", activityId) { ["name"] = "T1", ["new_parties"] = new EntityCollection(new List<Entity> { party }) }
+            new Entity(activityTable, activityId) { ["name"] = "T1", ["new_parties"] = new EntityCollection(new List<Entity> { party }) }
         };
-        var contacts = new List<Entity> { Record("contact", contactId, "C1", ("new_activityid", "new_activity", activityId)) };
+        var contacts = new List<Entity> { Record("contact", contactId, "C1", ("new_activityid", activityTable, activityId)) };
         var schema = CyclePlanTests.Schema(
-            CyclePlanTests.Table("new_activity", ("new_parties", "partylist", "new_activity|contact")),
-            CyclePlanTests.Table("contact", ("new_activityid", "lookup", "new_activity")));
+            CyclePlanTests.Table(activityTable, ("new_parties", "partylist", $"{activityTable}|contact")),
+            CyclePlanTests.Table("contact", ("new_activityid", "lookup", activityTable)));
         var target = new SimulatedTarget(schema);
 
         var result = await RunImportAsync(schema, target, ImportMode.Create, activities, contacts);
 
         _output.WriteLine(target.Report(result));
+        target.Rejections.Should().BeEmpty(target.Report(result));
         var firstWrite = target.Fake.Requests.OfType<CreateMultipleRequest>()
             .SelectMany(r => r.Targets.Entities)
-            .Single(e => e.LogicalName == "new_activity");
+            .Single(e => e.LogicalName == activityTable);
         firstWrite.GetAttributeValue<EntityCollection>("new_parties").Entities.Should().ContainSingle()
             .Which.GetAttributeValue<EntityReference>("partyid").Id.Should().Be(contactId);
         result.Success.Should().BeTrue(target.Report(result));
@@ -492,11 +496,23 @@ public class CycleImportTests
 
                         foreach (var attribute in record.Attributes)
                         {
-                            if (attribute.Value is EntityReference er && _tables.Contains(er.LogicalName) &&
-                                !_records.ContainsKey((er.LogicalName, er.Id)))
+                            // A partylist value names its records through the activity parties it holds.
+                            var references = attribute.Value switch
                             {
-                                problems.Add(
-                                    $"{table} {record.GetAttributeValue<string>("name")}.{attribute.Key} refers to a {er.LogicalName} not yet written");
+                                EntityReference single => new[] { single },
+                                EntityCollection parties => parties.Entities
+                                    .Select(p => p.GetAttributeValue<EntityReference>("partyid"))
+                                    .Where(r => r != null)
+                                    .ToArray(),
+                                _ => Array.Empty<EntityReference>()
+                            };
+                            foreach (var er in references)
+                            {
+                                if (_tables.Contains(er.LogicalName) && !_records.ContainsKey((er.LogicalName, er.Id)))
+                                {
+                                    problems.Add(
+                                        $"{table} {record.GetAttributeValue<string>("name")}.{attribute.Key} refers to a {er.LogicalName} not yet written");
+                                }
                             }
                         }
                     }

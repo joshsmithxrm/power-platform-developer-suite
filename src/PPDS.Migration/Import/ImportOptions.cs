@@ -172,7 +172,7 @@ namespace PPDS.Migration.Import
         /// naming a record that is not in the data or is in an entity with <c>importMode="skip"</c>, goes in
         /// the first write as it is, and Dataverse accepts or rejects the record whatever this setting
         /// (#2073). A held-back value is unresolved when the record it names was then not written: it was
-        /// skipped by a record filter or its write failed. A record the entity phase did not
+        /// skipped by a record filter, its write failed, or the outcome of its write is unknown. A record the entity phase did not
         /// write gets no deferred update, whatever this setting. When the outcome of a write cannot be
         /// matched to its records (a failure that names no record, a record with no reported outcome, or
         /// too few successes), none of its records counts as written: they get no deferred update, and each deferred
@@ -181,8 +181,8 @@ namespace PPDS.Migration.Import
         /// </para>
         /// <para>
         /// When false (default), each record with an unresolved deferred lookup is a failure in
-        /// <see cref="ImportResult.Errors"/> and none of its deferred lookups is set; the record's
-        /// entity-phase write, which never includes deferred lookups, is not undone. If
+        /// <see cref="ImportResult.Errors"/> and none of its held-back lookups is set; the record's
+        /// entity-phase write, which never includes held-back lookups, is not undone. If
         /// <see cref="ContinueOnError"/> is false, the import stops after the entity phase: no deferred
         /// lookup, file upload, state transition, post-import handler or many-to-many association is applied.
         /// </para>

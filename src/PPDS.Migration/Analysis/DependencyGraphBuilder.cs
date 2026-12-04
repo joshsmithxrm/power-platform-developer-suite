@@ -130,7 +130,13 @@ namespace PPDS.Migration.Analysis
             // Build tiers using topological sort. Only multi-entity cycles are condensed: a self-reference does not
             // affect the order between tables, and a table that refers to itself may also belong to a multi-entity
             // cycle, so condensing it a second time would place it in two groups (and in two tiers).
-            var tiers = BuildTiers(entitySet, edges, multiEntityCycles);
+            // A partylist column is never deferred (ExecutionPlanBuilder), which constrains the order inside a cycle.
+            var partylistFields = new HashSet<string>(
+                schema.Entities.SelectMany(e => e.Fields
+                    .Where(f => f.Type.Equals("partylist", StringComparison.OrdinalIgnoreCase))
+                    .Select(f => PartylistKey(e.LogicalName, f.LogicalName))),
+                StringComparer.OrdinalIgnoreCase);
+            var tiers = BuildTiers(entitySet, edges, multiEntityCycles, partylistFields);
 
             // Assign tier numbers to nodes
             for (var tierIndex = 0; tierIndex < tiers.Count; tierIndex++)
@@ -248,7 +254,8 @@ namespace PPDS.Migration.Analysis
         private List<IReadOnlyList<string>> BuildTiers(
             HashSet<string> entities,
             List<DependencyEdge> edges,
-            List<CircularReference> circularReferences)
+            List<CircularReference> circularReferences,
+            HashSet<string> partylistFields)
         {
             // Create SCC to entity mapping
             var entityToScc = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -333,7 +340,7 @@ namespace PPDS.Migration.Analysis
                     if (node.StartsWith("__SCC_", StringComparison.Ordinal))
                     {
                         var sccId = int.Parse(node.Substring(6, node.Length - 8));
-                        cycleOrders.Add(OrderCycleMembers(circularReferences[sccId], edges));
+                        cycleOrders.Add(OrderCycleMembers(circularReferences[sccId], edges, partylistFields));
                     }
                     else
                     {
@@ -378,27 +385,50 @@ namespace PPDS.Migration.Analysis
 
         /// <summary>
         /// Orders the tables of a cycle for writing: tables with fewer lookup columns to other tables of the cycle
-        /// first (each such column of an earlier table is deferred), then by name for a stable order.
+        /// first (each such column of an earlier table is deferred), then by name for a stable order. A partylist
+        /// column is never deferred, so a table whose partylist names another table of the cycle comes after that
+        /// table, whatever the counts and names (unless partylists alone form a cycle, which no order satisfies).
         /// </summary>
-        private static List<string> OrderCycleMembers(CircularReference cycle, List<DependencyEdge> edges)
+        private static List<string> OrderCycleMembers(
+            CircularReference cycle, List<DependencyEdge> edges, HashSet<string> partylistFields)
         {
             var members = new HashSet<string>(cycle.Entities, StringComparer.OrdinalIgnoreCase);
             var lookupCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var partylistTargets = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
             foreach (var entity in cycle.Entities)
             {
-                lookupCounts[entity] = edges
+                var toOthers = edges
                     .Where(e => e.FromEntity.Equals(entity, StringComparison.OrdinalIgnoreCase)
                                 && !e.ToEntity.Equals(entity, StringComparison.OrdinalIgnoreCase)
                                 && members.Contains(e.ToEntity))
+                    .ToList();
+                lookupCounts[entity] = toOthers
                     .Select(e => e.FieldName)
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .Count();
+                partylistTargets[entity] = new HashSet<string>(
+                    toOthers.Where(e => partylistFields.Contains(PartylistKey(e.FromEntity, e.FieldName)))
+                        .Select(e => e.ToEntity),
+                    StringComparer.OrdinalIgnoreCase);
             }
 
-            return cycle.Entities
+            var remaining = cycle.Entities
                 .OrderBy(e => lookupCounts[e])
                 .ThenBy(e => e, StringComparer.OrdinalIgnoreCase)
                 .ToList();
+            var ordered = new List<string>();
+            var placed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            while (remaining.Count > 0)
+            {
+                var next = remaining.FirstOrDefault(e => partylistTargets[e].All(placed.Contains)) ?? remaining[0];
+                remaining.Remove(next);
+                ordered.Add(next);
+                placed.Add(next);
+            }
+
+            return ordered;
         }
+
+        private static string PartylistKey(string entity, string field) => $"{entity}\u0000{field}";
     }
 }
