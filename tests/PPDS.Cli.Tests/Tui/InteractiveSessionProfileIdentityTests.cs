@@ -343,8 +343,7 @@ public sealed class InteractiveSessionProfileIdentityTests : IDisposable
             await otherProcess.SaveAsync(collection);
         }
 
-        // The session's store keeps what it read for the life of the process (#1828); this stands for that store
-        // reading the file again.
+        // The session's store reads the file on every load (#1828); clearing its cache changes nothing.
         _profiles.Store.ClearCache();
 
         var error = await RunQueryAsync(presenter);
@@ -366,8 +365,8 @@ public sealed class InteractiveSessionProfileIdentityTests : IDisposable
         var alices = await session.GetServiceProviderAsync(Url, tab, CancellationToken.None);
         Assert.Same(alices, await session.GetServiceProviderAsync(Url, otherTab, CancellationToken.None));
 
-        // The CLI (another process) deletes "dev" and creates it again for Bob. The session's store does not read
-        // the file again (#1828); the factory does, as the real one does.
+        // The CLI (another process) deletes "dev" and creates it again for Bob. The session's store reads the file on
+        // every load (#1828), so the tab's next request sees it, as when this TUI's own profile dialog does it.
         using (var otherProcess = new ProfileStore(_profiles.Store.FilePath))
         {
             var collection = await otherProcess.LoadAsync();
@@ -376,16 +375,15 @@ public sealed class InteractiveSessionProfileIdentityTests : IDisposable
             await otherProcess.SaveAsync(collection);
         }
 
-        // The connection already made stays Alice's.
-        Assert.Same(alices, await session.GetServiceProviderAsync(Url, tab, CancellationToken.None));
-
-        // A new connection for the tab, such as the cross-environment part of a query, is refused, not made as Bob.
+        // The tab is refused on its own environment, a new environment (the cross-environment part of a query) and
+        // re-authentication, before anything is built or signed in: not served as Alice, not made as Bob.
+        var sameEnvironment = await Assert.ThrowsAsync<PpdsException>(
+            () => session.GetServiceProviderAsync(Url, tab, CancellationToken.None));
+        Assert.Equal(ErrorCodes.Auth.ProfileNotFound, sameEnvironment.ErrorCode);
+        Assert.Contains("'dev' was deleted, replaced, or its sign-in details changed", sameEnvironment.UserMessage);
         var crossEnvironment = await Assert.ThrowsAsync<PpdsException>(
             () => session.GetServiceProviderAsync(TargetUrl, tab, CancellationToken.None));
         Assert.Equal(ErrorCodes.Auth.ProfileNotFound, crossEnvironment.ErrorCode);
-        Assert.Contains("'dev' was changed outside this TUI", crossEnvironment.UserMessage);
-
-        // Re-authenticating is refused too, and leaves nothing signed in as Bob for any tab bound to Alice.
         var reauth = await Assert.ThrowsAsync<PpdsException>(
             () => session.InvalidateAndReauthenticateAsync(tab, Url, CancellationToken.None));
         Assert.Equal(ErrorCodes.Auth.ProfileNotFound, reauth.ErrorCode);
@@ -393,9 +391,72 @@ public sealed class InteractiveSessionProfileIdentityTests : IDisposable
             () => session.GetServiceProviderAsync(Url, otherTab, CancellationToken.None));
         Assert.Equal(ErrorCodes.Auth.ProfileNotFound, other.ErrorCode);
 
-        Assert.Equal(new[] { "alice@contoso.com", "bob@contoso.com", "bob@contoso.com", "bob@contoso.com" }, factory.SignedInAs);
-        Assert.All(factory.Built.Skip(1), refused => Assert.Throws<ObjectDisposedException>(
-            () => refused.GetService<ResolvedConnectionInfo>()));
+        Assert.Equal(new[] { "alice@contoso.com" }, factory.SignedInAs);
+        Assert.NotNull(alices.GetService<ResolvedConnectionInfo>()); // not disposed by the refusals
+    }
+
+    [Fact]
+    public async Task ChangeMadeByAnotherProcess_WhileATabConnects_IsRefused_NotMadeAsTheNewAccount()
+    {
+        var factory = new FileReadingFactory(_profiles.Store.FilePath);
+        await using var session = new InteractiveSession(
+            null, _profiles.Store, _envStore,
+            new TuiStateStore(Path.Combine(_profiles.TempDirectory, Guid.NewGuid().ToString("N") + ".json")), factory);
+        await SeedAsync();
+        var tab = new ProfileBinding("dev");
+        var alices = await session.GetServiceProviderAsync(Url, tab, CancellationToken.None);
+
+        // The CLI (another process) re-creates "dev" for Bob after the session read the file for this request and
+        // before the factory reads it.
+        factory.BeforeNextRead = async () =>
+        {
+            using var otherProcess = new ProfileStore(_profiles.Store.FilePath);
+            var collection = await otherProcess.LoadAsync();
+            Assert.True(collection.RemoveByName("dev"));
+            collection.Add(Account("dev", "bob@contoso.com"));
+            await otherProcess.SaveAsync(collection);
+        };
+
+        var crossEnvironment = await Assert.ThrowsAsync<PpdsException>(
+            () => session.GetServiceProviderAsync(TargetUrl, tab, CancellationToken.None));
+        Assert.Equal(ErrorCodes.Auth.ProfileNotFound, crossEnvironment.ErrorCode);
+        Assert.Contains("'dev' was changed outside this TUI", crossEnvironment.UserMessage);
+
+        // The provider built as Bob is disposed, not cached; the tab's next request is refused.
+        Assert.Equal(new[] { "alice@contoso.com", "bob@contoso.com" }, factory.SignedInAs);
+        Assert.Throws<ObjectDisposedException>(() => factory.Built[1].GetService<ResolvedConnectionInfo>());
+        await Assert.ThrowsAsync<PpdsException>(() => session.GetServiceProviderAsync(TargetUrl, tab, CancellationToken.None));
+        Assert.Equal(2, factory.SignedInAs.Count);
+        Assert.NotNull(alices.GetService<ResolvedConnectionInfo>());
+    }
+
+    [Fact]
+    public async Task HomeAccountIdFilledInByAnotherProcess_KeepsTheTabsProvider_AndReleasingRemovedProfilesKeepsIt()
+    {
+        var factory = new FileReadingFactory(_profiles.Store.FilePath);
+        await using var session = new InteractiveSession(
+            null, _profiles.Store, _envStore,
+            new TuiStateStore(Path.Combine(_profiles.TempDirectory, Guid.NewGuid().ToString("N") + ".json")), factory);
+        await SeedAsync();
+        var tab = new ProfileBinding("dev");
+        var alices = await session.GetServiceProviderAsync(Url, tab, CancellationToken.None);
+
+        // The sign-in callback (a store of its own, as ProfileServiceFactory's) records Alice's HomeAccountId.
+        using (var signIn = new ProfileStore(_profiles.Store.FilePath))
+        {
+            var collection = await signIn.LoadAsync();
+            collection.GetByName("dev")!.HomeAccountId = "alice-home-account";
+            await signIn.SaveAsync(collection);
+        }
+
+        Assert.Same(alices, await session.GetServiceProviderAsync(Url, tab, CancellationToken.None));
+
+        // Deleting another profile releases only that profile's providers, not Alice's.
+        await DeleteAsync("other");
+        await session.ReleaseProvidersOfRemovedProfilesAsync();
+        Assert.NotNull(alices.GetService<ResolvedConnectionInfo>());
+        Assert.Same(alices, await session.GetServiceProviderAsync(Url, tab, CancellationToken.None));
+        Assert.Equal(new[] { "alice@contoso.com" }, factory.SignedInAs);
     }
 
     [Fact]
@@ -451,6 +512,9 @@ public sealed class InteractiveSessionProfileIdentityTests : IDisposable
 
         public List<ServiceProvider> Built { get; } = new();
 
+        /// <summary>Runs once, just before the next read of the file: another process changing it meanwhile.</summary>
+        public Func<Task>? BeforeNextRead { get; set; }
+
         public async Task<ServiceProvider> CreateAsync(
             string? profileName,
             string environmentUrl,
@@ -458,6 +522,13 @@ public sealed class InteractiveSessionProfileIdentityTests : IDisposable
             Func<Action<DeviceCodeInfo>?, PreAuthDialogResult>? beforeInteractiveAuth = null,
             CancellationToken cancellationToken = default)
         {
+            var beforeRead = BeforeNextRead;
+            BeforeNextRead = null;
+            if (beforeRead is not null)
+            {
+                await beforeRead();
+            }
+
             using var store = new ProfileStore(_filePath);
             var collection = await store.LoadAsync(cancellationToken);
             var profile = (profileName is null ? collection.ActiveProfile : collection.GetByNameOrIndex(profileName))

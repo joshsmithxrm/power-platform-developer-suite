@@ -92,6 +92,30 @@ public sealed class RpcProfileIdentityTests
     }
 
     [Fact]
+    public void ResolveSnapshot_FollowsAHomeAccountIdFilledInBySignIn_ButNotAnotherOne()
+    {
+        // The daemon's store reads the file on every load (#1828), so a sign-in by another process that records the
+        // account's HomeAccountId is seen after the extension captured the identity.
+        var profile = Profile();
+        var identity = RpcProfileIdentity.Create(profile);
+        profile.HomeAccountId = "home-account";
+        var collection = new ProfileCollection { Profiles = new() { profile } };
+        Assert.Equal("home-account", RpcProfileIdentity.ResolveSnapshot(collection, identity).HomeAccountId);
+
+        // An identity captured with one HomeAccountId does not lead to a profile with another.
+        var captured = RpcProfileIdentity.Create(profile);
+        profile.HomeAccountId = "another-home-account";
+        Assert.Equal(ErrorCodes.Auth.ProfileNotFound, Assert.Throws<RpcException>(
+            () => RpcProfileIdentity.ResolveSnapshot(collection, captured)).StructuredErrorCode);
+
+        // Nor does any other identity field that changed along with it.
+        profile.HomeAccountId = "home-account";
+        profile.ObjectId = "different";
+        Assert.Equal(ErrorCodes.Auth.ProfileNotFound, Assert.Throws<RpcException>(
+            () => RpcProfileIdentity.ResolveSnapshot(collection, identity)).StructuredErrorCode);
+    }
+
+    [Fact]
     public void ResolveSnapshot_RejectsAmbiguousIdentity()
     {
         var profile = Profile();

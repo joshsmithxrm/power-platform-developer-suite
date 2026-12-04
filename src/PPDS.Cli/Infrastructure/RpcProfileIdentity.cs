@@ -26,13 +26,31 @@ internal static class RpcProfileIdentity
             .ToLowerInvariant();
     }
 
+    /// <summary>
+    /// Whether <paramref name="profile"/> has <paramref name="identity"/>, or had it before a sign-in filled in its
+    /// HomeAccountId. Signing in records the account's HomeAccountId on the same profile (any process can do it, and
+    /// the profile store reads the file on every load), so an identity taken before that must still lead to the
+    /// profile. Any other identity field that differs is another account.
+    /// </summary>
+    internal static bool Matches(AuthProfile profile, string identity)
+    {
+        if (string.Equals(Create(profile), identity, StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (string.IsNullOrEmpty(profile.HomeAccountId))
+            return false;
+
+        var beforeSignIn = profile.Clone();
+        beforeSignIn.HomeAccountId = null;
+        return string.Equals(Create(beforeSignIn), identity, StringComparison.OrdinalIgnoreCase);
+    }
+
     internal static AuthProfile ResolveSnapshot(ProfileCollection collection, string identity)
     {
         if (identity.Length != 64 || identity.Any(c => !Uri.IsHexDigit(c)))
             throw new RpcException(ErrorCodes.Validation.InvalidArguments, "Invalid profile identity. Resolve the profile again before running.");
 
         var matches = collection.All.Select(profile => profile.Clone())
-            .Where(profile => string.Equals(Create(profile), identity, StringComparison.OrdinalIgnoreCase))
+            .Where(profile => Matches(profile, identity))
             .Take(2).ToArray();
         if (matches.Length == 0)
             throw new RpcException(ErrorCodes.Auth.ProfileNotFound, "The captured profile was removed or its authentication identity changed. Start a new run.");
