@@ -557,4 +557,42 @@ public sealed class PluginPackageIdentityTests
         mock.Verify(s => s.UpsertPackageAsync(It.IsAny<string>(), It.IsAny<byte[]>(), It.IsAny<string?>(),
             It.IsAny<CancellationToken>()), Times.Never);
     }
+
+    // GH #2142: the extension replaces the binary of the package the user selected, by its id.
+    [Fact]
+    public async Task UpdatePackageAsync_ById_UpdatesThatPackageEvenWhenAnotherHasTheSameName()
+    {
+        AddPackage("Friendly", "a_Example.Plugin", Package());
+        var selected = AddPackage("Friendly", "b_Example.Plugin", Package());
+        var incoming = Package(version: "2.0.0");
+
+        var result = await _service.UpdatePackageAsync(selected.ToString(), incoming);
+
+        Assert.Equal(selected, result);
+        var update = Assert.IsType<UpdateRequest>(Assert.Single(_writes));
+        Assert.Equal(selected, update.Target.Id);
+        Assert.Equal(incoming, _stored[selected]);
+    }
+
+    [Fact]
+    public async Task UpdatePackageAsync_ById_PackageHoldingAnotherArtifact_IsRefusedBeforeAnyWrite()
+    {
+        var selected = AddPackage("Friendly", "ppds_Other.Artifact", Package("Other.Artifact"));
+
+        var error = await Assert.ThrowsAsync<PpdsException>(() =>
+            _service.UpdatePackageAsync(selected.ToString(), Package()));
+
+        Assert.Equal(ErrorCodes.Plugin.PackageIdentityMismatch, error.ErrorCode);
+        Assert.Empty(_writes);
+    }
+
+    [Fact]
+    public async Task UpdatePackageAsync_UnknownId_IsNotFoundAndNeverCreates()
+    {
+        var error = await Assert.ThrowsAsync<PpdsException>(() =>
+            _service.UpdatePackageAsync(Guid.NewGuid().ToString(), Package(), "TestSolution"));
+
+        Assert.Equal(ErrorCodes.Plugin.NotFound, error.ErrorCode);
+        Assert.Empty(_writes);
+    }
 }

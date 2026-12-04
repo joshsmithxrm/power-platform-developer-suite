@@ -211,12 +211,7 @@ public static class UpdateCommand
 
             // Resolve the explicit selector once and retain its exact GUID through upload.
             var content = await File.ReadAllBytesAsync(path.FullName, cancellationToken);
-            var resolution = await registrationService.ResolvePackageAsync(content, solution, name,
-                cancellationToken, null);
-            var packageId = await registrationService.UpsertResolvedPackageAsync(resolution, content,
-                cancellationToken, null);
-            cancellationToken.ThrowIfCancellationRequested();
-            await registrationService.VerifyUploadedPackageAsync(resolution, packageId, cancellationToken, null);
+            var packageId = await registrationService.UpdatePackageAsync(name, content, solution, cancellationToken);
 
             var result = new UpdateResult
             {

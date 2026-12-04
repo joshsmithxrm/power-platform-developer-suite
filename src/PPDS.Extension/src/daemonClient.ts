@@ -177,6 +177,16 @@ interface DataSourceDto {
     name: string;
 }
 
+/**
+ * Which record an assembly or package upload goes to: one existing record by its id (the record the user
+ * selected; the daemon never looks it up by name), or a name the daemon resolves or creates.
+ */
+export type PluginUploadTarget = { id: string } | { name: string };
+
+function uploadTargetParams(target: PluginUploadTarget): Record<string, string> {
+    return 'id' in target ? { id: target.id } : { name: target.name };
+}
+
 export type DaemonState = 'stopped' | 'starting' | 'ready' | 'error' | 'reconnecting';
 
 export class RpcTimeoutError extends Error {
@@ -1468,9 +1478,9 @@ export class DaemonClient implements vscode.Disposable {
         return await this.connection!.sendRequest<PluginsToggleStepResponse>('plugins/toggleStep', params);
     }
 
-    async pluginsRegisterAssembly(content: string, solutionName?: string, environmentUrl?: string, profileName?: string): Promise<PluginsRegisterResponse> {
+    async pluginsRegisterAssembly(target: PluginUploadTarget, content: string, solutionName?: string, environmentUrl?: string, profileName?: string): Promise<PluginsRegisterResponse> {
         await this.ensureConnected();
-        const params: Record<string, unknown> = { content };
+        const params: Record<string, unknown> = { ...uploadTargetParams(target), content };
         if (solutionName !== undefined) params.solutionName = solutionName;
         if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
         if (profileName !== undefined) params.profileName = profileName;
@@ -1478,9 +1488,9 @@ export class DaemonClient implements vscode.Disposable {
         return await this.connection!.sendRequest<PluginsRegisterResponse>('plugins/registerAssembly', params);
     }
 
-    async pluginsRegisterPackage(content: string, solutionName?: string, environmentUrl?: string, profileName?: string): Promise<PluginsRegisterResponse> {
+    async pluginsRegisterPackage(target: PluginUploadTarget, content: string, solutionName?: string, environmentUrl?: string, profileName?: string): Promise<PluginsRegisterResponse> {
         await this.ensureConnected();
-        const params: Record<string, unknown> = { content };
+        const params: Record<string, unknown> = { ...uploadTargetParams(target), content };
         if (solutionName !== undefined) params.solutionName = solutionName;
         if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
         if (profileName !== undefined) params.profileName = profileName;
