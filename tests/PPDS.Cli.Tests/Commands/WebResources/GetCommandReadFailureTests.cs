@@ -1,0 +1,173 @@
+using System.CommandLine;
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Crm.Sdk.Messages;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
+using PPDS.Auth.Profiles;
+using PPDS.Cli.Commands.WebResources;
+using PPDS.Cli.Infrastructure;
+using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Services.Solutions;
+using PPDS.Cli.Services.WebResources;
+using PPDS.Cli.Tests.Services.Shared;
+using PPDS.Cli.Tests.Services.WebResources;
+using PPDS.Cli.Tests.TestHelpers;
+using PPDS.Dataverse.Client;
+using PPDS.Dataverse.Generated;
+using PPDS.Dataverse.Pooling;
+using Xunit;
+
+namespace PPDS.Cli.Tests.Commands.WebResources;
+
+/// <summary>
+/// #2010: 'ppds webresources get &lt;name&gt; --unpublished', run through the real root command against the real
+/// <see cref="WebResourceService"/> over a fake pooled client, reports a failed read with its own error code and exit
+/// code; only Dataverse's "does not exist" answer is WebResource.NotFound.
+/// </summary>
+[Trait("Category", "Unit")]
+[Collection(nameof(ConsoleCaptureCollection))]
+public sealed class GetCommandReadFailureTests
+{
+    private const string Name = "new_/scripts/app.js";
+    private static readonly Guid Id = Guid.Parse("44444444-4444-4444-4444-444444444444");
+
+    public static TheoryData<string, string, int> Outcomes => new()
+    {
+        { "throttled: number of requests", ErrorCodes.Connection.Throttled, ExitCodes.ConnectionError },
+        { "throttled: pool gave up waiting", ErrorCodes.Connection.Throttled, ExitCodes.ConnectionError },
+        { "throttled: HTTP 429", ErrorCodes.Connection.Throttled, ExitCodes.ConnectionError },
+        { "missing privilege (PrivilegeDenied fault)", ErrorCodes.Auth.InsufficientPermissions, ExitCodes.AuthError },
+        { "missing privilege (pooled client)", ErrorCodes.Auth.InsufficientPermissions, ExitCodes.AuthError },
+        { "missing privilege (raw fault)", ErrorCodes.Auth.InsufficientPermissions, ExitCodes.AuthError },
+        { "sign-in expired (pooled client)", ErrorCodes.Auth.Expired, ExitCodes.AuthError },
+        { "connection: HTTP request failed", ErrorCodes.Connection.Failed, ExitCodes.ConnectionError },
+        { "connection: pool could not connect", ErrorCodes.Connection.Failed, ExitCodes.ConnectionError },
+        { "timeout", ErrorCodes.Connection.Timeout, ExitCodes.ConnectionError },
+        { "timeout: HTTP request cancelled by its own timer", ErrorCodes.Connection.Timeout, ExitCodes.ConnectionError },
+        { "other Dataverse fault", ErrorCodes.External.ServiceUnavailable, ExitCodes.Failure },
+    };
+
+    [Theory]
+    [MemberData(nameof(Outcomes))]
+    public async Task GetUnpublished_ReadFailure_ReportsItsOwnCodeAndExitCode(string kind, string expectedCode, int expectedExit)
+    {
+        var client = ClientWithOneResource();
+        client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(WebResourceContentReadFailureTests.Make(kind));
+
+        var (exit, stdout, _) = await RunAsync(client, $"webresources get {Name} --unpublished --output-format json");
+
+        Assert.Equal(expectedExit, exit);
+        Assert.NotEqual(ExitCodes.NotFoundError, exit);
+        Assert.Equal(expectedCode, ErrorCode(stdout));
+    }
+
+    [Fact]
+    public async Task GetUnpublished_DoesNotExist_IsWebResourceNotFound()
+    {
+        var client = ClientWithOneResource();
+        client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(WebResourceContentReadFailureTests.DoesNotExist());
+
+        var (exit, stdout, _) = await RunAsync(client, $"webresources get {Name} --unpublished --output-format json");
+
+        Assert.Equal(ExitCodes.NotFoundError, exit);
+        Assert.Equal(ErrorCodes.WebResource.NotFound, ErrorCode(stdout));
+    }
+
+    [Fact]
+    public async Task GetUnpublished_Success_WritesTheDraft()
+    {
+        var client = ClientWithOneResource();
+        var draft = new Entity(WebResource.EntityLogicalName, Id)
+        {
+            [WebResource.Fields.Content] = Convert.ToBase64String("draft();"u8.ToArray()),
+            [WebResource.Fields.Name] = Name,
+            [WebResource.Fields.WebResourceType] = new OptionSetValue(3),
+        };
+        var response = new RetrieveUnpublishedResponse();
+        response.Results["Entity"] = draft;
+        client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync(response);
+
+        var (exit, stdout, _) = await RunAsync(client, $"webresources get {Name} --unpublished --output-format json");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Contains("draft();", stdout);
+    }
+
+    [Fact]
+    public async Task GetPublished_ReadFailure_ReportsItsOwnCode()
+    {
+        // The name lookup succeeds; the published content query (TopCount 1) is throttled.
+        var client = new Mock<IPooledClient>(MockBehavior.Loose);
+        client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .Returns((QueryBase q, CancellationToken _) => ((QueryExpression)q).TopCount == 1
+                ? Task.FromException<EntityCollection>(WebResourceContentReadFailureTests.Make("throttled: number of requests"))
+                : Task.FromResult(new EntityCollection([Row()])));
+
+        var (exit, stdout, _) = await RunAsync(client, $"webresources get {Name} --output-format json");
+
+        Assert.Equal(ExitCodes.ConnectionError, exit);
+        Assert.Equal(ErrorCodes.Connection.Throttled, ErrorCode(stdout));
+    }
+
+    private static Mock<IPooledClient> ClientWithOneResource()
+    {
+        var client = new Mock<IPooledClient>(MockBehavior.Loose);
+        client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection([Row()]));
+        return client;
+    }
+
+    private static Entity Row() => new(WebResource.EntityLogicalName, Id)
+    {
+        [WebResource.Fields.Name] = Name,
+        [WebResource.Fields.WebResourceType] = new OptionSetValue(3),
+        [WebResource.Fields.IsManaged] = false,
+    };
+
+    private static string? ErrorCode(string stdout)
+    {
+        using var json = JsonDocument.Parse(stdout);
+        return json.RootElement.GetProperty("error").GetProperty("code").GetString();
+    }
+
+    private static async Task<(int Exit, string Stdout, string Stderr)> RunAsync(Mock<IPooledClient> client, string commandLine)
+    {
+        var pool = new Mock<IDataverseConnectionPool>(MockBehavior.Strict);
+        pool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(client.Object);
+        var service = new WebResourceService(pool.Object, new Mock<ISolutionService>().Object,
+            new InactiveFakeShakedownGuard(), NullLogger<WebResourceService>.Instance);
+
+        var parsed = PPDS.Cli.Program.CreateRootCommand(includeInternal: true)
+            .Parse(commandLine.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        Assert.Empty(parsed.Errors);
+        Assert.Equal("get", parsed.CommandResult.Command.Name);
+
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        var oldOut = Console.Out;
+        var oldError = Console.Error;
+        GetCommand.ConnectOverride.Value = _ => Task.FromResult(new ServiceCollection()
+            .AddSingleton<IWebResourceService>(service)
+            .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "synthetic-only" }, EnvironmentUrl = "https://fixture.example.test" })
+            .BuildServiceProvider());
+        try
+        {
+            Console.SetOut(stdout);
+            Console.SetError(stderr);
+            var exit = await parsed.InvokeAsync();
+            return (exit, stdout.ToString(), stderr.ToString());
+        }
+        finally
+        {
+            GetCommand.ConnectOverride.Value = null;
+            Console.SetOut(oldOut);
+            Console.SetError(oldError);
+        }
+    }
+}

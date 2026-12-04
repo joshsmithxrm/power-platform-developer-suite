@@ -294,8 +294,9 @@ public class WebResourceServiceTests
         var act = () => service.UpdateContentAsync(id, "some content");
 
         // Assert
-        await act.Should().ThrowAsync<InvalidOperationException>()
-            .WithMessage("*cannot be edited*");
+        (await act.Should().ThrowAsync<PpdsException>()
+            .WithMessage("*cannot be edited*"))
+            .Which.ErrorCode.Should().Be(ErrorCodes.WebResource.NotEditable);
     }
 
     [Fact]

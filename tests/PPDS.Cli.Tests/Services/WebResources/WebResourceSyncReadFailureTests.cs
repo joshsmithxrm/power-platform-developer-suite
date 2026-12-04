@@ -1,0 +1,244 @@
+using Microsoft.Crm.Sdk.Messages;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
+using PPDS.Cli.Services.Solutions;
+using PPDS.Cli.Services.WebResources;
+using PPDS.Cli.Tests.Services.Shared;
+using PPDS.Dataverse.Client;
+using PPDS.Dataverse.Generated;
+using PPDS.Dataverse.Pooling;
+using Xunit;
+
+namespace PPDS.Cli.Tests.Services.WebResources;
+
+/// <summary>
+/// #2010 for pull and push: a failed read is never taken for "does not exist" or "no conflict", so pull reports an
+/// error instead of skipping the resource as having no content, and push never writes (and never creates) after a
+/// read it could not complete. Runs the real sync service over the real <see cref="WebResourceService"/> and a fake
+/// pooled client, so every Dataverse request the two make is observed.
+/// </summary>
+[Trait("Category", "Unit")]
+public sealed class WebResourceSyncReadFailureTests : IDisposable
+{
+    private const string EnvUrl = "https://org.crm.dynamics.com";
+    private const string Name = "new_/scripts/app.js";
+    private static readonly Guid Id = Guid.Parse("33333333-3333-3333-3333-333333333333");
+    private static readonly DateTime ModifiedOn = new(2026, 11, 1, 8, 0, 0, DateTimeKind.Utc);
+
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "ppds-2010-sync-" + Guid.NewGuid().ToString("N"));
+    private readonly Mock<IPooledClient> _client = new(MockBehavior.Strict);
+    private readonly WebResourceSyncService _sync;
+
+    // What the fake environment does with each read.
+    private Exception? _contentReadFailure;
+    private Exception? _modifiedOnReadFailure;
+    private Exception? _metadataReadFailure;
+    private bool _goneFromServer;
+
+    public WebResourceSyncReadFailureTests()
+    {
+        Directory.CreateDirectory(_folder);
+
+        var pool = new Mock<IDataverseConnectionPool>(MockBehavior.Strict);
+        pool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(_client.Object);
+        _client.Setup(c => c.DisposeAsync()).Returns(ValueTask.CompletedTask);
+        _client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .Returns((QueryBase q, CancellationToken _) => Task.FromResult(Answer((QueryExpression)q)));
+        _client.Setup(c => c.ExecuteAsync(It.IsAny<RetrieveUnpublishedRequest>(), It.IsAny<CancellationToken>()))
+            .Returns(() => _contentReadFailure is { } failure
+                ? Task.FromException<OrganizationResponse>(failure)
+                : Task.FromResult<OrganizationResponse>(Draft("alert('server');")));
+        _client.Setup(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+
+        var service = new WebResourceService(pool.Object, new Mock<ISolutionService>().Object,
+            new InactiveFakeShakedownGuard(), NullLogger<WebResourceService>.Instance);
+        _sync = new WebResourceSyncService(service, NullLogger<WebResourceSyncService>.Instance);
+    }
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_folder, recursive: true); } catch { /* best effort */ }
+    }
+
+    private string LocalFile => Path.Combine(_folder, "new_", "scripts", "app.js");
+
+    public static TheoryData<string> Kinds => new()
+    {
+        "throttled: number of requests",
+        "missing privilege (raw fault)",
+        "missing privilege (PrivilegeDenied fault)",
+        "sign-in expired (pooled client)",
+        "connection: HTTP request failed",
+        "timeout",
+        "timeout: HTTP request cancelled by its own timer",
+        "other Dataverse fault",
+    };
+
+    [Theory]
+    [MemberData(nameof(Kinds))]
+    public async Task Pull_FailedUnpublishedRead_IsAnError_NotASkipForNoContent(string kind)
+    {
+        _contentReadFailure = WebResourceContentReadFailureTests.Make(kind);
+
+        var result = await _sync.PullAsync(PullOpts(), null);
+
+        var error = Assert.Single(result.Errors);
+        Assert.Equal(Name, error.Name);
+        Assert.Contains("the unpublished content of the web resource", error.Error);
+        Assert.DoesNotContain(result.Skipped, s => s.Reason == "no content");
+        Assert.Empty(result.Pulled);
+        Assert.False(File.Exists(LocalFile));
+    }
+
+    [Fact]
+    public async Task Pull_ResourceDeletedBeforeItsRead_IsSkipped_NotAnError()
+    {
+        _contentReadFailure = WebResourceContentReadFailureTests.DoesNotExist();
+
+        var result = await _sync.PullAsync(PullOpts(), null);
+
+        Assert.Contains(result.Skipped, s => s.Name == Name && s.Reason == "no content");
+        Assert.Empty(result.Errors);
+    }
+
+    [Theory]
+    [MemberData(nameof(Kinds))]
+    public async Task Push_FailedConflictRead_WritesNothing(string kind)
+    {
+        await PullThenEditAsync();
+        _modifiedOnReadFailure = WebResourceContentReadFailureTests.Make(kind);
+
+        var result = await _sync.PushAsync(PushOpts(overwriteConflicts: false), null);
+
+        Assert.Contains(result.Errors, e => e.Name == Name && e.Error.Contains("the modified time of the web resource"));
+        Assert.Empty(result.Pushed);
+        Assert.Empty(result.Conflicts);
+        VerifyNoWrite();
+    }
+
+    [Fact]
+    public async Task Push_ResourceGoneFromServer_IsAConflict_NotACreate()
+    {
+        await PullThenEditAsync();
+        _goneFromServer = true;
+
+        var result = await _sync.PushAsync(PushOpts(overwriteConflicts: false), null);
+
+        Assert.Contains(result.Conflicts, c => c.Name == Name);
+        Assert.Empty(result.Pushed);
+        VerifyNoWrite();
+    }
+
+    [Theory]
+    [MemberData(nameof(Kinds))]
+    public async Task Push_OverwriteConflicts_FailedReadBeforeTheWrite_WritesNothing(string kind)
+    {
+        await PullThenEditAsync();
+        _metadataReadFailure = WebResourceContentReadFailureTests.Make(kind);
+
+        // The metadata read UpdateContentAsync makes is outside this change: most failures become a per-resource
+        // error, and an HTTP timeout surfaces as a cancellation that stops the push. Either way nothing is written.
+        PushResult? result = null;
+        try
+        {
+            result = await _sync.PushAsync(PushOpts(overwriteConflicts: true), null);
+        }
+        catch (OperationCanceledException) when (kind == "timeout: HTTP request cancelled by its own timer")
+        {
+        }
+
+        if (result is not null)
+        {
+            Assert.Contains(result.Errors, e => e.Name == Name);
+            Assert.Empty(result.Pushed);
+        }
+        VerifyNoWrite();
+    }
+
+    [Fact]
+    public async Task Push_OverwriteConflicts_ResourceGoneFromServer_IsNotFound_NotACreate()
+    {
+        await PullThenEditAsync();
+        _goneFromServer = true;
+
+        var result = await _sync.PushAsync(PushOpts(overwriteConflicts: true), null);
+
+        Assert.Contains(result.Errors, e => e.Name == Name && e.Error == "Web resource not found.");
+        Assert.Empty(result.Pushed);
+        VerifyNoWrite();
+    }
+
+    [Fact]
+    public async Task Push_ReadsSucceed_Writes()
+    {
+        // Control for the tests above: the same setup does write when every read succeeds.
+        await PullThenEditAsync();
+
+        var result = await _sync.PushAsync(PushOpts(overwriteConflicts: false), null);
+
+        Assert.Contains(result.Pushed, p => p.Name == Name);
+        _client.Verify(c => c.UpdateAsync(It.Is<Entity>(e => e.Id == Id), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    private async Task PullThenEditAsync()
+    {
+        var pulled = await _sync.PullAsync(PullOpts(), null);
+        Assert.Single(pulled.Pulled);
+        await File.WriteAllTextAsync(LocalFile, "alert('local edit');");
+    }
+
+    private void VerifyNoWrite()
+    {
+        _client.Verify(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+        _client.Verify(c => c.ExecuteAsync(It.IsAny<CreateRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+        _client.Verify(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+        _client.Verify(c => c.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    private PullOptions PullOpts() => new(_folder, EnvUrl, null, null, null, null, false, false);
+
+    private PushOptions PushOpts(bool overwriteConflicts) => new(_folder, EnvUrl, overwriteConflicts, false, false, false);
+
+    private EntityCollection Answer(QueryExpression query)
+    {
+        var columns = query.ColumnSet.Columns;
+
+        // GetModifiedOnAsync: the push conflict read and the tracking refresh.
+        if (columns.Count == 1 && columns[0] == WebResource.Fields.ModifiedOn)
+        {
+            if (_modifiedOnReadFailure is { } failure) throw failure;
+            return _goneFromServer ? new EntityCollection() : new EntityCollection([Row()]);
+        }
+
+        // GetAsync: the metadata read UpdateContentAsync makes before it writes.
+        if (query.TopCount == 1)
+        {
+            if (_metadataReadFailure is { } failure) throw failure;
+            return _goneFromServer ? new EntityCollection() : new EntityCollection([Row()]);
+        }
+
+        // ListAsync.
+        return new EntityCollection([Row()]);
+    }
+
+    private static Entity Row() => new(WebResource.EntityLogicalName, Id)
+    {
+        [WebResource.Fields.Name] = Name,
+        [WebResource.Fields.WebResourceType] = new OptionSetValue(3),
+        [WebResource.Fields.IsManaged] = false,
+        [WebResource.Fields.ModifiedOn] = ModifiedOn,
+    };
+
+    private static RetrieveUnpublishedResponse Draft(string content)
+    {
+        var entity = Row();
+        entity[WebResource.Fields.Content] = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(content));
+        var response = new RetrieveUnpublishedResponse();
+        response.Results["Entity"] = entity;
+        return response;
+    }
+}
