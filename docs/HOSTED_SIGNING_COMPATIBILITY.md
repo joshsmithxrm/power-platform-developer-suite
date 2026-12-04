@@ -153,8 +153,10 @@ For each package in `project.assets.json`, PREPARE requires and records:
 Reference assemblies: the SDK adds the implicit reference-assemblies package
 only when MSBuild finds no installed .NET Framework 4.6.2 targeting pack
 (`IncludeTargetingPackReference`, `Microsoft.NET.Sdk.FrameworkReferenceResolution.targets`).
-Both outcomes are legitimate, and the publish workflow lets the image decide,
-so PREPARE does too. It reads `TargetFrameworkDirectory` after
+`PPDS.Plugins.csproj` now declares that package itself, with the SDK's own
+item metadata and version property, so that its `packages.lock.json` is the same
+on every image; the package form is therefore expected. PREPARE still accepts
+either outcome. It reads `TargetFrameworkDirectory` after
 `GetReferenceAssemblyPaths` and records either the package (id and version,
 bound by its signature row; the directory must be that package's folder) or
 the installed targeting pack (its directory under `ProgramFiles(x86)` and the
@@ -178,10 +180,14 @@ agree; and that direct pins were honoured. The service index is an attribute
 the signer writes, and with no `trustedSigners` any certificate chaining to a
 trusted code-signing root is accepted: the certificate is recorded but not
 pinned. It does not prove that a reviewer expected that hash for that
-id/version (there is no lock file), or that the extracted files MSBuild loaded
-(targets, task and tool DLLs) match the archive. The stronger follow-up is a
-committed `packages.lock.json` restored in locked mode, with the same change in
-the publish workflow; this experiment does not change the production build.
+id/version (the experiment does not compare against the committed lock file), or
+that the extracted files MSBuild loaded (targets, task and tool DLLs) match the
+archive. `src/PPDS.Plugins/packages.lock.json` is now committed, and every
+GitHub Actions restore of PPDS.Plugins without a runtime identifier, the publish
+workflow's included, runs in locked mode (the project sets `RestoreLockedMode`
+when `CI` is `true`); this
+experiment runs its own restore in a minimal environment without `CI`, so it does
+not use locked mode, and it does not change the production build.
 
 SIGN and VERIFY re-check what they can of these bindings when they admit the
 prepare receipt: the recorded compiler paths must sit under the plan's dotnet
