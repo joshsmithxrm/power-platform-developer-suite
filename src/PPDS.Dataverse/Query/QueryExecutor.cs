@@ -105,6 +105,9 @@ public class QueryExecutor : IQueryExecutor
 
         var modifiedFetchXml = fetchDoc.ToString(SaveOptions.DisableFormatting);
 
+        // A fetch sent with top is complete: FetchXML cannot page past a top, so no continuation is reported (#2112).
+        var sentWithTop = fetchElement.Attribute("top") != null;
+
         _logger?.LogDebug("Executing FetchXML query for entity {Entity}, page {Page}",
             entityLogicalName, effectivePageNumber);
 
@@ -137,8 +140,8 @@ public class QueryExecutor : IQueryExecutor
             Records = records,
             Count = records.Count,
             TotalCount = entityCollection.TotalRecordCount > 0 ? entityCollection.TotalRecordCount : null,
-            MoreRecords = entityCollection.MoreRecords,
-            PagingCookie = entityCollection.PagingCookie,
+            MoreRecords = !sentWithTop && entityCollection.MoreRecords,
+            PagingCookie = sentWithTop ? null : entityCollection.PagingCookie,
             PageNumber = effectivePageNumber,
             ExecutionTimeMs = stopwatch.ElapsedMilliseconds,
             ExecutedFetchXml = modifiedFetchXml,
@@ -210,6 +213,9 @@ public class QueryExecutor : IQueryExecutor
 
         var modifiedFetchXml = fetchDoc.ToString(SaveOptions.DisableFormatting);
 
+        // A fetch sent with top is complete: FetchXML cannot page past a top, so no continuation is reported (#2112).
+        var sentWithTop = fetchElement.Attribute("top") != null;
+
         _logger?.LogDebug("Executing FetchXML with execution options for entity {Entity}, page {Page} (BypassPlugins={BypassPlugins}, BypassFlows={BypassFlows})",
             entityLogicalName, effectivePageNumber, executionOptions.BypassPlugins, executionOptions.BypassFlows);
 
@@ -257,8 +263,8 @@ public class QueryExecutor : IQueryExecutor
             Records = records,
             Count = records.Count,
             TotalCount = entityCollection.TotalRecordCount > 0 ? entityCollection.TotalRecordCount : null,
-            MoreRecords = entityCollection.MoreRecords,
-            PagingCookie = entityCollection.PagingCookie,
+            MoreRecords = !sentWithTop && entityCollection.MoreRecords,
+            PagingCookie = sentWithTop ? null : entityCollection.PagingCookie,
             PageNumber = effectivePageNumber,
             ExecutionTimeMs = stopwatch.ElapsedMilliseconds,
             ExecutedFetchXml = modifiedFetchXml,
