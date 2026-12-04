@@ -77,5 +77,11 @@ namespace PPDS.Migration.Progress
         /// so it is not known whether the record was written. One warning per lookup.
         /// </summary>
         public const string UnresolvedLookupSkipped = "UNRESOLVED_LOOKUP_SKIPPED";
+
+        /// <summary>
+        /// <see cref="Import.ImportOptions.ResolveExternalLookups"/> was set, but the importer does not resolve
+        /// lookups through the target, so it had no effect. One warning per import.
+        /// </summary>
+        public const string ResolveExternalLookupsNotSupported = "RESOLVE_EXTERNAL_LOOKUPS_NOT_SUPPORTED";
     }
 }

@@ -89,7 +89,7 @@ The system achieves full parity with Microsoft's Configuration Migration Tool wh
 | `DeferredFieldProcessor` | Updates self-referential lookups after entity creation |
 | `StateTransitionProcessor` | Applies state/status transitions via SetStateRequest or SDK messages |
 | `RelationshipProcessor` | Creates M2M associations after all entities exist |
-| `EntityReferenceMapper` | Centralized lookup resolution: ID mapping, direct ID check, name-based fallback |
+| `EntityReferenceMapper` | Lookup resolution helper (ID mapping, direct ID check, name-based fallback); not used by the importer (#2060) |
 | `StateTransitionCollection` | Thread-safe collection of deferred state transition data |
 | `SchemaValidator` | Validates export schema against target environment |
 | `BulkOperationProber` | Detects per-entity bulk API support |
@@ -131,7 +131,7 @@ The system achieves full parity with Microsoft's Configuration Migration Tool wh
 3. **Four-phase import**: Entity create (respecting tier order), deferred field update, state transitions, M2M relationships
 4. **State machine handling**: Strip `statecode`/`statuscode` from create payloads; collect transition data; apply via `SetStateRequest` for normal entities or specialized SDK messages for state machine entities
 5. **Entity-specific handlers**: Extensible handler interfaces for record filtering, transformation, state transitions, and post-import actions
-6. **External lookup resolution**: Cascading resolution — ID mapping first, then direct ID check in target, then name-based query with caching
+6. **External lookup resolution**: Not supported. `ImportOptions.ResolveExternalLookups` has no effect on what is sent; when it is set, the import reports one `RESOLVE_EXTERNAL_LOOKUPS_NOT_SUPPORTED` warning (#2060)
 7. **Date shifting**: Four modes on schema fields — `absolute`, `relative` (weeks), `relativeDaily` (days), `relativeExact` (exact elapsed time)
 8. **File column data**: Opt-in export/import of file column binary data with chunked transfer (4MB blocks)
 9. **Per-entity import mode**: Schema-level `importMode` attribute overrides global `ImportOptions.Mode`
@@ -175,7 +175,7 @@ The system achieves full parity with Microsoft's Configuration Migration Tool wh
        - Apply `IRecordTransformer` handlers (remap root BU, remap duplicate rule ETCs, strip state/status for state machine entities)
        - Apply generic state/status stripping for all entities; collect `StateTransitionData` (default `SetStateRequest` path or handler-provided SDK message)
        - Apply date shifting based on schema field `dateMode` and elapsed time since export
-       - Resolve lookups via `EntityReferenceMapper` cascading strategy (ID mapping -> direct ID -> name-based)
+       - Remap lookups through the ID mapping (records imported in this run) and the user mapping; a lookup to any other record is sent with its source ID (external lookups are not resolved, see [External Lookup Resolution](#external-lookup-resolution))
        - If `ImpersonateOwners=true`, group records by owner and clone client with `CallerAADObjectId` per group
        - Execute via bulk API with probe fallback
        - Track ID mappings (source -> target)
@@ -218,6 +218,8 @@ For all other entities, `SetStateRequest` via `UpdateStateAndStatusForEntity` ha
 
 ### External Lookup Resolution
 
+**Not wired (#2060).** No import phase calls `EntityReferenceMapper`, so the importer does not resolve a lookup through the target: a lookup to a record that is not in the data is sent with its source ID. `ImportOptions.ResolveExternalLookups` (CLI `--resolve-lookups`, TUI "Resolve lookups (no effect)") changes nothing that is sent; when it is set, the import adds one `RESOLVE_EXTERNAL_LOOKUPS_NOT_SUPPORTED` warning to `ImportResult.Warnings` and reports it as progress. The rest of this section describes `EntityReferenceMapper` on its own.
+
 The `EntityReferenceMapper` resolves lookup references using a cascading strategy:
 
 1. **ID Mapping** (fastest, no network): Check `IdMappingCollection` for source->target GUID from records imported in this session
@@ -234,7 +236,7 @@ Entity-specific match fields override the default primary name field:
 | `uom` / `uomschedule` | `name` |
 | All others | Primary name field from entity metadata |
 
-Controlled by `ImportOptions.ResolveExternalLookups` (default: `false`). When `false`, only strategy 1 runs (current behavior).
+Within `EntityReferenceMapper`, `ImportOptions.ResolveExternalLookups` (default: `false`) gates strategies 2 and 3; when `false`, only strategy 1 runs.
 
 **Unresolved lookups (`ImportOptions.SkipUnresolvedLookups`, default `false`).** The entity phase sends every lookup with the referenced record's ID (remapped when it was imported in this run); it does not check the target, so a reference to a record that does not exist there is rejected by Dataverse and the record fails, whatever the option. A deferred lookup (Phase 2) is resolved only when the entity phase of this import wrote the record it references; it is unresolved when that record is not in the data, was skipped by a record filter, belongs to an entity with `importMode="skip"`, or its first write failed, even if that record already exists in the target (the importer does not query the target). A failure is attributed to a record only by an error whose record ID names a record that was sent. The outcome of a write is known only when all three hold: (1) `FailureCount` is at most the number of attributed errors, so no failure is left that could belong to any record; (2) `SuccessCount + FailureCount` is at least the number of records sent, so every send has an outcome; (3) `SuccessCount` is at least the sum, over each distinct record sent, of the times it was sent minus the failures attributed to it (never below zero), so a failure attributed more than once cannot stand in for another record's missing success. Otherwise no record of that write counts as written. A record the entity phase did not write itself gets no deferred update, whatever the option: a filtered record is left out by design, and a record whose first write failed has that failure in `ImportResult.Errors`. A record whose write could not be attributed (it may or may not have been written) also gets no deferred update; each deferred lookup it carries is listed as an `UNRESOLVED_LOOKUP_SKIPPED` warning naming the record, the lookup, the referenced ID and the reason, and counted in `UnresolvedLookupsSkipped`, whatever the option. It is not an error, so a record whose write failed is not counted as failed twice, and it does not count toward `UnresolvedLookupFailures`. For a written record with an unresolved deferred lookup:
 
@@ -358,7 +360,7 @@ New and modified flags for `ppds data import`:
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--resolve-lookups` | bool | false | Enable external lookup resolution |
+| `--resolve-lookups` | bool | false | Not supported; has no effect except a warning that says so (#2060) |
 | `--skip-unresolved-lookups` | bool | false | Leave an unresolved deferred lookup unset and list it as a warning instead of failing the record (exit 2; with `--continue-on-error false` the run stops after the first write, see [Unresolved lookups](#external-lookup-resolution)) (also on `ppds data copy`) |
 | `--impersonate-owners` | bool | false | Preserve ownership via CallerId impersonation |
 | `--include-file-data` | bool | false | Export: include file column binary data |
@@ -570,7 +572,7 @@ public class StateTransitionData
 
 ### EntityReferenceMapper
 
-Centralized lookup resolution with cascading strategy and caching.
+Lookup resolution with cascading strategy and caching. Not used by the importer (#2060).
 
 ```csharp
 public class EntityReferenceMapper
@@ -709,7 +711,6 @@ var importResult = await importer.ImportAsync(
     new ImportOptions
     {
         Mode = ImportMode.Upsert,
-        ResolveExternalLookups = true,
         ImpersonateOwners = true,
         UserMappings = userMappings,
         BypassCustomPlugins = CustomLogicBypass.Synchronous,
@@ -915,7 +916,7 @@ Non-fatal issues are collected via `IWarningCollector` ([`Progress/IWarningColle
 
 **Context:** Cross-environment imports fail when lookup targets exist in the target but with different GUIDs.
 
-**Decision:** Three-strategy cascade in `EntityReferenceMapper`: ID mapping (no network) -> direct ID check -> name-based query. Results cached per target record.
+**Decision:** Three-strategy cascade in `EntityReferenceMapper`: ID mapping (no network) -> direct ID check -> name-based query. Results cached per target record. The importer does not call it yet, so the option has no effect (#2060).
 
 **Alternatives considered:**
 - Pluggable strategy pattern: Only three strategies in a fixed order; over-engineering
@@ -1046,7 +1047,7 @@ private static readonly Dictionary<string, string> MatchFields = new()
 | `CurrentUserId` | Guid? | No | null | Fallback for unmapped users |
 | `RespectDisablePluginsSetting` | bool | No | true | Honor schema `disableplugins` |
 | `SuppressDuplicateDetection` | bool | No | false | Suppress duplicate detection rules |
-| `ResolveExternalLookups` | bool | No | false | Enable cascading external lookup resolution |
+| `ResolveExternalLookups` | bool | No | false | Not supported: changes nothing sent; when true, one `RESOLVE_EXTERNAL_LOOKUPS_NOT_SUPPORTED` warning (#2060) |
 | `SkipUnresolvedLookups` | bool | No | false | Leave an unresolved deferred lookup unset and list it as a warning instead of failing the record |
 | `ImpersonateOwners` | bool | No | false | Clone client per owner with CallerAADObjectId |
 | `ErrorCallback` | Action | No | null | Real-time error streaming (thread-safe) |

@@ -174,6 +174,8 @@ namespace PPDS.Migration.Import
             _logger?.LogInformation("Starting tiered import: {Tiers} tiers, {Records} records",
                 plan.TierCount, data.TotalRecordCount);
 
+            ReportResolveExternalLookupsNotSupported(options, progress, warnings);
+
             // Load and validate schema
             var targetFieldMetadata = await ValidateSchemaAndHandleMissingColumnsAsync(
                 data, options, progress, warnings, cancellationToken).ConfigureAwait(false);
@@ -320,6 +322,38 @@ namespace PPDS.Migration.Import
                     await EnablePluginsAfterImportAsync(disabledPluginSteps, progress, warnings).ConfigureAwait(false);
                 }
             }
+        }
+
+        /// <summary>
+        /// <see cref="ImportOptions.ResolveExternalLookups"/> is not supported: nothing in the import resolves a
+        /// lookup through the target. When it is set, say so once instead of ignoring it silently (#2060).
+        /// </summary>
+        private static void ReportResolveExternalLookupsNotSupported(
+            ImportOptions options,
+            IProgressReporter progress,
+            IWarningCollector warnings)
+        {
+            if (!options.ResolveExternalLookups)
+            {
+                return;
+            }
+
+            const string message =
+                "Resolving external lookups is not supported and has no effect: a lookup to a record " +
+                "that is not in the data is sent with its source ID, as without the option.";
+
+            warnings.AddWarning(new ImportWarning
+            {
+                Code = ImportWarningCodes.ResolveExternalLookupsNotSupported,
+                Message = message,
+                Impact = "Option ignored"
+            });
+
+            progress.Report(new ProgressEventArgs
+            {
+                Phase = MigrationPhase.Analyzing,
+                Message = $"Warning: {message}"
+            });
         }
 
         /// <summary>
