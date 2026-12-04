@@ -41,7 +41,7 @@ public sealed class MetadataCreateChoiceWarningTests
                     return Task.FromResult(new CreateChoiceResult { Name = "new_Choice", WasDryRun = dryRun, ValidationMessages = [warning] });
                 });
             var factoryCalls = 0;
-            using var context = new McpToolContext(pools.Object, store, credentials.Object, new McpSessionOptions())
+            using var context = new McpToolContext(pools.Object, store, credentials.Object, new McpSessionOptions { ReadOnly = false })
             {
                 ServiceProviderFactory = (connection, _, _, _) =>
                 {

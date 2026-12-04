@@ -126,7 +126,7 @@ public sealed class MetadataCreateTableToolTests
             mockPoolManager.Object,
             new ProfileStore(),
             new Mock<ISecureCredentialStore>().Object,
-            new McpSessionOptions());
+            new McpSessionOptions { ReadOnly = false });
         return new MetadataCreateTableTool(context);
     }
 
