@@ -483,9 +483,14 @@ host label are compared case-insensitively against the allowlist. The
 active profile's own name does not count: a profile named like a listed
 environment that holds an unlisted one is refused. A target typed in a command
 is compared as written: equal to an allowlist entry, or a URL whose host
-is one. The CLI itself may resolve a name that is not exactly one
-environment's name by a partial match; list environments by a name that
-matches exactly one of them.
+is one. The CLI, the daemon and the MCP server resolve a typed
+environment only by an exact match, in any case: the full URL (a
+trailing slash ignored), its host without the scheme, the unique name,
+the URL name, the organization ID or the display name. Part of a name or
+URL selects nothing, and a name that two environments carry is refused,
+so a typed name that is on the allowlist cannot reach another
+environment through a partial match (#1834). List environments by a
+name that only one of them carries, or by URL.
 
 **Fail-safe:** with an allowlist configured, if the profile store is
 missing, malformed, or has no active profile, the hook **blocks** (the spec

@@ -241,6 +241,54 @@ public class EnvironmentResolutionTests
         message.Should().Contain("(+15 more)");
     }
 
+    // #1834: env select, auth update and the daemon's env/select resolve names through this service. A part of
+    // one environment's URL or name is refused as not found, listing the near match, and nothing resolves.
+    [Theory]
+    [InlineData(AuthMethod.InteractiveBrowser, "test")]
+    [InlineData(AuthMethod.InteractiveBrowser, "Latest")]
+    [InlineData(AuthMethod.ClientSecret, "test")]
+    [InlineData(AuthMethod.ClientSecret, "Latest")]
+    public async Task PartialIdentifier_IsNotFound_AndListsNearMatch(AuthMethod authMethod, string identifier)
+    {
+        using var service = CreateService(authMethod,
+            new DiscoveredEnvironment { FriendlyName = "Contoso Latest", UniqueName = "unqlatest", ApiUrl = "https://contoso-latest.crm.dynamics.com" },
+            new DiscoveredEnvironment { FriendlyName = "Contoso Dev", UniqueName = "unqdev", ApiUrl = "https://contoso-dev.crm.dynamics.com" });
+
+        var result = await service.ResolveAsync(identifier);
+
+        result.Success.Should().BeFalse();
+        result.Environment.Should().BeNull();
+        result.ErrorCode.Should().Be(AuthErrorCodes.EnvironmentNotFound);
+        result.ErrorMessage.Should().Contain("Contoso Latest (https://contoso-latest.crm.dynamics.com)");
+    }
+
+    [Theory]
+    [InlineData(AuthMethod.InteractiveBrowser)]
+    [InlineData(AuthMethod.ClientSecret)]
+    public async Task DuplicateFriendlyName_IsAmbiguous_AndListsBoth(AuthMethod authMethod)
+    {
+        using var service = CreateService(authMethod,
+            new DiscoveredEnvironment { FriendlyName = "Sales", UniqueName = "unq1", ApiUrl = "https://sales-one.crm.dynamics.com" },
+            new DiscoveredEnvironment { FriendlyName = "Sales", UniqueName = "unq2", ApiUrl = "https://sales-two.crm.dynamics.com" });
+
+        var result = await service.ResolveAsync("sales");
+
+        result.Success.Should().BeFalse();
+        result.ErrorCode.Should().Be(AuthErrorCodes.EnvironmentAmbiguous);
+        result.ErrorMessage.Should().Contain("https://sales-one.crm.dynamics.com").And.Contain("https://sales-two.crm.dynamics.com");
+    }
+
+    private static EnvironmentResolutionService CreateService(AuthMethod authMethod, params DiscoveredEnvironment[] environments)
+    {
+        var discovery = new FakeDiscoveryService(environments);
+        return new EnvironmentResolutionService(
+            new AuthProfile { AuthMethod = authMethod },
+            deviceCodeCallback: null,
+            credentialStore: null,
+            createGlobalDiscovery: _ => discovery,
+            createBapDiscovery: (_, _, _) => Task.FromResult<IEnvironmentDiscoveryService>(discovery));
+    }
+
     private sealed class FakeDiscoveryService : IEnvironmentDiscoveryService, IDisposable
     {
         private readonly IReadOnlyList<DiscoveredEnvironment> _environments;

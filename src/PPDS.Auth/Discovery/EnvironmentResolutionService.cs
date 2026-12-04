@@ -191,7 +191,7 @@ public sealed class EnvironmentResolutionService : IDisposable
             }
             catch (AmbiguousMatchException ex)
             {
-                return EnvironmentResolutionResult.Failed(ex.Message);
+                return EnvironmentResolutionResult.Failed(ex.Message, AuthErrorCodes.EnvironmentAmbiguous);
             }
 
             if (resolved == null)
@@ -249,7 +249,7 @@ public sealed class EnvironmentResolutionService : IDisposable
             }
             catch (AmbiguousMatchException ex)
             {
-                return EnvironmentResolutionResult.Failed(ex.Message);
+                return EnvironmentResolutionResult.Failed(ex.Message, AuthErrorCodes.EnvironmentAmbiguous);
             }
 
             if (resolved == null)
@@ -297,22 +297,7 @@ public sealed class EnvironmentResolutionService : IDisposable
     internal static string BuildEnvironmentNotFoundMessage(
         string identifier,
         System.Collections.Generic.IReadOnlyList<DiscoveredEnvironment> environments)
-    {
-        if (environments.Count == 0)
-        {
-            return $"Environment '{identifier}' not found. No environments are visible to this principal.";
-        }
-
-        const int MaxNames = 10;
-        var names = environments
-            .Select(e => e.FriendlyName)
-            .Where(n => !string.IsNullOrWhiteSpace(n))
-            .Take(MaxNames)
-            .ToList();
-        var list = string.Join(", ", names);
-        var suffix = environments.Count > MaxNames ? $", … (+{environments.Count - MaxNames} more)" : string.Empty;
-        return $"Environment '{identifier}' not found. Available: {list}{suffix}.";
-    }
+        => EnvironmentResolver.DescribeNoMatch(environments, identifier);
 
     /// <summary>
     /// Checks if the identifier looks like a URL.
