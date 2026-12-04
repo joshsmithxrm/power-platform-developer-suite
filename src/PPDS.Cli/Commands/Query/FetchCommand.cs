@@ -236,7 +236,7 @@ public static class FetchCommand
         return fetchXml;
     }
 
-    private static void WriteTableOutput(QueryResult result)
+    internal static void WriteTableOutput(QueryResult result)
     {
         Console.WriteLine();
 
@@ -264,14 +264,7 @@ public static class FetchCommand
 
         // Print table header
         var columns = result.Columns;
-        var columnWidths = new int[columns.Count];
-
-        for (var i = 0; i < columns.Count; i++)
-        {
-            columnWidths[i] = Math.Max(
-                columns[i].Alias?.Length ?? columns[i].LogicalName.Length,
-                20);
-        }
+        var columnWidths = QueryResultFormatter.GetColumnWidths(result);
 
         // Header row
         var header = string.Join(" | ", columns.Select((c, i) =>

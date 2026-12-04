@@ -62,14 +62,7 @@ public static class QueryResultFormatter
 
         // Print table header
         var columns = result.Columns;
-        var columnWidths = new int[columns.Count];
-
-        for (var i = 0; i < columns.Count; i++)
-        {
-            columnWidths[i] = Math.Max(
-                columns[i].Alias?.Length ?? columns[i].LogicalName.Length,
-                MinColumnWidth);
-        }
+        var columnWidths = GetColumnWidths(result);
 
         // Header row
         var header = string.Join(" | ", columns.Select((c, i) =>
@@ -138,6 +131,45 @@ public static class QueryResultFormatter
             });
             Console.WriteLine(string.Join(",", values));
         }
+    }
+
+    /// <summary>
+    /// Computes the width of each text table column: the column name or
+    /// <see cref="MinColumnWidth"/>, whichever is longer, widened so that an id
+    /// (a value whose text is a GUID) is never shortened. In a single-column
+    /// result no value is shortened.
+    /// </summary>
+    /// <param name="result">The query result to lay out.</param>
+    /// <returns>One width per column of <paramref name="result"/>.</returns>
+    internal static int[] GetColumnWidths(QueryResult result)
+    {
+        var columns = result.Columns;
+        var widths = new int[columns.Count];
+
+        for (var i = 0; i < columns.Count; i++)
+        {
+            widths[i] = Math.Max(columns[i].EffectiveName.Length, MinColumnWidth);
+        }
+
+        foreach (var record in result.Records)
+        {
+            for (var i = 0; i < columns.Count; i++)
+            {
+                if (!record.TryGetValue(columns[i].EffectiveName, out var queryValue) || queryValue == null)
+                {
+                    continue;
+                }
+
+                var displayValue = queryValue.FormattedValue ?? queryValue.Value?.ToString() ?? "";
+                if (displayValue.Length > widths[i]
+                    && (columns.Count == 1 || Guid.TryParse(displayValue, out _)))
+                {
+                    widths[i] = displayValue.Length;
+                }
+            }
+        }
+
+        return widths;
     }
 
     /// <summary>
