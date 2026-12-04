@@ -97,7 +97,7 @@ public static class PushCommand
     /// Status line after a push to an environment other than the one the folder was pulled from (#2020).
     /// </summary>
     internal const string OtherEnvironmentNotRecordedMessage =
-        "Pushed to an environment other than the one this folder was pulled from; the tracking file was left unchanged.";
+        "This push went to an environment other than the one this folder was pulled from; the tracking file was left unchanged.";
 
     /// <summary>
     /// Runs the command. <paramref name="connect"/> builds the connected service provider;

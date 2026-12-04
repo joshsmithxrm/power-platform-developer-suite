@@ -305,7 +305,7 @@ Upload modified web resources from a local folder back to Dataverse with conflic
    - a push to B compares B with A's baseline, so it sends every changed file again and can report conflicts that are not real; with `--overwrite-conflicts` it then replaces what is in B, including a change someone else made there;
    - a pull from A treats files edited since the pull as locally modified.
 
-   After such a push, text output writes "Pushed to an environment other than the one this folder was pulled from; the tracking file was left unchanged." to stderr, and JSON output sets `otherEnvironment: true` (the field is `false` otherwise).
+   After such a push, text output writes "This push went to an environment other than the one this folder was pulled from; the tracking file was left unchanged." to stderr, and JSON output sets `otherEnvironment: true` (the field is `false` otherwise).
 
 **What each combination does** (a write is sent only in the rows marked "push"; "server changed" for a different environment means its `modifiedOn` differs from the one recorded at the pull, which is the usual case, so the "different / no / `--allow-other-environment`" row is rarely reached in practice):
 
