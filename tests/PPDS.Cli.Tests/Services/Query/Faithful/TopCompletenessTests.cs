@@ -1,11 +1,15 @@
 using PPDS.Cli.Services.Query;
 using PPDS.Dataverse.Query;
+using PPDS.Dataverse.Query.Execution;
+using PPDS.Dataverse.Query.Planning;
+using PPDS.Dataverse.Query.Planning.Nodes;
+using PPDS.Dataverse.Sql.Transpilation;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Services.Query.Faithful;
 
 /// <summary>
-/// #2112: a query whose TOP (or FetchXML <c>top</c>) is satisfied is complete. Through the real engine and executor against
+/// #2112: a query whose TOP (or a FetchXML <c>top</c> run by the engine's scan) is satisfied is complete. Through the real engine and executor against
 /// <see cref="FakeDataverse"/>, which answers a <c>count</c>/<c>page</c> request like Dataverse (MoreRecords and a cookie
 /// when rows remain), the result reports no more records, no paging cookie and the page it read, after one request.
 /// </summary>
@@ -52,18 +56,32 @@ public class TopCompletenessTests
         Assert.Equal(1, result.PageNumber);
     }
 
-    [Fact]
-    public async Task FetchXmlTopBelowThePageSize_OneRequest_ReportsComplete()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // the TUI's prefetching scan
+    public async Task FetchXmlTopBelowThePageSize_ThroughTheEngineScan_OneRequest_ReportsComplete(bool prefetch)
     {
+        // A FetchXML top run by the query engine: the scan sends it as count with page 1, which Dataverse answers with
+        // MoreRecords and a cookie while rows remain. The executor here is the product's QueryExecutor over the fake.
+        const string fetchXml = "<fetch top=\"1\"><entity name=\"account\"><attribute name=\"accountnumber\" /><order attribute=\"accountnumber\" /></entity></fetch>";
         var dataverse = SelectFixture.Create();
-        var executor = dataverse.CreateQueryExecutor();
+        IQueryPlanNode root = new FetchXmlScanNode(fetchXml, "account", maxRows: 1);
+        if (prefetch)
+            root = new PrefetchScanNode(root);
+        var plan = new QueryPlanResult
+        {
+            RootNode = root,
+            FetchXml = fetchXml,
+            VirtualColumns = new Dictionary<string, VirtualColumnInfo>(),
+            EntityLogicalName = "account"
+        };
 
-        var result = await executor.ExecuteFetchXmlAsync(
-            "<fetch top=\"1\"><entity name=\"account\"><attribute name=\"accountnumber\" /><order attribute=\"accountnumber\" /></entity></fetch>");
+        var result = await new PlanExecutor().ExecuteAsync(plan, new QueryPlanContext(dataverse.CreateQueryExecutor()));
 
         Assert.Equal(new object?[] { "k1" }, FaithfulSelect.Column(result, "accountnumber"));
         Assert.Single(dataverse.FetchXml);
-        Assert.Contains("top=\"1\"", dataverse.FetchXml[0]);
+        Assert.Contains("count=\"1\"", dataverse.FetchXml[0]);
+        Assert.Contains("page=\"1\"", dataverse.FetchXml[0]);
         Assert.False(result.MoreRecords);
         Assert.Null(result.PagingCookie);
         Assert.Equal(1, result.PageNumber);
