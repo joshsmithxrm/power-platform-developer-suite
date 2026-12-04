@@ -237,7 +237,7 @@ public sealed class DmlExecuteNode : IQueryPlanNode
             progress: progress,
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        return (result.SuccessCount, result.FailureCount);
+        return Counts(result);
     }
 
     private async System.Threading.Tasks.Task<(long Success, long Failure)> ExecuteInsertSelectAsync(
@@ -293,7 +293,7 @@ public sealed class DmlExecuteNode : IQueryPlanNode
             progress: progress,
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        return (result.SuccessCount, result.FailureCount);
+        return Counts(result);
     }
 
     private async System.Threading.Tasks.Task<(long Success, long Failure)> ExecuteUpdateAsync(
@@ -339,7 +339,7 @@ public sealed class DmlExecuteNode : IQueryPlanNode
             progress: progress,
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        return (result.SuccessCount, result.FailureCount);
+        return Counts(result);
     }
 
     private async System.Threading.Tasks.Task<(long Success, long Failure)> ExecuteDeleteAsync(
@@ -374,7 +374,42 @@ public sealed class DmlExecuteNode : IQueryPlanNode
             progress: progress,
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        return (result.SuccessCount, result.FailureCount);
+        return Counts(result);
+    }
+
+    /// <summary>
+    /// The succeeded and failed counts of a statement whose every row was answered. When rows got no answer
+    /// (<see cref="BulkOperationResult.NotAttemptedCount"/>), the one-row summary cannot state them, so the statement
+    /// fails with <see cref="QueryErrorCode.DmlCancelled"/> (the cancellation cut a batch short) or
+    /// <see cref="QueryErrorCode.DmlIncomplete"/>, and a message giving all three counts. Rows that got no answer may or
+    /// may not have been written.
+    /// </summary>
+    private (long Success, long Failure) Counts(BulkOperationResult result)
+    {
+        if (result.NotAttemptedCount == 0)
+        {
+            return (result.SuccessCount, result.FailureCount);
+        }
+
+        var (statement, written) = Operation switch
+        {
+            DmlOperation.Insert => ("INSERT", "inserted"),
+            DmlOperation.Update => ("UPDATE", "updated"),
+            _ => ("DELETE", "deleted")
+        };
+
+        var counts =
+            $"{result.SuccessCount:N0} row(s) {written}, {result.FailureCount:N0} failed, and " +
+            $"{result.NotAttemptedCount:N0} got no answer from Dataverse: they may or may not have been {written}. " +
+            "Check those rows before running the statement again.";
+
+        throw result.WasCancelled
+            ? new QueryExecutionException(
+                QueryErrorCode.DmlCancelled,
+                $"The {statement} on {EntityLogicalName} was cancelled before every row was answered: {counts}")
+            : new QueryExecutionException(
+                QueryErrorCode.DmlIncomplete,
+                $"The {statement} on {EntityLogicalName} did not get an answer for every row: {counts}");
     }
 
     /// <summary>

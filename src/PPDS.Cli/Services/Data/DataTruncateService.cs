@@ -102,6 +102,13 @@ public sealed record DataTruncateResult
     /// <summary>Records that could not be deleted (each counted once).</summary>
     public int FailedCount { get; init; }
 
+    /// <summary>
+    /// Deletes that got no answer from Dataverse (a batch that timed out, for example): they may or may not have been
+    /// deleted, so they are in neither <see cref="DeletedCount"/> nor <see cref="FailedCount"/>. <see cref="RemainingCount"/>,
+    /// read after the run, says what is left.
+    /// </summary>
+    public int NotAttemptedCount { get; init; }
+
     /// <summary>The ids of the failed records the executor named, in the order they failed.</summary>
     public IReadOnlyList<Guid> FailedIds { get; init; } = Array.Empty<Guid>();
 
@@ -188,6 +195,7 @@ public sealed class DataTruncateService : IDataTruncateService
         var errors = new List<BulkOperationError>();
         var deleted = 0;
         var failedCount = 0;
+        var notAttempted = 0;
         var passes = 0;
         var page = 1;
         string? pagingCookie = null;
@@ -217,7 +225,7 @@ public sealed class DataTruncateService : IDataTruncateService
                     attempted.UnionWith(batch);
                     passes++;
 
-                    var processedBefore = deleted + failedCount;
+                    var processedBefore = deleted + failedCount + notAttempted;
                     var batchProgress = progress is null
                         ? null
                         : new Progress<DataverseProgressSnapshot>(snapshot => progress.ReportProgress(new ProgressSnapshot
@@ -243,6 +251,7 @@ public sealed class DataTruncateService : IDataTruncateService
 
                     deleted += result.SuccessCount;
                     failedCount += result.FailureCount;
+                    notAttempted += result.NotAttemptedCount;
                     errors.AddRange(result.Errors);
                     foreach (var error in result.Errors)
                     {
@@ -255,8 +264,8 @@ public sealed class DataTruncateService : IDataTruncateService
                     }
 
                     _logger.LogDebug(
-                        "Truncate pass {Pass} of {Entity}: {Deleted} deleted, {Failed} failed",
-                        passes, entity, result.SuccessCount, result.FailureCount);
+                        "Truncate pass {Pass} of {Entity}: {Deleted} deleted, {Failed} failed, {NotAttempted} no answer",
+                        passes, entity, result.SuccessCount, result.FailureCount, result.NotAttemptedCount);
 
                     // A pass in which every delete fails does not end the run: the next page starts after it, so the
                     // failed records cannot hide the ones after them, and the run still ends at the end of the table.
@@ -321,6 +330,7 @@ public sealed class DataTruncateService : IDataTruncateService
         {
             DeletedCount = deleted,
             FailedCount = failedCount,
+            NotAttemptedCount = notAttempted,
             FailedIds = failedIds,
             RemainingCount = remaining,
             Passes = passes,

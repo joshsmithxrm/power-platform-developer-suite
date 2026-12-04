@@ -407,6 +407,8 @@ The implementation ([`QueryHistoryService.cs:52-98`](../src/PPDS.Cli/Services/Hi
 | `FileNotFoundException` | History file missing | Return empty list |
 | `PpdsException(DmlBlocked)` | DML without WHERE clause | Block execution, tell user to add WHERE or use `ppds truncate` |
 | `PpdsException(DmlConfirmationRequired)` | Actual DML was requested without confirmation | Require `--confirm` for execution (CLI exit code 11); `--dry-run` previews without confirmation |
+| `PpdsException(DmlIncomplete)` | An INSERT, UPDATE or DELETE got no answer from Dataverse for some rows (for example a batch that timed out) | The statement fails instead of returning `affected_rows`/`failed_rows`; the message gives the rows written, failed and with no answer (those may or may not have been written). CLI exit code 1; check those rows before running it again |
+| `PpdsException(DmlCancelled)` | An INSERT, UPDATE or DELETE was cancelled before every row was answered (a run of one batch at a time; a cancelled parallel run throws a cancellation) | As for `DmlIncomplete`, with the message saying it was cancelled. CLI exit code 2 |
 | `PpdsException(TdsIncompatible)` | TDS requested but query can't use TDS | Fail with reason (DML, incompatible entity, unsupported feature) |
 | `PpdsException(TdsConnectionFailed)` | TDS endpoint disabled or unreachable | Fail with clear error, suggest disabling TDS mode |
 | Unknown environment label | `[LABEL].entity` where label not in `EnvironmentConfigStore` | Error: "No environment found matching label '{label}'" |

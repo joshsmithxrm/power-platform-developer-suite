@@ -434,6 +434,11 @@ public static class DeleteCommand
                 progress: progress,
                 cancellationToken: cancellationToken);
 
+            // A run of one batch at a time returns its partial counts when cancelled (a parallel run throws). Report it
+            // as a cancellation, with the counts so far, when the cancellation cut a batch short; a run whose every
+            // batch was answered before the cancellation arrived finished, and is reported as such.
+            var cancelled = result.WasCancelled;
+
             if (!globalOptions.IsJsonMode)
             {
                 Console.Error.WriteLine();
@@ -445,9 +450,11 @@ public static class DeleteCommand
             {
                 WriteJsonResult(new DeleteResult
                 {
-                    Success = result.IsSuccess,
+                    Success = result.IsSuccess && !cancelled,
+                    Cancelled = cancelled,
                     DeletedCount = result.SuccessCount,
                     FailedCount = result.FailureCount,
+                    NotAttemptedCount = result.NotAttemptedCount,
                     DurationMs = result.Duration.TotalMilliseconds,
                     Errors = result.Errors.Select(e => new DeleteErrorInfo
                     {
@@ -459,7 +466,12 @@ public static class DeleteCommand
             }
             else
             {
-                WriteTextResult(result);
+                WriteTextResult(result, cancelled);
+            }
+
+            if (cancelled)
+            {
+                return ExitCodes.Failure;
             }
 
             return result.IsSuccess ? ExitCodes.Success : ExitCodes.PartialSuccess;
@@ -492,15 +504,20 @@ public static class DeleteCommand
         }
     }
 
-    private static void WriteTextResult(BulkOperationResult result)
+    private static void WriteTextResult(BulkOperationResult result, bool cancelled)
     {
-        Console.Error.WriteLine("Delete complete");
+        Console.Error.WriteLine(cancelled ? "Delete cancelled." : "Delete complete");
         Console.Error.WriteLine();
         Console.Error.WriteLine($"  Deleted: {result.SuccessCount:N0}");
 
         if (result.FailureCount > 0)
         {
             Console.Error.WriteLine($"  Failed: {result.FailureCount:N0}");
+        }
+
+        if (result.NotAttemptedCount > 0)
+        {
+            Console.Error.WriteLine($"  No answer: {result.NotAttemptedCount:N0} (Dataverse did not answer for these records; they may or may not have been deleted)");
         }
 
         Console.Error.WriteLine($"  Duration: {result.Duration:mm\\:ss\\.fff}");
@@ -559,10 +576,12 @@ public static class DeleteCommand
     private sealed class DeleteResult
     {
         public bool Success { get; init; }
+        public bool Cancelled { get; init; }
         public bool DryRun { get; init; }
         public int RecordCount { get; init; }
         public int DeletedCount { get; init; }
         public int FailedCount { get; init; }
+        public int NotAttemptedCount { get; init; }
         public double DurationMs { get; init; }
         public List<Guid>? RecordIds { get; init; }
         public List<DeleteErrorInfo>? Errors { get; init; }

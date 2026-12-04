@@ -61,6 +61,7 @@ namespace PPDS.Migration.Import
             var stopwatch = Stopwatch.StartNew();
             var totalUpdated = 0;
             var totalFailures = 0;
+            var totalNotAttempted = 0;
             var skipUnresolved = context.Options.SkipUnresolvedLookups;
             var unresolvedErrors = new List<MigrationError>();
             var pending = new List<(string EntityName, string FieldList, List<Entity> Updates)>();
@@ -192,29 +193,42 @@ namespace PPDS.Migration.Import
                 });
 
                 // Execute updates (bulk or individual based on entity support)
-                var (successCount, failureCount) = await ExecuteUpdatesAsync(
+                var (successCount, failureCount, notAttemptedCount) = await ExecuteUpdatesAsync(
                     entityName, updates, fieldList, context, cancellationToken).ConfigureAwait(false);
 
                 totalUpdated += successCount;
                 totalFailures += failureCount;
+                totalNotAttempted += notAttemptedCount;
+
+                if (notAttemptedCount > 0)
+                {
+                    context.Progress.Report(new ProgressEventArgs
+                    {
+                        Phase = MigrationPhase.ProcessingDeferredFields,
+                        Entity = entityName,
+                        Message = $"{notAttemptedCount:N0} deferred lookup update(s) got no answer from Dataverse; " +
+                                  "they may or may not have been applied"
+                    });
+                }
 
                 // Note: Final progress is already reported by ExecuteUpdatesAsync/ExecuteIndividualUpdatesAsync
                 // Don't report again here to avoid duplicate completion lines
             }
 
             stopwatch.Stop();
-            _logger?.LogInformation("Updated {Count} deferred field records in {Duration}ms",
-                totalUpdated, stopwatch.ElapsedMilliseconds);
+            _logger?.LogInformation("Updated {Count} deferred field records ({NotAttempted} with no answer) in {Duration}ms",
+                totalUpdated, totalNotAttempted, stopwatch.ElapsedMilliseconds);
 
             // Errors holds only the records that failed because of an unresolved lookup;
             // FailureCount also counts updates Dataverse rejected.
             var failures = totalFailures + unresolvedErrors.Count;
             return new PhaseResult
             {
-                Success = failures == 0 || context.Options.ContinueOnError,
-                RecordsProcessed = totalUpdated + failures,
+                Success = (failures == 0 || context.Options.ContinueOnError) && totalNotAttempted == 0,
+                RecordsProcessed = totalUpdated + failures + totalNotAttempted,
                 SuccessCount = totalUpdated,
                 FailureCount = failures,
+                NotAttemptedCount = totalNotAttempted,
                 Duration = stopwatch.Elapsed,
                 Errors = unresolvedErrors
             };
@@ -243,7 +257,7 @@ namespace PPDS.Migration.Import
             }
         }
 
-        private async Task<(int SuccessCount, int FailureCount)> ExecuteUpdatesAsync(
+        private async Task<(int SuccessCount, int FailureCount, int NotAttemptedCount)> ExecuteUpdatesAsync(
             string entityName,
             List<Entity> updates,
             string fieldList,
@@ -279,7 +293,7 @@ namespace PPDS.Migration.Import
                 progressAdapter,
                 cancellationToken).ConfigureAwait(false);
 
-            return (result.SuccessCount, result.FailureCount);
+            return (result.SuccessCount, result.FailureCount, result.NotAttemptedCount);
         }
 
         private async Task<BulkOperationResult> ExecuteIndividualUpdatesAsync(

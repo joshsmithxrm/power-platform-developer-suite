@@ -23,7 +23,11 @@ public static class UpdateCommand
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
 
-    public static Command Create()
+    public static Command Create() => Create(null);
+
+    /// <summary>Creates the command; tests pass <paramref name="providerFactory"/> to supply the services.</summary>
+    internal static Command Create(
+        Func<string?, string?, GlobalOptionValues, CancellationToken, Task<ServiceProvider>>? providerFactory)
     {
         var entityOption = new Option<string>("--entity", "-e")
         {
@@ -232,7 +236,7 @@ public static class UpdateCommand
                 force, dryRun, limit, batchSize,
                 bypassPlugins, bypassFlows, continueOnError,
                 profile, environment, globalOptions,
-                cancellationToken);
+                cancellationToken, providerFactory);
         });
 
         return command;
@@ -257,7 +261,8 @@ public static class UpdateCommand
         string? profileName,
         string? environment,
         GlobalOptionValues globalOptions,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<string?, string?, GlobalOptionValues, CancellationToken, Task<ServiceProvider>>? providerFactory = null)
     {
         try
         {
@@ -267,13 +272,15 @@ public static class UpdateCommand
                 Console.Error.WriteLine("Connecting to Dataverse...");
             }
 
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
-                profileName,
-                environment,
-                globalOptions.Verbose,
-                globalOptions.Debug,
-                ProfileServiceFactory.DefaultDeviceCodeCallback,
-                cancellationToken);
+            await using var serviceProvider = providerFactory is null
+                ? await ProfileServiceFactory.CreateFromProfilesAsync(
+                    profileName,
+                    environment,
+                    globalOptions.Verbose,
+                    globalOptions.Debug,
+                    ProfileServiceFactory.DefaultDeviceCodeCallback,
+                    cancellationToken)
+                : await providerFactory(profileName, environment, globalOptions, cancellationToken);
 
             if (!globalOptions.IsJsonMode)
             {
@@ -464,6 +471,11 @@ public static class UpdateCommand
                 progress: progress,
                 cancellationToken: cancellationToken);
 
+            // A run of one batch at a time returns its partial counts when cancelled (a parallel run throws). Report it
+            // as a cancellation, with the counts so far, when the cancellation cut a batch short; a run whose every
+            // batch was answered before the cancellation arrived finished, and is reported as such.
+            var cancelled = result.WasCancelled;
+
             if (!globalOptions.IsJsonMode)
             {
                 Console.Error.WriteLine();
@@ -475,9 +487,11 @@ public static class UpdateCommand
             {
                 WriteJsonResult(new UpdateResult
                 {
-                    Success = result.IsSuccess,
+                    Success = result.IsSuccess && !cancelled,
+                    Cancelled = cancelled,
                     UpdatedCount = result.SuccessCount,
                     FailedCount = result.FailureCount,
+                    NotAttemptedCount = result.NotAttemptedCount,
                     DurationMs = result.Duration.TotalMilliseconds,
                     Errors = result.Errors.Select(e => new UpdateErrorInfo
                     {
@@ -489,7 +503,12 @@ public static class UpdateCommand
             }
             else
             {
-                WriteTextResult(result);
+                WriteTextResult(result, cancelled);
+            }
+
+            if (cancelled)
+            {
+                return ExitCodes.Failure;
             }
 
             return result.IsSuccess ? ExitCodes.Success : ExitCodes.PartialSuccess;
@@ -767,15 +786,20 @@ public static class UpdateCommand
         return values;
     }
 
-    private static void WriteTextResult(BulkOperationResult result)
+    private static void WriteTextResult(BulkOperationResult result, bool cancelled)
     {
-        Console.Error.WriteLine("Update complete");
+        Console.Error.WriteLine(cancelled ? "Update cancelled." : "Update complete");
         Console.Error.WriteLine();
         Console.Error.WriteLine($"  Updated: {result.SuccessCount:N0}");
 
         if (result.FailureCount > 0)
         {
             Console.Error.WriteLine($"  Failed: {result.FailureCount:N0}");
+        }
+
+        if (result.NotAttemptedCount > 0)
+        {
+            Console.Error.WriteLine($"  No answer: {result.NotAttemptedCount:N0} (Dataverse did not answer for these records; they may or may not have been updated)");
         }
 
         Console.Error.WriteLine($"  Duration: {result.Duration:mm\\:ss\\.fff}");
@@ -834,10 +858,12 @@ public static class UpdateCommand
     private sealed class UpdateResult
     {
         public bool Success { get; init; }
+        public bool Cancelled { get; init; }
         public bool DryRun { get; init; }
         public int RecordCount { get; init; }
         public int UpdatedCount { get; init; }
         public int FailedCount { get; init; }
+        public int NotAttemptedCount { get; init; }
         public double DurationMs { get; init; }
         public List<Guid>? RecordIds { get; init; }
         public List<UpdateErrorInfo>? Errors { get; init; }

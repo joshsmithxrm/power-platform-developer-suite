@@ -254,6 +254,8 @@ namespace PPDS.Migration.Progress
                 RecordsImported = result.RecordsImported,
                 RecordsUpdated = result.RecordsUpdated,
                 RecordsFailed = _errorCount,
+                RecordsNotAttempted = result.RecordsNotAttempted > 0 ? result.RecordsNotAttempted : null,
+                DeferredUpdatesNotAttempted = result.DeferredUpdatesNotAttempted > 0 ? result.DeferredUpdatesNotAttempted : null,
                 RelationshipsProcessed = result.RelationshipsProcessed > 0 ? result.RelationshipsProcessed : null,
                 RelationshipsFailed = result.RelationshipsFailed > 0 ? result.RelationshipsFailed : null,
                 RecordsPerSecond = result.RecordsPerSecond,
@@ -266,6 +268,7 @@ namespace PPDS.Migration.Progress
                         RecordCount = er.RecordCount,
                         SuccessCount = er.SuccessCount,
                         FailureCount = er.FailureCount,
+                        NotAttemptedCount = er.NotAttemptedCount > 0 ? er.NotAttemptedCount : null,
                         CreatedCount = er.CreatedCount,
                         UpdatedCount = er.UpdatedCount,
                         Duration = er.Duration,
@@ -310,7 +313,11 @@ namespace PPDS.Migration.Progress
 
             // Log completion to progress log
             var status = result.Success ? "completed successfully" : "completed with errors";
-            LogProgress($"Import {status}. Duration: {result.Duration:hh\\:mm\\:ss}, Imported: {result.RecordsImported:N0}, Failed: {_errorCount:N0}");
+            var noAnswer = result.RecordsNotAttempted + result.DeferredUpdatesNotAttempted;
+            var noAnswerText = noAnswer > 0
+                ? $", No answer (may or may not have been written): {noAnswer:N0}"
+                : string.Empty;
+            LogProgress($"Import {status}. Duration: {result.Duration:hh\\:mm\\:ss}, Imported: {result.RecordsImported:N0}, Failed: {_errorCount:N0}{noAnswerText}");
         }
 
         /// <summary>
@@ -427,6 +434,12 @@ namespace PPDS.Migration.Progress
             [JsonPropertyName("recordsFailed")]
             public int RecordsFailed { get; set; }
 
+            [JsonPropertyName("recordsNotAttempted")]
+            public int? RecordsNotAttempted { get; set; }
+
+            [JsonPropertyName("deferredUpdatesNotAttempted")]
+            public int? DeferredUpdatesNotAttempted { get; set; }
+
             [JsonPropertyName("relationshipsProcessed")]
             public int? RelationshipsProcessed { get; set; }
 
@@ -525,6 +538,9 @@ namespace PPDS.Migration.Progress
 
             [JsonPropertyName("failureCount")]
             public int FailureCount { get; set; }
+
+            [JsonPropertyName("notAttemptedCount")]
+            public int? NotAttemptedCount { get; set; }
 
             [JsonPropertyName("createdCount")]
             public int? CreatedCount { get; set; }

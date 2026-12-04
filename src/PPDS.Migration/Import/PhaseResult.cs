@@ -31,6 +31,12 @@ namespace PPDS.Migration.Import
         public int FailureCount { get; init; }
 
         /// <summary>
+        /// Gets or sets the number of records sent to Dataverse in this phase that got no answer: they may or may not
+        /// have been written, and are counted neither in <see cref="SuccessCount"/> nor in <see cref="FailureCount"/>.
+        /// </summary>
+        public int NotAttemptedCount { get; init; }
+
+        /// <summary>
         /// Gets or sets the duration of this phase.
         /// </summary>
         public TimeSpan Duration { get; init; }
