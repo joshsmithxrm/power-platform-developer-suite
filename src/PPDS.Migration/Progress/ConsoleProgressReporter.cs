@@ -202,10 +202,23 @@ namespace PPDS.Migration.Progress
             // Only show when failures exist to avoid confusion from deferred field/M2M counts inflating SuccessCount
             if (result.SourceRecordCount.HasValue && result.FailureCount > 0)
             {
-                // Exclude M2M relationship failures — SourceRecordCount only covers entity records
-                var entityFailureCount = result.FailureCount - result.RelationshipsFailed.GetValueOrDefault();
+                // Exclude M2M relationship failures — SourceRecordCount only covers entity records.
+                // Exclude unresolved-lookup failures too: those records were written, without their deferred lookups.
+                var entityFailureCount = result.FailureCount
+                    - result.RelationshipsFailed.GetValueOrDefault()
+                    - result.UnresolvedLookupFailures.GetValueOrDefault();
                 var importedCount = result.SourceRecordCount.Value - entityFailureCount;
                 Console.Error.WriteLine($"        Source: {result.SourceRecordCount.Value:N0} | Imported: {importedCount:N0} | Failed: {entityFailureCount:N0}");
+            }
+
+            if (result.UnresolvedLookupFailures.GetValueOrDefault() > 0)
+            {
+                Console.Error.WriteLine($"    {result.UnresolvedLookupFailures:N0} record(s) failed on an unresolved lookup: none of their deferred lookups was set");
+            }
+
+            if (result.UnresolvedLookupsSkipped.GetValueOrDefault() > 0)
+            {
+                Console.Error.WriteLine($"    {result.UnresolvedLookupsSkipped:N0} unresolved lookup(s) left unset");
             }
 
             // Show created/updated breakdown for upsert operations

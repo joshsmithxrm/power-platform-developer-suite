@@ -9,7 +9,7 @@ import { showErrorWithReport } from '../utils/errorNotify.js';
 import { queryDefaultTop } from '../utils/config.js';
 import {
     type DmlConfirmation, type DmlConfirmationOptions, type DmlTarget, UNCONFIRMED_DML_SAFETY, confirmDmlExecution, describeCancelledConfirmedError, describeDmlFailure,
-    dmlMayHaveApplied, dmlRefusalMessage, dmlServerMessage, dmlWriteTargets, isDmlConfirmationRequired,
+    describeUnshownConfirmedResult, dmlMayHaveApplied, dmlRefusalMessage, dmlServerMessage, dmlWriteTargets, isDmlConfirmationRequired,
     CANCEL_PENDING, CANCEL_PENDING_CONFIRMED, CANCEL_PENDING_LOCAL, DML_SUBMITTED_MAY_HAVE_APPLIED as SUBMITTED_MAY_HAVE_APPLIED,
 } from '../utils/dmlSafety.js';
 
@@ -35,6 +35,16 @@ interface CapturedQueryTarget extends DmlTarget {
 
 const AUTH_RETRY_NOTICE = 'An earlier confirmed attempt of this statement failed with an authentication error after it was submitted, '
     + 'so it may have partly applied. Check the data before confirming it again.';
+
+/**
+ * Who an execution's answer belongs to when it arrives: still the panel's current execution, or
+ * not (a newer execution replaced it, the panel was closed, or the panel's environment or profile
+ * changed while it ran). Only a current answer updates panel state or posts its result.
+ */
+type AnswerOwner = 'current' | 'replaced' | 'closed' | 'switched';
+
+const SWITCHED_NOT_SHOWN = 'Not shown: the panel\'s environment or profile changed while this query was running. Run it again for the current environment.';
+const SWITCHED_PAGE_NOT_SHOWN = 'Not shown: the panel\'s environment or profile changed while the next page was loading. Run the query again for the current environment.';
 
 export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryPanelHostToWebview> {
     private static instances: QueryPanel[] = [];
@@ -272,11 +282,14 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
             case 'requestEnvironmentList': {
                 const env = await showContextPicker(this.daemon, this.profileName, this.environmentUrl);
                 if (env) {
+                    const before = this.captureTarget();
                     this.profileName = env.profileName;
                     this.profileIdentity = undefined;
                     this.environmentUrl = env.url;
                     this.environmentDisplayName = env.displayName;
                     this.environmentType = env.type;
+                    // An answer for the previous target must not land on the new one (#1662).
+                    if (!QueryPanel.sameTarget(before, this.captureTarget())) this.invalidateRequests();
                     try {
                         const config = await this.daemon.envConfigGet(env.url);
                         this.environmentColor = config.resolvedColor ?? null;
@@ -438,6 +451,13 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
         const target = confirmedTarget ?? this.captureTarget();
         const request = { environmentUrl: target.environmentUrl, profileName: target.profileName, profileIdentity: target.profileIdentity };
         this.activeExecution = { token, confirmed: isConfirmed, awaitingDaemon: true };
+        const sameTarget = this.captureEnvironment();
+        const owner = (): AnswerOwner => {
+            if (this.abortSignal.aborted) return 'closed';
+            if (this.queryCts?.token !== token) return 'replaced';
+            return sameTarget() ? 'current' : 'switched';
+        };
+        const targetName = target.environmentName || target.environmentUrl || 'the previous environment';
 
         try {
             this.postMessage({ command: 'executionStarted' });
@@ -449,6 +469,13 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
                 result = await this.daemon.queryFetch({ fetchXml: sql, top: defaultTop, ...request }, token);
             } else {
                 result = await this.daemon.querySql({ sql, top: defaultTop, useTds: tds, ...request, dmlSafety: { isConfirmed } }, token);
+            }
+            // A late answer never posts its result or updates panel state (#1662); the answer to a
+            // confirmed request still says what happened to the statement.
+            const answeredFor = owner();
+            if (answeredFor !== 'current') {
+                this.reportUnshownResult(answeredFor, isConfirmed ? result : undefined, targetName);
+                return;
             }
             this.lastSql = sql;
             this.lastUseTds = tds;
@@ -473,19 +500,41 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
         } catch (error) {
             // The daemon has answered: a cancel from here on has no request of this execution to wait for.
             if (this.activeExecution?.token === token) this.activeExecution.awaitingDaemon = false;
-            if (token.isCancellationRequested) {
-                // A newer execution replaced this one: it owns the webview state now. A confirmed
-                // request that was replaced still says it was submitted, in a separate notice.
-                // The daemon's answer is read: it can show the request was rejected before execution.
-                if (this.queryCts?.token !== token) {
-                    if (isConfirmed) void vscode.window.showWarningMessage(`Data Explorer: ${describeCancelledConfirmedError(error, 'A newer execution replaced it.')}`);
-                    return;
-                }
+            const answeredFor = owner();
+            if (answeredFor === 'replaced' || answeredFor === 'closed') {
+                // A newer execution owns the webview state now, or there is no webview. Both cancelled
+                // this request. A confirmed request still says it was submitted, in a separate notice;
+                // the daemon's answer is read: it can show the request was rejected before execution.
                 if (isConfirmed) {
-                    this.postMessage({ command: 'queryError', error: describeCancelledConfirmedError(error) });
+                    const note = answeredFor === 'replaced'
+                        ? `It was sent to ${targetName}; a newer execution replaced it.`
+                        : `It was sent to ${targetName}; the Data Explorer panel was closed.`;
+                    void vscode.window.showWarningMessage(`Data Explorer: ${describeCancelledConfirmedError(error, note)}`);
+                }
+                return;
+            }
+            // Said whenever the answer to a confirmed request is shown under a target it did not run on.
+            const switchedNote = `This answer is for ${targetName}: the panel's environment or profile changed while the confirmed statement ran.`;
+            if (token.isCancellationRequested) {
+                if (isConfirmed) {
+                    const text = describeCancelledConfirmedError(error);
+                    this.postMessage({ command: 'queryError', error: answeredFor === 'switched' ? `${text}\n${switchedNote}` : text });
                 } else {
                     this.postMessage({ command: 'queryCancelled' });
                 }
+                return;
+            }
+            if (answeredFor === 'switched') {
+                // The webview still shows this execution, now under another target: end it without
+                // the answer's data, retry or confirmation. A confirmed request still says what
+                // happened to it.
+                const refusal = dmlRefusalMessage(error);
+                const msg = error instanceof Error ? error.message : String(error);
+                const outcome = refusal ?? `${msg}${dmlMayHaveApplied(error) ? `\n${SUBMITTED_MAY_HAVE_APPLIED}` : ''}`;
+                this.postMessage({
+                    command: 'queryError',
+                    error: isConfirmed ? `${outcome}\n${switchedNote}` : SWITCHED_NOT_SHOWN,
+                });
                 return;
             }
 
@@ -533,6 +582,30 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
         } finally {
             if (this.activeExecution?.token === token) this.activeExecution = undefined;
         }
+    }
+
+    /**
+     * A result arrived for an execution that is no longer the panel's current one. Its data is never
+     * posted and panel state is not touched. The result of a confirmed request (`confirmedResult`)
+     * still says what happened to the statement: in the webview when it still shows this execution
+     * (the target changed), otherwise in a notification. A replaced or closed unconfirmed query ends
+     * silently; a switched one ends its view with a "not shown" message.
+     */
+    private reportUnshownResult(owner: Exclude<AnswerOwner, 'current'>, confirmedResult: QueryResultResponse | undefined, targetName: string): void {
+        if (owner === 'switched') {
+            this.postMessage({
+                command: 'queryError',
+                error: confirmedResult
+                    ? describeUnshownConfirmedResult(confirmedResult, `It ran on ${targetName}; its result is not shown because the panel's environment or profile changed while it ran.`)
+                    : SWITCHED_NOT_SHOWN,
+            });
+            return;
+        }
+        if (!confirmedResult) return;
+        const note = owner === 'replaced'
+            ? `It ran on ${targetName}; a newer execution replaced it, so its result is not shown.`
+            : `It ran on ${targetName}; the Data Explorer panel was closed, so its result is not shown.`;
+        void vscode.window.showWarningMessage(`Data Explorer: ${describeUnshownConfirmedResult(confirmedResult, note)}`);
     }
 
     /** Asks for one confirmation for `sql` on `target`, then sends the one confirmed request for that pair. */
@@ -638,6 +711,16 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
             this.postMessage({ command: 'queryError', error: 'Load More is not available for the result of a DML statement. Run a SELECT to page through records.' });
             return;
         }
+        // A page is part of the last execution: a newer execution or a target change makes it late (#1662).
+        const execution = this.queryCts?.token;
+        const sameTarget = this.captureEnvironment();
+        /** True when the page may still be shown; otherwise ends the webview's wait as needed and returns false. */
+        const stillWanted = (): boolean => {
+            if (this.abortSignal.aborted || this.queryCts?.token !== execution) return false;
+            if (sameTarget()) return true;
+            this.postMessage({ command: 'queryError', error: SWITCHED_PAGE_NOT_SHOWN });
+            return false;
+        };
         try {
             this.postMessage({ command: 'executionStarted' });
 
@@ -660,6 +743,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
                     dmlSafety: { ...UNCONFIRMED_DML_SAFETY },
                 });
             }
+            if (!stillWanted()) return;
 
             if (this.allRecords.length + result.records.length > QueryPanel.MAX_CLIENT_RECORDS) {
                 this.postMessage({
@@ -673,6 +757,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
             this.allRecords.push(...result.records);
             this.postMessage({ command: 'appendResults', data: result });
         } catch (error) {
+            if (!stillWanted()) return;
             const msg = error instanceof Error ? error.message : String(error);
             this.postMessage({ command: 'queryError', error: msg });
         }
