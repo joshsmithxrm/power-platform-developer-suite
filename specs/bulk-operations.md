@@ -123,7 +123,7 @@ The bulk operations system provides high-throughput data manipulation using Data
 
 1. **Standard tables**: Use `ExecuteMultiple` with individual `DeleteRequest` (no native bulk delete)
 2. **Elastic tables**: Use native `DeleteMultiple` API
-3. **ContinueOnError**: For standard tables, controls `ExecuteMultipleSettings.ContinueOnError`
+3. **ContinueOnError**: For standard tables, controls `ExecuteMultipleSettings.ContinueOnError`. When it is off, Dataverse stops a batch at its first fault and the requests after it get no response; they are counted in `NotAttemptedCount`, never as succeeded
 
 ### Constraints
 
@@ -190,9 +190,11 @@ public record BulkOperationResult
 {
     public int SuccessCount { get; init; }
     public int FailureCount { get; init; }
+    public int NotAttemptedCount { get; init; }  // No answer received; Success + Failure + NotAttempted = input count
     public IReadOnlyList<BulkOperationError> Errors { get; init; }
     public TimeSpan Duration { get; init; }
-    public bool IsSuccess => FailureCount == 0;
+    public bool IsSuccess => FailureCount == 0 && NotAttemptedCount == 0;
+    public int TotalCount => SuccessCount + FailureCount;  // Answered records only
     public IReadOnlyList<Guid>? CreatedIds { get; init; }  // Create only
     public int? CreatedCount { get; init; }  // Upsert only
     public int? UpdatedCount { get; init; }  // Upsert only
@@ -299,7 +301,9 @@ Each diagnostic includes a `Suggestion` field with resolution guidance.
 | Single record | Execute as single-item batch |
 | All fail (elastic) | Return with all errors, FailureCount = Total |
 | Batch fails (standard) | Entire batch counts as failure |
-| Cancellation during batch | Return partial results |
+| Fault with ContinueOnError off (standard delete) | The faulted record fails; the records after it in the batch have no response and count as `NotAttemptedCount` |
+| Cancellation during batch (sequential) | Return partial results; the records of the cancelled batch and of the batches after it count as `NotAttemptedCount` |
+| Cancellation (parallel) | `OperationCanceledException` is thrown |
 
 ---
 

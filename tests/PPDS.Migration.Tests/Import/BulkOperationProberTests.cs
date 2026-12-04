@@ -443,6 +443,20 @@ public class BulkOperationProberTests
     }
 
     [Fact]
+    public void MergeBulkResults_KeepsTheNotAttemptedCount()
+    {
+        // The remaining records were cancelled before an answer arrived (#1944).
+        var probe = new BulkOperationResult { SuccessCount = 1 };
+        var remaining = new BulkOperationResult { SuccessCount = 2, NotAttemptedCount = 4 };
+
+        var merged = BulkOperationProber.MergeBulkResults(probe, remaining);
+
+        merged.SuccessCount.Should().Be(3);
+        merged.NotAttemptedCount.Should().Be(4);
+        merged.IsSuccess.Should().BeFalse();
+    }
+
+    [Fact]
     public void MergeBulkResults_AdjustsErrorIndices()
     {
         // Arrange

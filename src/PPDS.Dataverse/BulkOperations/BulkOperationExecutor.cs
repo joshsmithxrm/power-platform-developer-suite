@@ -927,11 +927,13 @@ namespace PPDS.Dataverse.BulkOperations
                         "{Operation} batch canceled. Entity: {Entity}, BatchSize: {BatchSize}",
                         operationName, entityLogicalName, batch.Count);
 
-                    // Return empty result - the batch wasn't processed, not failed
+                    // No answer arrived for any record of the batch: count them as not attempted, neither
+                    // succeeded nor failed. A batch already sent may have run; its outcome is not known.
                     return new BulkOperationResult
                     {
                         SuccessCount = 0,
                         FailureCount = 0,
+                        NotAttemptedCount = batch.Count,
                         Errors = Array.Empty<BulkOperationError>(),
                         Duration = TimeSpan.Zero
                     };
@@ -1307,12 +1309,19 @@ namespace PPDS.Dataverse.BulkOperations
 
             var errors = new List<BulkOperationError>();
             var successCount = 0;
+            var notAttemptedCount = 0;
 
             for (int i = 0; i < batch.Count; i++)
             {
                 var itemResponse = response.Responses.FirstOrDefault(r => r.RequestIndex == i);
 
-                if (itemResponse?.Fault != null)
+                if (itemResponse == null)
+                {
+                    // ReturnResponses is on, so every request Dataverse ran has a response item. A request without
+                    // one was not run: with ContinueOnError off, Dataverse stops the batch at its first fault.
+                    notAttemptedCount++;
+                }
+                else if (itemResponse.Fault != null)
                 {
                     errors.Add(new BulkOperationError
                     {
@@ -1328,10 +1337,19 @@ namespace PPDS.Dataverse.BulkOperations
                 }
             }
 
+            if (notAttemptedCount > 0)
+            {
+                _logger.LogWarning(
+                    "DeleteMultiple (standard) batch stopped at its first fault. Entity: {Entity}, Deleted: {Deleted}, " +
+                    "Failed: {Failed}, NotAttempted: {NotAttempted}",
+                    entityLogicalName, successCount, errors.Count, notAttemptedCount);
+            }
+
             return new BulkOperationResult
             {
                 SuccessCount = successCount,
                 FailureCount = errors.Count,
+                NotAttemptedCount = notAttemptedCount,
                 Errors = errors,
                 Duration = TimeSpan.Zero
             };
@@ -1515,6 +1533,7 @@ namespace PPDS.Dataverse.BulkOperations
             var allCreatedIds = new ConcurrentBag<Guid>();
             var successCount = 0;
             var failureCount = 0;
+            var notAttemptedCount = 0;
             var createdCount = 0;
             var updatedCount = 0;
             var hasUpsertCounts = 0; // 0 = false, 1 = true (for thread-safe flag)
@@ -1553,6 +1572,7 @@ namespace PPDS.Dataverse.BulkOperations
                     // Aggregate results (thread-safe)
                     Interlocked.Add(ref successCount, batchResult.SuccessCount);
                     Interlocked.Add(ref failureCount, batchResult.FailureCount);
+                    Interlocked.Add(ref notAttemptedCount, batchResult.NotAttemptedCount);
 
                     foreach (var error in ToInputPositions(batchResult.Errors, inputOffset))
                         allErrors.Add(error);
@@ -1583,6 +1603,7 @@ namespace PPDS.Dataverse.BulkOperations
             {
                 SuccessCount = successCount,
                 FailureCount = failureCount,
+                NotAttemptedCount = notAttemptedCount,
                 Errors = allErrors.OrderBy(e => e.Index).ToList(),
                 Duration = TimeSpan.Zero,
                 CreatedIds = allCreatedIds.Count > 0 ? allCreatedIds.ToList() : null,
@@ -1607,6 +1628,7 @@ namespace PPDS.Dataverse.BulkOperations
             var allErrors = new List<BulkOperationError>();
             var allCreatedIds = new List<Guid>();
             var successCount = 0;
+            var notAttemptedCount = 0;
             int? createdCount = null;
             int? updatedCount = null;
 
@@ -1624,6 +1646,7 @@ namespace PPDS.Dataverse.BulkOperations
                 }
 
                 successCount += batchResult.SuccessCount;
+                notAttemptedCount += batchResult.NotAttemptedCount;
                 allErrors.AddRange(ToInputPositions(batchResult.Errors, inputOffset));
 
                 if (batchResult.CreatedIds != null)
@@ -1649,6 +1672,7 @@ namespace PPDS.Dataverse.BulkOperations
             {
                 SuccessCount = successCount,
                 FailureCount = allErrors.Count,
+                NotAttemptedCount = notAttemptedCount,
                 Errors = allErrors,
                 Duration = TimeSpan.Zero,
                 CreatedIds = allCreatedIds.Count > 0 ? allCreatedIds : null,

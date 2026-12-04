@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `UserMappingGenerator.GenerateAsync` no longer maps a source user whose Azure AD Object ID, or else domain name, matches more than one enabled target user: before, it kept one of the matching target users in no defined order, and two target users with the same Azure AD Object ID made it throw `ArgumentException`. Such a user is now in the new `UserMappingResult.AmbiguousUsers` (`UserMappingAmbiguity`: the source user, the key that matched and the candidates), and in neither `Mappings` nor `UnmappedUsers`. Domain names are now compared ignoring surrounding white space as well as case, and a blank domain name matches nothing. `UserInfo` gains `BusinessUnitId` and `BusinessUnitName`, read with the users (the user query now also asks for `businessunitid`). The API changes are additions (#2019).
+- `BulkOperationProber.MergeBulkResults` carries the new `BulkOperationResult.NotAttemptedCount` of both results into the merged result, so records that got no answer are not dropped from the counts (#1944).
 - `MigrationError.RecordIndex` (and `recordIndex` in the import error report) for a record that failed in bulk import is its position among the entity's records sent for import, also when the records went in more than one batch or were grouped by owner for impersonation. Before, it was the position within the record's batch (#1946).
 
 ## [1.2.2] - 2026-10-30

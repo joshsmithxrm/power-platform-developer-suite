@@ -19,6 +19,19 @@ namespace PPDS.Dataverse.BulkOperations
         public int FailureCount { get; init; }
 
         /// <summary>
+        /// Gets the number of records for which no answer was received, counted neither as succeeded nor as failed.
+        /// </summary>
+        /// <remarks>
+        /// Two cases give such records. With <see cref="BulkOperationOptions.ContinueOnError"/> off, Dataverse stops a
+        /// batch at its first fault and does not run the requests after it, so they have no response. When a batch is
+        /// cancelled or times out before its answer arrives, none of its records has a response; for a batch that was
+        /// already sent, the outcome of its records is not known.
+        /// For a result returned by <see cref="BulkOperationExecutor"/>, <see cref="SuccessCount"/> +
+        /// <see cref="FailureCount"/> + <see cref="NotAttemptedCount"/> is the number of records passed to the operation.
+        /// </remarks>
+        public int NotAttemptedCount { get; init; }
+
+        /// <summary>
         /// Gets the errors that occurred during the operation.
         /// </summary>
         public IReadOnlyList<BulkOperationError> Errors { get; init; } = Array.Empty<BulkOperationError>();
@@ -29,12 +42,14 @@ namespace PPDS.Dataverse.BulkOperations
         public TimeSpan Duration { get; init; }
 
         /// <summary>
-        /// Gets a value indicating whether all operations succeeded.
+        /// Gets a value indicating whether all operations succeeded: none failed and none went unanswered
+        /// (<see cref="NotAttemptedCount"/>).
         /// </summary>
-        public bool IsSuccess => FailureCount == 0;
+        public bool IsSuccess => FailureCount == 0 && NotAttemptedCount == 0;
 
         /// <summary>
-        /// Gets the total number of operations attempted.
+        /// Gets the total number of operations attempted and answered (<see cref="SuccessCount"/> plus
+        /// <see cref="FailureCount"/>); it does not include <see cref="NotAttemptedCount"/>.
         /// </summary>
         public int TotalCount => SuccessCount + FailureCount;
 

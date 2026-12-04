@@ -26,7 +26,8 @@ namespace PPDS.Tests.Shared;
 /// For CreateMultiple, UpdateMultiple and UpsertMultiple a failing record fails its whole request with a
 /// non-retryable fault, as on a standard table, unless <see cref="PerRecordFaults"/> is set: then the fault carries
 /// <c>Plugin.BulkApiErrorDetails</c> naming only the failing records, as on an elastic table. Standard deletes
-/// answer per request inside ExecuteMultiple; elastic deletes use the same error details.
+/// answer per request inside ExecuteMultiple, and with ContinueOnError off stop at the first fault, leaving the requests
+/// after it without a response; elastic deletes use the same error details. A cancelled token stops a request.
 /// </remarks>
 internal sealed class FakeBulkDataverse
 {
@@ -40,7 +41,12 @@ internal sealed class FakeBulkDataverse
         Pool.Setup(p => p.Statistics).Returns(new PoolStatistics());
         Pool
             .Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(() => CreateClient());
+            .Returns((DataverseClientOptions? _, string? _, CancellationToken ct) =>
+            {
+                // A real pool does not hand out a client once the caller has cancelled.
+                ct.ThrowIfCancellationRequested();
+                return Task.FromResult(CreateClient());
+            });
         var coordinator = new BatchParallelismCoordinator(Pool.Object);
         Pool.Setup(p => p.BatchCoordinator).Returns(coordinator);
     }
@@ -66,8 +72,14 @@ internal sealed class FakeBulkDataverse
     /// <summary>Answers requests that are not bulk writes (for example metadata reads); null rejects them.</summary>
     public Func<OrganizationRequest, OrganizationResponse>? OtherRequests { get; set; }
 
+    /// <summary>Answers <see cref="IPooledClient.RetrieveMultipleAsync"/>; null leaves it unanswered.</summary>
+    public Func<Microsoft.Xrm.Sdk.Query.QueryBase, EntityCollection>? RetrieveMultiple { get; set; }
+
     /// <summary>Every request received, in arrival order.</summary>
     public ConcurrentQueue<OrganizationRequest> Requests { get; } = new();
+
+    /// <summary>The ids whose standard deletes (inside ExecuteMultiple) the fake ran and answered as succeeded.</summary>
+    public ConcurrentQueue<Guid> DeletedIds { get; } = new();
 
     /// <summary>Builds the real executor over this fake.</summary>
     public BulkOperationExecutor CreateExecutor(int maxParallelBatches = 1, int maxConnectionRetries = 3)
@@ -145,7 +157,17 @@ internal sealed class FakeBulkDataverse
         client.SetupGet(c => c.RecommendedDegreesOfParallelism).Returns(4);
         client
             .Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
-            .Returns((OrganizationRequest request, CancellationToken _) => AnswerAsync(request));
+            .Returns((OrganizationRequest request, CancellationToken ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                return AnswerAsync(request);
+            });
+        if (RetrieveMultiple != null)
+        {
+            client
+                .Setup(c => c.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryBase>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((Microsoft.Xrm.Sdk.Query.QueryBase query, CancellationToken _) => RetrieveMultiple(query));
+        }
         client.Setup(c => c.DisposeAsync()).Returns(ValueTask.CompletedTask);
         return client.Object;
     }
@@ -186,17 +208,30 @@ internal sealed class FakeBulkDataverse
                 return upsertResponse;
 
             case ExecuteMultipleRequest executeMultiple:
+                // As Dataverse does: with ContinueOnError off the batch stops at its first fault, and the requests
+                // after it are not run and get no response item at all.
+                var stopAtFirstFault = executeMultiple.Settings is { ContinueOnError: false };
                 var items = new ExecuteMultipleResponseItemCollection();
                 for (var i = 0; i < executeMultiple.Requests.Count; i++)
                 {
                     var target = ((DeleteRequest)executeMultiple.Requests[i]).Target;
+                    var faulted = FailingIds.Contains(target.Id);
                     items.Add(new ExecuteMultipleResponseItem
                     {
                         RequestIndex = i,
-                        Fault = FailingIds.Contains(target.Id)
+                        Fault = faulted
                             ? new OrganizationServiceFault { ErrorCode = NonRetryableErrorCode, Message = "Simulated delete failure" }
                             : null
                     });
+
+                    if (!faulted)
+                    {
+                        DeletedIds.Enqueue(target.Id);
+                    }
+                    else if (stopAtFirstFault)
+                    {
+                        break;
+                    }
                 }
 
                 var executeResponse = new ExecuteMultipleResponse();
