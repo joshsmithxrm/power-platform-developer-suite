@@ -306,6 +306,7 @@ public class CycleImportTests
         MigrationSchema schema, SimulatedTarget target, ImportMode mode, params List<Entity>[] records) =>
         RunImportAsync(schema, target, mode, plan: null, filters: Array.Empty<IRecordFilter>(), records);
 
+    /// <summary>Runs one import of the given records against the simulated target and returns its result.</summary>
     /// <param name="plan">When set, imported through the public overload that takes a caller's plan.</param>
     private static async Task<ImportResult> RunImportAsync(
         MigrationSchema schema, SimulatedTarget target, ImportMode mode, ExecutionPlan? plan,
@@ -400,6 +401,7 @@ public class CycleImportTests
 
         private readonly ConcurrentDictionary<(string Table, Guid Id), Dictionary<string, Guid>> _firstWriteLookups = new();
 
+        /// <summary>Creates the simulated target for a schema, with the records that already exist in it.</summary>
         /// <param name="schema">The import's schema.</param>
         /// <param name="existing">Records that already exist in the target and are not in the file.</param>
         public SimulatedTarget(MigrationSchema schema, params (string Table, Guid Id)[] existing)
