@@ -179,12 +179,11 @@ public class FilterColumnCheckTests
     }
 
     /// <summary>
-    /// Number columns are not checked by type in this change: the value is stored as typed (follow-up).
+    /// Values on columns other than date and number columns are stored as typed. Number columns: FilterNumberColumnTests.
     /// </summary>
     [Theory]
-    [InlineData("numberofemployees = '1,5'")]
-    [InlineData("revenue > '1.5'")]
     [InlineData("statecode = 0")]
+    [InlineData("statecode IN (0, 1)")]
     public void Values_on_other_columns_are_stored_as_typed(string filter)
     {
         var act = () => Check(filter);
