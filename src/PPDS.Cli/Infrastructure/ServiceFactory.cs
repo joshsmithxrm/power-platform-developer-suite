@@ -22,9 +22,13 @@ public static class ServiceFactory
     /// <remarks>
     /// Progress is written to stderr to keep stdout clean for command results,
     /// enabling piping (e.g., <c>ppds data export | jq</c>) without interference.
+    /// Starts <see cref="OperationClock"/>, so the elapsed time on progress and log lines counts
+    /// from here; every command that creates its reporter here gets real times (#2128).
     /// </remarks>
     public static IProgressReporter CreateProgressReporter(OutputFormat outputFormat, string operationName = "Operation")
     {
+        OperationClock.Start();
+
         // Progress goes to stderr to keep stdout clean for results
         IProgressReporter reporter = outputFormat == OutputFormat.Json
             ? new JsonProgressReporter(Console.Error)
