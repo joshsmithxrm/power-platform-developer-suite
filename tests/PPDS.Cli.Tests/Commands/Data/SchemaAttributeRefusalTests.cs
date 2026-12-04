@@ -120,33 +120,63 @@ public sealed class SchemaAttributeRefusalTests : IDisposable
     }
 
     /// <summary>
-    /// The commands that connect before they read the file parse a schema or archive path cleanly; the refusal comes
-    /// from the shared reader (covered in PPDS.Migration.Tests) and is reported by <see cref="SchemaAttributeRefusal"/>.
-    /// They are not invoked here because that would resolve a real profile.
+    /// <c>data export</c>, <c>data import</c> and <c>data copy</c> read the schema (for import, only the archive's
+    /// schema) before they sign in, so the real commands refuse here, with the code and exit code 3, without resolving
+    /// a profile. Each row fails if its command loses its <c>SchemaAttributeException</c> catch (exit 1) or its check
+    /// before connecting (it would then try to sign in).
     /// </summary>
     [Theory]
-    [InlineData("data export --schema {schema} --output {dir}/out.zip")]
-    [InlineData("data import --data {archive}")]
-    [InlineData("data copy --schema {schema} --source-env https://source.example.test --target-env https://target.example.test")]
-    public void ConnectingCommands_ParseThroughTheRealParser(string commandLine)
+    [InlineData("data export --schema {schema} --output {dir}/out.zip", "schema.xml", "text")]
+    [InlineData("data export --schema {schema} --output {dir}/out.zip --output-format json", "schema.xml", "json")]
+    [InlineData("data import --data {archive}", "data.zip", "text")]
+    [InlineData("data import --data {archive} --output-format json", "data.zip", "json")]
+    [InlineData("data copy --schema {schema} --source-env https://source.example.test --target-env https://target.example.test", "schema.xml", "text")]
+    [InlineData("data copy --schema {schema} --source-env https://source.example.test --target-env https://target.example.test --output-format json", "schema.xml", "json")]
+    public async Task ConnectingCommands_ThroughTheRealParser_RefuseBeforeSigningIn(string commandLine, string fileNamed, string format)
     {
         var schema = WriteSchema(@"importMode=""skipp""");
-        var archive = Path.Combine(_dir, "data.zip");
-        File.WriteAllBytes(archive, []);
+        var archive = WritePackage(@"importMode=""skipp""", "data.zip");
         var args = commandLine
             .Replace("{schema}", schema)
             .Replace("{archive}", archive)
             .Replace("{dir}", _dir)
             .Split(' ', StringSplitOptions.RemoveEmptyEntries);
-
         var parsed = PPDS.Cli.Program.CreateRootCommand(includeInternal: true).Parse(args);
-
         Assert.Empty(parsed.Errors);
+
+        var (exit, stdout, stderr) = await InvokeCaptured(parsed);
+
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
+        // JSON output escapes the apostrophe
+        var output = (stdout + stderr).Replace("\\u0027", "'");
+        Assert.Contains("table 'account'", output);
+        Assert.Contains("skipp", output);
+        Assert.Contains(fileNamed, output);
+        if (format == "json")
+        {
+            Assert.Contains("Validation.SchemaAttributeInvalid", output);
+        }
+
+        Assert.DoesNotContain("Connected", output);
+        Assert.False(File.Exists(Path.Combine(_dir, "out.zip")));
     }
 
-    private string WritePackage(string entityAttributes)
+    [Fact]
+    public async Task DataImport_ArchiveMessage_NamesTheEntryAndTheArchive()
     {
-        var package = Path.Combine(_dir, "package.zip");
+        var archive = WritePackage(@"ImportMode=""skip""", "data.zip");
+        var parsed = PPDS.Cli.Program.CreateRootCommand(includeInternal: true).Parse(["data", "import", "--data", archive]);
+
+        var (exit, _, stderr) = await InvokeCaptured(parsed);
+
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
+        Assert.Contains($"data_schema.xml inside the data archive '{archive}'", stderr);
+        Assert.Contains("export again", stderr);
+    }
+
+    private string WritePackage(string entityAttributes, string fileName = "package.zip")
+    {
+        var package = Path.Combine(_dir, fileName);
         using var zip = ZipFile.Open(package, ZipArchiveMode.Create);
         using var writer = new StreamWriter(zip.CreateEntry("data_schema.xml").Open());
         writer.Write(Schema(entityAttributes));

@@ -177,6 +177,103 @@ public class SchemaAttributeRulesTests
         schema.Entities[0].Fields[2].DateMode.Should().Be(DateMode.Absolute);
     }
 
+    /// <summary>
+    /// An attribute in another XML namespace is not PPDS's even when its local name differs from a known one only by
+    /// case, so it is not refused as a misspelling.
+    /// </summary>
+    [Fact]
+    public async Task NamespacedCaseVariants_AreIgnored_NotRefused()
+    {
+        var schema = await ReadSchemaAsync(Schema(
+            @"xmlns:x=""urn:other"" x:importmode=""whatever"" x:ImportMode=""skipp"" x:DisablePlugins=""ture"" x:ETC=""1x""",
+            @"x:datemode=""soon"""));
+
+        schema.Entities[0].ImportMode.Should().BeNull();
+        schema.Entities[0].DisablePlugins.Should().BeFalse();
+        schema.Entities[0].ObjectTypeCode.Should().BeNull();
+        schema.Entities[0].Fields[2].DateMode.Should().Be(DateMode.Absolute);
+    }
+
+    [Fact]
+    public async Task SchemaFilePath_IsNamedInTheMessage()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"ppds-2081-{Guid.NewGuid():N}.xml");
+        try
+        {
+            await File.WriteAllTextAsync(path, Schema(@"importMode=""skipp"""));
+
+            var act = () => new CmtSchemaReader().ReadAsync(path);
+
+            var ex = (await act.Should().ThrowAsync<SchemaAttributeException>()).Which;
+            ex.SchemaFile.Should().Be(path);
+            ex.EntityName.Should().Be("account");
+            ex.Message.Should().Contain($"the schema file '{path}'");
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task ArchivePath_AndEntry_AreNamedInTheMessage_ByBothArchiveReads()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"ppds-2081-{Guid.NewGuid():N}.zip");
+        try
+        {
+            using (var archive = Archive(Schema(@"importmode=""skip""")))
+            {
+                await File.WriteAllBytesAsync(path, archive.ToArray());
+            }
+
+            var reader = new CmtDataReader(new CmtSchemaReader());
+            foreach (var act in new Func<Task>[] { () => reader.ReadAsync(path), () => reader.ReadSchemaAsync(path) })
+            {
+                var ex = (await act.Should().ThrowAsync<SchemaAttributeException>()).Which;
+                ex.ArchiveEntry.Should().Be("data_schema.xml");
+                ex.ArchiveFile.Should().Be(path);
+                ex.AttributeName.Should().Be("importmode");
+                ex.Message.Should().Contain($"data_schema.xml inside the data archive '{path}'")
+                    .And.Contain("export again");
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task ArchiveSchemaOnly_ReadsAReadableSchema()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"ppds-2081-{Guid.NewGuid():N}.zip");
+        try
+        {
+            using (var archive = Archive(Schema(@"importMode=""Skip """)))
+            {
+                await File.WriteAllBytesAsync(path, archive.ToArray());
+            }
+
+            var schema = await new CmtDataReader(new CmtSchemaReader()).ReadSchemaAsync(path);
+
+            schema.Entities[0].ImportMode.Should().Be(ImportMode.Skip);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task ObjectTypeCodeMessage_SaysWholeNumber_NotAnyCase()
+    {
+        var act = () => ReadSchemaAsync(Schema(@"etc=""1x"""));
+
+        var ex = (await act.Should().ThrowAsync<SchemaAttributeException>()).Which;
+        ex.Message.Should().Contain("which is not a whole number (surrounding spaces ignored)")
+            .And.NotContain("any case");
+    }
+
     [Theory]
     [InlineData("true", true)]
     [InlineData("TRUE", true)]

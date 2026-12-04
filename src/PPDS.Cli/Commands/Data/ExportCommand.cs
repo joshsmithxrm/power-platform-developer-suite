@@ -176,6 +176,9 @@ public static class ExportCommand
 
         try
         {
+            // Refuse a schema setting PPDS cannot read before signing in (#2081)
+            await SchemaAttributeRefusal.CheckSchemaFileAsync(schema.FullName, cancellationToken);
+
             await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
                 profile,
                 environment,

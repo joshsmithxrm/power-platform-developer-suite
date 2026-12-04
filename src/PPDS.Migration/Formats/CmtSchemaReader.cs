@@ -55,7 +55,15 @@ namespace PPDS.Migration.Formats
 #else
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.Asynchronous);
 #endif
-            return await ReadAsync(stream, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                return await ReadAsync(stream, cancellationToken).ConfigureAwait(false);
+            }
+            catch (SchemaAttributeException ex)
+            {
+                // Name the file the caller gave, so the user knows what to correct (#2081).
+                throw ex.InSchemaFile(path);
+            }
         }
 
         /// <inheritdoc />

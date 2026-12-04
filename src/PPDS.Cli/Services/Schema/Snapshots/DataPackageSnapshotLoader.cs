@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Migration.Formats;
+using PPDS.Migration.Models;
 
 namespace PPDS.Cli.Services.Schema.Snapshots;
 
@@ -69,7 +70,19 @@ public sealed class DataPackageSnapshotLoader : ISnapshotLoader
             }
 
             await using var schemaStream = schemaEntry.Open();
-            var migrationSchema = await _schemaReader.ReadAsync(schemaStream, cancellationToken).ConfigureAwait(false);
+            MigrationSchema migrationSchema;
+            try
+            {
+                migrationSchema = await _schemaReader.ReadAsync(schemaStream, cancellationToken).ConfigureAwait(false);
+            }
+            catch (SchemaAttributeException ex)
+            {
+                // A setting in the package's schema that PPDS cannot read (#2081): name the entry and the package.
+                throw new PpdsException(
+                    ErrorCodes.Validation.SchemaAttributeInvalid,
+                    ex.InArchive(schemaEntry.FullName, _packagePath).Message,
+                    ex);
+            }
 
             var filterSet = entityFilter is { Count: > 0 }
                 ? new HashSet<string>(entityFilter, StringComparer.OrdinalIgnoreCase)
@@ -106,11 +119,6 @@ public sealed class DataPackageSnapshotLoader : ISnapshotLoader
                 Entities = entities,
                 IncludesOptionSetValues = false
             };
-        }
-        catch (PPDS.Migration.Formats.SchemaAttributeException ex)
-        {
-            // A setting in the package's schema that PPDS cannot read (#2081): keep the message that names it.
-            throw new PpdsException(ErrorCodes.Validation.SchemaAttributeInvalid, ex.Message, ex);
         }
         catch (InvalidDataException ex)
         {
