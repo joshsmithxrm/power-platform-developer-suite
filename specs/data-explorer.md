@@ -671,7 +671,21 @@ failure marking one cell never touches another cell's output. Interrupting or cl
 notebook ends the whole run instead: nothing further is sent, and the remaining cells are left
 as they were, not marked. VS Code does not fire a cell's own cancellation token when the
 controller has an interrupt handler, so in practice a notebook-level interrupt is the cancel
-path. A cell that fails before the daemon classifies it (parse, connection or authentication
+path. Closing the notebook while its confirmed request waits for the daemon cancels the request as
+an interrupt does, but the cell is gone: when the daemon answers, a notification names the
+notebook and the environment (name and URL) and says what happened to the statement, by the same
+rules as an unshown Data Explorer answer (completed with the affected count, ran with failures
+with counts and reason, or did not succeed) or, for an error, by the cancel rules above (cancelled
+after it was submitted, so records may have changed, or rejected before execution). The same text
+is written to the PPDS log. Notebook and environment names are shown with hidden characters as
+`<U+XXXX>`, as in the confirmation. A cell whose request was not confirmed, or whose confirmation
+was still open, ends silently on close and sends nothing confirmed. When the extension shuts
+down, no notification is shown: on deactivation the PPDS log records each confirmed request still
+waiting. The daemon client then stops the daemon, so the write stops wherever it was and records
+may have changed. In practice only that "still waiting" line is recorded: the daemon's own answer
+never arrives, and the local error that ends the request is handled after VS Code has closed the
+log channel. A cell that fails before the daemon classifies it (parse, connection or
+authentication
 error on the first, unconfirmed request) is treated like any other failing cell: the run
 continues, and later DML cells still ask for their own confirmation. Queued separate runs are
 unaffected and prompt for their own DML.
@@ -728,6 +742,7 @@ the cancel is not appended, the rows already loaded are shown again and Load Mor
 | AC-DML-13 | Hidden characters (including U+2028/U+2029) in the statement, environment names and target labels are shown as `<U+XXXX>` with a note; the captured text is sent unchanged. | `DataverseNotebookController.test.ts`: `shows control and bidirectional characters visibly but sends the captured text unchanged`; `dmlSafety.test.ts`: `makes control and bidirectional characters visible and keeps line breaks`; `queryPanelDmlSafety.test.ts`: `shows reported write targets and makes hidden characters in names visible`; `DataverseNotebookController.test.ts`: `marks a target with no type as protected and a target with no URL as another environment` | ✅ |
 | AC-DML-15 | A late Data Explorer answer (after a newer execution, an environment or profile change, or panel close) never posts its result or updates panel state, is not retried or confirmed, and Load More pages are guarded the same way; the late answer of a confirmed request still states what happened to the statement and names the environment it was sent to. | `queryPanelLateAnswer.test.ts`: every case; `dmlSafety.test.ts`: `states the outcome of a confirmed result that is not shown: affected rows, failed rows, or no success` | ✅ |
 | AC-DML-16 | After an environment or profile change, Load More and Export send nothing for the previous result and rows of two targets never share one grid; the export title and completion message name the result's environment; Cancel during Load More cancels the page request, says so at once and does not append a late page. | `queryPanelLateAnswer.test.ts`: `Data Explorer: Load More and Export after the panel switched environment or profile` (every case), `Data Explorer: Cancel during Load More` (every case) | ✅ |
+| AC-DML-17 | Closing a notebook while its confirmed request waits still cancels it, and the daemon's answer is reported in a notification naming the notebook and the environment, with hidden characters shown as `<U+XXXX>`: completed with the affected count, ran with failures, did not succeed, cancelled after it was submitted, or rejected before execution. An unconfirmed request, or a confirmation still open, ends silently on close. On extension shutdown, deactivation writes a PPDS log line for each confirmed request still waiting, with no notification; in practice that is the only record, because the daemon is stopped and the write stops wherever it was. | `DataverseNotebookController.test.ts`: `reports a confirmed request that %s in a notification naming the notebook and the environment`, `shows hidden characters in the notebook and environment names as <U+XXXX>, in the notification and the log`, `ends silently when the notebook is closed while the unconfirmed request is held`, `ends silently when the notebook is closed while the confirmation modal is open`, `writes the answer (%s) to the PPDS log, without a notification, when the extension shuts down`, `logs nothing at shutdown once the confirmed request has been answered`; `smokeTest.test.ts`: `passes the PPDS log to the notebook controller and logs waiting confirmed requests on deactivate (#2026)` | ✅ |
 
 ### Monaco Editor Integration
 
