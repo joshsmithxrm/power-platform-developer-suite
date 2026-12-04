@@ -163,7 +163,7 @@ The system achieves full parity with Microsoft's Configuration Migration Tool wh
 
 1. **Read data**: Load CMT ZIP via `ICmtDataReader.ReadAsync()` (includes file data if present)
 2. **Build dependency graph**: Analyze lookup relationships, detect cycles
-3. **Build execution plan**: Topological sort into tiers (each table in exactly one tier; the tables of a cycle in successive tiers), identify deferred fields (every lookup with a target table that is not written in an earlier tier, checked per target for a polymorphic lookup; a partylist column is never deferred, because Phase 2 writes only single lookups, so the table a partylist names is ordered before the table that carries it within a cycle)
+3. **Build execution plan**: Topological sort into tiers (each table in exactly one tier; the tables of a cycle in successive tiers), identify deferred fields (every lookup with a target table that is not written in an earlier tier, checked per target for a polymorphic lookup; a partylist column is never deferred, because Phase 2 writes only single lookups, so within a cycle the table a partylist names is ordered before the table that carries it where that is possible; two tables whose partylists name each other keep the usual order)
 4. **Resolve entity-specific handlers**: Match registered handlers to entities in the import data
 5. **Phase 1 — Entity Import** (sequential tiers, parallel within tier):
    - Validate schema against target environment

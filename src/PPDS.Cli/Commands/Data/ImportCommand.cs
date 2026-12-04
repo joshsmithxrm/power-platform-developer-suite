@@ -170,7 +170,7 @@ public static class ImportCommand
             "A lookup to any other record (not in the data, or in a skipped entity) goes in the record's first write as it is, and Dataverse accepts or rejects the record whatever this option (#2073). " +
             "Without it the record fails (exit 2); with --continue-on-error false the run then stops after the records are written, before any deferred lookup, file upload, state change, duplicate rule publication or many-to-many association. " +
             "Re-running in Upsert mode after fixing the data or passing this option rewrites the same records by ID. " +
-            "Whatever this option, when a table's write result cannot be matched to its records (for example a failure that names no record), its records get no deferred update and each of their deferred lookups is listed as a warning",
+            "Whatever this option, when a table's write result cannot be matched to its records (for example a failure that names no record), its records get no deferred update and each of their held-back lookups is listed as a warning",
         DefaultValueFactory = _ => false
     };
 
