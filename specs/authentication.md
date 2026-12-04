@@ -377,7 +377,10 @@ var pool = new DataverseConnectionPool([source]);
 | Scenario | Expected Behavior |
 |----------|-------------------|
 | Empty credential store | Interactive methods work; SPN fails with clear error |
-| Profile v1 detected | File deleted, warning logged, requires re-authentication |
+| Profile v1 detected (the file parses, is positively the v1 format, and does not declare version 2 or later) | File deleted, warning logged, requires re-authentication |
+| Profiles file empty, cut short, not JSON or not the profile format | File kept unchanged; every load and change fails with `ProfilesFileException` (`Validation.ProfilesFileInvalid`), whose message names the file and says to correct it, restore it, or move it away (#2001). Proposed: failing and leaving the file in place, rather than moving it aside under another name, awaits the maintainer's choice |
+| Two processes change profiles (CLI and daemon or TUI) | Every load reads the file (no lock); a save writes onto the current file only what that process changed, under the `profiles.json.lock` cross-process lock; the file is replaced by a rename, so a reader never sees part of a write (#1828, #2001). A save that cannot take the lock within 10 seconds fails with `ProfileStoreLockException` (`Profile.Locked`), nothing written. A delete of the active profile from an older copy keeps a profile another process selected meanwhile |
+| A process saves a change to a profile another process deleted or re-created at the same index | Refused with `ProfileConflictException` (`Profile.ChangedElsewhere`), nothing written; a profile is the same across re-reads only with the same index, creation time and sign-in identity (#1828) |
 | No DISPLAY on Linux | DeviceCode used instead of browser |
 | Certificate without private key | Clear error with certificate store guidance |
 
@@ -601,6 +604,7 @@ public class MyCredentialProvider : ICredentialProvider
 | File | Purpose |
 |------|---------|
 | `profiles.json` | Profile collection (v2 format) |
+| `profiles.json.lock` | Cross-process lock for profile saves; empty, never deleted (#1828) |
 | `msal_token_cache.bin` | MSAL token cache (encrypted) |
 
 ---
@@ -655,6 +659,7 @@ public class MyCredentialProvider : ICredentialProvider
 | Profile not found | `GetByName("nonexistent")` | Returns null |
 | Secret not stored | ClientSecret profile, empty store | Throws `AuthenticationException` |
 | v1 profile file | Old format JSON | File deleted, empty collection returned |
+| Unreadable profiles file | Empty, truncated or invalid JSON | `ProfilesFileException`; file unchanged |
 | Managed identity outside Azure | ManagedIdentity auth | `CredentialUnavailableException` |
 | Certificate thumbprint invalid | CertificateStore auth | Clear error with thumbprint |
 | All four env vars set | `PPDS_CLIENT_ID`, `PPDS_CLIENT_SECRET`, `PPDS_TENANT_ID`, `PPDS_ENVIRONMENT_URL` | Synthetic profile, no disk I/O |

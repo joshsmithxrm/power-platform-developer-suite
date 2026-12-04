@@ -375,8 +375,7 @@ internal sealed class InteractiveSession : IAsyncDisposable
                 await provider.DisposeAsync().ConfigureAwait(false);
                 throw new PpdsException(
                     ErrorCodes.Auth.ProfileNotFound,
-                    $"Profile '{resolved.RequestedName}' was changed outside this TUI since it was loaded. " +
-                    "Restart the TUI to use the profile as it is now.");
+                    $"Profile '{resolved.RequestedName}' was changed outside this TUI while connecting. Try again.");
             }
 
             var entry = new CachedProvider(provider, resolved.Identity, environmentUrl);
@@ -418,7 +417,8 @@ internal sealed class InteractiveSession : IAsyncDisposable
     /// <summary>
     /// Whether the provider the factory built signs in with the profile the session resolved. The factory loads the
     /// profile again by name from the file, so a change made by another process since the session's store read the
-    /// file shows up here. A HomeAccountId only one side has is ignored: signing in fills it in for the same account.
+    /// file shows up here. A HomeAccountId recorded in between is accepted only as
+    /// <see cref="RpcProfileIdentity.Matches"/> accepts it (the profile's own account); any other change is refused.
     /// </summary>
     private static bool FactoryUsedResolvedAccount(ServiceProvider provider, ResolvedProfile resolved)
     {
@@ -429,24 +429,8 @@ internal sealed class InteractiveSession : IAsyncDisposable
             return true;
         }
 
-        if (string.Equals(RpcProfileIdentity.Create(built), resolved.Identity, StringComparison.Ordinal))
-        {
-            return true;
-        }
-
-        if (!string.IsNullOrEmpty(built.HomeAccountId) && !string.IsNullOrEmpty(resolved.Profile.HomeAccountId))
-        {
-            return false;
-        }
-
-        var builtWithout = built.Clone();
-        builtWithout.HomeAccountId = null;
-        var resolvedWithout = resolved.Profile.Clone();
-        resolvedWithout.HomeAccountId = null;
-        return string.Equals(
-            RpcProfileIdentity.Create(builtWithout),
-            RpcProfileIdentity.Create(resolvedWithout),
-            StringComparison.Ordinal);
+        // Compared with the profile resolved now, not the binding's key: that key may predate a HomeAccountId.
+        return RpcProfileIdentity.Matches(built, RpcProfileIdentity.Create(resolved.Profile));
     }
 
     /// <summary>
@@ -456,9 +440,13 @@ internal sealed class InteractiveSession : IAsyncDisposable
     /// <remarks>
     /// A bound binding is served only with its identity: if its name now leads to no profile or to another
     /// identity, the profile that still has the bound identity is used (it was renamed); if there is none, the
-    /// binding is refused. The session's store does not see changes another process makes to the profiles file
-    /// (#1828); when building a new provider, the factory reads the file, and a provider for an account other than
-    /// the resolved one is refused rather than used. Providers already built keep the account they were built for.
+    /// binding is refused. The session's store reads the profiles file on every load, so a change another process
+    /// made is seen at the binding's next request (#1828). A HomeAccountId recorded since the binding connected is
+    /// accepted only when it is the profile's own account (<see cref="RpcProfileIdentity.Matches"/>); the binding is
+    /// then moved to the identity with that id, so any later change of it is refused, and the provider stays keyed by
+    /// the identity of the first connection (<see cref="ProfileBinding.Key"/>). The factory reads the file again when
+    /// building a new provider, and a provider for an account other than the resolved one (changed between the two
+    /// reads) is refused rather than used.
     /// </remarks>
     private async Task<ResolvedProfile> ResolveProfileAsync(ProfileBinding binding, CancellationToken cancellationToken)
     {
@@ -477,7 +465,7 @@ internal sealed class InteractiveSession : IAsyncDisposable
             ? null
             : identity is null ? binding.Identity : binding.Bind(identity);
 
-        if (bound is null || string.Equals(bound, identity, StringComparison.Ordinal))
+        if (bound is null)
         {
             if (profile is null)
             {
@@ -489,15 +477,22 @@ internal sealed class InteractiveSession : IAsyncDisposable
             return new ResolvedProfile(identity!, requested ?? string.Empty, requested, profile.DisplayIdentifier, profile);
         }
 
+        if (profile is not null && RpcProfileIdentity.Matches(profile, bound))
+        {
+            binding.Rebind(bound, identity!);
+            return new ResolvedProfile(binding.Key ?? bound, requested!, requested, profile.DisplayIdentifier, profile);
+        }
+
         // The name no longer leads to the identity this binding connected as. Follow a rename; never another account.
         var renamed = collection.All
-            .Where(p => string.Equals(RpcProfileIdentity.Create(p), bound, StringComparison.Ordinal))
+            .Where(p => RpcProfileIdentity.Matches(p, bound))
             .Take(2)
             .ToList();
         if (renamed.Count == 1)
         {
+            binding.Rebind(bound, RpcProfileIdentity.Create(renamed[0]));
             return new ResolvedProfile(
-                bound, requested!, renamed[0].DisplayIdentifier, renamed[0].DisplayIdentifier, renamed[0]);
+                binding.Key ?? bound, requested!, renamed[0].DisplayIdentifier, renamed[0].DisplayIdentifier, renamed[0]);
         }
 
         throw new PpdsException(
@@ -672,12 +667,12 @@ internal sealed class InteractiveSession : IAsyncDisposable
     public async Task ReleaseProvidersOfRemovedProfilesAsync(CancellationToken cancellationToken = default)
     {
         var collection = await _profileStore.LoadAsync(cancellationToken).ConfigureAwait(false);
-        var liveIdentities = collection.All
-            .Select(RpcProfileIdentity.Create)
-            .ToHashSet(StringComparer.Ordinal);
 
+        // A provider is keyed by the identity its profile had when it connected; a HomeAccountId filled in since
+        // is the same account (RpcProfileIdentity.Matches).
         await RemoveProvidersAsync(
-            entry => entry.Identity.Length > 0 && !liveIdentities.Contains(entry.Identity)).ConfigureAwait(false);
+            entry => entry.Identity.Length > 0 &&
+                !collection.All.Any(profile => RpcProfileIdentity.Matches(profile, entry.Identity))).ConfigureAwait(false);
     }
 
     private async Task RemoveProvidersAsync(

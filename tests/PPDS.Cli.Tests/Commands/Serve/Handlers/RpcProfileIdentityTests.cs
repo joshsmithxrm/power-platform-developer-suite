@@ -92,6 +92,65 @@ public sealed class RpcProfileIdentityTests
     }
 
     [Fact]
+    public void ResolveSnapshot_FollowsTheProfilesOwnHomeAccountIdRecordedBySignIn()
+    {
+        // The daemon's store reads the file on every load (#1828), so a sign-in by another process that records the
+        // account's HomeAccountId (its ObjectId, a dot and its tenant) is seen after the extension captured the identity.
+        var profile = Profile();
+        var identity = RpcProfileIdentity.Create(profile);
+        profile.HomeAccountId = "principal.tenant";
+        var collection = new ProfileCollection { Profiles = new() { profile } };
+        Assert.Equal("principal.tenant", RpcProfileIdentity.ResolveSnapshot(collection, identity).HomeAccountId);
+
+        // An identity captured with one HomeAccountId does not lead to a profile with another.
+        var captured = RpcProfileIdentity.Create(profile);
+        profile.HomeAccountId = "principal.other-tenant";
+        Assert.Equal(ErrorCodes.Auth.ProfileNotFound, Assert.Throws<RpcException>(
+            () => RpcProfileIdentity.ResolveSnapshot(collection, captured)).StructuredErrorCode);
+
+        // Nor does any other identity field that changed along with it.
+        profile.HomeAccountId = "different.tenant";
+        profile.ObjectId = "different";
+        Assert.Equal(ErrorCodes.Auth.ProfileNotFound, Assert.Throws<RpcException>(
+            () => RpcProfileIdentity.ResolveSnapshot(collection, identity)).StructuredErrorCode);
+    }
+
+    /// <summary>
+    /// Sign-in records whatever account it got: another account's id recorded on the profile (whose Username and
+    /// ObjectId still name the first account) is refused, whether or not the first account's id was recorded before.
+    /// </summary>
+    [Fact]
+    public void ResolveSnapshot_RefusesAnotherAccountsHomeAccountId_RecordedOnTheProfile()
+    {
+        var profile = Profile();
+        var capturedWithoutId = RpcProfileIdentity.Create(profile);
+        var collection = new ProfileCollection { Profiles = new() { profile } };
+
+        profile.HomeAccountId = "principal.tenant";
+        var capturedWithFirstId = RpcProfileIdentity.Create(profile);
+        Assert.Equal("principal.tenant", RpcProfileIdentity.ResolveSnapshot(collection, capturedWithFirstId).HomeAccountId);
+
+        profile.HomeAccountId = "second-account.tenant";
+        foreach (var captured in new[] { capturedWithoutId, capturedWithFirstId })
+        {
+            Assert.Equal(ErrorCodes.Auth.ProfileNotFound, Assert.Throws<RpcException>(
+                () => RpcProfileIdentity.ResolveSnapshot(collection, captured)).StructuredErrorCode);
+        }
+    }
+
+    [Fact]
+    public void ResolveSnapshot_RefusesARecordedHomeAccountId_OnAProfileWithoutAnObjectId()
+    {
+        var profile = Profile();
+        profile.ObjectId = null;
+        var identity = RpcProfileIdentity.Create(profile);
+        profile.HomeAccountId = "principal.tenant";
+        var collection = new ProfileCollection { Profiles = new() { profile } };
+        Assert.Equal(ErrorCodes.Auth.ProfileNotFound, Assert.Throws<RpcException>(
+            () => RpcProfileIdentity.ResolveSnapshot(collection, identity)).StructuredErrorCode);
+    }
+
+    [Fact]
     public void ResolveSnapshot_RejectsAmbiguousIdentity()
     {
         var profile = Profile();

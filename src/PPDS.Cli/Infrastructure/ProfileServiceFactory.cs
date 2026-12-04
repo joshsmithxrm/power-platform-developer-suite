@@ -113,7 +113,9 @@ public static class ProfileServiceFactory
             {
                 try
                 {
-                    await store.UpdateProfileAsync(p.DisplayIdentifier, profile =>
+                    // Only the profile this command loaded: if another process deleted it or gave its index to another
+                    // profile meanwhile, the store refuses and nothing is written (#1828).
+                    await store.UpdateProfileAsync(p, profile =>
                     {
                         profile.HomeAccountId = p.HomeAccountId;
                         profile.LastUsedAt = DateTimeOffset.UtcNow;
