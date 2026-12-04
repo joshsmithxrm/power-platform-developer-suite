@@ -479,6 +479,47 @@ public class WebResourceSyncServiceTests : IDisposable
         _fake.UpdateContentCallCount.Should().Be(1);
     }
 
+    /// <summary>#2020: a push to another environment changes nothing the tracking file records.</summary>
+    [Fact]
+    public async Task PushToOtherEnvironment_LeavesTrackingFileUnchanged()
+    {
+        _fake.AddText("new_/scripts/app.js", "v1");
+        await _service.PullAsync(PullOpts(envUrl: "https://org-A.crm.dynamics.com"), null);
+        await File.WriteAllTextAsync(Path.Combine(_folder, "new_", "scripts", "app.js"), "v2-local");
+        var trackingPath = Path.Combine(_folder, WebResourceTrackingFile.TrackingFileRelativePath);
+        var before = await File.ReadAllBytesAsync(trackingPath);
+        _fake.SetNextWriteModifiedOn("new_/scripts/app.js", new DateTime(2030, 1, 2, 3, 4, 5, DateTimeKind.Utc));
+
+        var result = await _service.PushAsync(
+            PushOpts(overwriteConflicts: true, allowOtherEnvironment: true, envUrl: "https://org-B.crm.dynamics.com"), null);
+
+        result.Pushed.Should().ContainSingle();
+        (await File.ReadAllBytesAsync(trackingPath)).Should().Equal(before);
+        _fake.GetModifiedOnCallCount.Should().Be(0);
+    }
+
+    /// <summary>#2020: the same environment, however the URL is written, is still recorded, with or without the option.</summary>
+    [Theory]
+    [InlineData("https://org-A.crm.dynamics.com", false)]
+    [InlineData("https://org-A.crm.dynamics.com", true)]
+    [InlineData("https://ORG-a.crm.dynamics.com/", true)]
+    public async Task PushToRecordedEnvironment_UpdatesTrackingFile(string connectedUrl, bool allowOtherEnvironment)
+    {
+        _fake.AddText("new_/scripts/app.js", "v1");
+        await _service.PullAsync(PullOpts(envUrl: "https://org-A.crm.dynamics.com"), null);
+        await File.WriteAllTextAsync(Path.Combine(_folder, "new_", "scripts", "app.js"), "v2-local");
+        var stamp = new DateTime(2030, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+        _fake.SetNextWriteModifiedOn("new_/scripts/app.js", stamp);
+
+        await _service.PushAsync(PushOpts(allowOtherEnvironment: allowOtherEnvironment, envUrl: connectedUrl), null);
+
+        var tracking = await WebResourceTrackingFile.ReadAsync(_folder);
+        tracking!.EnvironmentUrl.Should().Be("https://org-A.crm.dynamics.com");
+        tracking.Resources["new_/scripts/app.js"].ModifiedOn.Should().Be(stamp);
+        tracking.Resources["new_/scripts/app.js"].Hash.Should().Be(
+            await WebResourceTrackingFile.ComputeHashAsync(Path.Combine(_folder, "new_", "scripts", "app.js")));
+    }
+
     [Fact]
     public async Task PushErrorsOnMissingTrackingFile()
     {
@@ -530,6 +571,7 @@ internal sealed class FakeWebResourceService : IWebResourceService
 
     public int GetContentCallCount;
     public int UpdateContentCallCount;
+    public int GetModifiedOnCallCount;
     public int PeakConcurrency => _peak;
     public bool TrackConcurrency;
     // With TrackConcurrency, GetContentAsync waits until this many calls are in flight (0: no hold).
@@ -539,9 +581,11 @@ internal sealed class FakeWebResourceService : IWebResourceService
     public void ReleaseHeldContent() => _contentInFlight.TrySetResult();
     public List<IReadOnlyList<Guid>> PublishCalls { get; } = new();
 
-    public void AddText(string name, string content, int type = 3)
+    public void AddText(string name, string content, int type = 3) => AddText(name, content, Guid.NewGuid(), type);
+
+    /// <summary>Adds a text resource with a given id, as when the same resource exists in two environments.</summary>
+    public void AddText(string name, string content, Guid id, int type = 3)
     {
-        var id = Guid.NewGuid();
         _byName[name] = new ResourceState
         {
             Id = id,
@@ -584,6 +628,13 @@ internal sealed class FakeWebResourceService : IWebResourceService
     public void BumpModifiedOn(string name)
     {
         _byName[name].ModifiedOn = DateTime.UtcNow.AddMinutes(5);
+    }
+
+    /// <summary>Changes the content on the server side, as another user would, stamping the given time.</summary>
+    public void EditOnServer(string name, string content, DateTime modifiedOn)
+    {
+        _byName[name].Content = content;
+        _byName[name].ModifiedOn = modifiedOn;
     }
 
     public void SetNextWriteModifiedOn(string name, DateTime modifiedOn)
@@ -645,6 +696,7 @@ internal sealed class FakeWebResourceService : IWebResourceService
 
     public Task<DateTime?> GetModifiedOnAsync(Guid id, CancellationToken cancellationToken = default)
     {
+        Interlocked.Increment(ref GetModifiedOnCallCount);
         if (!_idToName.TryGetValue(id, out var name)) return Task.FromResult<DateTime?>(null);
         return Task.FromResult<DateTime?>(_byName[name].ModifiedOn);
     }
