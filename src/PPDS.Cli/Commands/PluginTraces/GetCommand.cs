@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.PluginTraces;
 
@@ -15,10 +16,10 @@ public static class GetCommand
 {
     public static Command Create()
     {
-        var traceIdArgument = new Argument<Guid>("trace-id")
+        var traceIdArgument = RecordIdValues.Id(new Argument<string?>("trace-id")
         {
             Description = "The plugin trace ID"
-        };
+        });
 
         var command = new Command("get", "Get detailed information about a plugin trace")
         {
@@ -31,7 +32,7 @@ public static class GetCommand
 
         command.SetAction(async (parseResult, cancellationToken) =>
         {
-            var traceId = parseResult.GetValue(traceIdArgument);
+            var traceId = RecordIdValues.Read(parseResult, traceIdArgument)!.Value;
             var profile = parseResult.GetValue(PluginTracesCommandGroup.ProfileOption);
             var environment = parseResult.GetValue(PluginTracesCommandGroup.EnvironmentOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);

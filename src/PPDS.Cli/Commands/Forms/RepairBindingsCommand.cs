@@ -2,6 +2,7 @@ using System.CommandLine;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.Forms;
 
@@ -24,11 +25,11 @@ public static class RepairBindingsCommand
             Required = true
         };
 
-        var formOption = new Option<string>("--form")
+        var formOption = RecordIdValues.IdOrName(new Option<string>("--form")
         {
             Description = "Name or ID of the Main form",
             Required = true
-        };
+        });
 
         var dryRunOption = new Option<bool>("--dry-run")
         {

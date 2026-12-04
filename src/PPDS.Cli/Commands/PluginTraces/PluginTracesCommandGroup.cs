@@ -1,4 +1,5 @@
 using System.CommandLine;
+using PPDS.Cli.Infrastructure.InputRules;
 
 namespace PPDS.Cli.Commands.PluginTraces;
 
@@ -29,8 +30,13 @@ public static class PluginTracesCommandGroup
     }
 
     /// <summary>
+    /// An example of each accepted --record form; the id is one the record id rule accepts.
+    /// </summary>
+    internal const string RecordExample = "account or account/3f2504e0-4f89-11d3-9a0c-0305e82c3301";
+
+    /// <summary>
     /// Parses the --record option value into an entity name.
-    /// Supported formats: "entity" or "entity/guid".
+    /// Supported formats: "entity" or "entity/guid", where the id after the slash is exactly a record id.
     /// </summary>
     /// <param name="record">The raw --record option value.</param>
     /// <returns>Parse result with entity name or error message.</returns>
@@ -49,7 +55,7 @@ public static class PluginTracesCommandGroup
             return new RecordParseResult
             {
                 Success = false,
-                ErrorMessage = "Invalid --record format. Expected 'entity' or 'entity/guid'. Example: account or account/00000000-0000-0000-0000-000000000000."
+                ErrorMessage = $"Invalid --record format. Expected 'entity' or 'entity/guid'. Example: {RecordExample}."
             };
         }
 
@@ -58,17 +64,17 @@ public static class PluginTracesCommandGroup
             return new RecordParseResult
             {
                 Success = false,
-                ErrorMessage = "Invalid --record format. Expected 'entity' or 'entity/guid'. Too many segments."
+                ErrorMessage = $"Invalid --record format. Expected 'entity' or 'entity/guid'. Too many segments. Example: {RecordExample}."
             };
         }
 
         // If a GUID segment is provided, validate it
-        if (segments.Length == 2 && !Guid.TryParse(segments[1], out _))
+        if (segments.Length == 2 && !RecordIdText.TryParse(segments[1], out _))
         {
             return new RecordParseResult
             {
                 Success = false,
-                ErrorMessage = "Invalid --record format. The identifier after the slash must be a valid GUID."
+                ErrorMessage = $"Invalid --record format. The identifier after the slash must be a record id: {RecordIdText.Rule}. Example: {RecordExample}."
             };
         }
 

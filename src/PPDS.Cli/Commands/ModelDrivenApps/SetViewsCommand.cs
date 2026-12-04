@@ -2,6 +2,7 @@ using System.CommandLine;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.ModelDrivenApps;
 
@@ -25,12 +26,12 @@ public static class SetViewsCommand
             Description = "Include all views (removes explicit selections, enabling include-all mode)"
         };
 
-        var viewOption = new Option<string[]>("--view")
+        var viewOption = RecordIdValues.IdOrName(new Option<string[]>("--view")
         {
             Description = "View name to include explicitly (can be specified multiple times). Requires --all or at least one --view.",
             Arity = ArgumentArity.ZeroOrMore,
             AllowMultipleArgumentsPerToken = false
-        };
+        });
 
         var command = new Command("set-views", "Set explicit view visibility for a table in the app. Requires --all or at least one --view.")
         {

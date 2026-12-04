@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.PluginTraces;
 
@@ -15,16 +16,16 @@ public static class DeleteCommand
 {
     public static Command Create()
     {
-        var traceIdArgument = new Argument<Guid?>("trace-id")
+        var traceIdArgument = RecordIdValues.Id(new Argument<string?>("trace-id")
         {
             Description = "The plugin trace ID to delete",
             Arity = ArgumentArity.ZeroOrOne
-        };
+        });
 
-        var idsOption = new Option<string?>("--ids")
+        var idsOption = RecordIdValues.IdList(new Option<string?>("--ids")
         {
-            Description = "Comma-separated list of trace IDs to delete"
-        };
+            Description = "Comma-separated list of trace IDs to delete (commas only, no spaces)"
+        });
 
         var olderThanOption = new Option<string?>("--older-than")
         {
@@ -62,7 +63,7 @@ public static class DeleteCommand
 
         command.SetAction(async (parseResult, cancellationToken) =>
         {
-            var traceId = parseResult.GetValue(traceIdArgument);
+            var traceId = RecordIdValues.Read(parseResult, traceIdArgument);
             var ids = parseResult.GetValue(idsOption);
             var olderThan = parseResult.GetValue(olderThanOption);
             var all = parseResult.GetValue(allOption);
@@ -227,10 +228,11 @@ public static class DeleteCommand
             // Handle multiple IDs deletion
             if (!string.IsNullOrEmpty(ids))
             {
-                var traceIds = ParseIds(ids);
-                if (traceIds.Count == 0)
+                // Every entry must be exactly a record id; the option's rule refuses any other list before this runs.
+                var traceIds = RecordIdValues.ReadList(ids);
+                if (traceIds is null)
                 {
-                    var message = "No valid trace IDs provided.";
+                    var message = $"--ids is not a list of trace IDs: ids are separated by commas only, and {RecordIdText.Rule}.";
                     var error = new StructuredError(
                         ErrorCodes.Validation.InvalidArguments,
                         message);
@@ -517,22 +519,6 @@ public static class DeleteCommand
         }
 
         return ExitCodes.Success;
-    }
-
-    private static List<Guid> ParseIds(string idsString)
-    {
-        var result = new List<Guid>();
-        var parts = idsString.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-
-        foreach (var part in parts)
-        {
-            if (Guid.TryParse(part, out var guid))
-            {
-                result.Add(guid);
-            }
-        }
-
-        return result;
     }
 
     /// <summary>The prompt's answer: only <c>y</c> or <c>yes</c> (any case, spaces around ignored) deletes.</summary>

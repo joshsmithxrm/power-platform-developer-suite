@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.ImportJobs;
 
@@ -15,10 +16,10 @@ public static class UrlCommand
 {
     public static Command Create()
     {
-        var idArgument = new Argument<Guid>("id")
+        var idArgument = RecordIdValues.Id(new Argument<string?>("id")
         {
             Description = "The import job ID"
-        };
+        });
 
         var command = new Command("url", "Get the Maker portal URL for an import job")
         {
@@ -31,7 +32,7 @@ public static class UrlCommand
 
         command.SetAction(async (parseResult, cancellationToken) =>
         {
-            var id = parseResult.GetValue(idArgument);
+            var id = RecordIdValues.Read(parseResult, idArgument)!.Value;
             var profile = parseResult.GetValue(ImportJobsCommandGroup.ProfileOption);
             var environment = parseResult.GetValue(ImportJobsCommandGroup.EnvironmentOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);

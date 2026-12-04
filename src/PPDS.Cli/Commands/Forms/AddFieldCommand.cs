@@ -2,6 +2,7 @@ using System.CommandLine;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.Forms;
 
@@ -23,17 +24,17 @@ public static class AddFieldCommand
             Required = true
         };
 
-        var formOption = new Option<string>("--form")
+        var formOption = RecordIdValues.IdOrName(new Option<string>("--form")
         {
             Description = "Name or ID of the form",
             Required = true
-        };
+        });
 
-        var sectionOption = new Option<string>("--section")
+        var sectionOption = RecordIdValues.IdOrName(new Option<string>("--section")
         {
             Description = "Label or name of the section to add the field(s) to",
             Required = true
-        };
+        });
 
         var fieldOption = new Option<string[]>("--field")
         {

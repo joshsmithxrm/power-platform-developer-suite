@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Plugins.Registration;
 using PPDS.Cli.Services;
@@ -16,35 +17,35 @@ public static class UpdateCommand
 {
     public static Command Create()
     {
-        var nameOrIdArgument = new Argument<string>("name-or-id")
+        var nameOrIdArgument = RecordIdValues.IdOrName(new Argument<string>("name-or-id")
         {
             Description = "Data provider name or GUID"
-        };
+        });
 
-        var retrieveOption = new Option<string?>("--retrieve")
+        var retrieveOption = RecordIdValues.IdOrName(new Option<string?>("--retrieve")
         {
             Description = "Plugin type name for Retrieve operations"
-        };
+        });
 
-        var retrieveMultipleOption = new Option<string?>("--retrieve-multiple")
+        var retrieveMultipleOption = RecordIdValues.IdOrName(new Option<string?>("--retrieve-multiple")
         {
             Description = "Plugin type name for RetrieveMultiple operations"
-        };
+        });
 
-        var createOption = new Option<string?>("--create")
+        var createOption = RecordIdValues.IdOrName(new Option<string?>("--create")
         {
             Description = "Plugin type name for Create operations"
-        };
+        });
 
-        var updateOption = new Option<string?>("--update")
+        var updateOption = RecordIdValues.IdOrName(new Option<string?>("--update")
         {
             Description = "Plugin type name for Update operations"
-        };
+        });
 
-        var deleteOption = new Option<string?>("--delete")
+        var deleteOption = RecordIdValues.IdOrName(new Option<string?>("--delete")
         {
             Description = "Plugin type name for Delete operations"
-        };
+        });
 
         var command = new Command("update", "Update plugin bindings on an existing data provider")
         {
