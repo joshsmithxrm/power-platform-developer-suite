@@ -2,6 +2,7 @@ using System.CommandLine;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.Output;
 using PPDS.Migration.Export;
 using PPDS.Migration.Progress;
 
@@ -209,7 +210,11 @@ public static class ExportCommand
                 progressReporter,
                 cancellationToken);
 
-            return result.Success ? ExitCodes.Success : ExitCodes.Failure;
+            if (result.Success)
+                return ExitCodes.Success;
+
+            WriteFailure(BuildFailure(result, output.FullName), outputFormat, Console.Out);
+            return ExitCodes.Failure;
         }
         catch (OperationCanceledException)
         {
@@ -225,5 +230,52 @@ public static class ExportCommand
             }
             return ExitCodes.Failure;
         }
+    }
+
+    /// <summary>The item name for a failure that belongs to no table (for example, the file could not be written).</summary>
+    internal const string NoTableItemName = "(export)";
+
+    /// <summary>
+    /// Describes a failed export as a <see cref="ErrorCodes.Data.ExportFailed"/> error with one item for each failed table
+    /// (or other part of the export) that failed. The exporter writes no file when it fails (#2087).
+    /// </summary>
+    internal static CommandResult<object?> BuildFailure(ExportResult result, string outputPath)
+    {
+        var failures = result.Errors
+            .GroupBy(e => string.IsNullOrEmpty(e.EntityLogicalName) ? null : e.EntityLogicalName, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(g => g.Key == null ? 1 : 0)
+            .ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(g =>
+            {
+                var first = g.First().Message;
+                var more = g.Count() - 1;
+                var message = more > 0 ? $"{first} (and {more} more error(s) for this table)" : first;
+                return ItemResult.Fail(g.Key ?? NoTableItemName, ErrorCodes.Data.ExportFailed, message);
+            })
+            .ToList();
+
+        var tables = failures.Where(f => f.Name != NoTableItemName).Select(f => f.Name).ToList();
+        var cause = tables.Count > 0
+            ? $"{tables.Count} table(s) could not be read completely: {string.Join(", ", tables)}."
+            : failures.Count > 0 ? failures[0].Error!.Message : "The export failed.";
+        var message = $"Export failed; no file was written to {outputPath} and a file already there was left unchanged. {cause}";
+
+        return new CommandResult<object?>
+        {
+            Success = false,
+            Error = StructuredError.Create(ErrorCodes.Data.ExportFailed, message, target: outputPath),
+            Results = failures
+        };
+    }
+
+    /// <summary>
+    /// Writes a failed export as a JSON result on <paramref name="stdout"/> in JSON mode. With text output nothing
+    /// more is written: the exporter has already reported the failure, with each table and why, once on stderr
+    /// through the progress reporter.
+    /// </summary>
+    internal static void WriteFailure(CommandResult<object?> failure, OutputFormat outputFormat, TextWriter stdout)
+    {
+        if (outputFormat == OutputFormat.Json)
+            new JsonOutputWriter(stdout).WriteResult(failure);
     }
 }

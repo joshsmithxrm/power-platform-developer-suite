@@ -19,6 +19,12 @@ namespace PPDS.Migration.Export
         /// <param name="progress">Optional progress reporter.</param>
         /// <param name="cancellationToken">Cancellation token.</param>
         /// <returns>The export result.</returns>
+        /// <remarks>
+        /// The file is written only when every table, relationship and file in the schema was read. When anything
+        /// could not be read, or writing fails, no file is written, a file already at
+        /// <paramref name="outputPath"/> is left unchanged, and the result has <see cref="ExportResult.Success"/>
+        /// set to <see langword="false"/> and one error for each failure.
+        /// </remarks>
         Task<ExportResult> ExportAsync(
             string schemaPath,
             string outputPath,
@@ -35,6 +41,12 @@ namespace PPDS.Migration.Export
         /// <param name="progress">Optional progress reporter.</param>
         /// <param name="cancellationToken">Cancellation token.</param>
         /// <returns>The export result.</returns>
+        /// <remarks>
+        /// The file is written only when every table, relationship and file in the schema was read. When anything
+        /// could not be read, or writing fails, no file is written, a file already at
+        /// <paramref name="outputPath"/> is left unchanged, and the result has <see cref="ExportResult.Success"/>
+        /// set to <see langword="false"/> and one error for each failure.
+        /// </remarks>
         Task<ExportResult> ExportAsync(
             MigrationSchema schema,
             string outputPath,
