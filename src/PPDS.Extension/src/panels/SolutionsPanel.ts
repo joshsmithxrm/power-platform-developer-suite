@@ -170,7 +170,7 @@ export class SolutionsPanel extends WebviewPanelBase<SolutionsPanelWebviewToHost
             if (!isCurrent()) return;
             const msg = error instanceof Error ? error.message : String(error);
 
-            if (await handleAuthError(this.daemon, error, isRetry, () => this.loadSolutions(true))) {
+            if (await handleAuthError(this.daemon, error, isRetry, () => this.loadSolutions(true), this.profileName)) {
                 return;
             }
             if (!isCurrent()) return;

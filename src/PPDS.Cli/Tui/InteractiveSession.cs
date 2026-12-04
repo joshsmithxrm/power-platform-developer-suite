@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using PPDS.Auth.Credentials;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Infrastructure;
+using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services;
 using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Services.Export;
@@ -45,7 +46,9 @@ internal sealed class InteractiveSession : IAsyncDisposable
     private readonly IServiceProviderFactory _serviceProviderFactory;
     private readonly SemaphoreSlim _lock = new(1, 1);
 
-    private readonly ConcurrentDictionary<string, ServiceProvider> _providers = new(StringComparer.OrdinalIgnoreCase);
+    // Keyed by the profile's sign-in identity and the environment URL, never by the profile name: a name can
+    // be deleted and given to another account, or renamed (#1825).
+    private readonly ConcurrentDictionary<string, CachedProvider> _providers = new(StringComparer.OrdinalIgnoreCase);
     private string? _activeEnvironmentUrl;
     private string? _activeEnvironmentDisplayName;
     private string? _displayedProfileName;
@@ -244,8 +247,8 @@ internal sealed class InteractiveSession : IAsyncDisposable
     /// </summary>
     public void NotifyConfigChanged() => ConfigChanged?.Invoke();
 
-    private static string ProviderKey(string profileName, string environmentUrl) =>
-        $"{profileName}\0{environmentUrl}";
+    private static string ProviderKey(string identity, string environmentUrl) =>
+        $"{identity}\0{environmentUrl}";
 
     /// <summary>
     /// Switches to a new environment, updating the profile and warming the new connection.
@@ -290,32 +293,59 @@ internal sealed class InteractiveSession : IAsyncDisposable
         string environmentUrl,
         CancellationToken cancellationToken = default)
     {
-        return GetServiceProviderAsync(environmentUrl, null, cancellationToken);
+        return GetServiceProviderAsync(environmentUrl, (string?)null, cancellationToken);
     }
 
     /// <summary>
     /// Gets or creates a service provider for the specified profile and environment.
-    /// Providers are cached by (profileName, environmentUrl) — different profiles get independent providers.
+    /// Providers are cached by the profile's sign-in identity and the environment, not by the profile name, so a
+    /// name deleted and re-created for another account gets a new provider.
     /// </summary>
     /// <param name="environmentUrl">The environment URL to connect to.</param>
     /// <param name="profileName">Profile name (null to use the session's default profile).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The service provider with connection pool.</returns>
-    public async Task<ServiceProvider> GetServiceProviderAsync(
+    /// <exception cref="PpdsException">The named profile no longer exists (<see cref="ErrorCodes.Auth.ProfileNotFound"/>).</exception>
+    public Task<ServiceProvider> GetServiceProviderAsync(
         string environmentUrl,
         string? profileName,
         CancellationToken cancellationToken)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        return GetServiceProviderAsync(environmentUrl, new ProfileBinding(profileName), cancellationToken);
+    }
 
-        var resolvedProfile = !string.IsNullOrEmpty(profileName) ? profileName : _profileName;
-        var cacheKey = ProviderKey(resolvedProfile, environmentUrl);
+    /// <summary>
+    /// Gets or creates a service provider for a tab's profile binding and the environment. The first connection
+    /// binds the profile's sign-in identity; after that the binding is served only with that identity.
+    /// </summary>
+    /// <exception cref="PpdsException">The bound profile was deleted or its name now belongs to another
+    /// sign-in identity (<see cref="ErrorCodes.Auth.ProfileNotFound"/>).</exception>
+    internal async Task<ServiceProvider> GetServiceProviderAsync(
+        string environmentUrl,
+        ProfileBinding binding,
+        CancellationToken cancellationToken)
+    {
+        var (provider, _) = await GetProviderCoreAsync(environmentUrl, binding, cancellationToken).ConfigureAwait(false);
+        return provider;
+    }
+
+    private async Task<(ServiceProvider Provider, ResolvedProfile Profile)> GetProviderCoreAsync(
+        string environmentUrl,
+        ProfileBinding binding,
+        CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(binding);
+
+        var resolved = await ResolveProfileAsync(binding, cancellationToken).ConfigureAwait(false);
+        var cacheKey = ProviderKey(resolved.Identity, environmentUrl);
 
         // Fast path: already cached
         if (_providers.TryGetValue(cacheKey, out var existing))
         {
-            TuiDebugLog.Log($"Reusing existing provider for {environmentUrl} (profile={resolvedProfile})");
-            return existing;
+            existing.AddAlias(resolved.RequestedName);
+            TuiDebugLog.Log($"Reusing existing provider for {environmentUrl} (profile={resolved.RequestedName})");
+            return (existing.Provider, resolved);
         }
 
         // Slow path: create new provider (serialized to prevent duplicate creation)
@@ -325,20 +355,34 @@ internal sealed class InteractiveSession : IAsyncDisposable
             // Double-check after lock
             if (_providers.TryGetValue(cacheKey, out existing))
             {
-                return existing;
+                existing.AddAlias(resolved.RequestedName);
+                return (existing.Provider, resolved);
             }
 
-            TuiDebugLog.Log($"Creating new provider for {environmentUrl}, profile={resolvedProfile}");
+            TuiDebugLog.Log($"Creating new provider for {environmentUrl}, profile={resolved.RequestedName}");
 
             var provider = await _serviceProviderFactory.CreateAsync(
-                string.IsNullOrEmpty(resolvedProfile) ? null : resolvedProfile,
+                resolved.FactoryProfileName,
                 environmentUrl,
                 _deviceCodeCallback,
                 _beforeInteractiveAuth,
                 cancellationToken).ConfigureAwait(false);
 
-            _providers[cacheKey] = provider;
-            TuiDebugLog.Log($"Provider created successfully for {environmentUrl} (profile={resolvedProfile})");
+            // The factory loads the profile again from the file. If another process changed it since the session's
+            // store read it, the provider signs in as an account the identity key does not describe: refuse it.
+            if (!FactoryUsedResolvedAccount(provider, resolved))
+            {
+                await provider.DisposeAsync().ConfigureAwait(false);
+                throw new PpdsException(
+                    ErrorCodes.Auth.ProfileNotFound,
+                    $"Profile '{resolved.RequestedName}' was changed outside this TUI since it was loaded. " +
+                    "Restart the TUI to use the profile as it is now.");
+            }
+
+            var entry = new CachedProvider(provider, resolved.Identity, environmentUrl);
+            entry.AddAlias(resolved.RequestedName);
+            _providers[cacheKey] = entry;
+            TuiDebugLog.Log($"Provider created successfully for {environmentUrl} (profile={resolved.RequestedName})");
 
             // Fire-and-forget metadata preload so IntelliSense has entity names ready
             var cachedMetadata = provider.GetService<ICachedMetadataProvider>();
@@ -363,12 +407,103 @@ internal sealed class InteractiveSession : IAsyncDisposable
                 }, cancellationToken);
             }
 
-            return provider;
+            return (provider, resolved);
         }
         finally
         {
             _lock.Release();
         }
+    }
+
+    /// <summary>
+    /// Whether the provider the factory built signs in with the profile the session resolved. The factory loads the
+    /// profile again by name from the file, so a change made by another process since the session's store read the
+    /// file shows up here. A HomeAccountId only one side has is ignored: signing in fills it in for the same account.
+    /// </summary>
+    private static bool FactoryUsedResolvedAccount(ServiceProvider provider, ResolvedProfile resolved)
+    {
+        var built = provider.GetService<ResolvedConnectionInfo>()?.Profile;
+        if (built is null || resolved.Profile is null)
+        {
+            // Nothing to compare: a factory that does not report its profile, or no profile at all.
+            return true;
+        }
+
+        if (string.Equals(RpcProfileIdentity.Create(built), resolved.Identity, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (!string.IsNullOrEmpty(built.HomeAccountId) && !string.IsNullOrEmpty(resolved.Profile.HomeAccountId))
+        {
+            return false;
+        }
+
+        var builtWithout = built.Clone();
+        builtWithout.HomeAccountId = null;
+        var resolvedWithout = resolved.Profile.Clone();
+        resolvedWithout.HomeAccountId = null;
+        return string.Equals(
+            RpcProfileIdentity.Create(builtWithout),
+            RpcProfileIdentity.Create(resolvedWithout),
+            StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Resolves the profile a binding stands for, from the session's profile store, to the sign-in identity that
+    /// keys its provider. Binds the identity at the binding's first connection.
+    /// </summary>
+    /// <remarks>
+    /// A bound binding is served only with its identity: if its name now leads to no profile or to another
+    /// identity, the profile that still has the bound identity is used (it was renamed); if there is none, the
+    /// binding is refused. The session's store does not see changes another process makes to the profiles file
+    /// (#1828); when building a new provider, the factory reads the file, and a provider for an account other than
+    /// the resolved one is refused rather than used. Providers already built keep the account they were built for.
+    /// </remarks>
+    private async Task<ResolvedProfile> ResolveProfileAsync(ProfileBinding binding, CancellationToken cancellationToken)
+    {
+        var requested = binding.ProfileName ?? (string.IsNullOrEmpty(_profileName) ? null : _profileName);
+        var collection = await _profileStore.LoadAsync(cancellationToken).ConfigureAwait(false);
+        var profile = requested is null ? collection.ActiveProfile : collection.GetByNameOrIndex(requested);
+
+        if (profile is null && requested is null)
+        {
+            // No profile at all: there is no identity to keep apart, and the factory reports the missing profile.
+            return new ResolvedProfile(string.Empty, string.Empty, null, null, null);
+        }
+
+        var identity = profile is null ? null : RpcProfileIdentity.Create(profile);
+        var bound = binding.ProfileName is null
+            ? null
+            : identity is null ? binding.Identity : binding.Bind(identity);
+
+        if (bound is null || string.Equals(bound, identity, StringComparison.Ordinal))
+        {
+            if (profile is null)
+            {
+                throw new PpdsException(
+                    ErrorCodes.Auth.ProfileNotFound,
+                    $"Profile '{requested}' no longer exists. Open a new tab to choose a profile.");
+            }
+
+            return new ResolvedProfile(identity!, requested ?? string.Empty, requested, profile.DisplayIdentifier, profile);
+        }
+
+        // The name no longer leads to the identity this binding connected as. Follow a rename; never another account.
+        var renamed = collection.All
+            .Where(p => string.Equals(RpcProfileIdentity.Create(p), bound, StringComparison.Ordinal))
+            .Take(2)
+            .ToList();
+        if (renamed.Count == 1)
+        {
+            return new ResolvedProfile(
+                bound, requested!, renamed[0].DisplayIdentifier, renamed[0].DisplayIdentifier, renamed[0]);
+        }
+
+        throw new PpdsException(
+            ErrorCodes.Auth.ProfileNotFound,
+            $"Profile '{requested}' was deleted, replaced, or its sign-in details changed since this tab connected. " +
+            "Open a new tab to choose a profile.");
     }
 
     /// <summary>
@@ -378,7 +513,7 @@ internal sealed class InteractiveSession : IAsyncDisposable
         string environmentUrl,
         CancellationToken cancellationToken = default)
     {
-        return GetSqlQueryServiceAsync(environmentUrl, null, cancellationToken);
+        return GetSqlQueryServiceAsync(environmentUrl, (string?)null, cancellationToken);
     }
 
     /// <summary>
@@ -389,12 +524,24 @@ internal sealed class InteractiveSession : IAsyncDisposable
     /// <param name="profileName">Profile name (null to use the session's default profile).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The SQL query service.</returns>
-    public async Task<ISqlQueryService> GetSqlQueryServiceAsync(
+    public Task<ISqlQueryService> GetSqlQueryServiceAsync(
         string environmentUrl,
         string? profileName,
         CancellationToken cancellationToken)
     {
-        var provider = await GetServiceProviderAsync(environmentUrl, profileName, cancellationToken).ConfigureAwait(false);
+        return GetSqlQueryServiceAsync(environmentUrl, new ProfileBinding(profileName), cancellationToken);
+    }
+
+    /// <summary>
+    /// Gets the SQL query service for a tab's profile binding and the environment (see
+    /// <see cref="GetServiceProviderAsync(string, ProfileBinding, CancellationToken)"/>).
+    /// </summary>
+    internal async Task<ISqlQueryService> GetSqlQueryServiceAsync(
+        string environmentUrl,
+        ProfileBinding binding,
+        CancellationToken cancellationToken)
+    {
+        var (provider, resolved) = await GetProviderCoreAsync(environmentUrl, binding, cancellationToken).ConfigureAwait(false);
         var service = provider.GetRequiredService<ISqlQueryService>();
 
         // Wire cross-environment support: [LABEL].entity resolves via profile labels
@@ -406,13 +553,20 @@ internal sealed class InteractiveSession : IAsyncDisposable
             // cross-environment write.
             var envConfigs = await _envConfigStore.ReloadAsync(cancellationToken).ConfigureAwait(false);
             var resolver = new ProfileResolutionService(envConfigs.Environments);
-            var capturedProfile = profileName;
+            // The other environment is reached as the same account as this query, even if the session's default
+            // profile changes or the name is given to another account meanwhile.
+            var remoteBinding = binding;
+            if (binding.ProfileName is null && resolved.BindName is not null)
+            {
+                remoteBinding = new ProfileBinding(resolved.BindName);
+                remoteBinding.Bind(resolved.Identity);
+            }
             concrete.RemoteExecutorFactory = label =>
             {
                 var config = resolver.ResolveByLabel(label);
                 if (config?.Url == null) return null;
 #pragma warning disable PPDS012 // Planner is synchronous; provider cache makes this effectively instant
-                var remoteProvider = GetServiceProviderAsync(config.Url, capturedProfile, CancellationToken.None).GetAwaiter().GetResult();
+                var remoteProvider = GetServiceProviderAsync(config.Url, remoteBinding, CancellationToken.None).GetAwaiter().GetResult();
 #pragma warning restore PPDS012
                 return remoteProvider.GetRequiredService<IQueryExecutor>();
             };
@@ -491,13 +645,43 @@ internal sealed class InteractiveSession : IAsyncDisposable
     /// If neither is specified, all providers are disposed.
     /// </summary>
     /// <param name="environmentUrl">Optional URL to filter by environment.</param>
-    /// <param name="profileName">Optional profile name to filter by profile.</param>
+    /// <param name="profileName">Optional profile name to filter by profile: the providers requested under that name.</param>
     /// <param name="caller">Automatically populated with caller method name.</param>
     /// <param name="filePath">Automatically populated with caller file path.</param>
     /// <param name="lineNumber">Automatically populated with caller line number.</param>
-    public async Task InvalidateAsync(
+    public Task InvalidateAsync(
         string? environmentUrl = null,
         string? profileName = null,
+        [CallerMemberName] string? caller = null,
+        [CallerFilePath] string? filePath = null,
+        [CallerLineNumber] int lineNumber = 0)
+    {
+        return RemoveProvidersAsync(
+            entry => (profileName == null || entry.HasAlias(profileName)) &&
+                (environmentUrl == null || string.Equals(entry.EnvironmentUrl, environmentUrl, StringComparison.OrdinalIgnoreCase)),
+            caller, filePath, lineNumber);
+    }
+
+    /// <summary>
+    /// Disposes the cached providers of every sign-in identity that no stored profile has any more, so a deleted
+    /// profile's connections are closed at once. Call after profiles are deleted or cleared. Tabs bound to such a
+    /// profile are refused at their next request (see <see cref="ProfileBinding"/>); an operation still running
+    /// on a disposed provider fails and is not retried.
+    /// </summary>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    public async Task ReleaseProvidersOfRemovedProfilesAsync(CancellationToken cancellationToken = default)
+    {
+        var collection = await _profileStore.LoadAsync(cancellationToken).ConfigureAwait(false);
+        var liveIdentities = collection.All
+            .Select(RpcProfileIdentity.Create)
+            .ToHashSet(StringComparer.Ordinal);
+
+        await RemoveProvidersAsync(
+            entry => entry.Identity.Length > 0 && !liveIdentities.Contains(entry.Identity)).ConfigureAwait(false);
+    }
+
+    private async Task RemoveProvidersAsync(
+        Func<CachedProvider, bool> shouldRemove,
         [CallerMemberName] string? caller = null,
         [CallerFilePath] string? filePath = null,
         [CallerLineNumber] int lineNumber = 0)
@@ -507,48 +691,23 @@ internal sealed class InteractiveSession : IAsyncDisposable
         {
             var fileName = filePath != null ? Path.GetFileName(filePath) : "unknown";
 
-            if (environmentUrl != null || profileName != null)
+            foreach (var (key, entry) in _providers.ToArray())
             {
-                // Invalidate matching providers
-                var keysToRemove = _providers.Keys.Where(key =>
+                if (!shouldRemove(entry) ||
+                    !_providers.TryRemove(new KeyValuePair<string, CachedProvider>(key, entry)))
                 {
-                    var sepIndex = key.IndexOf('\0');
-                    var keyProfile = sepIndex >= 0 ? key[..sepIndex] : string.Empty;
-                    var keyEnv = sepIndex >= 0 ? key[(sepIndex + 1)..] : key;
-
-                    var profileMatch = profileName == null ||
-                        string.Equals(keyProfile, profileName, StringComparison.OrdinalIgnoreCase);
-                    var envMatch = environmentUrl == null ||
-                        string.Equals(keyEnv, environmentUrl, StringComparison.OrdinalIgnoreCase);
-                    return profileMatch && envMatch;
-                }).ToList();
-
-                foreach (var key in keysToRemove)
-                {
-                    if (_providers.TryRemove(key, out var provider))
-                    {
-                        TuiDebugLog.Log($"Invalidating provider {key} (from {caller} at {fileName}:{lineNumber})");
-                        await provider.DisposeAsync().ConfigureAwait(false);
-                    }
+                    continue;
                 }
-            }
-            else
-            {
-                // Invalidate all
-                TuiDebugLog.Log($"Invalidating all {_providers.Count} providers (from {caller} at {fileName}:{lineNumber})");
-                foreach (var kvp in _providers)
+
+                TuiDebugLog.Log($"Invalidating provider for {entry.EnvironmentUrl} (from {caller} at {fileName}:{lineNumber})");
+                try
                 {
-                    try
-                    {
-                        await kvp.Value.DisposeAsync().ConfigureAwait(false);
-                    }
-                    catch (Exception ex)
-                    {
-                        TuiDebugLog.Log($"Error disposing provider for {kvp.Key}: {ex.Message}");
-                    }
+                    await entry.Provider.DisposeAsync().ConfigureAwait(false);
                 }
-                _providers.Clear();
-                TuiDebugLog.Log("All providers invalidated");
+                catch (Exception ex)
+                {
+                    TuiDebugLog.Log($"Error disposing provider for {entry.EnvironmentUrl}: {ex.Message}");
+                }
             }
         }
         finally
@@ -577,33 +736,50 @@ internal sealed class InteractiveSession : IAsyncDisposable
     /// <param name="environmentUrl">Environment URL to re-authenticate (null for displayed environment).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <exception cref="InvalidOperationException">Thrown if no environment is currently configured.</exception>
-    public async Task InvalidateAndReauthenticateAsync(
+    public Task InvalidateAndReauthenticateAsync(
         string? profileName = null,
         string? environmentUrl = null,
         CancellationToken cancellationToken = default)
     {
+        return InvalidateAndReauthenticateAsync(new ProfileBinding(profileName), environmentUrl, cancellationToken);
+    }
+
+    /// <summary>
+    /// Re-authenticates a tab's profile binding on the environment (see
+    /// <see cref="InvalidateAndReauthenticateAsync(string?, string?, CancellationToken)"/>). A binding whose profile
+    /// was deleted or now signs in as another account is refused before anything is disposed or signed in.
+    /// </summary>
+    internal async Task InvalidateAndReauthenticateAsync(
+        ProfileBinding binding,
+        string? environmentUrl,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(binding);
+
         var resolvedEnv = environmentUrl ?? _activeEnvironmentUrl;
         if (string.IsNullOrEmpty(resolvedEnv))
         {
             throw new InvalidOperationException("Cannot re-authenticate: no environment is currently configured.");
         }
 
-        var resolvedProfile = !string.IsNullOrEmpty(profileName) ? profileName : _profileName;
+        var resolved = await ResolveProfileAsync(binding, cancellationToken).ConfigureAwait(false);
 
-        TuiDebugLog.Log($"Re-authenticating for {resolvedEnv} (profile={resolvedProfile})...");
+        TuiDebugLog.Log($"Re-authenticating for {resolvedEnv} (profile={resolved.RequestedName})...");
 
-        // Invalidate the specific (profile, environment) provider
-        await InvalidateAsync(resolvedEnv, resolvedProfile).ConfigureAwait(false);
+        // Invalidate the provider of this identity on this environment
+        await RemoveProvidersAsync(entry =>
+            string.Equals(entry.Identity, resolved.Identity, StringComparison.Ordinal) &&
+            string.Equals(entry.EnvironmentUrl, resolvedEnv, StringComparison.OrdinalIgnoreCase)).ConfigureAwait(false);
 
         // Create a new service provider - this will trigger authentication
-        await GetServiceProviderAsync(resolvedEnv, resolvedProfile, cancellationToken).ConfigureAwait(false);
+        await GetServiceProviderAsync(resolvedEnv, binding, cancellationToken).ConfigureAwait(false);
 
         TuiDebugLog.Log("Re-authentication complete");
     }
 
     /// <summary>
     /// Switches to a different profile. Updates the session default and the displayed profile.
-    /// Providers are cached per (profile, environment) so no invalidation is needed.
+    /// Providers are cached per (sign-in identity, environment) so no invalidation is needed.
     /// </summary>
     /// <param name="profileName">The new profile name.</param>
     /// <param name="environmentUrl">The environment URL for re-warming (optional).</param>
@@ -766,32 +942,32 @@ internal sealed class InteractiveSession : IAsyncDisposable
         if (_providers.Count > 0)
         {
             TuiDebugLog.Log($"Disposing {_providers.Count} ServiceProviders...");
-            foreach (var kvp in _providers)
+            foreach (var entry in _providers.Values)
             {
                 try
                 {
                     using var cts = new CancellationTokenSource(DisposeTimeout);
-                    var disposeTask = kvp.Value.DisposeAsync().AsTask();
+                    var disposeTask = entry.Provider.DisposeAsync().AsTask();
                     var completed = await Task.WhenAny(disposeTask, Task.Delay(Timeout.Infinite, cts.Token))
                         .ConfigureAwait(false);
 
                     if (completed == disposeTask)
                     {
                         await disposeTask.ConfigureAwait(false);
-                        TuiDebugLog.Log($"Provider for {kvp.Key} disposed");
+                        TuiDebugLog.Log($"Provider for {entry.EnvironmentUrl} disposed");
                     }
                     else
                     {
-                        TuiDebugLog.Log($"Provider for {kvp.Key} disposal timed out - abandoning");
+                        TuiDebugLog.Log($"Provider for {entry.EnvironmentUrl} disposal timed out - abandoning");
                     }
                 }
                 catch (OperationCanceledException)
                 {
-                    TuiDebugLog.Log($"Provider for {kvp.Key} disposal timed out - abandoning");
+                    TuiDebugLog.Log($"Provider for {entry.EnvironmentUrl} disposal timed out - abandoning");
                 }
                 catch (Exception ex)
                 {
-                    TuiDebugLog.Log($"Provider for {kvp.Key} disposal error: {ex.Message}");
+                    TuiDebugLog.Log($"Provider for {entry.EnvironmentUrl} disposal error: {ex.Message}");
                 }
             }
             _providers.Clear();
@@ -801,5 +977,44 @@ internal sealed class InteractiveSession : IAsyncDisposable
         _tuiStateStore.Dispose();
         _lock.Dispose();
         TuiDebugLog.Log("InteractiveSession disposed");
+    }
+
+    /// <summary>
+    /// A profile resolved for a request: the sign-in identity that keys its provider (empty when there is no
+    /// profile at all), the name it was requested under (empty for the session default), the name or index the
+    /// provider factory loads it by (null for the active profile), its display identifier (null when none), and the
+    /// profile as the session's store holds it (null when none).
+    /// </summary>
+    private readonly record struct ResolvedProfile(
+        string Identity,
+        string RequestedName,
+        string? FactoryProfileName,
+        string? BindName,
+        AuthProfile? Profile);
+
+    /// <summary>
+    /// A cached provider: the identity and environment it was built for, and the profile names it has been
+    /// requested under (used only to find it for <see cref="InvalidateAsync"/>, never to select it).
+    /// </summary>
+    private sealed class CachedProvider
+    {
+        private readonly ConcurrentDictionary<string, byte> _aliases = new(StringComparer.OrdinalIgnoreCase);
+
+        public CachedProvider(ServiceProvider provider, string identity, string environmentUrl)
+        {
+            Provider = provider;
+            Identity = identity;
+            EnvironmentUrl = environmentUrl;
+        }
+
+        public ServiceProvider Provider { get; }
+
+        public string Identity { get; }
+
+        public string EnvironmentUrl { get; }
+
+        public void AddAlias(string alias) => _aliases.TryAdd(alias, 0);
+
+        public bool HasAlias(string alias) => _aliases.ContainsKey(alias);
     }
 }

@@ -21,7 +21,7 @@ Environment selection checks explicit URLs against the captured current target a
 |---|---|---|---|
 | MCP-AC-01 | Reject disallowed/malformed explicit URLs before any direct resolver or discovery call, including schemeless Dataverse hosts. | `McpEnvironmentSelectionTests.RejectedUrl_DoesNotResolveOrSwitch` | ✅ |
 | MCP-AC-02 | Permit current/allowlisted URLs with captured profile identity, preserving cancellation and rechecking the final target. | `McpEnvironmentSelectionTests.AllowedUrl_UsesCapturedProfileAndNormalizedTarget`, `Cancellation_DoesNotSwitch`, `ResolvedDifferentTarget_IsRejected` | ✅ |
-| MCP-AC-03 | Resolve names through discovery only, refuse ambiguous exact/partial names, and reject disallowed resolved targets without connecting to them. | `McpEnvironmentSelectionTests.NameSelection_UsesDiscoveryOnly`, `AmbiguousName_DoesNotSwitch`, `DiscoveryCancellation_DoesNotSwitch`, `UnsupportedNameAuthentication_DoesNotResolve` | ✅ |
+| MCP-AC-03 | Resolve names through discovery only and by exact match only (part of a name or URL selects nothing, `Connection.EnvironmentNotFound`), refuse a name more than one environment carries (`Connection.AmbiguousEnvironment`), and reject disallowed resolved targets without connecting to them. | `McpEnvironmentSelectionTests.NameSelection_UsesDiscoveryOnly`, `AmbiguousName_DoesNotSwitch`, `PartialName_IsEnvironmentNotFound_AndDoesNotSwitch`, `DuplicateName_IsAmbiguousEnvironment_ListingBoth`, `DiscoveryCancellation_DoesNotSwitch`, `UnsupportedNameAuthentication_DoesNotResolve` | ✅ |
 
 `ppds_forms_list`, `ppds_forms_get`, `ppds_forms_add_field`, and `ppds_forms_publish` delegate to `IFormService`. Add-field requires stable form/section IDs and the fingerprint from a fresh unpublished read. It supports a write-free preview and saves/verifies a draft without publishing. Publication requires `confirmPublishEntity` equal to the table logical name and publishes all pending changes for that table; verification covers the selected form. `confirmEnvironment` acknowledges the exact protected target, separately from publication scope and environment switching. See [form AC-39–47](feat-forms-commands.md#safe-mcp-authoring-surface) and [environment confirmation](environment-confirmation.md) for the acceptance/test mapping. Live managed validation remains pending until the opt-in fixture harness passes.
 
@@ -330,6 +330,10 @@ Response:
 | `TimeoutException` | Pool creation timeout (5 min) | Retry; check device code flow |
 | `ArgumentException` | Invalid/missing parameters | Check tool description for requirements |
 | `SqlParseException` | Invalid SQL syntax | Fix SQL query |
+| `Environment.ReadOnly` | A write tool (or SQL DML) called in a session started with `--read-only`. Write tools refuse before creating a service scope, so before any connection. `ppds_query_sql` creates its service scope first (the connection pool is registered in it but not opened), then parses the SQL and refuses DML, so no sign-in, network call or Dataverse request happens before the refusal | Do not retry; the session cannot write |
+| `Operation.NotFound` | The named environment variable (`ppds_environment_variables_get`, `ppds_environment_variables_set`), connection reference, import job or plugin trace does not exist; the CLI reports the same code for these cases. `ppds_environment_variables_set` reports a missing variable this way, not as a result with `success: false` (the daemon's `environmentVariables/set` still answers `success: false`) | Check the name or ID with the matching list tool |
+| `WebResource.NotFound` | `ppds_web_resources_get` with `published: true` finds no web resource with that ID (the CLI's code for a missing web resource). With `published: false` (the default) a missing web resource is still the generic `Operation.Internal`: the shared service returns the same empty answer for a missing resource and for a failed read on that path, so the tool cannot tell absence from failure | Check the ID with `ppds_web_resources_list` |
+| `Connection.EnvironmentNotFound` | `ppds_env_select` with a name that no discovered environment matches (the daemon's `env/select` uses the same code) | Check the name with `ppds_env_list` |
 
 ### Recovery Strategies
 
@@ -529,6 +533,7 @@ public async Task GetOrCreatePoolAsync_ConcurrentCalls_SingleCreation()
 | Date | Change |
 |------|--------|
 | 2026-03-18 | Added Surfaces frontmatter, Changelog per spec governance |
+| 2026-12-03 | Read-only refusals and not-found outcomes have their own error codes (#1719) |
 
 ## Roadmap
 

@@ -162,36 +162,8 @@ public static class UsersCommand
 
             var result = await generator.GenerateAsync(sourcePool, targetPool, cancellationToken: cancellationToken);
 
-            if (outputFormat == OutputFormat.Json)
-            {
-                OutputJson(result, analyzeOnly, output.FullName);
-            }
-            else
-            {
-                OutputConsole(result, analyzeOnly, output.FullName);
-
-                if (!analyzeOnly)
-                {
-                    Console.Error.WriteLine($"  Writing mapping file: {output.FullName}");
-                    await generator.WriteAsync(result, output.FullName, cancellationToken);
-                    Console.Error.WriteLine();
-                    Console.ForegroundColor = ConsoleColor.Green;
-                    Console.Error.WriteLine($"  Success: Generated {result.Mappings.Count} user mappings");
-                    Console.ResetColor();
-                    Console.Error.WriteLine();
-                    Console.Error.WriteLine("  Usage:");
-                    Console.Error.WriteLine($"    ppds data import --data <file> --user-mapping \"{output.FullName}\"");
-                }
-                else
-                {
-                    Console.Error.WriteLine();
-                    Console.ForegroundColor = ConsoleColor.Yellow;
-                    Console.Error.WriteLine("  [ANALYZE ONLY] No mapping file generated.");
-                    Console.ResetColor();
-                }
-            }
-
-            return ExitCodes.Success;
+            return await ReportResultAsync(
+                generator, result, analyzeOnly, output.FullName, outputFormat, writer, cancellationToken);
         }
         catch (OperationCanceledException)
         {
@@ -207,6 +179,124 @@ public static class UsersCommand
             return ExceptionMapper.ToExitCode(ex);
         }
     }
+
+    /// <summary>
+    /// Prints the result, writes the mapping file (unless <c>--analyze</c>) and returns the exit code:
+    /// <see cref="ExitCodes.PartialSuccess"/> when any source user matched more than one target user (#2019), the
+    /// mapping file still holding the users that matched exactly once; otherwise <see cref="ExitCodes.Success"/>.
+    /// </summary>
+    internal static async Task<int> ReportResultAsync(
+        IUserMappingGenerator generator,
+        UserMappingResult result,
+        bool analyzeOnly,
+        string outputPath,
+        OutputFormat outputFormat,
+        IOutputWriter writer,
+        CancellationToken cancellationToken)
+    {
+        var ambiguity = CreateAmbiguityError(result);
+
+        if (outputFormat == OutputFormat.Json)
+        {
+            // The JSON output names outputPath as written; before #2019 the file was only written for text output.
+            if (!analyzeOnly)
+            {
+                await generator.WriteAsync(result, outputPath, cancellationToken);
+            }
+            OutputJson(result, analyzeOnly, outputPath, ambiguity);
+        }
+        else
+        {
+            OutputConsole(result, analyzeOnly, outputPath);
+
+            if (!analyzeOnly)
+            {
+                Console.Error.WriteLine($"  Writing mapping file: {outputPath}");
+                await generator.WriteAsync(result, outputPath, cancellationToken);
+                Console.Error.WriteLine();
+                if (ambiguity == null)
+                {
+                    Console.ForegroundColor = ConsoleColor.Green;
+                    Console.Error.WriteLine($"  Success: Generated {result.Mappings.Count} user mappings");
+                }
+                else
+                {
+                    Console.ForegroundColor = ConsoleColor.Yellow;
+                    Console.Error.WriteLine(
+                        $"  Generated {result.Mappings.Count} user mappings; {result.AmbiguousUsers.Count} ambiguous user(s) not mapped");
+                }
+                Console.ResetColor();
+                Console.Error.WriteLine();
+                Console.Error.WriteLine(ambiguity == null
+                    ? "  Usage:"
+                    : "  Usage, once the ambiguous users are mapped in the file (until then their records go to the user who runs the import):");
+                Console.Error.WriteLine($"    ppds data import --data <file> --user-mapping \"{outputPath}\"");
+            }
+            else
+            {
+                Console.Error.WriteLine();
+                Console.ForegroundColor = ConsoleColor.Yellow;
+                Console.Error.WriteLine("  [ANALYZE ONLY] No mapping file generated.");
+                Console.ResetColor();
+            }
+
+            if (ambiguity != null)
+            {
+                Console.Error.WriteLine();
+                writer.WriteError(ExceptionMapper.Map(ambiguity));
+            }
+        }
+
+        return ambiguity == null ? ExitCodes.Success : ExitCodes.PartialSuccess;
+    }
+
+    /// <summary>
+    /// The error reported when source users match more than one enabled target user: <see cref="ErrorCodes.Operation.Duplicate"/>,
+    /// naming each such source user (names and domain names only; the ids are in <see cref="PpdsException.Context"/>
+    /// and in the JSON output). Null when there is none.
+    /// </summary>
+    internal static PpdsException? CreateAmbiguityError(UserMappingResult result)
+    {
+        if (result.AmbiguousUsers.Count == 0)
+        {
+            return null;
+        }
+
+        const int maxNamed = 10;
+        var named = string.Join(", ", result.AmbiguousUsers.Take(maxNamed).Select(a => DescribeUser(a.Source)));
+        var more = result.AmbiguousUsers.Count > maxNamed
+            ? $" and {result.AmbiguousUsers.Count - maxNamed} more"
+            : "";
+
+        var message =
+            $"{result.AmbiguousUsers.Count} source user(s) match more than one enabled target user and were left unmapped: " +
+            $"{named}{more}. If you import with this mapping file as it is, their records are assigned to the user " +
+            "who runs the import. Add a mapping for each to the mapping file by hand, or leave only one matching " +
+            "target user enabled and run the command again.";
+
+        var context = new Dictionary<string, object>
+        {
+            ["ambiguousUsers"] = result.AmbiguousUsers
+                .Select(a => new
+                {
+                    sourceId = a.Source.SystemUserId,
+                    matchedBy = a.MatchedBy,
+                    candidateIds = a.Candidates.Select(c => c.SystemUserId).ToList()
+                })
+                .ToList()
+        };
+
+        return new PpdsException(ErrorCodes.Operation.Duplicate, message, context);
+    }
+
+    private static string DescribeUser(UserInfo user)
+        => $"{user.FullName} ({user.DomainName ?? "no domain"})";
+
+    private static string DescribeCandidate(UserInfo user)
+        => $"{user.FullName} ({user.DomainName ?? "no domain"}, business unit: {user.BusinessUnitName ?? "unknown"})";
+
+    private static string DescribeMatchedBy(string matchedBy)
+        => matchedBy == "AadObjectId" ? "Entra object id" : "domain name";
 
     private static void OutputConsole(UserMappingResult result, bool analyzeOnly, string outputPath)
     {
@@ -228,6 +318,14 @@ public static class UsersCommand
             Console.Error.Write("    Unmapped: ");
             Console.ForegroundColor = ConsoleColor.Yellow;
             Console.Error.WriteLine(result.UnmappedUsers.Count);
+            Console.ResetColor();
+        }
+
+        if (result.AmbiguousUsers.Count > 0)
+        {
+            Console.Error.Write("    Ambiguous (not mapped): ");
+            Console.ForegroundColor = ConsoleColor.Red;
+            Console.Error.WriteLine(result.AmbiguousUsers.Count);
             Console.ResetColor();
         }
         Console.Error.WriteLine();
@@ -257,9 +355,27 @@ public static class UsersCommand
             }
             Console.Error.WriteLine();
         }
+
+        // Show every ambiguous user with its candidates (#2019)
+        if (result.AmbiguousUsers.Count > 0)
+        {
+            Console.Error.WriteLine("  Ambiguous Users (not mapped; each matches more than one enabled target user):");
+            foreach (var ambiguous in result.AmbiguousUsers)
+            {
+                Console.ForegroundColor = ConsoleColor.Red;
+                Console.Error.WriteLine(
+                    $"    {DescribeUser(ambiguous.Source)} matches {ambiguous.Candidates.Count} target users by {DescribeMatchedBy(ambiguous.MatchedBy)}:");
+                Console.ResetColor();
+                foreach (var candidate in ambiguous.Candidates)
+                {
+                    Console.Error.WriteLine($"      - {DescribeCandidate(candidate)}");
+                }
+            }
+            Console.Error.WriteLine();
+        }
     }
 
-    private static void OutputJson(UserMappingResult result, bool analyzeOnly, string outputPath)
+    private static void OutputJson(UserMappingResult result, bool analyzeOnly, string outputPath, PpdsException? ambiguity)
     {
         var output = new
         {
@@ -284,7 +400,26 @@ public static class UsersCommand
                 id = u.SystemUserId,
                 name = u.FullName,
                 domain = u.DomainName
-            })
+            }),
+            ambiguousCount = result.AmbiguousUsers.Count,
+            ambiguousUsers = result.AmbiguousUsers.Select(a => new
+            {
+                id = a.Source.SystemUserId,
+                name = a.Source.FullName,
+                domain = a.Source.DomainName,
+                matchedBy = a.MatchedBy,
+                candidates = a.Candidates.Select(c => new
+                {
+                    id = c.SystemUserId,
+                    name = c.FullName,
+                    domain = c.DomainName,
+                    businessUnitId = c.BusinessUnitId,
+                    businessUnit = c.BusinessUnitName
+                })
+            }),
+            error = ambiguity == null
+                ? null
+                : new { code = ambiguity.ErrorCode, message = ambiguity.UserMessage }
         };
 
         var jsonOutput = System.Text.Json.JsonSerializer.Serialize(output, new System.Text.Json.JsonSerializerOptions

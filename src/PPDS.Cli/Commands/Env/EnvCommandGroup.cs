@@ -229,7 +229,7 @@ public static class EnvCommandGroup
     {
         var envOption = new Option<string>("--environment", "-env")
         {
-            Description = "Default environment (ID, url, unique name, or partial name)",
+            Description = "Default environment, named exactly: URL, unique name, display name or ID",
             Required = true
         };
 
@@ -321,7 +321,7 @@ public static class EnvCommandGroup
 
         var envOption = new Option<string?>("--environment", "-env")
         {
-            Description = "Environment to query (ID, URL, unique name, or partial name). Uses profile default if not specified."
+            Description = "Environment to query, named exactly: URL, unique name, display name or ID. Uses profile default if not specified."
         };
 
         var command = new Command("who", "Verify connection and show current user info from Dataverse")
