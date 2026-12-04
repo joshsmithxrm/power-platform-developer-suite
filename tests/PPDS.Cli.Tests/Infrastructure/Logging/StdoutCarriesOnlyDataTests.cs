@@ -125,7 +125,6 @@ public sealed class StdoutCarriesOnlyDataTests
     public void EveryConsoleLoggerInTheCliAndMcpServer_SendsEveryLevelToStderr()
     {
         var root = PathHelpers.RepoRoot();
-        var addConsole = new Regex(@"\.Add(Simple|Json|Systemd)?Console\(");
         var checkedCalls = new List<string>();
         var violations = new List<string>();
 
@@ -137,24 +136,12 @@ public sealed class StdoutCarriesOnlyDataTests
 
             foreach (var file in files)
             {
-                var text = File.ReadAllText(file);
-                foreach (Match match in addConsole.Matches(text))
+                foreach (var (line, hasThreshold) in ScanConsoleLoggerCalls(File.ReadAllText(file)))
                 {
-                    var lineStart = text.LastIndexOf('\n', match.Index) + 1;
-                    if (text[lineStart..match.Index].TrimStart().StartsWith("//", StringComparison.Ordinal))
-                        continue;
-
-                    var location = $"{Path.GetRelativePath(root, file)}:{text[..match.Index].Count(c => c == '\n') + 1}";
+                    var location = $"{Path.GetRelativePath(root, file)}:{line}";
                     checkedCalls.Add(location);
-
-                    // The options lambda of this call: from the call to the first "});" after it.
-                    var end = text.IndexOf("});", match.Index, StringComparison.Ordinal);
-                    var call = end < 0 ? text[match.Index..] : text[match.Index..end];
-                    if (text[match.Index + match.Length] == ')'
-                        || !call.Contains("LogToStandardErrorThreshold = LogLevel.Trace", StringComparison.Ordinal))
-                    {
+                    if (!hasThreshold)
                         violations.Add(location);
-                    }
                 }
             }
         }
@@ -164,6 +151,73 @@ public sealed class StdoutCarriesOnlyDataTests
         Assert.True(violations.Count == 0,
             "A console logger without 'LogToStandardErrorThreshold = LogLevel.Trace' writes log lines to stdout, " +
             $"which carries only data (#2028):\n{string.Join("\n", violations)}");
+    }
+
+    /// <summary>
+    /// The scan reads each call's own argument list, so a call without the threshold is flagged
+    /// even when the next call, which has it, follows directly.
+    /// </summary>
+    [Fact]
+    public void ConsoleLoggerScan_FlagsACallWithoutTheThreshold_BeforeACallThatHasIt()
+    {
+        const string source = """
+            services.AddLogging(builder =>
+            {
+                builder.AddSimpleConsole(o => o.SingleLine = true);
+                builder.AddConsole(options =>
+                {
+                    options.FormatterName = "elapsed";
+                    options.LogToStandardErrorThreshold = LogLevel.Trace;
+                });
+                builder.AddJsonConsole();
+                // builder.AddConsole(); a comment is not a call
+            });
+            """;
+
+        var calls = ScanConsoleLoggerCalls(source);
+
+        Assert.Equal([(3, false), (4, true), (9, false)], calls);
+    }
+
+    private static readonly Regex AddConsoleCall = new(@"\.Add(Simple|Json|Systemd)?Console\(");
+
+    /// <summary>
+    /// Finds each console-logger call in C# source (skipping commented-out lines) and reports its
+    /// line and whether its own argument list, up to the matching closing parenthesis, sets
+    /// <c>LogToStandardErrorThreshold = LogLevel.Trace</c>.
+    /// </summary>
+    private static List<(int Line, bool HasThreshold)> ScanConsoleLoggerCalls(string text)
+    {
+        var calls = new List<(int, bool)>();
+        foreach (Match match in AddConsoleCall.Matches(text))
+        {
+            var lineStart = text.LastIndexOf('\n', Math.Max(match.Index - 1, 0)) + 1;
+            if (text[lineStart..match.Index].TrimStart().StartsWith("//", StringComparison.Ordinal))
+                continue;
+
+            // From the opening parenthesis to its matching closing one.
+            var open = match.Index + match.Length - 1;
+            var depth = 0;
+            var close = text.Length;
+            for (var i = open; i < text.Length; i++)
+            {
+                if (text[i] == '(')
+                {
+                    depth++;
+                }
+                else if (text[i] == ')' && --depth == 0)
+                {
+                    close = i;
+                    break;
+                }
+            }
+
+            var arguments = text[(open + 1)..close];
+            var line = text[..match.Index].Count(c => c == '\n') + 1;
+            calls.Add((line, arguments.Contains("LogToStandardErrorThreshold = LogLevel.Trace", StringComparison.Ordinal)));
+        }
+
+        return calls;
     }
 
     [Fact]

@@ -98,12 +98,16 @@ public sealed class ElapsedTimeConsoleFormatter : ConsoleFormatter
         for (var current = exception; current != null; current = current.InnerException)
         {
             parts.Add(current is PpdsException ppds
-                ? $"{ppds.ErrorCode}: {ppds.UserMessage}"
-                : $"{current.GetType().FullName}: {current.Message}");
+                ? $"{ppds.ErrorCode}: {OnOneLine(ppds.UserMessage)}"
+                : $"{current.GetType().FullName}: {OnOneLine(current.Message)}");
         }
 
         return "  " + string.Join(" ---> ", parts);
     }
+
+    /// <summary>Replaces each run of line breaks (\r\n, \n, \r) with one space, so the summary stays on one line.</summary>
+    private static string OnOneLine(string? text) =>
+        System.Text.RegularExpressions.Regex.Replace(text ?? string.Empty, "[\r\n]+", " ");
 
     private static string GetLogLevelString(LogLevel logLevel) => logLevel switch
     {
