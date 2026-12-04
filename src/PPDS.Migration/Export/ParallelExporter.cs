@@ -200,8 +200,9 @@ namespace PPDS.Migration.Export
                         }
                     }).ConfigureAwait(false);
 
+                // A bounded export stops here, before the relationship and file steps, as it always has.
                 if (options.MaxRecordsPerEntity.HasValue && !errors.IsEmpty)
-                    throw new InvalidOperationException("A bounded entity export failed; no output artifact was written.");
+                    return CompleteWithoutArchive(stopwatch, entityResults, errors, warnings, progress);
 
                 // Export M2M relationships
                 progress.Report(new ProgressEventArgs
@@ -227,6 +228,11 @@ namespace PPDS.Migration.Export
                         schema, entityData, options, progress, errors, cancellationToken).ConfigureAwait(false);
                 }
 
+                // A table, relationship or file that could not be read leaves no archive: an archive that silently
+                // lacks data would import as if the missing rows did not exist (#2087).
+                if (!errors.IsEmpty)
+                    return CompleteWithoutArchive(stopwatch, entityResults, errors, warnings, progress);
+
                 // Write to output file
                 progress.Report(new ProgressEventArgs
                 {
@@ -243,20 +249,14 @@ namespace PPDS.Migration.Export
                     ExportedAt = DateTime.UtcNow
                 };
 
-                if (options.Format == ExportDataFormat.Json)
+                if (options.Format == ExportDataFormat.Json && _jsonDataWriter == null)
                 {
-                    if (_jsonDataWriter == null)
-                    {
-                        throw new InvalidOperationException(
-                            "JSON export format requested but no IJsonDataWriter is registered. " +
-                            "Register PPDS.Migration via AddDataverseMigration() so the JSON writer is available.");
-                    }
-                    await _jsonDataWriter.WriteAsync(migrationData, outputPath, progress, cancellationToken).ConfigureAwait(false);
+                    throw new InvalidOperationException(
+                        "JSON export format requested but no IJsonDataWriter is registered. " +
+                        "Register PPDS.Migration via AddDataverseMigration() so the JSON writer is available.");
                 }
-                else
-                {
-                    await _dataWriter.WriteAsync(migrationData, outputPath, progress, cancellationToken).ConfigureAwait(false);
-                }
+
+                await WriteArchiveAsync(migrationData, outputPath, options.Format, progress, cancellationToken).ConfigureAwait(false);
 
                 stopwatch.Stop();
 
@@ -313,6 +313,120 @@ namespace PPDS.Migration.Export
                 };
             }
         }
+
+        /// <summary>
+        /// Ends an export in which something could not be read: no archive is written, a file already at the output
+        /// path is not touched, and the result lists each failure.
+        /// </summary>
+        private ExportResult CompleteWithoutArchive(
+            Stopwatch stopwatch,
+            ConcurrentBag<EntityExportResult> entityResults,
+            ConcurrentBag<MigrationError> errors,
+            WarningCollector warnings,
+            IProgressReporter progress)
+        {
+            stopwatch.Stop();
+
+            var errorList = errors
+                .OrderBy(e => e.EntityLogicalName ?? string.Empty, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(e => e.Message, StringComparer.Ordinal)
+                .ToArray();
+            var failedEntities = errorList
+                .Select(e => e.EntityLogicalName)
+                .Where(name => !string.IsNullOrEmpty(name))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            var message = failedEntities.Length > 0
+                ? $"No output file was written: {failedEntities.Length} table(s) could not be read completely ({string.Join(", ", failedEntities)}). A file already at the output path was left unchanged."
+                : "No output file was written: the export had errors. A file already at the output path was left unchanged.";
+
+            _logger?.LogWarning("Export wrote no output file: {Count} error(s) in {Entities}",
+                errorList.Length, string.Join(", ", failedEntities));
+
+            progress.Report(new ProgressEventArgs
+            {
+                Phase = MigrationPhase.Exporting,
+                Message = message
+            });
+
+            var results = entityResults.ToArray();
+            var result = new ExportResult
+            {
+                Success = false,
+                EntitiesExported = results.Count(r => r.Success),
+                RecordsExported = results.Sum(r => r.RecordCount),
+                Duration = stopwatch.Elapsed,
+                EntityResults = results,
+                OutputPath = null,
+                Errors = errorList,
+                Warnings = warnings.GetWarnings()
+            };
+
+            progress.Complete(new MigrationResult
+            {
+                Success = false,
+                RecordsProcessed = result.RecordsExported,
+                SuccessCount = result.RecordsExported,
+                FailureCount = errorList.Length,
+                Duration = result.Duration,
+                Errors = errorList
+            });
+
+            return result;
+        }
+
+        /// <summary>
+        /// Writes the archive to a temporary file beside <paramref name="outputPath"/> and moves it into place only
+        /// once it is complete, so that a failed or cancelled write leaves no partial file and does not touch a file
+        /// already at the output path.
+        /// </summary>
+        private async Task WriteArchiveAsync(
+            MigrationData migrationData,
+            string outputPath,
+            ExportDataFormat format,
+            IProgressReporter progress,
+            CancellationToken cancellationToken)
+        {
+            var fullOutputPath = Path.GetFullPath(outputPath);
+            var directory = Path.GetDirectoryName(fullOutputPath) ?? string.Empty;
+            var tempPath = Path.Combine(directory, $"{Path.GetFileName(fullOutputPath)}.{Guid.NewGuid():N}.tmp");
+
+            // Reserve the temporary name: CreateNew fails rather than reuse a file that is already there.
+            using (new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+            }
+
+            var moved = false;
+            try
+            {
+                if (format == ExportDataFormat.Json)
+                {
+                    await _jsonDataWriter!.WriteAsync(migrationData, tempPath, progress, cancellationToken).ConfigureAwait(false);
+                }
+                else
+                {
+                    await _dataWriter.WriteAsync(migrationData, tempPath, progress, cancellationToken).ConfigureAwait(false);
+                }
+
+                File.Move(tempPath, fullOutputPath, overwrite: true);
+                moved = true;
+            }
+            finally
+            {
+                if (!moved)
+                {
+                    try
+                    {
+                        File.Delete(tempPath);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        _logger?.LogWarning(ex, "Could not remove the temporary export file {Path}", tempPath);
+                    }
+                }
+            }
+        }
+
         private async Task<EntityExportResultWithData> ExportEntityAsync(
             EntitySchema entitySchema,
             ExportOptions options,

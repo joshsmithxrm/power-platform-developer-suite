@@ -316,7 +316,7 @@ internal sealed class MigrationScreen : TuiScreenBase, ITuiStateCapture<Migratio
                 else if (result.Success)
                     CompleteOperation(MigrationOperationState.Completed);
                 else
-                    CompleteOperation(MigrationOperationState.Failed, "Export completed with errors.");
+                    CompleteOperation(MigrationOperationState.Failed, "Export failed; no file was written.");
             });
         }
         catch (OperationCanceledException)
@@ -522,11 +522,13 @@ internal sealed class MigrationScreen : TuiScreenBase, ITuiStateCapture<Migratio
             });
     }
 
-    private static string FormatExportResults(ExportResult result)
+    internal static string FormatExportResults(ExportResult result)
     {
         var lines = new List<string>
         {
-            $"Exported {result.RecordsExported} records from {result.EntitiesExported} entities in {FormatTimeSpan(result.Duration)} ({result.RecordsPerSecond:F0} rec/s)",
+            result.Success
+                ? $"Exported {result.RecordsExported} records from {result.EntitiesExported} entities in {FormatTimeSpan(result.Duration)} ({result.RecordsPerSecond:F0} rec/s)"
+                : "Export failed: no file was written, and a file already at the output path was left unchanged.",
             ""
         };
 
