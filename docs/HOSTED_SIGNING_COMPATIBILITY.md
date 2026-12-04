@@ -144,8 +144,11 @@ For each package in `project.assets.json`, PREPARE requires and records:
   may take up to 10 minutes (a fresh host may fetch revocation data); the
   others in that build are bounded at 2;
 - a direct reference with a central version equals its `Directory.Packages.props`
-  pin. The SDK's implicit `Microsoft.NETFramework.ReferenceAssemblies` has no
-  repository pin. A transitive package with a central `PackageVersion` entry
+  pin. `Microsoft.NETFramework.ReferenceAssemblies` has no central
+  `Directory.Packages.props` pin: `PPDS.Plugins.csproj` references it
+  explicitly at version 1.0.3, marked `IsImplicitlyDefined` like the SDK's own
+  item, so restore still reports it as auto-referenced and it is recorded as
+  `direct-sdk-implicit`. A transitive package with a central `PackageVersion` entry
   (for example `Microsoft.NETFramework.ReferenceAssemblies.net462`) records
   that entry and whether it matched; central package management does not pin
   transitive packages here, so a mismatch is recorded, not refused.
@@ -153,9 +156,14 @@ For each package in `project.assets.json`, PREPARE requires and records:
 Reference assemblies: the SDK adds the implicit reference-assemblies package
 only when MSBuild finds no installed .NET Framework 4.6.2 targeting pack
 (`IncludeTargetingPackReference`, `Microsoft.NET.Sdk.FrameworkReferenceResolution.targets`).
-`PPDS.Plugins.csproj` now declares that package itself, with the SDK's own
-item metadata and version property, so that its `packages.lock.json` is the same
-on every image; the package form is therefore expected. PREPARE still accepts
+`PPDS.Plugins.csproj` now references that package itself, with the SDK's item
+metadata and a literal version (1.0.3), so that its restored graph and
+`packages.lock.json` are the same on every image; the package form is therefore
+expected. The version is literal because `global.json` pins only the 10.0.1xx
+feature band (`10.0.115` with `rollForward: latestPatch`, so any later patch
+installed on a runner or a developer machine is used), and the SDK's
+`MicrosoftNETFrameworkReferenceAssembliesLatestPackageVersion` could change
+between patches. PREPARE still accepts
 either outcome. It reads `TargetFrameworkDirectory` after
 `GetReferenceAssemblyPaths` and records either the package (id and version,
 bound by its signature row; the directory must be that package's folder) or
@@ -182,12 +190,44 @@ trusted code-signing root is accepted: the certificate is recorded but not
 pinned. It does not prove that a reviewer expected that hash for that
 id/version (the experiment does not compare against the committed lock file), or
 that the extracted files MSBuild loaded (targets, task and tool DLLs) match the
-archive. `src/PPDS.Plugins/packages.lock.json` is now committed, and every
-GitHub Actions restore of PPDS.Plugins without a runtime identifier, the publish
-workflow's included, runs in locked mode (the project sets `RestoreLockedMode`
-when `CI` is `true`); this
-experiment runs its own restore in a minimal environment without `CI`, so it does
-not use locked mode, and it does not change the production build.
+archive. This experiment runs its own restore in a minimal environment without
+`CI`, so it does not use locked mode, and it does not change the production
+build.
+
+### PPDS.Plugins lock file
+
+`src/PPDS.Plugins/packages.lock.json` is committed (#1669). When the `CI`
+environment variable is `true` (GitHub Actions sets it in every job) and the
+restore has no runtime identifier, `PPDS.Plugins.csproj` sets
+`RestoreLockedMode`, so that restore fails with NU1004 if the lock file does
+not match the project. That covers the plain `dotnet restore` in the build,
+test and CodeQL workflows and in the NuGet publish workflow, which builds the
+released package.
+
+Restores with a runtime identifier are not locked. The CLI's single-file
+publish passes one (`dotnet publish -r <rid>`) and restore hands it on to the
+referenced PPDS.Plugins project. The committed lock file has no runtime
+sections, so such a restore writes its own lock file under `obj/` instead. That
+covers the CLI release binaries (`release-cli.yml`), the single-file test job
+(`test.yml`) and the extension's bundled CLI
+(`src/PPDS.Extension/tools/bundle-cli.mjs`). The
+`PPDS.Plugins.dll` inside the released CLI therefore still comes from an
+unlocked restore. Locking the CLI and the other published packages is a later
+step.
+
+Outside CI, restore updates the lock file instead of failing. After changing
+the version of any package PPDS.Plugins uses (`MinVer` or
+`Microsoft.SourceLink.GitHub` in `Directory.Packages.props`, the literal
+`Microsoft.NETFramework.ReferenceAssemblies` version in the project, or the
+central `Microsoft.NETFramework.ReferenceAssemblies.net462` pin, which the lock
+file records), regenerate the lock file and commit it with the change:
+
+```
+dotnet restore src/PPDS.Plugins/PPDS.Plugins.csproj --force-evaluate
+```
+
+To check it the way CI does, run
+`dotnet restore src/PPDS.Plugins/PPDS.Plugins.csproj --locked-mode`.
 
 SIGN and VERIFY re-check what they can of these bindings when they admit the
 prepare receipt: the recorded compiler paths must sit under the plan's dotnet

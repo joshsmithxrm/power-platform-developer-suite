@@ -58,7 +58,8 @@ def test_reference_assemblies_are_referenced_whatever_the_image_has_installed():
     # explicit item a Windows image with the pack restores a different graph than the lock file.
     items = [item for item in project().iter("PackageReference") if item.get("Include") == REFERENCE_ASSEMBLIES]
     assert len(items) == 1
-    assert items[0].get("Version") == "$(MicrosoftNETFrameworkReferenceAssembliesLatestPackageVersion)"
+    # A literal version: the SDK's property could differ between SDK patches global.json allows.
+    assert items[0].get("Version") == "1.0.3"
     assert items[0].get("IsImplicitlyDefined") == "true"
     assert items[0].get("PrivateAssets") == "All"
     assert items[0].get("Condition") is None
@@ -73,6 +74,8 @@ def test_lock_file_direct_packages_match_the_project_and_central_pins():
     for name in referenced - {REFERENCE_ASSEMBLIES}:
         assert direct[name]["requested"] == "[" + pins[name] + ", )", name
         assert direct[name]["resolved"] == pins[name], name
+    assert direct[REFERENCE_ASSEMBLIES]["requested"] == "[1.0.3, )"
+    assert direct[REFERENCE_ASSEMBLIES]["resolved"] == "1.0.3"
     for name, row in locked.items():
         assert row["type"] in ("Direct", "Transitive", "CentralTransitive"), name
         assert row.get("contentHash"), name
