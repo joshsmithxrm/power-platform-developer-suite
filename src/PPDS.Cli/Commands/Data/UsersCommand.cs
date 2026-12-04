@@ -312,9 +312,9 @@ public static class UsersCommand
         var ambiguous = new HashSet<Guid>(result.AmbiguousUsers.Select(a => a.Source.SystemUserId));
 
         return result.DisabledSourceUsers
-            .Select(u => targets.TryGetValue(u.SystemUserId, out var target)
-                ? (u, "mapped", (UserInfo?)target)
-                : (u, ambiguous.Contains(u.SystemUserId) ? "ambiguous" : "unmapped", (UserInfo?)null))
+            .Select<UserInfo, (UserInfo Source, string Status, UserInfo? Target)>(u => targets.TryGetValue(u.SystemUserId, out var target)
+                ? (u, "mapped", target)
+                : (u, ambiguous.Contains(u.SystemUserId) ? "ambiguous" : "unmapped", null))
             .ToList();
     }
 
