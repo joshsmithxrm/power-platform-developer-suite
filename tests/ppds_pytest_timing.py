@@ -12,7 +12,8 @@ Rows start with ``ppdst``; durations are integer microseconds:
 * ``F`` known fixtures versus ``rest``; ``O`` the slowest parts of ``rest``.
   Fixture time is already inside the phases, so never add it to them. Only the
   exclusive column is additive, because inclusive times may nest.
-* ``S`` subtests, ``K`` skip categories, ``T`` totals, ``P`` pytest's own counts.
+* ``S`` subtests, ``K`` skip events, ``T`` totals, ``P`` pytest's own counts.
+  ``N`` lists all skip events of a node in order, for example ``call+teardown``.
 
 Node, module and fixture names appear only as truncated SHA-256 digests, which
 are stable between runs, or as the fixed labels below.
@@ -132,7 +133,7 @@ def _pytest_counts(stats):
 class Node:
     module: str
     outcome: str = "unfinished"
-    skip: str = "-"
+    skips: list = field(default_factory=list)
     finished: bool = False
     phases: list = field(default_factory=list)
     times: list = field(default_factory=lambda: [0] * len(PHASES))
@@ -180,7 +181,8 @@ class Observer:
     def _guard(self, action, *args):
         try:
             return action(*args)
-        except Exception:
+        except (Exception, pytest.fail.Exception, pytest.skip.Exception):
+            # pytest's outcomes are not Exceptions; xfail is a kind of fail.
             self.faults += 1
             return None
 
@@ -256,9 +258,9 @@ class Observer:
             node.outcome = category
         self.outcomes[category] += 1
         if category == "skipped":
-            node.skip = report.when
+            node.skips.append(report.when)
         elif category == "xfailed":
-            node.skip = "xfail"
+            node.skips.append("xfail")
 
     def _record_fixture(self, fixturedef, frame):
         # Pop first, so a later error cannot leave a stale frame behind.
@@ -317,6 +319,10 @@ class Observer:
             totals.update(node.subtests)
         return totals
 
+    def _skip_totals(self):
+        events = Counter(kind for node in self.nodes.values() for kind in node.skips)
+        return {kind: events[kind] for kind in SKIP_KINDS}
+
     def _disqualifiers(self, counts, exitstatus):
         finished = sum(node.finished for node in self.nodes.values())
         collected = getattr(self.session, "testscollected", -1)
@@ -332,6 +338,10 @@ class Observer:
                 any(counts[name] != self.outcomes[name] for name in OUTCOMES)
                 or counts["subtests"] != sum(self._subtest_totals().values())
             ),
+            "skip-mismatch": (
+                sum(self._skip_totals().values())
+                != counts["skipped"] + counts["xfailed"]
+            ),
         }
         return [reason for reason, failed in checks.items() if failed]
 
@@ -342,7 +352,8 @@ class Observer:
         modules = {}
         for node_id, node in self.nodes.items():
             modules.setdefault(node.module, []).append(node)
-            cells = (node.module, node.outcome, node.skip, *node.times)
+            skip = "+".join(node.skips) or "-"
+            cells = (node.module, node.outcome, skip, *node.times)
             rows.append(_row("N", node_id, *cells, *node.subtests.values()))
 
         rows.append(_row("#", "M module label nodes", *PHASES))
@@ -360,7 +371,6 @@ class Observer:
 
     def _summary_rows(self, counts):
         nodes = self.nodes.values()
-        skips = Counter(node.skip for node in nodes)
         totals = {
             "nodes": len(nodes),
             **dict(zip(PHASES, _phase_sums(nodes))),
@@ -372,7 +382,7 @@ class Observer:
             _row("#", "F label count inclusive exclusive"),
             *(_row("F", label, *values) for label, values in self.fixtures.items()),
             _pairs("S", self._subtest_totals()),
-            _pairs("K", {kind: skips[kind] for kind in SKIP_KINDS}),
+            _pairs("K", self._skip_totals()),
             _pairs("T", totals),
             _pairs("P", {key: counts[key] for key in pytest_keys}),
         ]

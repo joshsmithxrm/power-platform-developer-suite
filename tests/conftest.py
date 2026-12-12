@@ -10,6 +10,8 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
+
 _REPO = Path(__file__).resolve().parent.parent
 _SCRIPTS = _REPO / "scripts"
 if str(_SCRIPTS) not in sys.path:
@@ -27,5 +29,7 @@ def pytest_configure(config):
         from ppds_pytest_timing import activate
 
         activate(config)
-    except Exception:  # Timing must never affect the verdict; no report means no data.
+    except (Exception, pytest.fail.Exception, pytest.skip.Exception):
+        # Timing must never affect the verdict; no report means no data.
+        # pytest's outcomes are not Exceptions; xfail is a kind of fail.
         pass

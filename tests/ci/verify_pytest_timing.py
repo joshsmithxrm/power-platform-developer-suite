@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 from collections import Counter
+from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -29,6 +30,13 @@ TESTS = Path(__file__).resolve().parent.parent
 PYTEST = (sys.executable, "-m", "pytest")
 OPT_IN = (*PYTEST, "tests/", "-q")
 SECRET = "hunter2"
+# Statements an observer operation may fail with; pytest's are not Exceptions.
+FAULTS = (
+    "raise RuntimeError('hunter2')",
+    "pytest.fail('hunter2')",
+    "pytest.skip('hunter2')",
+    "pytest.xfail('hunter2')",
+)
 
 linux_only = pytest.mark.skipif(
     not sys.platform.startswith("linux"), reason="the observer only activates on Linux"
@@ -192,12 +200,45 @@ def test_in_process(inner, monkeypatch, capsys):
     assert "ppdst" not in output
 '''
 
+REPEATED_SKIPS = '''
+import pytest
+
+@pytest.fixture
+def skip_teardown():
+    yield
+    pytest.skip("hunter2 teardown")
+
+@pytest.fixture
+def skip_setup(skip_teardown):
+    pytest.skip("hunter2 setup")
+
+def test_setup(skip_setup):
+    pass
+
+def test_call(skip_teardown):
+    pytest.skip("hunter2 call")
+
+@pytest.mark.xfail(reason="hunter2 xfail")
+def test_xfail(skip_teardown):
+    assert False
+'''
+
+UNCOUNTED_SKIP = '''
+import pytest
+import ppds_pytest_timing
+
+ppds_pytest_timing.SKIP_KINDS = ("setup", "teardown", "xfail")
+
+def test_skip():
+    pytest.skip("hunter2")
+'''
+
 SABOTAGE = '''
 import pytest
 import ppds_pytest_timing
 
 def boom(*args):
-    raise RuntimeError("hunter2")
+    {fault}
 
 ppds_pytest_timing.{target} = boom
 
@@ -419,19 +460,25 @@ def test_sentinel_is_set_for_the_run_and_then_removed(tmp_path):
 
 @linux_only
 @pytest.mark.parametrize(
-    "target",
+    ("target", "fault"),
     [
-        "Observer._record_report",
-        "Observer._record_fixture",
-        "Observer.render",
-        "Observer._set_module",
-        # These two fail before the fixture wrapper yields.
-        "Observer._open_fixture",
-        "time",
+        *product(
+            [
+                "Observer._record_report",
+                "Observer.render",
+                "Observer._set_module",
+                # Before and after the fixture wrapper yields.
+                "Observer._open_fixture",
+                "Observer._record_fixture",
+            ],
+            FAULTS,
+        ),
+        # Breaks the clock itself, so the kind of fault makes no difference.
+        ("time", FAULTS[0]),
     ],
 )
-def test_observer_failure_keeps_the_verdict(tmp_path, target):
-    source = SABOTAGE.format(target=target)
+def test_observer_failure_keeps_the_verdict(tmp_path, target, fault):
+    source = SABOTAGE.format(target=target, fault=fault)
     root = make_suite(tmp_path, {"test_sabotage.py": source})
     observed = run(root)
 
@@ -445,16 +492,46 @@ def test_observer_failure_keeps_the_verdict(tmp_path, target):
 
 
 @linux_only
-def test_unimportable_observer_is_ignored(tmp_path):
+@pytest.mark.parametrize("fault", FAULTS)
+@pytest.mark.parametrize(
+    "prefix", ["", "def activate(config): "], ids=["import", "activate"]
+)
+def test_failed_activation_is_ignored(tmp_path, prefix, fault):
     files = {
-        "ppds_pytest_timing.py": "raise RuntimeError('hunter2')\n",
+        "ppds_pytest_timing.py": f"import pytest\n{prefix}{fault}\n",
+        "test_ok.py": "def test_ok(): pass\n",
+    }
+    root = make_suite(tmp_path, files)
+    result = run(root)
+
+    assert visible(result) == visible(run(root, GITHUB_JOB="other"))
+    assert result.returncode == 0
+    assert "1 passed" in result.stdout
+    assert report_lines(result) == []
+
+
+@linux_only
+@pytest.mark.parametrize("interrupt", ["KeyboardInterrupt", "SystemExit(1)"])
+def test_interrupt_during_activation_stops_the_run(tmp_path, interrupt):
+    files = {
+        "ppds_pytest_timing.py": f"def activate(config): raise {interrupt}\n",
         "test_ok.py": "def test_ok(): pass\n",
     }
     result = run(make_suite(tmp_path, files))
 
-    assert result.returncode == 0
-    assert "1 passed" in result.stdout
-    assert report_lines(result) == []
+    assert result.returncode != 0
+    assert "1 passed" not in result.stdout
+
+
+@pytest.mark.parametrize("interrupt", [KeyboardInterrupt, SystemExit])
+def test_guard_lets_interrupts_through(interrupt):
+    def stop():
+        raise interrupt
+
+    observer = timing.Observer()
+    with pytest.raises(interrupt):
+        observer._guard(stop)
+    assert observer.faults == 0
 
 
 @linux_only
@@ -495,8 +572,9 @@ def test_different_command_is_not_observed(tmp_path):
 
 
 @linux_only
-def test_failing_fallback_report_keeps_the_verdict(tmp_path):
-    source = SABOTAGE.format(target="_document")
+@pytest.mark.parametrize("fault", FAULTS)
+def test_failing_fallback_report_keeps_the_verdict(tmp_path, fault):
+    source = SABOTAGE.format(target="_document", fault=fault)
     root = make_suite(tmp_path, {"test_sabotage.py": source})
     observed = run(root)
 
@@ -552,6 +630,36 @@ def test_unittest_subtest_skips_and_failures_stay_complete(tmp_path):
     assert pairs(observed, "end") == {"status": "complete", "reasons": "none"}
     assert pairs(observed, "S") == {"passed": "1", "failed": "1", "skipped": "1"}
     assert_private(observed)
+
+
+@linux_only
+def test_every_skip_event_of_a_node_is_counted(tmp_path):
+    root = make_suite(tmp_path, {"test_skips.py": REPEATED_SKIPS})
+    observed = run(root)
+
+    assert visible(observed) == visible(run(root, GITHUB_JOB="other"))
+    assert observed.returncode == 0
+    assert pairs(observed, "end") == {"status": "complete", "reasons": "none"}
+    assert sorted(row[3] for row in rows(observed, "N")) == [
+        "call+teardown",
+        "setup+teardown",
+        "xfail+teardown",
+    ]
+    skips = pairs(observed, "K")
+    assert skips == {"setup": "1", "call": "1", "teardown": "3", "xfail": "1"}
+    counts = pairs(observed, "P")
+    assert (counts["skipped"], counts["xfailed"]) == ("5", "1")
+    assert_private(observed)
+
+
+@linux_only
+def test_diverging_skip_categories_are_disqualified(tmp_path):
+    result = run(make_suite(tmp_path, {"test_uncounted.py": UNCOUNTED_SKIP}))
+
+    assert result.returncode == 0
+    assert pairs(result, "P")["skipped"] == "1"
+    end = pairs(result, "end")
+    assert end == {"status": "disqualified", "reasons": "skip-mismatch"}
 
 
 class SubtestReport(SimpleNamespace):
