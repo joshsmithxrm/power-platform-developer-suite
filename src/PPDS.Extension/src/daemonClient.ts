@@ -2,6 +2,8 @@ import * as path from 'path';
 import * as os from 'os';
 import * as fs from 'fs';
 import { spawn, ChildProcess } from 'child_process';
+import { randomUUID } from 'crypto';
+import { PassThrough, type Readable } from 'stream';
 
 import * as vscode from 'vscode';
 import {
@@ -68,9 +70,11 @@ import {
     DAEMON_PROTOCOL_VERSION,
     DaemonDisposedError,
     DaemonStartupRefusedError,
+    FrameSplitter,
     checkDaemonHello,
     claimStartFailureReport,
     classifyDaemonHelloError,
+    encodeFrame,
     findOnPath,
     type DaemonBinary,
     type DaemonHello,
@@ -274,9 +278,27 @@ function isPathFallbackAllowed(): boolean {
 
 /** The start-up log line: names the source and full path, or says no ppds was found on PATH. */
 function describeStart(binary: DaemonBinary): string {
-    return path.isAbsolute(binary.path)
-        ? `Starting ppds serve daemon from the ${binary.source} binary: ${binary.path}`
-        : `Starting ppds serve daemon from PATH: no ppds was found in any PATH directory, so the name "${binary.path}" is left to the operating system`;
+    // A relative PATH entry gives a relative match, which spawn() starts against this process's working directory.
+    return binary.notFound
+        ? `Starting ppds serve daemon from PATH: no ppds was found in any PATH directory, so the name "${binary.path}" is left to the operating system`
+        : `Starting ppds serve daemon from the ${binary.source} binary: ${path.resolve(binary.path)}`;
+}
+
+/**
+ * Relays the whole frames of a daemon's stdout and, once stdout has closed, adds a last notification named
+ * `endMethod`. JSON-RPC decodes and dispatches messages in order, each some time after its bytes arrived, so that
+ * notification is handled only after every reply the daemon wrote (#2099).
+ */
+function relayUntilClosed(stdout: Readable, endMethod: string): PassThrough {
+    const relay = new PassThrough();
+    const splitter = new FrameSplitter();
+    stdout.on('data', (chunk: Buffer) => {
+        for (const bytes of splitter.push(chunk)) relay.write(bytes);
+    });
+    // A read error is followed by 'close', which ends the relay.
+    stdout.on('error', () => undefined);
+    stdout.on('close', () => { relay.end(encodeFrame({ jsonrpc: '2.0', method: endMethod })); });
+    return relay;
 }
 
 /**
@@ -418,7 +440,7 @@ export class DaemonClient implements vscode.Disposable {
         if (!onPath) {
             this.log.warn(`ppds.${ALLOW_PATH_FALLBACK_SETTING} is on but no ${PPDS_BINARY_NAME} was found in any PATH directory; leaving the name "ppds" to the operating system`);
         }
-        return { path: onPath ?? 'ppds', source: 'PATH' };
+        return { path: onPath ?? 'ppds', source: 'PATH', notFound: !onPath };
     }
 
     private bundledBinaryPath(): string {
@@ -543,6 +565,11 @@ export class DaemonClient implements vscode.Disposable {
             const binary = this.resolvePpdsPath();
             this.log.info(describeStart(binary));
 
+            // A daemon that closed its output without exiting is still held here, and this one takes its place.
+            const leftover = this.process;
+            this.process = null;
+            leftover?.kill();
+
             // Spawn the daemon process
             const proc = spawn(binary.path, ['serve'], {
                 stdio: ['pipe', 'pipe', 'pipe']
@@ -571,7 +598,8 @@ export class DaemonClient implements vscode.Disposable {
                     return;
                 }
                 if (this.process !== proc) return;
-                // The accepted daemon died, and the next request starts another (auto-reconnect).
+                // The accepted daemon died, and the next request starts another (auto-reconnect). Its last replies
+                // can still be on their way, so its connection is left to endConnection().
                 this.log.warn(`Daemon exited with code ${code}`);
                 this.connection = null;
                 this.process = null;
@@ -595,10 +623,13 @@ export class DaemonClient implements vscode.Disposable {
             });
 
             // Create JSON-RPC connection over stdio
-            const reader = new StreamMessageReader(proc.stdout);
+            // The method name is unique, so no daemon can send it.
+            const endMethod = `ppds/outputClosed/${randomUUID()}`;
+            const reader = new StreamMessageReader(relayUntilClosed(proc.stdout, endMethod));
             const writer = new StreamMessageWriter(proc.stdin);
             const connection = createMessageConnection(reader, writer);
             attempt.connection = connection;
+            connection.onNotification(endMethod, () => { this.endConnection(attempt, connection); });
 
             // Guard: if dispose() was called while we were setting up, clean up and abort
             if (this._disposed) throw new DaemonDisposedError();
@@ -645,6 +676,22 @@ export class DaemonClient implements vscode.Disposable {
         // A listener of the 'ready' state may have restarted the daemon or disposed the client.
         if (this.connection === connection) this.startHeartbeat(connection);
         attempt.succeed();
+    }
+
+    /**
+     * Disposes the connection of an accepted daemon after its output closed and every reply in it was delivered.
+     * That rejects the requests left without a reply, and none of them is sent again (#2099). A start-up still
+     * open is ended by the exit of its process or by its timeout instead.
+     */
+    private endConnection(attempt: StartupAttempt, connection: MessageConnection): void {
+        if (attempt.isOpen()) return;
+        const current = this.connection === connection;
+        if (current) this.connection = null;
+        connection.dispose();
+        if (!current) return; // its process exited first, and another daemon may be connected by now
+        this.log.warn('Daemon closed its output');
+        this.stopHeartbeat();
+        this.setState('error');
     }
 
     /**
@@ -1951,7 +1998,7 @@ export class DaemonClient implements vscode.Disposable {
     /**
      * Ensures the daemon is connected, starting it if necessary.
      * This provides auto-reconnect: if the daemon process dies, the next
-     * RPC call will restart it since the exit handler sets connection to null.
+     * RPC call will restart it since the exit handler (or {@link endConnection}) sets connection to null.
      * The wait is limited to CONNECT_TIMEOUT_MS unless {@link restart} replaces the awaited start-up before
      * that. The call then gets the replacement's outcome and begins no start-up of its own (#2099).
      */

@@ -25,6 +25,8 @@ export type DaemonBinarySource = 'bundled' | 'debug build' | 'PATH';
 export interface DaemonBinary {
     readonly path: string;
     readonly source: DaemonBinarySource;
+    /** True when no PATH directory has a ppds, so `path` is only a name. A match under the PATH entry `.` can be that same name. */
+    readonly notFound?: boolean;
 }
 
 /** What a compatible daemon reported in `daemon/hello`. */
@@ -163,4 +165,57 @@ export function findOnPath(
         if (isExecutable(candidate)) return candidate;
     }
     return undefined;
+}
+
+const HEADER_END = '\r\n\r\n';
+const CONTENT_LENGTH = /(?:^|\r\n)content-length:[ \t]*(\d+)[ \t]*(?:\r\n|$)/i;
+
+/** Encodes one JSON-RPC message as it goes over the daemon's stdio. */
+export function encodeFrame(message: object): Buffer {
+    const body = Buffer.from(JSON.stringify(message));
+    return Buffer.concat([Buffer.from(`Content-Length: ${body.length}${HEADER_END}`), body]);
+}
+
+/**
+ * Cuts daemon output into whole frames, each passed on only when its last byte is there. A frame that a crash cut
+ * short is never passed on, so it cannot swallow what is written after it. A header block without a length is
+ * skipped.
+ */
+export class FrameSplitter {
+    private header: Buffer = Buffer.alloc(0);
+    private frame: Buffer[] = [];
+    /** The number of body bytes still to come, or `undefined` while a header is read. */
+    private missing: number | undefined;
+
+    /** Takes the next bytes and returns the bytes of every frame they complete, in order. */
+    push(chunk: Buffer): Buffer[] {
+        const complete: Buffer[] = [];
+        let rest = chunk;
+        while (rest.length > 0) {
+            if (this.missing === undefined) {
+                const text: Buffer = this.header.length > 0 ? Buffer.concat([this.header, rest]) : rest;
+                const end = text.indexOf(HEADER_END);
+                if (end === -1) {
+                    this.header = text;
+                    break;
+                }
+                this.header = Buffer.alloc(0);
+                rest = text.subarray(end + HEADER_END.length);
+                const length = CONTENT_LENGTH.exec(text.toString('latin1', 0, end))?.[1];
+                if (length === undefined) continue;
+                this.missing = Number(length);
+                this.frame = [Buffer.from(`Content-Length: ${length}${HEADER_END}`)];
+            }
+            const part = rest.subarray(0, this.missing);
+            this.frame.push(part);
+            this.missing -= part.length;
+            rest = rest.subarray(part.length);
+            if (this.missing === 0) {
+                for (const piece of this.frame) complete.push(piece);
+                this.frame = [];
+                this.missing = undefined;
+            }
+        }
+        return complete;
+    }
 }

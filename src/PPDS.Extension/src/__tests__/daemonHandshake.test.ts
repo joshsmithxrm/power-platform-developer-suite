@@ -1106,6 +1106,7 @@ describe('DaemonClient binary resolution', () => {
 
     afterEach(() => {
         client?.dispose();
+        fakeFiles.current = undefined;
         vi.unstubAllEnvs();
         fs.rmSync(scratch, { recursive: true, force: true });
     });
@@ -1149,6 +1150,22 @@ describe('DaemonClient binary resolution', () => {
 
         expect(spawn).toHaveBeenCalledWith(onPath, ['serve'], expect.anything());
         expect(loggedInfo()).toContain(`Starting ppds serve daemon from the PATH binary: ${onPath}`);
+    });
+
+    it.each([
+        { entry: 'tools', selected: path.join('tools', `ppds${EXT}`) },
+        { entry: '.', selected: `ppds${EXT}` }, // on Unix the same name as the fallback for no match
+    ])('logs the full path of a ppds found through the relative PATH entry "$entry"', async ({ entry, selected }) => {
+        fakeFiles.current = new Map([[path.resolve(selected), { size: 10, mtimeMs: 1 }]]);
+        vi.stubEnv('PATH', entry);
+        fake.allowPathFallback = true;
+        client = new DaemonClient(path.join(scratch, 'ext-without-binary'), log as never);
+
+        await client.start();
+
+        expect(spawn).toHaveBeenCalledWith(selected, ['serve'], expect.anything());
+        expect(loggedInfo()).toContain(`Starting ppds serve daemon from the PATH binary: ${path.resolve(selected)}`);
+        expect(loggedInfo().some(line => line.includes('no ppds was found in any PATH directory'))).toBe(false);
     });
 
     it('says in the log when the fallback finds no ppds on PATH', async () => {
