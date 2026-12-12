@@ -250,6 +250,159 @@ public class UserMappingGeneratorTests
         }
     }
 
+    [Fact]
+    public async Task GenerateAsync_ReadsDisabledSourceUsers_ButOnlyEnabledTargetUsers()
+    {
+        // #2035: the source query excluded disabled users, so they were in no count and no list.
+        var sourceQueries = new List<QueryExpression>();
+        var targetQueries = new List<QueryExpression>();
+
+        await new UserMappingGenerator().GenerateAsync(
+            UserDirectory(sourceQueries, NewUser(Guid.NewGuid(), "a@example.com")).Object,
+            UserDirectory(targetQueries, NewUser(Guid.NewGuid(), "a@example.com")).Object);
+
+        sourceQueries.Should().ContainSingle();
+        sourceQueries[0].Criteria.Conditions.Should().NotContain(c => c.AttributeName == SystemUser.Fields.IsDisabled,
+            "disabled source users still own and created records");
+        targetQueries.Should().ContainSingle();
+        targetQueries[0].Criteria.Conditions.Should().ContainSingle(c =>
+            c.AttributeName == SystemUser.Fields.IsDisabled
+            && c.Operator == ConditionOperator.Equal
+            && c.Values.Count == 1 && Equals(c.Values[0], false),
+            "no record is mapped to a user who is disabled in the target");
+    }
+
+    [Fact]
+    public async Task GenerateAsync_DisabledSourceUserWithAMatchingEnabledTargetUser_IsMapped()
+    {
+        var aadId = Guid.NewGuid();
+        var source = NewUser(Guid.NewGuid(), "former@contoso.com", fullName: "Former Employee", aadObjectId: aadId, isDisabled: true);
+        var target = NewUser(Guid.NewGuid(), "former@contoso.com", fullName: "Former Employee", aadObjectId: aadId);
+
+        var result = await new UserMappingGenerator().GenerateAsync(
+            UserDirectory(new List<QueryExpression>(), source).Object,
+            UserDirectory(new List<QueryExpression>(), target).Object);
+
+        result.SourceUserCount.Should().Be(1);
+        var mapping = result.Mappings.Should().ContainSingle().Subject;
+        mapping.Source.SystemUserId.Should().Be(source.Id);
+        mapping.Target.SystemUserId.Should().Be(target.Id);
+        mapping.MatchedBy.Should().Be("AadObjectId");
+        result.UnmappedUsers.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task GenerateAsync_DisabledSourceUserWithNoMatch_IsUnmapped()
+    {
+        var source = NewUser(Guid.NewGuid(), "former@contoso.com", fullName: "Former Employee", isDisabled: true);
+        var target = NewUser(Guid.NewGuid(), "someone@contoso.com", fullName: "Someone Else");
+
+        var result = await new UserMappingGenerator().GenerateAsync(
+            UserDirectory(new List<QueryExpression>(), source).Object,
+            UserDirectory(new List<QueryExpression>(), target).Object);
+
+        result.SourceUserCount.Should().Be(1);
+        result.Mappings.Should().BeEmpty();
+        result.UnmappedUsers.Should().ContainSingle().Which.SystemUserId.Should().Be(source.Id);
+        result.UnmappedUsers[0].IsDisabled.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task GenerateAsync_DisabledSourceUserWhoseOnlyTargetMatchIsDisabled_IsUnmapped_NotMappedToTheDisabledUser()
+    {
+        // Decision (#2035): a disabled target user is never a mapping target, whether or not the source user is disabled.
+        var aadId = Guid.NewGuid();
+        var source = NewUser(Guid.NewGuid(), "former@contoso.com", fullName: "Former Employee", aadObjectId: aadId, isDisabled: true);
+        var disabledTarget = NewUser(Guid.NewGuid(), "former@contoso.com", fullName: "Former Employee", aadObjectId: aadId, isDisabled: true);
+        var otherTarget = NewUser(Guid.NewGuid(), "someone@contoso.com");
+
+        var result = await new UserMappingGenerator().GenerateAsync(
+            UserDirectory(new List<QueryExpression>(), source).Object,
+            UserDirectory(new List<QueryExpression>(), disabledTarget, otherTarget).Object);
+
+        result.SourceUserCount.Should().Be(1);
+        result.TargetUserCount.Should().Be(1, "the disabled target user is not read");
+        result.Mappings.Should().BeEmpty();
+        result.AmbiguousUsers.Should().BeEmpty();
+        result.UnmappedUsers.Should().ContainSingle().Which.SystemUserId.Should().Be(source.Id);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_ListsDisabledSourceUsersByName_WhateverTheirOutcome()
+    {
+        var aadId = Guid.NewGuid();
+        var mapped = NewUser(Guid.NewGuid(), "zed@contoso.com", fullName: "Zed Former", aadObjectId: aadId, isDisabled: true);
+        var unmapped = NewUser(Guid.NewGuid(), "amy@contoso.com", fullName: "Amy Former", isDisabled: true);
+        var enabled = NewUser(Guid.NewGuid(), "al@contoso.com", fullName: "Al Current");
+        var target = NewUser(Guid.NewGuid(), "zed@contoso.com", fullName: "Zed Former", aadObjectId: aadId);
+        var targetAl = NewUser(Guid.NewGuid(), "al@contoso.com", fullName: "Al Current");
+
+        var result = await new UserMappingGenerator().GenerateAsync(
+            UserDirectory(new List<QueryExpression>(), mapped, enabled, unmapped).Object,
+            UserDirectory(new List<QueryExpression>(), target, targetAl).Object);
+
+        result.SourceUserCount.Should().Be(3);
+        result.DisabledSourceUsers.Select(u => u.FullName).Should().Equal("Amy Former", "Zed Former");
+        result.Mappings.Select(m => m.Source.SystemUserId).Should().BeEquivalentTo(new[] { mapped.Id, enabled.Id });
+        result.UnmappedUsers.Select(u => u.SystemUserId).Should().Equal(unmapped.Id);
+    }
+
+    [Fact]
+    public async Task WriteAsync_SaysHowManySourceUsersAreDisabledAndHowManyAreNotMapped()
+    {
+        var disabled = NewUser(Guid.NewGuid(), "former@contoso.com", fullName: "Former Employee", isDisabled: true);
+        var enabled = NewUser(Guid.NewGuid(), "al@contoso.com", fullName: "Al Current");
+        var targetAl = NewUser(Guid.NewGuid(), "al@contoso.com", fullName: "Al Current");
+
+        var sut = new UserMappingGenerator();
+        var result = await sut.GenerateAsync(
+            UserDirectory(new List<QueryExpression>(), disabled, enabled).Object,
+            UserDirectory(new List<QueryExpression>(), targetAl).Object);
+
+        var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"ppds-usermap-{Guid.NewGuid():N}.xml");
+        try
+        {
+            await sut.WriteAsync(result, path);
+
+            var text = await System.IO.File.ReadAllTextAsync(path);
+            text.Should().Contain("Source: 2 users (1 disabled), Target: 1 enabled users");
+            text.Should().Contain("Not mapped: 1 source users; with useCurrentUserAsDefault=\"true\" their records are assigned to the user who runs the import");
+        }
+        finally
+        {
+            System.IO.File.Delete(path);
+        }
+    }
+
+    /// <summary>
+    /// A user directory that answers each query as Dataverse would for the <c>isdisabled</c> condition the generator
+    /// sends: with <c>isdisabled eq false</c> it returns only the enabled users, without it every user.
+    /// </summary>
+    private static Mock<IDataverseConnectionPool> UserDirectory(List<QueryExpression> queries, params Entity[] users)
+    {
+        var pool = new Mock<IDataverseConnectionPool>();
+        var client = new Mock<IPooledClient>();
+        client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>()))
+            .ReturnsAsync((QueryBase q) =>
+            {
+                var qe = (QueryExpression)q;
+                queries.Add(qe);
+                var enabledOnly = qe.Criteria.Conditions.Any(c =>
+                    c.AttributeName == SystemUser.Fields.IsDisabled
+                    && c.Operator == ConditionOperator.Equal
+                    && c.Values.Count == 1 && Equals(c.Values[0], false));
+                var page = users.Where(u => !enabledOnly || !u.GetAttributeValue<bool>(SystemUser.Fields.IsDisabled)).ToList();
+                return new EntityCollection(page) { MoreRecords = false };
+            });
+        client.Setup(c => c.DisposeAsync()).Returns(ValueTask.CompletedTask);
+        pool.Setup(p => p.GetClientAsync(
+                It.IsAny<DataverseClientOptions?>(),
+                It.IsAny<string?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(client.Object);
+        return pool;
+    }
+
     private static Mock<IDataverseConnectionPool> SinglePage(params Entity[] users)
         => CreatePoolReturningPages(new[] { new EntityCollection(users.ToList()) { MoreRecords = false } });
 
@@ -315,14 +468,15 @@ public class UserMappingGeneratorTests
         string domainName,
         string? fullName = null,
         Guid? aadObjectId = null,
-        string? businessUnit = null)
+        string? businessUnit = null,
+        bool isDisabled = false)
     {
         var e = new Entity(SystemUser.EntityLogicalName, id);
         e[SystemUser.Fields.SystemUserId] = id;
         e[SystemUser.Fields.FullName] = fullName ?? domainName;
         e[SystemUser.Fields.DomainName] = domainName;
         e[SystemUser.Fields.InternalEMailAddress] = domainName;
-        e[SystemUser.Fields.IsDisabled] = false;
+        e[SystemUser.Fields.IsDisabled] = isDisabled;
         if (aadObjectId.HasValue)
         {
             e[SystemUser.Fields.AzureActiveDirectoryObjectId] = aadObjectId.Value;

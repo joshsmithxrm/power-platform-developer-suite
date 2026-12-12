@@ -298,12 +298,34 @@ public static class UsersCommand
     private static string DescribeMatchedBy(string matchedBy)
         => matchedBy == "AadObjectId" ? "Entra object id" : "domain name";
 
+    /// <summary>
+    /// What became of each disabled source user (#2035): <c>mapped</c> (with its target user), <c>ambiguous</c> or
+    /// <c>unmapped</c>, in the order of <see cref="UserMappingResult.DisabledSourceUsers"/>.
+    /// </summary>
+    private static List<(UserInfo Source, string Status, UserInfo? Target)> DisabledOutcomes(UserMappingResult result)
+    {
+        var targets = new Dictionary<Guid, UserInfo>();
+        foreach (var m in result.Mappings)
+        {
+            targets[m.Source.SystemUserId] = m.Target;
+        }
+        var ambiguous = new HashSet<Guid>(result.AmbiguousUsers.Select(a => a.Source.SystemUserId));
+
+        return result.DisabledSourceUsers
+            .Select<UserInfo, (UserInfo Source, string Status, UserInfo? Target)>(u => targets.TryGetValue(u.SystemUserId, out var target)
+                ? (u, "mapped", target)
+                : (u, ambiguous.Contains(u.SystemUserId) ? "ambiguous" : "unmapped", null))
+            .ToList();
+    }
+
+    private static int CountDisabled(IEnumerable<UserInfo> users) => users.Count(u => u.IsDisabled);
+
     private static void OutputConsole(UserMappingResult result, bool analyzeOnly, string outputPath)
     {
         Console.Error.WriteLine();
         Console.Error.WriteLine("  Results:");
-        Console.Error.WriteLine($"    Source users: {result.SourceUserCount}");
-        Console.Error.WriteLine($"    Target users: {result.TargetUserCount}");
+        Console.Error.WriteLine($"    Source users: {result.SourceUserCount} ({result.DisabledSourceUsers.Count} disabled)");
+        Console.Error.WriteLine($"    Target users: {result.TargetUserCount} (enabled only)");
         Console.Error.WriteLine();
 
         Console.Error.Write("    Matched: ");
@@ -312,6 +334,7 @@ public static class UsersCommand
         Console.ResetColor();
         Console.Error.WriteLine($"      By AAD Object ID: {result.MatchedByAadId}");
         Console.Error.WriteLine($"      By Domain Name:   {result.MatchedByDomain}");
+        Console.Error.WriteLine($"      Disabled in source: {CountDisabled(result.Mappings.Select(m => m.Source))}");
 
         if (result.UnmappedUsers.Count > 0)
         {
@@ -319,6 +342,7 @@ public static class UsersCommand
             Console.ForegroundColor = ConsoleColor.Yellow;
             Console.Error.WriteLine(result.UnmappedUsers.Count);
             Console.ResetColor();
+            Console.Error.WriteLine($"      Disabled in source: {CountDisabled(result.UnmappedUsers)}");
         }
 
         if (result.AmbiguousUsers.Count > 0)
@@ -327,8 +351,24 @@ public static class UsersCommand
             Console.ForegroundColor = ConsoleColor.Red;
             Console.Error.WriteLine(result.AmbiguousUsers.Count);
             Console.ResetColor();
+            Console.Error.WriteLine($"      Disabled in source: {CountDisabled(result.AmbiguousUsers.Select(a => a.Source))}");
         }
         Console.Error.WriteLine();
+
+        // Say what data import does with the users this mapping leaves out (#2035).
+        var notMapped = result.UnmappedUsers.Count + result.AmbiguousUsers.Count;
+        if (notMapped > 0)
+        {
+            Console.ForegroundColor = ConsoleColor.Yellow;
+            Console.Error.WriteLine(
+                $"  {notMapped} source user(s) have no mapping ({result.UnmappedUsers.Count} unmapped, {result.AmbiguousUsers.Count} ambiguous).");
+            Console.ResetColor();
+            Console.Error.WriteLine(
+                "  The mapping file sets useCurrentUserAsDefault=\"true\", so data import --user-mapping assigns their");
+            Console.Error.WriteLine(
+                "  references in imported records (owner and other user lookups) to the user who runs the import.");
+            Console.Error.WriteLine();
+        }
 
         // Show sample mappings
         if (result.Mappings.Count > 0)
@@ -350,8 +390,25 @@ public static class UsersCommand
             foreach (var user in result.UnmappedUsers.Take(10))
             {
                 Console.ForegroundColor = ConsoleColor.Yellow;
-                Console.Error.WriteLine($"    {user.FullName} ({user.DomainName ?? "no domain"})");
+                Console.Error.WriteLine($"    {DescribeUser(user)}{(user.IsDisabled ? " [disabled in source]" : "")}");
                 Console.ResetColor();
+            }
+            Console.Error.WriteLine();
+        }
+
+        // Show every disabled source user and what became of it (#2035)
+        if (result.DisabledSourceUsers.Count > 0)
+        {
+            Console.Error.WriteLine("  Disabled Source Users (matched against enabled target users like any other source user):");
+            foreach (var (user, status, target) in DisabledOutcomes(result))
+            {
+                var outcome = status switch
+                {
+                    "mapped" => $"mapped to {DescribeUser(target!)}",
+                    "ambiguous" => "not mapped (matches more than one target user)",
+                    _ => "not mapped (no enabled target user matches)"
+                };
+                Console.Error.WriteLine($"    {DescribeUser(user)}: {outcome}");
             }
             Console.Error.WriteLine();
         }
@@ -385,6 +442,19 @@ public static class UsersCommand
             matchedByAadId = result.MatchedByAadId,
             matchedByDomain = result.MatchedByDomain,
             unmappedCount = result.UnmappedUsers.Count,
+            // #2035: source users with no mapping (unmapped plus ambiguous); data import --user-mapping with the
+            // generated file assigns their references to the user who runs the import.
+            notMappedCount = result.UnmappedUsers.Count + result.AmbiguousUsers.Count,
+            disabledSourceUserCount = result.DisabledSourceUsers.Count,
+            disabledSourceUsers = DisabledOutcomes(result).Select(o => new
+            {
+                id = o.Source.SystemUserId,
+                name = o.Source.FullName,
+                domain = o.Source.DomainName,
+                status = o.Status,
+                targetId = o.Target?.SystemUserId,
+                targetName = o.Target?.FullName
+            }),
             analyzeOnly,
             outputPath = analyzeOnly ? null : outputPath,
             mappings = result.Mappings.Select(m => new
@@ -399,7 +469,8 @@ public static class UsersCommand
             {
                 id = u.SystemUserId,
                 name = u.FullName,
-                domain = u.DomainName
+                domain = u.DomainName,
+                isDisabled = u.IsDisabled
             }),
             ambiguousCount = result.AmbiguousUsers.Count,
             ambiguousUsers = result.AmbiguousUsers.Select(a => new
