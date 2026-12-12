@@ -344,4 +344,39 @@ describe('ProfileTreeDataProvider', () => {
             expect(children[1].label).toBe('beta');
         });
     });
+
+    describe('the profile an environment node belongs to (#1727)', () => {
+        it('a non-active profile\'s environment node carries that profile, not the active one', async () => {
+            const daemon = { envList: vi.fn() };
+            const provider = new ProfileTreeDataProvider(daemon as any, makeLogChannel() as any);
+            const other = new ProfileTreeItem(makeProfile({ index: 2, name: 'test-b', isActive: false,
+                environment: { url: 'https://b.crm.dynamics.com', displayName: 'B Org', environmentId: 'id-b' } }));
+            const [node] = await provider.getChildren(other) as EnvironmentTreeItem[];
+            expect(node).toBeInstanceOf(EnvironmentTreeItem);
+            expect(node.envUrl).toBe('https://b.crm.dynamics.com');
+            expect(node.profileName).toBe('test-b');
+            expect(daemon.envList).not.toHaveBeenCalled();
+        });
+
+        it('an unnamed profile\'s node carries its index in the form the daemon reads as an index', async () => {
+            const provider = new ProfileTreeDataProvider({ envList: vi.fn() } as any, makeLogChannel() as any);
+            const unnamed = new ProfileTreeItem(makeProfile({ index: 3, name: null, isActive: false }));
+            const [node] = await provider.getChildren(unnamed) as EnvironmentTreeItem[];
+            expect(node.profileName).toBe('[3]');
+        });
+
+        it('the active profile\'s discovered and saved nodes carry the active profile', async () => {
+            const daemon = { envList: vi.fn().mockResolvedValue({ environments: [
+                { apiUrl: 'https://a.crm.dynamics.com', friendlyName: 'A', environmentId: 'id-a', source: 'discovered' },
+            ] }) };
+            const provider = new ProfileTreeDataProvider(daemon as any, makeLogChannel() as any);
+            const active = new ProfileTreeItem(makeProfile({ index: 1, name: 'main', isActive: true,
+                environment: { url: 'https://saved.crm.dynamics.com', displayName: 'Saved', environmentId: null } }));
+            const nodes = (await provider.getChildren(active)).filter((c): c is EnvironmentTreeItem => c instanceof EnvironmentTreeItem);
+            expect(nodes.map(n => [n.envUrl, n.profileName])).toEqual([
+                ['https://saved.crm.dynamics.com', 'main'],
+                ['https://a.crm.dynamics.com', 'main'],
+            ]);
+        });
+    });
 });

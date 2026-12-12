@@ -19,9 +19,13 @@ import { getEnvironmentPickerHtml, showContextPicker } from './environmentPicker
 import type { QueryPanelWebviewToHost, QueryPanelHostToWebview } from './webview/shared/message-types.js';
 import { assertNever } from './webview/shared/assert-never.js';
 
+/**
+ * The profile a panel is opened for: from a notebook, with the opaque identity it pinned; from a
+ * tree node, by the name or index the daemon resolves (`profileSelector`), without an identity.
+ */
 interface CapturedQueryProfile {
     profileName: string;
-    profileIdentity: string;
+    profileIdentity?: string;
 }
 
 /** Environment and profile of one execution, frozen when it starts. */
@@ -70,8 +74,8 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
             oldest.panel?.reveal();
             const normalized = (url: string | undefined): string | undefined => url?.replace(/\/+$/, '').toLowerCase();
             if ((envUrl && normalized(oldest.environmentUrl) !== normalized(envUrl))
-                || (profile && oldest.profileIdentity !== profile.profileIdentity)) {
-                void vscode.window.showWarningMessage('Close a Data Explorer panel before opening this notebook query. The existing panel uses a different environment or profile.');
+                || (profile && (oldest.profileIdentity !== profile.profileIdentity || oldest.profileName !== profile.profileName))) {
+                void vscode.window.showWarningMessage('Close a Data Explorer panel before opening another. The existing panel uses a different environment or profile.');
                 return oldest;
             }
             if (initialSql) {
@@ -122,7 +126,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
         initialProfile?: CapturedQueryProfile,
     ) {
         super();
-        this.profileName = initialProfile?.profileName;
+        this.presetProfile(initialProfile?.profileName);
         this.profileIdentity = initialProfile?.profileIdentity;
 
         // Pre-set environment if provided (from tree context menu)
@@ -360,7 +364,8 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
     private async initEnvironment(): Promise<void> {
         // Always fetch profile name for the title
         try {
-            if (!this.profileIdentity) {
+            // A panel opened for a profile (notebook or tree node, #1727) keeps it.
+            if (!this.profileIdentity && !this.isProfilePreset) {
                 const list = await this.daemon.authList();
                 const active = list.profiles.find(p => p.isActive);
                 this.profileName = active?.name ?? (active ? `Profile ${active.index}` : list.activeProfile ?? undefined);
