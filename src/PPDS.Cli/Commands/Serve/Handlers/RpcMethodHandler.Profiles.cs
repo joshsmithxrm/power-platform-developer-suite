@@ -199,6 +199,14 @@ public partial class RpcMethodHandler
             var profileService = _authServices.GetRequiredService<IProfileService>();
             var deleted = await profileService.DeleteProfileAsync(nameOrIndex, cancellationToken);
 
+            // The name or index may next be given to another identity; dispose this profile's pools
+            // now. (A name-addressed request also re-checks identity, which covers deletes made by
+            // another process.)
+            if (deleted)
+            {
+                _poolManager.InvalidateProfile(nameOrIndex);
+            }
+
             return new ProfileDeleteResponse
             {
                 Deleted = deleted,
@@ -242,6 +250,11 @@ public partial class RpcMethodHandler
                 currentName,
                 newName: newName,
                 cancellationToken: cancellationToken);
+
+            // The old name is free for another identity; dispose the pools found under it and under
+            // the profile's index so the next request builds a pool for the profile as it is now.
+            _poolManager.InvalidateProfile(currentName);
+            _poolManager.InvalidateProfile(result.Index.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
             return new ProfileRenameResponse
             {

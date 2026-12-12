@@ -68,6 +68,10 @@ public partial class RpcMethodHandler : IDisposable
     private long _heartbeatCount;
     private JsonRpc? _rpc;
 
+    // Re-reads the profile store when another process (CLI, TUI) changed the profile file, so a
+    // request never resolves a profile or its default environment from a stale cached copy.
+    private readonly ProfileStoreChangeDetector _profileStoreChanges = new();
+
     // Discovery cache for env/list — keyed by profile name so each profile's discovered
     // environments are cached independently. ConcurrentDictionary provides thread-safe
     // reads and writes without explicit locking.
@@ -223,6 +227,7 @@ public partial class RpcMethodHandler : IDisposable
             cancellationToken.ThrowIfCancellationRequested();
 
             var store = _authServices.GetRequiredService<ProfileStore>();
+            await _profileStoreChanges.RefreshIfChangedAsync(store, cancellationToken);
             var collection = await store.LoadAsync(cancellationToken);
 
             var profile = collection.ActiveProfile
@@ -297,6 +302,7 @@ public partial class RpcMethodHandler : IDisposable
             cancellationToken.ThrowIfCancellationRequested();
 
             var store = _authServices.GetRequiredService<ProfileStore>();
+            await _profileStoreChanges.RefreshIfChangedAsync(store, cancellationToken);
             var collection = await store.LoadAsync(cancellationToken);
 
             AuthProfile profile;
