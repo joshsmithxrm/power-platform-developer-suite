@@ -54,7 +54,8 @@ OUTCOMES = ("passed", "xpassed", "xfailed", "skipped", "failed", "error")
 SEVERITY = ("unfinished", *OUTCOMES)
 SKIP_KINDS = (*PHASES, "xfail")
 
-# Since pytest 9, a passing test that contains failed subtests counts as failed.
+# Since pytest 9, a passing test that contains failed subtests may count as
+# failed. This depends on the kind of subtest, so pytest's verdict decides.
 BUILTIN_SUBTESTS = getattr(pytest, "version_tuple", (0,)) >= (9,)
 
 
@@ -147,11 +148,11 @@ class Node:
         return whens == ("setup", "teardown")
 
 
-def _category(report, node):
-    """Mirror pytest's terminal category; passing setup/teardown has none."""
-    if report.when == "call" and report.outcome == "passed":
-        if BUILTIN_SUBTESTS and node.subtests["failed"]:
-            return "failed"
+def _category(report):
+    """Mirror pytest's terminal category; passing setup/teardown has none.
+
+    Parents failed only by their subtests are handled when rendering.
+    """
     if hasattr(report, "wasxfail") and report.outcome != "failed":
         return "xfailed" if report.outcome == "skipped" else "xpassed"
     if report.when != "call":
@@ -247,7 +248,7 @@ class Observer:
         node.phases.append((report.when, report.outcome))
         node.times[PHASES.index(report.when)] += max(0, round(report.duration * 1e6))
         node.finished = node.finished or report.when == "teardown"
-        category = _category(report, node)
+        category = _category(report)
         if not category:
             return
         # index() rejects unknown categories, so only fixed words are printed.
@@ -279,7 +280,29 @@ class Observer:
 
     # Reporting
 
+    def _adopt_subtest_failures(self, stats):
+        """Recount passing parents that pytest itself filed under "failed".
+
+        A parent without an observed failed subtest is left alone, so that an
+        unexplained verdict still surfaces as a count mismatch.
+        """
+        if not BUILTIN_SUBTESTS:
+            return
+        for entry in stats.get("failed", ()):
+            if getattr(entry, "when", None) != "call" or _is_subtest(entry):
+                continue
+            if entry.outcome != "passed":
+                continue
+            node = self.nodes.get(_digest(entry.nodeid))
+            if node is None or not node.subtests["failed"]:
+                continue
+            self.outcomes[_category(entry)] -= 1
+            self.outcomes["failed"] += 1
+            # A teardown error still outranks the failure.
+            node.outcome = max(node.outcome, "failed", key=SEVERITY.index)
+
     def render(self, terminalreporter, exitstatus):
+        self._adopt_subtest_failures(terminalreporter.stats)
         counts = _pytest_counts(terminalreporter.stats)
         reasons = self._disqualifiers(counts, exitstatus)
         summary = self._summary_rows(counts)
