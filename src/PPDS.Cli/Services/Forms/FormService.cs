@@ -517,59 +517,6 @@ public sealed partial class FormService : IFormService
         }
     }
 
-    public async Task ReorderFieldsAsync(ReorderFieldsRequest request, IProgressReporter? reporter = null, CancellationToken ct = default)
-        => await ReorderFieldsWithResultAsync(request, reporter, ct).ConfigureAwait(false);
-
-    public async Task<ReorderFieldsResult> ReorderFieldsWithResultAsync(ReorderFieldsRequest request, IProgressReporter? reporter = null, CancellationToken ct = default)
-    {
-        await _confirmation.EnsureConfirmedAsync("forms mutation", cancellationToken: ct).ConfigureAwait(false);
-        if (request.FieldLogicalNames.Length == 0)
-            throw new PpdsValidationException("FieldLogicalNames", "At least one field is required for reorder-fields.");
-
-        try
-        {
-            reporter?.ReportPhase("Retrieving", $"Fetching form '{request.FormName}'");
-            var (entityLogicalName, formXmlStr, formId, _, _, _, _) =
-                await FetchFormRecordAsync(request.EntityLogicalName, request.FormName, requireMainForm: true, ct, requireCustomizable: true);
-
-            var attributes = await _metadataService.GetAttributesAsync(entityLogicalName, cancellationToken: ct);
-            var attributesByName = attributes.ToDictionary(a => a.LogicalName, StringComparer.OrdinalIgnoreCase);
-            (string LogicalName, string ClassId, string DisplayName) ResolveNewField(string field)
-            {
-                if (!attributesByName.TryGetValue(field, out var attribute))
-                    throw new PpdsException(FormErrorCodes.ColumnNotFound,
-                        $"Column '{field}' not found on entity '{entityLogicalName}'.");
-                return (attribute.LogicalName, ClassIdResolver.ResolveForField(attribute.AttributeType),
-                    string.IsNullOrWhiteSpace(attribute.DisplayName) ? attribute.LogicalName : attribute.DisplayName);
-            }
-
-            var doc = XDocument.Parse(formXmlStr!);
-            // Existing bindings are retained untouched; report those that differ from metadata only by case.
-            var reorderSection = FormXmlEditor.RequireSection(doc, request.SectionLabel);
-            var nonCanonical = new List<NonCanonicalBinding>();
-            foreach (var field in request.FieldLogicalNames)
-            {
-                var stored = FormXmlEditor.FindStoredBinding(reorderSection, field);
-                if (stored is not null && attributesByName.TryGetValue(stored, out var meta)
-                    && !string.Equals(stored, meta.LogicalName, StringComparison.Ordinal)
-                    && !nonCanonical.Any(n => n.StoredName == stored))
-                    nonCanonical.Add(new NonCanonicalBinding(stored, meta.LogicalName));
-            }
-            FormXmlEditor.ReorderFields(doc, request.SectionLabel, request.FieldLogicalNames, ResolveNewField, attributesByName.Keys);
-
-            reporter?.ReportPhase("Writing", $"Reordering fields in section '{request.SectionLabel}'");
-            await WriteFormXmlAsync(doc, formId, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
-            return new ReorderFieldsResult(nonCanonical.ToArray());
-        }
-        catch (OperationCanceledException) { throw; }
-        catch (PpdsException) { throw; }
-        catch (Exception ex)
-        {
-            throw new PpdsException(FormErrorCodes.InvalidFormXml,
-                $"Failed to reorder fields on form '{request.FormName}': {ex.Message}", ex);
-        }
-    }
-
     // ── Sub-grid management ───────────────────────────────────────────────
 
     public async Task AddSubgridAsync(AddSubgridRequest request, IProgressReporter? reporter = null, CancellationToken ct = default)

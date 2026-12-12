@@ -243,24 +243,20 @@ public sealed class FormBindingRepairCommandTests
 
     [Fact]
     [Trait("AC", "AC-79")]
-    public async Task CaseVariantWarning_FromAddFieldAndLegacyReorder_PointsToRepairBindings()
+    public async Task CaseVariantWarning_FromAddField_PointsToRepairBindings()
     {
         static void CaseVariant(XDocument doc) =>
             doc.Descendants("control").First(c => (string?)c.Attribute("datafieldname") == "name").SetAttributeValue("datafieldname", "Name");
 
         var addField = AddFieldCommand.Create((_, _, _, ct) => Task.FromResult(new ContributorFormHarness(ct, transform: CaseVariant).CreateTextProvider()));
-        var reorder = ReorderFieldsCommand.Create((_, _, _, ct) => Task.FromResult(new ContributorFormHarness(ct, transform: CaseVariant).CreateTextProvider()));
-        foreach (var (command, args) in new[] { (addField, new[] { "--field", "name" }), (reorder, new[] { "--fields", "name" }) })
-        {
-            var (exit, stdout, stderr) = await Invoke(command,
-                ["--entity", "account", "--form", "Fixture", "--section", "General", .. args, "--confirm-env", Target]);
-            Assert.True(exit == ExitCodes.Success, stderr);
-            Assert.Equal(string.Empty, stdout);
-            Assert.Contains("bound to 'Name'", stderr);
-            Assert.Contains("'ppds forms repair-bindings' rewrites the control bindings in this form's layout that differ from their column's logical name only by case", stderr);
-            Assert.Contains("--dry-run", stderr);
-            Assert.DoesNotContain("forms get --raw", stderr);
-        }
+        var (exit, stdout, stderr) = await Invoke(addField,
+            ["--entity", "account", "--form", "Fixture", "--section", "General", "--field", "name", "--confirm-env", Target]);
+        Assert.True(exit == ExitCodes.Success, stderr);
+        Assert.Equal(string.Empty, stdout);
+        Assert.Contains("bound to 'Name'", stderr);
+        Assert.Contains("'ppds forms repair-bindings' rewrites the control bindings in this form's layout that differ from their column's logical name only by case", stderr);
+        Assert.Contains("--dry-run", stderr);
+        Assert.DoesNotContain("forms get --raw", stderr);
     }
 
     [Fact]

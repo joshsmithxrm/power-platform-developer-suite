@@ -42,77 +42,39 @@ public sealed class FormFieldBindingTests
     }
 
     [Theory]
-    [InlineData("new_canonicalfield")]
-    [InlineData("NEW_CANONICALFIELD")]
-    [InlineData("new_CanonicalField")]
-    public async Task Reorder_CanonicalizesOnlyNewCells(string requested)
+    [InlineData("missing")]
+    [InlineData("unsupported")]
+    [InlineData("")]
+    public async Task InvalidFields_DoNotWrite(string field)
     {
         var h = new FormFieldBindingHarness();
-        await h.Service.ReorderFieldsAsync(new("account", "Fixture", "General", [requested, "NAME"]));
-        var original = XDocument.Parse(h.Original);
-        var doc = h.WrittenDocument();
-        var controls = doc.Descendants("control").ToList();
-        Assert.Equal(new[] { FormFieldBindingHarness.Canonical, "name", null }, controls.Select(c => (string?)c.Attribute("datafieldname")));
-        Assert.Equal(FormFieldBindingHarness.Canonical, (string?)controls[0].Attribute("id"));
-        Assert.Equal("Canonical display label", (string?)controls[0].Parent!.Element("labels")!.Element("label")!.Attribute("description"));
-        Assert.True(XNode.DeepEquals(original.Descendants("cell").First(), controls[1].Parent));
-        Assert.True(XNode.DeepEquals(original.Descendants("control").Single(c => (string?)c.Attribute("id") == "notescontrol").Parent, controls[2].Parent));
-        Assert.DoesNotContain(doc.Descendants("control"), c => (string?)c.Attribute("datafieldname") == "telephone1");
-        // Removing only the rows from both documents leaves identical surrounding XML/references.
-        original.Descendants("rows").Single().Remove();
-        doc.Descendants("rows").Single().Remove();
-        Assert.True(XNode.DeepEquals(original, doc));
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Reorder_ExistingFieldNeedsNoSupportedMetadata(bool unsupported)
-    {
-        var h = new FormFieldBindingHarness();
-        h.Attributes.Clear();
-        if (unsupported) h.Attributes.Add(new AttributeMetadataDto
-            { LogicalName = "name", SchemaName = "Name", DisplayName = "Name", AttributeType = "BigInt" });
-        await h.Service.ReorderFieldsAsync(new("account", "Fixture", "General", ["NAME"]));
-        Assert.True(XNode.DeepEquals(XDocument.Parse(h.Original).Descendants("cell").First(), h.WrittenDocument().Descendants("cell").First()));
+        string[] fields = field.Length == 0 ? [] : ["name", field];
+        var error = await Record.ExceptionAsync(() =>
+            h.Service.AddFieldAsync(new("account", "Fixture", "General", fields, "solution", true)));
+        Assert.IsAssignableFrom<PpdsException>(error);
+        h.AssertNoWrites();
     }
 
     [Theory]
     [InlineData("missing")]
     [InlineData("unsupported")]
-    public async Task Reorder_RowlessInvalidField_DoesNotWrite(string field)
+    public async Task Add_RowlessSection_InvalidField_DoesNotWrite(string field)
     {
         var h = new FormFieldBindingHarness(rowless: true);
-        var error = await Record.ExceptionAsync(() => h.Service.ReorderFieldsAsync(
-            new("account", "Fixture", "General", [field], "solution", true)));
-        h.AssertNoWrites();
+        var error = await Record.ExceptionAsync(() =>
+            h.Service.AddFieldAsync(new("account", "Fixture", "General", [field], "solution", true)));
         Assert.IsAssignableFrom<PpdsException>(error);
+        h.AssertNoWrites();
     }
 
     [Fact]
-    public async Task Reorder_RowlessValidField_PreservesNoNewCellBehavior()
+    public async Task Add_RowlessSection_ValidField_CreatesRowsAndAddsTheControl()
     {
         var h = new FormFieldBindingHarness(rowless: true);
-        await h.Service.ReorderFieldsAsync(new("account", "Fixture", "General", ["NEW_CANONICALFIELD"]));
-        Assert.True(XNode.DeepEquals(XDocument.Parse(h.Original), h.WrittenDocument()));
-    }
-
-    [Theory]
-    [InlineData(false, "missing")]
-    [InlineData(true, "missing")]
-    [InlineData(false, "unsupported")]
-    [InlineData(true, "unsupported")]
-    [InlineData(false, "")]
-    [InlineData(true, "")]
-    public async Task InvalidFields_DoNotWrite(bool reorder, string field)
-    {
-        var h = new FormFieldBindingHarness();
-        string[] fields = field.Length == 0 ? [] : ["name", field];
-        var error = await Record.ExceptionAsync(() => reorder
-            ? h.Service.ReorderFieldsAsync(new("account", "Fixture", "General", fields, "solution", true))
-            : h.Service.AddFieldAsync(new("account", "Fixture", "General", fields, "solution", true)));
-        Assert.IsAssignableFrom<PpdsException>(error);
-        h.AssertNoWrites();
+        Assert.Empty(XDocument.Parse(h.Original).Descendants("rows"));
+        await h.Service.AddFieldAsync(new("account", "Fixture", "General", ["NEW_CANONICALFIELD"]));
+        var control = Assert.Single(h.WrittenDocument().Descendants("rows").Single().Descendants("control"));
+        Assert.Equal(FormFieldBindingHarness.Canonical, (string?)control.Attribute("datafieldname"));
     }
 }
 
