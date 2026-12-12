@@ -42,3 +42,4 @@ CI is the gate: the required checks are `build-status` and `test-status`. A spec
 - Architecture principles: [specs/CONSTITUTION.md](specs/CONSTITUTION.md)
 - Extension internals: [src/PPDS.Extension/DEVELOPMENT.md](src/PPDS.Extension/DEVELOPMENT.md)
 - Rules for agent sessions working for the maintainer: [docs/MAINTAINER-SESSION-RULES.md](docs/MAINTAINER-SESSION-RULES.md)
+- [Backlog triage skill](.claude/skills/ppds-backlog-triage/SKILL.md) for deciding how to track and verify PPDS reports and group them for delivery.
