@@ -15,7 +15,8 @@ public static class QueryResultFormatter
 
     /// <summary>
     /// Length of the longest standard GUID text (format "X"). <see cref="Guid.TryParse(string, out Guid)"/>
-    /// also accepts text padded to any length, which must not set a column's width.
+    /// also accepts text padded to any length, inside or outside. A longer id is printed as it is
+    /// and must not set a column's width.
     /// </summary>
     private const int MaxIdLength = 68;
 
@@ -142,8 +143,9 @@ public static class QueryResultFormatter
     /// <summary>
     /// Computes the width of each text table column. This is the length of the column
     /// name or <see cref="MinColumnWidth"/>, whichever is longer, widened to fit an id
-    /// (a value whose text is a GUID, without surrounding white space). Other values
-    /// never widen a column, so one long value does not pad every other row.
+    /// (a value whose text is a GUID, without surrounding white space) of up to
+    /// <see cref="MaxIdLength"/> characters. Other values, including a longer id, never
+    /// widen a column, so one long value does not pad every other row.
     /// </summary>
     /// <param name="result">The query result to lay out.</param>
     /// <returns>One width per column of <paramref name="result"/>.</returns>
@@ -185,7 +187,9 @@ public static class QueryResultFormatter
     /// <param name="width">The column width from <see cref="GetColumnWidths"/>.</param>
     /// <param name="shorten">
     /// True to fit a longer value to the width, where an id loses only its surrounding
-    /// white space. False to print it whole, as a single-column result does.
+    /// white space. An id longer than <see cref="MaxIdLength"/> is returned unchanged and
+    /// makes only its own row wider. False to print every value whole, as a single-column
+    /// result does.
     /// </param>
     /// <returns>The cell text.</returns>
     internal static string FormatCell(string value, int width, bool shorten)
@@ -199,6 +203,11 @@ public static class QueryResultFormatter
         if (trimmed.Length <= width && IsId(trimmed))
         {
             return trimmed.ToString().PadRight(width);
+        }
+
+        if (trimmed.Length > MaxIdLength && Guid.TryParse(trimmed, out _))
+        {
+            return value;
         }
 
         return value[..(width - 3)] + "...";
