@@ -488,11 +488,12 @@ def test_verify_only_publishes_complete_bound_real_evidence(tmp_path, fault, cap
 
 
 # Exactly the environment every coordinator-launched driver process had before NuGet folders were
-# added for build children (commit 1524e4192). The sign driver handles the disposable key.
+# added for build children (commit 1524e4192), plus the setting that keeps .NET first use from
+# changing the user PATH (#1750). The sign driver handles the disposable key.
 DRIVER_LAUNCH_ENVIRONMENT = {"SYSTEMROOT", "WINDIR", "TEMP", "TMP", "ProgramFiles(x86)", "PROGRAMDATA",
                              "ALLUSERSPROFILE", "DOTNET_CLI_HOME", "NUGET_PACKAGES", "DOTNET_CLI_TELEMETRY_OPTOUT",
                              "DOTNET_NOLOGO", "DOTNET_SKIP_FIRST_TIME_EXPERIENCE",
-                             "DOTNET_GENERATE_ASPNET_CERTIFICATE", "PATH"}
+                             "DOTNET_GENERATE_ASPNET_CERTIFICATE", "DOTNET_ADD_GLOBAL_TOOLS_TO_PATH", "PATH"}
 
 
 @pytest.mark.parametrize("stage,extras", [
@@ -510,11 +511,13 @@ def test_driver_launch_environment_is_exact_and_has_no_nuget_folders(tmp_path, m
                       | {"sn": {"path": obj.d.FIXED_SIGNER}}}
     launched = []
     monkeypatch.setattr(h, "execute", lambda command, **kwargs: launched.append((command, kwargs)))
+    monkeypatch.setenv("DOTNET_ADD_GLOBAL_TOOLS_TO_PATH", "1")
     obj.driver(stage, tmp_path / "out", *extras)
     (command, kwargs), = launched
     assert command[:5] == [h.sys.executable, "-I", "-B", str(h.DRIVER), stage]
     assert set(kwargs["env"]) == DRIVER_LAUNCH_ENVIRONMENT
     assert not {"APPDATA", "LOCALAPPDATA", "DOTNET_CLI_UI_LANGUAGE", "ACTIONS_RUNTIME_TOKEN"} & set(kwargs["env"])
+    assert kwargs["env"]["DOTNET_ADD_GLOBAL_TOOLS_TO_PATH"] == "0"
     assert kwargs["env"]["TEMP"] == str(tmp_path / "temp")
 
 
