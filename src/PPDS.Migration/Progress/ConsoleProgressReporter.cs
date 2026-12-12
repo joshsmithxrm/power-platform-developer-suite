@@ -213,7 +213,7 @@ namespace PPDS.Migration.Progress
 
             if (result.UnresolvedLookupFailures.GetValueOrDefault() > 0)
             {
-                Console.Error.WriteLine($"    {result.UnresolvedLookupFailures:N0} record(s) failed on an unresolved lookup: none of their deferred lookups was set");
+                Console.Error.WriteLine($"    {result.UnresolvedLookupFailures:N0} record(s) failed on an unresolved lookup: none of their held-back lookups was set");
             }
 
             if (result.UnresolvedLookupsSkipped.GetValueOrDefault() > 0)
