@@ -77,7 +77,7 @@ public static class ImportCommand
 
         var resolveLookupsOption = new Option<bool>("--resolve-lookups")
         {
-            Description = "Enable external lookup resolution (ID check, then name-based query)",
+            Description = "Currently has no effect. Lookups to records outside the imported data are not resolved by name and are handled by the other import rules exactly as if this option were not set. The import reports a warning when it is passed",
             DefaultValueFactory = _ => false
         };
 

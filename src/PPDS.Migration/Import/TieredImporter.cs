@@ -174,6 +174,8 @@ namespace PPDS.Migration.Import
             _logger?.LogInformation("Starting tiered import: {Tiers} tiers, {Records} records",
                 plan.TierCount, data.TotalRecordCount);
 
+            ReportResolveExternalLookupsNotSupported(options, progress, warnings);
+
             // Load and validate schema
             var targetFieldMetadata = await ValidateSchemaAndHandleMissingColumnsAsync(
                 data, options, progress, warnings, cancellationToken).ConfigureAwait(false);
@@ -320,6 +322,39 @@ namespace PPDS.Migration.Import
                     await EnablePluginsAfterImportAsync(disabledPluginSteps, progress, warnings).ConfigureAwait(false);
                 }
             }
+        }
+
+        /// <summary>
+        /// <see cref="ImportOptions.ResolveExternalLookups"/> is accepted but has no effect. When it is set, say so
+        /// once per import instead of ignoring it silently. Filtering, mapping and deferral do not read it (#2060).
+        /// </summary>
+        private static void ReportResolveExternalLookupsNotSupported(
+            ImportOptions options,
+            IProgressReporter progress,
+            IWarningCollector warnings)
+        {
+            if (!options.ResolveExternalLookups)
+            {
+                return;
+            }
+
+            const string message =
+                "--resolve-lookups currently has no effect. Lookups to records outside the imported data are " +
+                "not resolved by name and are handled by the other import rules exactly as if this option " +
+                "were not set.";
+
+            warnings.AddWarning(new ImportWarning
+            {
+                Code = ImportWarningCodes.ResolveExternalLookupsNotSupported,
+                Message = message,
+                Impact = "Option ignored"
+            });
+
+            progress.Report(new ProgressEventArgs
+            {
+                Phase = MigrationPhase.Analyzing,
+                Message = $"Warning: {message}"
+            });
         }
 
         /// <summary>
