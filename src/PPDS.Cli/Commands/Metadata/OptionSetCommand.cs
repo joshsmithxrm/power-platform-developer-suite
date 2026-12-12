@@ -181,7 +181,7 @@ public static class OptionSetCommand
                 Console.Error.WriteLine();
                 Console.Error.WriteLine("Hint: Only global option sets are supported by this command.");
                 Console.Error.WriteLine($"  For entity-scoped choices (like 'statuscode' or 'statecode'), use:");
-                Console.Error.WriteLine($"  ppds metadata entity <entity> --and inspect the Attributes section.");
+                Console.Error.WriteLine($"  ppds metadata entity <entity>, and inspect the Attributes section.");
                 Console.Error.WriteLine($"  Example: ppds metadata entity account");
                 return ExitCodes.NotFoundError;
             }
