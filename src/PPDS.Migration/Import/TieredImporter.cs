@@ -516,6 +516,7 @@ namespace PPDS.Migration.Import
                 var tierStopwatch = Stopwatch.StartNew();
                 var tierRecordsSuccess = 0L;
                 var tierRecordsFailed = 0L;
+                var tierRecordsNotAttempted = 0L;
 
                 context.OutputManager?.LogTierStart(tier.TierNumber, tier.Entities.ToArray());
 
@@ -575,6 +576,7 @@ namespace PPDS.Migration.Import
 
                         Interlocked.Add(ref tierRecordsSuccess, result.SuccessCount);
                         Interlocked.Add(ref tierRecordsFailed, result.FailureCount);
+                        Interlocked.Add(ref tierRecordsNotAttempted, result.NotAttemptedCount);
 
                         Interlocked.Add(ref overallProcessed, result.RecordCount);
 
@@ -590,6 +592,19 @@ namespace PPDS.Migration.Import
                             context.OutputManager?.LogEntityError(entityName, result.FailureCount, errorSummary);
                         }
 
+                        if (result.NotAttemptedCount > 0)
+                        {
+                            var noAnswer = $"{entityName}: {result.NotAttemptedCount:N0} record(s) got no answer from " +
+                                           "Dataverse; they may or may not have been written";
+                            // A message-only event: the reporters print it as a line, not as an entity's progress.
+                            context.Progress.Report(new ProgressEventArgs
+                            {
+                                Phase = MigrationPhase.Importing,
+                                Message = noAnswer
+                            });
+                            context.OutputManager?.LogProgress(noAnswer);
+                        }
+
                         foreach (var error in result.Errors)
                         {
                             errors.Add(error);
@@ -603,8 +618,13 @@ namespace PPDS.Migration.Import
                     ? tierRecordsSuccess / tierDuration.TotalSeconds
                     : 0;
 
-                var tierSummaryMessage = tierRecordsFailed > 0
-                    ? $"Tier {tier.TierNumber} completed: {tier.Entities.Count} entities, {tierRecordsSuccess:N0} records ({tierRecordsFailed:N0} failed) in {tierDuration:mm\\:ss} @ {tierRps:F0} rec/s"
+                var tierProblems = string.Join(", ", new[]
+                {
+                    tierRecordsFailed > 0 ? $"{tierRecordsFailed:N0} failed" : null,
+                    tierRecordsNotAttempted > 0 ? $"{tierRecordsNotAttempted:N0} no answer" : null
+                }.Where(p => p != null));
+                var tierSummaryMessage = tierProblems.Length > 0
+                    ? $"Tier {tier.TierNumber} completed: {tier.Entities.Count} entities, {tierRecordsSuccess:N0} records ({tierProblems}) in {tierDuration:mm\\:ss} @ {tierRps:F0} rec/s"
                     : $"Tier {tier.TierNumber} completed: {tier.Entities.Count} entities, {tierRecordsSuccess:N0} records in {tierDuration:mm\\:ss} @ {tierRps:F0} rec/s";
 
                 context.Progress.Report(new ProgressEventArgs
@@ -643,13 +663,19 @@ namespace PPDS.Migration.Import
             ImportOptions options,
             IProgressReporter progress)
         {
+            // Records that got no answer from Dataverse are neither imported nor failed: the run is not a success.
+            var recordsNotAttempted = entityResults.Sum(r => r.NotAttemptedCount);
+            var deferredNotAttempted = deferredResult.NotAttemptedCount;
+
             var result = new ImportResult
             {
-                Success = errors.IsEmpty,
+                Success = errors.IsEmpty && recordsNotAttempted == 0 && deferredNotAttempted == 0,
                 TiersProcessed = plan.TierCount,
                 SourceRecordCount = sourceRecordCount,
                 RecordsImported = totalImported,
                 RecordsUpdated = deferredResult.SuccessCount,
+                RecordsNotAttempted = recordsNotAttempted,
+                DeferredUpdatesNotAttempted = deferredNotAttempted,
                 RelationshipsProcessed = relationshipResult.SuccessCount,
                 RelationshipsFailed = relationshipResult.FailureCount,
                 UnresolvedLookupFailures = deferredResult.Errors.Count,
@@ -694,9 +720,12 @@ namespace PPDS.Migration.Import
             {
                 Success = result.Success,
                 SourceRecordCount = sourceRecordCount,
-                RecordsProcessed = result.RecordsImported + result.RecordsUpdated + totalFailureCount + relationshipResult.SuccessCount,
+                RecordsProcessed = result.RecordsImported + result.RecordsUpdated + totalFailureCount + relationshipResult.SuccessCount
+                    + recordsNotAttempted + deferredNotAttempted,
                 SuccessCount = result.RecordsImported + result.RecordsUpdated + relationshipResult.SuccessCount,
                 FailureCount = totalFailureCount,
+                NotAttemptedCount = recordsNotAttempted > 0 ? recordsNotAttempted : null,
+                DeferredUpdatesNotAttempted = deferredNotAttempted > 0 ? deferredNotAttempted : null,
                 CreatedCount = totalCreated,
                 UpdatedCount = totalUpdated,
                 M2MCount = relationshipResult.SuccessCount > 0 ? relationshipResult.SuccessCount : null,
@@ -746,6 +775,7 @@ namespace PPDS.Migration.Import
                 TiersProcessed = plan.TierCount,
                 SourceRecordCount = sourceRecordCount,
                 RecordsImported = totalImported,
+                RecordsNotAttempted = entityResults.Sum(r => r.NotAttemptedCount),
                 UnresolvedLookupFailures = ex is UnresolvedLookupException unresolved ? unresolved.Errors.Count : 0,
                 UnresolvedLookupsSkipped = CountUnresolvedLookupsSkipped(warnings),
                 Duration = duration,
@@ -1035,10 +1065,11 @@ namespace PPDS.Migration.Import
                 RecordCount = records.Count,
                 SuccessCount = bulkResult.SuccessCount,
                 FailureCount = bulkResult.FailureCount,
+                NotAttemptedCount = bulkResult.NotAttemptedCount,
                 CreatedCount = bulkResult.CreatedCount,
                 UpdatedCount = bulkResult.UpdatedCount,
                 Duration = entityStopwatch.Elapsed,
-                Success = bulkResult.FailureCount == 0,
+                Success = bulkResult.IsSuccess,
                 Errors = allErrors
             };
         }
@@ -1155,6 +1186,8 @@ namespace PPDS.Migration.Import
             var allErrors = new List<BulkOperationError>();
             var totalSuccess = 0;
             var totalFailure = 0;
+            var totalNotAttempted = 0;
+            var wasCancelled = false;
             int? totalCreated = null;
             int? totalUpdated = null;
 
@@ -1187,6 +1220,8 @@ namespace PPDS.Migration.Import
 
                 totalSuccess += groupResult.SuccessCount;
                 totalFailure += groupResult.FailureCount;
+                totalNotAttempted += groupResult.NotAttemptedCount;
+                wasCancelled |= groupResult.WasCancelled;
 
                 // Remap error indices back to original positions
                 foreach (var error in groupResult.Errors)
@@ -1217,6 +1252,8 @@ namespace PPDS.Migration.Import
             {
                 SuccessCount = totalSuccess,
                 FailureCount = totalFailure,
+                NotAttemptedCount = totalNotAttempted,
+                WasCancelled = wasCancelled,
                 Errors = allErrors,
                 Duration = TimeSpan.Zero,
                 CreatedCount = totalCreated,

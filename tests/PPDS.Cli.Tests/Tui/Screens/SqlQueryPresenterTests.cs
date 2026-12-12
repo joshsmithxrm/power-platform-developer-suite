@@ -516,6 +516,34 @@ public sealed class SqlQueryPresenterTests : IDisposable
         Assert.Equal("Statement 2 failed.", error);
     }
 
+    /// <summary>
+    /// A write whose rows did not all get an answer (#1944) ends on the error path with the service's message, which
+    /// gives the three counts: no status line says how many rows were affected as if the write had finished.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExecuteAsync_WriteWithRowsThatGotNoAnswer_ShowsTheCountsAsAnErrorAndNoStatus(bool cancelled)
+    {
+        const string message = "The DELETE on account did not get an answer for every row: 1 row(s) deleted, 0 failed, " +
+                               "and 3 got no answer from Dataverse: they may or may not have been deleted. " +
+                               "Check those rows before running the statement again.";
+        var fakeSqlService = await GetFakeSqlQueryService();
+        fakeSqlService.ExceptionToThrow = new PpdsException(
+            cancelled ? ErrorCodes.Query.DmlCancelled : ErrorCodes.Query.DmlIncomplete, message);
+
+        using var presenter = new SqlQueryPresenter(_session, TestEnvironmentUrl);
+        string? statusText = null;
+        string? error = null;
+        presenter.ExecutionComplete += (text, _, _) => statusText = text;
+        presenter.ErrorOccurred += msg => error = msg;
+
+        await presenter.ExecuteAsync("DELETE FROM account WHERE name = 'y'", CancellationToken.None);
+
+        Assert.Null(statusText);
+        Assert.Equal(message, error);
+    }
+
     private async Task<string> RunAndGetStatusAsync(string sql)
     {
         using var presenter = new SqlQueryPresenter(_session, TestEnvironmentUrl);

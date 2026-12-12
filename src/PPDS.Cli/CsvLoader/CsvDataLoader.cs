@@ -370,6 +370,8 @@ public sealed class CsvDataLoader
             TotalRows = entities.Count + parseErrors.Count,
             SuccessCount = bulkResult.SuccessCount,
             FailureCount = bulkResult.FailureCount + parseErrors.Count,
+            NotAttemptedCount = bulkResult.NotAttemptedCount,
+            Cancelled = bulkResult.WasCancelled,
             CreatedCount = bulkResult.CreatedCount,
             UpdatedCount = bulkResult.UpdatedCount,
             SkippedCount = parseErrors.Count,

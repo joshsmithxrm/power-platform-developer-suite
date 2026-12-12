@@ -83,6 +83,8 @@ namespace PPDS.Migration.Progress
                 recordsProcessed = result.RecordsProcessed,
                 successCount = result.SuccessCount,
                 failureCount = result.FailureCount,
+                notAttemptedCount = result.NotAttemptedCount,
+                deferredUpdatesNotAttempted = result.DeferredUpdatesNotAttempted,
                 unresolvedLookupFailures = result.UnresolvedLookupFailures,
                 unresolvedLookupsSkipped = result.UnresolvedLookupsSkipped,
                 rps = Math.Round(result.RecordsPerSecond, 1),

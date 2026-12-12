@@ -24,7 +24,10 @@ public static class LoadCommand
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
 
-    public static Command Create()
+    public static Command Create() => Create(null);
+
+    /// <summary>Creates the command; tests pass <paramref name="providerFactory"/> to supply the services.</summary>
+    internal static Command Create(Func<string?, string?, CancellationToken, Task<ServiceProvider>>? providerFactory)
     {
         var entityOption = new Option<string>("--entity", "-e")
         {
@@ -192,7 +195,7 @@ public static class LoadCommand
                 entity, file, key, mappingFile, generateMappingFile,
                 dryRun, batchSize, bypassPlugins, bypassFlows, continueOnError, force, analyze,
                 profile, environment, outputFormat, verbose, debug,
-                cancellationToken);
+                cancellationToken, providerFactory);
         });
 
         return command;
@@ -216,20 +219,23 @@ public static class LoadCommand
         OutputFormat outputFormat,
         bool verbose,
         bool debug,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<string?, string?, CancellationToken, Task<ServiceProvider>>? providerFactory = null)
     {
         try
         {
             // Connect to Dataverse
             Console.Error.WriteLine($"Connecting to Dataverse...");
 
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
-                profileName,
-                environment,
-                verbose,
-                debug,
-                ProfileServiceFactory.DefaultDeviceCodeCallback,
-                cancellationToken);
+            await using var serviceProvider = providerFactory is null
+                ? await ProfileServiceFactory.CreateFromProfilesAsync(
+                    profileName,
+                    environment,
+                    verbose,
+                    debug,
+                    ProfileServiceFactory.DefaultDeviceCodeCallback,
+                    cancellationToken)
+                : await providerFactory(profileName, environment, cancellationToken);
 
             if (outputFormat != OutputFormat.Json)
             {
@@ -320,6 +326,13 @@ public static class LoadCommand
             else
             {
                 WriteTextResult(result, dryRun);
+            }
+
+            // As for data delete and update: a load that a cancellation cut short (one batch at a time; a parallel
+            // run throws) exits 2 with its counts so far; records that got no answer otherwise make it exit 1.
+            if (result.Cancelled)
+            {
+                return ExitCodes.Failure;
             }
 
             return result.Success ? ExitCodes.Success : ExitCodes.PartialSuccess;
@@ -549,7 +562,7 @@ public static class LoadCommand
         }
         else
         {
-            Console.Error.WriteLine("Load complete");
+            Console.Error.WriteLine(result.Cancelled ? "Load cancelled." : "Load complete");
         }
 
         Console.Error.WriteLine();
@@ -565,6 +578,11 @@ public static class LoadCommand
         if (result.FailureCount > 0)
         {
             Console.Error.WriteLine($"  Failed: {result.FailureCount:N0}");
+        }
+
+        if (result.NotAttemptedCount > 0)
+        {
+            Console.Error.WriteLine($"  No answer: {result.NotAttemptedCount:N0} (Dataverse did not answer for these records; they may or may not have been written)");
         }
 
         if (result.SkippedCount > 0)
@@ -625,9 +643,11 @@ public static class LoadCommand
         var output = new
         {
             success = result.Success,
+            cancelled = result.Cancelled,
             totalRows = result.TotalRows,
             successCount = result.SuccessCount,
             failureCount = result.FailureCount,
+            notAttemptedCount = result.NotAttemptedCount,
             createdCount = result.CreatedCount,
             updatedCount = result.UpdatedCount,
             skippedCount = result.SkippedCount,

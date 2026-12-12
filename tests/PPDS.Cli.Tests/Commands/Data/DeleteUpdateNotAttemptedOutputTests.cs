@@ -1,0 +1,321 @@
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
+using PPDS.Auth.Profiles;
+using PPDS.Cli.Commands.Data;
+using PPDS.Cli.Infrastructure;
+using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Services.Data;
+using PPDS.Cli.Tests.TestHelpers;
+using PPDS.Dataverse.BulkOperations;
+using PPDS.Dataverse.Metadata;
+using PPDS.Dataverse.Metadata.Models;
+using PPDS.Tests.Shared;
+using Xunit;
+
+namespace PPDS.Cli.Tests.Commands.Data;
+
+/// <summary>
+/// <c>data delete</c> and <c>data update</c> through the real bulk executor against a fake that answers as Dataverse
+/// does (#1944): the records that got no answer are reported as not attempted, so deleted + failed + not attempted is
+/// the number of records given; and a run that goes one batch at a time and is cancelled with records left unanswered
+/// is reported as a cancellation (exit 2) with its counts so far, in text and in JSON, while a run whose every record
+/// was answered before the cancellation arrived is reported as complete.
+/// </summary>
+[Trait("Category", "Unit")]
+[Collection(nameof(ConsoleCaptureCollection))]
+public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
+{
+    private readonly string _directory = Path.Combine(Path.GetTempPath(), "ppds-notattempted-" + Guid.NewGuid().ToString("N"));
+    private readonly FakeBulkDataverse _fake = new();
+    private readonly Mock<IDataQueryService> _query = new();
+
+    public DeleteUpdateNotAttemptedOutputTests() => Directory.CreateDirectory(_directory);
+
+    public void Dispose()
+    {
+        try
+        {
+            Directory.Delete(_directory, recursive: true);
+        }
+        catch (IOException)
+        {
+            // Best-effort clean-up of this test's uniquely named temporary folder.
+        }
+    }
+
+    [Fact]
+    public async Task Delete_ContinueOnErrorOff_FaultInTheMiddle_Json_AccountsForEveryRecord()
+    {
+        var ids = Ids(5);
+        _fake.FailingIds.Add(ids[2]);
+
+        var (exit, stdout, _) = await RunDeleteAsync(ids, json: true, "--batch-size", "5", "--continue-on-error", "false");
+
+        Assert.Equal(ExitCodes.PartialSuccess, exit);
+        using var output = JsonDocument.Parse(stdout);
+        var root = output.RootElement;
+        Assert.False(root.GetProperty("success").GetBoolean());
+        Assert.Equal(2, root.GetProperty("deletedCount").GetInt32());
+        Assert.Equal(1, root.GetProperty("failedCount").GetInt32());
+        Assert.Equal(2, root.GetProperty("notAttemptedCount").GetInt32());
+        Assert.Equal(ids.Count,
+            root.GetProperty("deletedCount").GetInt32() + root.GetProperty("failedCount").GetInt32() + root.GetProperty("notAttemptedCount").GetInt32());
+        Assert.Equal([ids[0], ids[1]], _fake.DeletedIds.ToList());
+    }
+
+    [Fact]
+    public async Task Delete_ContinueOnErrorOff_FirstDeleteFaults_Text_PrintsTheNotAttemptedLine()
+    {
+        var ids = Ids(5);
+        _fake.FailingIds.Add(ids[0]);
+
+        var (exit, _, stderr) = await RunDeleteAsync(ids, json: false, "--batch-size", "5", "--continue-on-error", "false");
+
+        Assert.Equal(ExitCodes.PartialSuccess, exit);
+        Assert.Contains("Deleted: 0", stderr);
+        Assert.Contains("Failed: 1", stderr);
+        Assert.Contains("No answer: 4 (Dataverse did not answer for these records; they may or may not have been deleted)", stderr);
+        Assert.DoesNotContain("Not attempted", stderr);
+    }
+
+    [Fact]
+    public async Task Delete_AllAnswered_Text_HasNoNotAttemptedLine_AndJsonSaysZero()
+    {
+        var ids = Ids(3);
+
+        var (textExit, _, stderr) = await RunDeleteAsync(ids, json: false);
+        var (jsonExit, stdout, _) = await RunDeleteAsync(ids, json: true);
+
+        Assert.Equal(ExitCodes.Success, textExit);
+        Assert.DoesNotContain("No answer", stderr);
+        Assert.Equal(ExitCodes.Success, jsonExit);
+        using var output = JsonDocument.Parse(stdout);
+        Assert.Equal(0, output.RootElement.GetProperty("notAttemptedCount").GetInt32());
+    }
+
+    [Fact]
+    public async Task Delete_CancelledDuringTheSecondBatch_OneBatchAtATime_ReportsACancellation()
+    {
+        using var cts = new CancellationTokenSource();
+        CancelOnAttempt(2, cts);
+
+        var (exit, _, stderr) = await RunDeleteAsync(Ids(6), json: false, cts.Token, "--batch-size", "2");
+
+        Assert.Equal(ExitCodes.Failure, exit);
+        Assert.Contains("Delete cancelled.", stderr);
+        Assert.DoesNotContain("Delete complete", stderr);
+        // The counts so far are kept: the first batch was deleted, the other two were never answered.
+        Assert.Contains("Deleted: 2", stderr);
+        Assert.Contains("No answer: 4", stderr);
+        Assert.Equal(2, _fake.DeletedIds.Count);
+    }
+
+    [Fact]
+    public async Task Delete_CancelledDuringTheSecondBatch_Json_WritesTheResultWithTheCounts()
+    {
+        using var cts = new CancellationTokenSource();
+        CancelOnAttempt(2, cts);
+
+        var (exit, stdout, _) = await RunDeleteAsync(Ids(6), json: true, cts.Token, "--batch-size", "2");
+
+        Assert.Equal(ExitCodes.Failure, exit);
+        using var output = JsonDocument.Parse(stdout);
+        var root = output.RootElement;
+        Assert.False(root.GetProperty("success").GetBoolean());
+        Assert.True(root.GetProperty("cancelled").GetBoolean());
+        Assert.Equal(2, root.GetProperty("deletedCount").GetInt32());
+        Assert.Equal(0, root.GetProperty("failedCount").GetInt32());
+        Assert.Equal(4, root.GetProperty("notAttemptedCount").GetInt32());
+    }
+
+    [Fact]
+    public async Task Delete_CancelledWhileTheLastBatchIsAnswered_IsReportedAsComplete()
+    {
+        // The cancellation arrives while the third and last batch is being answered; the answer still comes back, so
+        // every record was answered and the run finished.
+        using var cts = new CancellationTokenSource();
+        _fake.BeforeAnswer = (_, n) =>
+        {
+            if (n == 3)
+            {
+                cts.Cancel();
+            }
+
+            return Task.CompletedTask;
+        };
+
+        var (exit, _, stderr) = await RunDeleteAsync(Ids(6), json: false, cts.Token, "--batch-size", "2");
+
+        Assert.True(cts.IsCancellationRequested);
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Contains("Delete complete", stderr);
+        Assert.DoesNotContain("Delete cancelled.", stderr);
+        Assert.Contains("Deleted: 6", stderr);
+        Assert.Equal(6, _fake.DeletedIds.Count);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Delete_FaultLeavesRecordsUnanswered_ThenCancelAfterTheLastAnswer_IsNotReportedAsCancelled(bool json)
+    {
+        // The only batch stops at its fault, leaving two records unanswered; the cancellation arrives while that answer
+        // is on its way back, after the last batch was sent. The run was not cut short by the cancellation: it is
+        // reported as complete with the no-answer records (exit 1), not as cancelled (exit 2).
+        var ids = Ids(3);
+        _fake.FailingIds.Add(ids[0]);
+        using var cts = new CancellationTokenSource();
+        _fake.BeforeAnswer = (_, _) =>
+        {
+            cts.Cancel();
+            return Task.CompletedTask;
+        };
+
+        var (exit, stdout, stderr) = await RunDeleteAsync(ids, json, cts.Token, "--batch-size", "5", "--continue-on-error", "false");
+
+        Assert.True(cts.IsCancellationRequested);
+        Assert.Equal(ExitCodes.PartialSuccess, exit);
+        if (json)
+        {
+            using var output = JsonDocument.Parse(stdout);
+            Assert.False(output.RootElement.GetProperty("cancelled").GetBoolean());
+            Assert.Equal(2, output.RootElement.GetProperty("notAttemptedCount").GetInt32());
+        }
+        else
+        {
+            Assert.Contains("Delete complete", stderr);
+            Assert.DoesNotContain("Delete cancelled.", stderr);
+            Assert.Contains("No answer: 2", stderr);
+        }
+    }
+
+    [Fact]
+    public async Task Update_NotAttemptedRecords_AreReported_InJsonAndText()
+    {
+        // UpdateMultiple answers a whole batch or fails it, so only a cancellation-type timeout leaves records
+        // unanswered: the second batch's request times out as a TaskCanceledException without the run being cancelled.
+        var ids = Ids(4);
+        _fake.BeforeAnswer = (request, _) =>
+            request is Microsoft.Xrm.Sdk.Messages.UpdateMultipleRequest update && update.Targets.Entities.Any(e => e.Id == ids[2])
+                ? Task.FromException(new TaskCanceledException("simulated request timeout"))
+                : Task.CompletedTask;
+        SetUpFilter(ids);
+
+        var (jsonExit, stdout, _) = await RunUpdateAsync(json: true, CancellationToken.None, "--batch-size", "2");
+        var (textExit, _, stderr) = await RunUpdateAsync(json: false, CancellationToken.None, "--batch-size", "2");
+
+        Assert.Equal(ExitCodes.PartialSuccess, jsonExit);
+        using var output = JsonDocument.Parse(stdout);
+        Assert.Equal(2, output.RootElement.GetProperty("updatedCount").GetInt32());
+        Assert.Equal(0, output.RootElement.GetProperty("failedCount").GetInt32());
+        Assert.Equal(2, output.RootElement.GetProperty("notAttemptedCount").GetInt32());
+        Assert.Equal(ExitCodes.PartialSuccess, textExit);
+        Assert.Contains("No answer: 2 (Dataverse did not answer for these records; they may or may not have been updated)", stderr);
+    }
+
+    [Fact]
+    public async Task Update_CancelledDuringTheSecondBatch_OneBatchAtATime_ReportsACancellation()
+    {
+        using var cts = new CancellationTokenSource();
+        CancelOnAttempt(2, cts);
+        SetUpFilter(Ids(4));
+
+        var (exit, _, stderr) = await RunUpdateAsync(json: false, cts.Token, "--batch-size", "2");
+
+        Assert.Equal(ExitCodes.Failure, exit);
+        Assert.Contains("Update cancelled.", stderr);
+        Assert.DoesNotContain("Update complete", stderr);
+        Assert.Contains("Updated: 2", stderr);
+        Assert.Contains("No answer: 2", stderr);
+    }
+
+    [Fact]
+    public async Task Update_CancelledDuringTheSecondBatch_Json_WritesTheResultWithTheCounts()
+    {
+        using var cts = new CancellationTokenSource();
+        CancelOnAttempt(2, cts);
+        SetUpFilter(Ids(4));
+
+        var (exit, stdout, _) = await RunUpdateAsync(json: true, cts.Token, "--batch-size", "2");
+
+        Assert.Equal(ExitCodes.Failure, exit);
+        using var output = JsonDocument.Parse(stdout);
+        var root = output.RootElement;
+        Assert.False(root.GetProperty("success").GetBoolean());
+        Assert.True(root.GetProperty("cancelled").GetBoolean());
+        Assert.Equal(2, root.GetProperty("updatedCount").GetInt32());
+        Assert.Equal(2, root.GetProperty("notAttemptedCount").GetInt32());
+    }
+
+    private void CancelOnAttempt(int attempt, CancellationTokenSource cts) =>
+        _fake.BeforeAnswer = (_, n) =>
+        {
+            if (n == attempt)
+            {
+                cts.Cancel();
+                throw new OperationCanceledException(cts.Token);
+            }
+
+            return Task.CompletedTask;
+        };
+
+    private void SetUpFilter(List<Guid> ids) =>
+        _query.Setup(q => q.QueryIdsByFilterAsync("account", "statecode eq 0", It.IsAny<int?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IReadOnlyList<Guid>)ids);
+
+    private Task<ServiceProvider> Provider(string? profile, string? environment, GlobalOptionValues options, CancellationToken ct)
+    {
+        var metadata = new Mock<IMetadataQueryService>();
+        metadata.Setup(m => m.GetEntityAsync("account", false, false, false, false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityMetadataDto { LogicalName = "account", SchemaName = "Account", DisplayName = "Account", PrimaryIdAttribute = "accountid" });
+        return Task.FromResult(new ServiceCollection()
+            .AddSingleton(_query.Object)
+            .AddSingleton<IBulkOperationExecutor>(_fake.CreateExecutor())
+            .AddSingleton<IRecordIdFileService>(new RecordIdFileService(metadata.Object, NullLogger<RecordIdFileService>.Instance))
+            .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "synthetic-only" }, EnvironmentUrl = "https://fixture.example.test" })
+            .BuildServiceProvider());
+    }
+
+    private Task<(int Exit, string Stdout, string Stderr)> RunDeleteAsync(List<Guid> ids, bool json, params string[] extra) =>
+        RunDeleteAsync(ids, json, CancellationToken.None, extra);
+
+    private async Task<(int Exit, string Stdout, string Stderr)> RunDeleteAsync(
+        List<Guid> ids, bool json, CancellationToken cancellationToken, params string[] extra)
+    {
+        var path = Path.Combine(_directory, Guid.NewGuid().ToString("N") + ".csv");
+        await File.WriteAllTextAsync(path, "accountid\n" + string.Join("\n", ids) + "\n");
+        return await RunAsync(DeleteCommand.Create(Provider), ["--entity", "account", "--file", path, .. extra], json, cancellationToken);
+    }
+
+    private Task<(int Exit, string Stdout, string Stderr)> RunUpdateAsync(bool json, CancellationToken cancellationToken, params string[] extra) =>
+        RunAsync(UpdateCommand.Create(Provider), ["--entity", "account", "--filter", "statecode eq 0", "--set", "name=x", .. extra], json, cancellationToken);
+
+    private static async Task<(int Exit, string Stdout, string Stderr)> RunAsync(
+        System.CommandLine.Command command, string[] args, bool json, CancellationToken cancellationToken)
+    {
+        var previousOut = Console.Out;
+        var previousError = Console.Error;
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        try
+        {
+            Console.SetOut(stdout);
+            Console.SetError(stderr);
+            string[] all = json ? [.. args, "--force", "--output-format", "json"] : [.. args, "--force"];
+            var parsed = command.Parse(all);
+            Assert.Empty(parsed.Errors);
+            var exit = await parsed.InvokeAsync(cancellationToken: cancellationToken);
+            return (exit, stdout.ToString(), stderr.ToString());
+        }
+        finally
+        {
+            Console.SetOut(previousOut);
+            Console.SetError(previousError);
+        }
+    }
+
+    private static List<Guid> Ids(int count) =>
+        Enumerable.Range(0, count).Select(i => new Guid($"00000000-0000-0000-0000-{i + 1:D12}")).ToList();
+}

@@ -30,6 +30,12 @@ public class TruncateCommandOutputTests
 
     private async Task<(int Exit, JsonElement Output)> Run(int confirmedCount, DataTruncateResult result)
     {
+        var (exit, stdout, _) = await RunAs(confirmedCount, result, json: true);
+        return (exit, JsonDocument.Parse(stdout).RootElement.Clone());
+    }
+
+    private async Task<(int Exit, string Stdout, string Stderr)> RunAs(int confirmedCount, DataTruncateResult result, bool json)
+    {
         _service.Setup(s => s.CountRecordsAsync("account", It.IsAny<CancellationToken>())).ReturnsAsync(confirmedCount);
         _service.Setup(s => s.TruncateAsync("account", It.IsAny<DataTruncateOptions>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(result);
@@ -42,10 +48,13 @@ public class TruncateCommandOutputTests
         {
             Console.SetOut(stdout);
             Console.SetError(stderr);
-            var parsed = TruncateCommand.Create(Provider).Parse(["--entity", "account", "--force", "--output-format", "json"]);
+            string[] args = json
+                ? ["--entity", "account", "--force", "--output-format", "json"]
+                : ["--entity", "account", "--force"];
+            var parsed = TruncateCommand.Create(Provider).Parse(args);
             Assert.Empty(parsed.Errors);
             var exit = await parsed.InvokeAsync();
-            return (exit, JsonDocument.Parse(stdout.ToString()).RootElement.Clone());
+            return (exit, stdout.ToString(), stderr.ToString());
         }
         finally
         {
@@ -106,5 +115,30 @@ public class TruncateCommandOutputTests
         Assert.Equal(ExitCodes.Failure, exit);
         Assert.Equal(4, output.GetProperty("deletedCount").GetInt32());
         Assert.Equal("Interrupted", output.GetProperty("stopReason").GetString());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DeletesWithNoAnswer_AreReported_InJsonAndText(bool json)
+    {
+        var result = new DataTruncateResult
+        {
+            DeletedCount = 0, FailedCount = 1, NotAttemptedCount = 999, RemainingCount = 1000, Passes = 1,
+            StopReason = DataTruncateStopReason.StoppedOnError
+        };
+
+        var (exit, stdout, stderr) = await RunAs(1000, result, json);
+
+        Assert.Equal(ExitCodes.PartialSuccess, exit);
+        if (json)
+        {
+            using var output = JsonDocument.Parse(stdout);
+            Assert.Equal(999, output.RootElement.GetProperty("notAttemptedCount").GetInt32());
+        }
+        else
+        {
+            Assert.Contains("No answer: 999 (Dataverse did not answer for these records; they may or may not have been deleted)", stderr);
+        }
     }
 }

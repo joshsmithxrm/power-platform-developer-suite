@@ -58,6 +58,7 @@ namespace PPDS.Migration.Progress
         {
             var errors = result.Errors ?? Array.Empty<MigrationError>();
             var patterns = DetectErrorPatterns(errors);
+            var notAttempted = result.RecordsNotAttempted + result.DeferredUpdatesNotAttempted;
 
             var report = new ImportErrorReport
             {
@@ -67,9 +68,10 @@ namespace PPDS.Migration.Progress
                 ExecutionContext = executionContext,
                 Summary = new ImportErrorSummary
                 {
-                    TotalRecords = result.RecordsImported + result.RecordsUpdated + errors.Count,
+                    TotalRecords = result.RecordsImported + result.RecordsUpdated + errors.Count + notAttempted,
                     SuccessCount = result.RecordsImported + result.RecordsUpdated,
                     FailureCount = errors.Count,
+                    NotAttemptedCount = notAttempted > 0 ? notAttempted : null,
                     Duration = result.Duration,
                     ErrorPatterns = patterns
                 }

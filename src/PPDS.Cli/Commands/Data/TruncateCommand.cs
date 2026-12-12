@@ -281,6 +281,7 @@ public static class TruncateCommand
                     Entity = entity,
                     DeletedCount = result.DeletedCount,
                     FailedCount = result.FailedCount,
+                    NotAttemptedCount = result.NotAttemptedCount,
                     FailedIds = result.FailedIds.Take(MaxFailedIdsInOutput).ToList(),
                     FailedIdsOmitted = Math.Max(0, result.FailedCount - Math.Min(result.FailedIds.Count, MaxFailedIdsInOutput)),
                     RemainingCount = result.RemainingCount,
@@ -396,6 +397,11 @@ public static class TruncateCommand
         Console.Error.WriteLine($"  Entity: {entity}");
         Console.Error.WriteLine($"  Deleted: {result.DeletedCount:N0}");
         Console.Error.WriteLine($"  Failed: {result.FailedCount:N0}");
+        if (result.NotAttemptedCount > 0)
+        {
+            Console.Error.WriteLine($"  No answer: {result.NotAttemptedCount:N0} (Dataverse did not answer for these records; they may or may not have been deleted)");
+        }
+
         Console.Error.WriteLine(result.RemainingCount is { } remaining
             ? $"  Remaining: {remaining:N0}"
             : "  Remaining: could not be counted");
@@ -474,6 +480,7 @@ public static class TruncateCommand
         public int RecordCount { get; init; }
         public int DeletedCount { get; init; }
         public int FailedCount { get; init; }
+        public int NotAttemptedCount { get; init; }
         public List<Guid>? FailedIds { get; init; }
         public int FailedIdsOmitted { get; init; }
         public int? RemainingCount { get; init; }

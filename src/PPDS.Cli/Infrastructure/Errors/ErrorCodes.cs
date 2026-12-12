@@ -280,6 +280,18 @@ public static class ErrorCodes
 
         /// <summary>Subquery returned more than one row.</summary>
         public const string SubqueryMultipleRows = "Query.SubqueryMultipleRows";
+
+        /// <summary>
+        /// An INSERT, UPDATE or DELETE got no answer from Dataverse for some rows; their outcome is unknown. The message
+        /// gives the rows written, failed and with no answer. CLI exit code 1.
+        /// </summary>
+        public const string DmlIncomplete = "Query.DmlIncomplete";
+
+        /// <summary>
+        /// An INSERT, UPDATE or DELETE was cancelled before Dataverse answered for every row. The message gives the
+        /// rows written, failed and with no answer. CLI exit code 2.
+        /// </summary>
+        public const string DmlCancelled = "Query.DmlCancelled";
     }
 
     /// <summary>
