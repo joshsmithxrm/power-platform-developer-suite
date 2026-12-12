@@ -354,8 +354,8 @@ public class QueryResultTableIdTests
     public void OversizedIdVerbatim_OtherRowsAreIdentical_AndGrowthIsBounded(int innerSpaces, string writer)
     {
         var oversized = SpacedX(FixedId, innerSpaces);
-        var before = Enumerable.Range(0, 50).Select(i => ((string?)FixedId.ToString("D"), $"before {i}")).ToArray();
-        var after = Enumerable.Range(0, 50).Select(i => ((string?)null, $"after {i}")).ToArray();
+        var before = Enumerable.Range(0, 50).Select<int, (string?, string)>(i => (FixedId.ToString("D"), $"before {i}")).ToArray();
+        var after = Enumerable.Range(0, 50).Select<int, (string?, string)>(i => (null, $"after {i}")).ToArray();
 
         var withId = Render(OwnerAndNameResult([.. before, (oversized, "target"), .. after]), writer);
         var withoutRow = Render(OwnerAndNameResult([.. before, .. after]), writer);
