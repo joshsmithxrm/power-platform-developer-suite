@@ -49,8 +49,10 @@ public sealed class McpConnectionPoolManagerTests
         const string secondApplicationId = "22222222-2222-2222-2222-222222222222";
         var profile = new AuthProfile { Index = 1, Name = "same-name", Username = "same@invalid.test", ApplicationId = firstApplicationId };
 
+        var firstSnapshot = System.Text.Json.JsonSerializer.Serialize(profile);
         await manager.GetOrCreateCapturedPoolAsync(profile, "https://fixture.example.test/");
         profile.ApplicationId = secondApplicationId;
+        var secondSnapshot = System.Text.Json.JsonSerializer.Serialize(profile);
         await manager.GetOrCreateCapturedPoolAsync(profile, "https://fixture.example.test/");
         profile.ApplicationId = "33333333-3333-3333-3333-333333333333";
 
@@ -60,6 +62,8 @@ public sealed class McpConnectionPoolManagerTests
             .ToList();
         captured[0].Profile.ApplicationId.Should().Be(firstApplicationId);
         captured[1].Profile.ApplicationId.Should().Be(secondApplicationId);
+        captured.Select(source => System.Text.Json.JsonSerializer.Serialize(source.Profile))
+            .Should().Equal(firstSnapshot, secondSnapshot);
         foreach (var source in captured)
         {
             source.Name.Should().Be("same@invalid.test");
