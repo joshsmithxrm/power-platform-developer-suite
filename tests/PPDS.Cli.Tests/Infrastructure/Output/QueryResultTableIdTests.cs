@@ -118,6 +118,129 @@ public class QueryResultTableIdTests
         Assert.DoesNotContain("...", output);
     }
 
+    [Theory]
+    [InlineData("sql")]
+    [InlineData("fetch")]
+    public void SingleColumnResult_OneLongValue_DoesNotWidenTheOtherLines(string writer)
+    {
+        var longText = new string('z', 20_000);
+        var rows = new List<IReadOnlyDictionary<string, QueryValue>>
+        {
+            Row(("description", QueryValue.Simple(longText)))
+        };
+        for (var i = 0; i < 25; i++)
+        {
+            rows.Add(Row(("description", QueryValue.Simple("short"))));
+            rows.Add(Row());
+            rows.Add(Row(("description", null!)));
+            rows.Add(Row(("description", QueryValue.Simple(null!))));
+        }
+
+        var result = Result(
+            [new QueryColumn { LogicalName = "description", DataType = QueryColumnType.Memo }],
+            rows.ToArray());
+
+        var output = Render(result, writer);
+
+        var lines = Lines(output);
+        Assert.Contains(longText, lines);
+        Assert.Equal(25, lines.Count(line => line.TrimEnd() == "short"));
+        Assert.DoesNotContain("...", output);
+
+        // Only the long value's own line is long. The header, separator and other rows keep the usual width.
+        Assert.Contains(new string('-', 20), lines);
+        Assert.Single(lines, line => line.Length > 40);
+        AssertLengthBounded(output, longText.Length, rows.Count);
+    }
+
+    [Theory]
+    [InlineData("sql")]
+    [InlineData("fetch")]
+    public void SingleColumnResult_PaddedIdText_IsWholeAndDoesNotWidenTheOtherLines(string writer)
+    {
+        var id = Guid.NewGuid();
+        var padding = new string(' ', 10_000);
+        var paddedId = padding + id + padding;
+        var rows = new List<IReadOnlyDictionary<string, QueryValue>>
+        {
+            Row(("ownerid", QueryValue.Simple(paddedId)))
+        };
+        rows.AddRange(Enumerable.Range(0, 100).Select(_ => Row()));
+        var result = Result(
+            [new QueryColumn { LogicalName = "ownerid", DataType = QueryColumnType.String }],
+            rows.ToArray());
+
+        var output = Render(result, writer);
+
+        var lines = Lines(output);
+        Assert.Contains(paddedId, lines);
+        Assert.Contains(new string('-', 36), lines);
+        Assert.Single(lines, line => line.Length > 40);
+        AssertLengthBounded(output, paddedId.Length, rows.Count);
+    }
+
+    [Theory]
+    [MemberData(nameof(TerminalWidthsAndWriters))]
+    public void PaddedIdTextBesideText_PrintsTheIdWhole_WithoutItsPadding(int terminalWidth, string writer)
+    {
+        // Guid.TryParse ignores surrounding white space of any length.
+        var padding = new string(' ', 10_000);
+        var ids = new[] { Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid() };
+        var result = Result(
+            [
+                new QueryColumn { LogicalName = "ownerid", DataType = QueryColumnType.String },
+                new QueryColumn { LogicalName = "name", DataType = QueryColumnType.String },
+            ],
+            [
+                Row(("ownerid", QueryValue.Simple(padding + ids[0] + padding)), ("name", QueryValue.Simple("first"))),
+                Row(("ownerid", QueryValue.Simple(ids[1] + " ")), ("name", QueryValue.Simple("second"))),
+                Row(("ownerid", QueryValue.Simple(ids[2])), ("name", QueryValue.Simple("third"))),
+                Row(("name", QueryValue.Simple("fourth"))),
+            ]);
+
+        var output = Render(result, writer);
+
+        foreach (var id in ids)
+        {
+            Assert.Contains($"{id} | ", output);
+        }
+
+        Assert.DoesNotContain("...", output);
+        AssertNoLineWiderThanNeeded(output, terminalWidth, idColumns: 1, textColumns: 1);
+    }
+
+    [Theory]
+    [MemberData(nameof(TerminalWidthsAndWriters))]
+    public void IdTextPaddedInside_DoesNotWidenItsColumn(int terminalWidth, string writer)
+    {
+        // The "X" form also allows white space of any length between its parts.
+        var paddedInside = Guid.NewGuid().ToString("X").Replace(",", "," + new string(' ', 1_000));
+        Assert.True(Guid.TryParse(paddedInside, out _));
+        var result = Result(
+            [
+                new QueryColumn { LogicalName = "ownerid", DataType = QueryColumnType.String },
+                new QueryColumn { LogicalName = "name", DataType = QueryColumnType.String },
+            ],
+            [
+                Row(("ownerid", QueryValue.Simple(paddedInside)), ("name", QueryValue.Simple("first"))),
+                Row(("name", QueryValue.Simple("second"))),
+            ]);
+
+        var output = Render(result, writer);
+
+        AssertNoLineWiderThanNeeded(output, terminalWidth, idColumns: 0, textColumns: 2);
+    }
+
+    private static string[] Lines(string output) =>
+        output.Split('\n').Select(line => line.TrimEnd('\r')).ToArray();
+
+    private static void AssertLengthBounded(string output, int longValueLength, int rowCount)
+    {
+        // The long value once, then at most 40 characters for each row and each of up to 10 heading lines.
+        var limit = longValueLength + ((rowCount + 10) * 40);
+        Assert.True(output.Length <= limit, $"output length {output.Length}, limit {limit}");
+    }
+
     private static void AssertNoLineWiderThanNeeded(string output, int terminalWidth, int idColumns, int textColumns)
     {
         // An id column is 36 wide (its name is shorter), a text column keeps the usual 20,

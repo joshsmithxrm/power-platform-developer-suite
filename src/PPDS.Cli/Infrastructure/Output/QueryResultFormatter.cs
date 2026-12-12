@@ -14,6 +14,12 @@ public static class QueryResultFormatter
     private const int MinColumnWidth = 20;
 
     /// <summary>
+    /// Length of the longest standard GUID text (format "X"). <see cref="Guid.TryParse(string, out Guid)"/>
+    /// also accepts text padded to any length, which must not set a column's width.
+    /// </summary>
+    private const int MaxIdLength = 68;
+
+    /// <summary>
     /// Writes query results as an aligned table to stdout.
     /// Metadata (entity name, record count, timing) goes to stderr.
     /// </summary>
@@ -80,7 +86,7 @@ public static class QueryResultFormatter
                 if (record.TryGetValue(columnName, out var queryValue) && queryValue != null)
                 {
                     var displayValue = queryValue.FormattedValue ?? queryValue.Value?.ToString() ?? "";
-                    row.Add(TruncateValue(displayValue, columnWidths[i]));
+                    row.Add(FormatCell(displayValue, columnWidths[i], shorten: columns.Count > 1));
                 }
                 else
                 {
@@ -134,10 +140,10 @@ public static class QueryResultFormatter
     }
 
     /// <summary>
-    /// Computes the width of each text table column: the column name or
-    /// <see cref="MinColumnWidth"/>, whichever is longer, widened so that an id
-    /// (a value whose text is a GUID) is never shortened. In a single-column
-    /// result no value is shortened.
+    /// Computes the width of each text table column. This is the length of the column
+    /// name or <see cref="MinColumnWidth"/>, whichever is longer, widened to fit an id
+    /// (a value whose text is a GUID, without surrounding white space). Other values
+    /// never widen a column, so one long value does not pad every other row.
     /// </summary>
     /// <param name="result">The query result to lay out.</param>
     /// <returns>One width per column of <paramref name="result"/>.</returns>
@@ -161,10 +167,10 @@ public static class QueryResultFormatter
                 }
 
                 var displayValue = queryValue.FormattedValue ?? queryValue.Value?.ToString() ?? "";
-                if (displayValue.Length > widths[i]
-                    && (columns.Count == 1 || Guid.TryParse(displayValue, out _)))
+                var trimmed = displayValue.AsSpan().Trim();
+                if (trimmed.Length > widths[i] && IsId(trimmed))
                 {
-                    widths[i] = displayValue.Length;
+                    widths[i] = trimmed.Length;
                 }
             }
         }
@@ -173,17 +179,36 @@ public static class QueryResultFormatter
     }
 
     /// <summary>
-    /// Truncates a value to fit within the specified column width.
+    /// Formats a value for a text table cell and pads it to the column width.
     /// </summary>
-    private static string TruncateValue(string value, int maxLength)
+    /// <param name="value">The text to print.</param>
+    /// <param name="width">The column width from <see cref="GetColumnWidths"/>.</param>
+    /// <param name="shorten">
+    /// True to fit a longer value to the width, where an id loses only its surrounding
+    /// white space. False to print it whole, as a single-column result does.
+    /// </param>
+    /// <returns>The cell text.</returns>
+    internal static string FormatCell(string value, int width, bool shorten)
     {
-        if (value.Length <= maxLength)
+        if (!shorten || value.Length <= width)
         {
-            return value.PadRight(maxLength);
+            return value.PadRight(width);
         }
 
-        return value[..(maxLength - 3)] + "...";
+        var trimmed = value.AsSpan().Trim();
+        if (trimmed.Length <= width && IsId(trimmed))
+        {
+            return trimmed.ToString().PadRight(width);
+        }
+
+        return value[..(width - 3)] + "...";
     }
+
+    /// <summary>
+    /// Returns whether trimmed text is a GUID no longer than <see cref="MaxIdLength"/>.
+    /// </summary>
+    private static bool IsId(ReadOnlySpan<char> trimmed) =>
+        trimmed.Length <= MaxIdLength && Guid.TryParse(trimmed, out _);
 
     /// <summary>
     /// Escapes a value for CSV output, quoting if necessary.
