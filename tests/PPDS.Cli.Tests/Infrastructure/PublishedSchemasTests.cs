@@ -1,5 +1,5 @@
 using System.Text.Json;
-using System.Text.RegularExpressions;
+using System.Text.Json.Serialization;
 using Microsoft.Xrm.Sdk.Metadata;
 using PPDS.Cli.CsvLoader;
 using PPDS.Cli.Infrastructure;
@@ -10,54 +10,63 @@ using Xunit;
 namespace PPDS.Cli.Tests.Infrastructure;
 
 /// <summary>
-/// #1747: the schemas' <c>$id</c> and the <c>$schema</c> value the CLI writes name the schema at the CLI
-/// release tag, not the newest file on <c>main</c>; files that name the old <c>main</c> URL are still read.
+/// #1747: the major schemas' <c>$id</c> and the <c>$schema</c> value the CLI writes are the URL on <c>main</c> that
+/// serves the schema of the file's format major. Files that name the old root URL are still read.
 /// </summary>
 [Trait("Category", "Unit")]
 public sealed class PublishedSchemasTests
 {
-    private const string OldPluginRegistrationUrl =
-        "https://raw.githubusercontent.com/joshsmithxrm/power-platform-developer-suite/main/schemas/plugin-registration.schema.json";
+    private const string MainSchemasUrl =
+        "https://raw.githubusercontent.com/joshsmithxrm/power-platform-developer-suite/main/schemas/";
 
-    private const string OldCsvMappingUrl =
-        "https://raw.githubusercontent.com/joshsmithxrm/power-platform-developer-suite/main/schemas/csv-mapping.schema.json";
+    private const string OldPluginRegistrationUrl = MainSchemasUrl + "plugin-registration.schema.json";
+
+    private const string OldCsvMappingUrl = MainSchemasUrl + "csv-mapping.schema.json";
+
+    // Parts that would tie a URL to one CLI release.
+    private static readonly string[] ReleaseSpecificParts = ["Cli-v", "refs/tags"];
 
     [Theory]
-    [InlineData("plugin-registration.schema.json", PublishedSchemas.PluginRegistrationUrl)]
-    [InlineData("csv-mapping.schema.json", PublishedSchemas.CsvMappingUrl)]
-    public void SchemaFileId_IsTheUrlTheCliWrites(string fileName, string expectedUrl)
+    [InlineData(PublishedSchemaFiles.PluginRegistrationV1, PublishedSchemas.PluginRegistrationV1Url)]
+    [InlineData(PublishedSchemaFiles.PluginRegistrationV2, PublishedSchemas.PluginRegistrationV2Url)]
+    [InlineData(PublishedSchemaFiles.CsvMappingV1, PublishedSchemas.CsvMappingV1Url)]
+    public void SchemaFileId_IsTheUrlTheCliWrites(string schemaFile, string expectedUrl)
     {
-        var path = Path.Combine(PathHelpers.RepoRoot(), "schemas", fileName);
-        using var document = JsonDocument.Parse(File.ReadAllText(path));
+        Assert.Equal(expectedUrl, PublishedSchemaFiles.IdOf(schemaFile));
+    }
 
-        Assert.Equal(expectedUrl, document.RootElement.GetProperty("$id").GetString());
+    [Theory]
+    [InlineData(PublishedSchemas.PluginRegistrationV1Url, "v1", "plugin-registration.schema.json")]
+    [InlineData(PublishedSchemas.PluginRegistrationV2Url, "v2", "plugin-registration.schema.json")]
+    [InlineData(PublishedSchemas.CsvMappingV1Url, "v1", "csv-mapping.schema.json")]
+    public void SchemaUrls_AreTheMajorSchemasOnMain(string url, string folder, string fileName)
+    {
+        Assert.Equal(MainSchemasUrl + folder + "/" + fileName, url);
+        foreach (var part in ReleaseSpecificParts) Assert.DoesNotContain(part, url, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotMatch(@"\d+\.\d+", url);
+
+        // Raw URLs are case-sensitive and some file systems are not, so compare the names as the directory lists them.
+        var schemas = Path.Combine(PathHelpers.RepoRoot(), "schemas");
+        Assert.Contains(folder, Directory.GetDirectories(schemas).Select(path => Path.GetFileName(path)));
+        Assert.Contains(fileName, Directory.GetFiles(Path.Combine(schemas, folder)).Select(path => Path.GetFileName(path)));
+    }
+
+    [Theory]
+    [InlineData(PublishedSchemaFiles.PluginRegistrationRoot, OldPluginRegistrationUrl)]
+    [InlineData(PublishedSchemaFiles.CsvMappingRoot, OldCsvMappingUrl)]
+    public void RootSchemaFileId_IsStillTheUrlEarlierReleasesWrote(string schemaFile, string expectedUrl)
+    {
+        Assert.Equal(expectedUrl, PublishedSchemaFiles.IdOf(schemaFile));
     }
 
     [Fact]
-    public void ReleaseTag_IsTheLatestDatedCliChangelogVersion()
+    public void MappingSchemaUrl_IsTheSchemaOfTheCurrentMajor()
     {
-        var changelog = File.ReadAllLines(Path.Combine(PathHelpers.RepoRoot(), "src", "PPDS.Cli", "CHANGELOG.md"));
-        var heading = new Regex(@"^## \[(?<version>\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?)\] - \d{4}-\d{2}-\d{2}\s*$");
-        var latest = changelog.Select(line => heading.Match(line)).First(match => match.Success).Groups["version"].Value;
+        var major = CsvMappingSchema.ParseVersion(CsvMappingSchema.CurrentVersion).Major;
 
-        Assert.True(
-            PublishedSchemas.ReleaseTag == "Cli-v" + latest,
-            $"PublishedSchemas.ReleaseTag is '{PublishedSchemas.ReleaseTag}' but the latest dated heading in src/PPDS.Cli/CHANGELOG.md is " +
-            $"'{latest}'. A commit that dates a CLI release must set ReleaseTag to 'Cli-v{latest}' and the \"$id\" of both files under " +
-            "schemas/ to match, so the release tag serves schemas whose $id is the URL they are served at.");
-    }
-
-    [Theory]
-    [InlineData(PublishedSchemas.PluginRegistrationUrl, "plugin-registration.schema.json")]
-    [InlineData(PublishedSchemas.CsvMappingUrl, "csv-mapping.schema.json")]
-    public void SchemaUrls_AreAtTheReleaseTag(string url, string fileName)
-    {
-        Assert.Equal(
-            $"https://raw.githubusercontent.com/joshsmithxrm/power-platform-developer-suite/{PublishedSchemas.ReleaseTag}/schemas/{fileName}",
-            url);
-        Assert.DoesNotContain("/main/", url);
-        Assert.Equal(PublishedSchemas.CsvMappingUrl, CsvMappingSchema.SchemaUrl);
-        Assert.Equal(PublishedSchemas.CsvMappingUrl, CsvMappingConfig.SchemaUrl);
+        Assert.Equal($"{MainSchemasUrl}v{major}/csv-mapping.schema.json", CsvMappingSchema.SchemaUrl);
+        Assert.Equal(PublishedSchemas.CsvMappingV1Url, CsvMappingSchema.SchemaUrl);
+        Assert.Equal(PublishedSchemas.CsvMappingV1Url, CsvMappingConfig.SchemaUrl);
     }
 
     [Fact]
@@ -89,19 +98,46 @@ public sealed class PublishedSchemasTests
     }
 
     [Fact]
-    public async Task GeneratedMappingFile_NamesTheSchemaAtTheReleaseTag()
+    public async Task GeneratedMappingFile_NamesAndMatchesTheV1Schema()
     {
         var csv = Path.Combine(Path.GetTempPath(), $"ppds-mapping-{Guid.NewGuid():N}.csv");
-        await File.WriteAllTextAsync(csv, "Name\nContoso\n");
+        await File.WriteAllTextAsync(csv, "name,primarycontactid,Unmatched\nContoso,Ana Example,x\n");
         try
         {
-            var config = await new MappingGenerator().GenerateAsync(csv, new EntityMetadata { LogicalName = "account" });
+            var config = await new MappingGenerator().GenerateAsync(csv, AccountMetadata());
 
-            Assert.Equal(PublishedSchemas.CsvMappingUrl, config.Schema);
+            Assert.Equal(PublishedSchemas.CsvMappingV1Url, config.Schema);
+            Assert.Equal("name", config.Columns["name"].Field);
+            Assert.Equal("contact", config.Columns["primarycontactid"].Lookup!.Entity);
+            Assert.Null(config.Columns["Unmatched"].Field);
+
+            // Unset values are left out, as the schema has no null for them.
+            var json = JsonSerializer.Serialize(
+                config, new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull });
+            PublishedSchemaFiles.AssertValid(PublishedSchemaFiles.CsvMappingV1, json);
+            PublishedSchemaFiles.AssertValid(PublishedSchemaFiles.CsvMappingRoot, json);
         }
         finally
         {
             File.Delete(csv);
         }
+    }
+
+    private static EntityMetadata AccountMetadata()
+    {
+        AttributeMetadata[] attributes =
+        [
+            new StringAttributeMetadata { LogicalName = "name" },
+            new LookupAttributeMetadata { LogicalName = "primarycontactid", Targets = ["contact"] }
+        ];
+        // The SDK exposes these as read-only and fills them from a service response.
+        foreach (var attribute in attributes)
+        {
+            typeof(AttributeMetadata).GetProperty(nameof(AttributeMetadata.IsValidForCreate))!.SetValue(attribute, true);
+            typeof(AttributeMetadata).GetProperty(nameof(AttributeMetadata.IsValidForUpdate))!.SetValue(attribute, true);
+        }
+        var entity = new EntityMetadata { LogicalName = "account" };
+        typeof(EntityMetadata).GetProperty(nameof(EntityMetadata.Attributes))!.SetValue(entity, attributes);
+        return entity;
     }
 }

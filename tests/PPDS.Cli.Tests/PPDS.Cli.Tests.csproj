@@ -22,6 +22,8 @@
 
   <ItemGroup>
     <PackageReference Include="FluentAssertions" />
+    <!-- Test-only draft-07 validator for the published schemas, used offline (#1747). -->
+    <PackageReference Include="JsonSchema.Net" PrivateAssets="all" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
     <PackageReference Include="Microsoft.CrmSdk.CoreAssemblies" GeneratePathProperty="true" PrivateAssets="all" ExcludeAssets="all" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net462" GeneratePathProperty="true" PrivateAssets="all" ExcludeAssets="all" />
