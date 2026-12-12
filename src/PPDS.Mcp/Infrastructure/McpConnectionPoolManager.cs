@@ -35,8 +35,9 @@ public sealed class McpConnectionPoolManager : IMcpConnectionPoolManager
     private readonly Func<CancellationToken, Task<ProfileCollection>> _loadProfilesAsync;
     private readonly TimeSpan _poolCreationTimeout;
     private int _disposed;
-    // Allows cache/identity tests to avoid authentication or background connection warmup.
-    internal Func<AuthProfile, string, IDataverseConnectionPool>? CapturedPoolFactory { get; init; }
+    // Replaces only the pool in tests, avoiding background connection warmup.
+    // Connection sources are still built from the resolved profiles, and the pool owns them.
+    internal Func<IConnectionSource[], IDataverseConnectionPool>? PoolFactory { get; init; }
 
     /// <summary>
     /// Initializes a new instance of the <see cref="McpConnectionPoolManager"/> class.
@@ -295,17 +296,6 @@ public sealed class McpConnectionPoolManager : IMcpConnectionPoolManager
         var collection = capturedProfile is null ? await _loadProfilesAsync(cancellationToken).ConfigureAwait(false) : null;
         var credentialStore = new NativeCredentialStore();
 
-        if (capturedProfile is not null && CapturedPoolFactory is not null)
-        {
-            var services = new ServiceCollection();
-            services.AddSingleton<ISecureCredentialStore>(_ => credentialStore);
-            services.AddSingleton<IDataverseConnectionPool>(_ => CapturedPoolFactory(capturedProfile, environmentUrl));
-            var provider = services.BuildServiceProvider();
-            return new CachedPoolEntry { ServiceProvider = provider, Pool = provider.GetRequiredService<IDataverseConnectionPool>(),
-                CredentialStore = provider.GetRequiredService<ISecureCredentialStore>(), ProfileNames = profileNames.ToHashSet(StringComparer.OrdinalIgnoreCase),
-                EnvironmentUrl = environmentUrl };
-        }
-
         // Create connection sources for each profile.
         var sources = new List<IConnectionSource>();
         try
@@ -387,8 +377,9 @@ public sealed class McpConnectionPoolManager : IMcpConnectionPoolManager
         services.RegisterDataverseServices();
 
         // Connection pool with factory delegate.
-        services.AddSingleton<IDataverseConnectionPool>(sp =>
-            new DataverseConnectionPool(
+        services.AddSingleton<IDataverseConnectionPool>(sp => PoolFactory is not null
+            ? PoolFactory(sources)
+            : new DataverseConnectionPool(
                 sources,
                 sp.GetRequiredService<IThrottleTracker>(),
                 poolOptions,
