@@ -40,7 +40,7 @@ public sealed class WebResourcesPublishToolTests
             mockPoolManager.Object,
             new ProfileStore(),
             new Mock<ISecureCredentialStore>().Object,
-            new McpSessionOptions());
+            new McpSessionOptions { ReadOnly = false });
         var tool = new WebResourcesPublishTool(context);
 
         // Act
@@ -60,7 +60,7 @@ public sealed class WebResourcesPublishToolTests
             mockPoolManager.Object,
             new ProfileStore(),
             new Mock<ISecureCredentialStore>().Object,
-            new McpSessionOptions());
+            new McpSessionOptions { ReadOnly = false });
         var tool = new WebResourcesPublishTool(context);
 
         // Act

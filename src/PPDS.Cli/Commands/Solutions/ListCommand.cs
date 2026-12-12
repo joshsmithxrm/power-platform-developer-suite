@@ -114,23 +114,7 @@ public static class ListCommand
             }
             else
             {
-                // Table output
-                Console.WriteLine($"{"Name",-40} {"Unique Name",-30} {"Version",-12} {"Publisher",-20} {"Managed"}");
-                Console.WriteLine(new string('-', 120));
-
-                foreach (var solution in solutions)
-                {
-                    var name = Truncate(solution.FriendlyName, 40);
-                    var uniqueName = Truncate(solution.UniqueName, 30);
-                    var version = Truncate(solution.Version ?? "-", 12);
-                    var publisher = Truncate(solution.PublisherName ?? "-", 20);
-                    var managed = solution.IsManaged ? "Yes" : "No";
-
-                    Console.WriteLine($"{name,-40} {uniqueName,-30} {version,-12} {publisher,-20} {managed}");
-                }
-
-                Console.WriteLine();
-                Console.WriteLine($"Total: {solutions.Count} solution(s)");
+                WriteTable(Console.Out, solutions);
             }
 
             return ExitCodes.Success;
@@ -141,6 +125,33 @@ public static class ListCommand
             writer.WriteError(error);
             return ExceptionMapper.ToExitCode(ex);
         }
+    }
+
+    /// <summary>
+    /// Writes the solutions as a table. Unique names are never truncated because other commands take them as input.
+    /// </summary>
+    internal static void WriteTable(TextWriter output, IReadOnlyList<SolutionInfo> solutions)
+    {
+        const int minUniqueNameWidth = 30;
+        var uniqueNameWidth = solutions.Select(s => s.UniqueName.Length).Append(minUniqueNameWidth).Max();
+        var uniqueNameHeader = "Unique Name".PadRight(uniqueNameWidth);
+
+        output.WriteLine($"{"Name",-40} {uniqueNameHeader} {"Version",-12} {"Publisher",-20} {"Managed"}");
+        output.WriteLine(new string('-', 120 + uniqueNameWidth - minUniqueNameWidth));
+
+        foreach (var solution in solutions)
+        {
+            var name = Truncate(solution.FriendlyName, 40);
+            var uniqueName = solution.UniqueName.PadRight(uniqueNameWidth);
+            var version = Truncate(solution.Version ?? "-", 12);
+            var publisher = Truncate(solution.PublisherName ?? "-", 20);
+            var managed = solution.IsManaged ? "Yes" : "No";
+
+            output.WriteLine($"{name,-40} {uniqueName} {version,-12} {publisher,-20} {managed}");
+        }
+
+        output.WriteLine();
+        output.WriteLine($"Total: {solutions.Count} solution(s)");
     }
 
     private static string Truncate(string value, int maxLength)

@@ -36,45 +36,149 @@ public sealed class ReadOnlyAndNotFoundErrorTests
     private const string ReadOnlyCode = "Environment.ReadOnly";
     private const string WebResourceId = "11111111-1111-1111-1111-111111111111";
 
+    // Every MCP tool that can write, by name. The completeness test below finds every [McpServerTool] in the server
+    // assembly and fails when one is in neither this list nor ReadingTools, so a new writer cannot be missed.
     public static TheoryData<string> ReadOnlyWriteTools => new()
     {
         "metadata-add-column", "metadata-add-option-value", "metadata-create-choice", "metadata-create-key",
         "metadata-create-relationship", "metadata-create-table", "metadata-update-choice", "metadata-update-column",
         "metadata-update-relationship", "metadata-update-table", "environment-variables-set", "plugin-traces-delete",
-        "web-resources-publish"
+        "web-resources-publish", "forms-add-field", "forms-publish"
     };
 
-    [Theory]
-    [MemberData(nameof(ReadOnlyWriteTools))]
-    public async Task ReadOnlySession_WriteTool_IsEnvironmentReadOnly_BeforeAnyConnection(string tool)
+    private static readonly string[] WritingTools =
     {
-        using var fixture = await ToolFixture.CreateAsync(readOnly: true, configure: _ => { });
+        "ppds_metadata_add_column", "ppds_metadata_add_option_value", "ppds_metadata_create_choice", "ppds_metadata_create_key",
+        "ppds_metadata_create_relationship", "ppds_metadata_create_table", "ppds_metadata_update_choice", "ppds_metadata_update_column",
+        "ppds_metadata_update_relationship", "ppds_metadata_update_table", "ppds_environment_variables_set", "ppds_plugin_traces_delete",
+        "ppds_web_resources_publish", "ppds_forms_add_field", "ppds_forms_publish",
+        // Writes only through SQL DML; a SELECT is a read (tested separately).
+        "ppds_query_sql",
+    };
+
+    // Tools that only read Dataverse, or change only this session's own target (ppds_env_select). Checked by reading
+    // each tool and the service it calls.
+    private static readonly string[] ReadingTools =
+    {
+        "ppds_auth_who", "ppds_env_list", "ppds_env_select", "ppds_query_fetch", "ppds_data_analyze", "ppds_data_schema",
+        "ppds_metadata_entity", "ppds_metadata_entities", "ppds_forms_list", "ppds_forms_get", "ppds_plugins_list",
+        "ppds_plugins_get", "ppds_plugin_traces_list", "ppds_plugin_traces_get", "ppds_plugin_traces_timeline",
+        "ppds_connection_references_list", "ppds_connection_references_get", "ppds_connection_references_analyze",
+        "ppds_custom_apis_list", "ppds_data_providers_list", "ppds_environment_variables_list", "ppds_environment_variables_get",
+        "ppds_import_jobs_list", "ppds_import_jobs_get", "ppds_service_endpoints_list", "ppds_solutions_list",
+        "ppds_solutions_components", "ppds_web_resources_list", "ppds_web_resources_get",
+    };
+
+    [Fact]
+    public void EveryServerTool_IsClassifiedAsWritingOrReading()
+    {
+        var discovered = typeof(McpToolBase).Assembly.GetTypes()
+            .SelectMany(t => t.GetMethods())
+            .Select(m => m.GetCustomAttributes(typeof(ModelContextProtocol.Server.McpServerToolAttribute), false)
+                .Cast<ModelContextProtocol.Server.McpServerToolAttribute>().SingleOrDefault()?.Name)
+            .Where(n => n is not null)
+            .ToHashSet();
+
+        Assert.Equal(discovered.OrderBy(n => n), WritingTools.Concat(ReadingTools).OrderBy(n => n));
+        // No resources or prompts are served, so no route other than these tools exists.
+        Assert.DoesNotContain(typeof(McpToolBase).Assembly.GetTypes(), t =>
+            t.GetCustomAttributes(false).Any(a => a.GetType().Name is "McpServerResourceTypeAttribute" or "McpServerPromptTypeAttribute"));
+    }
+
+    public static TheoryData<string> ReadOnlyStartUps => new() { "", "--read-only" };
+
+    // The default session (no argument) and a --read-only session are the same: every writing tool is refused with
+    // Environment.ReadOnly, naming --allow-writes, before any scope or pool exists, so nothing reaches Dataverse (#1786).
+    [Theory]
+    [MemberData(nameof(WriteToolsByStartUp))]
+    public async Task ReadOnlySession_WriteTool_IsEnvironmentReadOnly_NamingAllowWrites_BeforeAnyConnection(string startUp, string tool)
+    {
+        using var fixture = await ToolFixture.CreateAsync(StartUp(startUp), configure: _ => { });
 
         var ex = await Assert.ThrowsAsync<McpException>(() => fixture.InvokeWriteAsync(tool));
 
         var (code, message) = Parse(ex);
         Assert.Equal(ReadOnlyCode, code);
         Assert.Contains("this MCP session is read-only", message);
+        Assert.EndsWith("Writes are refused unless the server is started with --allow-writes.", message);
         // The refusal still comes before any scope or connection is created: nothing reaches Dataverse.
         Assert.Equal(0, fixture.ScopesCreated);
+        Assert.Empty(fixture.PoolCalls);
     }
 
-    [Fact]
-    public async Task ReadOnlySession_SqlDml_IsEnvironmentReadOnly()
+    public static TheoryData<string, string> WriteToolsByStartUp()
     {
-        using var fixture = await ToolFixture.CreateAsync(readOnly: true, configure: _ => { });
+        var data = new TheoryData<string, string>();
+        foreach (var startUp in new[] { "", "--read-only" })
+            foreach (var tool in ReadOnlyWriteTools)
+                data.Add(startUp, tool);
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(ReadOnlyWriteTools))]
+    public async Task AllowWritesSession_WriteTool_IsNotRefused_AndReachesItsServiceScope(string tool)
+    {
+        using var fixture = await ToolFixture.CreateAsync(StartUp("--allow-writes"), configure: _ => { });
+
+        // The empty scope has no service registered, so the call fails after the guard; what matters is that it is
+        // not the read-only refusal and that the scope the write would use was created.
+        var ex = await Assert.ThrowsAnyAsync<Exception>(() => fixture.InvokeWriteAsync(tool));
+
+        if (ex is McpException mcp)
+            Assert.NotEqual(ReadOnlyCode, Parse(mcp).Code);
+        Assert.Equal(1, fixture.ScopesCreated);
+    }
+
+    [Theory]
+    [MemberData(nameof(ReadOnlyStartUps))]
+    public async Task ReadOnlySession_SqlDml_IsEnvironmentReadOnly(string startUp)
+    {
+        using var fixture = await ToolFixture.CreateAsync(StartUp(startUp), configure: _ => { });
 
         var ex = await Assert.ThrowsAsync<McpException>(
             () => new QuerySqlTool(fixture.Context).ExecuteAsync("DELETE FROM account WHERE name = 'x'"));
 
         var (code, message) = Parse(ex);
         Assert.Equal(ReadOnlyCode, code);
-        Assert.Equal("DML operations (INSERT, UPDATE, DELETE) are disabled. This MCP session was started with --read-only.", message);
+        Assert.Equal("DML operations (INSERT, UPDATE, DELETE) are disabled: this MCP session is read-only. " +
+            "Writes are refused unless the server is started with --allow-writes.", message);
         // Unchanged order: this tool creates its service scope before it parses the SQL and refuses. The connection
         // pool is registered in that scope but not opened, so no sign-in, network call or Dataverse request happens
         // before the refusal; no query executor is registered here either.
         Assert.Equal(1, fixture.ScopesCreated);
+        Assert.Empty(fixture.PoolCalls);
     }
+
+    [Fact]
+    public async Task AllowWritesSession_SqlDml_IsNotRefusedAsReadOnly()
+    {
+        using var fixture = await ToolFixture.CreateAsync(StartUp("--allow-writes"), configure: _ => { });
+
+        var ex = await Assert.ThrowsAnyAsync<Exception>(
+            () => new QuerySqlTool(fixture.Context).ExecuteAsync("DELETE FROM account WHERE name = 'x'"));
+
+        if (ex is McpException mcp)
+            Assert.NotEqual(ReadOnlyCode, Parse(mcp).Code);
+    }
+
+    [Fact]
+    public void ReadOnlyRefusalFromTheSharedService_AlsoNamesAllowWrites()
+    {
+        // The shared confirmation service's own refusal (reached by a service that checks the session itself) gets
+        // the same sentence at the MCP boundary; a refusal that already names the option is left alone.
+        var ex = Assert.Throws<McpException>(() => McpToolErrorHelper.ThrowStructuredError(
+            new PpdsException(ReadOnlyCode, "'forms mutation' is disabled because this session is read-only.")));
+        Assert.Equal("'forms mutation' is disabled because this session is read-only. " +
+            "Writes are refused unless the server is started with --allow-writes.", Parse(ex).Message);
+
+        var other = Assert.Throws<McpException>(() => McpToolErrorHelper.ThrowStructuredError(
+            new PpdsException(ErrorCodes.Operation.NotFound, "Plugin trace not found.")));
+        Assert.Equal("Plugin trace not found.", Parse(other).Message);
+    }
+
+    private static McpSessionOptions StartUp(string arguments)
+        => McpSessionOptions.Parse(arguments.Length == 0 ? [] : arguments.Split(' '));
 
     [Fact]
     public async Task EnvironmentVariablesSet_UnknownVariable_IsOperationNotFound_AfterTheSameRequest()
@@ -285,19 +389,21 @@ public sealed class ReadOnlyAndNotFoundErrorTests
         private readonly string _directory;
         private readonly ProfileStore _store;
         private readonly McpToolContext _context;
+        private readonly Mock<IMcpConnectionPoolManager> _pools = new(MockBehavior.Strict);
         private bool _disposed;
         private int _scopesCreated;
 
         public McpToolContext Context => _context;
         public int ScopesCreated => _scopesCreated;
+        public IReadOnlyCollection<IInvocation> PoolCalls => _pools.Invocations;
 
-        private ToolFixture(bool readOnly, Action<IServiceCollection> configure)
+        private ToolFixture(McpSessionOptions options, Action<IServiceCollection> configure)
         {
             _directory = Path.Combine(_tempRoot, "ppds-readonly-notfound-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(_directory);
             _store = new ProfileStore(Path.Combine(_directory, "profiles.json"));
-            _context = new McpToolContext(new Mock<IMcpConnectionPoolManager>(MockBehavior.Strict).Object, _store,
-                new Mock<ISecureCredentialStore>(MockBehavior.Strict).Object, new McpSessionOptions { ReadOnly = readOnly })
+            _context = new McpToolContext(_pools.Object, _store,
+                new Mock<ISecureCredentialStore>(MockBehavior.Strict).Object, options)
             {
                 ServiceProviderFactory = (_, _, _, _) =>
                 {
@@ -309,9 +415,12 @@ public sealed class ReadOnlyAndNotFoundErrorTests
             };
         }
 
-        public static async Task<ToolFixture> CreateAsync(bool readOnly, Action<IServiceCollection> configure)
+        public static Task<ToolFixture> CreateAsync(bool readOnly, Action<IServiceCollection> configure)
+            => CreateAsync(new McpSessionOptions { ReadOnly = readOnly }, configure);
+
+        public static async Task<ToolFixture> CreateAsync(McpSessionOptions options, Action<IServiceCollection> configure)
         {
-            var fixture = new ToolFixture(readOnly, configure);
+            var fixture = new ToolFixture(options, configure);
             try
             {
                 await fixture._store.SaveAsync(new ProfileCollection
@@ -344,6 +453,10 @@ public sealed class ReadOnlyAndNotFoundErrorTests
             "environment-variables-set" => new EnvironmentVariablesSetTool(_context).ExecuteAsync("new_Var", "v"),
             "plugin-traces-delete" => new PluginTracesDeleteTool(_context).ExecuteAsync(olderThanDays: 1),
             "web-resources-publish" => new WebResourcesPublishTool(_context).ExecuteAsync([WebResourceId]),
+            "forms-add-field" => new FormsTools(_context).AddFieldAsync("new_table", Guid.Parse(WebResourceId), Guid.Parse(WebResourceId),
+                "new_col", new string('a', 64), confirmEnvironment: "https://fixture.example.test"),
+            "forms-publish" => new FormsTools(_context).PublishAsync("new_table", Guid.Parse(WebResourceId), new string('a', 64),
+                "new_table", confirmEnvironment: "https://fixture.example.test"),
             _ => throw new ArgumentOutOfRangeException(nameof(tool))
         };
 

@@ -52,9 +52,10 @@ public abstract class McpToolBase
     }
 
     /// <summary>
-    /// The refusal a tool throws when this session was started with <c>--read-only</c>: a
+    /// The refusal a tool throws when this session is read-only (started without <c>--allow-writes</c>, #1786): a
     /// <see cref="PpdsException"/> with <see cref="EnvironmentConfirmationErrorCodes.ReadOnly"/>, the code the shared
     /// confirmation service uses, so every write tool reports the refusal the same way (#1719).
+    /// <see cref="McpToolErrorHelper"/> adds the sentence naming <c>--allow-writes</c>.
     /// </summary>
     /// <param name="message">What was refused, ending with the statement that the session is read-only.</param>
     /// <returns>The exception to throw.</returns>

@@ -22,8 +22,9 @@ The monitored ramp was promoted to a blocking gate after four consecutive clean 
 `dml-confirmation.spec.ts` runs with the Playwright suite and drives the DML confirmation
 flow (`confirmDmlExecution`) in the Data Explorer and in a notebook, using the real modal
 dialog, review quick pick and full-statement editor. The production extension is loaded
-unchanged. Its daemon client spawns `ppds` from `PATH`; for this spec `PATH` starts with a
-temporary shim that runs `dml-confirmation-host.ts`, a deterministic JSON-RPC peer. Requests,
+unchanged. Its daemon client spawns `ppds` from `PATH`, which the spec allows with the setting
+`ppds.daemon.allowPathFallback`; for this spec `PATH` starts with a temporary shim that runs
+`dml-confirmation-host.ts`, a deterministic JSON-RPC peer that answers the `daemon/hello` handshake. Requests,
 `$/cancelRequest` notifications and error responses therefore cross the real
 `vscode-jsonrpc` stdio transport. The peer answers from a control file the test writes and
 logs every message, and the tests count unconfirmed requests, confirmed requests (the only
@@ -31,9 +32,10 @@ requests that could write) and cancellations from that log. A positive control c
 statement and checks that the log shows exactly one confirmed request, so the "no confirmed
 request" assertions elsewhere are meaningful.
 
-The spec runs in its own worker with two launch additions, set through the worker option
+The spec runs in its own worker with three launch additions, set through the worker option
 `vscodeLaunchOptions` in `fixtures.ts`: `window.dialogStyle` is `custom`, because native
-dialogs cannot be driven from Playwright, and `VSCODE_CLI=1`, so VS Code keeps the test `PATH`
+dialogs cannot be driven from Playwright, `ppds.daemon.allowPathFallback` is on, so the peer on
+`PATH` is started, and `VSCODE_CLI=1`, so VS Code keeps the test `PATH`
 instead of resolving a login-shell environment. The spec fails, rather than skips, when a
 bundled (`bin/ppds`) or debug-built CLI would take precedence over the peer. It is skipped on
 Windows, where the POSIX shim cannot run. No test signs in, reaches Dataverse or runs real DML.
