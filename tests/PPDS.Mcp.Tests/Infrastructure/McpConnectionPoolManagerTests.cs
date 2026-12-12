@@ -45,15 +45,27 @@ public sealed class McpConnectionPoolManagerTests
                 return CreateOwningPool(sources).Object;
             }
         };
-        var profile = new AuthProfile { Index = 1, Name = "same-name", Username = "first@invalid.test" };
+        const string firstApplicationId = "11111111-1111-1111-1111-111111111111";
+        const string secondApplicationId = "22222222-2222-2222-2222-222222222222";
+        var profile = new AuthProfile { Index = 1, Name = "same-name", Username = "same@invalid.test", ApplicationId = firstApplicationId };
 
-        await manager.GetOrCreateCapturedPoolAsync(profile, "https://fixture.example.test");
-        profile.Username = "second@invalid.test";
-        await manager.GetOrCreateCapturedPoolAsync(profile, "https://fixture.example.test");
+        await manager.GetOrCreateCapturedPoolAsync(profile, "https://fixture.example.test/");
+        profile.ApplicationId = secondApplicationId;
+        await manager.GetOrCreateCapturedPoolAsync(profile, "https://fixture.example.test/");
+        profile.ApplicationId = "33333333-3333-3333-3333-333333333333";
 
         received.Should().HaveCount(2);
-        received[0].Should().ContainSingle().Which.Name.Should().Be("first@invalid.test");
-        received[1].Should().ContainSingle().Which.Name.Should().Be("second@invalid.test");
+        var captured = received
+            .Select(sources => sources.Should().ContainSingle().Which.Should().BeOfType<ProfileConnectionSourceAdapter>().Subject.Source)
+            .ToList();
+        captured[0].Profile.ApplicationId.Should().Be(firstApplicationId);
+        captured[1].Profile.ApplicationId.Should().Be(secondApplicationId);
+        foreach (var source in captured)
+        {
+            source.Name.Should().Be("same@invalid.test");
+            source.Profile.Should().NotBeSameAs(profile);
+            source.EnvironmentUrl.Should().Be("https://fixture.example.test");
+        }
         loads.Should().Be(0);
     }
 
