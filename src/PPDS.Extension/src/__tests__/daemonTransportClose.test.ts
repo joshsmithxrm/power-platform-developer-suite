@@ -9,17 +9,52 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 // What DaemonClient does with its requests when the output of the daemon ends (#2099). The process is a fake with
 // in-memory streams, and vscode-jsonrpc is the real one, because its delayed decoding and dispatch matter here.
 
+const settings = vi.hoisted(() => ({ allowPathFallback: false }));
+
 vi.mock('vscode', () => ({
     window: { showErrorMessage: vi.fn() },
-    workspace: { getConfiguration: () => ({ get: (_key: string, fallback: unknown) => fallback }) },
+    workspace: {
+        getConfiguration: () => ({
+            get: (key: string, fallback: unknown) => (key === 'daemon.allowPathFallback' && settings.allowPathFallback ? true : fallback),
+        }),
+    },
     EventEmitter: class { event = vi.fn(); fire = vi.fn(); dispose = vi.fn(); },
 }));
 
 vi.mock('child_process', () => ({ spawn: vi.fn() }));
 
+/**
+ * Stands in for Windows file locks on any platform. A directory in `locked` cannot be removed, a file named
+ * `uncopyable` cannot be copied, and `removals` lists every removal tried.
+ */
+const disk = vi.hoisted(() => ({
+    locked: new Set<string>(),
+    uncopyable: undefined as string | undefined,
+    removals: [] as string[],
+}));
+
+vi.mock('fs', async (importOriginal) => {
+    const actual = await importOriginal<typeof fs>();
+    const busy = (file: string): Error => Object.assign(new Error(`EBUSY: resource busy or locked, '${file}'`), { code: 'EBUSY' });
+    return {
+        ...actual,
+        rmSync: (target: string, options?: fs.RmOptions) => {
+            disk.removals.push(target);
+            if (disk.locked.has(target)) throw busy(target);
+            actual.rmSync(target, options);
+        },
+        copyFileSync: (source: string, target: string) => {
+            if (path.basename(source) === disk.uncopyable) throw busy(source);
+            actual.copyFileSync(source, target);
+        },
+    };
+});
+
 import { spawn } from 'child_process';
 import { DaemonClient } from '../daemonClient.js';
-import { DAEMON_PROTOCOL_VERSION, DaemonDisposedError, DaemonIncompatibleError } from '../daemonProtocol.js';
+import {
+    DAEMON_PROTOCOL_VERSION, DaemonDisposedError, DaemonIncompatibleError, DaemonStartupRefusedError,
+} from '../daemonProtocol.js';
 
 const log = {
     trace: vi.fn(), debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(),
@@ -454,5 +489,258 @@ describe('DaemonClient requests when the daemon output ends (#2099)', () => {
             await until(() => next.settled);
             expect(next).toEqual({ settled: true, value: { connectedAs: 'someone' } });
         });
+    });
+});
+
+describe('DaemonClient shadow copies of a debug build (#2099)', () => {
+    const BINARY = `ppds${process.platform === 'win32' ? '.exe' : ''}`;
+
+    /** One spawned daemon and the directory its binary was started from, which is locked until it exits. */
+    interface Launch { daemon: FakeDaemon; dir: string }
+
+    let scratch: string;
+    let tempRoot: string;
+    let debugDir: string;
+    let client: DaemonClient;
+    let launches: Launch[];
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ppds-shadow-'));
+        tempRoot = path.join(scratch, 'temp');
+        debugDir = path.join(scratch, 'PPDS.Cli', 'bin', 'Debug', 'net8.0');
+        // A ppds on PATH that may be started, so a debug build passed over by mistake shows as the wrong binary.
+        const pathDir = path.join(scratch, 'path-bin');
+        for (const dir of [tempRoot, debugDir, pathDir, path.join(scratch, 'ext')]) fs.mkdirSync(dir, { recursive: true });
+        for (const dir of [debugDir, pathDir]) {
+            fs.writeFileSync(path.join(dir, BINARY), '');
+            fs.chmodSync(path.join(dir, BINARY), 0o755);
+        }
+        build('build 1');
+        for (const name of ['TEMP', 'TMP', 'TMPDIR']) vi.stubEnv(name, tempRoot);
+        vi.stubEnv('PATH', pathDir);
+        settings.allowPathFallback = true;
+        disk.removals.length = 0;
+        launches = [];
+        vi.mocked(spawn).mockImplementation((command) => {
+            const launch = { daemon: new FakeDaemon(), dir: path.dirname(command) };
+            launches.push(launch);
+            disk.locked.add(launch.dir);
+            return launch.daemon as never;
+        });
+        client = new DaemonClient(path.join(scratch, 'ext'), log as never);
+    });
+
+    afterEach(() => {
+        client.dispose();
+        settings.allowPathFallback = false;
+        disk.locked.clear();
+        disk.uncopyable = undefined;
+        vi.unstubAllEnvs();
+        fs.rmSync(scratch, { recursive: true, force: true });
+    });
+
+    function build(content: string): void { fs.writeFileSync(path.join(debugDir, 'ppds.dll'), content); }
+
+    const contentOf = (launch: Launch): string => fs.readFileSync(path.join(launch.dir, 'ppds.dll'), 'utf8');
+
+    /** Every directory now in the temp directory. */
+    const copies = (): string[] => fs.readdirSync(tempRoot).map(name => path.join(tempRoot, name)).sort();
+
+    function exit(launch: Launch): void {
+        disk.locked.delete(launch.dir);
+        launch.daemon.emit('exit', null, 'SIGTERM');
+    }
+
+    /** Answers the daemon/hello of the launch at `index`. */
+    async function answerHello(index: number, protocolVersion = DAEMON_PROTOCOL_VERSION): Promise<Launch> {
+        await until(() => launches.length > index && launches[index].daemon.requests().length === 1);
+        const { daemon } = launches[index];
+        daemon.stdout.write(daemon.reply('daemon/hello', { protocolVersion, capabilities: [], daemonVersion: '9.9.9-test' }));
+        return launches[index];
+    }
+
+    async function connect(): Promise<Launch> {
+        const started = client.start();
+        const first = await answerHello(0);
+        await started;
+        return first;
+    }
+
+    it('removes nothing on a cold start', async () => {
+        const first = await connect();
+
+        expect(copies()).toEqual([first.dir]);
+        expect(disk.removals).toEqual([]);
+    });
+
+    it('starts the current build for a chained request while the old process still locks its copy', async () => {
+        const first = await connect();
+        const delivered: string[] = [];
+        client.onDeviceCode(() => { delivered.push('deviceCode'); });
+        const list = track(client.authList().then((value) => { delivered.push('list'); return value; }));
+        const who = client.authWho().then((value) => { delivered.push('who'); return value; });
+        const chained = track(who.then(() => client.envWho()));
+        await until(() => first.daemon.requests().length === 3);
+        build('build 2');
+
+        // The process closes its output and goes on running. The chained request comes between its last replies.
+        first.daemon.stdout.end([
+            deviceCode(), first.daemon.reply('auth/who', WHO), deviceCode(), first.daemon.reply('auth/list', LIST),
+        ].join(''));
+        await until(() => launches.length === 2 || chained.settled);
+        expect(chained.settled).toBe(false);
+        const second = launches[1];
+        expect(copies()).toEqual([first.dir, second.dir].sort());
+        expect(second.dir).not.toBe(first.dir);
+        expect([contentOf(first), contentOf(second)]).toEqual(['build 1', 'build 2']);
+
+        await answerHello(1);
+        await until(() => list.settled && second.daemon.requests().length === 2);
+        expect(delivered).toEqual(['deviceCode', 'who', 'deviceCode', 'list']);
+        expect(list).toEqual({ settled: true, value: LIST });
+        await expect(who).resolves.toEqual(WHO);
+        expect(first.daemon.kill).toHaveBeenCalledTimes(1);
+        expect(disk.removals).toEqual([]); // the old copy was never touched while it was locked
+
+        exit(first);
+        expect(disk.removals).toEqual([first.dir]);
+        expect(copies()).toEqual([second.dir]);
+        expect(client.state).toBe('ready');
+
+        second.daemon.stdout.write(second.daemon.reply('env/who', { connectedAs: 'someone' }));
+        await until(() => chained.settled);
+        expect(chained).toEqual({ settled: true, value: { connectedAs: 'someone' } });
+        expect(first.daemon.methods()).toEqual(['daemon/hello', 'auth/list', 'auth/who']);
+        expect(second.daemon.methods()).toEqual(['daemon/hello', 'env/who']);
+        expect(second.daemon.kill).not.toHaveBeenCalled();
+        expect(launches).toHaveLength(2);
+    });
+
+    it('tries a failed removal again at each later start-up without an effect on the selection', async () => {
+        const first = await connect();
+        first.daemon.emit('exit', 1, null); // its directory stays locked, for example by a virus scanner
+        expect(disk.removals).toEqual([first.dir]);
+
+        const restarted = client.restart();
+        const second = await answerHello(1);
+        await restarted;
+        expect(disk.removals).toEqual([first.dir, first.dir]);
+        expect(copies()).toEqual([first.dir, second.dir].sort());
+
+        disk.locked.delete(first.dir);
+        const restartedAgain = client.restart();
+        const third = await answerHello(2);
+        await restartedAgain;
+        expect(disk.removals).toEqual([first.dir, first.dir, first.dir]);
+        expect(copies()).toEqual([second.dir, third.dir].sort()); // the second process has not exited yet
+
+        exit(second);
+        expect(copies()).toEqual([third.dir]);
+        expect(client.state).toBe('ready');
+    });
+
+    it('stops a daemon that only closed its output also when no binary can be selected', async () => {
+        const first = await connect();
+        first.daemon.stdout.end();
+        await until(() => client.state === 'error');
+        settings.allowPathFallback = false;
+        fs.unlinkSync(path.join(debugDir, BINARY));
+
+        await expect(client.authList()).rejects.toBeInstanceOf(DaemonStartupRefusedError);
+
+        expect(first.daemon.kill).toHaveBeenCalledTimes(1);
+        expect(disk.removals).toEqual([]);
+        exit(first);
+        expect(copies()).toEqual([]);
+        expect(launches).toHaveLength(1);
+        expect(client.state).toBe('error');
+    });
+
+    it('passes on the error of a restart that cannot spawn and removes the copy it made', async () => {
+        const first = await connect();
+        const failure = new Error('spawn EINVAL');
+        vi.mocked(spawn).mockImplementationOnce(() => { throw failure; });
+
+        await expect(client.restart()).rejects.toBe(failure);
+
+        expect(copies()).toEqual([first.dir]);
+        expect(disk.removals).not.toContain(first.dir);
+        exit(first);
+        expect(copies()).toEqual([]);
+    });
+
+    it('removes the copies of a refused restart once both processes have exited', async () => {
+        const first = await connect();
+        const restarted = track(client.restart());
+        const second = await answerHello(1, DAEMON_PROTOCOL_VERSION - 1);
+        await until(() => restarted.settled);
+
+        expect(restarted.error).toBeInstanceOf(DaemonIncompatibleError);
+        expect(disk.removals).toEqual([]);
+        exit(second);
+        exit(first);
+        expect(disk.removals).toEqual([second.dir, first.dir]);
+        expect(copies()).toEqual([]);
+    });
+
+    it('removes a partial copy at the next start-up', async () => {
+        settings.allowPathFallback = false;
+        disk.uncopyable = 'ppds.dll';
+        await expect(client.start()).rejects.toBeInstanceOf(DaemonStartupRefusedError);
+        const partial = copies();
+        expect(partial).toHaveLength(1);
+
+        disk.uncopyable = undefined;
+        const restarted = client.restart();
+        const first = await answerHello(0);
+        await restarted;
+
+        expect(disk.removals).toEqual(partial);
+        expect(copies()).toEqual([first.dir]);
+    });
+
+    it('removes the copy of a process that never started, which reports no exit', async () => {
+        const started = track(client.start());
+        const [launch] = launches;
+        disk.locked.delete(launch.dir);
+        const failure = new Error('spawn EACCES');
+
+        launch.daemon.emit('error', failure);
+        await until(() => started.settled);
+
+        expect(started.error).toBe(failure);
+        expect(copies()).toEqual([]);
+    });
+
+    it('keeps the copy of a running process that reports an error', async () => {
+        const first = await connect();
+        Object.assign(first.daemon, { pid: 4242 });
+
+        first.daemon.emit('error', new Error('kill EPERM'));
+
+        expect(disk.removals).toEqual([]);
+        expect(copies()).toEqual([first.dir]);
+    });
+
+    it.each([{ lock: 'locked' }, { lock: 'free' }])('removes only its own copy after the stop on disposal ($lock)', async ({ lock }) => {
+        const sibling = path.join(tempRoot, 'ppds-daemon-other');
+        fs.mkdirSync(sibling);
+        const first = await connect();
+        if (lock === 'free') disk.locked.clear();
+        let removedBeforeKill = -1;
+        first.daemon.kill.mockImplementation(() => { removedBeforeKill = disk.removals.length; return true; });
+
+        client.dispose();
+
+        expect(removedBeforeKill).toBe(0);
+        expect(disk.removals).toEqual([first.dir]);
+        expect(copies()).toEqual(lock === 'free' ? [sibling] : [first.dir, sibling].sort());
+        expect(client.state).toBe('stopped');
+
+        exit(first);
+        expect(copies()).toEqual([sibling]);
+        // A copy that is gone is not removed a second time.
+        expect(disk.removals).toEqual(lock === 'free' ? [first.dir] : [first.dir, first.dir]);
     });
 });

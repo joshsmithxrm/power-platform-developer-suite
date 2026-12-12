@@ -317,6 +317,13 @@ function relayUntilClosed(stdout: Readable, endMethod: string): PassThrough {
     return relay;
 }
 
+/** A temp directory this client created for one start-up of a debug build. */
+interface ShadowCopy {
+    readonly dir: string;
+    /** True from the spawn of the process that runs from this directory until that process has exited. */
+    inUse: boolean;
+}
+
 /**
  * One start-up of the daemon, a new object for each generation, with the process and connection it owns. Its
  * first result closes it, and whatever its process or handshake reports after that is ignored. A start-up that
@@ -332,6 +339,8 @@ class StartupAttempt {
     fingerprint = '';
     /** The state of a debug build that could not be copied, so the start-up went on without it. */
     skippedDebug?: string;
+    /** The copy of the debug build made for this start-up, also when copying failed part way. */
+    shadowCopy?: ShadowCopy;
     /** True once the process closed its standard output, after which no further reply can arrive. */
     outputEnded = false;
     /** True once an error of the accepted process has been shown, so one process is reported once. */
@@ -410,8 +419,8 @@ export class DaemonClient implements vscode.Disposable {
     readonly onDidReconnect = this._onDidReconnect.event;
 
     private extensionPath: string;
-    /** Temp directory holding shadow-copied daemon binaries (debug mode only). */
-    private shadowCopyDir: string | null = null;
+    /** Every shadow copy of a debug build not yet removed (debug mode only). Nothing else is ever removed. */
+    private readonly shadowCopies = new Set<ShadowCopy>();
     /** The last refused start-up and the selection it applies to (see {@link refuseStartup}). */
     private _refusal: { fingerprint: string; skippedDebug: string | undefined; error: Error } | undefined;
 
@@ -451,7 +460,7 @@ export class DaemonClient implements vscode.Disposable {
         if (isExecutableFile(debugBinary)) {
             const debugState = binaryState(debugBinary); // read before the copy, so a later change is noticed
             try {
-                const shadowDir = this.shadowCopyDebugBuild(debugDir);
+                const shadowDir = this.shadowCopyDebugBuild(attempt, debugDir);
                 const shadowBinary = path.join(shadowDir, PPDS_BINARY_NAME);
                 this.log.info(`Using shadow-copied debug build: ${shadowBinary} (source: ${debugDir})`);
                 return { path: shadowBinary, source: 'debug build' };
@@ -513,17 +522,16 @@ export class DaemonClient implements vscode.Disposable {
     }
 
     /**
-     * Copies the debug build output to a temp directory so the daemon runs from
-     * copies while dotnet build can freely overwrite the originals.
+     * Copies the debug build output to a new temp directory so the daemon runs from
+     * copies while dotnet build can freely overwrite the originals. The directory of an earlier
+     * daemon is left alone here, because Windows locks it until that process has exited (#2099).
      */
-    private shadowCopyDebugBuild(sourceDir: string): string {
-        // Reuse existing shadow copy if it still exists
-        if (this.shadowCopyDir && fs.existsSync(this.shadowCopyDir)) {
-            fs.rmSync(this.shadowCopyDir, { recursive: true, force: true });
-        }
-
-        const tempDir = path.join(os.tmpdir(), `ppds-daemon-${Date.now()}`);
-        fs.mkdirSync(tempDir, { recursive: true });
+    private shadowCopyDebugBuild(attempt: StartupAttempt, sourceDir: string): string {
+        const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ppds-daemon-'));
+        // Tracked before anything is copied, so a partial copy is removed later too.
+        const copy: ShadowCopy = { dir: tempDir, inUse: false };
+        this.shadowCopies.add(copy);
+        attempt.shadowCopy = copy;
 
         // Copy all files from the build output (shallow — no subdirectories needed)
         for (const entry of fs.readdirSync(sourceDir, { withFileTypes: true })) {
@@ -535,21 +543,38 @@ export class DaemonClient implements vscode.Disposable {
             }
         }
 
-        this.shadowCopyDir = tempDir;
         return tempDir;
     }
 
     /**
-     * Removes the shadow-copy temp directory if it exists.
+     * Removes a shadow copy that is still tracked. One that cannot be removed stays tracked, and the next
+     * start-up or {@link dispose} tries again. Never throws, so it cannot change what a start-up selects.
      */
-    private cleanupShadowCopy(): void {
-        if (this.shadowCopyDir) {
-            try {
-                fs.rmSync(this.shadowCopyDir, { recursive: true, force: true });
-            } catch {
-                // Best-effort cleanup — temp dir will be reclaimed by OS eventually
-            }
-            this.shadowCopyDir = null;
+    private removeShadowCopy(copy: ShadowCopy): void {
+        if (!this.shadowCopies.has(copy)) return;
+        try {
+            fs.rmSync(copy.dir, { recursive: true, force: true });
+            this.shadowCopies.delete(copy);
+        } catch {
+            // Best-effort cleanup — still tracked
+        }
+    }
+
+    /** Removes the shadow copy of a process that has exited or never started. */
+    private releaseShadowCopy(copy: ShadowCopy | undefined): void {
+        if (!copy) return;
+        copy.inUse = false;
+        this.removeShadowCopy(copy);
+    }
+
+    /**
+     * Removes the shadow copies that no process runs from, at the end of the synchronous part of `attempt`. A copy
+     * that failed during `attempt` itself is left for the next start-up or {@link dispose}.
+     */
+    private removeUnusedShadowCopies(attempt: StartupAttempt): void {
+        const failedCopy = attempt.skippedDebug === undefined ? undefined : attempt.shadowCopy;
+        for (const copy of this.shadowCopies) {
+            if (!copy.inUse && copy !== failedCopy) this.removeShadowCopy(copy);
         }
     }
 
@@ -589,6 +614,12 @@ export class DaemonClient implements vscode.Disposable {
 
         const fail = (err: unknown): void => { this.failStartup(attempt, err); };
         try {
+            // A daemon that closed its output without exiting is still held here, and this one takes its place.
+            // It is stopped before the selection, so it does not stay when no binary can be started.
+            const leftover = this.process;
+            this.process = null;
+            leftover?.kill();
+
             // A refused start-up is remembered while the binary and the setting are unchanged (S4 of #1729):
             // later calls fail at once with the same message instead of starting the same daemon again.
             this.throwIfRefusalRemembered();
@@ -596,22 +627,22 @@ export class DaemonClient implements vscode.Disposable {
             attempt.fingerprint = this.binaryFingerprint();
             const binary = this.resolvePpdsPath(attempt);
             this.log.info(describeStart(binary));
-
-            // A daemon that closed its output without exiting is still held here, and this one takes its place.
-            const leftover = this.process;
-            this.process = null;
-            leftover?.kill();
+            const shadowCopy = binary.source === 'debug build' ? attempt.shadowCopy : undefined;
 
             // Spawn the daemon process
             const proc = spawn(binary.path, ['serve'], {
                 stdio: ['pipe', 'pipe', 'pipe']
             });
+            if (shadowCopy) shadowCopy.inUse = true;
             attempt.process = proc;
             this.process = proc;
 
             // A process whose start-up is over and that is no longer the client's was refused, replaced or
-            // killed, so its late events are ignored and the start-up that replaced it is left alone.
+            // killed, so its late events are ignored and the start-up that replaced it is left alone. Only its own
+            // shadow copy is removed then.
             proc.on('error', (err) => {
+                // Without a pid the process never started, and no 'exit' follows.
+                if (proc.pid === undefined) this.releaseShadowCopy(shadowCopy);
                 if (!attempt.isOpen() && this.process !== proc) return;
                 this.log.error(`Daemon error: ${err.message}`);
                 if (attempt.isOpen()) {
@@ -624,6 +655,7 @@ export class DaemonClient implements vscode.Disposable {
                 void vscode.window.showErrorMessage(`PPDS daemon error: ${err.message}`);
             });
             proc.on('exit', (code: number | null) => {
+                this.releaseShadowCopy(shadowCopy);
                 if (attempt.isOpen()) {
                     this.log.error(`Daemon exited during startup with code ${code}`);
                     fail(new Error(`Daemon exited during startup with code ${code}`));
@@ -687,6 +719,8 @@ export class DaemonClient implements vscode.Disposable {
                 .catch(fail);
         } catch (err) {
             fail(err);
+        } finally {
+            this.removeUnusedShadowCopies(attempt);
         }
     }
 
@@ -2167,7 +2201,8 @@ export class DaemonClient implements vscode.Disposable {
         for (const connection of this.draining) connection.dispose();
         this.draining.clear();
 
-        this.cleanupShadowCopy();
+        // Best effort, because a process just stopped can still lock its copy. Its exit then tries again.
+        for (const copy of this.shadowCopies) this.removeShadowCopy(copy);
 
         // Dispose EventEmitters LAST
         this.setState('stopped');
