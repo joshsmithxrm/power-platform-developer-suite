@@ -642,6 +642,250 @@ public class QueryExecutorAllPagesTests
         // Assert
         Assert.Equal(5000, result.Records.Count);
         verifyCalls(1); // Second page must NOT have been fetched
+        // Rows remain beyond the cap: the result must say so, with the cookie to continue (#1736).
+        Assert.True(result.MoreRecords);
+        Assert.Equal("cookie-1", result.PagingCookie);
+        Assert.Equal(1, result.PageNumber);
+    }
+
+    [Fact]
+    public async Task ExecuteFetchXmlAllPagesAsync_ReadsEveryPage_WhenNoCapGiven()
+    {
+        // #1736: the default used to stop at 5000 rows and report the result as complete.
+        var page1 = BuildPage("account", count: 5000, moreRecords: true, pagingCookie: "cookie-1");
+        var page2 = BuildPage("account", count: 5000, moreRecords: true, pagingCookie: "cookie-2");
+        var page3 = BuildPage("account", count: 1, moreRecords: false, pagingCookie: null);
+        var (mockPool, _, verifyCalls) = CreateMockPoolWithPages(page1, page2, page3);
+        var executor = new QueryExecutor(mockPool.Object);
+
+        var result = await executor.ExecuteFetchXmlAllPagesAsync(ValidFetchXml);
+
+        Assert.Equal(10_001, result.Records.Count);
+        Assert.Equal(10_001, result.Count);
+        Assert.False(result.MoreRecords);
+        Assert.Null(result.PagingCookie);
+        verifyCalls(3);
+    }
+
+    [Fact]
+    public async Task ExecuteFetchXmlAllPagesAsync_ReportsMoreRecords_WithoutCookie_WhenCapTrimsAPage()
+    {
+        // The first page's cookie points after all 5000 of its rows; continuing from it would skip
+        // the 4900 rows dropped to meet the cap, so no cookie is returned.
+        var page1 = BuildPage("account", count: 5000, moreRecords: true, pagingCookie: "cookie-1");
+        var (mockPool, _, _) = CreateMockPoolWithPages(page1);
+        var executor = new QueryExecutor(mockPool.Object);
+
+        var result = await executor.ExecuteFetchXmlAllPagesAsync(ValidFetchXml, maxRecords: 100);
+
+        Assert.Equal(100, result.Count);
+        Assert.True(result.MoreRecords);
+        Assert.Null(result.PagingCookie);
+        Assert.Equal(1, result.PageNumber);
+    }
+
+    [Fact]
+    public async Task ExecuteFetchXmlAllPagesAsync_ContinuingFromTheCookieAtAPageBoundary_LosesAndRepeatsNothing()
+    {
+        // A fake table of 10 rows served in pages of 3 (the query's own count). The cookie names the
+        // last row returned, as Dataverse's does; a request without a cookie pages by number.
+        const int total = 10;
+        const int size = 3;
+        var mockClient = new Mock<IPooledClient>();
+        mockClient
+            .Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .Returns<QueryBase, CancellationToken>((q, _) =>
+            {
+                var fetch = System.Xml.Linq.XDocument.Parse(((FetchExpression)q).Query).Root!;
+                var cookie = fetch.Attribute("paging-cookie")?.Value;
+                var page = int.Parse(fetch.Attribute("page")?.Value ?? "1");
+                var start = cookie != null ? int.Parse(cookie.Substring("after-".Length)) + 1 : (page - 1) * size;
+                var end = Math.Min(start + size, total);
+                var entities = new List<Entity>();
+                for (var i = start; i < end; i++)
+                {
+                    var e = new Entity("account", new Guid(i + 1, 0, 0, new byte[8]));
+                    e["name"] = $"row-{i}";
+                    entities.Add(e);
+                }
+                return Task.FromResult(new EntityCollection(entities)
+                {
+                    EntityName = "account",
+                    MoreRecords = end < total,
+                    PagingCookie = $"after-{end - 1}"
+                });
+            });
+        var mockPool = new Mock<IDataverseConnectionPool>();
+        mockPool
+            .Setup(p => p.GetClientAsync(null, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(mockClient.Object);
+        var executor = new QueryExecutor(mockPool.Object);
+        const string fetchXml = "<fetch count=\"3\"><entity name=\"account\"><attribute name=\"name\" /></entity></fetch>";
+
+        var capped = await executor.ExecuteFetchXmlAllPagesAsync(fetchXml, maxRecords: 6);
+
+        Assert.Equal(6, capped.Count);
+        Assert.True(capped.MoreRecords);
+        Assert.NotNull(capped.PagingCookie);
+        Assert.Equal(2, capped.PageNumber);
+
+        var names = new List<object?>();
+        names.AddRange(capped.Records.Select(r => r["name"].Value));
+        var pageNumber = capped.PageNumber;
+        var cookie = capped.PagingCookie;
+        var more = true;
+        while (more)
+        {
+            var next = await executor.ExecuteFetchXmlAsync(fetchXml, pageNumber + 1, cookie);
+            names.AddRange(next.Records.Select(r => r["name"].Value));
+            pageNumber++;
+            cookie = next.PagingCookie;
+            more = next.MoreRecords;
+        }
+
+        Assert.Equal(Enumerable.Range(0, total).Select(i => (object?)$"row-{i}"), names);
+    }
+
+    [Fact]
+    public async Task ExecuteFetchXmlAllPagesAsync_Refuses_APageThatSaysMoreButReturnsNoRows()
+    {
+        // Without the check, a read with no cap would request such pages for ever.
+        var empty = BuildPage("account", count: 0, moreRecords: true, pagingCookie: "cookie-1");
+        var last = BuildPage("account", count: 1, moreRecords: false, pagingCookie: null);
+        var (mockPool, _, verifyCalls) = CreateMockPoolWithPages(empty, last);
+        var executor = new QueryExecutor(mockPool.Object);
+
+        var ex = await Assert.ThrowsAsync<PPDS.Dataverse.Query.Execution.QueryExecutionException>(
+            () => executor.ExecuteFetchXmlAllPagesAsync(ValidFetchXml));
+
+        Assert.Equal(PPDS.Dataverse.Query.Execution.QueryErrorCode.ExecutionFailed, ex.ErrorCode);
+        verifyCalls(1);
+    }
+
+    [Fact]
+    public async Task ExecuteFetchXmlAllPagesAsync_Refuses_APageThatRepeatsThePreviousCookie()
+    {
+        // Without the check, a read with no cap would collect the same rows again until memory ran out.
+        var page1 = BuildPage("account", count: 5000, moreRecords: true, pagingCookie: "same");
+        var page2 = BuildPage("account", count: 5000, moreRecords: true, pagingCookie: "same");
+        var last = BuildPage("account", count: 1, moreRecords: false, pagingCookie: null);
+        var (mockPool, _, verifyCalls) = CreateMockPoolWithPages(page1, page2, last);
+        var executor = new QueryExecutor(mockPool.Object);
+
+        var ex = await Assert.ThrowsAsync<PPDS.Dataverse.Query.Execution.QueryExecutionException>(
+            () => executor.ExecuteFetchXmlAllPagesAsync(ValidFetchXml));
+
+        Assert.Equal(PPDS.Dataverse.Query.Execution.QueryErrorCode.ExecutionFailed, ex.ErrorCode);
+        verifyCalls(2);
+    }
+
+    [Fact]
+    public async Task ExecuteFetchXmlAllPagesAsync_ReadsEveryPage_WhenPagesCarryNoCookie()
+    {
+        // Paging by page number alone (no cookie on any page) is progress, not a repeat.
+        var page1 = BuildPage("account", count: 5000, moreRecords: true, pagingCookie: null);
+        var page2 = BuildPage("account", count: 5000, moreRecords: true, pagingCookie: null);
+        var page3 = BuildPage("account", count: 7, moreRecords: false, pagingCookie: null);
+        var (mockPool, _, verifyCalls) = CreateMockPoolWithPages(page1, page2, page3);
+        var executor = new QueryExecutor(mockPool.Object);
+
+        var result = await executor.ExecuteFetchXmlAllPagesAsync(ValidFetchXml);
+
+        Assert.Equal(10_007, result.Count);
+        Assert.False(result.MoreRecords);
+        Assert.Equal(3, result.PageNumber);
+        verifyCalls(3);
+    }
+
+    [Fact]
+    public async Task ExecuteFetchXmlAllPagesAsync_ReportsMoreRecords_WhenCapTrimsTheLastPage()
+    {
+        // Dataverse says this is the last page, but rows of it were dropped for the cap.
+        var page1 = BuildPage("account", count: 5000, moreRecords: false, pagingCookie: null);
+        var (mockPool, _, _) = CreateMockPoolWithPages(page1);
+        var executor = new QueryExecutor(mockPool.Object);
+
+        var result = await executor.ExecuteFetchXmlAllPagesAsync(ValidFetchXml, maxRecords: 4000);
+
+        Assert.Equal(4000, result.Count);
+        Assert.True(result.MoreRecords);
+        Assert.Null(result.PagingCookie);
+    }
+
+    [Fact]
+    public async Task ExecuteFetchXmlAllPagesAsync_IsComplete_WhenCapEqualsEveryRow()
+    {
+        var page1 = BuildPage("account", count: 5000, moreRecords: false, pagingCookie: null);
+        var (mockPool, _, verifyCalls) = CreateMockPoolWithPages(page1);
+        var executor = new QueryExecutor(mockPool.Object);
+
+        var result = await executor.ExecuteFetchXmlAllPagesAsync(ValidFetchXml, maxRecords: 5000);
+
+        Assert.Equal(5000, result.Count);
+        Assert.False(result.MoreRecords);
+        Assert.Null(result.PagingCookie);
+        verifyCalls(1);
+    }
+
+    [Fact]
+    public async Task ExecuteFetchXmlAllPagesAsync_ReturnsLastPageAndCookie_SoTheCallerCanContinue()
+    {
+        var page1 = BuildPage("account", count: 5000, moreRecords: true, pagingCookie: "cookie-1");
+        var page2 = BuildPage("account", count: 5000, moreRecords: true, pagingCookie: "cookie-2");
+        var (mockPool, _, verifyCalls) = CreateMockPoolWithPages(page1, page2);
+        var executor = new QueryExecutor(mockPool.Object);
+
+        var result = await executor.ExecuteFetchXmlAllPagesAsync(ValidFetchXml, maxRecords: 10_000);
+
+        Assert.Equal(10_000, result.Count);
+        Assert.True(result.MoreRecords);
+        Assert.Equal("cookie-2", result.PagingCookie);
+        Assert.Equal(2, result.PageNumber);
+        verifyCalls(2);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public async Task ExecuteFetchXmlAllPagesAsync_RejectsCapBelowOne(int maxRecords)
+    {
+        var (mockPool, _, verifyCalls) = CreateMockPoolWithPages(
+            BuildPage("account", count: 1, moreRecords: false, pagingCookie: null));
+        var executor = new QueryExecutor(mockPool.Object);
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
+            () => executor.ExecuteFetchXmlAllPagesAsync(ValidFetchXml, maxRecords: maxRecords));
+        verifyCalls(0);
+    }
+
+    [Fact]
+    public async Task ExecuteFetchXmlAllPagesAsync_SendsATopQueryOnceUnpaged()
+    {
+        // A top query is its own limit. Paging it would rewrite top as the page size and read on past it.
+        var sent = new List<string>();
+        var mockClient = new Mock<IPooledClient>();
+        mockClient
+            .Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .Returns<QueryBase, CancellationToken>((q, _) =>
+            {
+                sent.Add(((FetchExpression)q).Query);
+                return Task.FromResult(BuildPage("account", count: 10, moreRecords: true, pagingCookie: "cookie"));
+            });
+        var mockPool = new Mock<IDataverseConnectionPool>();
+        mockPool
+            .Setup(p => p.GetClientAsync(null, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(mockClient.Object);
+        var executor = new QueryExecutor(mockPool.Object);
+
+        var result = await executor.ExecuteFetchXmlAllPagesAsync(
+            "<fetch top=\"10\"><entity name=\"account\"><attribute name=\"name\" /></entity></fetch>");
+
+        Assert.Single(sent);
+        Assert.Contains("top=\"10\"", sent[0]);
+        Assert.DoesNotContain("page=", sent[0]);
+        Assert.Equal(10, result.Count);
+        Assert.False(result.MoreRecords);
+        Assert.Null(result.PagingCookie);
     }
 
     [Fact]
@@ -679,6 +923,8 @@ public class QueryExecutorAllPagesTests
         Assert.Equal(5500, result.Records.Count);
         // Two pages fetched (first did not satisfy cap on its own), but no third page fetched
         verifyCalls(2);
+        Assert.True(result.MoreRecords);
+        Assert.Null(result.PagingCookie); // rows of page 2 were dropped; its cookie would skip them
     }
 
     [Fact]
@@ -694,6 +940,7 @@ public class QueryExecutorAllPagesTests
 
         // Assert
         Assert.Equal(50, result.Records.Count);
+        Assert.False(result.MoreRecords);
         verifyCalls(1);
     }
 }
