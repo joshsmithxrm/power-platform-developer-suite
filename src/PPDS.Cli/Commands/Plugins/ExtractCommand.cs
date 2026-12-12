@@ -185,10 +185,11 @@ public static class ExtractCommand
                     PluginExtractionMergeService.MergeAssemblyConfig(assemblyConfig, existingConfig, registrationVersion);
                 }
 
+                var version = registrationVersion ?? existingConfig?.Version ?? "1.0";
                 config = new PluginRegistrationConfig
                 {
-                    Schema = "https://raw.githubusercontent.com/joshsmithxrm/power-platform-developer-suite/main/schemas/plugin-registration.schema.json",
-                    Version = registrationVersion ?? existingConfig?.Version ?? "1.0",
+                    Schema = PublishedSchemas.PluginRegistrationUrlFor(version),
+                    Version = version,
                     GeneratedAt = DateTimeOffset.UtcNow,
                     Assemblies = [assemblyConfig],
                     ExtensionData = existingConfig?.ExtensionData
@@ -196,10 +197,11 @@ public static class ExtractCommand
             }
             else
             {
+                var version = registrationVersion ?? "1.0";
                 config = new PluginRegistrationConfig
                 {
-                    Schema = "https://raw.githubusercontent.com/joshsmithxrm/power-platform-developer-suite/main/schemas/plugin-registration.schema.json",
-                    Version = registrationVersion ?? "1.0",
+                    Schema = PublishedSchemas.PluginRegistrationUrlFor(version),
+                    Version = version,
                     GeneratedAt = DateTimeOffset.UtcNow,
                     Assemblies = [assemblyConfig]
                 };

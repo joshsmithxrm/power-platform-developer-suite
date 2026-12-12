@@ -1,0 +1,189 @@
+using System.CommandLine;
+using System.Text.Json;
+using PPDS.Cli.Commands.Plugins;
+using PPDS.Cli.Infrastructure;
+using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Tests.Infrastructure;
+using PPDS.Cli.Tests.Plugins;
+using PPDS.Cli.Tests.TestHelpers;
+using Xunit;
+
+namespace PPDS.Cli.Tests.Commands.Plugins;
+
+/// <summary>
+/// #1747: <c>plugins extract</c> writes the registration schema of the output's format major as <c>$schema</c>,
+/// on a first extract, with <c>--force</c>, in JSON output and when merging into a file that names the old
+/// <c>main</c>-branch URL (that file is still read and merged). The output validates against that schema.
+/// Runs the real command against a plugin assembly compiled at test time; no Dataverse connection.
+/// </summary>
+// The command writes status and errors to the process console, so the class swaps Console.Out/Error.
+[Collection(nameof(ConsoleCaptureCollection))]
+[Trait("Category", "Unit")]
+public sealed class ExtractSchemaUrlTests : IDisposable
+{
+    private const string OldMainUrl =
+        "https://raw.githubusercontent.com/joshsmithxrm/power-platform-developer-suite/main/schemas/plugin-registration.schema.json";
+
+    private static string ExistingFileWithOldUrl(string? version) => $$"""
+        {"$schema":"{{OldMainUrl}}",{{(version == null ? "" : $"\"version\":\"{version}\",")}}"assemblies":[{"name":"Contoso.SchemaPlugins","type":"Assembly",
+        "path":"Contoso.SchemaPlugins.dll","solution":"ContosoSolution","types":[{"typeName":"Contoso.Plugins.AccountPlugin",
+        "steps":[{"message":"Update","entity":"account","stage":"PostOperation"}]}]}]}
+        """;
+
+    private readonly string _scratch = Path.Combine(Path.GetTempPath(), $"ppds-extract-schema-{Guid.NewGuid():N}");
+
+    public ExtractSchemaUrlTests() => Directory.CreateDirectory(_scratch);
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_scratch, recursive: true); } catch { /* best effort */ }
+    }
+
+    // "force" and "merge" start from an existing file that names the old URL. A null existing version is a file
+    // without a version, and a null requested version is a run without --registration-version.
+    [Theory]
+    [InlineData("first", null, null, "1.0")]
+    [InlineData("first", null, "1.0", "1.0")]
+    [InlineData("first", null, "2.0", "2.0")]
+    [InlineData("force", "1.0", null, "1.0")]
+    [InlineData("force", "2.0", null, "1.0")]
+    [InlineData("force", "1.0", "2.0", "2.0")]
+    [InlineData("merge", "1.0", null, "1.0")]
+    [InlineData("merge", null, null, "1.0")]
+    [InlineData("merge", "2.0", null, "2.0")]
+    [InlineData("merge", "1.0", "2.0", "2.0")]
+    [InlineData("merge", null, "2.0", "2.0")]
+    [InlineData("merge", "2.0", "1.0", "1.0")]
+    [InlineData("json", null, null, "1.0")]
+    [InlineData("json", null, "2.0", "2.0")]
+    public async Task Extract_WritesAndMatchesTheSchemaOfTheOutputMajor(
+        string path, string? existingVersion, string? requestedVersion, string outputVersion)
+    {
+        var dll = CompileDll();
+        var output = Path.Combine(_scratch, "registrations.json");
+        if (path is "force" or "merge") await File.WriteAllTextAsync(output, ExistingFileWithOldUrl(existingVersion));
+        List<string> args = ["--input", dll, "--output", output];
+        if (path == "force") args.Add("--force");
+        if (path == "json") args.AddRange(["--output-format", "json"]);
+        if (requestedVersion != null) args.AddRange(["--registration-version", requestedVersion]);
+
+        var (exit, stdout, stderr) = await InvokeAsync([.. args]);
+
+        Assert.True(exit == 0, stderr + stdout);
+        using var document = JsonDocument.Parse(path == "json" ? stdout : await File.ReadAllTextAsync(output));
+        var root = path == "json" ? document.RootElement.GetProperty("data") : document.RootElement;
+        var (url, schemaFile) = outputVersion == "2.0"
+            ? (PublishedSchemas.PluginRegistrationV2Url, PublishedSchemaFiles.PluginRegistrationV2)
+            : (PublishedSchemas.PluginRegistrationV1Url, PublishedSchemaFiles.PluginRegistrationV1);
+        Assert.Equal(outputVersion, root.GetProperty("version").GetString());
+        Assert.Equal(url, root.GetProperty("$schema").GetString());
+        PublishedSchemaFiles.AssertValid(schemaFile, root.GetRawText());
+        PublishedSchemaFiles.AssertValid(PublishedSchemaFiles.PluginRegistrationRoot, root.GetRawText());
+        if (path == "merge") Assert.Contains("Merging with existing configuration", stderr);
+        if (path == "merge" && existingVersion != "2.0" && requestedVersion == null)
+        {
+            // The 1.x file was read: its deployment setting survived the merge.
+            Assert.Equal("ContosoSolution", root.GetProperty("assemblies")[0].GetProperty("solution").GetString());
+        }
+    }
+
+    // An attribute property set to null in the plugin source is written as null, not left out.
+    [Theory]
+    [InlineData("1.0", PublishedSchemaFiles.PluginRegistrationV1)]
+    [InlineData("2.0", PublishedSchemaFiles.PluginRegistrationV2)]
+    public async Task Extract_StepAttributeWithExplicitNulls_WritesNullsTheSchemasAccept(string version, string majorSchema)
+    {
+        var dll = CompileDll(", SecondaryEntityLogicalName = null, StepId = null");
+        var output = Path.Combine(_scratch, "registrations.json");
+
+        var (exit, stdout, stderr) = await InvokeAsync(
+            ["--input", dll, "--output", output, "--registration-version", version]);
+
+        Assert.True(exit == 0, stderr + stdout);
+        var json = await File.ReadAllTextAsync(output);
+        using var document = JsonDocument.Parse(json);
+        Assert.Equal(version, document.RootElement.GetProperty("version").GetString());
+        var type = Assert.Single(document.RootElement.GetProperty("assemblies")[0].GetProperty("types").EnumerateArray());
+        var step = Assert.Single(type.GetProperty("steps").EnumerateArray());
+        Assert.Equal("Update", step.GetProperty("message").GetString());
+        foreach (var property in new[] { "secondaryEntity", "stepId" })
+        {
+            Assert.True(step.TryGetProperty(property, out var value), $"'{property}' is not written.\n{json}");
+            Assert.Equal(JsonValueKind.Null, value.ValueKind);
+        }
+        PublishedSchemaFiles.AssertValid(majorSchema, json);
+        PublishedSchemaFiles.AssertValid(PublishedSchemaFiles.PluginRegistrationRoot, json);
+    }
+
+    [Theory]
+    [InlineData("3.0", null)]
+    [InlineData("1.0", "3.0")]
+    public async Task Extract_UnknownVersion_IsRefusedAndLeavesTheFileUnchanged(string existingVersion, string? requestedVersion)
+    {
+        var dll = CompileDll();
+        var output = Path.Combine(_scratch, "registrations.json");
+        var existing = ExistingFileWithOldUrl(existingVersion);
+        await File.WriteAllTextAsync(output, existing);
+        List<string> args = ["--input", dll, "--output", output];
+        if (requestedVersion != null) args.AddRange(["--registration-version", requestedVersion]);
+
+        var (exit, stdout, stderr) = await InvokeAsync([.. args]);
+
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
+        Assert.Contains(
+            "Unsupported registration version. Use 1.0 for legacy deployment or 2.0 for nonsecret reconciliation.",
+            stderr + stdout);
+        Assert.Equal(existing, await File.ReadAllTextAsync(output));
+    }
+
+    private static async Task<(int Exit, string Stdout, string Stderr)> InvokeAsync(string[] args)
+    {
+        var parse = ExtractCommand.Create().Parse(args);
+        Assert.Empty(parse.Errors);
+        var previousOut = Console.Out;
+        var previousError = Console.Error;
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        try
+        {
+            Console.SetOut(stdout);
+            Console.SetError(stderr);
+            var exit = await parse.InvokeAsync();
+            return (exit, stdout.ToString(), stderr.ToString());
+        }
+        finally
+        {
+            Console.SetOut(previousOut);
+            Console.SetError(previousError);
+        }
+    }
+
+    // The extra arguments are C# source appended to the step attribute's argument list.
+    private string CompileDll(string extraStepArguments = "")
+    {
+        // Not included in the package, so the fixture writes the compiled assembly into the scratch directory.
+        PluginPackageTestFixture.Create(_scratch, "unused.nupkg", "Unused", new TestPackageAssembly(
+            "Contoso.SchemaPlugins",
+            "Contoso.SchemaPlugins.dll",
+            $$"""
+            using System;
+            using Microsoft.Xrm.Sdk;
+            using PPDS.Plugins;
+            namespace Contoso.Plugins
+            {
+                [PluginStep(Message = "Update", EntityLogicalName = "account", Stage = PluginStage.PostOperation{{extraStepArguments}})]
+                public sealed class AccountPlugin : IPlugin
+                {
+                    public void Execute(IServiceProvider serviceProvider) { }
+                }
+            }
+            """,
+            ReferencesSdk: true,
+            ReferencesPpdsPlugins: true,
+            IncludeInPackage: false));
+        File.Copy(typeof(PPDS.Plugins.PluginStepAttribute).Assembly.Location, Path.Combine(_scratch, "PPDS.Plugins.dll"), overwrite: true);
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "TestAssets", "Microsoft.Xrm.Sdk.net462.dll"),
+            Path.Combine(_scratch, "Microsoft.Xrm.Sdk.dll"), overwrite: true);
+        return Path.Combine(_scratch, "Contoso.SchemaPlugins.dll");
+    }
+}
