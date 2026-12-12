@@ -43,6 +43,9 @@ namespace PPDS.Auth.Profiles;
 /// deleted); so is a save that deletes the profile another process made active meanwhile, or that would leave two
 /// profiles with one name. <see cref="UpdateProfileAsync(AuthProfile, Action{AuthProfile}, CancellationToken)"/>
 /// changes the freshly read profile only when it is still the profile the caller holds.</description></item>
+/// <item><description>A delete or a rename needs more than the same profile. It is refused in the same way when the name,
+/// the creation time or any sign-in field, the cached account fields included, differs from what the caller loaded. A
+/// change of another field, such as the environment, does not stop it.</description></item>
 /// <item><description>A profile the caller itself replaced by another one under the same index is written exactly as the
 /// caller has it and takes nothing, such as an environment, from the profile it replaced.</description></item>
 /// <item><description>A change that fails or is canceled drops the cached collection, so the next load returns what the
@@ -244,7 +247,8 @@ public sealed class ProfileStore : IDisposable
     /// <exception cref="ProfileConflictException">The caller changed or selected a profile that another process has
     /// since deleted or replaced by another profile, or deleted one it replaced; both changed a profile's sign-in
     /// identity; the caller deleted the profile another process made active meanwhile; or the save would leave two
-    /// profiles with one name. Nothing is written.</exception>
+    /// profiles with one name. Also when the caller deleted or renamed a profile whose name or sign-in fields another
+    /// process has since changed. Nothing is written.</exception>
     public async Task SaveAsync(ProfileCollection collection, CancellationToken cancellationToken = default)
     {
         var eviction = Evict();
@@ -933,7 +937,8 @@ public sealed class ProfileStore : IDisposable
     /// Profiles matched by index. One the caller did not change is taken as the file has it now (including deleted,
     /// added or replaced there); one changed on both sides is merged field by field. A profile the caller changed or
     /// deleted that the file no longer holds (deleted, or its index given to another profile) is a conflict. One the
-    /// caller replaced by another profile is taken whole from the caller.
+    /// caller replaced by another profile is taken whole from the caller. One deleted on both sides stays deleted, unless
+    /// the file now has it under another index, which is a conflict.
     /// </summary>
     private JsonNode? MergeProfiles(JsonNode? baseline, JsonNode? mine, JsonNode? theirs)
     {
@@ -942,6 +947,12 @@ public sealed class ProfileStore : IDisposable
         var theirProfiles = ProfilesByIndex(theirs);
         if (baseProfiles == null || myProfiles == null || theirProfiles == null)
             return Pick(baseline, mine, theirs); // not a list keyed by distinct indexes: the whole list as one value
+
+        foreach (var (index, b) in baseProfiles)
+        {
+            if (!myProfiles.ContainsKey(index) && !theirProfiles.ContainsKey(index) && MovedElsewhere(b, baseProfiles, theirProfiles))
+                throw Conflict($"the profile {Describe(b)} now has another index, so it cannot be deleted from an older copy.");
+        }
 
         var result = new JsonArray();
         foreach (var index in myProfiles.Keys.Concat(theirProfiles.Keys.Where(k => !myProfiles.ContainsKey(k))))
@@ -972,6 +983,12 @@ public sealed class ProfileStore : IDisposable
                 return null; // deleted on both sides
             throw Conflict($"the profile {Describe(baseline)} was deleted, or replaced by another profile.");
         }
+
+        // A delete or a rename was decided on the profile as the caller read it, so here the cached account fields and
+        // fields filled in since then count as well.
+        var callerRenamed = mine != null && !JsonNode.DeepEquals(baseline["name"], mine["name"]);
+        if ((mine == null || callerRenamed) && !UnchangedSinceRead(baseline, theirs))
+            throw Conflict($"the name or sign-in details of the profile {Describe(baseline)} changed, so it cannot be {(mine == null ? "deleted" : "renamed")} from an older copy.");
 
         if (mine == null)
             return null; // the caller deleted it
@@ -1020,6 +1037,25 @@ public sealed class ProfileStore : IDisposable
 
         return true;
     }
+
+    /// <summary>
+    /// Whether a profile still has the name (case included), the creation time and every sign-in field the caller read.
+    /// Stricter than <see cref="SameProfile"/>, as the cached account fields count and a field set on one side only is a
+    /// difference. Used only for a delete or a rename.
+    /// </summary>
+    private static bool UnchangedSinceRead(JsonObject read, JsonObject now)
+        => JsonNode.DeepEquals(read["name"], now["name"])
+            && JsonNode.DeepEquals(read["createdAt"], now["createdAt"])
+            && !IdentityDiffers(read, now);
+
+    /// <summary>
+    /// Whether the file now has <paramref name="profile"/> unchanged under an index where the caller had read no such
+    /// profile. Two alike profiles the caller had already read do not count.
+    /// </summary>
+    private static bool MovedElsewhere(
+        JsonObject profile, Dictionary<int, JsonObject> baseProfiles, Dictionary<int, JsonObject> theirProfiles)
+        => theirProfiles.Any(p => UnchangedSinceRead(profile, p.Value)
+            && !(baseProfiles.TryGetValue(p.Key, out var read) && UnchangedSinceRead(profile, read)));
 
     /// <summary>
     /// Whether both collections have a profile at <paramref name="index"/> but not the same one by creation time. A

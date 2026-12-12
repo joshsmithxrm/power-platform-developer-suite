@@ -403,19 +403,50 @@ public sealed class ProfileStoreSharedFileSurfaceTests : IDisposable
         credentials.VerifyNoOtherCalls();
     }
 
-    /// <summary>The profile is replaced after the service checked it and before it saves. The store refuses the save.</summary>
+    /// <summary>
+    /// The profile is replaced, renamed or gets another cached account after the service checked it and before it saves.
+    /// The store refuses the save, so the cleanup of a delete never starts.
+    /// </summary>
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task AConfirmedChange_OfAProfileReplacedJustBeforeTheSave_IsRefused_AndTouchesNothing(bool delete)
+    [InlineData(true, "another account")]
+    [InlineData(true, "renamed")]
+    [InlineData(true, "account id changed")]
+    [InlineData(true, "account id recorded")]
+    [InlineData(true, "puid changed")]
+    [InlineData(true, "puid recorded")]
+    [InlineData(false, "another account")]
+    [InlineData(false, "renamed")]
+    [InlineData(false, "account id changed")]
+    [InlineData(false, "account id recorded")]
+    [InlineData(false, "puid changed")]
+    [InlineData(false, "puid recorded")]
+    public async Task AConfirmedChange_OfAProfileReplacedJustBeforeTheSave_IsRefused_AndTouchesNothing(
+        bool delete, string change)
     {
         await SeedDevAsync();
+        Action<ProfileCollection> edit = change switch
+        {
+            "another account" => c => ReplaceDev(c, Dev("app-2")),
+            "renamed" => c => c.GetByName("dev")!.Name = "production",
+            "account id changed" or "account id recorded" => c => c.GetByName("dev")!.HomeAccountId = "oid-2.tid-2",
+            "puid changed" or "puid recorded" => c => c.GetByName("dev")!.Puid = "puid-2",
+            _ => throw new ArgumentOutOfRangeException(nameof(change)),
+        };
+        if (change.EndsWith("changed", StringComparison.Ordinal))
+        {
+            await File.WriteAllBytesAsync(_path, await ContentAfterAsync(c =>
+            {
+                c.GetByName("dev")!.HomeAccountId = "oid-1.tid-1";
+                c.GetByName("dev")!.Puid = "puid-1";
+            }));
+        }
+
         using var store = new ProfileStore(_path);
         using var configs = new EnvironmentConfigStore(ConfigPath);
         var credentials = new Mock<ISecureCredentialStore>();
         var service = ServiceWithFakes(store, credentials, configs);
         var shown = (await service.GetProfilesAsync()).Single(p => p.Name == "dev");
-        var content = await ContentAfterAsync(c => ReplaceDev(c, Dev("app-2")));
+        var content = await ContentAfterAsync(edit);
         var configContent = await File.ReadAllBytesAsync(ConfigPath);
 
         var refreshes = 0;

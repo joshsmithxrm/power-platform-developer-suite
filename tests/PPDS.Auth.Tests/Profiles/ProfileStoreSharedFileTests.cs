@@ -589,6 +589,210 @@ public sealed class ProfileStoreSharedFileTests : IDisposable
     }
 
     /// <summary>
+    /// Seeds <c>one</c> (active), <c>two</c> and <c>three</c>. <c>two</c>, the profile under test, has a cached account
+    /// unless <paramref name="signedIn"/> is false.
+    /// </summary>
+    private async Task SeedThreeAsync(bool signedIn = true)
+    {
+        using var seed = new ProfileStore(_path);
+        var collection = new ProfileCollection();
+        collection.Add(new AuthProfile { Name = "one", Username = "one@contoso.com" });
+        collection.Add(new AuthProfile
+        {
+            Name = "two", ApplicationId = "app-two", TenantId = "tid-two",
+            HomeAccountId = signedIn ? "oid-two.tid-two" : null, Puid = signedIn ? "puid-two" : null,
+            CreatedAt = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero),
+            Environment = EnvironmentInfo.Create(DevUrl, "Dev")
+        });
+        collection.Add(new AuthProfile { Name = "three", Username = "three@contoso.com" });
+        await seed.SaveAsync(collection);
+    }
+
+    private static void DeleteOrRenameTwo(ProfileCollection collection, bool delete)
+    {
+        if (delete)
+            collection.RemoveByName("two").Should().BeTrue();
+        else
+            collection.GetByName("two")!.Name = "two-renamed";
+    }
+
+    private async Task SaveFromAnotherStoreAsync(Action<ProfileCollection> edit)
+    {
+        using var other = new ProfileStore(_path);
+        var collection = await other.LoadAsync();
+        edit(collection);
+        await other.SaveAsync(collection);
+    }
+
+    /// <summary>
+    /// A stale delete or rename of a profile whose name, creation time or sign-in fields another process has changed
+    /// since is refused and writes nothing. The cached account fields count, and so does a field that was empty before.
+    /// </summary>
+    [Theory]
+    [InlineData(true, "renamed")]
+    [InlineData(true, "renamed in case only")]
+    [InlineData(true, "account id changed")]
+    [InlineData(true, "puid changed")]
+    [InlineData(true, "account id recorded")]
+    [InlineData(true, "puid recorded")]
+    [InlineData(true, "application changed")]
+    [InlineData(true, "created again")]
+    [InlineData(false, "renamed")]
+    [InlineData(false, "renamed in case only")]
+    [InlineData(false, "account id changed")]
+    [InlineData(false, "puid changed")]
+    [InlineData(false, "account id recorded")]
+    [InlineData(false, "puid recorded")]
+    [InlineData(false, "application changed")]
+    [InlineData(false, "created again")]
+    public async Task AStaleDeleteOrRename_OfAProfileThatChangedMeanwhile_IsRefused_AndWritesNothing(bool delete, string change)
+    {
+        await SeedThreeAsync(signedIn: !change.EndsWith("recorded", StringComparison.Ordinal));
+        using var store = new ProfileStore(_path);
+        var stale = await store.LoadAsync();
+
+        await SaveFromAnotherStoreAsync(c =>
+        {
+            var two = c.GetByName("two")!;
+            switch (change)
+            {
+                case "renamed":
+                    two.Name = "production";
+                    break;
+                case "renamed in case only":
+                    two.Name = "TWO";
+                    break;
+                case "account id changed":
+                case "account id recorded":
+                    two.HomeAccountId = "oid-other.tid-other";
+                    break;
+                case "puid changed":
+                case "puid recorded":
+                    two.Puid = "puid-other";
+                    break;
+                case "application changed":
+                    two.ApplicationId = "app-other";
+                    break;
+                case "created again":
+                    var again = two.Clone();
+                    again.CreatedAt = two.CreatedAt.AddDays(1);
+                    c.RemoveByName("two").Should().BeTrue();
+                    c.Add(again);
+                    again.Index.Should().Be(2);
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(change));
+            }
+        });
+
+        var before = await File.ReadAllBytesAsync(_path);
+        DeleteOrRenameTwo(stale, delete);
+        (await FluentActions.Awaiting(() => store.SaveAsync(stale)).Should().ThrowAsync<ProfileConflictException>())
+            .Which.Message.Should().Contain("[2] two");
+        FluentActions.Invoking(() => store.Save(stale)).Should().Throw<ProfileConflictException>();
+
+        (await File.ReadAllBytesAsync(_path)).Should().Equal(before);
+    }
+
+    /// <summary>
+    /// A stale delete or rename still succeeds when another process changed something else. The file then holds that
+    /// change and the caller's.
+    /// </summary>
+    [Theory]
+    [InlineData(true, "nothing")]
+    [InlineData(true, "another profile")]
+    [InlineData(true, "a new profile")]
+    [InlineData(true, "environment")]
+    [InlineData(true, "last used")]
+    [InlineData(true, "active profile")]
+    [InlineData(false, "nothing")]
+    [InlineData(false, "another profile")]
+    [InlineData(false, "a new profile")]
+    [InlineData(false, "environment")]
+    [InlineData(false, "last used")]
+    [InlineData(false, "active profile")]
+    public async Task AStaleDeleteOrRename_KeepsAnUnrelatedChangeMadeMeanwhile(bool delete, string change)
+    {
+        await SeedThreeAsync();
+        using var store = new ProfileStore(_path);
+        var stale = await store.LoadAsync();
+
+        await SaveFromAnotherStoreAsync(c =>
+        {
+            switch (change)
+            {
+                case "nothing":
+                    break;
+                case "another profile":
+                    c.GetByName("one")!.Name = "one-renamed";
+                    c.GetByName("three")!.HomeAccountId = "oid-three.tid-three";
+                    break;
+                case "a new profile":
+                    c.Add(new AuthProfile { Name = "four", Username = "four@contoso.com" });
+                    break;
+                case "environment":
+                    c.GetByName("two")!.Environment = EnvironmentInfo.Create(ProdUrl, "Prod");
+                    break;
+                case "last used":
+                    c.GetByName("two")!.LastUsedAt = DateTimeOffset.UtcNow;
+                    break;
+                case "active profile":
+                    c.SetActiveByName("three");
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(change));
+            }
+        });
+
+        var expected = FileState();
+        DeleteOrRenameTwo(expected, delete);
+        DeleteOrRenameTwo(stale, delete);
+        await store.SaveAsync(stale);
+
+        JsonSerializer.Serialize(FileState()).Should().Be(JsonSerializer.Serialize(expected));
+    }
+
+    /// <summary>A profile another process deleted meanwhile. Deleting it again succeeds, and renaming it is refused.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AStaleDeleteOfAProfileAlreadyDeleted_Succeeds_AndAStaleRenameIsRefused(bool delete)
+    {
+        await SeedThreeAsync();
+        using var store = new ProfileStore(_path);
+        var stale = await store.LoadAsync();
+        await SaveFromAnotherStoreAsync(c => c.RemoveByName("two").Should().BeTrue());
+        var before = await File.ReadAllTextAsync(_path);
+
+        DeleteOrRenameTwo(stale, delete);
+        if (delete)
+            await store.SaveAsync(stale);
+        else
+            await FluentActions.Awaiting(() => store.SaveAsync(stale)).Should().ThrowAsync<ProfileConflictException>();
+
+        (await File.ReadAllTextAsync(_path)).Should().Be(before);
+    }
+
+    /// <summary>The file has the same profile under another index, so a stale delete must not report it as deleted.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AStaleDeleteOrRename_OfAProfileMovedToAnotherIndex_IsRefused(bool delete)
+    {
+        await SeedThreeAsync();
+        using var store = new ProfileStore(_path);
+        var stale = await store.LoadAsync();
+        await SaveFromAnotherStoreAsync(c => c.GetByName("two")!.Index = 7);
+        var before = await File.ReadAllBytesAsync(_path);
+
+        DeleteOrRenameTwo(stale, delete);
+        await FluentActions.Awaiting(() => store.SaveAsync(stale)).Should().ThrowAsync<ProfileConflictException>();
+
+        (await File.ReadAllBytesAsync(_path)).Should().Equal(before);
+        FileState().GetByIndex(7)!.Name.Should().Be("two");
+    }
+
+    /// <summary>
     /// A file that records the active profile by name only: reading it fills in the index in memory, which is not a
     /// selection, so a later unrelated save keeps a selection another process made meanwhile.
     /// </summary>

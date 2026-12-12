@@ -602,6 +602,18 @@ public sealed class InteractiveSessionProfileIdentityTests : IDisposable
         var other = Account("other", "carol@contoso.com");
         other.Environment!.Type = "Production";
         await _profiles.SeedProfilesAsync("dev", other, dev);
+
+        // The first profile added to a collection becomes the active one, so "dev" is selected here and saved.
+        var seeded = await _profiles.Store.LoadAsync();
+        seeded.SetActiveByName("dev");
+        await _profiles.Store.SaveAsync(seeded);
+        using (var fresh = new ProfileStore(_profiles.Store.FilePath))
+        {
+            var saved = await fresh.LoadAsync();
+            Assert.Equal("dev", saved.ActiveProfileName);
+            Assert.Equal(saved.GetByName("dev")!.Index, saved.ActiveProfileIndex);
+        }
+
         await _session.InitializeAsync();
         var tab = new ProfileBinding(onTheSessionsDefault ? null : "dev");
         var before = await PPDS.Cli.Tui.Dialogs.EnvironmentDetailsDialog.ConnectAsync(_session, Url, tab, CancellationToken.None);
