@@ -197,7 +197,8 @@ async function promptManualUrl(
     });
     if (!chosen) return undefined;
 
-    try { await daemon.envConfigSet({ environmentUrl: trimmed, profileName: chosen.profileName }); } catch { /* best-effort */ }
+    // env/config/set takes no profile: saved environments are keyed by URL alone.
+    try { await daemon.envConfigSet({ environmentUrl: trimmed }); } catch { /* best-effort */ }
     return { profileName: chosen.profileName, url: trimmed, displayName: trimmed, type: null };
 }
 

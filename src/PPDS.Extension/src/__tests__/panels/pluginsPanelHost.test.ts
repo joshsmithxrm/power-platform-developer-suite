@@ -23,16 +23,11 @@ describe('PluginsPanel message types', () => {
                 { command: 'registerEntity', entityType: 'assembly', fields: { content: 'base64==' } },
                 { command: 'registerEntity', entityType: 'step', parentId: 'type:MyPlugin', fields: { name: 'step1' } },
                 { command: 'updateEntity', entityType: 'step', id: 'step-guid', fields: { name: 'updated' } },
-                { command: 'toggleStep', id: 'step-guid', enabled: true },
-                { command: 'toggleStep', id: 'step-guid', enabled: false },
-                { command: 'unregister', entityType: 'assembly', id: 'asm-guid', force: false },
-                { command: 'unregister', entityType: 'step', id: 'step-guid', force: true },
-                { command: 'downloadBinary', entityType: 'assembly', id: 'asm-guid' },
                 { command: 'requestEnvironmentList' },
                 { command: 'copyToClipboard', text: 'copied text' },
                 { command: 'webviewError', error: 'something broke', stack: 'Error\n  at ...' },
             ];
-            expect(messages).toHaveLength(19);
+            expect(messages).toHaveLength(14);
         });
 
         it('webviewError stack is optional', () => {

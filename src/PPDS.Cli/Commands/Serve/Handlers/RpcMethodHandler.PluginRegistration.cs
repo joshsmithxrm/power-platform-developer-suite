@@ -203,12 +203,16 @@ public partial class RpcMethodHandler
 
     /// <summary>
     /// Registers or updates a plugin assembly from base64-encoded DLL content.
+    /// The assembly is upserted by <paramref name="name"/>. When <paramref name="id"/> is given, the
+    /// request updates that existing assembly only: it is refused before any write unless the name
+    /// resolves to exactly that one assembly, and refused when the assembly belongs to a package.
     /// </summary>
     [JsonRpcMethod("plugins/registerAssembly")]
     public async Task<PluginsRegisterResponse> PluginsRegisterAssemblyAsync(
         string name,
         string content,
         string? solutionName = null,
+        string? id = null,
         string? environmentUrl = null,
         string? profileName = null,
         CancellationToken cancellationToken = default)
@@ -217,16 +221,46 @@ public partial class RpcMethodHandler
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'name' parameter is required");
         if (string.IsNullOrWhiteSpace(content))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'content' parameter is required");
+        Guid? expectedId = null;
+        if (id is not null)
+        {
+            if (!Guid.TryParse(id, out var parsedId))
+                throw new RpcException(ErrorCodes.Validation.InvalidValue, "The 'id' parameter must be a valid GUID");
+            expectedId = parsedId;
+        }
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
             var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
+
+            if (expectedId is { } selectedId)
+                await EnsureNameResolvesToAssemblyAsync(registrationService, name, selectedId, ct);
 
             var bytes = Convert.FromBase64String(content);
             var assemblyId = await registrationService.UpsertAssemblyAsync(name, bytes, solutionName, ct);
 
             return new PluginsRegisterResponse { Id = assemblyId.ToString() };
         }, cancellationToken);
+    }
+
+    /// <summary>
+    /// Refuses an update of the assembly <paramref name="assemblyId"/> that the name-based upsert
+    /// would send elsewhere: the name must resolve (by the same lookup the upsert uses) to exactly
+    /// that assembly, and the assembly must not belong to a plug-in package.
+    /// </summary>
+    private static async Task EnsureNameResolvesToAssemblyAsync(
+        IPluginRegistrationService registrationService, string name, Guid assemblyId, CancellationToken ct)
+    {
+        var selected = await registrationService.GetAssemblyByIdAsync(assemblyId, ct)
+            ?? throw new RpcException(ErrorCodes.Operation.NotFound, $"Assembly '{assemblyId}' not found");
+        if (selected.PackageId.HasValue)
+            throw new RpcException(ErrorCodes.Operation.NotSupported,
+                $"Assembly '{selected.Name}' belongs to a plug-in package. Update the package instead.");
+
+        var sameName = await registrationService.ListAssembliesAsync(name, new PluginListOptions(IncludeMicrosoft: true), ct);
+        if (sameName.Count != 1 || sameName[0].Id != assemblyId)
+            throw new RpcException(ErrorCodes.Validation.InvalidValue,
+                $"The name '{name}' does not identify only the selected assembly ({sameName.Count} found with that name), so the update could reach another assembly. Nothing was changed.");
     }
 
     /// <summary>
@@ -541,16 +575,26 @@ public partial class RpcMethodHandler
         {
             var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
 
-            UnregisterResult result = type.ToLowerInvariant() switch
+            UnregisterResult result;
+            try
             {
-                "assembly" => await registrationService.UnregisterAssemblyAsync(entityId, force, ct),
-                "package" => await registrationService.UnregisterPackageAsync(entityId, force, ct),
-                "type" => await registrationService.UnregisterPluginTypeAsync(entityId, force, ct),
-                "step" => await registrationService.UnregisterStepAsync(entityId, force, ct),
-                "image" => await registrationService.UnregisterImageAsync(entityId, ct),
-                _ => throw new RpcException(ErrorCodes.Validation.InvalidArguments,
-                    $"Unknown type '{type}'. Valid values: assembly, package, type, step, image")
-            };
+                result = type.ToLowerInvariant() switch
+                {
+                    "assembly" => await registrationService.UnregisterAssemblyAsync(entityId, force, ct),
+                    "package" => await registrationService.UnregisterPackageAsync(entityId, force, ct),
+                    "type" => await registrationService.UnregisterPluginTypeAsync(entityId, force, ct),
+                    "step" => await registrationService.UnregisterStepAsync(entityId, force, ct),
+                    "image" => await registrationService.UnregisterImageAsync(entityId, ct),
+                    _ => throw new RpcException(ErrorCodes.Validation.InvalidArguments,
+                        $"Unknown type '{type}'. Valid values: assembly, package, type, step, image")
+                };
+            }
+            catch (PpdsException ex)
+            {
+                // A refusal (for example Plugin.HasChildren) keeps its code, so a client can word it
+                // for its own surface; otherwise SafeExecuteAsync reports it as an internal error.
+                throw MapPpdsToRpcException(ex);
+            }
 
             return new PluginsUnregisterResponse
             {
