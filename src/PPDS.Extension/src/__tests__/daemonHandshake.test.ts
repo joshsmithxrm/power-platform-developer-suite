@@ -77,7 +77,7 @@ vi.mock('fs', async (importOriginal) => {
 import * as vscode from 'vscode';
 import { spawn } from 'child_process';
 import { createMessageConnection } from 'vscode-jsonrpc/node';
-import { DaemonClient } from '../daemonClient.js';
+import { DaemonClient, RpcTimeoutError } from '../daemonClient.js';
 import {
     DAEMON_PROTOCOL_VERSION, DaemonDisposedError, DaemonIncompatibleError, DaemonStartupRefusedError,
     claimStartFailureReport, daemonStartFailureMessage, findOnPath,
@@ -735,6 +735,222 @@ describe('DaemonClient hands the callers of a replaced start-up to the replaceme
         expect(startups.map(startup => startup.dispose.mock.calls.length)).toEqual([1, 1]);
         expect(vi.getTimerCount()).toBe(0);
         expect(vscode.window.showErrorMessage).not.toHaveBeenCalled();
+    });
+
+    /** What a promise has come to so far, readable at any point of the fake clock. */
+    interface Tracked { state: 'pending' | 'resolved' | 'rejected'; value: unknown }
+
+    function track(promise: Promise<unknown>): Tracked {
+        const tracked: Tracked = { state: 'pending', value: undefined };
+        promise.then(
+            (value) => { tracked.state = 'resolved'; tracked.value = value; },
+            (err: unknown) => { tracked.state = 'rejected'; tracked.value = err; });
+        return tracked;
+    }
+
+    const states = (...all: Tracked[]): string[] => all.map(tracked => tracked.state);
+
+    const written = (): string[][] => startups.map(startup => startup.written);
+
+    describe.each(['request', 'activation'])('time limit of a waiting call, first start-up begun by the %s', (lead) => {
+        const unhandled = vi.fn();
+
+        beforeEach(() => {
+            unhandled.mockClear();
+            process.on('unhandledRejection', unhandled);
+        });
+
+        afterEach(async () => {
+            await flush();
+            process.off('unhandledRejection', unhandled);
+            expect(unhandled).not.toHaveBeenCalled();
+        });
+
+        /** Makes the call and the activation start() at 0s. The one named by `lead` begins the start-up and the other joins it. */
+        function begin(): { activation: Tracked; call: Tracked } {
+            if (lead === 'request') {
+                const call = track(client.authList());
+                return { call, activation: track(client.start()) };
+            }
+            const activation = track(client.start());
+            return { activation, call: track(client.authList()) };
+        }
+
+        it('adopts a replacement accepted after the call\'s own 15s', async () => {
+            const { activation, call } = begin();
+            await vi.advanceTimersByTimeAsync(14_000);
+            const restart = track(client.restart());
+
+            await vi.advanceTimersByTimeAsync(1_000);
+            expect(states(activation, call, restart)).toEqual(['pending', 'pending', 'pending']);
+            expect(vi.getTimerCount()).toBe(1); // the replacement's start-up timeout
+
+            await vi.advanceTimersByTimeAsync(1_000);
+            expect(written()).toEqual([['daemon/hello'], ['daemon/hello']]);
+            startups[1].hello.resolve(helloResult(DAEMON_PROTOCOL_VERSION));
+            await flush();
+
+            expect(states(activation, call, restart)).toEqual(['resolved', 'resolved', 'resolved']);
+            expect(call.value).toEqual({ profiles: [] });
+            expect(written()).toEqual([['daemon/hello'], ['daemon/hello', 'auth/list']]);
+            expect(spawn).toHaveBeenCalledTimes(2);
+            expect(vi.getTimerCount()).toBe(1); // the heartbeat
+            client.dispose();
+            expect(vi.getTimerCount()).toBe(0);
+        });
+
+        it('adopts a replacement refused after the call\'s own 15s', async () => {
+            const { activation, call } = begin();
+            await vi.advanceTimersByTimeAsync(14_000);
+            const restart = track(client.restart());
+
+            await vi.advanceTimersByTimeAsync(2_000);
+            expect(states(activation, call, restart)).toEqual(['pending', 'pending', 'pending']);
+            startups[1].hello.resolve(helloResult(DAEMON_PROTOCOL_VERSION - 1));
+            await flush();
+
+            expect(states(activation, call, restart)).toEqual(['rejected', 'rejected', 'rejected']);
+            expect(restart.value).toBeInstanceOf(DaemonIncompatibleError);
+            expect(activation.value).toBe(restart.value);
+            expect(call.value).toBe(restart.value);
+            expect(written()).toEqual([['daemon/hello'], ['daemon/hello']]);
+            expect(spawn).toHaveBeenCalledTimes(2);
+            expect(vi.getTimerCount()).toBe(0);
+        });
+
+        it('ends with the start-up timeout of a silent replacement, 30s after the restart', async () => {
+            const { activation, call } = begin();
+            await vi.advanceTimersByTimeAsync(14_000);
+            const restart = track(client.restart());
+
+            for (const step of [1_000, 15_000, 13_999]) { // to 15s, 30s and 43.999s
+                await vi.advanceTimersByTimeAsync(step);
+                expect(states(activation, call, restart)).toEqual(['pending', 'pending', 'pending']);
+            }
+            await vi.advanceTimersByTimeAsync(1);
+
+            expect(states(activation, call, restart)).toEqual(['rejected', 'rejected', 'rejected']);
+            expect((restart.value as Error).message).toBe('Daemon startup timed out after 30s');
+            expect(activation.value).toBe(restart.value);
+            expect(call.value).toBe(restart.value);
+            expect(written()).toEqual([['daemon/hello'], ['daemon/hello']]);
+            expect(spawn).toHaveBeenCalledTimes(2);
+            expect(vi.getTimerCount()).toBe(0);
+        });
+
+        it('lifts the limit inside a restart at 14,999ms', async () => {
+            const { activation, call } = begin();
+            await vi.advanceTimersByTimeAsync(14_999);
+            expect(vi.getTimerCount()).toBe(2); // the start-up timeout and the call's limit
+
+            const restart = track(client.restart());
+            expect(vi.getTimerCount()).toBe(1); // the replacement's start-up timeout
+
+            await vi.advanceTimersByTimeAsync(1);
+            expect(states(activation, call, restart)).toEqual(['pending', 'pending', 'pending']);
+            startups[1].hello.resolve(helloResult(DAEMON_PROTOCOL_VERSION));
+            await flush();
+
+            expect(states(activation, call, restart)).toEqual(['resolved', 'resolved', 'resolved']);
+            expect(written()).toEqual([['daemon/hello'], ['daemon/hello', 'auth/list']]);
+            expect(spawn).toHaveBeenCalledTimes(2);
+        });
+
+        it('lifts the limit again for every restart, also for a call that joined the replacement', async () => {
+            const { activation, call } = begin();
+            await vi.advanceTimersByTimeAsync(14_000);
+            const firstRestart = track(client.restart());
+            const later = track(client.authList());
+            await vi.advanceTimersByTimeAsync(14_000);
+            const secondRestart = track(client.restart());
+
+            await vi.advanceTimersByTimeAsync(16_000); // to 44s, when the first replacement would have timed out
+            expect(states(activation, call, firstRestart, later, secondRestart)).toEqual(Array(5).fill('pending'));
+            startups[2].hello.resolve(helloResult(DAEMON_PROTOCOL_VERSION));
+            await flush();
+
+            expect(states(activation, call, firstRestart, later, secondRestart)).toEqual(Array(5).fill('resolved'));
+            expect(written()).toEqual([['daemon/hello'], ['daemon/hello'], ['daemon/hello', 'auth/list', 'auth/list']]);
+            expect(spawn).toHaveBeenCalledTimes(3);
+            expect(vi.getTimerCount()).toBe(1); // the heartbeat
+        });
+
+        it('leaves no timer when the client is disposed after the call\'s own 15s', async () => {
+            const { activation, call } = begin();
+            await vi.advanceTimersByTimeAsync(14_000);
+            const restart = track(client.restart());
+            const later = track(client.authList());
+            await vi.advanceTimersByTimeAsync(2_000);
+            expect(states(activation, call, restart, later)).toEqual(Array(4).fill('pending'));
+
+            client.dispose();
+            await flush();
+
+            expect(vi.getTimerCount()).toBe(0);
+            expect(states(activation, call, restart, later)).toEqual(Array(4).fill('rejected'));
+            expect(restart.value).toBeInstanceOf(DaemonDisposedError);
+            for (const other of [activation, call, later]) expect(other.value).toBe(restart.value);
+            expect(written()).toEqual([['daemon/hello'], ['daemon/hello']]);
+            expect(spawn).toHaveBeenCalledTimes(2);
+            expect(client.state).toBe('stopped');
+        });
+
+        it('keeps the 15s limit without a restart', async () => {
+            const { activation, call } = begin();
+            await vi.advanceTimersByTimeAsync(14_999);
+            expect(call.state).toBe('pending');
+            await vi.advanceTimersByTimeAsync(1);
+
+            expect(call.state).toBe('rejected');
+            expect(call.value).toBeInstanceOf(RpcTimeoutError);
+            expect((call.value as Error).message).toBe('ensureConnected timed out after 15000ms');
+            expect(activation.state).toBe('pending');
+            expect(vi.getTimerCount()).toBe(1); // the start-up timeout
+
+            await vi.advanceTimersByTimeAsync(15_000);
+            expect(activation.state).toBe('rejected');
+            expect((activation.value as Error).message).toBe('Daemon startup timed out after 30s');
+            expect(written()).toEqual([['daemon/hello']]);
+            expect(spawn).toHaveBeenCalledTimes(1);
+            expect(vi.getTimerCount()).toBe(0);
+        });
+
+        it('keeps a timeout that came before the restart', async () => {
+            const { activation, call } = begin();
+            await vi.advanceTimersByTimeAsync(15_000);
+            const restart = track(client.restart());
+            startups[1].hello.resolve(helloResult(DAEMON_PROTOCOL_VERSION));
+            await flush();
+
+            expect(call.state).toBe('rejected');
+            expect(call.value).toBeInstanceOf(RpcTimeoutError);
+            expect(states(activation, restart)).toEqual(['resolved', 'resolved']);
+            expect(written()).toEqual([['daemon/hello'], ['daemon/hello']]); // the call that timed out is never sent
+            expect(spawn).toHaveBeenCalledTimes(2);
+            expect(vi.getTimerCount()).toBe(1); // the heartbeat
+        });
+
+        it('gives a call made after the restart its own 15s limit', async () => {
+            const { activation } = begin();
+            await vi.advanceTimersByTimeAsync(14_000);
+            const restart = track(client.restart());
+            const later = track(client.authList());
+
+            await vi.advanceTimersByTimeAsync(14_999);
+            expect(later.state).toBe('pending');
+            await vi.advanceTimersByTimeAsync(1);
+
+            expect(later.state).toBe('rejected');
+            expect(later.value).toBeInstanceOf(RpcTimeoutError);
+            expect(states(activation, restart)).toEqual(['pending', 'pending']);
+            expect(vi.getTimerCount()).toBe(1); // the replacement's start-up timeout
+
+            await vi.advanceTimersByTimeAsync(15_000);
+            expect(states(activation, restart)).toEqual(['rejected', 'rejected']);
+            expect(written()).toEqual([['daemon/hello'], ['daemon/hello']]);
+            expect(spawn).toHaveBeenCalledTimes(2);
+            expect(vi.getTimerCount()).toBe(0);
+        });
     });
 });
 

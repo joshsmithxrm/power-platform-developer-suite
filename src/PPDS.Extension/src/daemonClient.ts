@@ -198,10 +198,17 @@ export class RpcTimeoutError extends Error {
     }
 }
 
-export function withRpcTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+/** `onTimer` receives the timer, so its owner can clear it early and leave only `promise` to settle the result. */
+export function withRpcTimeout<T>(
+    promise: Promise<T>,
+    timeoutMs: number,
+    label: string,
+    onTimer?: (timer: ReturnType<typeof setTimeout>) => void
+): Promise<T> {
     let timer: ReturnType<typeof setTimeout>;
     const timeoutPromise = new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new RpcTimeoutError(label, timeoutMs)), timeoutMs);
+        onTimer?.(timer);
     });
     return Promise.race([promise, timeoutPromise]).finally(() => clearTimeout(timer!));
 }
@@ -288,6 +295,9 @@ class StartupAttempt {
     private resolveOutcome!: (replacement: Promise<void> | undefined) => void;
     private rejectOutcome!: (err: unknown) => void;
     private _open = true;
+    private _superseded = false;
+    /** The timers of the callers in {@link waitFor}. Clearing one that already fired or was cleared does nothing. */
+    private readonly waitTimers: Array<ReturnType<typeof setTimeout>> = [];
 
     constructor() {
         this.outcome = new Promise<void>((resolve, reject) => {
@@ -310,6 +320,21 @@ class StartupAttempt {
     succeed(): void { this.resolveOutcome(undefined); }
 
     fail(err: unknown): void { this.rejectOutcome(err); }
+
+    /**
+     * Waits for the outcome, at most `timeoutMs` while this start-up is the current one. Once it is superseded
+     * that limit no longer applies, and the start-up timeout of the replacement bounds the wait (#2099).
+     */
+    waitFor(timeoutMs: number, label: string): Promise<void> {
+        if (this._superseded) return this.outcome;
+        return withRpcTimeout(this.outcome, timeoutMs, label, timer => { this.waitTimers.push(timer); });
+    }
+
+    /** Marks the start-up as replaced and lifts the time limit of every caller still in {@link waitFor}. */
+    supersede(): void {
+        this._superseded = true;
+        for (const timer of this.waitTimers) clearTimeout(timer);
+    }
 
     /** Hands the callers on to the start-up that replaced this one. */
     follow(replacement: Promise<void>): void { this.resolveOutcome(replacement); }
@@ -485,13 +510,17 @@ export class DaemonClient implements vscode.Disposable {
         if (this.connection) {
             return Promise.resolve(); // Already running and accepted
         }
-        if (this.startup) {
-            return this.startup.outcome;
-        }
+        return this.joinStartup().outcome;
+    }
+
+    /** Returns the start-up in flight, or begins one. Throws {@link DaemonDisposedError} once the client is disposed. */
+    private joinStartup(): StartupAttempt {
+        if (this._disposed) throw new DaemonDisposedError();
+        if (this.startup) return this.startup;
         const attempt = new StartupAttempt();
         this.startup = attempt;
         this.runStartup(attempt);
-        return attempt.outcome;
+        return attempt;
     }
 
     /**
@@ -1923,6 +1952,8 @@ export class DaemonClient implements vscode.Disposable {
      * Ensures the daemon is connected, starting it if necessary.
      * This provides auto-reconnect: if the daemon process dies, the next
      * RPC call will restart it since the exit handler sets connection to null.
+     * The wait is limited to CONNECT_TIMEOUT_MS unless {@link restart} replaces the awaited start-up before
+     * that. The call then gets the replacement's outcome and begins no start-up of its own (#2099).
      */
     private async ensureConnected(): Promise<void> {
         if (this._disposed) throw new DaemonDisposedError();
@@ -1930,16 +1961,16 @@ export class DaemonClient implements vscode.Disposable {
         // Joins a start-up already in flight (from activation's start(), restart() or another call), so a
         // request made during the daemon/hello handshake waits for it and is never sent to a refused daemon.
         if (this.startup) {
-            await withRpcTimeout(this.start(), DaemonClient.CONNECT_TIMEOUT_MS, 'ensureConnected');
+            await this.startup.waitFor(DaemonClient.CONNECT_TIMEOUT_MS, 'ensureConnected');
             return;
         }
         const wasConnectedBefore = this._state === 'error';
         this.setState('reconnecting');
-        const starting = this.start();
+        const starting = this.joinStartup();
         if (wasConnectedBefore) {
-            starting.then(() => this._onDidReconnect.fire(), () => undefined);
+            starting.outcome.then(() => this._onDidReconnect.fire(), () => undefined);
         }
-        await withRpcTimeout(starting, DaemonClient.CONNECT_TIMEOUT_MS, 'ensureConnected');
+        await starting.waitFor(DaemonClient.CONNECT_TIMEOUT_MS, 'ensureConnected');
     }
 
     /**
@@ -1999,8 +2030,10 @@ export class DaemonClient implements vscode.Disposable {
         this._refusal = undefined;
         // Drop a start-up still waiting for daemon/hello before the new one begins. Its connection and process
         // go now, not when its timeout or exit comes, and its callers get the outcome of the new one (#2099).
+        // It is marked first, so the time limit its callers had on it cannot end their wait for the new one.
         const dropped = this.startup;
         this.startup = null;
+        dropped?.supersede();
         if (dropped) this.abandonStartup(dropped);
         this.releaseDaemon();
         const replacement = this.start();
