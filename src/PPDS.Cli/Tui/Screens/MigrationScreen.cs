@@ -30,9 +30,9 @@ internal sealed class MigrationScreen : TuiScreenBase, ITuiStateCapture<Migratio
 
     /// <summary>
     /// Label of the "resolve external lookups" box. The importer does not resolve lookups through the target,
-    /// so the box has no effect; when checked, the import reports that as a warning (#2060).
+    /// so the box has no effect. When it is checked, the import reports that as one warning (#2060).
     /// </summary>
-    internal const string ResolveLookupsCheckBoxLabel = "Resolve lookups (no effect)";
+    internal const string ResolveLookupsCheckBoxLabel = "Resolve external lookups (not implemented, no effect)";
     private readonly CheckBox _skipUnresolvedLookupsCheckBox;
     private readonly CheckBox _impersonateOwnersCheckBox;
     private readonly CheckBox _continueOnErrorCheckBox;
@@ -123,7 +123,8 @@ internal sealed class MigrationScreen : TuiScreenBase, ITuiStateCapture<Migratio
         _skipUnresolvedLookupsCheckBox = new CheckBox("Skip unresolved lookups") { X = 1, Y = 5, TabStop = true };
         _impersonateOwnersCheckBox = new CheckBox("Im_personate owners") { X = 1, Y = 6, TabStop = true };
         _continueOnErrorCheckBox = new CheckBox("Continue on error", true) { X = 1, Y = 7, TabStop = true };
-        _skipMissingColumnsCheckBox = new CheckBox("Skip missing columns") { X = 40, Y = 4, TabStop = true };
+        // On row 5 because the resolve lookups label on row 4 extends past column 40.
+        _skipMissingColumnsCheckBox = new CheckBox("Skip missing columns") { X = 40, Y = 5, TabStop = true };
 
         // QA-IMP-5: Description label shown in export mode to fill the empty space below the two fields.
         _exportDescriptionLabel = new Label(

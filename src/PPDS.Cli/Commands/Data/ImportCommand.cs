@@ -77,7 +77,7 @@ public static class ImportCommand
 
         var resolveLookupsOption = new Option<bool>("--resolve-lookups")
         {
-            Description = "Not supported; has no effect. A lookup to a record not in the data is sent with its source ID whether or not this is passed; the import prints a warning when it is",
+            Description = "Currently has no effect. Lookups to records outside the imported data are not resolved by name and are handled by the other import rules exactly as if this option were not set. The import reports a warning when it is passed",
             DefaultValueFactory = _ => false
         };
 

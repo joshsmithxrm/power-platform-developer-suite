@@ -325,8 +325,8 @@ namespace PPDS.Migration.Import
         }
 
         /// <summary>
-        /// <see cref="ImportOptions.ResolveExternalLookups"/> is not supported: nothing in the import resolves a
-        /// lookup through the target. When it is set, say so once instead of ignoring it silently (#2060).
+        /// <see cref="ImportOptions.ResolveExternalLookups"/> is accepted but has no effect. When it is set, say so
+        /// once per import instead of ignoring it silently. Filtering, mapping and deferral do not read it (#2060).
         /// </summary>
         private static void ReportResolveExternalLookupsNotSupported(
             ImportOptions options,
@@ -339,8 +339,9 @@ namespace PPDS.Migration.Import
             }
 
             const string message =
-                "Resolving external lookups is not supported and has no effect: a lookup to a record " +
-                "that is not in the data is sent with its source ID, as without the option.";
+                "--resolve-lookups currently has no effect. Lookups to records outside the imported data are " +
+                "not resolved by name and are handled by the other import rules exactly as if this option " +
+                "were not set.";
 
             warnings.AddWarning(new ImportWarning
             {

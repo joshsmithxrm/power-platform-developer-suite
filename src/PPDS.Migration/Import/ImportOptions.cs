@@ -154,15 +154,15 @@ namespace PPDS.Migration.Import
         public ImportOutputManager? OutputManager { get; set; }
 
         /// <summary>
-        /// Gets or sets whether to resolve lookups to records not in the data by querying the target
-        /// environment. Not supported: the importer does not resolve lookups through the target, so
-        /// this setting changes nothing that is sent.
+        /// Gets or sets whether to resolve lookups to records outside the imported data by querying the
+        /// target environment. This setting is accepted but currently has no effect.
         /// Default: false
         /// </summary>
         /// <remarks>
         /// When true, the import adds one <see cref="Progress.ImportWarningCodes.ResolveExternalLookupsNotSupported"/>
-        /// warning to <see cref="ImportResult.Warnings"/> and reports it as progress, and then runs exactly as
-        /// it does when false: a lookup to a record that is not in the data is sent with its source ID.
+        /// warning to <see cref="ImportResult.Warnings"/> and reports it once as progress. Lookups to records
+        /// outside the imported data are not resolved by name and are handled by the other import rules
+        /// (such as filtering, mapping and deferral) exactly as when this is false.
         /// </remarks>
         public bool ResolveExternalLookups { get; set; } = false;
 
