@@ -155,7 +155,7 @@ public partial class RpcMethodHandler
     public async Task<PluginTracesDeleteResponse> PluginTracesDeleteAsync(
         string[]? ids = null,
         int? olderThanDays = null,
-        TraceFilterDto? filter = null,
+        TraceDeleteFilterDto? filter = null,
         string? environmentUrl = null,
         string? profileName = null,
         CancellationToken cancellationToken = default)
@@ -171,16 +171,25 @@ public partial class RpcMethodHandler
         // Checked before connecting: 0, a negative number or more than the maximum is refused with
         // Validation.InvalidValue (a value too large for a TimeSpan included).
         TimeSpan? olderThan = null;
-        if (olderThanDays != null)
+        PluginTraceFilter? deleteFilter = null;
+        try
         {
-            try
+            if (olderThanDays != null)
             {
                 olderThan = PluginTraceAge.FromDays(olderThanDays.Value);
             }
-            catch (PpdsException ex)
+
+            // A filter value that cannot be read, or a filter that restricts nothing, is refused
+            // before connecting, naming the field; nothing is deleted.
+            if (filter != null)
             {
-                throw MapPpdsToRpcException(ex);
+                deleteFilter = MapTraceFilterForDelete(filter);
+                PluginTraceDeleteFilter.EnsureRestricts(deleteFilter, DateTime.UtcNow);
             }
+        }
+        catch (PpdsException ex)
+        {
+            throw MapPpdsToRpcException(ex);
         }
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
@@ -210,8 +219,7 @@ public partial class RpcMethodHandler
             }
             else
             {
-                var domainFilter = MapTraceFilterFromDto(filter) ?? new PluginTraceFilter();
-                deletedCount = await traceService.DeleteByFilterAsync(domainFilter, cancellationToken: ct);
+                deletedCount = await traceService.DeleteByFilterAsync(deleteFilter!, cancellationToken: ct);
             }
 
             return new PluginTracesDeleteResponse
@@ -305,6 +313,61 @@ public partial class RpcMethodHandler
             CreatedAfter = dto.StartDate != null && DateTime.TryParse(dto.StartDate, null, System.Globalization.DateTimeStyles.RoundtripKind, out var startDate) ? startDate : null,
             CreatedBefore = dto.EndDate != null && DateTime.TryParse(dto.EndDate, null, System.Globalization.DateTimeStyles.RoundtripKind, out var endDate) ? endDate : null
         };
+    }
+
+    /// <summary>
+    /// The filter of a delete, read strictly; nothing the caller supplied is dropped, which would widen
+    /// the delete. A property the filter does not declare, or gives more than once, is refused naming
+    /// it. A string criterion
+    /// (type name, message name, primary entity, mode, start date, end date, correlation id) that is
+    /// present must be readable: empty, whitespace or unreadable is refused naming the field; omitted
+    /// (or JSON <c>null</c>, which binds the same) is absent. Dates, mode and correlation id are read by
+    /// the shared parsers in <see cref="PluginTraceDeleteFilter"/>.
+    /// </summary>
+    private static PluginTraceFilter MapTraceFilterForDelete(TraceDeleteFilterDto dto)
+    {
+        if (dto.RepeatedProperties is { Count: > 0 } repeated)
+        {
+            throw new PpdsValidationException(repeated.Select(k => new ValidationError("filter." + k,
+                $"The filter gives filter.{k} more than once; nothing was deleted. Give each property once.")));
+        }
+
+        if (dto.UnrecognisedProperties is { Count: > 0 } unrecognised)
+        {
+            throw new PpdsValidationException(unrecognised.Keys
+                .OrderBy(k => k, StringComparer.Ordinal)
+                .Select(k => new ValidationError("filter." + k,
+                    $"The filter has a property this delete does not recognise (filter.{k}); nothing was deleted. " +
+                    "Recognised: typeName, messageName, primaryEntity, mode, hasException, correlationId, minDurationMs, startDate, endDate.")));
+        }
+
+        const string mode = "filter.mode", correlationId = "filter.correlationId",
+            startDate = "filter.startDate", endDate = "filter.endDate";
+
+        return new PluginTraceFilter
+        {
+            TypeName = Typed(dto.TypeName, "filter.typeName"),
+            MessageName = Typed(dto.MessageName, "filter.messageName"),
+            PrimaryEntity = Typed(dto.PrimaryEntity, "filter.primaryEntity"),
+            Mode = Typed(dto.Mode, mode) is { } m ? PluginTraceDeleteFilter.ParseMode(m, mode) : null,
+            HasException = dto.HasException,
+            CorrelationId = Typed(dto.CorrelationId, correlationId) is { } c
+                ? PluginTraceDeleteFilter.ParseCorrelationId(c, correlationId) : null,
+            MinDurationMs = dto.MinDurationMs,
+            CreatedAfter = Typed(dto.StartDate, startDate) is { } s ? PluginTraceDeleteFilter.ParseInstant(s, startDate) : null,
+            CreatedBefore = Typed(dto.EndDate, endDate) is { } e ? PluginTraceDeleteFilter.ParseInstant(e, endDate) : null
+        };
+
+        static string? Typed(string? value, string field)
+        {
+            if (value == null) return null;
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                throw new PpdsValidationException(field,
+                    $"The filter's {field} is empty; nothing was deleted. Leave it out to not filter by it, or give a value.");
+            }
+            return value;
+        }
     }
 
     private static PluginTraceInfoDto MapTraceInfoToDto(PluginTraceInfo trace)
@@ -601,6 +664,82 @@ public class TraceFilterDto
     [JsonPropertyName("endDate")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? EndDate { get; set; }
+}
+
+/// <summary>
+/// The filter of <c>pluginTraces/delete</c>: the same properties as <see cref="TraceFilterDto"/>, plus
+/// every property it does not declare, kept so the delete can refuse it naming it (a misspelt
+/// criterion would otherwise be discarded and the delete would be broader than asked).
+/// <c>pluginTraces/list</c> keeps <see cref="TraceFilterDto"/>, which ignores them. It is read by
+/// <see cref="TraceDeleteFilterDtoConverter"/>, which also records a property name given more than once
+/// (JSON binding keeps only the last value, which would drop the earlier condition).
+/// </summary>
+[JsonConverter(typeof(TraceDeleteFilterDtoConverter))]
+public class TraceDeleteFilterDto : TraceFilterDto
+{
+    /// <summary>Properties of the request's filter that this type does not declare.</summary>
+    [JsonExtensionData]
+    public Dictionary<string, System.Text.Json.JsonElement>? UnrecognisedProperties { get; set; }
+
+    /// <summary>Property names the request's filter gives more than once, in the order first repeated.</summary>
+    [JsonIgnore]
+    public IReadOnlyList<string>? RepeatedProperties { get; set; }
+}
+
+/// <summary>
+/// Reads the delete's filter from the raw JSON object, so that a property name given more than once is
+/// seen (and refused by the handler) instead of being bound last-wins. Everything else binds exactly as
+/// <see cref="TraceFilterDto"/> plus extension data would, with the same serializer options.
+/// </summary>
+public sealed class TraceDeleteFilterDtoConverter : JsonConverter<TraceDeleteFilterDto>
+{
+    /// <inheritdoc />
+    public override TraceDeleteFilterDto Read(ref System.Text.Json.Utf8JsonReader reader, Type typeToConvert, System.Text.Json.JsonSerializerOptions options)
+    {
+        using var document = System.Text.Json.JsonDocument.ParseValue(ref reader);
+        var root = document.RootElement;
+        if (root.ValueKind != System.Text.Json.JsonValueKind.Object)
+        {
+            throw new System.Text.Json.JsonException("The filter must be a JSON object.");
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var repeated = new List<string>();
+        foreach (var property in root.EnumerateObject())
+        {
+            if (!seen.Add(property.Name) && !repeated.Contains(property.Name, StringComparer.Ordinal))
+            {
+                repeated.Add(property.Name);
+            }
+        }
+
+        var shape = System.Text.Json.JsonSerializer.Deserialize<Shape>(root.GetRawText(), options)!;
+        return new TraceDeleteFilterDto
+        {
+            TypeName = shape.TypeName,
+            MessageName = shape.MessageName,
+            PrimaryEntity = shape.PrimaryEntity,
+            Mode = shape.Mode,
+            HasException = shape.HasException,
+            CorrelationId = shape.CorrelationId,
+            MinDurationMs = shape.MinDurationMs,
+            StartDate = shape.StartDate,
+            EndDate = shape.EndDate,
+            UnrecognisedProperties = shape.Unrecognised,
+            RepeatedProperties = repeated.Count > 0 ? repeated : null,
+        };
+    }
+
+    /// <inheritdoc />
+    public override void Write(System.Text.Json.Utf8JsonWriter writer, TraceDeleteFilterDto value, System.Text.Json.JsonSerializerOptions options)
+        => System.Text.Json.JsonSerializer.Serialize<TraceFilterDto>(writer, value, options);
+
+    // The declared properties plus extension data, without this converter.
+    private sealed class Shape : TraceFilterDto
+    {
+        [JsonExtensionData]
+        public Dictionary<string, System.Text.Json.JsonElement>? Unrecognised { get; set; }
+    }
 }
 
 // ── Metadata DTOs ────────────────────────────────────────────────────────
