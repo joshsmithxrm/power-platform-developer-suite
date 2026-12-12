@@ -6,6 +6,12 @@ never changes outcomes: its own errors are swallowed, counted, and reported as
 ``status=disqualified``. A report without an ``end status=complete`` row must
 not be used as evidence.
 
+Nested runs are recognised by a process-wide latch, an inherited sentinel,
+``PYTEST_CURRENT_TEST`` and the interpreter's original arguments. A subprocess
+started during collection, when ``PYTEST_CURRENT_TEST`` is absent, relies on the
+inherited sentinel. Its silence is therefore not guaranteed if the environment
+is scrubbed, or if the parent was ineligible or could never write the sentinel.
+
 Rows start with ``ppdst``; durations are integer microseconds:
 
 * ``N`` node, ``M`` module: pytest's setup/call/teardown durations.
@@ -71,16 +77,27 @@ def should_observe(environ, platform, args, addopts=()):
     """Return whether this is the outer, dedicated CI invocation.
 
     ``args`` omits options added by the environment or the config file, so any
-    such option is rejected separately.
+    such option is rejected separately. ``PYTEST_CURRENT_TEST``, even if empty,
+    means that a test of another pytest run started this one.
     """
     return (
         platform.startswith("linux")
         and SENTINEL not in environ
+        and "PYTEST_CURRENT_TEST" not in environ
         and all(environ.get(key) == value for key, value in REQUIRED_ENV.items())
         and tuple(args) == REQUIRED_ARGS
         and not environ.get("PYTEST_ADDOPTS", "").strip()
         and not addopts
     )
+
+
+def _has_required_command():
+    """Return whether this interpreter itself was started with the CI arguments.
+
+    This rejects eligible in-process runs inside any other command.
+    """
+    command = getattr(sys, "orig_argv", ())
+    return tuple(command[-len(REQUIRED_ARGS) :]) == REQUIRED_ARGS
 
 
 def _mark_active():
@@ -102,8 +119,10 @@ def activate(config):
     """Register the observer if this run opted in and nested runs are silenced."""
     global _latched
     args = config.invocation_params.args
-    if _latched or not should_observe(
-        os.environ, sys.platform, args, config.getini("addopts")
+    if (
+        _latched
+        or not _has_required_command()
+        or not should_observe(os.environ, sys.platform, args, config.getini("addopts"))
     ):
         return
     # Nested runs stay blocked until the session ends, even if a step below fails.

@@ -290,6 +290,10 @@ writes = []
 def faulty_set_item(self, key, value):
     if key == SENTINEL:
         writes.append(value)
+        if FAULT == "write-always-raises":
+            raise OSError("hunter2")
+        if FAULT == "write-always-ignored":
+            return
         if len(writes) == 1 and FAULT == "write-raises":
             raise OSError("hunter2")
         if len(writes) == 1 and FAULT == "write-ignored":
@@ -390,6 +394,8 @@ def assert_private(result):
         ("linux", {"GITHUB_JOB": "build"}, ("tests/", "-q"), False),
         ("linux", {"PPDS_DIFF_REQUIRE": "0"}, ("tests/", "-q"), False),
         ("linux", {timing.SENTINEL: "1"}, ("tests/", "-q"), False),
+        ("linux", {"PYTEST_CURRENT_TEST": ""}, ("tests/", "-q"), False),
+        ("linux", {"PYTEST_CURRENT_TEST": "x (call)"}, ("tests/", "-q"), False),
         ("linux", {"PYTEST_ADDOPTS": ""}, ("tests/", "-q"), True),
         ("linux", {"PYTEST_ADDOPTS": "-k smoke"}, ("tests/", "-q"), False),
         ("linux", {}, ("tests", "-q"), False),
@@ -490,6 +496,55 @@ def test_nested_runs_stay_silent(tmp_path):
 
 
 @linux_only
+def test_nested_runs_of_an_unobserved_parent_stay_silent(tmp_path):
+    root = make_suite(tmp_path, {"test_nested.py": NESTED})
+    command = (*PYTEST, "tests", "-q")
+    result = run(root, command=command)
+
+    assert visible(result) == visible(run(root, command=command, GITHUB_JOB="other"))
+    assert result.returncode == 0, result.stdout
+    assert "2 passed" in result.stdout
+    assert report_lines(result) == []
+
+
+@linux_only
+@pytest.mark.parametrize(
+    ("statement", "tail", "reports"),
+    [
+        # The control shows that only the original arguments make the difference.
+        ("pass", ("tests/", "-q"), 1),
+        ("pass", (), 0),
+        ("pass", ("tests", "-q"), 0),
+        ("pass", ("tests/", "-q", "-x"), 0),
+        ("del sys.orig_argv", ("tests/", "-q"), 0),
+    ],
+)
+def test_original_arguments_must_match(tmp_path, statement, tail, reports):
+    driver = (
+        "import sys, pytest\n"
+        f"{statement}\n"
+        "raise SystemExit(int(pytest.main(['tests/', '-q'])))\n"
+    )
+    root = make_suite(tmp_path, {"test_ok.py": "def test_ok(): pass\n"})
+    result = run(root, command=(sys.executable, "-c", driver, *tail))
+
+    assert result.returncode == 0
+    assert "1 passed" in result.stdout
+    assert len(rows(result, "begin")) == len(rows(result, "end")) == reports
+
+
+@linux_only
+@pytest.mark.parametrize("value", ["", "tests/test_outer.py::test_outer (call)"])
+def test_inherited_pytest_context_is_not_observed(tmp_path, value):
+    root = make_suite(tmp_path, {"test_ok.py": "def test_ok(): pass\n"})
+    result = run(root, PYTEST_CURRENT_TEST=value)
+
+    assert result.returncode == 0
+    assert "1 passed" in result.stdout
+    assert report_lines(result) == []
+
+
+@linux_only
 def test_sentinel_is_set_for_the_run_and_then_removed(tmp_path):
     check = f"import os\ndef test_set(): assert os.environ[{timing.SENTINEL!r}] == '1'\n"
     driver = (
@@ -498,7 +553,7 @@ def test_sentinel_is_set_for_the_run_and_then_removed(tmp_path):
         f"print('exit', int(code), 'left', {timing.SENTINEL!r} in os.environ)\n"
     )
     root = make_suite(tmp_path, {"test_sentinel.py": check})
-    result = run(root, command=(sys.executable, "-c", driver))
+    result = run(root, command=(sys.executable, "-c", driver, *timing.REQUIRED_ARGS))
 
     assert "exit 0 left False" in result.stdout
     assert pairs(result, "end")["status"] == "complete"
@@ -715,6 +770,9 @@ def test_diverging_skip_categories_are_disqualified(tmp_path):
         ("none", ["status=complete"]),
         ("write-raises", []),
         ("write-ignored", []),
+        # Both sentinel writes fail, so nested runs must be recognised without it.
+        ("write-always-raises", []),
+        ("write-always-ignored", []),
         ("register-before-add", []),
         ("register-after-add", []),
         # The observer cannot be removed, so its report must not be usable.
@@ -729,7 +787,7 @@ def test_activation_fault_leaves_no_valid_report(tmp_path, fault, statuses):
     }
     root = make_suite(tmp_path, files)
     driver = ACTIVATION_DRIVER.format(fault=fault, sentinel=timing.SENTINEL)
-    command = (sys.executable, "-c", driver)
+    command = (sys.executable, "-c", driver, *timing.REQUIRED_ARGS)
     observed = run(root, command=command)
 
     assert visible(observed) == visible(run(root, command=command, GITHUB_JOB="other"))
