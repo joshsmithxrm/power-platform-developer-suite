@@ -1,6 +1,8 @@
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 using PPDS.Auth.Profiles;
+using PPDS.Dataverse.Pooling;
 using PPDS.Mcp.Infrastructure;
 using Xunit;
 
@@ -15,7 +17,7 @@ public sealed class McpConnectionPoolManagerTests
     public async Task CapturedProfile_DoesNotReloadName_AndSeparatesPrincipalChanges()
     {
         await using var manager = new McpConnectionPoolManager(loadProfilesAsync: _ => throw new InvalidOperationException("profile reload is forbidden"))
-        { CapturedPoolFactory = (_, _) => Moq.Mock.Of<PPDS.Dataverse.Pooling.IDataverseConnectionPool>() };
+        { PoolFactory = sources => CreateOwningPool(sources).Object };
         var profile = new AuthProfile { Index = 1, Name = "same-name", Username = "first@invalid.test" };
         var first = await manager.GetOrCreateCapturedPoolAsync(profile, "https://fixture.example.test");
         (await manager.GetOrCreateCapturedPoolAsync(profile, "https://fixture.example.test/")).Should().BeSameAs(first);
@@ -24,6 +26,120 @@ public sealed class McpConnectionPoolManagerTests
         second.Should().NotBeSameAs(first);
         manager.InvalidateProfile("same-name");
         (await manager.GetOrCreateCapturedPoolAsync(profile, "https://fixture.example.test")).Should().NotBeSameAs(second);
+    }
+
+    [Fact]
+    public async Task CapturedProfile_BuildsSourceFromSnapshot_WithoutReload()
+    {
+        var loads = 0;
+        var received = new List<IConnectionSource[]>();
+        await using var manager = new McpConnectionPoolManager(loadProfilesAsync: _ =>
+        {
+            loads++;
+            return Task.FromResult(new ProfileCollection());
+        })
+        {
+            PoolFactory = sources =>
+            {
+                received.Add(sources);
+                return CreateOwningPool(sources).Object;
+            }
+        };
+        const string firstApplicationId = "11111111-1111-1111-1111-111111111111";
+        const string secondApplicationId = "22222222-2222-2222-2222-222222222222";
+        var profile = new AuthProfile { Index = 1, Name = "same-name", Username = "same@invalid.test", ApplicationId = firstApplicationId };
+
+        var firstSnapshot = System.Text.Json.JsonSerializer.Serialize(profile);
+        await manager.GetOrCreateCapturedPoolAsync(profile, "https://fixture.example.test/");
+        profile.ApplicationId = secondApplicationId;
+        var secondSnapshot = System.Text.Json.JsonSerializer.Serialize(profile);
+        await manager.GetOrCreateCapturedPoolAsync(profile, "https://fixture.example.test/");
+        profile.ApplicationId = "33333333-3333-3333-3333-333333333333";
+
+        received.Should().HaveCount(2);
+        var captured = received
+            .Select(sources => sources.Should().ContainSingle().Which.Should().BeOfType<ProfileConnectionSourceAdapter>().Subject.Source)
+            .ToList();
+        captured[0].Profile.ApplicationId.Should().Be(firstApplicationId);
+        captured[1].Profile.ApplicationId.Should().Be(secondApplicationId);
+        captured.Select(source => System.Text.Json.JsonSerializer.Serialize(source.Profile))
+            .Should().Equal(firstSnapshot, secondSnapshot);
+        foreach (var source in captured)
+        {
+            source.Name.Should().Be("same@invalid.test");
+            source.Profile.Should().NotBeSameAs(profile);
+            source.EnvironmentUrl.Should().Be("https://fixture.example.test");
+        }
+        loads.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task CapturedProfile_DisposesPoolOnceAndItsSource()
+    {
+        var received = new List<IConnectionSource>();
+        var pools = new List<Mock<IDataverseConnectionPool>>();
+        var manager = new McpConnectionPoolManager(loadProfilesAsync: _ => throw new InvalidOperationException("profile reload is forbidden"))
+        {
+            PoolFactory = sources =>
+            {
+                received.AddRange(sources);
+                var pool = CreateOwningPool(sources);
+                pools.Add(pool);
+                return pool.Object;
+            }
+        };
+        var profile = new AuthProfile { Index = 1, Name = "same-name", Username = "first@invalid.test" };
+
+        await manager.GetOrCreateCapturedPoolAsync(profile, "https://fixture.example.test");
+
+        var source = received.Should().ContainSingle().Which;
+        source.Invoking(s => s.InvalidateSeed()).Should().NotThrow("the source is live until its pool is disposed");
+
+        await manager.DisposeAsync();
+        await manager.DisposeAsync();
+
+        pools.Should().ContainSingle().Which.Verify(p => p.DisposeAsync(), Times.Once());
+        source.Invoking(s => s.InvalidateSeed()).Should().Throw<ObjectDisposedException>();
+    }
+
+    [Fact]
+    public async Task CapturedProfile_PoolFactoryFailure_DisposesSource()
+    {
+        var received = new List<IConnectionSource>();
+        await using var manager = new McpConnectionPoolManager(loadProfilesAsync: _ => throw new InvalidOperationException("profile reload is forbidden"))
+        {
+            PoolFactory = sources =>
+            {
+                received.AddRange(sources);
+                throw new InvalidOperationException("pool factory failed");
+            }
+        };
+        var profile = new AuthProfile { Index = 1, Name = "same-name", Username = "first@invalid.test" };
+
+        var act = () => manager.GetOrCreateCapturedPoolAsync(profile, "https://fixture.example.test");
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("pool factory failed");
+        var source = received.Should().ContainSingle().Which;
+        source.Name.Should().Be("first@invalid.test");
+        source.Invoking(s => s.InvalidateSeed()).Should().Throw<ObjectDisposedException>();
+    }
+
+    /// <summary>
+    /// Creates a fake pool that disposes its sources, as the real pool does.
+    /// </summary>
+    private static Mock<IDataverseConnectionPool> CreateOwningPool(IConnectionSource[] sources)
+    {
+        var pool = new Mock<IDataverseConnectionPool>();
+        pool.Setup(p => p.DisposeAsync()).Returns(() =>
+        {
+            foreach (var source in sources)
+            {
+                source.Dispose();
+            }
+
+            return ValueTask.CompletedTask;
+        });
+        return pool;
     }
 
     #region GenerateCacheKey Tests
