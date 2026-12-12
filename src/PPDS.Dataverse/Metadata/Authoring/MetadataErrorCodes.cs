@@ -58,4 +58,12 @@ public static class MetadataErrorCodes
     /// or disagreed. The message states what was written and that publication was not attempted when it was requested.
     /// </summary>
     public const string WriteNotConfirmed = "WRITE_NOT_CONFIRMED";
+
+    /// <summary>
+    /// The write was committed (and its labels confirmed, when labels were sent), but the publication requested with it
+    /// was cancelled: whether it was published is unknown when the publish request had been sent, and it is not published
+    /// when the cancellation came first. The message states what was written, which of the two applies, and the publish
+    /// command that completes it.
+    /// </summary>
+    public const string PublishNotCompleted = "PUBLISH_NOT_COMPLETED";
 }

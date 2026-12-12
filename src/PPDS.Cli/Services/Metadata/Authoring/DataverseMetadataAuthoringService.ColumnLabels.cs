@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -74,27 +75,31 @@ public partial class DataverseMetadataAuthoringService
         // The SDK acknowledged the update. Invalidate after returning its lease,
         // including when cancellation arrived with the acknowledgement; never replay. The label is written from here
         // on: a cancellation between this acknowledgement and the end of the read-back is reported by the read-back as
-        // WRITE_NOT_CONFIRMED (written, not confirmed), as on the typed path. A cancellation after the label was
-        // confirmed (during the publish, or at the checkpoints below) is a plain cancellation.
+        // WRITE_NOT_CONFIRMED (written, not confirmed), as on the typed path. A cancellation of the publish after the
+        // label was confirmed is PUBLISH_NOT_COMPLETED (#1761); once the label is confirmed and no publish was requested,
+        // or the publish completed, the update has succeeded and a later cancellation does not undo that report.
         _cacheProvider?.InvalidateEntity(source.EntityLogicalName);
-        await ConfirmColumnLabelsAsync(request, lcid, ct).ConfigureAwait(false);
+        var labelsConfirmed = await ConfirmColumnLabelsAsync(request, lcid, ct).ConfigureAwait(false);
         if (request.Publish)
         {
+            var publishSent = new StrongBox<bool>();
             try
             {
-                await PublishEntityInternalAsync(source.EntityLogicalName, ct).ConfigureAwait(false);
+                await PublishEntityInternalAsync(source.EntityLogicalName, ct, publishSent).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException and not PpdsException and not MetadataValidationException)
+            catch (OperationCanceledException ex)
+            {
+                throw PublishNotCompleted(source.EntityLogicalName, WithConfirmedLabels(ColumnUpdatedText(request), labelsConfirmed), ex, ct, publishSent.Value);
+            }
+            catch (Exception ex) when (ex is not PpdsException and not MetadataValidationException)
             {
                 throw NormalizeColumnLabelSdkFailure(ex, "Could not publish the column label update.");
             }
         }
 
-        ct.ThrowIfCancellationRequested();
         reporter?.ReportInfo(request.Publish
             ? $"Column '{source.LogicalName}' updated on '{source.EntityLogicalName}' and published."
             : $"Column '{source.LogicalName}' updated on '{source.EntityLogicalName}'. Changes must be published to take effect.");
-        ct.ThrowIfCancellationRequested();
         _logger?.LogInformation("Updated column {Column} on {Entity}", source.LogicalName, source.EntityLogicalName);
     }
 
@@ -102,11 +107,14 @@ public partial class DataverseMetadataAuthoringService
     /// Reads the column back as-if-published (one request, only when a label was sent) and confirms the requested
     /// base-language display name and description; raises WRITE_NOT_CONFIRMED otherwise, before any publish.
     /// </summary>
-    private Task ConfirmColumnLabelsAsync(UpdateColumnRequest request, int lcid, CancellationToken ct)
-        => ConfirmLabelsAsync("column", $"Column '{request.ColumnLogicalName}' was updated on '{request.EntityLogicalName}'.", request.Publish, lcid,
+    private Task<bool> ConfirmColumnLabelsAsync(UpdateColumnRequest request, int lcid, CancellationToken ct)
+        => ConfirmLabelsAsync("column", ColumnUpdatedText(request), request.Publish, lcid,
             token => ReadColumnForConfirmationAsync(request.EntityLogicalName, request.ColumnLogicalName, token), ct,
             new LabelExpectation<AttributeMetadata>("display name", request.DisplayName, a => a.DisplayName),
             new LabelExpectation<AttributeMetadata>("description", request.Description, a => a.Description));
+
+    private static string ColumnUpdatedText(UpdateColumnRequest request)
+        => $"Column '{request.ColumnLogicalName}' was updated on '{request.EntityLogicalName}'.";
 
     private static void ValidateFiniteColumnLabels(UpdateColumnRequest request, AttributeMetadata source)
     {
