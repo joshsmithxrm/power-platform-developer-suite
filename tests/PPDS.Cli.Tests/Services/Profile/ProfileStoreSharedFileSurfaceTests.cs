@@ -692,10 +692,22 @@ public sealed class ProfileStoreSharedFileSurfaceTests : IDisposable
     [InlineData("""{"version":1,"profiles":{"http":{"commandName":"Project"}}}""")]
     [InlineData("""{"version":1,"profiles":{"1":{"index":"bad"}}}""")]
     [InlineData("""{"version":2,"profiles":[{"commandName":"Project"}]}""")]
-    public async Task ClearAll_WithAnUnreadableProfilesFile_KeepsTheFile_AndTouchesNoTokenOrSecret(string profiles)
+    [InlineData("""{"version":1,"profiles":{"1":{"index":1,"name":{"first":"one"}}}}""")]
+    [InlineData("""{"version":2,"profiles":[{"index":1,"applicationId":"app-1","applicationId":"app-2"}]}""")]
+    [InlineData("""{"version":2,"profiles":[{"index":1,"name":"\uD800"}]}""")]
+    public Task ClearAll_WithAnUnreadableProfilesFile_KeepsTheFile_AndTouchesNoTokenOrSecret(string profiles)
+        => ClearAllIsRefusedAsync(System.Text.Encoding.UTF8.GetBytes(profiles));
+
+    /// <summary>The same for a file that would be v1 or v2 but for one byte (in place of the question mark) that is not UTF-8.</summary>
+    [Theory]
+    [InlineData("""{"version":1,"profiles":{"1":{"index":1,"name":"on?"}}}""")]
+    [InlineData("""{"version":2,"profiles":[{"index":1,"name":"on?"}]}""")]
+    public Task ClearAll_WithAProfilesFileThatIsNotValidText_KeepsTheFile_AndTouchesNoTokenOrSecret(string profiles)
+        => ClearAllIsRefusedAsync(System.Text.Encoding.Latin1.GetBytes(profiles.Replace('?', 'ÿ')));
+
+    private async Task ClearAllIsRefusedAsync(byte[] content)
     {
-        await File.WriteAllTextAsync(_path, profiles);
-        var content = await File.ReadAllBytesAsync(_path);
+        await File.WriteAllBytesAsync(_path, content);
         var tokenCache = Path.Combine(_dir, ProfilePaths.TokenCacheFileName);
         await File.WriteAllTextAsync(tokenCache, "placeholder");
         using var store = new ProfileStore(_path);

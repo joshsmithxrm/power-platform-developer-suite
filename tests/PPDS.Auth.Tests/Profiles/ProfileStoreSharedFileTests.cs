@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using FluentAssertions;
 using PPDS.Auth.Profiles;
@@ -1447,6 +1449,11 @@ public sealed class ProfileStoreSharedFileTests : IDisposable
         """{ "version": 2, "profiles": [ { "index": 1, "name": "one" }, { "commandName": "Project" } ] }""",
         """{ "version": 2, "profiles": [ { "index": 1, "index": 2, "name": "one" } ] }""",
         """{ "profiles": [ { "index": 1, "index": 1, "name": "one" } ] }""",
+        """{ "version": 1, "profiles": { "1": { "index": 1, "name": { "first": "one" } } } }""",
+        """{ "version": 1, "profiles": { "2": { "index": 1, "name": "one" } } }""",
+        """{ "version": 1, "profiles": [], "name": "another tool" }""",
+        """{ "version": 2, "profiles": [ { "index": 1, "applicationId": "a", "applicationId": "b" } ] }""",
+        """{ "version": 2, "profiles": [], "note": "\uD800" }""",
     };
 
     /// <summary>
@@ -1536,6 +1543,349 @@ public sealed class ProfileStoreSharedFileTests : IDisposable
 
         store.Delete();
         File.Exists(_path).Should().BeFalse();
+    }
+
+    // ---- #2001: what makes a file v1, current or unreadable ------------------------------------------------------------
+
+    /// <summary>A file with every field v1 could write, in the form its serializer wrote. The secrets are placeholders.</summary>
+    private const string CompleteV1File = """
+        {
+          "version": 1,
+          "activeIndex": 1,
+          "profiles": {
+            "1": {
+              "index": 1,
+              "name": "one",
+              "authMethod": "gitHubFederated",
+              "cloud": "usGovHigh",
+              "tenantId": "tenant-1",
+              "username": "one@contoso.com",
+              "objectId": "object-1",
+              "password": "placeholder-1",
+              "applicationId": "app-1",
+              "clientSecret": "placeholder-2",
+              "certificatePath": "one.pfx",
+              "certificatePassword": "placeholder-3",
+              "certificateThumbprint": "thumbprint-1",
+              "certificateStoreName": "My",
+              "certificateStoreLocation": "CurrentUser",
+              "environment": {
+                "id": "environment-1",
+                "url": "https://dev.crm.dynamics.com",
+                "displayName": "Dev",
+                "uniqueName": "unq1",
+                "organizationId": "organization-1",
+                "environmentId": "environment-1",
+                "type": "Sandbox",
+                "region": "NA"
+              },
+              "createdAt": "2025-12-30T10:15:30.1234567+00:00",
+              "lastUsedAt": "2025-12-31T10:15:30+01:00",
+              "tokenExpiresOn": "2025-12-31T11:15:30+00:00",
+              "puid": "puid-1",
+              "homeAccountId": "object-1.tenant-1"
+            },
+            "2": {
+              "index": 2,
+              "authMethod": "deviceCode",
+              "cloud": "public",
+              "createdAt": "2025-12-30T10:15:30+00:00"
+            }
+          }
+        }
+        """;
+
+    /// <summary>A current file that also has fields PPDS does not know, which a load ignores.</summary>
+    private const string CurrentFile = """
+        {
+          "version": 2,
+          "activeProfileIndex": 1,
+          "activeProfile": "one",
+          "profiles": [
+            {
+              "index": 1,
+              "name": "one",
+              "authMethod": "clientSecret",
+              "cloud": "public",
+              "tenantId": "tenant-1",
+              "applicationId": "app-1",
+              "environment": {
+                "url": "https://dev.crm.dynamics.com",
+                "displayName": "Dev"
+              },
+              "createdAt": "2026-01-02T03:04:05+00:00"
+            }
+          ],
+          "extra": {
+            "note": "x",
+            "list": [
+              {
+                "item": "y"
+              }
+            ]
+          }
+        }
+        """;
+
+    /// <summary>The objects of <see cref="CompleteV1File"/>. The whole file, its first profile and that one's environment.</summary>
+    private static readonly Func<JsonNode, JsonObject>[] V1Objects =
+    {
+        file => file.AsObject(),
+        file => file["profiles"]!["1"]!.AsObject(),
+        file => file["profiles"]!["1"]!["environment"]!.AsObject(),
+    };
+
+    private static bool IsV1(string content) => ProfileStore.Recognize(Encoding.UTF8.GetBytes(content)).IsV1;
+
+    /// <summary>Whether the content is neither v1 (a load would delete it) nor current (a save would write over it).</summary>
+    private static bool IsRefused(byte[] content)
+    {
+        var read = ProfileStore.Recognize(content);
+        return !read.IsV1 && read.Collection == null && read.Failure != null;
+    }
+
+    private static bool IsRefused(string content) => IsRefused(Encoding.UTF8.GetBytes(content));
+
+    /// <summary>The content in an encoding, with its byte order mark if it has one, and other bytes in place of the application id.</summary>
+    private static byte[] Encode(string content, Encoding encoding, params byte[] inPlaceOfApplicationId)
+    {
+        const string id = "app-1";
+        var position = content.IndexOf(id, StringComparison.Ordinal);
+        return encoding.GetPreamble()
+            .Concat(encoding.GetBytes(content[..position]))
+            .Concat(inPlaceOfApplicationId)
+            .Concat(encoding.GetBytes(content[(position + id.Length)..]))
+            .ToArray();
+    }
+
+    [Fact]
+    public async Task ACompleteV1File_IsRecognized_AndStillDeletedByALoad()
+    {
+        await File.WriteAllTextAsync(_path, CompleteV1File);
+        using var store = new ProfileStore(_path);
+
+        (await store.LoadAsync()).Count.Should().Be(0);
+
+        File.Exists(_path).Should().BeFalse();
+    }
+
+    [Fact]
+    public void AV1File_IsRecognized_WithEachChoice_AndWithoutEachOptionalField()
+    {
+        foreach (var method in ("interactiveBrowser deviceCode clientSecret certificateFile certificateStore managedIdentity "
+            + "gitHubFederated azureDevOpsFederated usernamePassword").Split(' '))
+            IsV1(CompleteV1File.Replace("\"gitHubFederated\"", $"\"{method}\"")).Should().BeTrue(method);
+        foreach (var cloud in "public usGov usGovHigh usGovDod china".Split(' '))
+            IsV1(CompleteV1File.Replace("\"usGovHigh\"", $"\"{cloud}\"")).Should().BeTrue(cloud);
+
+        foreach (var find in V1Objects)
+        {
+            foreach (var field in find(JsonNode.Parse(CompleteV1File)!).Select(p => p.Key).ToList())
+            {
+                var file = JsonNode.Parse(CompleteV1File)!;
+                find(file).Remove(field);
+                IsV1(file.ToJsonString()).Should().Be(field is not ("index" or "profiles"), field);
+            }
+        }
+    }
+
+    /// <summary>Each v1 field with every kind of value it cannot have, and each text with a limited form given another text.</summary>
+    [Fact]
+    public void AV1File_WithAnyFieldOfTheWrongType_IsRefused()
+    {
+        var cases = new (int Object, string Fields, string Wrong)[]
+        {
+            (0, "version", """[ {}, [], true, "1", null, 1.5, 0, 2 ]"""),
+            (0, "activeIndex", """[ {}, [], true, "1", 1.5 ]"""),
+            (0, "profiles", """[ 5, true, "text", null, [ { "index": 1 } ] ]"""),
+            (1, "index", """[ {}, [], true, "1", null, 1.5, 2 ]"""),
+            (1, "name tenantId username objectId password applicationId clientSecret certificatePath certificatePassword "
+                + "certificateThumbprint certificateStoreName certificateStoreLocation puid homeAccountId", "[ {}, [], true, 5 ]"),
+            (1, "authMethod", """[ {}, [], true, 2, null, "text", "2", "ClientSecret" ]"""),
+            (1, "cloud", """[ {}, [], true, 0, null, "text", "0", "Public" ]"""),
+            (1, "createdAt", """[ {}, [], true, 5, null, "yesterday" ]"""),
+            (1, "lastUsedAt tokenExpiresOn", """[ {}, [], true, 5, "yesterday" ]"""),
+            (1, "environment", """[ [], true, 5, "text" ]"""),
+            (2, "id url displayName", "[ {}, [], true, 5, null ]"),
+            (2, "uniqueName organizationId environmentId type region", "[ {}, [], true, 5 ]"),
+        };
+
+        var covered = new List<string>();
+        var accepted = new List<string>();
+        foreach (var (position, fields, wrong) in cases)
+        {
+            foreach (var field in fields.Split(' '))
+            {
+                covered.Add($"{position} {field}");
+                foreach (var value in JsonNode.Parse(wrong)!.AsArray())
+                {
+                    var file = JsonNode.Parse(CompleteV1File)!;
+                    V1Objects[position](file)[field] = value?.DeepClone();
+                    if (!IsRefused(file.ToJsonString()))
+                        accepted.Add($"{position} {field} = {value?.ToJsonString() ?? "null"}");
+                }
+            }
+        }
+
+        accepted.Should().BeEmpty();
+        covered.Should().BeEquivalentTo(
+            V1Objects.SelectMany((find, i) => find(JsonNode.Parse(CompleteV1File)!).Select(p => $"{i} {p.Key}")));
+    }
+
+    /// <summary>Names count exactly as v1 wrote them, and an entry stands under its own index.</summary>
+    [Fact]
+    public void AV1File_WithAnUnknownFieldOrAnotherKey_IsRefused()
+    {
+        foreach (var find in V1Objects)
+        {
+            var unknown = JsonNode.Parse(CompleteV1File)!;
+            find(unknown)["authority"] = "text";
+            IsRefused(unknown.ToJsonString()).Should().BeTrue();
+
+            foreach (var field in find(JsonNode.Parse(CompleteV1File)!).Select(p => p.Key).ToList())
+            {
+                var file = JsonNode.Parse(CompleteV1File)!;
+                var parent = find(file);
+                var value = parent[field];
+                parent.Remove(field);
+                parent[char.ToUpperInvariant(field[0]) + field[1..]] = value;
+                IsRefused(file.ToJsonString()).Should().BeTrue(field);
+            }
+        }
+
+        foreach (var key in new[] { "01", "+1", " 1", "1.0", "3", "one", "" })
+            IsRefused(CompleteV1File.Replace("\"1\": {", $"\"{key}\": {{")).Should().BeTrue(key);
+    }
+
+    private static IEnumerable<string> FieldsWithAPlainValue(JsonNode? node) => node switch
+    {
+        JsonObject fields => fields.SelectMany(p => p.Value is JsonValue ? new[] { p.Key } : FieldsWithAPlainValue(p.Value)),
+        JsonArray items => items.SelectMany(i => FieldsWithAPlainValue(i)),
+        _ => Enumerable.Empty<string>(),
+    };
+
+    /// <summary>A field given twice in one object, at any depth and also when only an escape makes the two look different.</summary>
+    [Theory]
+    [InlineData(CompleteV1File)]
+    [InlineData(CurrentFile)]
+    public void AFieldGivenTwice_IsRefused_WhereverItIs(string content)
+    {
+        IsRefused(content).Should().BeFalse();
+
+        foreach (var field in FieldsWithAPlainValue(JsonNode.Parse(content)).Distinct())
+        {
+            foreach (var again in new[] { field, $"\\u{(int)field[0]:x4}{field[1..]}" })
+            {
+                // The same value both times, so nothing but the second name is wrong.
+                var repeated = Regex.Replace(content, $"\"{field}\": ([^,{{}}\\[\\]\\r\\n]+)",
+                    m => $"{m.Value}, \"{again}\": {m.Groups[1].Value}");
+                repeated.Should().NotBe(content);
+                IsRefused(repeated).Should().BeTrue(field);
+            }
+        }
+
+        var profiles = content == CompleteV1File ? "\"profiles\": {}, " : "\"profiles\": [], ";
+        IsRefused(content.Replace("\"profiles\":", profiles + "\"profiles\":")).Should().BeTrue();
+        IsRefused(content.Replace("\"environment\":", "\"environment\": null, \"environment\":")).Should().BeTrue();
+        if (content == CompleteV1File)
+            IsRefused(content.Replace("\"1\": {", "\"1\": { \"index\": 1 }, \"1\": {")).Should().BeTrue();
+    }
+
+    /// <summary>Half a surrogate pair written as an escape, in a value, a secret, a field PPDS does not know or a name.</summary>
+    [Theory]
+    [InlineData(CompleteV1File, "\"one\"")]
+    [InlineData(CompleteV1File, "\"placeholder-2\"")]
+    [InlineData(CurrentFile, "\"one\"")]
+    [InlineData(CurrentFile, "\"x\"")]
+    [InlineData(CurrentFile, "\"y\"")]
+    [InlineData(CurrentFile, "\"note\"")]
+    public void AnEscapeThatIsNotText_IsRefused(string content, string replaced)
+    {
+        foreach (var broken in new[] { @"\uD800", @"\uDC00", @"\uDC00\uD800", @"\uD800x", @"\uD800A", @"\uD800\uD800" })
+            IsRefused(content.Replace(replaced, $"\"{broken}\"")).Should().BeTrue(broken);
+
+        IsRefused(content.Replace(replaced, "\"\\uD83D\\uDE00\"")).Should().BeFalse("a whole pair is text");
+    }
+
+    public static TheoryData<string, string[]> EncodingsAndBrokenBytes => new()
+    {
+        { "utf-8", new[] { "FF", "80", "C3", "C0AF", "EDA080", "F4908080" } },
+        { "utf-8 with mark", new[] { "FF", "80", "C3", "C0AF", "EDA080", "F4908080" } },
+        { "utf-16 little-endian", new[] { "00D8", "00DC", "00DC00D8" } },
+        { "utf-16 big-endian", new[] { "D800", "DC00", "DC00D800" } },
+        { "utf-32 little-endian", new[] { "00D80000", "00001100" } },
+        { "utf-32 big-endian", new[] { "0000D800", "00110000" } },
+    };
+
+    /// <summary>Bytes that are not text in the file's encoding are never repaired. The same file with valid bytes still reads.</summary>
+    [Theory]
+    [MemberData(nameof(EncodingsAndBrokenBytes))]
+    public void BytesThatAreNotText_AreRefused_InEveryEncoding(string name, string[] broken)
+    {
+        Encoding encoding = name switch
+        {
+            "utf-8" => new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+            "utf-8 with mark" => new UTF8Encoding(encoderShouldEmitUTF8Identifier: true),
+            "utf-16 little-endian" => new UnicodeEncoding(bigEndian: false, byteOrderMark: true),
+            "utf-16 big-endian" => new UnicodeEncoding(bigEndian: true, byteOrderMark: true),
+            "utf-32 little-endian" => new UTF32Encoding(bigEndian: false, byteOrderMark: true),
+            "utf-32 big-endian" => new UTF32Encoding(bigEndian: true, byteOrderMark: true),
+            _ => throw new ArgumentOutOfRangeException(nameof(name)),
+        };
+        const string text = "é\U0001F600";
+
+        ProfileStore.Recognize(Encode(CompleteV1File, encoding, encoding.GetBytes(text))).IsV1.Should().BeTrue();
+        ProfileStore.Recognize(Encode(CurrentFile, encoding, encoding.GetBytes(text)))
+            .Collection!.GetByName("one")!.ApplicationId.Should().Be(text);
+
+        foreach (var content in new[] { CompleteV1File, CurrentFile })
+        {
+            foreach (var bytes in broken)
+                IsRefused(Encode(content, encoding, Convert.FromHexString(bytes))).Should().BeTrue(bytes);
+
+            var cutShort = Encode(content, encoding, encoding.GetBytes(text)).Append((byte)0xC3).ToArray();
+            IsRefused(cutShort).Should().BeTrue("the last character is not complete");
+        }
+    }
+
+    /// <summary>A file cut inside a character is still reported with the line where its JSON ends.</summary>
+    [Fact]
+    public void AFileCutInsideACharacter_IsReportedWithItsLine()
+    {
+        var content = Encoding.UTF8.GetBytes("{\n  \"version\": 2,\n  \"activeProfile\": \"").Append((byte)0xC3).ToArray();
+
+        ProfileStore.Recognize(content).Failure!.LineNumber.Should().Be(2);
+    }
+
+    /// <summary>
+    /// Such a file through the store. No load, save or delete touches its bytes, and the failure neither calls it empty nor
+    /// shows any of its content.
+    /// </summary>
+    [Theory]
+    [InlineData(CompleteV1File)]
+    [InlineData(CurrentFile)]
+    [InlineData(null)]
+    public async Task AFileWithBytesThatAreNotText_IsNeitherWrittenNorDeleted(string? content)
+    {
+        var before = content == null
+            ? new byte[] { 0xFF }
+            : Encode(content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), 0xFF);
+        await File.WriteAllBytesAsync(_path, before);
+        using var store = new ProfileStore(_path);
+        var replacement = new ProfileCollection();
+        replacement.Add(new AuthProfile { Name = "new" });
+
+        FluentActions.Invoking(() => store.Delete()).Should().Throw<ProfilesFileException>();
+        FluentActions.Invoking(() => store.Save(replacement)).Should().Throw<ProfilesFileException>();
+        await FluentActions.Awaiting(() => store.SaveAsync(replacement)).Should().ThrowAsync<ProfilesFileException>();
+        FluentActions.Invoking(() => store.Load()).Should().Throw<ProfilesFileException>();
+        var failure = (await FluentActions.Awaiting(() => store.LoadAsync()).Should().ThrowAsync<ProfilesFileException>()).Which;
+
+        failure.ErrorCode.Should().Be(ProfilesFileException.Code);
+        failure.Message.Should().Contain("it is not a valid profiles file").And.NotContain("it is empty");
+        failure.ToString().Should().NotContain("placeholder").And.NotContain("contoso");
+        (await File.ReadAllBytesAsync(_path)).Should().Equal(before);
+        Directory.GetFiles(_dir).Select(f => Path.GetFileName(f)).Should().BeEquivalentTo("profiles.json", "profiles.json.lock");
     }
 
     // ---- #1828: two profiles with one index cannot be told apart -----------------------------------------------------

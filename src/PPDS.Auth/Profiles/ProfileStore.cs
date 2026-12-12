@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -52,8 +54,8 @@ namespace PPDS.Auth.Profiles;
 /// file holds and never the caller's unsaved edits. The caller can still retry with its own collection.</description></item>
 /// <item><description>The file is written to a temporary file in the same folder and moved over the old one, so a reader
 /// sees the old or the new file, never part of one (#2001).</description></item>
-/// <item><description>A file that cannot be read (empty, cut short, not valid JSON, not the profile format) fails every load
-/// and every change, <see cref="Delete"/> included, with <see cref="ProfilesFileException"/> and stays on disk unchanged
+/// <item><description>A file that cannot be read (empty, cut short, not valid JSON, not the profile format, a field given
+/// twice in one object, or bytes or escapes that are not valid text) fails every load and every change, <see cref="Delete"/> included, with <see cref="ProfilesFileException"/> and stays on disk unchanged
 /// (#2001).</description></item>
 /// <item><description>A file in which two profiles have one index can still be loaded, but a change cannot tell them apart.
 /// Every change of a loaded or freshly read profile then fails with <see cref="ProfilesFileException"/> and writes
@@ -523,7 +525,7 @@ public sealed class ProfileStore : IDisposable
     // ---- loading ------------------------------------------------------------------------------------------------------
 
     /// <summary>What one read of the file found.</summary>
-    private sealed class FileRead
+    internal sealed class FileRead
     {
         public static readonly FileRead Missing = new(null, null, false, null);
 
@@ -627,27 +629,38 @@ public sealed class ProfileStore : IDisposable
     /// </summary>
     private static FileRead ReadOnce(string path)
     {
-        string text;
+        using var content = new MemoryStream();
         try
         {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
                 FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.SequentialScan);
-            using var reader = new StreamReader(stream);
-            text = reader.ReadToEnd();
+            stream.CopyTo(content);
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
             return FileRead.Missing;
         }
 
+        return Recognize(content.ToArray());
+    }
+
+    /// <summary>Works out from the file's bytes alone whether it is v1, the current format, or cannot be read.</summary>
+    internal static FileRead Recognize(byte[] content)
+    {
+        var text = Decode(content, out var valid);
         try
         {
             using var document = JsonDocument.Parse(text);
-            if (IsV1Schema(document.RootElement))
+            var fault = valid
+                ? FindFault(document.RootElement)
+                : new JsonException("The file holds bytes that are not valid text in its encoding.");
+            if (fault == null && IsV1Schema(document.RootElement))
                 return new FileRead(text, null, true, null);
 
-            // Parsed before the format check, because a failure here names the line.
+            // Parsed before the fault is reported and the format is checked, because a failure here names the line.
             var collection = JsonSerializer.Deserialize<ProfileCollection>(text, JsonOptions);
+            if (fault != null)
+                return new FileRead(text, null, false, fault);
             if (collection == null || !IsCurrentSchema(document.RootElement))
                 return new FileRead(text, null, false, new JsonException("The JSON is not in the profiles format."));
 
@@ -663,6 +676,91 @@ public sealed class ProfileStore : IDisposable
         {
             // System.Text.Json reports a name or text with a broken escape (half a surrogate pair) this way.
             return new FileRead(text, null, false, new JsonException("The JSON holds text that cannot be decoded.", ex));
+        }
+    }
+
+    /// <summary>
+    /// The file's text, in the encoding its byte order mark names, else UTF-8. When the bytes are not
+    /// <paramref name="valid"/> in that encoding, the text has replacement characters and serves only to say what is wrong
+    /// with the file. It must not be used as the file's content, because a save would then write the replacements.
+    /// </summary>
+    private static string Decode(byte[] content, out bool valid)
+    {
+        // UTF-32 comes first, as its little-endian mark starts with the one of UTF-16.
+        (int MarkLength, Encoding Encoding) format = content switch
+        {
+            [0xFF, 0xFE, 0, 0, ..] => (4, new UTF32Encoding(bigEndian: false, byteOrderMark: true)),
+            [0, 0, 0xFE, 0xFF, ..] => (4, new UTF32Encoding(bigEndian: true, byteOrderMark: true)),
+            [0xFF, 0xFE, ..] => (2, Encoding.Unicode),
+            [0xFE, 0xFF, ..] => (2, Encoding.BigEndianUnicode),
+            [0xEF, 0xBB, 0xBF, ..] => (3, Encoding.UTF8),
+            _ => (0, Encoding.UTF8),
+        };
+
+        var strict = (Encoding)format.Encoding.Clone();
+        strict.DecoderFallback = DecoderFallback.ExceptionFallback;
+        try
+        {
+            var text = strict.GetString(content, format.MarkLength, content.Length - format.MarkLength);
+            valid = true;
+            return text;
+        }
+        catch (DecoderFallbackException)
+        {
+            valid = false;
+            return format.Encoding.GetString(content, format.MarkLength, content.Length - format.MarkLength);
+        }
+    }
+
+    /// <summary>
+    /// What makes valid JSON unsafe to read as profiles of any version, or null. Reading it would keep only one of two
+    /// fields with the same name, and text with a broken escape has no value at all.
+    /// </summary>
+    private static JsonException? FindFault(JsonElement root)
+    {
+        try
+        {
+            return HasRepeatedFields(root) ? new JsonException("The JSON has a field twice in one object.") : null;
+        }
+        catch (InvalidOperationException ex)
+        {
+            return new JsonException("The JSON holds text that cannot be decoded.", ex);
+        }
+    }
+
+    /// <summary>
+    /// Whether an object at any depth has two fields with the same name, compared as decoded. Decodes every name and text,
+    /// so it throws <see cref="InvalidOperationException"/> when one has a broken escape.
+    /// </summary>
+    private static bool HasRepeatedFields(JsonElement element)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                var names = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var field in element.EnumerateObject())
+                {
+                    if (!names.Add(field.Name) || HasRepeatedFields(field.Value))
+                        return true;
+                }
+
+                return false;
+
+            case JsonValueKind.Array:
+                foreach (var item in element.EnumerateArray())
+                {
+                    if (HasRepeatedFields(item))
+                        return true;
+                }
+
+                return false;
+
+            case JsonValueKind.String:
+                _ = element.GetString();
+                return false;
+
+            default:
+                return false;
         }
     }
 
@@ -688,17 +786,15 @@ public sealed class ProfileStore : IDisposable
     }
 
     /// <summary>
-    /// Checks whether a parsed file is positively the v1 schema, the only kind a load deletes. Every v1 field present must
-    /// have its v1 type (version 1, a whole number as activeIndex, a dictionary of profiles that each have an index), and
-    /// no field may say otherwise (another version, or the active profile fields of v2). Anything else is read as v2, and
-    /// fails as unreadable if it does not fit that either.
+    /// Checks whether a parsed file without faults (<see cref="FindFault"/>) is positively the v1 schema, the only kind a
+    /// load deletes. Every field in it must be one that v1 wrote, with its v1 type (version 1, a whole number as
+    /// activeIndex, a dictionary of profiles by their index). Anything else, the active profile fields of v2 included, is
+    /// read as v2, and fails as unreadable if it does not fit that either.
     /// </summary>
     private static bool IsV1Schema(JsonElement root)
     {
         if (root.ValueKind != JsonValueKind.Object
-            || HasRepeatedFields(root)
-            || root.TryGetProperty(ActiveIndexField, out _)
-            || root.TryGetProperty(ActiveNameField, out _)
+            || !root.EnumerateObject().All(f => f.Name is "version" or "activeIndex" or "profiles")
             || !root.TryGetProperty("profiles", out var profiles))
             return false;
 
@@ -714,10 +810,10 @@ public sealed class ProfileStore : IDisposable
         var marked = hasVersion || hasActiveIndex;
         return profiles.ValueKind switch
         {
-            // A version or activeIndex does not make another tool's entries profiles, so every entry must have an index.
+            // A version or activeIndex does not make another tool's entries profiles, so every entry must be a v1 profile.
             // With neither of them, an empty dictionary shows nothing either.
             JsonValueKind.Object => (marked || profiles.EnumerateObject().Any())
-                && profiles.EnumerateObject().All(p => HasIndex(p.Value)),
+                && profiles.EnumerateObject().All(p => IsV1Profile(p.Name, p.Value)),
 
             // v2 keeps its profiles in a list, so a v1 file can only have an empty one. Listed profiles are never deleted.
             JsonValueKind.Array => marked && profiles.GetArrayLength() == 0,
@@ -726,12 +822,52 @@ public sealed class ProfileStore : IDisposable
     }
 
     /// <summary>
-    /// Checks whether a parsed file that is not v1 is positively the current schema, as far as deserializing it does not
-    /// already show. JSON that is something else would otherwise read as a collection with no profiles and be written over.
+    /// Whether a dictionary entry is a profile as v1 wrote it, under its own index and with no field v1 did not have. v1 is
+    /// a closed format, so the names are listed here and do not follow <see cref="AuthProfile"/> when that changes. v1 left
+    /// out a field without a value, so every field but the index may be absent. Values, secrets included, are not judged.
+    /// </summary>
+    private static bool IsV1Profile(string key, JsonElement profile)
+        => HasIndex(profile)
+            && profile.GetProperty("index").GetInt32().ToString(CultureInfo.InvariantCulture) == key
+            && profile.EnumerateObject().All(f => f.Name switch
+            {
+                "index" => true,
+                "name" or "tenantId" or "username" or "objectId" or "password" or "applicationId" or "clientSecret"
+                    or "certificatePath" or "certificatePassword" or "certificateThumbprint" or "certificateStoreName"
+                    or "certificateStoreLocation" or "puid" or "homeAccountId" => IsTextOrNull(f.Value),
+                "authMethod" => IsText(f.Value) && f.Value.GetString() is "interactiveBrowser" or "deviceCode"
+                    or "clientSecret" or "certificateFile" or "certificateStore" or "managedIdentity" or "gitHubFederated"
+                    or "azureDevOpsFederated" or "usernamePassword",
+                "cloud" => IsText(f.Value) && f.Value.GetString() is "public" or "usGov" or "usGovHigh" or "usGovDod" or "china",
+                "createdAt" => IsTime(f.Value),
+                "lastUsedAt" or "tokenExpiresOn" => f.Value.ValueKind == JsonValueKind.Null || IsTime(f.Value),
+                "environment" => f.Value.ValueKind == JsonValueKind.Null || IsV1Environment(f.Value),
+                _ => false,
+            });
+
+    private static bool IsV1Environment(JsonElement environment)
+        => environment.ValueKind == JsonValueKind.Object
+            && environment.EnumerateObject().All(f => f.Name switch
+            {
+                "id" or "url" or "displayName" => IsText(f.Value),
+                "uniqueName" or "organizationId" or "environmentId" or "type" or "region" => IsTextOrNull(f.Value),
+                _ => false,
+            });
+
+    private static bool IsText(JsonElement element) => element.ValueKind == JsonValueKind.String;
+
+    private static bool IsTextOrNull(JsonElement element) => element.ValueKind is JsonValueKind.String or JsonValueKind.Null;
+
+    private static bool IsTime(JsonElement element) => IsText(element) && element.TryGetDateTimeOffset(out _);
+
+    /// <summary>
+    /// Checks whether a parsed file without faults that is not v1 is positively the current schema, as far as deserializing
+    /// it does not already show. JSON that is something else would otherwise read as a collection with no profiles and be
+    /// written over.
     /// </summary>
     private static bool IsCurrentSchema(JsonElement root)
     {
-        if (root.ValueKind != JsonValueKind.Object || HasRepeatedFields(root))
+        if (root.ValueKind != JsonValueKind.Object)
             return false;
 
         var hasVersion = root.TryGetProperty("version", out var version);
@@ -753,13 +889,12 @@ public sealed class ProfileStore : IDisposable
             && profiles.EnumerateArray().All(HasIndex);
     }
 
-    private static bool HasRepeatedFields(JsonElement root)
-        => root.EnumerateObject().GroupBy(p => p.Name, StringComparer.Ordinal).Any(g => g.Count() > 1);
-
-    /// <summary>Whether an entry has the shape of a profile, an object with exactly one index that is a whole number.</summary>
+    /// <summary>
+    /// Whether an entry has the shape of a profile, an object with an index that is a whole number. <see cref="FindFault"/>
+    /// has already refused one with two.
+    /// </summary>
     private static bool HasIndex(JsonElement profile)
         => profile.ValueKind == JsonValueKind.Object
-            && profile.EnumerateObject().Count(p => p.NameEquals("index")) == 1
             && profile.TryGetProperty("index", out var index)
             && IsWholeNumber(index, out _);
 

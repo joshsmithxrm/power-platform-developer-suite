@@ -204,11 +204,12 @@ internal sealed class EnvironmentDetailsDialog : TuiDialog, ITuiStateCapture<Env
         AuthProfile? profile,
         string environmentUrl)
     {
-        var environment = profile?.Environment;
-        var isShownEnvironment = environment?.Url is { } savedUrl
-            && EnvironmentConfig.NormalizeUrl(savedUrl) == EnvironmentConfig.NormalizeUrl(environmentUrl);
+        var environmentType = profile?.Environment is { Url: { } savedUrl } environment
+            && EnvironmentConfig.NormalizeUrl(savedUrl) == EnvironmentConfig.NormalizeUrl(environmentUrl)
+                ? environment.Type
+                : null;
 
-        return (profile?.Username ?? "(unknown)", isShownEnvironment ? environment?.Type : null);
+        return (profile?.Username ?? "(unknown)", environmentType);
     }
 
     private async Task LoadDetailsInternalAsync(CancellationToken cancellationToken)
