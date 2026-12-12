@@ -814,7 +814,7 @@ namespace PPDS.Migration.Import
             // Prepare records: apply handlers, remap lookups, null deferred fields, filter
             var preparedRecords = new List<Entity>();
             List<Guid?>? ownerMappingList = options.ImpersonateOwners ? new List<Guid?>() : null;
-            var teamsNotImported = new TeamReferenceTally();
+            var teamsNotImported = new TeamReferenceTally(context);
             foreach (var record in records)
             {
                 // Step 1: Apply record filters
@@ -1269,7 +1269,7 @@ namespace PPDS.Migration.Import
                 if (attr.Value is EntityReference er)
                 {
                     var mappedRef = RemapEntityReference(er, idMappings, options);
-                    if (IsTeamReference(er.LogicalName) && !idMappings.TryGetNewId(er.LogicalName, er.Id, out _))
+                    if (IsTeamReference(er.LogicalName) && !teamsNotImported.IsWrittenInThisRun(er))
                     {
                         teamsNotImported.Add(recordOrdinal, attr.Key, er);
                     }
@@ -1424,8 +1424,19 @@ namespace PPDS.Migration.Import
         /// </summary>
         private sealed class TeamReferenceTally
         {
+            private readonly ImportContext _context;
             private readonly HashSet<int> _records = new();
             private readonly Dictionary<Guid, TeamEntry> _teams = new();
+
+            public TeamReferenceTally(ImportContext context)
+            {
+                _context = context;
+            }
+
+            // A team counts as written only by the rule the deferred lookups use: a team in the data
+            // whose write failed, or whose outcome is unknown, is not written.
+            public bool IsWrittenInThisRun(EntityReference team) =>
+                _context.TryGetWrittenId(team.LogicalName, team.Id, out _);
 
             public bool IsEmpty => _teams.Count == 0;
 
