@@ -54,13 +54,37 @@ export class DaemonIncompatibleError extends DaemonStartupRefusedError {
     }
 }
 
+/** The daemon client was disposed, which also ends a start-up still in flight. This is never shown as a failure. */
+export class DaemonDisposedError extends Error {
+    constructor() {
+        super('DaemonClient is disposed');
+        this.name = 'DaemonDisposedError';
+    }
+}
+
 /**
  * The notification to show when starting the daemon at activation fails, or `undefined` when the failure is a
- * refusal the daemon client has already shown, so the user sees one notification, not two.
+ * refusal the daemon client has already shown, so the user sees one notification, not two. A start-up ended by
+ * disposal has no message either.
  */
 export function daemonStartFailureMessage(err: unknown): string | undefined {
-    if (err instanceof DaemonStartupRefusedError) return undefined;
+    if (err instanceof DaemonStartupRefusedError || err instanceof DaemonDisposedError) return undefined;
     return `PPDS daemon failed to start: ${err instanceof Error ? err.message : String(err)}`;
+}
+
+/** The start-up failures already shown. Every caller of a start-up gets the same error object, so it identifies the start-up. */
+const reportedStartFailures = new WeakSet<object>();
+
+/**
+ * Claims the one notification of a failed start-up for the caller. Returns false when the daemon client,
+ * activation or the restart command has already shown this failure, or when the start-up ended by disposal.
+ */
+export function claimStartFailureReport(err: unknown): boolean {
+    if (err instanceof DaemonDisposedError) return false;
+    if (typeof err !== 'object' || err === null) return true;
+    if (reportedStartFailures.has(err)) return false;
+    reportedStartFailures.add(err);
+    return true;
 }
 
 /**

@@ -1,3 +1,4 @@
+import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -292,12 +293,23 @@ describe('Extension Smoke Tests', () => {
         });
 
         afterEach(() => {
+            vi.useRealTimers();
             fs.rmSync(extensionDir, { recursive: true, force: true });
         });
 
-        async function activateAndCollectErrors(): Promise<string[]> {
+        function addBundledBinary(): void {
+            fs.mkdirSync(path.join(extensionDir, 'bin'));
+            const binary = path.join(extensionDir, 'bin', `ppds${process.platform === 'win32' ? '.exe' : ''}`);
+            fs.writeFileSync(binary, '');
+            fs.chmodSync(binary, 0o755);
+        }
+
+        /** Activates the extension under fake timers, and gives access to the outcome and the notifications. */
+        async function activateExtension() {
             const vscode = await import('vscode');
+            const { DaemonClient } = await import('../../daemonClient.js');
             const ext = await import('../../extension.js');
+            const start = vi.spyOn(DaemonClient.prototype, 'start');
             const context = {
                 subscriptions: [] as { dispose(): unknown }[],
                 extensionUri: { fsPath: extensionDir, scheme: 'file' },
@@ -306,13 +318,75 @@ describe('Extension Smoke Tests', () => {
                 globalState: { get: vi.fn(), update: vi.fn() },
                 workspaceState: { get: vi.fn(), update: vi.fn() },
             } as any;
+            vi.useFakeTimers();
             ext.activate(context);
-            await new Promise(resolve => setTimeout(resolve, 50));
-            // Best effort: some mocked disposables are incomplete, but the daemon client and the rejection handler dispose.
-            for (const subscription of context.subscriptions) {
-                try { subscription.dispose(); } catch { /* mocked disposable */ }
+            const flush = async (): Promise<void> => { await vi.advanceTimersByTimeAsync(0); };
+            return {
+                flush,
+                /** Waits for the start-up that activation waits for, then runs the callbacks that are due. */
+                outcome: async (): Promise<void> => {
+                    await Promise.allSettled([start.mock.results[0].value]);
+                    await flush();
+                },
+                /** Every error notification shown so far, unfiltered. */
+                errors: (): string[] => (vscode.window.showErrorMessage as any).mock.calls.map((call: any[]) => String(call[0])),
+                runCommand: (name: string, ...args: unknown[]): Promise<void> =>
+                    (vscode.commands.registerCommand as any).mock.calls.find((call: any[]) => call[0] === name)[1](...args),
+                dispose: (): void => {
+                    // Best effort: some mocked disposables are incomplete, but the daemon client and the rejection handler dispose.
+                    for (const subscription of context.subscriptions) {
+                        try { subscription.dispose(); } catch { /* mocked disposable */ }
+                    }
+                },
+            };
+        }
+
+        async function activateAndCollectErrors(): Promise<string[]> {
+            const extension = await activateExtension();
+            await extension.outcome();
+            extension.dispose();
+            return extension.errors();
+        }
+
+        interface FakeDaemon {
+            proc: EventEmitter;
+            answerHello: (result: unknown) => void;
+            failHello: (err: Error) => void;
+        }
+
+        /** Runs `body` with a separate fake daemon for each spawn, none of which does anything by itself. */
+        async function withFakeDaemons(body: (daemons: FakeDaemon[]) => Promise<void>): Promise<void> {
+            addBundledBinary();
+            const childProcess = await import('child_process');
+            const jsonrpc = await import('vscode-jsonrpc/node');
+            const originalSpawn = (childProcess.spawn as any).getMockImplementation();
+            const originalConnection = (jsonrpc.createMessageConnection as any).getMockImplementation();
+            const daemons: FakeDaemon[] = [];
+            let hello: Promise<unknown>;
+            (childProcess.spawn as any).mockImplementation(() => {
+                const proc = Object.assign(new EventEmitter(), {
+                    stdout: { on: vi.fn() }, stdin: {}, stderr: { on: vi.fn() }, kill: vi.fn(),
+                });
+                hello = new Promise((answerHello, failHello) => { daemons.push({ proc, answerHello, failHello }); });
+                return proc;
+            });
+            (jsonrpc.createMessageConnection as any).mockImplementation(() => {
+                const answer = hello;
+                return {
+                    listen: vi.fn(),
+                    sendRequest: vi.fn((method: string) => (method === 'daemon/hello'
+                        ? answer
+                        : Promise.resolve({ profiles: [], activeProfile: null, activeProfileIndex: null }))),
+                    onNotification: vi.fn(),
+                    dispose: vi.fn(),
+                };
+            });
+            try {
+                await body(daemons);
+            } finally {
+                (childProcess.spawn as any).mockImplementation(originalSpawn);
+                (jsonrpc.createMessageConnection as any).mockImplementation(originalConnection);
             }
-            return (vscode.window.showErrorMessage as any).mock.calls.map((call: any[]) => String(call[0]));
         }
 
         it('shows a refused start-up (no bundled binary) in exactly one notification', async () => {
@@ -323,10 +397,7 @@ describe('Extension Smoke Tests', () => {
         });
 
         it('shows any other start-up failure in one "PPDS daemon failed to start" notification', async () => {
-            fs.mkdirSync(path.join(extensionDir, 'bin'));
-            const binary = path.join(extensionDir, 'bin', `ppds${process.platform === 'win32' ? '.exe' : ''}`);
-            fs.writeFileSync(binary, '');
-            fs.chmodSync(binary, 0o755);
+            addBundledBinary();
             const jsonrpc = await import('vscode-jsonrpc/node');
             (jsonrpc.createMessageConnection as any).mockImplementation(() => ({
                 listen: vi.fn(),
@@ -344,9 +415,187 @@ describe('Extension Smoke Tests', () => {
                 }));
             }
 
-            expect(errors.filter(message => message.startsWith('PPDS daemon failed to start'))).toEqual([
-                'PPDS daemon failed to start: boom',
-            ]);
+            expect(errors).toEqual(['PPDS daemon failed to start: boom']);
+        });
+
+        it.each([
+            {
+                order: 'a process error, then the rejected handshake',
+                first: (daemon: FakeDaemon) => { daemon.proc.emit('error', new Error('spawn EACCES')); },
+                second: (daemon: FakeDaemon) => { daemon.failHello(new Error('boom')); },
+                shown: 'spawn EACCES',
+            },
+            {
+                order: 'the rejected handshake, then a process error',
+                first: (daemon: FakeDaemon) => { daemon.failHello(new Error('boom')); },
+                second: (daemon: FakeDaemon) => { daemon.proc.emit('error', new Error('spawn EACCES')); },
+                shown: 'boom',
+            },
+            {
+                order: 'an early exit, then the rejected handshake',
+                first: (daemon: FakeDaemon) => { daemon.proc.emit('exit', 1); },
+                second: (daemon: FakeDaemon) => { daemon.failHello(new Error('boom')); },
+                shown: 'Daemon exited during startup with code 1',
+            },
+            {
+                order: 'the start-up timeout, then the exit',
+                first: () => { vi.advanceTimersByTime(30_000); },
+                second: (daemon: FakeDaemon) => { daemon.proc.emit('exit', null); },
+                shown: 'Daemon startup timed out after 30s',
+            },
+        ])('shows only the first failure of a start-up ($order)', async ({ first, second, shown }) => {
+            await withFakeDaemons(async (daemons) => {
+                const extension = await activateExtension();
+
+                first(daemons[0]);
+                await extension.outcome();
+                second(daemons[0]);
+                await extension.flush();
+                extension.dispose();
+
+                expect(extension.errors()).toEqual([`PPDS daemon failed to start: ${shown}`]);
+            });
+        });
+
+        it('shows nothing for a start-up replaced by a restart that succeeds', async () => {
+            await withFakeDaemons(async (daemons) => {
+                const extension = await activateExtension();
+
+                const restart = extension.runCommand('ppds.restartDaemon');
+                expect(daemons).toHaveLength(2);
+                daemons[0].proc.emit('error', new Error('early error of the replaced daemon'));
+                daemons[1].answerHello({ protocolVersion: 1, capabilities: [], daemonVersion: '9.9.9-test' });
+                await restart;
+                await extension.outcome();
+                daemons[0].proc.emit('error', new Error('late error of the replaced daemon'));
+                daemons[0].proc.emit('exit', null);
+                daemons[0].failHello(new Error('boom'));
+                await extension.flush();
+                extension.dispose();
+
+                expect(extension.errors()).toEqual([]);
+                expect(daemons).toHaveLength(2);
+            });
+        });
+
+        const HELLO_OK = { protocolVersion: 1, capabilities: [], daemonVersion: '9.9.9-test' };
+        const restartFailures = [
+            {
+                failure: 'a failed handshake',
+                fail: (daemon: FakeDaemon) => { daemon.failHello(new Error('boom')); },
+                shown: 'PPDS: boom',
+            },
+            {
+                failure: 'a process error',
+                fail: (daemon: FakeDaemon) => { daemon.proc.emit('error', new Error('spawn EACCES')); },
+                shown: 'PPDS: spawn EACCES',
+            },
+            {
+                failure: 'an early exit',
+                fail: (daemon: FakeDaemon) => { daemon.proc.emit('exit', 1); },
+                shown: 'PPDS: Daemon exited during startup with code 1',
+            },
+            {
+                failure: 'a refusal',
+                fail: (daemon: FakeDaemon) => { daemon.answerHello({ ...HELLO_OK, protocolVersion: 0 }); },
+                shown: expect.stringMatching(/^The PPDS daemon .*Update the daemon/),
+            },
+        ];
+
+        it.each(restartFailures)('shows a failed restart once while activation waits for it too ($failure)', async ({ fail, shown }) => {
+            await withFakeDaemons(async (daemons) => {
+                const extension = await activateExtension();
+
+                const restart = extension.runCommand('ppds.restartDaemon');
+                fail(daemons[1]);
+                await restart;
+                await extension.outcome();
+                extension.dispose();
+
+                expect(extension.errors()).toEqual([shown]);
+            });
+        });
+
+        it.each(restartFailures)('shows a failed restart of an accepted daemon once ($failure)', async ({ fail, shown }) => {
+            await withFakeDaemons(async (daemons) => {
+                const extension = await activateExtension();
+                daemons[0].answerHello(HELLO_OK);
+                await extension.outcome();
+
+                const restart = extension.runCommand('ppds.restartDaemon');
+                fail(daemons[1]);
+                await restart;
+                await extension.flush();
+                extension.dispose();
+
+                expect(extension.errors()).toEqual([shown]);
+            });
+        });
+
+        it('shows one failure for two restarts that end with the same start-up', async () => {
+            await withFakeDaemons(async (daemons) => {
+                const extension = await activateExtension();
+
+                const restarts = [extension.runCommand('ppds.restartDaemon'), extension.runCommand('ppds.restartDaemon')];
+                daemons[2].failHello(new Error('boom'));
+                await Promise.all(restarts);
+                await extension.outcome();
+                extension.dispose();
+
+                expect(extension.errors()).toEqual(['PPDS: boom']);
+            });
+        });
+
+        it('still shows each later failure, of a restart or of another command', async () => {
+            await withFakeDaemons(async (daemons) => {
+                const extension = await activateExtension();
+                const boom = new Error('boom');
+                const firstRestart = extension.runCommand('ppds.restartDaemon');
+                daemons[1].failHello(boom);
+                await firstRestart;
+                await extension.outcome();
+
+                // Another command shows its failure even when it is the very error the restart already showed.
+                await extension.runCommand('ppds.openSolutionsForEnv', { get envUrl(): string { throw boom; } });
+                const secondRestart = extension.runCommand('ppds.restartDaemon');
+                daemons[2].failHello(new Error('boom again'));
+                await secondRestart;
+                await extension.flush();
+                extension.dispose();
+
+                expect(extension.errors()).toEqual(['PPDS: boom', 'PPDS: boom', 'PPDS: boom again']);
+            });
+        });
+
+        it('shows a process error after the daemon was accepted once', async () => {
+            await withFakeDaemons(async (daemons) => {
+                const extension = await activateExtension();
+                daemons[0].answerHello(HELLO_OK);
+                await extension.outcome();
+
+                daemons[0].proc.emit('error', new Error('write EPIPE'));
+                daemons[0].proc.emit('exit', 1);
+                await extension.flush();
+                extension.dispose();
+
+                expect(extension.errors()).toEqual(['PPDS daemon error: write EPIPE']);
+            });
+        });
+
+        it.each([{ restarting: false }, { restarting: true }])('shows nothing when the extension closes during a start-up (restarting $restarting)', async ({ restarting }) => {
+            await withFakeDaemons(async (daemons) => {
+                const extension = await activateExtension();
+                const restart = restarting ? extension.runCommand('ppds.restartDaemon') : undefined;
+
+                extension.dispose();
+                await restart;
+                await extension.outcome();
+                for (const daemon of daemons) daemon.proc.emit('exit', null);
+                await extension.flush();
+
+                expect(daemons).toHaveLength(restarting ? 2 : 1);
+                expect(extension.errors()).toEqual([]);
+            });
         });
     });
 

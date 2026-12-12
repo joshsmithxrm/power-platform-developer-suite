@@ -57,11 +57,30 @@ const daemonProcess = {
 
 vi.mock('child_process', () => ({ spawn: vi.fn(() => daemonProcess) }));
 
+/** Size and modification time by absolute path. While set, it answers the client's file checks instead of the disk. */
+const fakeFiles = vi.hoisted((): { current: Map<string, { size: number; mtimeMs: number }> | undefined } => ({ current: undefined }));
+
+vi.mock('fs', async (importOriginal) => {
+    const actual = await importOriginal<typeof fs>();
+    const lookUp = (file: fs.PathLike): { size: number; mtimeMs: number } => {
+        const found = fakeFiles.current?.get(path.resolve(String(file)));
+        if (!found) throw new Error(`ENOENT ${String(file)}`);
+        return found;
+    };
+    return {
+        ...actual,
+        accessSync: (file: fs.PathLike, mode?: number) => { if (fakeFiles.current) lookUp(file); else actual.accessSync(file, mode); },
+        statSync: (file: fs.PathLike) => (fakeFiles.current ? lookUp(file) : actual.statSync(file)),
+    };
+});
+
 import * as vscode from 'vscode';
 import { spawn } from 'child_process';
+import { createMessageConnection } from 'vscode-jsonrpc/node';
 import { DaemonClient } from '../daemonClient.js';
 import {
-    DAEMON_PROTOCOL_VERSION, DaemonIncompatibleError, DaemonStartupRefusedError, daemonStartFailureMessage, findOnPath,
+    DAEMON_PROTOCOL_VERSION, DaemonDisposedError, DaemonIncompatibleError, DaemonStartupRefusedError,
+    claimStartFailureReport, daemonStartFailureMessage, findOnPath,
 } from '../daemonProtocol.js';
 
 const EXT = process.platform === 'win32' ? '.exe' : '';
@@ -428,6 +447,343 @@ describe('DaemonClient restart during a pending start-up (#2099)', () => {
         await expect(client.authList()).resolves.toEqual({ profiles: [] });
         expect(spawn).toHaveBeenCalledTimes(2);
         expect(vscode.window.showErrorMessage).not.toHaveBeenCalled();
+    });
+});
+
+/** One fake daemon for each spawn, with its own process, connection and daemon/hello answer. */
+interface FakeStartup {
+    proc: EventEmitter & { stdout: unknown; stdin: unknown; stderr: unknown; kill: ReturnType<typeof vi.fn> };
+    hello: ReturnType<typeof deferred<unknown>>;
+    /** The methods written to this connection, in order. */
+    written: string[];
+    /** Answers every request after daemon/hello, heartbeats included. */
+    answer: () => Promise<unknown>;
+    dispose: ReturnType<typeof vi.fn>;
+}
+
+describe('DaemonClient hands the callers of a replaced start-up to the replacement (#2099)', () => {
+    let extensionDir: string;
+    let client: DaemonClient;
+    let startups: FakeStartup[];
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        vi.useFakeTimers();
+        extensionDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ppds-handoff-'));
+        fs.mkdirSync(path.join(extensionDir, 'bin'));
+        makeExecutable(path.join(extensionDir, 'bin'));
+        fake.allowPathFallback = undefined;
+        startups = [];
+        vi.mocked(spawn).mockImplementation(() => {
+            // These processes stay silent when killed, so every exit and error comes from the test.
+            const proc = Object.assign(new EventEmitter(), {
+                stdout: { on: vi.fn() }, stdin: { on: vi.fn() }, stderr: { on: vi.fn() }, kill: vi.fn(() => true),
+            });
+            startups.push({
+                proc, hello: deferred<unknown>(), written: [], answer: () => Promise.resolve({ profiles: [] }), dispose: vi.fn(),
+            });
+            return proc as never;
+        });
+        vi.mocked(createMessageConnection).mockImplementation(() => {
+            const startup = startups[startups.length - 1];
+            return {
+                listen: vi.fn(),
+                onNotification: vi.fn(),
+                dispose: startup.dispose,
+                sendRequest: (method: string) => {
+                    startup.written.push(method);
+                    return method === 'daemon/hello' ? startup.hello.promise : startup.answer();
+                },
+            } as never;
+        });
+        client = new DaemonClient(extensionDir, log as never);
+    });
+
+    afterEach(() => {
+        client.dispose();
+        vi.mocked(spawn).mockImplementation(() => daemonProcess as never);
+        vi.mocked(createMessageConnection).mockImplementation(() => connection as never);
+        vi.useRealTimers();
+        fs.rmSync(extensionDir, { recursive: true, force: true });
+    });
+
+    /** Runs the promise callbacks and timers that are due now. */
+    const flush = async (): Promise<void> => { await vi.advanceTimersByTimeAsync(0); };
+
+    it('gives every caller the replacement\'s acceptance while the dropped daemon stays silent', async () => {
+        const activation = client.start();
+        expect(client.start()).toBe(activation); // concurrent callers hold one promise
+        const call = client.authList();
+
+        const restart = client.restart();
+
+        // All of this happened inside the restart call, before any callback could run.
+        expect(startups).toHaveLength(2);
+        expect(startups[0].dispose).toHaveBeenCalledTimes(1);
+        expect(startups[0].proc.kill).toHaveBeenCalledTimes(1);
+        expect(client.start()).toBe(restart);
+        const callDuringRestart = client.authList();
+        await flush();
+        expect(startups.map(startup => startup.written)).toEqual([['daemon/hello'], ['daemon/hello']]);
+
+        startups[1].hello.resolve(helloResult(DAEMON_PROTOCOL_VERSION));
+        await Promise.all([activation, restart]);
+        await expect(call).resolves.toEqual({ profiles: [] });
+        await expect(callDuringRestart).resolves.toEqual({ profiles: [] });
+
+        expect(startups.map(startup => startup.written)).toEqual([['daemon/hello'], ['daemon/hello', 'auth/list', 'auth/list']]);
+        expect(client.state).toBe('ready');
+        expect(vi.getTimerCount()).toBe(1); // the heartbeat only, so the dropped start-up's timeout is gone
+        expect(startups).toHaveLength(2);
+        expect(startups[0].dispose).toHaveBeenCalledTimes(1);
+        expect(startups[1].dispose).not.toHaveBeenCalled();
+        expect(vscode.window.showErrorMessage).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        { outcome: 'a refusal', notifications: 1, answer: (b: FakeStartup) => b.hello.resolve(helloResult(DAEMON_PROTOCOL_VERSION - 1)) },
+        { outcome: 'a failed handshake', notifications: 0, answer: (b: FakeStartup) => b.hello.reject(new Error('boom')) },
+        { outcome: 'an early exit', notifications: 0, answer: (b: FakeStartup) => b.proc.emit('exit', 1) },
+    ])('gives every caller the replacement\'s failure ($outcome)', async ({ notifications, answer }) => {
+        const activation = client.start().catch((e: unknown) => e);
+        const call = client.authList().catch((e: unknown) => e);
+        const restart = client.restart().catch((e: unknown) => e);
+
+        answer(startups[1]);
+        const failure = await restart;
+
+        expect(failure).toBeInstanceOf(Error);
+        expect(await activation).toBe(failure);
+        expect(await call).toBe(failure);
+        startups[0].proc.emit('exit', null);
+        await flush();
+
+        expect(client.state).toBe('error');
+        expect(startups.map(startup => startup.written)).toEqual([['daemon/hello'], ['daemon/hello']]);
+        expect(startups.map(startup => startup.dispose.mock.calls.length)).toEqual([1, 1]);
+        expect(vi.getTimerCount()).toBe(0);
+        expect(vscode.window.showErrorMessage).toHaveBeenCalledTimes(notifications);
+    });
+
+    it.each(['before', 'after'])('ignores what the dropped daemon reports %s the replacement is accepted', async (when) => {
+        const lateEvents = async (): Promise<void> => {
+            startups[0].proc.emit('error', new Error('late error'));
+            startups[0].proc.emit('exit', null);
+            startups[0].hello.resolve(helloResult(DAEMON_PROTOCOL_VERSION - 1));
+            await flush();
+        };
+        const activation = client.start();
+        const restart = client.restart();
+
+        if (when === 'before') {
+            await lateEvents();
+            expect(client.state).toBe('starting');
+        }
+        startups[1].hello.resolve(helloResult(DAEMON_PROTOCOL_VERSION));
+        await Promise.all([activation, restart]);
+        if (when === 'after') await lateEvents();
+
+        expect(client.state).toBe('ready');
+        expect(startups).toHaveLength(2);
+        expect(startups[0].dispose).toHaveBeenCalledTimes(1);
+        expect(startups[1].proc.kill).not.toHaveBeenCalled();
+        expect(log.error).not.toHaveBeenCalled();
+        expect(vscode.window.showErrorMessage).not.toHaveBeenCalled();
+    });
+
+    it('follows a chain of restarts to the last start-up', async () => {
+        const activation = client.start();
+        const firstRestart = client.restart();
+        const secondRestart = client.restart();
+
+        startups[2].hello.resolve(helloResult(DAEMON_PROTOCOL_VERSION));
+        await Promise.all([activation, firstRestart, secondRestart]);
+
+        expect(client.state).toBe('ready');
+        expect(startups.map(startup => startup.dispose.mock.calls.length)).toEqual([1, 1, 0]);
+    });
+
+    it('starts another daemon only on the next request after the accepted replacement crashes', async () => {
+        const activation = client.start();
+        const restart = client.restart();
+        startups[1].hello.resolve(helloResult(DAEMON_PROTOCOL_VERSION));
+        await Promise.all([activation, restart]);
+
+        startups[1].proc.emit('error', new Error('kill EPERM'));
+        startups[1].proc.emit('exit', 1);
+        await flush();
+        expect(client.state).toBe('error');
+        expect(startups).toHaveLength(2);
+
+        const call = client.authList();
+        await flush();
+        expect(startups).toHaveLength(3);
+        expect(startups[2].written).toEqual(['daemon/hello']);
+
+        startups[2].hello.resolve(helloResult(DAEMON_PROTOCOL_VERSION));
+        await expect(call).resolves.toEqual({ profiles: [] });
+        expect(startups[2].written).toEqual(['daemon/hello', 'auth/list']);
+        // The crash of the accepted daemon was shown once, and nothing after it was.
+        expect(vi.mocked(vscode.window.showErrorMessage).mock.calls).toEqual([['PPDS daemon error: kill EPERM']]);
+    });
+
+    it('shows the errors of one accepted daemon process once and logs each of them', async () => {
+        const started = client.start();
+        startups[0].hello.resolve(helloResult(DAEMON_PROTOCOL_VERSION));
+        await started;
+
+        startups[0].proc.emit('error', new Error('write EPIPE'));
+        startups[0].proc.emit('error', new Error('kill EPERM'));
+        await flush();
+
+        expect(vi.mocked(vscode.window.showErrorMessage).mock.calls).toEqual([['PPDS daemon error: write EPIPE']]);
+        expect(log.error.mock.calls).toEqual([['Daemon error: write EPIPE'], ['Daemon error: kill EPERM']]);
+    });
+
+    it.each(['accepted', 'pending'])('ignores an error that killing the %s daemon reports at once', async (phase) => {
+        const started = client.start();
+        if (phase === 'accepted') {
+            startups[0].hello.resolve(helloResult(DAEMON_PROTOCOL_VERSION));
+            await started;
+        }
+        startups[0].proc.kill.mockImplementation(() => startups[0].proc.emit('error', new Error('kill EPERM')));
+
+        const restart = client.restart();
+        startups[1].hello.resolve(helloResult(DAEMON_PROTOCOL_VERSION));
+        await Promise.all([started, restart]);
+
+        expect(startups[0].proc.kill).toHaveBeenCalledTimes(1);
+        expect(client.state).toBe('ready');
+        expect(vscode.window.showErrorMessage).not.toHaveBeenCalled();
+    });
+
+    it('does not count late heartbeat answers of the replaced daemon for the fresh one', async () => {
+        const started = client.start();
+        const latePings: Array<ReturnType<typeof deferred<unknown>>> = [];
+        startups[0].answer = () => {
+            const ping = deferred<unknown>();
+            latePings.push(ping);
+            return ping.promise;
+        };
+        startups[0].hello.resolve(helloResult(DAEMON_PROTOCOL_VERSION));
+        await started;
+        await vi.advanceTimersByTimeAsync(4 * 30_000);
+        expect(latePings).toHaveLength(4);
+
+        const restart = client.restart();
+        startups[1].answer = () => Promise.reject(new Error('no answer'));
+        startups[1].hello.resolve(helloResult(DAEMON_PROTOCOL_VERSION));
+        await restart;
+
+        // Three late failures would have been enough to kill the fresh daemon.
+        for (const ping of latePings.slice(0, 3)) ping.reject(new Error('late'));
+        await flush();
+        expect(client.state).toBe('ready');
+        expect(log.warn).not.toHaveBeenCalled();
+        expect(startups[1].proc.kill).not.toHaveBeenCalled();
+
+        // A late success must not reset the fresh daemon's own failures either.
+        await vi.advanceTimersByTimeAsync(2 * 30_000);
+        latePings[3].resolve({ profiles: [] });
+        await flush();
+        expect(client.state).toBe('ready');
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('Heartbeat failed (3/3)'));
+        expect(client.state).toBe('error');
+        expect(startups[1].proc.kill).toHaveBeenCalledTimes(1);
+    });
+
+    it('ends a pending start-up silently for every caller when the client is disposed', async () => {
+        const activation = client.start().catch((e: unknown) => e);
+        const call = client.authList().catch((e: unknown) => e);
+
+        client.dispose();
+
+        const ended = await activation;
+        expect(ended).toBeInstanceOf(DaemonDisposedError);
+        expect(await call).toBe(ended);
+        expect(daemonStartFailureMessage(ended)).toBeUndefined();
+        expect(claimStartFailureReport(ended)).toBe(false);
+        await flush();
+        expect(vi.getTimerCount()).toBe(0);
+        expect(startups[0].dispose).toHaveBeenCalledTimes(1);
+        expect(startups[0].proc.kill).toHaveBeenCalledTimes(1);
+
+        startups[0].proc.emit('error', new Error('late error'));
+        startups[0].proc.emit('exit', null);
+        startups[0].hello.resolve(helloResult(DAEMON_PROTOCOL_VERSION - 1));
+        await vi.advanceTimersByTimeAsync(30_000);
+
+        expect(client.state).toBe('stopped');
+        expect(log.error).not.toHaveBeenCalled();
+        expect(vscode.window.showErrorMessage).not.toHaveBeenCalled();
+
+        await expect(client.start()).rejects.toBeInstanceOf(DaemonDisposedError);
+        expect(client.state).toBe('stopped');
+        expect(startups).toHaveLength(1);
+    });
+
+    it('ends the callers of a replaced start-up too when the client is disposed during the restart', async () => {
+        const activation = client.start().catch((e: unknown) => e);
+        const restart = client.restart().catch((e: unknown) => e);
+
+        client.dispose();
+
+        const ended = await restart;
+        expect(ended).toBeInstanceOf(DaemonDisposedError);
+        expect(await activation).toBe(ended);
+        expect(startups.map(startup => startup.dispose.mock.calls.length)).toEqual([1, 1]);
+        expect(vi.getTimerCount()).toBe(0);
+        expect(vscode.window.showErrorMessage).not.toHaveBeenCalled();
+    });
+});
+
+describe('DaemonClient remembers the refusal of a ppds from a relative PATH entry (#2099)', () => {
+    const selected = path.join('tools', `ppds${EXT}`);
+    const assembly = path.resolve('tools', 'ppds.dll');
+    let files: Map<string, { size: number; mtimeMs: number }>;
+    let client: DaemonClient;
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        files = new Map([
+            [path.resolve(selected), { size: 10, mtimeMs: 1 }],
+            [assembly, { size: 20, mtimeMs: 1 }],
+        ]);
+        fakeFiles.current = files;
+        vi.stubEnv('PATH', 'tools');
+        fake.allowPathFallback = true;
+        fake.hello = () => Promise.resolve(helloResult(DAEMON_PROTOCOL_VERSION - 1));
+        client = new DaemonClient(path.resolve('ext-without-binary'), log as never);
+    });
+
+    afterEach(() => {
+        client.dispose();
+        fakeFiles.current = undefined;
+        vi.unstubAllEnvs();
+    });
+
+    it('keeps the refusal while the files are unchanged', async () => {
+        const refusal = await client.start().catch((e: unknown) => e);
+
+        expect(refusal).toBeInstanceOf(DaemonIncompatibleError);
+        expect(await client.authList().catch((e: unknown) => e)).toBe(refusal);
+        expect(spawn).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+        { change: 'is rebuilt', apply: () => { files.set(assembly, { size: 20, mtimeMs: 2 }); } },
+        { change: 'is removed', apply: () => { files.delete(assembly); } },
+    ])('tries the same executable again when the ppds.dll beside it $change', async ({ apply }) => {
+        await client.start().catch(() => undefined);
+        apply();
+        fake.hello = () => Promise.resolve(helloResult(DAEMON_PROTOCOL_VERSION));
+
+        await client.authList();
+
+        expect(client.state).toBe('ready');
+        // The executable is still started by the path the PATH entry gave, not by the resolved one.
+        expect(vi.mocked(spawn).mock.calls.map(call => call[0])).toEqual([selected, selected]);
     });
 });
 
