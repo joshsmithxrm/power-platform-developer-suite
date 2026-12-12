@@ -232,6 +232,18 @@ public static class ErrorCodes
     }
 
     /// <summary>
+    /// Data migration errors (<c>ppds data</c> export, import and copy).
+    /// </summary>
+    public static class Data
+    {
+        /// <summary>
+        /// A data export failed: a table, relationship or file could not be read, or the output could not be
+        /// written. No output file was written, and a file already at the output path was left unchanged.
+        /// </summary>
+        public const string ExportFailed = "Data.ExportFailed";
+    }
+
+    /// <summary>
     /// Query-related errors.
     /// </summary>
     public static class Query
