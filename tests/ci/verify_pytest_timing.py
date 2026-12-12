@@ -3,6 +3,12 @@
 Behaviour is checked through small throwaway suites run in subprocesses with
 the real conftest and observer. The child environment is rebuilt each time, so
 these tests behave the same when the outer run is itself being observed.
+
+The file name keeps these tests out of automatic collection on purpose: they
+would add cases and subprocesses to the very suite being measured. Run them
+explicitly, on Linux for full coverage:
+
+    python -m pytest tests/ci/verify_pytest_timing.py -q
 """
 from __future__ import annotations
 
@@ -11,7 +17,9 @@ import re
 import shutil
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -76,6 +84,32 @@ class CaseTest(unittest.TestCase):
         for index in range(4):
             with self.subTest("hunter2", index=index):
                 pass
+'''
+
+UNITTEST_SUBTESTS = '''
+import unittest
+
+class CaseTest(unittest.TestCase):
+    def test_unit(self):
+        for index in range(3):
+            with self.subTest("hunter2", index=index):
+                if index == 0:
+                    self.skipTest("hunter2")
+                self.assertNotEqual(index, 1)
+'''
+
+TWO_TESTS = '''
+def test_first():
+    pass
+
+def test_second():
+    pass
+'''
+
+DESELECT = '''
+def pytest_collection_modifyitems(config, items):
+    dropped = items.pop()
+    {notify}
 '''
 
 DIFFERENTIAL = '''
@@ -165,11 +199,18 @@ import ppds_pytest_timing
 def boom(*args):
     raise RuntimeError("hunter2")
 
-ppds_pytest_timing.Observer.{method} = boom
+ppds_pytest_timing.{target} = boom
 
 @pytest.fixture
 def broken():
     raise ValueError("fixture failure")
+
+@pytest.fixture
+def working():
+    return 42
+
+def test_working(working):
+    assert working == 42
 
 def test_pass():
     pass
@@ -262,6 +303,8 @@ def assert_private(result):
         ("linux", {"GITHUB_JOB": "build"}, ("tests/", "-q"), False),
         ("linux", {"PPDS_DIFF_REQUIRE": "0"}, ("tests/", "-q"), False),
         ("linux", {timing.SENTINEL: "1"}, ("tests/", "-q"), False),
+        ("linux", {"PYTEST_ADDOPTS": ""}, ("tests/", "-q"), True),
+        ("linux", {"PYTEST_ADDOPTS": "-k smoke"}, ("tests/", "-q"), False),
         ("linux", {}, ("tests", "-q"), False),
         ("linux", {}, ("tests/",), False),
         ("linux", {}, ("-q", "tests/"), False),
@@ -375,9 +418,20 @@ def test_sentinel_is_set_for_the_run_and_then_removed(tmp_path):
 
 
 @linux_only
-@pytest.mark.parametrize("method", ["_record_report", "_record_fixture", "render"])
-def test_observer_failure_keeps_the_verdict(tmp_path, method):
-    source = SABOTAGE.format(method=method)
+@pytest.mark.parametrize(
+    "target",
+    [
+        "Observer._record_report",
+        "Observer._record_fixture",
+        "Observer.render",
+        "Observer._set_module",
+        # These two fail before the fixture wrapper yields.
+        "Observer._open_fixture",
+        "time",
+    ],
+)
+def test_observer_failure_keeps_the_verdict(tmp_path, target):
+    source = SABOTAGE.format(target=target)
     root = make_suite(tmp_path, {"test_sabotage.py": source})
     observed = run(root)
 
@@ -438,3 +492,110 @@ def test_different_command_is_not_observed(tmp_path):
 
     assert result.returncode == 0
     assert report_lines(result) == []
+
+
+@linux_only
+def test_failing_fallback_report_keeps_the_verdict(tmp_path):
+    source = SABOTAGE.format(target="_document")
+    root = make_suite(tmp_path, {"test_sabotage.py": source})
+    observed = run(root)
+
+    assert visible(observed) == visible(run(root, GITHUB_JOB="other"))
+    assert observed.returncode == 1
+    assert report_lines(observed) == []
+
+
+@linux_only
+@pytest.mark.parametrize("origin", ["environment", "config"])
+def test_additional_options_are_not_observed(tmp_path, origin):
+    root = make_suite(tmp_path, {"test_options.py": TWO_TESTS})
+    overrides = {}
+    if origin == "environment":
+        overrides["PYTEST_ADDOPTS"] = "-k test_first"
+    else:
+        config = "[pytest]\naddopts = -k test_first\n"
+        (root / "pytest.ini").write_text(config, encoding="utf-8")
+    result = run(root, **overrides)
+
+    assert result.returncode == 0
+    assert "1 passed, 1 deselected" in result.stdout
+    assert report_lines(result) == []
+
+
+@linux_only
+@pytest.mark.parametrize(
+    "notify", ["config.hook.pytest_deselected(items=[dropped])", "pass"]
+)
+def test_hook_deselection_is_disqualified(tmp_path, notify):
+    files = {
+        "sub/conftest.py": DESELECT.format(notify=notify),
+        "sub/test_select.py": TWO_TESTS,
+    }
+    root = make_suite(tmp_path, files)
+    observed = run(root)
+
+    assert visible(observed) == visible(run(root, GITHUB_JOB="other"))
+    assert observed.returncode == 0
+    assert "1 passed" in observed.stdout
+    end = pairs(observed, "end")
+    assert end == {"status": "disqualified", "reasons": "deselected"}
+
+
+@linux_only
+@pytest.mark.skipif(not timing.BUILTIN_SUBTESTS, reason="needs built-in subtests")
+def test_unittest_subtest_skips_and_failures_stay_complete(tmp_path):
+    root = make_suite(tmp_path, {"test_unit_subs.py": UNITTEST_SUBTESTS})
+    observed = run(root)
+
+    assert visible(observed) == visible(run(root, GITHUB_JOB="other"))
+    assert observed.returncode == 1
+    assert pairs(observed, "end") == {"status": "complete", "reasons": "none"}
+    assert pairs(observed, "S") == {"passed": "1", "failed": "1", "skipped": "1"}
+    assert_private(observed)
+
+
+class SubtestReport(SimpleNamespace):
+    """Recognised by the observer through its type name."""
+
+
+SETUP, CALL, TEARDOWN = ((phase, "passed") for phase in timing.PHASES)
+SUBTEST = ("subtest", "passed")
+
+
+@pytest.mark.parametrize(
+    ("reports", "valid"),
+    [
+        ([SETUP, CALL, TEARDOWN], True),
+        ([SETUP, ("call", "failed"), TEARDOWN], True),
+        ([SETUP, ("call", "skipped"), TEARDOWN], True),
+        ([SETUP, CALL, ("teardown", "failed")], True),
+        ([("setup", "skipped"), TEARDOWN], True),
+        ([("setup", "failed"), TEARDOWN], True),
+        ([SETUP, SUBTEST, SUBTEST, CALL, TEARDOWN], True),
+        ([CALL, TEARDOWN], False),
+        ([SETUP, TEARDOWN], False),
+        ([SETUP, CALL], False),
+        ([SETUP, SETUP, CALL, TEARDOWN], False),
+        ([SETUP, CALL, CALL, TEARDOWN], False),
+        ([SETUP, CALL, TEARDOWN, TEARDOWN], False),
+        ([CALL, SETUP, TEARDOWN], False),
+        ([("setup", "failed"), CALL, TEARDOWN], False),
+        ([SETUP, SUBTEST, TEARDOWN], False),
+        ([SUBTEST], False),
+    ],
+)
+def test_phase_sequence_is_checked_without_durations(reports, valid):
+    observer = timing.Observer()
+    for when, outcome in reports:
+        report_type = SimpleNamespace
+        if when == "subtest":
+            report_type, when = SubtestReport, "call"
+        observer.pytest_runtest_logreport(
+            report_type(
+                nodeid="tests/test_x.py::test_x", when=when, outcome=outcome, duration=0
+            )
+        )
+
+    reasons = observer._disqualifiers(Counter(), 0)
+    assert observer.faults == 0
+    assert ("phase-sequence" not in reasons) is valid

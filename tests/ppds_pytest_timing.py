@@ -58,19 +58,26 @@ SKIP_KINDS = (*PHASES, "xfail")
 BUILTIN_SUBTESTS = getattr(pytest, "version_tuple", (0,)) >= (9,)
 
 
-def should_observe(environ, platform, args):
-    """Return whether this is the outer, dedicated CI invocation."""
+def should_observe(environ, platform, args, addopts=()):
+    """Return whether this is the outer, dedicated CI invocation.
+
+    ``args`` omits options added by the environment or the config file, so any
+    such option is rejected separately.
+    """
     return (
         platform.startswith("linux")
         and SENTINEL not in environ
         and all(environ.get(key) == value for key, value in REQUIRED_ENV.items())
         and tuple(args) == REQUIRED_ARGS
+        and not environ.get("PYTEST_ADDOPTS", "").strip()
+        and not addopts
     )
 
 
 def activate(config):
     """Register the observer if this run opted in."""
-    if should_observe(os.environ, sys.platform, config.invocation_params.args):
+    args = config.invocation_params.args
+    if should_observe(os.environ, sys.platform, args, config.getini("addopts")):
         config.pluginmanager.register(Observer(), "ppds-timing-observer")
         # Inherited by nested pytest runs, in-process or not, to keep them silent.
         os.environ[SENTINEL] = "1"
@@ -126,10 +133,18 @@ class Node:
     outcome: str = "unfinished"
     skip: str = "-"
     finished: bool = False
+    phases: list = field(default_factory=list)
     times: list = field(default_factory=lambda: [0] * len(PHASES))
     subtests: dict = field(
         default_factory=lambda: {"passed": 0, "failed": 0, "skipped": 0}
     )
+
+    def has_valid_phases(self):
+        """Each phase is reported once, in order; only a passed setup has a call."""
+        whens = tuple(when for when, _ in self.phases)
+        if self.phases and self.phases[0] == ("setup", "passed"):
+            return whens == PHASES
+        return whens == ("setup", "teardown")
 
 
 def _category(report, node):
@@ -151,6 +166,8 @@ class Observer:
         self.started = time.perf_counter_ns()
         self.faults = 0
         self.session = None
+        self.items = 0
+        self.deselected = 0
         self.nodes = {}
         self.outcomes = Counter()
         # Each value is [count, inclusive, exclusive].
@@ -171,8 +188,15 @@ class Observer:
     def pytest_collection_finish(self, session):
         self.session = session
 
+    def pytest_itemcollected(self):
+        # Compared with the final count to catch items dropped without notice.
+        self.items += 1
+
+    def pytest_deselected(self, items):
+        self._guard(self._record_deselected, items)
+
     def pytest_runtest_logstart(self, nodeid):
-        self._module = _module_path(nodeid)
+        self._guard(self._set_module, nodeid)
 
     def pytest_runtest_logreport(self, report):
         self._guard(self._record_report, report)
@@ -181,22 +205,35 @@ class Observer:
     def pytest_fixture_setup(self, fixturedef):
         # pytest has no "fixture set up" event, so this needs a wrapper. It never
         # reads or replaces the outcome, and pluggy re-raises fixture errors.
-        frame = [time.perf_counter_ns(), 0]
-        self._frames.append(frame)
+        # Everything around the single yield is guarded, so it is always reached.
+        frame = self._guard(self._open_fixture)
         yield
-        self._guard(self._record_fixture, fixturedef, frame)
+        if frame is not None:
+            self._guard(self._record_fixture, fixturedef, frame)
 
     def pytest_terminal_summary(self, terminalreporter, exitstatus):
         text = self._guard(self.render, terminalreporter, exitstatus)
         if text is None:
-            text = _document([], ["observer-fault"])
-        self._guard(terminalreporter.write_line, text)
+            text = self._guard(_document, [], ["observer-fault"])
+        if text is not None:
+            self._guard(terminalreporter.write_line, text)
 
     def pytest_unconfigure(self):
         # Activation requires the sentinel to be absent, so removal restores it.
-        os.environ.pop(SENTINEL, None)
+        self._guard(lambda: os.environ.pop(SENTINEL, None))
 
     # Recording
+
+    def _record_deselected(self, items):
+        self.deselected += len(items)
+
+    def _set_module(self, nodeid):
+        self._module = _module_path(nodeid)
+
+    def _open_fixture(self):
+        frame = [time.perf_counter_ns(), 0]
+        self._frames.append(frame)
+        return frame
 
     def _record_report(self, report):
         node_id = _digest(report.nodeid)
@@ -207,6 +244,7 @@ class Observer:
             # The parent's call phase already contains the subtest's duration.
             node.subtests[report.outcome] += 1
             return
+        node.phases.append((report.when, report.outcome))
         node.times[PHASES.index(report.when)] += max(0, round(report.duration * 1e6))
         node.finished = node.finished or report.when == "teardown"
         category = _category(report, node)
@@ -222,9 +260,10 @@ class Observer:
             node.skip = "xfail"
 
     def _record_fixture(self, fixturedef, frame):
+        # Pop first, so a later error cannot leave a stale frame behind.
+        self._frames.pop()
         inclusive = (time.perf_counter_ns() - frame[0]) // 1000
         exclusive = max(0, inclusive - frame[1])
-        self._frames.pop()
         if self._frames:
             self._frames[-1][1] += inclusive
         name = fixturedef.argname
@@ -261,7 +300,11 @@ class Observer:
         checks = {
             "observer-fault": self.faults > 0,
             "abnormal-exit": int(exitstatus) not in (0, 1),
+            "deselected": self.deselected > 0 or self.items != collected,
             "unfinished-nodes": not finished == len(self.nodes) == collected,
+            "phase-sequence": not all(
+                node.has_valid_phases() for node in self.nodes.values()
+            ),
             "count-mismatch": (
                 any(counts[name] != self.outcomes[name] for name in OUTCOMES)
                 or counts["subtests"] != sum(self._subtest_totals().values())
