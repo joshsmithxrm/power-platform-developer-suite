@@ -25,6 +25,7 @@ public sealed class EnvironmentVariablesSetTool : McpToolBase
     /// </summary>
     /// <param name="schemaName">The schema name of the environment variable.</param>
     /// <param name="value">The new value to set.</param>
+    /// <param name="confirmEnvironment">URL of the session's environment, acknowledging a protected target (#1720).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Result indicating success or failure.</returns>
     [McpServerTool(Name = "ppds_environment_variables_set")]
@@ -34,6 +35,8 @@ public sealed class EnvironmentVariablesSetTool : McpToolBase
         string schemaName,
         [Description("New value to set")]
         string value,
+        [Description(ConfirmEnvironmentDescription)]
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         try
@@ -45,6 +48,7 @@ public sealed class EnvironmentVariablesSetTool : McpToolBase
             }
 
             await using var serviceProvider = await CreateScopeAsync(cancellationToken, (nameof(schemaName), schemaName), (nameof(value), value)).ConfigureAwait(false);
+            await ConfirmEnvironmentAsync(serviceProvider, "ppds_environment_variables_set", confirmEnvironment, dryRun: false, cancellationToken).ConfigureAwait(false);
             var service = serviceProvider.GetRequiredService<IEnvironmentVariableService>();
 
             var success = await service.SetValueAsync(schemaName, value, cancellationToken).ConfigureAwait(false);

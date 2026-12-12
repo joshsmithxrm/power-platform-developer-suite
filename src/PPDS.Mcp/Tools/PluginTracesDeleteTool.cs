@@ -29,6 +29,7 @@ public sealed class PluginTracesDeleteTool : McpToolBase
     /// <param name="messageName">Delete traces matching this message name.</param>
     /// <param name="primaryEntity">Delete traces matching this entity logical name.</param>
     /// <param name="errorsOnly">Delete only traces with exceptions.</param>
+    /// <param name="confirmEnvironment">URL of the session's environment, acknowledging a protected target (#1720).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Result with count of deleted traces.</returns>
     [McpServerTool(Name = "ppds_plugin_traces_delete")]
@@ -46,6 +47,8 @@ public sealed class PluginTracesDeleteTool : McpToolBase
         string? primaryEntity = null,
         [Description("Delete only traces that have exceptions")]
         bool? errorsOnly = null,
+        [Description(ConfirmEnvironmentDescription)]
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         try
@@ -78,6 +81,7 @@ public sealed class PluginTracesDeleteTool : McpToolBase
             TimeSpan? olderThan = olderThanDays.HasValue ? PluginTraceAge.FromDays(olderThanDays.Value) : null;
 
             await using var serviceProvider = await CreateScopeAsync(cancellationToken).ConfigureAwait(false);
+            await ConfirmEnvironmentAsync(serviceProvider, "ppds_plugin_traces_delete", confirmEnvironment, dryRun: false, cancellationToken).ConfigureAwait(false);
             var traceService = serviceProvider.GetRequiredService<IPluginTraceService>();
 
             if (ids != null)

@@ -10,6 +10,7 @@ using Moq;
 using PPDS.Auth.Credentials;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Services.Metadata.Authoring;
 using PPDS.Dataverse.Metadata.Authoring;
 using PPDS.Dataverse.Pooling;
@@ -248,7 +249,9 @@ public sealed class MetadataValidationErrorMappingTests
             _context = new McpToolContext(new Mock<IMcpConnectionPoolManager>(MockBehavior.Strict).Object, _store,
                 new Mock<ISecureCredentialStore>(MockBehavior.Strict).Object, new McpSessionOptions { ReadOnly = false })
             {
-                ServiceProviderFactory = (_, _, _, _) => new ServiceCollection().AddSingleton(service).BuildServiceProvider()
+                // The environment gate passes here; WriteToolEnvironmentConfirmationTests covers it (#1720).
+                ServiceProviderFactory = (_, _, _, _) => new ServiceCollection().AddSingleton(service)
+                    .AddSingleton(Mock.Of<IEnvironmentConfirmationService>()).BuildServiceProvider()
             };
         }
 

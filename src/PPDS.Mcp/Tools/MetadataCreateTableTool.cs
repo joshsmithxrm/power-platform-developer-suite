@@ -32,6 +32,7 @@ public sealed class MetadataCreateTableTool : McpToolBase
     /// <param name="description">A description of the table.</param>
     /// <param name="ownershipType">Ownership type: 'UserOwned' or 'OrganizationOwned'.</param>
     /// <param name="dryRun">If true, validates the request without persisting changes.</param>
+    /// <param name="confirmEnvironment">URL of the session's environment, acknowledging a protected target (#1720).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Result containing the logical name and metadata ID of the created table.</returns>
     [McpServerTool(Name = "ppds_metadata_create_table")]
@@ -44,6 +45,7 @@ public sealed class MetadataCreateTableTool : McpToolBase
         [Description("Description of the table.")] string description,
         [Description("Ownership type: 'UserOwned' or 'OrganizationOwned'.")] string ownershipType,
         [Description("If true, validates without persisting changes.")] bool dryRun = false,
+        [Description(ConfirmEnvironmentDescription)] string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         try
@@ -58,6 +60,8 @@ public sealed class MetadataCreateTableTool : McpToolBase
                 (nameof(pluralName), pluralName),
                 (nameof(description), description),
                 (nameof(ownershipType), ownershipType)).ConfigureAwait(false);
+
+            await ConfirmEnvironmentAsync(serviceProvider, "ppds_metadata_create_table", confirmEnvironment, dryRun, cancellationToken).ConfigureAwait(false);
 
             var service = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
