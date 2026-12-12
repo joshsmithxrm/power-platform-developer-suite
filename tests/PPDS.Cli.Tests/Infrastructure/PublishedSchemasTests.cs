@@ -1,6 +1,9 @@
+using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Microsoft.Xrm.Sdk.Metadata;
+using PPDS.Cli.Commands.Data;
 using PPDS.Cli.CsvLoader;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Services.Plugins;
@@ -64,7 +67,7 @@ public sealed class PublishedSchemasTests
     {
         var major = CsvMappingSchema.ParseVersion(CsvMappingSchema.CurrentVersion).Major;
 
-        Assert.Equal($"{MainSchemasUrl}v{major}/csv-mapping.schema.json", CsvMappingSchema.SchemaUrl);
+        Assert.Equal(CsvMappingSchema.SchemaUrl, $"{MainSchemasUrl}v{major}/csv-mapping.schema.json");
         Assert.Equal(PublishedSchemas.CsvMappingV1Url, CsvMappingSchema.SchemaUrl);
         Assert.Equal(PublishedSchemas.CsvMappingV1Url, CsvMappingConfig.SchemaUrl);
     }
@@ -101,7 +104,7 @@ public sealed class PublishedSchemasTests
     public async Task GeneratedMappingFile_NamesAndMatchesTheV1Schema()
     {
         var csv = Path.Combine(Path.GetTempPath(), $"ppds-mapping-{Guid.NewGuid():N}.csv");
-        await File.WriteAllTextAsync(csv, "name,primarycontactid,Unmatched\nContoso,Ana Example,x\n");
+        await File.WriteAllTextAsync(csv, "name,primarycontactid,description,Unmatched\nContoso,Ana Example,,x\n");
         try
         {
             var config = await new MappingGenerator().GenerateAsync(csv, AccountMetadata());
@@ -111,7 +114,21 @@ public sealed class PublishedSchemasTests
             Assert.Equal("contact", config.Columns["primarycontactid"].Lookup!.Entity);
             Assert.Null(config.Columns["Unmatched"].Field);
 
-            // Unset values are left out, as the schema has no null for them.
+            // The command writes an unset value as null, and both schemas accept the file as written.
+            var written = JsonSerializer.Serialize(config, LoadCommandJsonOptions());
+            var document = JsonNode.Parse(written)!;
+            var columns = document["columns"]!;
+            AssertWrittenAsNull(document, "defaults");
+            AssertWrittenAsNull(
+                columns["name"]!, "lookup", "dateFormat", "optionsetMap", "_optionsetValues", "_similarAttributes");
+            AssertWrittenAsNull(columns["primarycontactid"]!["lookup"]!, "keyField");
+            AssertWrittenAsNull(columns["description"]!, "_csvSample");
+            AssertWrittenAsNull(
+                columns["Unmatched"]!, "field", "lookup", "dateFormat", "optionsetMap", "_optionsetValues");
+            PublishedSchemaFiles.AssertValid(PublishedSchemaFiles.CsvMappingV1, written);
+            PublishedSchemaFiles.AssertValid(PublishedSchemaFiles.CsvMappingRoot, written);
+
+            // The same file stays valid when the unset values are left out.
             var json = JsonSerializer.Serialize(
                 config, new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull });
             PublishedSchemaFiles.AssertValid(PublishedSchemaFiles.CsvMappingV1, json);
@@ -123,11 +140,29 @@ public sealed class PublishedSchemasTests
         }
     }
 
+    // The instance that "data load --generate-mapping" serializes with, so a change to it reaches this test.
+    private static JsonSerializerOptions LoadCommandJsonOptions()
+    {
+        var field = typeof(LoadCommand).GetField("JsonOptions", BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(field);
+        return Assert.IsType<JsonSerializerOptions>(field.GetValue(null));
+    }
+
+    private static void AssertWrittenAsNull(JsonNode node, params string[] properties)
+    {
+        foreach (var property in properties)
+        {
+            Assert.True(node.AsObject().TryGetPropertyValue(property, out var value), $"'{property}' is not written.");
+            Assert.True(value is null, $"'{property}' is not null.");
+        }
+    }
+
     private static EntityMetadata AccountMetadata()
     {
         AttributeMetadata[] attributes =
         [
             new StringAttributeMetadata { LogicalName = "name" },
+            new StringAttributeMetadata { LogicalName = "description" },
             new LookupAttributeMetadata { LogicalName = "primarycontactid", Targets = ["contact"] }
         ];
         // The SDK exposes these as read-only and fills them from a service response.

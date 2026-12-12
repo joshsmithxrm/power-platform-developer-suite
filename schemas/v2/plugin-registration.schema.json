@@ -12,7 +12,7 @@
     "version": {
       "type": "string",
       "description": "Enforced contract: missing/1.0 legacy optional preservation; 2.0 explicitly opts into full supported nonsecret desired fields. Unknown versions are rejected before connection.",
-      "default": "1.0",
+      "default": "2.0",
       "enum": [
         "2.0"
       ]
@@ -716,7 +716,7 @@
           "version": {
             "type": "string",
             "description": "Enforced contract: missing/1.0 legacy optional preservation; 2.0 explicitly opts into full supported nonsecret desired fields. Unknown versions are rejected before connection.",
-            "default": "1.0",
+            "default": "2.0",
             "enum": [
               "1.0",
               "2.0"

@@ -241,6 +241,74 @@ public sealed class SchemaCompatibilityTests
         }
         """;
 
+    // Unset values as null, the way "data load --generate-mapping" writes them. Written by hand from the mapping
+    // model, the generator and the serializer options, whose source is the same at Cli-v1.4.2. It is not the
+    // output of a run of that release.
+    private const string Mapping10NullsRootSchema = """
+        {
+          "$schema": "https://raw.githubusercontent.com/joshsmithxrm/power-platform-developer-suite/main/schemas/csv-mapping.schema.json",
+          "version": "1.0",
+          "entity": "account",
+          "generatedAt": "2026-01-15T09:30:00Z",
+          "columns": {
+            "Name": {
+              "field": "name",
+              "skip": false,
+              "lookup": null,
+              "dateFormat": null,
+              "optionsetMap": null,
+              "_status": "auto-matched",
+              "_note": "Remove this entry if auto-match is correct",
+              "_csvSample": null,
+              "_optionsetValues": null,
+              "_similarAttributes": null
+            },
+            "Contact": {
+              "field": "primarycontactid",
+              "skip": false,
+              "lookup": {
+                "entity": "contact",
+                "matchBy": "guid",
+                "keyField": null,
+                "_options": ["matchBy: 'guid' - CSV values must be GUIDs"]
+              },
+              "dateFormat": null,
+              "optionsetMap": null,
+              "_status": "needs-configuration",
+              "_note": "Lookup field - configure resolution below",
+              "_csvSample": ["Ana Example"],
+              "_optionsetValues": null,
+              "_similarAttributes": null
+            },
+            "Industry": {
+              "field": "industrycode",
+              "skip": false,
+              "lookup": null,
+              "dateFormat": null,
+              "optionsetMap": null,
+              "_status": "auto-matched",
+              "_note": "OptionSet field - add optionsetMap if CSV has labels instead of values",
+              "_csvSample": ["Accounting"],
+              "_optionsetValues": { "Accounting": 1, "Consulting": 7 },
+              "_similarAttributes": null
+            },
+            "Unmatched": {
+              "field": null,
+              "skip": false,
+              "lookup": null,
+              "dateFormat": null,
+              "optionsetMap": null,
+              "_status": "needs-configuration",
+              "_note": "No matching attribute found. Set 'field' to map to an attribute, or set 'skip: true' to ignore this column.",
+              "_csvSample": ["x"],
+              "_optionsetValues": null,
+              "_similarAttributes": ["name"]
+            }
+          },
+          "defaults": null
+        }
+        """;
+
     // The CLI reads a newer minor of major 1 with a warning, so the v1 schema accepts it too.
     private const string Mapping11 = """
         {
@@ -263,6 +331,7 @@ public sealed class SchemaCompatibilityTests
         nameof(Registration20NoSchema) => Registration20NoSchema,
         nameof(Mapping10RootSchema) => Mapping10RootSchema,
         nameof(Mapping10NoSchema) => Mapping10NoSchema,
+        nameof(Mapping10NullsRootSchema) => Mapping10NullsRootSchema,
         nameof(Mapping11) => Mapping11,
         _ => throw new ArgumentOutOfRangeException(nameof(name), name, "No frozen document has this name.")
     };
@@ -291,6 +360,7 @@ public sealed class SchemaCompatibilityTests
     [Theory]
     [InlineData(nameof(Mapping10RootSchema), "1.0")]
     [InlineData(nameof(Mapping10NoSchema), "1.0")]
+    [InlineData(nameof(Mapping10NullsRootSchema), "1.0")]
     [InlineData(nameof(Mapping11), "1.1")]
     public void FrozenMappingFile_LoadsAndValidatesAgainstItsMajorAndTheRoot(string name, string version)
     {
@@ -347,6 +417,39 @@ public sealed class SchemaCompatibilityTests
             schemaFile,
             Change(Mapping10RootSchema, "\"matchBy\": \"field\"", "\"matchBy\": \"guess\""),
             "/columns/Contact/lookup/matchBy enum ");
+
+    // Null is accepted only where the CLI writes it, and a value of another type is still refused there.
+    [Theory]
+    [InlineData("\"version\": \"1.0\"", "\"version\": null", "/version type ")]
+    [InlineData("\"Name\": { \"field\": \"name\" }", "\"Name\": null", "/columns/Name type ")]
+    [InlineData("\"field\": \"name\"", "\"field\": 5", "/columns/Name/field type ")]
+    [InlineData("\"field\": \"name\"", "\"field\": \"name\", \"skip\": null", "/columns/Name/skip type ")]
+    [InlineData("\"field\": \"name\"", "\"field\": \"name\", \"_csvSample\": [null]", "/columns/Name/_csvSample/0 type ")]
+    [InlineData("\"field\": \"name\"", "\"field\": \"name\", \"optionsetMap\": { \"A\": null }", "/columns/Name/optionsetMap/A type ")]
+    [InlineData("\"entity\": \"contact\"", "\"entity\": null", "/columns/Contact/lookup/entity type ")]
+    [InlineData("\"entity\": \"contact\", ", "", "/columns/Contact/lookup required ")]
+    [InlineData("\"matchBy\": \"field\"", "\"matchBy\": null", "/columns/Contact/lookup/matchBy type ")]
+    [InlineData("\"keyField\": \"fullname\"", "\"keyField\": 5", "/columns/Contact/lookup/keyField type ")]
+    [InlineData(
+        "\"lookup\": { \"entity\": \"contact\", \"matchBy\": \"field\", \"keyField\": \"fullname\" }",
+        "\"lookup\": \"contact\"",
+        "/columns/Contact/lookup type ")]
+    public void MalformedMappingFile_IsRefusedByTheMajorAndTheRoot(string oldValue, string newValue, string expectedError)
+    {
+        var json = Change(Mapping10NoSchema, oldValue, newValue);
+
+        PublishedSchemaFiles.AssertInvalid(PublishedSchemaFiles.CsvMappingV1, json, expectedError);
+        PublishedSchemaFiles.AssertInvalid(PublishedSchemaFiles.CsvMappingRoot, json, expectedError);
+    }
+
+    [Fact]
+    public void RegistrationV2Schema_DefaultsTheVersionToItsOwnMajor()
+    {
+        var schema = JsonNode.Parse(File.ReadAllText(PublishedSchemaFiles.PathOf(PublishedSchemaFiles.PluginRegistrationV2)))!;
+
+        Assert.Equal("2.0", schema["properties"]!["version"]!["default"]!.GetValue<string>());
+        Assert.Equal("2.0", schema["allOf"]![0]!["then"]!["properties"]!["version"]!["default"]!.GetValue<string>());
+    }
 
     [Theory]
     [InlineData(PublishedSchemaFiles.PluginRegistrationRoot)]

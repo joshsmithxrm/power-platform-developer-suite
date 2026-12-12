@@ -32,7 +32,7 @@
       }
     },
     "defaults": {
-      "type": "object",
+      "type": ["object", "null"],
       "description": "Default values applied to all rows. Keys are attribute logical names.",
       "additionalProperties": true
     }
@@ -45,7 +45,7 @@
       "description": "Mapping configuration for a single CSV column.",
       "properties": {
         "field": {
-          "type": "string",
+          "type": ["string", "null"],
           "description": "Target attribute logical name."
         },
         "skip": {
@@ -54,14 +54,21 @@
           "default": false
         },
         "lookup": {
-          "$ref": "#/$defs/lookupConfig"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/lookupConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "dateFormat": {
-          "type": "string",
+          "type": ["string", "null"],
           "description": "Custom date format string (e.g., 'MM/dd/yyyy'). Uses .NET DateTime format specifiers."
         },
         "optionsetMap": {
-          "type": "object",
+          "type": ["object", "null"],
           "description": "Map CSV text labels to optionset integer values.",
           "additionalProperties": {
             "type": "integer"
@@ -77,7 +84,7 @@
           "description": "Generated note for user guidance. Ignored at runtime."
         },
         "_csvSample": {
-          "type": "array",
+          "type": ["array", "null"],
           "items": {
             "type": "string"
           },
@@ -96,14 +103,14 @@
           "description": "Indicates no matching attribute was found. Ignored at runtime."
         },
         "_similarAttributes": {
-          "type": "array",
+          "type": ["array", "null"],
           "items": {
             "type": "string"
           },
           "description": "Suggested similar attribute names. Ignored at runtime."
         },
         "_optionsetValues": {
-          "type": "object",
+          "type": ["object", "null"],
           "description": "Available optionset values for reference. Ignored at runtime.",
           "additionalProperties": {
             "type": "integer"
@@ -127,7 +134,7 @@
           "default": "guid"
         },
         "keyField": {
-          "type": "string",
+          "type": ["string", "null"],
           "description": "Attribute to match against when matchBy is 'field'."
         },
         "_options": {
