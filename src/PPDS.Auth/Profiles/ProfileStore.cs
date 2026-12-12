@@ -43,10 +43,18 @@ namespace PPDS.Auth.Profiles;
 /// deleted); so is a save that deletes the profile another process made active meanwhile, or that would leave two
 /// profiles with one name. <see cref="UpdateProfileAsync(AuthProfile, Action{AuthProfile}, CancellationToken)"/>
 /// changes the freshly read profile only when it is still the profile the caller holds.</description></item>
+/// <item><description>A profile the caller itself replaced by another one under the same index is written exactly as the
+/// caller has it and takes nothing, such as an environment, from the profile it replaced.</description></item>
+/// <item><description>A change that fails or is canceled drops the cached collection, so the next load returns what the
+/// file holds and never the caller's unsaved edits. The caller can still retry with its own collection.</description></item>
 /// <item><description>The file is written to a temporary file in the same folder and moved over the old one, so a reader
 /// sees the old or the new file, never part of one (#2001).</description></item>
 /// <item><description>A file that cannot be read (empty, cut short, not valid JSON, not the profile format) fails every load
-/// and every change with <see cref="ProfilesFileException"/> and stays on disk unchanged (#2001).</description></item>
+/// and every change, <see cref="Delete"/> included, with <see cref="ProfilesFileException"/> and stays on disk unchanged
+/// (#2001).</description></item>
+/// <item><description>When the profiles file is a symbolic link, the lock file sits beside the file it finally points at,
+/// so a store opened through the link and a store opened on the file itself take the same lock. A link that cannot be
+/// followed fails the change and nothing is written.</description></item>
 /// </list>
 /// <para>
 /// The cross-process lock is an exclusive lock on the sibling file <c>profiles.json.lock</c> (a sharing lock on Windows,
@@ -99,6 +107,16 @@ public sealed class ProfileStore : IDisposable
 
     private static readonly TimeSpan UnreadableRetryDelay = TimeSpan.FromMilliseconds(50);
 
+    /// <summary>The most links followed from the profiles file to its target (the limit Linux uses).</summary>
+    private const int MaxFollowedLinks = 40;
+
+    /// <summary>
+    /// For each profile a store handed out or saved, the serialized collection it was part of then. A sign-in changes the
+    /// cached account on the caller's profile before it calls the store, so only this tells what the caller had read.
+    /// Shared by all stores, because a profile loaded from one store may be updated through another on the same file.
+    /// </summary>
+    private static readonly ConditionalWeakTable<AuthProfile, string> ProfileBaselines = new();
+
     private readonly string _filePath;
     private readonly ILogger? _logger;
     private readonly SemaphoreSlim _lock = new(1, 1);
@@ -109,10 +127,13 @@ public sealed class ProfileStore : IDisposable
     /// </summary>
     private readonly ConditionalWeakTable<ProfileCollection, string> _baselines = new();
 
-    private ProfileCollection? _cachedCollection;
+    /// <summary>Guards <see cref="_cache"/> and <see cref="_evictions"/>, which a change touches before it waits for <see cref="_lock"/>.</summary>
+    private readonly object _cacheGate = new();
 
-    /// <summary>The file's text when <see cref="_cachedCollection"/> was read or written; null when there was no file.</summary>
-    private string? _cachedText;
+    private CacheEntry? _cache;
+
+    /// <summary>Counts evictions, so a finished save never caches a collection that a later change has evicted since.</summary>
+    private long _evictions;
 
     private bool _disposed;
 
@@ -140,7 +161,10 @@ public sealed class ProfileStore : IDisposable
     /// </summary>
     public string FilePath => _filePath;
 
-    /// <summary>The cross-process lock file: the profiles file's path with <c>.lock</c> appended.</summary>
+    /// <summary>
+    /// The cross-process lock file: the profiles file's path with <c>.lock</c> appended. When that path is a symbolic
+    /// link, the lock is taken beside the link's final target instead (<see cref="ResolveTarget"/>).
+    /// </summary>
     internal string LockFilePath => _filePath + ".lock";
 
     /// <summary>How long to wait for the cross-process lock, and for a replace Windows refuses for a moment (tests shorten it).</summary>
@@ -163,12 +187,13 @@ public sealed class ProfileStore : IDisposable
         await _lock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var current = await ReadCurrentAsync(cancellationToken).ConfigureAwait(false);
+            var current = await ReadCurrentAsync(_filePath, cancellationToken).ConfigureAwait(false);
             if (!current.IsV1)
                 return Loaded(current);
 
-            using var fileLock = await AcquireFileLockAsync(cancellationToken).ConfigureAwait(false);
-            return Loaded(await ReadCurrentAsync(cancellationToken).ConfigureAwait(false));
+            var target = ResolveTarget();
+            using var fileLock = await AcquireFileLockAsync(target, cancellationToken).ConfigureAwait(false);
+            return Loaded(await ReadCurrentAsync(target, cancellationToken).ConfigureAwait(false));
         }
         finally
         {
@@ -189,12 +214,13 @@ public sealed class ProfileStore : IDisposable
         _lock.Wait();
         try
         {
-            var current = ReadCurrent();
+            var current = ReadCurrent(_filePath);
             if (!current.IsV1)
                 return Loaded(current);
 
-            using var fileLock = AcquireFileLock();
-            return Loaded(ReadCurrent());
+            var target = ResolveTarget();
+            using var fileLock = AcquireFileLock(target);
+            return Loaded(ReadCurrent(target));
         }
         finally
         {
@@ -221,17 +247,19 @@ public sealed class ProfileStore : IDisposable
     /// profiles with one name. Nothing is written.</exception>
     public async Task SaveAsync(ProfileCollection collection, CancellationToken cancellationToken = default)
     {
+        var eviction = Evict();
         if (collection == null)
             throw new ArgumentNullException(nameof(collection));
 
         await _lock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            using var fileLock = await AcquireFileLockAsync(cancellationToken).ConfigureAwait(false);
-            var current = await ReadCurrentAsync(cancellationToken).ConfigureAwait(false);
+            var target = ResolveTarget();
+            using var fileLock = await AcquireFileLockAsync(target, cancellationToken).ConfigureAwait(false);
+            var current = await ReadCurrentAsync(target, cancellationToken).ConfigureAwait(false);
             var plan = PlanSave(collection, current);
-            await WriteAsync(plan.Text, cancellationToken).ConfigureAwait(false);
-            Saved(collection, plan);
+            await WriteAsync(plan.Text, target, cancellationToken).ConfigureAwait(false);
+            Saved(collection, plan, eviction);
         }
         finally
         {
@@ -248,16 +276,18 @@ public sealed class ProfileStore : IDisposable
     /// <exception cref="ProfileConflictException">As <see cref="SaveAsync"/>; nothing is written.</exception>
     public void Save(ProfileCollection collection)
     {
+        var eviction = Evict();
         if (collection == null)
             throw new ArgumentNullException(nameof(collection));
 
         _lock.Wait();
         try
         {
-            using var fileLock = AcquireFileLock();
-            var plan = PlanSave(collection, ReadCurrent());
-            Write(plan.Text);
-            Saved(collection, plan);
+            var target = ResolveTarget();
+            using var fileLock = AcquireFileLock(target);
+            var plan = PlanSave(collection, ReadCurrent(target));
+            Write(plan.Text, target);
+            Saved(collection, plan, eviction);
         }
         finally
         {
@@ -286,7 +316,7 @@ public sealed class ProfileStore : IDisposable
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(updateAction);
-        return UpdateCoreAsync(fresh => fresh.GetByNameOrIndex(profileNameOrIndex), updateAction, cancellationToken);
+        return UpdateCoreAsync(fresh => fresh.GetByNameOrIndex(profileNameOrIndex), updateAction, null, cancellationToken);
     }
 
     /// <summary>
@@ -303,6 +333,11 @@ public sealed class ProfileStore : IDisposable
     /// the cached account fields (<c>homeAccountId</c>, <c>puid</c>) and fields one side has not filled in yet. Indexes
     /// are reused, so without this check a process holding an old copy could write one account's sign-in data onto
     /// another account's profile.
+    /// <para>
+    /// A <c>homeAccountId</c> that another process changed since the caller read the profile is kept, and the action's
+    /// other changes are still saved. The action can fill in an empty one, or replace the one the caller had read. When
+    /// it is not known what the caller had read (a copied profile, for example), an existing one is kept.
+    /// </para>
     /// </remarks>
     /// <exception cref="ProfilesFileException">The file exists but cannot be read; nothing is written.</exception>
     /// <exception cref="ProfileConflictException">The profile was deleted or replaced by another profile since the caller
@@ -316,32 +351,64 @@ public sealed class ProfileStore : IDisposable
         ArgumentNullException.ThrowIfNull(updateAction);
 
         var expectedNode = ToObject(Serialize(expected));
+        var callerKnowsAccount = false;
         return UpdateCoreAsync(fresh =>
         {
             var profile = fresh.GetByIndex(expected.Index);
             if (profile == null || !SameProfile(expectedNode, ToObject(Serialize(profile))))
                 throw Conflict($"the profile {Describe(expectedNode)} was deleted, or replaced by another profile.");
             return profile;
-        }, updateAction, cancellationToken);
+        }, profile =>
+        {
+            var onDisk = profile.HomeAccountId;
+            updateAction(profile);
+            if (string.Equals(onDisk, profile.HomeAccountId, StringComparison.Ordinal))
+                callerKnowsAccount = string.Equals(onDisk, expected.HomeAccountId, StringComparison.Ordinal);
+            else if (string.IsNullOrWhiteSpace(onDisk) || CallerReadAccount(expected, onDisk))
+                callerKnowsAccount = true;
+            else
+                profile.HomeAccountId = onDisk; // another process saved a newer account since the caller read the profile
+        }, text =>
+        {
+            // The caller's next sign-in on the same profile object starts from the account just saved.
+            if (callerKnowsAccount)
+                ProfileBaselines.AddOrUpdate(expected, text);
+        }, cancellationToken);
     }
 
-    /// <summary>Applies <paramref name="updateAction"/> to the profile <paramref name="find"/> picks from the file as it is now.</summary>
+    /// <summary>
+    /// Whether <paramref name="homeAccountId"/> is the one <paramref name="profile"/> had when a store handed it out or
+    /// saved it. False when no store recorded that. The profile's own value is not used, as a sign-in may have changed it.
+    /// </summary>
+    private static bool CallerReadAccount(AuthProfile profile, string homeAccountId)
+        => ProfileBaselines.TryGetValue(profile, out var text)
+            && ProfilesByIndex(ToObject(text)) is { } profiles
+            && profiles.TryGetValue(profile.Index, out var baseline)
+            && string.Equals(baseline["homeAccountId"]?.ToString(), homeAccountId, StringComparison.Ordinal);
+
+    /// <summary>
+    /// Applies <paramref name="updateAction"/> to the profile <paramref name="find"/> picks from the file as it is now,
+    /// then calls <paramref name="committed"/> with the text written.
+    /// </summary>
     private async Task<bool> UpdateCoreAsync(
         Func<ProfileCollection, AuthProfile?> find,
         Action<AuthProfile> updateAction,
+        Action<string>? committed,
         CancellationToken cancellationToken)
     {
+        Evict();
         await _lock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (!DirectoryExists())
+            var target = ResolveTarget();
+            if (!Directory.Exists(DirectoryOf(target)))
             {
                 _ = find(new ProfileCollection()); // no file, no profile: the expected-profile form refuses here
                 return false;
             }
 
-            using var fileLock = await AcquireFileLockAsync(cancellationToken).ConfigureAwait(false);
-            var current = await ReadCurrentAsync(cancellationToken).ConfigureAwait(false);
+            using var fileLock = await AcquireFileLockAsync(target, cancellationToken).ConfigureAwait(false);
+            var current = await ReadCurrentAsync(target, cancellationToken).ConfigureAwait(false);
             if (current.Failure != null || current.IsV1 || current.Text == null)
             {
                 Loaded(current); // throws for a file that cannot be read; deletes a v1 file
@@ -360,8 +427,9 @@ public sealed class ProfileStore : IDisposable
             updateAction(profile);
             fresh.Version = CurrentVersion;
             var text = Serialize(fresh);
-            await WriteAsync(text, cancellationToken).ConfigureAwait(false);
+            await WriteAsync(text, target, cancellationToken).ConfigureAwait(false);
             Remember(fresh, text, text);
+            committed?.Invoke(text);
             return true;
         }
         finally
@@ -373,22 +441,24 @@ public sealed class ProfileStore : IDisposable
     /// <summary>
     /// Deletes the profile storage file and clears the cache.
     /// </summary>
+    /// <remarks>
+    /// Only a file that is absent or holds profiles (v1 or v2) is deleted. When the path is a symbolic link, the link is
+    /// removed and the file it points at stays.
+    /// </remarks>
+    /// <exception cref="ProfilesFileException">The file exists but is not a readable profiles file. It is left unchanged.</exception>
     public void Delete()
     {
+        Evict();
         _lock.Wait();
         try
         {
-            if (DirectoryExists())
+            var target = ResolveTarget();
+            using var fileLock = Directory.Exists(DirectoryOf(target)) ? AcquireFileLock(target) : null;
+            ThrowIfUnreadable(ReadCurrent(target));
+            if (File.Exists(_filePath))
             {
-                using var fileLock = AcquireFileLock();
-                if (File.Exists(_filePath))
-                {
-                    File.Delete(_filePath);
-                }
+                File.Delete(_filePath);
             }
-
-            _cachedCollection = null;
-            _cachedText = null;
         }
         finally
         {
@@ -404,12 +474,30 @@ public sealed class ProfileStore : IDisposable
         _lock.Wait();
         try
         {
-            _cachedCollection = null;
-            _cachedText = null;
+            Evict();
         }
         finally
         {
             _lock.Release();
+        }
+    }
+
+    // ---- cache --------------------------------------------------------------------------------------------------------
+
+    /// <summary>A collection and the file's text when it was read or written (null when there was no file).</summary>
+    private sealed record CacheEntry(ProfileCollection Collection, string? Text);
+
+    /// <summary>
+    /// Drops the cached collection. Every change calls this first, before it waits or looks at its cancellation token,
+    /// because the caller may have edited the cached collection and the change may fail.
+    /// </summary>
+    /// <returns>The eviction's number, for <see cref="Saved"/>.</returns>
+    private long Evict()
+    {
+        lock (_cacheGate)
+        {
+            _cache = null;
+            return ++_evictions;
         }
     }
 
@@ -447,11 +535,13 @@ public sealed class ProfileStore : IDisposable
     /// </summary>
     private ProfileCollection Loaded(FileRead current)
     {
-        if (current.Failure != null)
-            throw ProfilesFileException.From(_filePath, current.Text ?? string.Empty, current.Failure);
+        ThrowIfUnreadable(current);
 
-        if (_cachedCollection != null && string.Equals(_cachedText, current.Text, StringComparison.Ordinal))
-            return _cachedCollection;
+        lock (_cacheGate)
+        {
+            if (_cache != null && string.Equals(_cache.Text, current.Text, StringComparison.Ordinal))
+                return _cache.Collection;
+        }
 
         if (current.IsV1)
         {
@@ -469,27 +559,42 @@ public sealed class ProfileStore : IDisposable
     /// <summary>Caches <paramref name="collection"/> as the file's content <paramref name="fileText"/> and records its base.</summary>
     private void Remember(ProfileCollection collection, string? fileText, string baseline)
     {
-        _cachedCollection = collection;
-        _cachedText = fileText;
-        _baselines.AddOrUpdate(collection, baseline);
+        RecordBaseline(collection, collection.Profiles, baseline);
+        lock (_cacheGate)
+        {
+            _cache = new CacheEntry(collection, fileText);
+        }
     }
 
-    private async Task<FileRead> ReadCurrentAsync(CancellationToken cancellationToken)
+    private void RecordBaseline(ProfileCollection collection, IEnumerable<AuthProfile> profiles, string baseline)
+    {
+        _baselines.AddOrUpdate(collection, baseline);
+        foreach (var profile in profiles)
+            ProfileBaselines.AddOrUpdate(profile, baseline);
+    }
+
+    private void ThrowIfUnreadable(FileRead current)
+    {
+        if (current.Failure != null)
+            throw ProfilesFileException.From(_filePath, current.Text ?? string.Empty, current.Failure);
+    }
+
+    private static async Task<FileRead> ReadCurrentAsync(string path, CancellationToken cancellationToken)
     {
         for (var attempt = 0; ; attempt++)
         {
-            var read = ReadOnce();
+            var read = ReadOnce(path);
             if (read.Failure == null || attempt >= UnreadableRetries)
                 return read;
             await Task.Delay(UnreadableRetryDelay, cancellationToken).ConfigureAwait(false);
         }
     }
 
-    private FileRead ReadCurrent()
+    private static FileRead ReadCurrent(string path)
     {
         for (var attempt = 0; ; attempt++)
         {
-            var read = ReadOnce();
+            var read = ReadOnce(path);
             if (read.Failure == null || attempt >= UnreadableRetries)
                 return read;
             Thread.Sleep(UnreadableRetryDelay);
@@ -498,14 +603,15 @@ public sealed class ProfileStore : IDisposable
 
     /// <summary>
     /// Reads and parses the file once. The file is opened with <see cref="FileShare.Delete"/> as well, so a reader never
-    /// stops another process from moving a new file over it.
+    /// stops another process from moving a new file over it. A file that is there but cannot be opened (held by another
+    /// program, or no permission) throws the I/O failure, so no change goes ahead without having read it.
     /// </summary>
-    private FileRead ReadOnce()
+    private static FileRead ReadOnce(string path)
     {
         string text;
         try
         {
-            using var stream = new FileStream(_filePath, FileMode.Open, FileAccess.Read,
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
                 FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.SequentialScan);
             using var reader = new StreamReader(stream);
             text = reader.ReadToEnd();
@@ -521,7 +627,11 @@ public sealed class ProfileStore : IDisposable
             if (IsV1Schema(document.RootElement))
                 return new FileRead(text, null, true, null);
 
-            var collection = JsonSerializer.Deserialize<ProfileCollection>(text, JsonOptions) ?? new ProfileCollection();
+            // Parsed before the format check, because a failure here names the line.
+            var collection = JsonSerializer.Deserialize<ProfileCollection>(text, JsonOptions);
+            if (collection == null || !IsCurrentSchema(document.RootElement))
+                return new FileRead(text, null, false, new JsonException("The JSON is not in the profiles format."));
+
             FixMissingCreationTimes(document.RootElement, collection);
             return new FileRead(text, collection, false, null);
         }
@@ -529,6 +639,11 @@ public sealed class ProfileStore : IDisposable
         {
             // Empty, cut short, not JSON, or not the profile format: never taken for v1, never deleted (#2001).
             return new FileRead(text, null, false, ex);
+        }
+        catch (InvalidOperationException ex)
+        {
+            // System.Text.Json reports a name or text with a broken escape (half a surrogate pair) this way.
+            return new FileRead(text, null, false, new JsonException("The JSON holds text that cannot be decoded.", ex));
         }
     }
 
@@ -554,38 +669,83 @@ public sealed class ProfileStore : IDisposable
     }
 
     /// <summary>
-    /// Checks whether a parsed file is positively the v1 schema (dictionary-based profiles). Only an object can be, and
-    /// never one that declares version 2 or later: such a file is read as v2, and fails as unreadable if it does not fit.
+    /// Checks whether a parsed file is positively the v1 schema, the only kind a load deletes. Every v1 field present must
+    /// have its v1 type (version 1, a whole number as activeIndex, a dictionary of profiles), and no field may say
+    /// otherwise (another version, or the active profile fields of v2). Anything else is read as v2, and fails as
+    /// unreadable if it does not fit that either.
     /// </summary>
     private static bool IsV1Schema(JsonElement root)
     {
-        if (root.ValueKind != JsonValueKind.Object)
+        if (root.ValueKind != JsonValueKind.Object
+            || HasRepeatedFields(root)
+            || root.TryGetProperty(ActiveIndexField, out _)
+            || root.TryGetProperty(ActiveNameField, out _)
+            || !root.TryGetProperty("profiles", out var profiles))
             return false;
 
-        if (root.TryGetProperty("version", out var declared) &&
-            declared.ValueKind == JsonValueKind.Number &&
-            declared.TryGetDouble(out var declaredVersion) && declaredVersion >= 2)
-        {
+        var hasVersion = root.TryGetProperty("version", out var version);
+        if (hasVersion && !(IsWholeNumber(version, out var declared) && declared == 1))
             return false;
-        }
 
-        // v1 has "activeIndex" property, v2 has "activeProfile"
-        if (root.TryGetProperty("activeIndex", out _))
+        var hasActiveIndex = root.TryGetProperty("activeIndex", out var activeIndex)
+            && activeIndex.ValueKind != JsonValueKind.Null;
+        if (hasActiveIndex && !IsWholeNumber(activeIndex, out _))
+            return false;
+
+        var marked = hasVersion || hasActiveIndex;
+        return profiles.ValueKind switch
         {
-            return true;
-        }
+            // With no version and no activeIndex, only the profiles themselves can show that the dictionary is v1's.
+            JsonValueKind.Object => marked
+                ? profiles.EnumerateObject().All(p => p.Value.ValueKind == JsonValueKind.Object)
+                : profiles.EnumerateObject().Any() && profiles.EnumerateObject().All(p => HasIndex(p.Value)),
 
-        // v1 has version = 1
-        if (root.TryGetProperty("version", out var versionElement) &&
-            versionElement.ValueKind == JsonValueKind.Number &&
-            versionElement.TryGetInt32(out var version) && version == 1)
+            // v2 keeps its profiles in a list, so a v1 file can only have an empty one. Listed profiles are never deleted.
+            JsonValueKind.Array => marked && profiles.GetArrayLength() == 0,
+            _ => false,
+        };
+    }
+
+    /// <summary>
+    /// Checks whether a parsed file that is not v1 is positively the current schema, as far as deserializing it does not
+    /// already show. JSON that is something else would otherwise read as a collection with no profiles and be written over.
+    /// </summary>
+    private static bool IsCurrentSchema(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object || HasRepeatedFields(root))
+            return false;
+
+        var hasVersion = root.TryGetProperty("version", out var version);
+        if (hasVersion && !(IsWholeNumber(version, out var declared) && declared >= CurrentVersion))
+            return false;
+
+        // The v1 marker in a file that does not declare a later version contradicts the rest of it.
+        if (!hasVersion && root.TryGetProperty("activeIndex", out _))
+            return false;
+
+        if (!root.TryGetProperty("profiles", out var profiles))
         {
-            return true;
+            // No profiles at all. Nothing else may be in there that a save would drop.
+            return hasVersion && root.EnumerateObject().All(
+                p => p.Name is "version" or "activeIndex" or ActiveIndexField or ActiveNameField);
         }
 
-        // v1 profiles is an object (dictionary), v2 profiles is an array
-        return root.TryGetProperty("profiles", out var profilesElement) &&
-            profilesElement.ValueKind == JsonValueKind.Object;
+        return profiles.ValueKind == JsonValueKind.Array
+            && profiles.EnumerateArray().All(p => hasVersion ? p.ValueKind == JsonValueKind.Object : HasIndex(p));
+    }
+
+    private static bool HasRepeatedFields(JsonElement root)
+        => root.EnumerateObject().GroupBy(p => p.Name, StringComparer.Ordinal).Any(g => g.Count() > 1);
+
+    private static bool HasIndex(JsonElement profile)
+        => profile.ValueKind == JsonValueKind.Object
+            && profile.TryGetProperty("index", out var index)
+            && IsWholeNumber(index, out _);
+
+    private static bool IsWholeNumber(JsonElement element, out int value)
+    {
+        value = 0;
+        return element.ValueKind == JsonValueKind.Number && element.TryGetInt32(out value);
     }
 
     /// <summary>
@@ -594,7 +754,7 @@ public sealed class ProfileStore : IDisposable
     /// </summary>
     /// <remarks>
     /// Pre-release breaking change: v1 profiles are simply deleted.
-    /// Users must re-authenticate with v2.
+    /// Users must re-authenticate with v2. When the path is a symbolic link, only the link is removed.
     /// </remarks>
     private void HandleV1Migration()
     {
@@ -620,16 +780,15 @@ public sealed class ProfileStore : IDisposable
 
     // ---- saving -------------------------------------------------------------------------------------------------------
 
-    /// <summary>What a save writes.</summary>
-    private readonly record struct SavePlan(string Text, string CallerText, bool IsCallerCollection);
+    /// <summary>What a save writes, and the caller's profiles as they were when it was worked out.</summary>
+    private readonly record struct SavePlan(string Text, string CallerText, bool IsCallerCollection, AuthProfile[] CallerProfiles);
 
     /// <summary>
     /// Works out the file's new content from the caller's collection and the file as it is now. The caller holds both locks.
     /// </summary>
     private SavePlan PlanSave(ProfileCollection collection, FileRead current)
     {
-        if (current.Failure != null)
-            throw ProfilesFileException.From(_filePath, current.Text ?? string.Empty, current.Failure);
+        ThrowIfUnreadable(current);
 
         if (current.IsV1)
         {
@@ -643,7 +802,7 @@ public sealed class ProfileStore : IDisposable
         {
             // Not a collection this store handed out: the caller means it as the whole content.
             var whole = Serialize(collection);
-            return new SavePlan(whole, whole, true);
+            return new SavePlan(whole, whole, true, collection.Profiles.ToArray());
         }
 
         var theirs = ToObject(Serialize(current.Collection ?? new ProfileCollection()));
@@ -653,25 +812,24 @@ public sealed class ProfileStore : IDisposable
         var callerText = Serialize(collection);
         var mine = ToObject(callerText);
         var merged = MergeCollection(baseline, mine, theirs);
+        var callerProfiles = collection.Profiles.ToArray();
         return JsonNode.DeepEquals(merged, mine)
-            ? new SavePlan(callerText, callerText, true)
-            : new SavePlan(merged.ToJsonString(JsonOptions), callerText, false);
+            ? new SavePlan(callerText, callerText, true, callerProfiles)
+            : new SavePlan(merged.ToJsonString(JsonOptions), callerText, false, callerProfiles);
     }
 
-    /// <summary>Records a finished save: the caller's collection is now its own base, and the cache follows the file.</summary>
-    private void Saved(ProfileCollection collection, SavePlan plan)
+    /// <summary>
+    /// Records a finished save: the caller's collection is now its own base, and the cache follows the file.
+    /// <paramref name="eviction"/> is the save's own eviction. After a later one the collection is not cached, because
+    /// the caller may have edited it again for a change that then failed.
+    /// </summary>
+    private void Saved(ProfileCollection collection, SavePlan plan, long eviction)
     {
-        _baselines.AddOrUpdate(collection, plan.CallerText);
-        if (plan.IsCallerCollection)
+        RecordBaseline(collection, plan.CallerProfiles, plan.CallerText);
+        lock (_cacheGate)
         {
-            _cachedCollection = collection;
-            _cachedText = plan.Text;
-        }
-        else
-        {
-            // The file also holds changes the caller's collection does not; the next load parses it.
-            _cachedCollection = null;
-            _cachedText = null;
+            // When the file also holds changes the caller's collection does not, the next load parses it.
+            _cache = plan.IsCallerCollection && _evictions == eviction ? new CacheEntry(collection, plan.Text) : null;
         }
     }
 
@@ -710,9 +868,9 @@ public sealed class ProfileStore : IDisposable
     {
         // The active profile is one value held in two fields (a file may have only the name). The caller selected a
         // profile only when the profile its fields point at changed, so reading the name-only form (which fills in the
-        // index in memory) is not taken for a selection.
+        // index in memory) is not taken for a selection. A new profile under the active one's old index is a selection.
         var baselineActive = ResolveActive(baseline);
-        var callerSelected = ResolveActive(mine) != baselineActive;
+        var callerSelected = ResolveActive(mine) != baselineActive || RecreatedAt(baselineActive, baseline, mine);
 
         // Deleting the active profile moves the active pointer to another profile (ProfileCollection.RemoveByIndex);
         // that is not a selection. If another process selected a different profile meanwhile, its choice is kept.
@@ -751,10 +909,12 @@ public sealed class ProfileStore : IDisposable
             if (!resultProfiles.TryGetValue(selected, out var now) || !SameProfile(myProfiles[selected], now))
                 throw Conflict($"the profile {Describe(myProfiles[selected])} was deleted, or replaced by another profile, so it cannot be made active.");
         }
-        else if (!callerSelected && ResolveActive(theirs) is { } fileActive && !resultProfiles.ContainsKey(fileActive))
+        else if (!callerSelected && ResolveActive(theirs) is { } fileActive
+            && (!resultProfiles.ContainsKey(fileActive) || RecreatedAt(fileActive, theirs, result)))
         {
             // The file's active profile (selected by another process meanwhile) is one the caller deleted: the result
             // would point at no profile, and the next profile created under that index would become active unselected.
+            // The same holds when the caller has already put a new profile under that index.
             var theirProfiles = ProfilesByIndex(theirs)!;
             throw Conflict($"the profile {Describe(theirProfiles[fileActive])} was made active by another process, so it cannot be deleted from an older copy.");
         }
@@ -772,7 +932,8 @@ public sealed class ProfileStore : IDisposable
     /// <summary>
     /// Profiles matched by index. One the caller did not change is taken as the file has it now (including deleted,
     /// added or replaced there); one changed on both sides is merged field by field. A profile the caller changed or
-    /// deleted that the file no longer holds (deleted, or its index given to another profile) is a conflict.
+    /// deleted that the file no longer holds (deleted, or its index given to another profile) is a conflict. One the
+    /// caller replaced by another profile is taken whole from the caller.
     /// </summary>
     private JsonNode? MergeProfiles(JsonNode? baseline, JsonNode? mine, JsonNode? theirs)
     {
@@ -819,6 +980,11 @@ public sealed class ProfileStore : IDisposable
         if (callerChangedIdentity && IdentityDiffers(baseline, theirs) && IdentityDiffers(mine, theirs))
             throw Conflict($"the sign-in identity of the profile {Describe(baseline)} was also changed by another process.");
 
+        // The caller gave the index to another profile. What another process saved meanwhile, such as an environment,
+        // was meant for the old one.
+        if (!SameProfile(baseline, mine))
+            return mine;
+
         var result = new JsonObject();
         foreach (var key in Keys(mine, theirs, baseline))
         {
@@ -854,6 +1020,16 @@ public sealed class ProfileStore : IDisposable
 
         return true;
     }
+
+    /// <summary>
+    /// Whether both collections have a profile at <paramref name="index"/> but not the same one by creation time. A
+    /// changed sign-in identity alone does not count, as the profile was then edited and not created again.
+    /// </summary>
+    private static bool RecreatedAt(int? index, JsonObject before, JsonObject after)
+        => index is { } i
+            && ProfilesByIndex(before) is { } old && old.TryGetValue(i, out var first)
+            && ProfilesByIndex(after) is { } now && now.TryGetValue(i, out var second)
+            && !JsonNode.DeepEquals(first["createdAt"], second["createdAt"]);
 
     private static bool IdentityDiffers(JsonObject first, JsonObject second)
         => IdentityFields.Any(f => !JsonNode.DeepEquals(first[f], second[f]));
@@ -940,25 +1116,121 @@ public sealed class ProfileStore : IDisposable
 
     // ---- file access --------------------------------------------------------------------------------------------------
 
-    private string DirectoryPath => Path.GetDirectoryName(Path.GetFullPath(_filePath))!;
-
-    private bool DirectoryExists() => Directory.Exists(DirectoryPath);
+    private static string DirectoryOf(string path) => Path.GetDirectoryName(Path.GetFullPath(path))!;
 
     /// <summary>
-    /// Takes the cross-process lock: opens <see cref="LockFilePath"/> exclusively, retrying with a short back-off until
+    /// The file a change works on: the profiles file, or the file it finally links to when it is a symbolic link, so the
+    /// link is kept and the file it points at gets the new content. Each change resolves it once and uses the result for
+    /// the lock, the read and the write. Deleting still works on <see cref="FilePath"/>, so it only removes the link. A
+    /// link that cannot be followed throws, because another path would mean another lock or a replaced link.
+    /// </summary>
+    private string ResolveTarget()
+    {
+        if (!Directory.Exists(DirectoryOf(_filePath)))
+            return _filePath;
+
+        FileSystemInfo? target;
+        try
+        {
+            target = File.ResolveLinkTarget(_filePath, returnFinalTarget: OperatingSystem.IsWindows());
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return _filePath; // nothing there yet
+        }
+
+        if (target == null)
+            return _filePath;
+        if (!OperatingSystem.IsWindows())
+            return FollowUnixLinks(Path.GetFullPath(_filePath));
+
+        // Windows follows the link itself. The text it returned must already be a full path (a network path may not be),
+        // as FullName would otherwise complete it from the current folder.
+        return Path.IsPathFullyQualified(target.ToString())
+            ? target.FullName
+            : throw new IOException($"The symbolic link '{_filePath}' points at '{target}', which is not a full path.");
+    }
+
+    /// <summary>
+    /// Follows every link in <paramref name="fullPath"/> the way the operating system does, folder by folder. .NET joins a
+    /// relative link to the path as text, which gives another file when the link has <c>..</c> and its folder is a link too.
+    /// </summary>
+    private static string FollowUnixLinks(string fullPath)
+    {
+        var pending = new Stack<string>();
+        PushParts(fullPath);
+
+        var resolved = "/";
+        var links = 0;
+        while (pending.TryPop(out var part))
+        {
+            if (part == ".")
+                continue;
+            if (part == "..")
+            {
+                resolved = Path.GetDirectoryName(resolved) ?? "/";
+                continue;
+            }
+
+            var next = Path.Combine(resolved, part);
+            var link = ReadUnixLink(next);
+            if (link == null)
+            {
+                resolved = next;
+                continue;
+            }
+
+            if (++links > MaxFollowedLinks)
+                throw new IOException($"The symbolic link '{fullPath}' cannot be followed, as it leads through too many links.");
+            if (link.StartsWith('/'))
+                resolved = "/";
+            PushParts(link);
+        }
+
+        return resolved;
+
+        void PushParts(string path)
+        {
+            var parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            for (var i = parts.Length - 1; i >= 0; i--)
+                pending.Push(parts[i]);
+        }
+    }
+
+    /// <summary>What the link at <paramref name="path"/> says, as written. Null when it is not a link or not there.</summary>
+    private static string? ReadUnixLink(string path)
+    {
+        try
+        {
+            // ResolveLinkTarget throws when the path cannot be looked at, where LinkTarget would say it is not a link.
+            if (File.ResolveLinkTarget(path, returnFinalTarget: false) == null)
+                return null;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+
+        return new FileInfo(path).LinkTarget
+            ?? throw new IOException($"The symbolic link '{path}' cannot be read.");
+    }
+
+    /// <summary>
+    /// Takes the cross-process lock: opens the lock file beside <paramref name="target"/> (from <see cref="ResolveTarget"/>,
+    /// so <see cref="LockFilePath"/> unless that is a link) exclusively, retrying with a short back-off until
     /// <see cref="LockTimeout"/>. Disposing the returned stream releases it. The caller holds <see cref="_lock"/>
     /// (always taken first, so the two locks are never taken in the other order). The lock is not fair: a waiter polls
     /// (5 ms doubling to 25 ms), so a process that saved without pause could keep another waiting; PPDS processes save
     /// once per user action.
     /// </summary>
-    private async Task<FileStream> AcquireFileLockAsync(CancellationToken cancellationToken)
+    private async Task<FileStream> AcquireFileLockAsync(string target, CancellationToken cancellationToken)
     {
         var started = Stopwatch.StartNew();
         var delay = TimeSpan.FromMilliseconds(5);
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var stream = TryOpenFileLock(started, out var timedOut);
+            var stream = TryOpenFileLock(target + ".lock", started, out var timedOut);
             if (stream != null)
                 return stream;
             if (timedOut != null)
@@ -969,13 +1241,13 @@ public sealed class ProfileStore : IDisposable
     }
 
     /// <summary>As <see cref="AcquireFileLockAsync"/>, for the synchronous members.</summary>
-    private FileStream AcquireFileLock()
+    private FileStream AcquireFileLock(string target)
     {
         var started = Stopwatch.StartNew();
         var delay = TimeSpan.FromMilliseconds(5);
         while (true)
         {
-            var stream = TryOpenFileLock(started, out var timedOut);
+            var stream = TryOpenFileLock(target + ".lock", started, out var timedOut);
             if (stream != null)
                 return stream;
             if (timedOut != null)
@@ -985,13 +1257,13 @@ public sealed class ProfileStore : IDisposable
         }
     }
 
-    private FileStream? TryOpenFileLock(Stopwatch started, out ProfileStoreLockException? timedOut)
+    private FileStream? TryOpenFileLock(string lockPath, Stopwatch started, out ProfileStoreLockException? timedOut)
     {
         timedOut = null;
-        Directory.CreateDirectory(DirectoryPath);
+        Directory.CreateDirectory(DirectoryOf(lockPath));
         try
         {
-            return new FileStream(LockFilePath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None,
+            return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None,
                 bufferSize: 1, FileOptions.None);
         }
         catch (IOException ex) when (ex is not (DirectoryNotFoundException or FileNotFoundException or PathTooLongException))
@@ -1001,7 +1273,7 @@ public sealed class ProfileStore : IDisposable
             if (started.Elapsed >= LockTimeout)
             {
                 timedOut = new ProfileStoreLockException(
-                    $"PPDS could not take the profiles lock ({LockFilePath}) within " +
+                    $"PPDS could not take the profiles lock ({lockPath}) within " +
                     $"{LockTimeout.TotalSeconds:0.#} seconds, so the profiles were not read or changed. " +
                     "Usually another PPDS command is holding it: try again when it has finished. " +
                     $"The last failure was: {ex.Message}", FilePath, ex);
@@ -1011,9 +1283,8 @@ public sealed class ProfileStore : IDisposable
         }
     }
 
-    private async Task WriteAsync(string text, CancellationToken cancellationToken)
+    private async Task WriteAsync(string text, string target, CancellationToken cancellationToken)
     {
-        var target = ReplaceTarget();
         var temp = WriteTemporaryFile(text, target);
         try
         {
@@ -1027,9 +1298,8 @@ public sealed class ProfileStore : IDisposable
         }
     }
 
-    private void Write(string text)
+    private void Write(string text, string target)
     {
-        var target = ReplaceTarget();
         var temp = WriteTemporaryFile(text, target);
         try
         {
@@ -1044,29 +1314,13 @@ public sealed class ProfileStore : IDisposable
     }
 
     /// <summary>
-    /// The file a save replaces: the profiles file, or the file it links to when it is a symbolic link, so the link is
-    /// kept and the file it points at gets the new content.
-    /// </summary>
-    private string ReplaceTarget()
-    {
-        try
-        {
-            return new FileInfo(_filePath).ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? _filePath;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return _filePath;
-        }
-    }
-
-    /// <summary>
     /// Writes <paramref name="text"/> to a new temporary file beside <paramref name="target"/>, flushed to disk. On Linux
     /// and macOS it is created with the target's permissions (never wider), so the content is never readable by more
     /// users than the target allows. A temporary file the write fails part-way through is removed.
     /// </summary>
     private static string WriteTemporaryFile(string text, string target)
     {
-        var directory = Path.GetDirectoryName(Path.GetFullPath(target))!;
+        var directory = DirectoryOf(target);
         Directory.CreateDirectory(directory);
         var temp = Path.Combine(directory, $".{Path.GetFileName(target)}.{Guid.NewGuid():N}.tmp");
 

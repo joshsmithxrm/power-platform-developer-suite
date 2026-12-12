@@ -1026,4 +1026,562 @@ public sealed class ProfileStoreSharedFileTests : IDisposable
         (await store.LoadAsync()).Count.Should().Be(0);
         Directory.Exists(Path.GetDirectoryName(missing)).Should().BeFalse();
     }
+
+    // ---- #1828: one lock for a linked profiles file --------------------------------------------------------------------
+
+    /// <summary>
+    /// The two seeded profiles in <c>dotfiles/profiles.json</c>, reached from the store's path through two links (the
+    /// second one relative). Returns the path of the real file.
+    /// </summary>
+    private async Task<string> SeedBehindTwoLinksAsync()
+    {
+        await SeedAsync();
+        File.Delete(_path + ".lock");
+        var target = Path.Combine(Directory.CreateDirectory(Path.Combine(_dir, "dotfiles")).FullName, "profiles.json");
+        File.Move(_path, target);
+
+        var middle = Path.Combine(Directory.CreateDirectory(Path.Combine(_dir, "links")).FullName, "profiles.json");
+        File.CreateSymbolicLink(middle, Path.Combine("..", "dotfiles", "profiles.json"));
+        File.CreateSymbolicLink(_path, middle);
+        return target;
+    }
+
+    /// <summary>
+    /// A store on the real file holds the lock (its update is stopped half-way). Every change through the link waits for
+    /// that same lock and gives up, then succeeds once the lock is free.
+    /// </summary>
+    [ProfileLinkFact]
+    public async Task AChangeThroughALinkChain_WaitsForTheLockOfTheRealFile()
+    {
+        var target = await SeedBehindTwoLinksAsync();
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(target, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        using var direct = new ProfileStore(target);
+        using var linked = new ProfileStore(_path) { LockTimeout = TimeSpan.FromMilliseconds(100) };
+        var collection = await linked.LoadAsync();
+        collection.SetActiveByName("two");
+
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var holding = Task.Run(() => direct.UpdateProfileAsync("one", p =>
+        {
+            p.Puid = "direct";
+            entered.Set();
+            release.Wait();
+        }));
+        try
+        {
+            entered.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
+            await FluentActions.Awaiting(() => linked.SaveAsync(collection)).Should().ThrowAsync<ProfileStoreLockException>();
+            FluentActions.Invoking(() => linked.Save(collection)).Should().Throw<ProfileStoreLockException>();
+            await FluentActions.Awaiting(() => linked.UpdateProfileAsync("two", p => p.Puid = "linked"))
+                .Should().ThrowAsync<ProfileStoreLockException>();
+            FluentActions.Invoking(() => linked.Delete()).Should().Throw<ProfileStoreLockException>();
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        (await holding).Should().BeTrue();
+        await linked.SaveAsync(collection);
+
+        using var fresh = new ProfileStore(target);
+        var file = fresh.Load();
+        file.ActiveProfile!.Name.Should().Be("two");
+        file.GetByName("one")!.Puid.Should().Be("direct");
+        new FileInfo(_path).LinkTarget.Should().NotBeNull("the link is kept");
+        File.Exists(target + ".lock").Should().BeTrue();
+        File.Exists(_path + ".lock").Should().BeFalse("a lock beside the link would not keep out a store on the real file");
+        if (!OperatingSystem.IsWindows())
+            File.GetUnixFileMode(target).Should().Be(UnixFileMode.UserRead | UnixFileMode.UserWrite);
+    }
+
+    /// <summary>Changes through the link and on the real file at the same time lose nothing.</summary>
+    [ProfileLinkFact]
+    public async Task ConcurrentChangesThroughALinkAndOnTheRealFile_LoseNeither()
+    {
+        var target = await SeedBehindTwoLinksAsync();
+        using var direct = new ProfileStore(target);
+        using var linked = new ProfileStore(_path);
+        using var start = new Barrier(2);
+        const int rounds = 20;
+
+        await Task.WhenAll(
+            Task.Run(async () =>
+            {
+                start.SignalAndWait();
+                for (var i = 1; i <= rounds; i++)
+                    await direct.UpdateProfileAsync("one", p => p.Puid = (int.Parse(p.Puid ?? "0") + 1).ToString());
+            }),
+            Task.Run(async () =>
+            {
+                start.SignalAndWait();
+                for (var i = 1; i <= rounds; i++)
+                    await linked.UpdateProfileAsync("one", p => p.Puid = (int.Parse(p.Puid ?? "0") + 1).ToString());
+            }));
+
+        FileState().GetByName("one")!.Puid.Should().Be((2 * rounds).ToString());
+    }
+
+    /// <summary>
+    /// The folder is a link too, and the file in it is a relative link with <c>..</c>, which counts from the real folder.
+    /// The change reaches the file a read reaches, not one worked out from the path as text.
+    /// </summary>
+    [ProfileLinkFact]
+    public async Task ARelativeLinkInALinkedFolder_IsFollowedFromTheRealFolder()
+    {
+        await SeedAsync();
+        var inner = Directory.CreateDirectory(Path.Combine(_dir, "deep", "inner")).FullName;
+        var target = Path.Combine(Directory.CreateDirectory(Path.Combine(_dir, "deep", "dot")).FullName, "profiles.json");
+        File.Move(_path, target);
+        File.CreateSymbolicLink(Path.Combine(inner, "profiles.json"), Path.Combine("..", "dot", "profiles.json"));
+        Directory.CreateSymbolicLink(Path.Combine(_dir, "shared"), inner);
+
+        using var store = new ProfileStore(Path.Combine(_dir, "shared", "profiles.json"));
+        var collection = await store.LoadAsync();
+        collection.SetActiveByName("two");
+        await store.SaveAsync(collection);
+
+        using var direct = new ProfileStore(target);
+        direct.Load().ActiveProfile!.Name.Should().Be("two");
+        File.Exists(target + ".lock").Should().BeTrue();
+        Directory.Exists(Path.Combine(_dir, "dot")).Should().BeFalse();
+    }
+
+    /// <summary>Links that lead back to each other fail the change. Neither is replaced by a file or removed.</summary>
+    [ProfileLinkFact]
+    public async Task ALinkThatCannotBeFollowed_FailsTheChange_AndStays()
+    {
+        var other = Path.Combine(_dir, "other.json");
+        File.CreateSymbolicLink(_path, other);
+        File.CreateSymbolicLink(other, _path);
+        using var store = new ProfileStore(_path);
+
+        await FluentActions.Awaiting(() => store.SaveAsync(new ProfileCollection())).Should().ThrowAsync<IOException>();
+        FluentActions.Invoking(() => store.Save(new ProfileCollection())).Should().Throw<IOException>();
+        FluentActions.Invoking(() => store.Delete()).Should().Throw<IOException>();
+
+        new FileInfo(_path).LinkTarget.Should().NotBeNull();
+        new FileInfo(other).LinkTarget.Should().NotBeNull();
+        Directory.GetFiles(_dir, "*.lock").Should().BeEmpty();
+    }
+
+    /// <summary>A link whose file is not there yet reads as no profiles, and a save creates the file behind the link.</summary>
+    [ProfileLinkFact]
+    public async Task ALinkToAnAbsentFile_IsKept_AndTheSaveCreatesTheFile()
+    {
+        var target = Path.Combine(_dir, "later", "profiles.json");
+        File.CreateSymbolicLink(_path, target);
+        using var store = new ProfileStore(_path);
+        (await store.LoadAsync()).Count.Should().Be(0);
+
+        var collection = new ProfileCollection();
+        collection.Add(new AuthProfile { Name = "one" });
+        await store.SaveAsync(collection);
+
+        new FileInfo(_path).LinkTarget.Should().NotBeNull();
+        using var direct = new ProfileStore(target);
+        direct.Load().Profiles.Should().ContainSingle();
+    }
+
+    /// <summary>Delete, and the clean-up of a v1 file, remove the link only. The file it points at stays as it is.</summary>
+    [ProfileLinkTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DeletingThroughALink_RemovesOnlyTheLink(bool v1)
+    {
+        var target = await SeedBehindTwoLinksAsync();
+        if (v1)
+            await File.WriteAllTextAsync(target, """{ "version": 1, "activeIndex": 1, "profiles": {} }""");
+        var before = await File.ReadAllTextAsync(target);
+        using var store = new ProfileStore(_path);
+
+        if (v1)
+            (await store.LoadAsync()).Count.Should().Be(0);
+        else
+            store.Delete();
+
+        new FileInfo(_path).LinkTarget.Should().BeNull();
+        File.Exists(_path).Should().BeFalse();
+        (await File.ReadAllTextAsync(target)).Should().Be(before);
+    }
+
+    // ---- #2001: only a file that is positively a profiles file is changed or deleted ---------------------------------
+
+    public static TheoryData<string> FilesThatAreNotProfiles => new()
+    {
+        "",
+        "{ \"version\": 2, \"profiles\": [ { \"index\": 1",
+        "null",
+        "5",
+        "\"text\"",
+        "[]",
+        """{ "name": "another tool", "items": [ 1, 2 ] }""",
+        """{ "version": 1, "name": "another tool" }""",
+        """{ "version": 2, "name": "another tool" }""",
+        """{ "profiles": { "http": { "commandName": "Project" } } }""",
+        """{ "profiles": [ { "name": "another tool" } ] }""",
+        """{ "version": "2", "activeIndex": 1, "profiles": [] }""",
+        """{ "version": "1", "activeIndex": 1, "profiles": {} }""",
+        """{ "activeIndex": "1", "profiles": [] }""",
+        """{ "version": 1, "profiles": [ { "index": 1, "name": "one" } ] }""",
+        """{ "activeIndex": 1, "profiles": [ { "index": 1, "name": "one" } ] }""",
+        """{ "version": 1, "activeProfileIndex": 1, "profiles": [] }""",
+        """{ "version": 2, "version": 1, "profiles": [] }""",
+        """{ "version": 2, "profiles": null }""",
+        """{ "version": 2, "profiles": [ null ] }""",
+    };
+
+    /// <summary>
+    /// A load, a save of a whole new collection and a delete (which "clear all" calls before it touches any secret) all
+    /// refuse a file that is not positively a profiles file. It keeps its bytes, and no copy or temporary file appears.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(FilesThatAreNotProfiles))]
+    public async Task AFileThatIsNotPositivelyProfiles_IsNeitherWrittenNorDeleted(string content)
+    {
+        await File.WriteAllTextAsync(_path, content);
+        var before = await File.ReadAllBytesAsync(_path);
+        using var store = new ProfileStore(_path);
+        var replacement = new ProfileCollection();
+        replacement.Add(new AuthProfile { Name = "new" });
+
+        FluentActions.Invoking(() => store.Delete()).Should().Throw<ProfilesFileException>()
+            .Which.ErrorCode.Should().Be(ProfilesFileException.Code);
+        await FluentActions.Awaiting(() => store.SaveAsync(replacement)).Should().ThrowAsync<ProfilesFileException>();
+        await FluentActions.Awaiting(() => store.LoadAsync()).Should().ThrowAsync<ProfilesFileException>();
+
+        (await File.ReadAllBytesAsync(_path)).Should().Equal(before);
+        Directory.GetFiles(_dir).Select(f => Path.GetFileName(f)).Should().BeEquivalentTo("profiles.json", "profiles.json.lock");
+    }
+
+    /// <summary>A file another program holds for itself cannot be read, so it is neither deleted nor written.</summary>
+    [Fact]
+    public async Task AFileHeldByAnotherProgram_IsNeitherWrittenNorDeleted()
+    {
+        await SeedAsync();
+        var before = await File.ReadAllBytesAsync(_path);
+        using var store = new ProfileStore(_path) { LockTimeout = TimeSpan.FromMilliseconds(100) };
+
+        using (new FileStream(_path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            FluentActions.Invoking(() => store.Delete()).Should().Throw<IOException>();
+            await FluentActions.Awaiting(() => store.SaveAsync(new ProfileCollection())).Should().ThrowAsync<IOException>();
+        }
+
+        (await File.ReadAllBytesAsync(_path)).Should().Equal(before);
+        Directory.GetFiles(_dir).Select(f => Path.GetFileName(f)).Should().BeEquivalentTo("profiles.json", "profiles.json.lock");
+    }
+
+    /// <summary>Every real v1 form is still recognized. Delete removes it and a save replaces it.</summary>
+    [Theory]
+    [InlineData("""{ "version": 1, "activeIndex": 1, "profiles": { "1": { "index": 1, "name": "old" } } }""")]
+    [InlineData("""{ "version": 1, "profiles": {} }""")]
+    [InlineData("""{ "version": 1, "profiles": [] }""")]
+    [InlineData("""{ "activeIndex": 1, "profiles": [] }""")]
+    [InlineData("""{ "profiles": { "1": { "index": 1, "name": "old" } } }""")]
+    public async Task AV1File_CanStillBeDeletedAndReplaced(string content)
+    {
+        using var store = new ProfileStore(_path);
+        await File.WriteAllTextAsync(_path, content);
+        store.Delete();
+        File.Exists(_path).Should().BeFalse();
+
+        await File.WriteAllTextAsync(_path, content);
+        var collection = new ProfileCollection();
+        collection.Add(new AuthProfile { Name = "new" });
+        await store.SaveAsync(collection);
+        FileState().Profiles.Select(p => p.Name).Should().Equal("new");
+    }
+
+    // ---- #1828: a change that fails leaves nothing unsaved in the cache ----------------------------------------------
+
+    /// <summary>A save or an update canceled before it starts. The next load returns what the file holds.</summary>
+    [Fact]
+    public async Task ACanceledChange_DoesNotLeaveItsEditsInTheCache()
+    {
+        await SeedAsync();
+        using var store = new ProfileStore(_path);
+        var canceled = new CancellationToken(canceled: true);
+
+        var edited = await store.LoadAsync();
+        edited.SetActiveByName("two");
+        await FluentActions.Awaiting(() => store.SaveAsync(edited, canceled)).Should().ThrowAsync<OperationCanceledException>();
+        var afterSave = store.Load();
+        afterSave.Should().NotBeSameAs(edited);
+        afterSave.ActiveProfile!.Name.Should().Be("one");
+        (await store.LoadAsync()).Should().BeSameAs(afterSave, "an unchanged file is served from the cache");
+
+        var loaded = afterSave.GetByName("one")!;
+        loaded.HomeAccountId = "unsaved";
+        await FluentActions.Awaiting(() => store.UpdateProfileAsync(loaded, p => p.HomeAccountId = "unsaved", canceled))
+            .Should().ThrowAsync<OperationCanceledException>();
+        (await store.LoadAsync()).GetByName("one")!.HomeAccountId.Should().BeNull();
+    }
+
+    /// <summary>
+    /// A save that fails while writing. The file name leaves room for the lock file but not for the longer temporary file,
+    /// so every system refuses to create it.
+    /// </summary>
+    [Fact]
+    public async Task ASaveThatFailsWhileWriting_DoesNotLeaveItsEditsInTheCache()
+    {
+        await SeedAsync();
+        var path = Path.Combine(_dir, new string('p', 245));
+        File.Copy(_path, path);
+        var before = await File.ReadAllBytesAsync(path);
+        using var store = new ProfileStore(path);
+
+        var first = await store.LoadAsync();
+        first.SetActiveByName("two");
+        await FluentActions.Awaiting(() => store.SaveAsync(first)).Should().ThrowAsync<IOException>();
+        var second = await store.LoadAsync();
+        second.Should().NotBeSameAs(first);
+        second.ActiveProfile!.Name.Should().Be("one");
+
+        second.SetActiveByName("two");
+        FluentActions.Invoking(() => store.Save(second)).Should().Throw<IOException>();
+        store.Load().ActiveProfile!.Name.Should().Be("one");
+
+        (await File.ReadAllBytesAsync(path)).Should().Equal(before);
+        Directory.GetFiles(_dir, "*.tmp").Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// The caller tries again with the same collection after a failure. Its edits are still measured against what it
+    /// loaded at first, so a change another process saved in between is kept.
+    /// </summary>
+    [Fact]
+    public async Task ARetryAfterAFailedSave_StillMergesAgainstWhatTheCallerLoaded()
+    {
+        await SeedAsync();
+        using var store = new ProfileStore(_path) { LockTimeout = TimeSpan.FromMilliseconds(100) };
+        var edited = await store.LoadAsync();
+        edited.SetActiveByName("two");
+        using (new FileStream(store.LockFilePath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+            await FluentActions.Awaiting(() => store.SaveAsync(edited)).Should().ThrowAsync<ProfileStoreLockException>();
+        store.Load().Should().NotBeSameAs(edited);
+
+        using (var other = new ProfileStore(_path))
+            await other.UpdateProfileAsync("one", p => p.Environment = EnvironmentInfo.Create(ProdUrl, "Prod"));
+
+        await store.SaveAsync(edited);
+        var file = FileState();
+        file.ActiveProfile!.Name.Should().Be("two");
+        file.GetByName("one")!.Environment!.Url.Should().Be(ProdUrl);
+    }
+
+    // ---- #1828: a profile the caller replaced takes nothing from the one before --------------------------------------
+
+    /// <summary>
+    /// The caller deletes <c>two</c> and creates another profile, which gets the same index, while another process
+    /// chooses an environment for the old one. The new profile does not get it, even for the same user.
+    /// </summary>
+    [Theory]
+    [InlineData("bob@fabrikam.com")]
+    [InlineData("two@contoso.com")]
+    public async Task AProfileTheCallerReplaced_DoesNotGetTheOldOnesEnvironment(string username)
+    {
+        await SeedAsync();
+        using var store = new ProfileStore(_path);
+        var collection = await store.LoadAsync();
+        var created = collection.GetByName("two")!.CreatedAt.AddMinutes(1);
+        using (var other = new ProfileStore(_path))
+            await other.UpdateProfileAsync("two", p => p.Environment = EnvironmentInfo.Create(ProdUrl, "Prod"));
+
+        collection.RemoveByName("two");
+        collection.Add(new AuthProfile { Name = "new", Username = username, CreatedAt = created });
+        collection.GetByName("new")!.Index.Should().Be(2, "indexes are reused");
+        await store.SaveAsync(collection);
+
+        var file = FileState().GetByIndex(2)!;
+        file.Name.Should().Be("new");
+        file.Username.Should().Be(username);
+        file.CreatedAt.Should().Be(created);
+        file.Environment.Should().BeNull();
+    }
+
+    /// <summary>
+    /// The same profile as a new object, with the account id filled in. It is not a replacement, so an environment
+    /// another process chose meanwhile is kept.
+    /// </summary>
+    [Fact]
+    public async Task ACopyOfTheSameProfile_StillGetsAnotherProcessesChange()
+    {
+        await SeedAsync();
+        using var store = new ProfileStore(_path);
+        var collection = await store.LoadAsync();
+        using (var other = new ProfileStore(_path))
+            await other.UpdateProfileAsync("two", p => p.Environment = EnvironmentInfo.Create(ProdUrl, "Prod"));
+
+        var copy = collection.GetByName("two")!.Clone();
+        copy.HomeAccountId = "oid-two.tid-two";
+        collection.Profiles[collection.Profiles.FindIndex(p => p.Index == copy.Index)] = copy;
+        await store.SaveAsync(collection);
+
+        var two = FileState().GetByName("two")!;
+        two.HomeAccountId.Should().Be("oid-two.tid-two");
+        two.Environment!.Url.Should().Be(ProdUrl);
+    }
+
+    /// <summary>
+    /// The caller replaces <c>two</c> while another process makes the old one active. Refused, as a delete of it would
+    /// be, because the new profile would become active although nobody selected it.
+    /// </summary>
+    [Fact]
+    public async Task AStaleReplacementOfTheProfileAnotherProcessMadeActive_IsRefused()
+    {
+        await SeedAsync();
+        using var store = new ProfileStore(_path);
+        var collection = await store.LoadAsync();
+        var created = collection.GetByName("two")!.CreatedAt.AddMinutes(1);
+        using (var other = new ProfileStore(_path))
+        {
+            var theirs = await other.LoadAsync();
+            theirs.SetActiveByName("two");
+            await other.SaveAsync(theirs);
+        }
+
+        var before = await File.ReadAllTextAsync(_path);
+        collection.RemoveByName("two");
+        collection.Add(new AuthProfile { Name = "new", CreatedAt = created });
+        await FluentActions.Awaiting(() => store.SaveAsync(collection)).Should().ThrowAsync<ProfileConflictException>();
+        (await File.ReadAllTextAsync(_path)).Should().Be(before, "nothing is written");
+    }
+
+    /// <summary>A new active profile under the old active one's index is recorded as active under its own name.</summary>
+    [Fact]
+    public async Task AReplacedActiveProfile_IsActiveUnderItsOwnName()
+    {
+        await SeedAsync();
+        using var store = new ProfileStore(_path);
+        var collection = await store.LoadAsync();
+        var created = collection.GetByName("one")!.CreatedAt.AddMinutes(1);
+
+        collection.RemoveByName("one");
+        collection.Add(new AuthProfile { Index = 1, Name = "new", CreatedAt = created }, setAsActive: true);
+        await store.SaveAsync(collection);
+
+        var file = FileState();
+        file.ActiveProfileIndex.Should().Be(1);
+        file.ActiveProfileName.Should().Be("new");
+    }
+
+    // ---- #1828: a late sign-in does not undo a newer account id ------------------------------------------------------
+
+    /// <summary>
+    /// The sign-in callback after another process changed the account id (or not). The sign-in has already put the new id
+    /// on the caller's profile, so what counts is the id the caller had read. The last-used time is saved in every case.
+    /// </summary>
+    [Theory]
+    [InlineData(null, null, "x", "x")]
+    [InlineData("x", "x", "z", "z")]
+    [InlineData("x", "y", "x", "y")]
+    [InlineData("x", "y", "z", "y")]
+    [InlineData("x", "y", "y", "y")]
+    [InlineData(null, "y", "x", "y")]
+    public async Task TheSignInCallback_OnlyReplacesTheAccountIdTheCallerHadRead(
+        string? read, string? onDisk, string signedIn, string expected)
+    {
+        await SeedAsync();
+        using var other = new ProfileStore(_path);
+        await other.UpdateProfileAsync("one", p => p.HomeAccountId = read);
+        using var store = new ProfileStore(_path);
+        var loaded = (await store.LoadAsync()).GetByName("one")!;
+        await other.UpdateProfileAsync("one", p => p.HomeAccountId = onDisk);
+
+        loaded.HomeAccountId = signedIn;
+        var usedAt = DateTimeOffset.UtcNow;
+        (await store.UpdateProfileAsync(loaded, p =>
+        {
+            p.HomeAccountId = loaded.HomeAccountId;
+            p.LastUsedAt = usedAt;
+        })).Should().BeTrue();
+
+        (await store.LoadAsync()).GetByName("one")!.HomeAccountId.Should().Be(expected);
+        var one = FileState().GetByName("one")!;
+        one.HomeAccountId.Should().Be(expected);
+        one.LastUsedAt.Should().Be(usedAt);
+    }
+
+    /// <summary>A long-lived process signs in more than once on the profile object it holds. Each sign-in is saved.</summary>
+    [Fact]
+    public async Task RepeatedSignInsOnOneLoadedProfile_AreAllSaved()
+    {
+        await SeedAsync();
+        using var store = new ProfileStore(_path);
+        var loaded = (await store.LoadAsync()).GetByName("one")!;
+
+        foreach (var id in new[] { "first", "second", "third" })
+        {
+            loaded.HomeAccountId = id;
+            await store.UpdateProfileAsync(loaded, p => p.HomeAccountId = loaded.HomeAccountId);
+            FileState().GetByName("one")!.HomeAccountId.Should().Be(id);
+        }
+    }
+
+    /// <summary>
+    /// A profile loaded from one store may be updated through another. A copy no store handed out says nothing about what
+    /// was read, so the id in the file is kept.
+    /// </summary>
+    [Fact]
+    public async Task TheAccountIdTheCallerHadRead_IsKnownAcrossStores_ButNotForACopy()
+    {
+        await SeedAsync();
+        using var first = new ProfileStore(_path);
+        using var second = new ProfileStore(_path);
+        await first.UpdateProfileAsync("one", p => p.HomeAccountId = "x");
+        var loaded = (await first.LoadAsync()).GetByName("one")!;
+
+        await second.UpdateProfileAsync(loaded.Clone(), p => p.HomeAccountId = "copy");
+        FileState().GetByName("one")!.HomeAccountId.Should().Be("x");
+
+        await second.UpdateProfileAsync(loaded, p => p.HomeAccountId = "z");
+        FileState().GetByName("one")!.HomeAccountId.Should().Be("z");
+    }
+}
+
+/// <summary>Whether this system lets the test process create symbolic links (Windows may need a right for it).</summary>
+internal static class ProfileLinkSupport
+{
+    /// <summary>Why the link tests are skipped, or null when they run.</summary>
+    public static string? SkipReason { get; } = Probe();
+
+    private static string? Probe()
+    {
+        var link = Path.Combine(Path.GetTempPath(), "ppds-link-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            File.CreateSymbolicLink(link, link + "-target");
+            File.Delete(link);
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return "This system does not allow creating symbolic links. " + ex.Message;
+        }
+    }
+}
+
+/// <summary>A fact that needs symbolic links, reported as skipped where they cannot be created.</summary>
+[AttributeUsage(AttributeTargets.Method)]
+public sealed class ProfileLinkFactAttribute : FactAttribute
+{
+    public ProfileLinkFactAttribute()
+    {
+        if (ProfileLinkSupport.SkipReason is { } reason)
+            Skip = reason;
+    }
+}
+
+/// <summary>A theory that needs symbolic links, reported as skipped where they cannot be created.</summary>
+[AttributeUsage(AttributeTargets.Method)]
+public sealed class ProfileLinkTheoryAttribute : TheoryAttribute
+{
+    public ProfileLinkTheoryAttribute()
+    {
+        if (ProfileLinkSupport.SkipReason is { } reason)
+            Skip = reason;
+    }
 }
