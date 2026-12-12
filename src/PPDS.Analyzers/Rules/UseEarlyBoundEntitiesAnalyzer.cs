@@ -99,7 +99,11 @@ public sealed class UseEarlyBoundEntitiesAnalyzer : DiagnosticAnalyzer
         if (string.IsNullOrEmpty(input))
             return input;
 
-        // Simple conversion: capitalize first letter
-        return char.ToUpperInvariant(input[0]) + input.Substring(1);
+        // Heuristic: capitalize each non-empty underscore-delimited segment; generated names may differ
+        var segments = input.Split(new[] { '_' }, StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length == 0)
+            return input;
+
+        return string.Concat(segments.Select(s => char.ToUpperInvariant(s[0]) + s.Substring(1)));
     }
 }
