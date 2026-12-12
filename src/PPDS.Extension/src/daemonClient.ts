@@ -466,7 +466,7 @@ export class DaemonClient implements vscode.Disposable {
                 return { path: shadowBinary, source: 'debug build' };
             } catch {
                 attempt.skippedDebug = debugState;
-                attempt.fingerprint = this.fallbackFingerprint(debugState);
+                attempt.fingerprint = this.fallbackFingerprint();
             }
         }
 
@@ -496,7 +496,8 @@ export class DaemonClient implements vscode.Disposable {
      * setting and the source and {@link binaryState} of the one binary it would select. A remembered refusal
      * applies only while this value is unchanged. A candidate that becomes available before the selected one
      * changes the value, and files that are not selected do not count (#2099). A debug build is identified by its
-     * source files, and one still in the state `skippedDebug` is passed over, because copying it failed.
+     * source files, and one still in the state `skippedDebug` is passed over, because copying it failed. That
+     * state is not part of the value, so a refusal also stands while the skipped debug build is gone.
      */
     private binaryFingerprint(skippedDebug?: string): string {
         const bundled = this.bundledBinaryPath();
@@ -504,21 +505,20 @@ export class DaemonClient implements vscode.Disposable {
             return JSON.stringify([isPathFallbackAllowed(), 'bundled', binaryState(bundled)]);
         }
         const debugBinary = path.join(this.debugBuildDir(), PPDS_BINARY_NAME);
-        if (!isExecutableFile(debugBinary)) return this.fallbackFingerprint(undefined);
+        if (!isExecutableFile(debugBinary)) return this.fallbackFingerprint();
         const debugState = binaryState(debugBinary);
         return debugState === skippedDebug
-            ? this.fallbackFingerprint(skippedDebug)
+            ? this.fallbackFingerprint()
             : JSON.stringify([isPathFallbackAllowed(), 'debug build', debugState]);
     }
 
     /** The {@link binaryFingerprint} when neither the bundled binary nor a debug build can be started. */
-    private fallbackFingerprint(skippedDebug: string | undefined): string {
-        const skipped = skippedDebug ?? null;
-        if (!isPathFallbackAllowed()) return JSON.stringify([false, 'none', skipped]);
+    private fallbackFingerprint(): string {
+        if (!isPathFallbackAllowed()) return JSON.stringify([false, 'none']);
         // A relative PATH entry gives a relative match. spawn() is given no cwd, so the operating system
         // starts that match against this process's working directory, the base path.resolve() uses.
         const onPath = findOnPath(PPDS_BINARY_NAME, process.env.PATH, isExecutableFile);
-        return JSON.stringify([true, 'PATH', skipped, onPath ? binaryState(path.resolve(onPath)) : null]);
+        return JSON.stringify([true, 'PATH', onPath ? binaryState(path.resolve(onPath)) : null]);
     }
 
     /**

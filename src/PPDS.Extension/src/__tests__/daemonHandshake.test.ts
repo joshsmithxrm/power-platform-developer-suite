@@ -1261,6 +1261,47 @@ describe('DaemonClient ties a refusal to the selected binary only (#2099)', () =
         expect(copies()).toBe(0);
         expect(spawn).toHaveBeenCalledTimes(2 * launches);
     });
+
+    it.each([
+        { refused: 'the ppds on PATH', allow: true, launches: 1 },
+        { refused: 'a start without the PATH fallback', allow: false, launches: 0 },
+    ])('keeps the refusal of $refused while a debug build that could not be copied is removed and comes back unchanged', async ({ allow, launches }) => {
+        // As above, the debug build exists only in the fake file checks, so every copy of it fails.
+        const debugDir = path.join(scratch, 'missing', 'PPDS.Cli', 'bin', 'Debug', 'net8.0');
+        const debugBuild: Array<[string, { size: number; mtimeMs: number }]> = [
+            [path.join(debugDir, `ppds${EXT}`), { size: 10, mtimeMs: 1 }],
+            [path.join(debugDir, 'ppds.dll'), { size: 20, mtimeMs: 1 }],
+        ];
+        const files = new Map<string, { size: number; mtimeMs: number }>([
+            ...debugBuild,
+            [executable('match'), { size: 10, mtimeMs: 1 }],
+            [assembly('match'), { size: 20, mtimeMs: 1 }],
+        ]);
+        fakeFiles.current = files;
+        fake.allowPathFallback = allow;
+        client.dispose();
+        client = new DaemonClient(path.join(scratch, 'missing', 'ext'), log as never);
+        /** The directories of the copies begun. A failed copy stays until the next start-up. */
+        const copyDirs = (): string[] => fs.readdirSync(tempRoot);
+
+        const refusal = await attempt();
+        expect(refusal).toBeInstanceOf(DaemonStartupRefusedError);
+        // The one failed copy is removed here, so any directory found later is a new copy.
+        expect(copyDirs()).toHaveLength(1);
+        for (const name of copyDirs()) fs.rmSync(path.join(tempRoot, name), { recursive: true, force: true });
+
+        for (let round = 0; round < 2; round++) {
+            for (const [file] of debugBuild) files.delete(file);
+            expect(await attempt()).toBe(refusal);
+            expect(copyDirs()).toEqual([]);
+
+            for (const [file, stat] of debugBuild) files.set(file, stat);
+            expect(await attempt()).toBe(refusal);
+            expect(copyDirs()).toEqual([]);
+        }
+        expect(spawn).toHaveBeenCalledTimes(launches);
+        expect(vscode.window.showErrorMessage).toHaveBeenCalledTimes(1);
+    });
 });
 
 describe('DaemonClient binary resolution', () => {
