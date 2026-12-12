@@ -309,6 +309,9 @@ When `ImportOptions.ImpersonateOwners = true` and `UserMappings` is provided:
    - Execute that owner's records through the clone
    - Dispose the clone
 3. Records whose owner cannot be mapped fall back to the import service principal
+4. A record owned by a team is not impersonated: it is written as the import identity, with `ownerid` still the team
+
+**User and team references.** Only a `systemuser` reference goes through `UserMappings`: an explicit mapping, then `DefaultUserId`, then the current user when `UseCurrentUserAsDefault` is true and `CurrentUserId` is set, otherwise unchanged. A `team` reference, in `ownerid` or any other lookup, is mapped like a reference to any other record: through the ID mapping when the team is imported in the same run, otherwise with the source ID. It never takes a mapped, default or current user's ID and its type never changes. Each entity whose records reference a team the import does not write gets one `TEAM_REFERENCE_NOT_IMPORTED` warning (record count, team names from the data, no IDs), also reported through the progress reporter; if the target has no team with that ID, Dataverse rejects the record. `ppds data import --strip-owner-fields` without `--user-mapping` passes no `UserMappings`: the owner fields are removed and every other lookup is sent as it is in the data.
 
 **Limitation:** Within a single `CreateMultiple`/`UpdateMultiple` batch, all records execute under the same impersonation context. Records are grouped by owner before batching.
 
@@ -843,6 +846,7 @@ Non-fatal issues are collected via `IWarningCollector` ([`Progress/IWarningColle
 | `STATE_TRANSITION_SKIPPED` | Record already in target state |
 | `FILE_UPLOAD_FAILED` | File attachment failed but record was created |
 | `BYOK_FILE_LIMIT` | File exceeds 128MB BYOK limit |
+| `TEAM_REFERENCE_NOT_IMPORTED` | Records reference a team the import does not write; sent with the source team id (one per entity: record count and team names, no ids) |
 
 ### Edge Cases
 
@@ -1058,6 +1062,18 @@ private static readonly Dictionary<string, string> MatchFields = new()
 | `DisablePluginsByDefault` | bool | No | false | Set `disableplugins=true` |
 | `IncludeAttributes` | list | No | null | Whitelist specific attributes |
 | `ExcludeAttributes` | list | No | null | Blacklist specific attributes |
+| `EntityFilters` | dictionary | No | null | FetchXML `<filter>` per entity, stored in the schema as given |
+
+`ppds data schema --filter entity:condition` fills `EntityFilters` from a SQL-like condition (#1923). The condition is translated exactly or refused, naming the part: a closed list of comparisons, `IN`, `LIKE`, `IS NULL` and `BETWEEN` joined by `AND`, `OR`, `NOT` and parentheses; anything else is refused before connecting. After connecting, and before the schema is generated or written, the columns of each filtered table are read and the filter is checked against them: a column the table does not have is refused, and a value compared with a date and time column must be the one form whose meaning does not depend on the user's time zone or culture, by the column's behaviour:
+
+| Date behaviour | Accepted form |
+|----------------|---------------|
+| User local | UTC date and time `yyyy-MM-ddTHH:mm:ssZ`, optionally with 1 to 7 digits of fractional seconds before the `Z` |
+| Date only | Date `yyyy-MM-dd` |
+| Time-zone independent | Date and time without a zone `yyyy-MM-ddTHH:mm:ss`, fractional seconds allowed |
+| Missing or unknown | No value; `IS [NOT] NULL` only |
+
+`LIKE` on a date and time column is refused. Values compared with every other column type are stored as typed.
 
 ---
 
