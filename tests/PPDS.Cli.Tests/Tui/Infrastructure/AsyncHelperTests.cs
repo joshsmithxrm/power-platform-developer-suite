@@ -23,16 +23,18 @@ public sealed class AsyncHelperTests
     }
 
     [Fact]
-    public async Task FireAndForget_DoesNotReportError_OnSuccessfulTask()
+    public async Task ReportFaultWhenComplete_DoesNotReportError_OnSuccessfulTask()
     {
         var errorService = new TuiErrorService();
 
-        errorService.FireAndForget(Task.CompletedTask, "TestContext");
+        // Calls the continuation seam directly, not FireAndForget: the success path raises no event, so the
+        // test waits for the task ReportFaultWhenComplete returns; once it has completed, anything the
+        // continuation was going to report is already in RecentErrors. FireAndForget's own success path
+        // is not checked here (#1843).
+        var continuation = AsyncHelper.ReportFaultWhenComplete(
+            errorService, Task.CompletedTask, "TestContext", nameof(ReportFaultWhenComplete_DoesNotReportError_OnSuccessfulTask));
 
-        // No signal exists for "the continuation ran and reported nothing", so this delay cannot make the
-        // test fail on a slow runner; at worst the assertion runs before the continuation and passes
-        // without having checked it. A deterministic check needs FireAndForget to expose its continuation.
-        await Task.Delay(50);
+        await HangBackstop.WaitAsync(continuation, "the ReportFaultWhenComplete continuation to run for the successful task");
 
         Assert.Empty(errorService.RecentErrors);
     }

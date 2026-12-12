@@ -113,6 +113,32 @@ public class ImportCommandTests : IDisposable
         Assert.False(option.Required);
     }
 
+    [Fact]
+    public void ExitCode_FailedImportIsTwo()
+    {
+        // #1709: a record that fails on an unresolved lookup makes the import unsuccessful, and
+        // data import and data copy both map that to exit code 2 (the changelog says so).
+        Assert.Equal(2, ImportCommand.ToExitCode(new PPDS.Migration.Import.ImportResult { Success = false, UnresolvedLookupFailures = 1 }));
+        Assert.Equal(0, ImportCommand.ToExitCode(new PPDS.Migration.Import.ImportResult { Success = true, UnresolvedLookupsSkipped = 1 }));
+    }
+
+    [Fact]
+    public void SkipUnresolvedLookups_IsOffByDefault_AndCanBeTurnedOn()
+    {
+        // #1709: an unresolved lookup fails the record unless --skip-unresolved-lookups is passed.
+        var option = Assert.IsType<Option<bool>>(
+            _command.Options.FirstOrDefault(o => o.Name == "--skip-unresolved-lookups"));
+        Assert.DoesNotContain("requires --resolve-lookups", option.Description);
+
+        var withoutFlag = _command.Parse($"-d \"{_tempDataFile}\"");
+        Assert.Empty(withoutFlag.Errors);
+        Assert.False(withoutFlag.GetValue(option));
+
+        var withFlag = _command.Parse($"-d \"{_tempDataFile}\" --skip-unresolved-lookups");
+        Assert.Empty(withFlag.Errors);
+        Assert.True(withFlag.GetValue(option));
+    }
+
     #endregion
 
     #region Argument Parsing Tests

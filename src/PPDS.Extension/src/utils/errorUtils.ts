@@ -71,11 +71,16 @@ export function isAuthError(error: unknown): boolean {
 /**
  * Shared auth-error retry handler for panels.
  * Shows a re-authentication prompt when an auth error is detected,
- * invalidates cached tokens, and retries the operation once.
+ * invalidates the cached tokens of the profile the failed request used,
+ * and retries the operation once.
  *
  * Note: DataverseNotebookController has different auth-error semantics
  * (no retry, shows "re-execute" message) and does NOT use this helper.
  *
+ * @param profileName The profile the panel sent with the failed request (the panel's
+ *          own profile, which need not be the active one). Its tokens are the ones
+ *          invalidated. Pass `undefined` only when the request named no profile, so
+ *          the daemon used the active profile; the active profile is then invalidated.
  * @returns true if the retry succeeded (caller should return early),
  *          false otherwise (caller should show error to user)
  */
@@ -84,6 +89,7 @@ export async function handleAuthError(
     error: unknown,
     isRetry: boolean,
     retry: () => Promise<void>,
+    profileName: string | undefined,
 ): Promise<boolean> {
     if (!isAuthError(error) || isRetry) return false;
 
@@ -94,11 +100,14 @@ export async function handleAuthError(
     if (action !== 'Re-authenticate') return false;
 
     try {
-        const who = await daemon.authWho();
-        const profileId = who.name ?? String(who.index);
+        let profileId = profileName;
+        if (!profileId) {
+            const who = await daemon.authWho();
+            profileId = who.name ?? String(who.index);
+        }
         await daemon.profilesInvalidate(profileId);
     } catch {
-        // If authWho fails, proceed with retry anyway
+        // If invalidation fails, proceed with retry anyway
     }
 
     try {

@@ -161,11 +161,40 @@ namespace PPDS.Migration.Import
         public bool ResolveExternalLookups { get; set; } = false;
 
         /// <summary>
-        /// Gets or sets whether to skip (null out) lookup references that cannot be resolved.
-        /// When false, unresolved lookups cause an error.
-        /// Default: true
+        /// Gets or sets whether a lookup the importer cannot resolve is left unset and reported
+        /// instead of failing the record.
         /// </summary>
-        public bool SkipUnresolvedLookups { get; set; } = true;
+        /// <remarks>
+        /// <para>
+        /// A deferred lookup (a self-referencing or circular lookup set after all records are written)
+        /// is resolved only when the entity phase of this import wrote the record it references; it is
+        /// unresolved when that record is not in the data, was skipped by a filter or a skipped entity, or
+        /// its write failed, even if it already exists in the target. A record the entity phase did not
+        /// write gets no deferred update, whatever this setting. When the outcome of a write cannot be
+        /// matched to its records (a failure that names no record, a record with no reported outcome, or
+        /// too few successes), none of its records counts as written: they get no deferred update, and each deferred
+        /// lookup they carry is listed in <see cref="ImportResult.Warnings"/> and counted in
+        /// <see cref="ImportResult.UnresolvedLookupsSkipped"/>, whatever this setting.
+        /// </para>
+        /// <para>
+        /// When false (default), each record with an unresolved deferred lookup is a failure in
+        /// <see cref="ImportResult.Errors"/> and none of its deferred lookups is set; the record's
+        /// entity-phase write, which never includes deferred lookups, is not undone. If
+        /// <see cref="ContinueOnError"/> is false, the import stops after the entity phase: no deferred
+        /// lookup, file upload, state transition, post-import handler or many-to-many association is applied.
+        /// </para>
+        /// <para>
+        /// When true, the unresolved lookup is not written, the record's other deferred lookups are set,
+        /// and each skipped lookup is listed in <see cref="ImportResult.Warnings"/> and counted in
+        /// <see cref="ImportResult.UnresolvedLookupsSkipped"/>.
+        /// </para>
+        /// <para>
+        /// A lookup set in the entity phase is sent with the referenced record's ID; if that record
+        /// does not exist in the target, Dataverse rejects the record whatever this setting is.
+        /// </para>
+        /// Default: false
+        /// </remarks>
+        public bool SkipUnresolvedLookups { get; set; } = false;
 
         /// <summary>
         /// Gets or sets whether to impersonate record owners during import.

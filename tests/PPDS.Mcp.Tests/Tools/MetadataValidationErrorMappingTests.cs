@@ -246,7 +246,7 @@ public sealed class MetadataValidationErrorMappingTests
             Directory.CreateDirectory(_directory);
             _store = new ProfileStore(Path.Combine(_directory, "profiles.json"));
             _context = new McpToolContext(new Mock<IMcpConnectionPoolManager>(MockBehavior.Strict).Object, _store,
-                new Mock<ISecureCredentialStore>(MockBehavior.Strict).Object, new McpSessionOptions())
+                new Mock<ISecureCredentialStore>(MockBehavior.Strict).Object, new McpSessionOptions { ReadOnly = false })
             {
                 ServiceProviderFactory = (_, _, _, _) => new ServiceCollection().AddSingleton(service).BuildServiceProvider()
             };

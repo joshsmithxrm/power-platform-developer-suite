@@ -20,7 +20,7 @@ internal sealed class SqlQueryPresenter : IDisposable
 
     private readonly InteractiveSession _session;
     private readonly string _environmentUrl;
-    private readonly string? _profileName;
+    private readonly ProfileBinding _profile;
 
     // State fields moved from SqlQueryScreen
     private string? _lastSql;
@@ -100,11 +100,22 @@ internal sealed class SqlQueryPresenter : IDisposable
     public event Action<QueryResult>? PageLoaded;
 
     public SqlQueryPresenter(InteractiveSession session, string environmentUrl, string? profileName = null)
+        : this(session, environmentUrl, new ProfileBinding(profileName))
+    {
+    }
+
+    public SqlQueryPresenter(InteractiveSession session, string environmentUrl, ProfileBinding profile)
     {
         _session = session ?? throw new ArgumentNullException(nameof(session));
         _environmentUrl = environmentUrl ?? throw new ArgumentNullException(nameof(environmentUrl));
-        _profileName = profileName;
+        _profile = profile ?? throw new ArgumentNullException(nameof(profile));
     }
+
+    /// <summary>
+    /// The profile binding queries run under: a page loaded later, or a re-authentication, uses the same sign-in
+    /// identity as the query, or is refused.
+    /// </summary>
+    internal ProfileBinding Profile => _profile;
 
     public void ToggleTds()
     {
@@ -163,7 +174,7 @@ internal sealed class SqlQueryPresenter : IDisposable
         {
             TuiDebugLog.Log($"Getting SQL query service for URL: {_environmentUrl}");
 
-            var service = await _session.GetSqlQueryServiceAsync(_environmentUrl, _profileName, queryCt);
+            var service = await _session.GetSqlQueryServiceAsync(_environmentUrl, _profile, queryCt);
             TuiDebugLog.Log("Got service, executing streaming query...");
 
             // AC-13: capture and reset DML confirmation flag
@@ -188,9 +199,16 @@ internal sealed class SqlQueryPresenter : IDisposable
             var totalRows = 0;
             var isFirstChunk = true;
             QueryExecutionMode? executionMode = null;
+            IReadOnlyDictionary<string, QueryValue>? firstRow = null;
+            SqlQueryResultKind? resultKind = null;
 
             await foreach (var chunk in service.ExecuteStreamingAsync(request, StreamingChunkSize, queryCt))
             {
+                if (firstRow == null && chunk.Rows.Count > 0)
+                {
+                    firstRow = chunk.Rows[0];
+                }
+
                 // Capture column metadata from first chunk
                 if (isFirstChunk && chunk.Columns != null)
                 {
@@ -215,6 +233,11 @@ internal sealed class SqlQueryPresenter : IDisposable
                     executionMode = chunk.ExecutionMode;
                 }
 
+                if (chunk.IsComplete)
+                {
+                    resultKind = chunk.ResultKind;
+                }
+
                 isFirstChunk = false;
             }
 
@@ -231,7 +254,7 @@ internal sealed class SqlQueryPresenter : IDisposable
             _isExecuting = false;
 
             var modeText = executionMode == QueryExecutionMode.Tds ? " via TDS" : " via Dataverse";
-            var statusText = $"Returned {totalRows:N0} rows in {elapsedMs}ms{modeText}";
+            var statusText = FormatCompletionStatus(resultKind, totalRows, firstRow, $"{elapsedMs}ms{modeText}");
 
             ExecutionComplete?.Invoke(statusText, elapsedMs, executionMode);
 
@@ -294,7 +317,7 @@ internal sealed class SqlQueryPresenter : IDisposable
 
         try
         {
-            var provider = await _session.GetServiceProviderAsync(_environmentUrl, _profileName, queryCt);
+            var provider = await _session.GetServiceProviderAsync(_environmentUrl, _profile, queryCt);
             var executor = provider.GetRequiredService<IQueryExecutor>();
 
             var result = await executor.ExecuteFetchXmlAsync(fetchXml, cancellationToken: queryCt);
@@ -356,7 +379,7 @@ internal sealed class SqlQueryPresenter : IDisposable
         {
             if (_lastExecutionUsedFetchXml)
             {
-                var provider = await _session.GetServiceProviderAsync(_environmentUrl, _profileName, cancellationToken);
+                var provider = await _session.GetServiceProviderAsync(_environmentUrl, _profile, cancellationToken);
                 var executor = provider.GetRequiredService<IQueryExecutor>();
 
                 var result = await executor.ExecuteFetchXmlAsync(
@@ -372,7 +395,7 @@ internal sealed class SqlQueryPresenter : IDisposable
             }
             else
             {
-                var service = await _session.GetSqlQueryServiceAsync(_environmentUrl, _profileName, cancellationToken);
+                var service = await _session.GetSqlQueryServiceAsync(_environmentUrl, _profile, cancellationToken);
 
                 var request = new SqlQueryRequest
                 {
@@ -403,6 +426,62 @@ internal sealed class SqlQueryPresenter : IDisposable
     }
 
     /// <summary>
+    /// Reads the one-row summary an executed INSERT, UPDATE or DELETE returns: exactly the two
+    /// columns <c>affected_rows</c> and <c>failed_rows</c>, both 64-bit counts. The same shape
+    /// guard as the CLI's DML exit code, so a SELECT is not mistaken for a write.
+    /// </summary>
+    internal static bool TryReadDmlSummary(
+        IReadOnlyDictionary<string, QueryValue>? row,
+        out long affected,
+        out long failed)
+    {
+        affected = 0;
+        failed = 0;
+
+        if (row == null ||
+            row.Count != 2 ||
+            !row.TryGetValue("affected_rows", out var affectedValue) ||
+            !row.TryGetValue("failed_rows", out var failedValue) ||
+            affectedValue?.Value is not long affectedCount ||
+            failedValue?.Value is not long failedCount)
+        {
+            return false;
+        }
+
+        affected = affectedCount;
+        failed = failedCount;
+        return true;
+    }
+
+    private static string FormatRowCount(long count)
+        => count == 1 ? "1 row" : $"{count:N0} rows";
+
+    /// <summary>
+    /// The status line after a query completes. Rows affected and failed are stated only for a
+    /// single write, where the summary row is the whole result. For a script the service passes
+    /// on rows that need not describe what the script did (a last result, the joined passes of a
+    /// loop, or nothing), so the line says only that the script ran and how many rows the grid shows.
+    /// </summary>
+    private static string FormatCompletionStatus(
+        SqlQueryResultKind? resultKind,
+        int totalRows,
+        IReadOnlyDictionary<string, QueryValue>? firstRow,
+        string timing)
+    {
+        if (resultKind == SqlQueryResultKind.Script)
+            return $"Script ran in {timing}; the grid shows {FormatRowCount(totalRows)}";
+
+        if (resultKind == SqlQueryResultKind.Write
+            && totalRows == 1
+            && TryReadDmlSummary(firstRow, out var affected, out var failed))
+        {
+            return $"{FormatRowCount(affected)} affected, {failed:N0} failed in {timing}";
+        }
+
+        return $"Returned {totalRows:N0} rows in {timing}";
+    }
+
+    /// <summary>
     /// Saves a successful query to history.
     /// </summary>
     private async Task SaveToHistoryAsync(string sql, int rowCount, long executionTimeMs)
@@ -426,7 +505,7 @@ internal sealed class SqlQueryPresenter : IDisposable
     {
         try
         {
-            var service = await _session.GetSqlQueryServiceAsync(_environmentUrl, _profileName, CancellationToken.None);
+            var service = await _session.GetSqlQueryServiceAsync(_environmentUrl, _profile, CancellationToken.None);
             var plan = await service.ExplainAsync(sql, CancellationToken.None);
             _lastExecutionPlan = plan;
         }

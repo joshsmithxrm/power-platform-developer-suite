@@ -644,7 +644,7 @@ class TestWorkflow:
     def test_runs_on_every_input_change(self):
         trigger = _workflow()["on"]["pull_request"]
         assert {"opened", "synchronize", "edited", "labeled", "unlabeled"} <= set(trigger["types"])
-        assert trigger["branches"] == ["main"]
+        assert trigger["branches"] == ["main", "develop"]
         assert "paths" not in trigger
 
     def test_runs_the_script_with_the_event_and_full_history(self):
