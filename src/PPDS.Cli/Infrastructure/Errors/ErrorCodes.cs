@@ -176,6 +176,13 @@ public static class ErrorCodes
         /// </summary>
         public const string RecordIdFileInvalid = "Validation.RecordIdFileInvalid";
 
+        /// <summary>
+        /// A value in a data archive (<c>data import</c>) is not in the fixed format of its column's type, such as
+        /// <c>1,5</c> for a decimal column. The message names the table, the column and the record's position; the
+        /// archive is refused before any record from it is written (#1943).
+        /// </summary>
+        public const string ArchiveValueInvalid = PPDS.Migration.Formats.ArchiveValueFormatException.Code;
+
         /// <summary>URL scheme is not permitted (only http/https may be opened externally).</summary>
         public const string InvalidUrlScheme = "Validation.InvalidUrlScheme";
 

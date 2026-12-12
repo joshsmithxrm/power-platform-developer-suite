@@ -166,7 +166,7 @@ namespace PPDS.Migration.Formats
             await writer.WriteStartElementAsync(null, "entities", null).ConfigureAwait(false);
             await writer.WriteAttributeStringAsync("xmlns", "xsd", null, "http://www.w3.org/2001/XMLSchema").ConfigureAwait(false);
             await writer.WriteAttributeStringAsync("xmlns", "xsi", null, "http://www.w3.org/2001/XMLSchema-instance").ConfigureAwait(false);
-            await writer.WriteAttributeStringAsync(null, "timestamp", null, DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ")).ConfigureAwait(false);
+            await writer.WriteAttributeStringAsync(null, "timestamp", null, DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ", CultureInfo.InvariantCulture)).ConfigureAwait(false);
 
             foreach (var (entityName, records) in data.EntityData)
             {
@@ -245,7 +245,7 @@ namespace PPDS.Migration.Formats
                     break;
 
                 case OptionSetValue osv:
-                    await writer.WriteAttributeStringAsync(null, "value", null, osv.Value.ToString()).ConfigureAwait(false);
+                    await writer.WriteAttributeStringAsync(null, "value", null, osv.Value.ToString(CultureInfo.InvariantCulture)).ConfigureAwait(false);
                     break;
 
                 case Money m:
@@ -268,7 +268,11 @@ namespace PPDS.Migration.Formats
                     break;
 
                 case int i:
-                    await writer.WriteAttributeStringAsync(null, "value", null, i.ToString()).ConfigureAwait(false);
+                    await writer.WriteAttributeStringAsync(null, "value", null, i.ToString(CultureInfo.InvariantCulture)).ConfigureAwait(false);
+                    break;
+
+                case long l:
+                    await writer.WriteAttributeStringAsync(null, "value", null, l.ToString(CultureInfo.InvariantCulture)).ConfigureAwait(false);
                     break;
 
                 case decimal d:
