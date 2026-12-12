@@ -55,6 +55,11 @@ namespace PPDS.Auth.Profiles;
 /// <item><description>A file that cannot be read (empty, cut short, not valid JSON, not the profile format) fails every load
 /// and every change, <see cref="Delete"/> included, with <see cref="ProfilesFileException"/> and stays on disk unchanged
 /// (#2001).</description></item>
+/// <item><description>A file in which two profiles have one index can still be loaded, but a change cannot tell them apart.
+/// Every change of a loaded or freshly read profile then fails with <see cref="ProfilesFileException"/> and writes
+/// nothing, and no save writes two profiles with one index.</description></item>
+/// <item><description>A rename of the active profile also changes the name the file records as active, unless another
+/// process has selected a different profile meanwhile.</description></item>
 /// <item><description>When the profiles file is a symbolic link, the lock file sits beside the file it finally points at,
 /// so a store opened through the link and a store opened on the file itself take the same lock. A link that cannot be
 /// followed fails the change and nothing is written.</description></item>
@@ -243,12 +248,14 @@ public sealed class ProfileStore : IDisposable
     /// index another process also used meanwhile gets the next free index (and stays active if the caller made it active).
     /// Any other collection (one the caller built) replaces the file's content.
     /// </remarks>
-    /// <exception cref="ProfilesFileException">The file exists but cannot be read; nothing is written.</exception>
+    /// <exception cref="ProfilesFileException">The file exists but cannot be read; nothing is written. Also when two
+    /// profiles in it have one index, unless the caller built the collection itself.</exception>
     /// <exception cref="ProfileConflictException">The caller changed or selected a profile that another process has
     /// since deleted or replaced by another profile, or deleted one it replaced; both changed a profile's sign-in
     /// identity; the caller deleted the profile another process made active meanwhile; or the save would leave two
     /// profiles with one name. Also when the caller deleted or renamed a profile whose name or sign-in fields another
-    /// process has since changed. Nothing is written.</exception>
+    /// process has since changed, or when two profiles in the caller's collection have one index. Nothing is
+    /// written.</exception>
     public async Task SaveAsync(ProfileCollection collection, CancellationToken cancellationToken = default)
     {
         var eviction = Evict();
@@ -276,7 +283,7 @@ public sealed class ProfileStore : IDisposable
     /// </summary>
     /// <param name="collection">The collection to save.</param>
     /// <remarks>As <see cref="SaveAsync"/>.</remarks>
-    /// <exception cref="ProfilesFileException">The file exists but cannot be read; nothing is written.</exception>
+    /// <exception cref="ProfilesFileException">As <see cref="SaveAsync"/>; nothing is written.</exception>
     /// <exception cref="ProfileConflictException">As <see cref="SaveAsync"/>; nothing is written.</exception>
     public void Save(ProfileCollection collection)
     {
@@ -313,7 +320,10 @@ public sealed class ProfileStore : IDisposable
     /// name or index as the file has it now; to change only the profile the caller loaded, use
     /// <see cref="UpdateProfileAsync(AuthProfile, Action{AuthProfile}, CancellationToken)"/>.
     /// </remarks>
-    /// <exception cref="ProfilesFileException">The file exists but cannot be read; nothing is written.</exception>
+    /// <exception cref="ProfilesFileException">The file exists but cannot be read, or two profiles in it have one index;
+    /// nothing is written.</exception>
+    /// <exception cref="ProfileConflictException">The action gave the profile the index of another one; nothing is
+    /// written.</exception>
     public Task<bool> UpdateProfileAsync(
         string profileNameOrIndex,
         Action<AuthProfile> updateAction,
@@ -343,9 +353,10 @@ public sealed class ProfileStore : IDisposable
     /// it is not known what the caller had read (a copied profile, for example), an existing one is kept.
     /// </para>
     /// </remarks>
-    /// <exception cref="ProfilesFileException">The file exists but cannot be read; nothing is written.</exception>
+    /// <exception cref="ProfilesFileException">The file exists but cannot be read, or two profiles in it have one index;
+    /// nothing is written.</exception>
     /// <exception cref="ProfileConflictException">The profile was deleted or replaced by another profile since the caller
-    /// loaded it; nothing is written.</exception>
+    /// loaded it, or the action gave it the index of another one; nothing is written.</exception>
     public Task<bool> UpdateProfileAsync(
         AuthProfile expected,
         Action<AuthProfile> updateAction,
@@ -428,7 +439,11 @@ public sealed class ProfileStore : IDisposable
                 return false;
             }
 
+            RefuseAmbiguousFile(current);
+            var before = ToObject(Serialize(fresh));
             updateAction(profile);
+            RefuseRepeatedIndex(fresh);
+            CarryActiveRename(fresh, before);
             fresh.Version = CurrentVersion;
             var text = Serialize(fresh);
             await WriteAsync(text, target, cancellationToken).ConfigureAwait(false);
@@ -674,9 +689,9 @@ public sealed class ProfileStore : IDisposable
 
     /// <summary>
     /// Checks whether a parsed file is positively the v1 schema, the only kind a load deletes. Every v1 field present must
-    /// have its v1 type (version 1, a whole number as activeIndex, a dictionary of profiles), and no field may say
-    /// otherwise (another version, or the active profile fields of v2). Anything else is read as v2, and fails as
-    /// unreadable if it does not fit that either.
+    /// have its v1 type (version 1, a whole number as activeIndex, a dictionary of profiles that each have an index), and
+    /// no field may say otherwise (another version, or the active profile fields of v2). Anything else is read as v2, and
+    /// fails as unreadable if it does not fit that either.
     /// </summary>
     private static bool IsV1Schema(JsonElement root)
     {
@@ -699,10 +714,10 @@ public sealed class ProfileStore : IDisposable
         var marked = hasVersion || hasActiveIndex;
         return profiles.ValueKind switch
         {
-            // With no version and no activeIndex, only the profiles themselves can show that the dictionary is v1's.
-            JsonValueKind.Object => marked
-                ? profiles.EnumerateObject().All(p => p.Value.ValueKind == JsonValueKind.Object)
-                : profiles.EnumerateObject().Any() && profiles.EnumerateObject().All(p => HasIndex(p.Value)),
+            // A version or activeIndex does not make another tool's entries profiles, so every entry must have an index.
+            // With neither of them, an empty dictionary shows nothing either.
+            JsonValueKind.Object => (marked || profiles.EnumerateObject().Any())
+                && profiles.EnumerateObject().All(p => HasIndex(p.Value)),
 
             // v2 keeps its profiles in a list, so a v1 file can only have an empty one. Listed profiles are never deleted.
             JsonValueKind.Array => marked && profiles.GetArrayLength() == 0,
@@ -735,14 +750,16 @@ public sealed class ProfileStore : IDisposable
         }
 
         return profiles.ValueKind == JsonValueKind.Array
-            && profiles.EnumerateArray().All(p => hasVersion ? p.ValueKind == JsonValueKind.Object : HasIndex(p));
+            && profiles.EnumerateArray().All(HasIndex);
     }
 
     private static bool HasRepeatedFields(JsonElement root)
         => root.EnumerateObject().GroupBy(p => p.Name, StringComparer.Ordinal).Any(g => g.Count() > 1);
 
+    /// <summary>Whether an entry has the shape of a profile, an object with exactly one index that is a whole number.</summary>
     private static bool HasIndex(JsonElement profile)
         => profile.ValueKind == JsonValueKind.Object
+            && profile.EnumerateObject().Count(p => p.NameEquals("index")) == 1
             && profile.TryGetProperty("index", out var index)
             && IsWholeNumber(index, out _);
 
@@ -805,13 +822,17 @@ public sealed class ProfileStore : IDisposable
         if (!_baselines.TryGetValue(collection, out var baselineText))
         {
             // Not a collection this store handed out: the caller means it as the whole content.
+            RefuseRepeatedIndex(collection);
             var whole = Serialize(collection);
             return new SavePlan(whole, whole, true, collection.Profiles.ToArray());
         }
 
+        RefuseAmbiguousFile(current);
         var theirs = ToObject(Serialize(current.Collection ?? new ProfileCollection()));
         var baseline = ToObject(baselineText);
         RenumberConflictingAdds(collection, baseline, theirs);
+        RefuseRepeatedIndex(collection);
+        CarryActiveRename(collection, baseline);
 
         var callerText = Serialize(collection);
         var mine = ToObject(callerText);
@@ -863,10 +884,60 @@ public sealed class ProfileStore : IDisposable
         }
     }
 
+    /// <summary>The lowest index that more than one profile has, or null when every index is used once.</summary>
+    private static int? RepeatedIndex(ProfileCollection collection)
+        => collection.Profiles
+            .GroupBy(p => p.Index)
+            .Where(g => g.Count() > 1)
+            .Select(g => (int?)g.Key)
+            .Min();
+
+    /// <summary>
+    /// Refuses a change onto a file in which two profiles have one index, because a profile is found again by its index.
+    /// Running the command again does not help, so the failure is the one that says to correct the file by hand.
+    /// </summary>
+    private void RefuseAmbiguousFile(FileRead current)
+    {
+        if (current.Collection is { } collection && RepeatedIndex(collection) is { } index)
+        {
+            throw ProfilesFileException.From(_filePath, current.Text ?? string.Empty,
+                new JsonException($"More than one profile has the index {index}."));
+        }
+    }
+
+    /// <summary>Refuses to write a collection in which two profiles have one index.</summary>
+    private void RefuseRepeatedIndex(ProfileCollection collection)
+    {
+        if (RepeatedIndex(collection) is { } index)
+            throw Conflict($"two profiles would have the index {index}.");
+    }
+
+    /// <summary>
+    /// When the caller renamed the profile that was active and left the active fields as they were read (reading
+    /// <see cref="ProfileCollection.ActiveProfile"/> may have filled in the index), the active name follows the rename.
+    /// Otherwise the old name would point at no profile and look like a selection the caller made.
+    /// </summary>
+    private static void CarryActiveRename(ProfileCollection collection, JsonObject baseline)
+    {
+        if (ResolveActive(baseline) is not { } active
+            || ProfilesByIndex(baseline) is not { } baseProfiles
+            || !baseProfiles.TryGetValue(active, out var before)
+            || collection.GetByIndex(active) is not { } profile
+            || string.Equals(before["name"]?.ToString(), profile.Name, StringComparison.Ordinal)
+            || !JsonNode.DeepEquals(before["createdAt"], ToObject(Serialize(profile))["createdAt"]))
+            return;
+
+        var readIndex = baseline[ActiveIndexField]?.GetValue<int>();
+        var readName = baseline[ActiveNameField]?.ToString();
+        if ((collection.ActiveProfileIndex == active || collection.ActiveProfileIndex == readIndex)
+            && string.Equals(collection.ActiveProfileName, readName, StringComparison.Ordinal))
+            collection.ActiveProfileName = profile.Name;
+    }
+
     /// <summary>
     /// Top-level fields one by one; the active profile's index and name together; the profiles list by index
-    /// (<see cref="MergeProfiles"/>). Then refuses a result whose active profile is not the one the caller selected, or
-    /// that has two profiles with one name the file did not already have.
+    /// (<see cref="MergeProfiles"/>). The active name follows a rename the caller made. Then refuses a result whose active
+    /// profile is not the one the caller selected, or that has two profiles with one name the file did not already have.
     /// </summary>
     private JsonObject MergeCollection(JsonObject baseline, JsonObject mine, JsonObject theirs)
     {
@@ -908,6 +979,20 @@ public sealed class ProfileStore : IDisposable
         if (resultProfiles == null || myProfiles == null)
             return result;
 
+        // The name may be all the file has to say which profile is active, so it follows when the caller renamed that
+        // profile. A file that records only the name still does so afterwards.
+        if (ResolveActive(activeSource) is { } active
+            && ProfilesByIndex(baseline) is { } baseProfiles
+            && baseProfiles.TryGetValue(active, out var before)
+            && myProfiles.TryGetValue(active, out var after)
+            && !JsonNode.DeepEquals(before["name"], after["name"]))
+        {
+            if (after["name"] is { } newName)
+                result[ActiveNameField] = newName.DeepClone();
+            else
+                result.Remove(ActiveNameField);
+        }
+
         if (callerSelected && ResolveActive(mine) is { } selected)
         {
             if (!resultProfiles.TryGetValue(selected, out var now) || !SameProfile(myProfiles[selected], now))
@@ -938,7 +1023,8 @@ public sealed class ProfileStore : IDisposable
     /// added or replaced there); one changed on both sides is merged field by field. A profile the caller changed or
     /// deleted that the file no longer holds (deleted, or its index given to another profile) is a conflict. One the
     /// caller replaced by another profile is taken whole from the caller. One deleted on both sides stays deleted, unless
-    /// the file now has it under another index, which is a conflict.
+    /// the file now has it under another index, which is a conflict. Profiles that cannot be told apart by index are a
+    /// conflict too, and the list is never taken whole from one side.
     /// </summary>
     private JsonNode? MergeProfiles(JsonNode? baseline, JsonNode? mine, JsonNode? theirs)
     {
@@ -946,7 +1032,7 @@ public sealed class ProfileStore : IDisposable
         var myProfiles = ProfilesByIndex(mine);
         var theirProfiles = ProfilesByIndex(theirs);
         if (baseProfiles == null || myProfiles == null || theirProfiles == null)
-            return Pick(baseline, mine, theirs); // not a list keyed by distinct indexes: the whole list as one value
+            throw Conflict("two profiles had one index when they were read, so the change cannot be matched to a profile.");
 
         foreach (var (index, b) in baseProfiles)
         {

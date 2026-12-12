@@ -467,6 +467,81 @@ public sealed class ProfileStoreSharedFileSurfaceTests : IDisposable
         credentials.VerifyNoOtherCalls();
     }
 
+    /// <summary>
+    /// Another profile in the file gets the index of the confirmed one, either before the service reads the file or just
+    /// before it saves. The profile cannot be told apart, so the change is refused and the cleanup never starts.
+    /// </summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task AConfirmedChange_OfAProfileWhoseIndexIsRepeated_IsRefused_AndTouchesNothing(
+        bool delete, bool justBeforeTheSave)
+    {
+        await SeedDevAsync(new AuthProfile { Name = "third", CreatedAt = Created });
+        using var store = new ProfileStore(_path);
+        using var configs = new EnvironmentConfigStore(ConfigPath);
+        var credentials = new Mock<ISecureCredentialStore>();
+        var service = ServiceWithFakes(store, credentials, configs);
+        var confirmed = (IConfirmedProfileService)service;
+        var shown = (await service.GetProfilesAsync()).Single(p => p.Name == "dev");
+
+        var json = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(_path))!;
+        json["profiles"]![2]!["index"] = shown.Index;
+        var content = System.Text.Encoding.UTF8.GetBytes(json.ToJsonString());
+        var configContent = await File.ReadAllBytesAsync(ConfigPath);
+
+        Func<Task> change = () => delete
+            ? confirmed.DeleteProfileAsync(shown)
+            : confirmed.RenameProfileAsync(shown, "new-name");
+        if (justBeforeTheSave)
+        {
+            await FluentActions.Awaiting(() => ReplaceFileBeforeTheSaveAsync(change, content))
+                .Should().ThrowAsync<ProfilesFileException>();
+        }
+        else
+        {
+            await File.WriteAllBytesAsync(_path, content);
+            await FluentActions.Awaiting(change).Should().ThrowAsync<ProfilesFileException>();
+        }
+
+        (await File.ReadAllBytesAsync(_path)).Should().Equal(content);
+        (await File.ReadAllBytesAsync(ConfigPath)).Should().Equal(configContent);
+        credentials.VerifyNoOtherCalls();
+    }
+
+    /// <summary>
+    /// The active profile is recorded by name only and renamed, from the profile list or by name as <c>ppds auth update</c>
+    /// does. It stays active and is reported as active.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARenameOfTheActiveProfile_RecordedByNameOnly_KeepsItActive(bool confirmedChange)
+    {
+        await SeedDevAsync();
+        var json = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(_path))!.AsObject();
+        json.Remove("activeProfileIndex").Should().BeTrue();
+        await File.WriteAllTextAsync(_path, json.ToJsonString());
+        using var store = new ProfileStore(_path);
+        var service = ServiceWithFakes(store, new Mock<ISecureCredentialStore>());
+
+        ProfileSummary renamed;
+        if (confirmedChange)
+        {
+            var shown = (await service.GetProfilesAsync()).Single(p => p.Name == "keeper");
+            renamed = await ((IConfirmedProfileService)service).RenameProfileAsync(shown, "renamed");
+        }
+        else
+        {
+            renamed = await service.UpdateProfileAsync("keeper", newName: "renamed");
+        }
+
+        renamed.IsActive.Should().BeTrue();
+        FileState().ActiveProfile!.Name.Should().Be("renamed");
+    }
+
     /// <summary>The ordinary case. A selection made elsewhere while the confirmation is open does not change the profile.</summary>
     [Fact]
     public async Task AConfirmedRenameAndDelete_OfTheProfileShown_AreMade()
@@ -612,10 +687,14 @@ public sealed class ProfileStoreSharedFileSurfaceTests : IDisposable
     /// Clearing all profiles with an unreadable file stops before it removes anything (#2001). The token cache here is a
     /// placeholder file in the test's own folder, and the credential store is a fake.
     /// </summary>
-    [Fact]
-    public async Task ClearAll_WithAnUnreadableProfilesFile_KeepsTheFile_AndTouchesNoTokenOrSecret()
+    [Theory]
+    [InlineData("{ \"version\": 2, \"profiles\": [ { \"index\": 1, ")]
+    [InlineData("""{"version":1,"profiles":{"http":{"commandName":"Project"}}}""")]
+    [InlineData("""{"version":1,"profiles":{"1":{"index":"bad"}}}""")]
+    [InlineData("""{"version":2,"profiles":[{"commandName":"Project"}]}""")]
+    public async Task ClearAll_WithAnUnreadableProfilesFile_KeepsTheFile_AndTouchesNoTokenOrSecret(string profiles)
     {
-        await File.WriteAllTextAsync(_path, "{ \"version\": 2, \"profiles\": [ { \"index\": 1, ");
+        await File.WriteAllTextAsync(_path, profiles);
         var content = await File.ReadAllBytesAsync(_path);
         var tokenCache = Path.Combine(_dir, ProfilePaths.TokenCacheFileName);
         await File.WriteAllTextAsync(tokenCache, "placeholder");

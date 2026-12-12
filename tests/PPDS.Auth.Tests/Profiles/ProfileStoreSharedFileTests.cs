@@ -1435,6 +1435,18 @@ public sealed class ProfileStoreSharedFileTests : IDisposable
         """{ "version": 2, "version": 1, "profiles": [] }""",
         """{ "version": 2, "profiles": null }""",
         """{ "version": 2, "profiles": [ null ] }""",
+        """{"version":1,"profiles":{"http":{"commandName":"Project"}}}""",
+        """{"version":1,"profiles":{"1":{"index":"bad"}}}""",
+        """{ "version": 1, "profiles": { "1": { "index": 1.5 } } }""",
+        """{ "version": 1, "profiles": { "1": 1 } }""",
+        """{ "version": 1, "profiles": { "1": { "index": 1, "name": "one" }, "http": { "commandName": "Project" } } }""",
+        """{ "version": 1, "profiles": { "1": { "index": 1, "index": 2 } } }""",
+        """{ "activeIndex": 1, "profiles": { "http": { "commandName": "Project" } } }""",
+        """{ "profiles": { "1": { "index": 1, "index": 1 } } }""",
+        """{"version":2,"profiles":[{"commandName":"Project"}]}""",
+        """{ "version": 2, "profiles": [ { "index": 1, "name": "one" }, { "commandName": "Project" } ] }""",
+        """{ "version": 2, "profiles": [ { "index": 1, "index": 2, "name": "one" } ] }""",
+        """{ "profiles": [ { "index": 1, "index": 1, "name": "one" } ] }""",
     };
 
     /// <summary>
@@ -1484,6 +1496,8 @@ public sealed class ProfileStoreSharedFileTests : IDisposable
     [InlineData("""{ "version": 1, "profiles": {} }""")]
     [InlineData("""{ "version": 1, "profiles": [] }""")]
     [InlineData("""{ "activeIndex": 1, "profiles": [] }""")]
+    [InlineData("""{ "activeIndex": 1, "profiles": {} }""")]
+    [InlineData("""{ "version": 1, "profiles": { "1": { "index": 1, "name": "old" } } }""")]
     [InlineData("""{ "profiles": { "1": { "index": 1, "name": "old" } } }""")]
     public async Task AV1File_CanStillBeDeletedAndReplaced(string content)
     {
@@ -1497,6 +1511,233 @@ public sealed class ProfileStoreSharedFileTests : IDisposable
         collection.Add(new AuthProfile { Name = "new" });
         await store.SaveAsync(collection);
         FileState().Profiles.Select(p => p.Name).Should().Equal("new");
+
+        await File.WriteAllTextAsync(_path, content);
+        (await store.LoadAsync()).Count.Should().Be(0);
+        File.Exists(_path).Should().BeFalse("a load still removes a v1 file");
+    }
+
+    /// <summary>Every real v2 form still loads, takes a change and can be deleted.</summary>
+    [Theory]
+    [InlineData("""{ "version": 2 }""", 0)]
+    [InlineData("""{ "version": 2, "profiles": [] }""", 0)]
+    [InlineData("""{ "version": 2, "profiles": [ { "index": 1, "name": "one" }, { "index": 3 } ] }""", 2)]
+    [InlineData("""{ "profiles": [ { "index": 1, "name": "one" } ] }""", 1)]
+    public async Task AV2File_StillLoadsAndCanBeChangedAndDeleted(string content, int count)
+    {
+        await File.WriteAllTextAsync(_path, content);
+        using var store = new ProfileStore(_path);
+
+        var collection = await store.LoadAsync();
+        collection.Count.Should().Be(count);
+        collection.Add(new AuthProfile { Name = "new" });
+        await store.SaveAsync(collection);
+        FileState().Count.Should().Be(count + 1);
+
+        store.Delete();
+        File.Exists(_path).Should().BeFalse();
+    }
+
+    // ---- #1828: two profiles with one index cannot be told apart -----------------------------------------------------
+
+    /// <summary>Gives <c>three</c> the index of <c>two</c> directly in the file, as no save does. Returns the content.</summary>
+    private async Task<byte[]> GiveThreeTheIndexOfTwoAsync()
+    {
+        var json = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(_path))!;
+        json["profiles"]![2]!["index"] = 2;
+        await File.WriteAllTextAsync(_path, json.ToJsonString());
+        return await File.ReadAllBytesAsync(_path);
+    }
+
+    /// <summary>
+    /// The file gets a second profile with the same index after (or before) the caller loaded it. A delete or a rename
+    /// is refused and the file keeps its bytes.
+    /// </summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task ADeleteOrRename_OntoAFileWithARepeatedIndex_IsRefused_AndWritesNothing(bool delete, bool loadedBefore)
+    {
+        await SeedThreeAsync();
+        using var store = new ProfileStore(_path);
+        var collection = loadedBefore ? await store.LoadAsync() : null;
+        var before = await GiveThreeTheIndexOfTwoAsync();
+        collection ??= await store.LoadAsync();
+
+        DeleteOrRenameTwo(collection, delete);
+        await FluentActions.Awaiting(() => store.SaveAsync(collection)).Should().ThrowAsync<ProfilesFileException>();
+        FluentActions.Invoking(() => store.Save(collection)).Should().Throw<ProfilesFileException>();
+
+        (await File.ReadAllBytesAsync(_path)).Should().Equal(before);
+    }
+
+    /// <summary>An update of one profile is refused before its action runs. Loading and deleting the file still work.</summary>
+    [Fact]
+    public async Task AFileWithARepeatedIndex_StillLoadsAndCanBeDeleted_ButNoProfileInItIsUpdated()
+    {
+        await SeedThreeAsync();
+        var before = await GiveThreeTheIndexOfTwoAsync();
+        using var store = new ProfileStore(_path);
+        var loaded = await store.LoadAsync();
+        loaded.Profiles.Select(p => p.Name).Should().Equal("one", "two", "three");
+
+        var ran = false;
+        await FluentActions.Awaiting(() => store.UpdateProfileAsync("two", _ => ran = true))
+            .Should().ThrowAsync<ProfilesFileException>();
+        await FluentActions.Awaiting(() => store.UpdateProfileAsync(loaded.GetByName("two")!, _ => ran = true))
+            .Should().ThrowAsync<ProfilesFileException>();
+        ran.Should().BeFalse();
+        (await File.ReadAllBytesAsync(_path)).Should().Equal(before);
+
+        store.Delete();
+        File.Exists(_path).Should().BeFalse();
+    }
+
+    /// <summary>
+    /// The caller loaded a file with a repeated index, which was corrected meanwhile. Its copy does not show which
+    /// profile it changed, so the corrected file is not written over.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AChangeFromACopyWithARepeatedIndex_DoesNotWriteOverACorrectedFile(bool delete)
+    {
+        await SeedThreeAsync();
+        var corrected = await File.ReadAllBytesAsync(_path);
+        await GiveThreeTheIndexOfTwoAsync();
+        using var store = new ProfileStore(_path);
+        var stale = await store.LoadAsync();
+        await File.WriteAllBytesAsync(_path, corrected);
+
+        DeleteOrRenameTwo(stale, delete);
+        await FluentActions.Awaiting(() => store.SaveAsync(stale)).Should().ThrowAsync<ProfileConflictException>();
+
+        (await File.ReadAllBytesAsync(_path)).Should().Equal(corrected);
+    }
+
+    /// <summary>No save or update writes two profiles with one index.</summary>
+    [Fact]
+    public async Task AChangeThatWouldRepeatAnIndex_IsRefused_AndWritesNothing()
+    {
+        await SeedAsync();
+        var before = await File.ReadAllBytesAsync(_path);
+        using var store = new ProfileStore(_path);
+
+        var built = new ProfileCollection();
+        built.Profiles.Add(new AuthProfile { Index = 1, Name = "a" });
+        built.Profiles.Add(new AuthProfile { Index = 1, Name = "b" });
+        await FluentActions.Awaiting(() => store.SaveAsync(built)).Should().ThrowAsync<ProfileConflictException>();
+
+        var loaded = await store.LoadAsync();
+        loaded.Profiles.Add(new AuthProfile { Index = 1, Name = "again" });
+        await FluentActions.Awaiting(() => store.SaveAsync(loaded)).Should().ThrowAsync<ProfileConflictException>();
+        await FluentActions.Awaiting(() => store.UpdateProfileAsync("two", p => p.Index = 1))
+            .Should().ThrowAsync<ProfileConflictException>();
+
+        (await File.ReadAllBytesAsync(_path)).Should().Equal(before);
+    }
+
+    // ---- #1828: a rename of the active profile keeps it active -------------------------------------------------------
+
+    private async Task RecordTheActiveProfileByNameOnlyAsync(string name)
+    {
+        var json = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(_path))!.AsObject();
+        json.Remove("activeProfileIndex");
+        json["activeProfile"] = name;
+        await File.WriteAllTextAsync(_path, json.ToJsonString());
+    }
+
+    /// <summary>
+    /// The file records the active profile by name only. A rename writes the new name and adds no index, whether or not
+    /// the caller read the active profile first (which fills in the index in memory) or changed the active name itself.
+    /// </summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task ARenameOfTheActiveProfile_RecordedByNameOnly_KeepsItActive(bool readsActive, bool setsActiveName)
+    {
+        await SeedAsync();
+        await RecordTheActiveProfileByNameOnlyAsync("one");
+        using var store = new ProfileStore(_path);
+        var collection = await store.LoadAsync();
+        if (readsActive)
+            collection.ActiveProfile!.Name.Should().Be("one");
+        await SaveFromAnotherStoreAsync(c => c.GetByName("two")!.Environment = EnvironmentInfo.Create(ProdUrl, "Prod"));
+
+        collection.GetByName("one")!.Name = "renamed";
+        if (setsActiveName)
+            collection.ActiveProfileName = "renamed";
+        await store.SaveAsync(collection);
+
+        collection.ActiveProfile!.Name.Should().Be("renamed");
+        var file = FileState();
+        file.ActiveProfileIndex.Should().BeNull("a rename does not change how the active profile is recorded");
+        file.ActiveProfileName.Should().Be("renamed");
+        file.ActiveProfile!.Index.Should().Be(1);
+        file.GetByName("two")!.Environment!.Url.Should().Be(ProdUrl);
+    }
+
+    /// <summary>Another process selects <c>two</c> before the rename of the old active profile is saved. Its choice stays.</summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task ARenameOfTheActiveProfile_KeepsASelectionMadeMeanwhile(bool readsActive, bool selectedByNameOnly)
+    {
+        await SeedAsync();
+        await RecordTheActiveProfileByNameOnlyAsync("one");
+        using var store = new ProfileStore(_path);
+        var collection = await store.LoadAsync();
+        if (readsActive)
+            collection.ActiveProfile!.Name.Should().Be("one");
+        if (selectedByNameOnly)
+            await RecordTheActiveProfileByNameOnlyAsync("two");
+        else
+            await SaveFromAnotherStoreAsync(c => c.SetActiveByName("two"));
+
+        collection.GetByName("one")!.Name = "renamed";
+        await store.SaveAsync(collection);
+
+        var file = FileState();
+        file.ActiveProfileName.Should().Be("two");
+        file.ActiveProfile!.Index.Should().Be(2);
+        file.GetByIndex(1)!.Name.Should().Be("renamed");
+    }
+
+    /// <summary>A file that records both the index and the name gets the new name too, so the two agree.</summary>
+    [Fact]
+    public async Task ARenameOfTheActiveProfile_RecordedByIndexAndName_ChangesBoth()
+    {
+        await SeedAsync();
+        using var store = new ProfileStore(_path);
+        var collection = await store.LoadAsync();
+
+        collection.GetByName("one")!.Name = "renamed";
+        await store.SaveAsync(collection);
+
+        var file = FileState();
+        file.ActiveProfileIndex.Should().Be(1);
+        file.ActiveProfileName.Should().Be("renamed");
+    }
+
+    /// <summary>The same for a rename made through an update of the one profile.</summary>
+    [Fact]
+    public async Task AnUpdateThatRenamesTheActiveProfile_KeepsItActive()
+    {
+        await SeedAsync();
+        await RecordTheActiveProfileByNameOnlyAsync("one");
+        using var store = new ProfileStore(_path);
+
+        (await store.UpdateProfileAsync("one", p => p.Name = "renamed")).Should().BeTrue();
+
+        var file = FileState();
+        file.ActiveProfileIndex.Should().BeNull();
+        file.ActiveProfile!.Name.Should().Be("renamed");
     }
 
     // ---- #1828: a change that fails leaves nothing unsaved in the cache ----------------------------------------------
