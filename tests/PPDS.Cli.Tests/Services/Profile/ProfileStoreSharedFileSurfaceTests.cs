@@ -2,6 +2,7 @@ using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using PPDS.Auth.Credentials;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Commands.Serve.Handlers;
 using PPDS.Cli.Infrastructure;
@@ -269,5 +270,333 @@ public sealed class ProfileStoreSharedFileSurfaceTests : IDisposable
         var rpc = (await FluentActions.Awaiting(() => handler.SafeExecuteAsync<int>("any/method", () => throw locked))
             .Should().ThrowAsync<RpcException>()).Which;
         rpc.StructuredErrorCode.Should().Be(ErrorCodes.Profile.Locked);
+    }
+
+    // ---- changes the user confirmed in the TUI's profile dialog, and what a delete cleans up ----------------------------
+
+    private static readonly DateTimeOffset Created = new(2026, 1, 2, 3, 4, 5, TimeSpan.Zero);
+
+    private string ConfigPath => Path.Combine(_dir, "environments.json");
+
+    private static AuthProfile Dev(string applicationId = "app-1", DateTimeOffset? createdAt = null) => new()
+    {
+        Name = "dev",
+        AuthMethod = AuthMethod.ClientSecret,
+        ApplicationId = applicationId,
+        TenantId = "tenant",
+        CreatedAt = createdAt ?? Created,
+        Environment = EnvironmentInfo.Create(DevUrl, "Dev"),
+    };
+
+    /// <summary>Seeds "keeper" (index 1, active), "dev" (index 2) and the given profiles, and a configuration for the Dev URL.</summary>
+    private async Task SeedDevAsync(params AuthProfile[] others)
+    {
+        using var seed = new ProfileStore(_path);
+        var collection = new ProfileCollection();
+        collection.Add(new AuthProfile { Name = "keeper", CreatedAt = Created }, setAsActive: true);
+        collection.Add(Dev());
+        foreach (var other in others)
+            collection.Add(other);
+        await seed.SaveAsync(collection);
+
+        using var configs = new EnvironmentConfigStore(ConfigPath);
+        await configs.SaveConfigAsync(DevUrl, label: "DEV");
+    }
+
+    private static ProfileService ServiceWithFakes(
+        ProfileStore store, Mock<ISecureCredentialStore> credentials, EnvironmentConfigStore? configs = null)
+        => new(store, NullLogger<ProfileService>.Instance, () => credentials.Object, configs);
+
+    /// <summary>The content the profiles file would have after another process made <paramref name="edit"/>.</summary>
+    private async Task<byte[]> ContentAfterAsync(Action<ProfileCollection> edit)
+    {
+        var copy = Path.Combine(_dir, "other-process.json");
+        File.Copy(_path, copy, overwrite: true);
+        using (var other = new ProfileStore(copy))
+        {
+            var collection = await other.LoadAsync();
+            edit(collection);
+            await other.SaveAsync(collection);
+        }
+
+        return await File.ReadAllBytesAsync(copy);
+    }
+
+    /// <summary>
+    /// Starts <paramref name="change"/> while this test holds the profiles lock. Everything before the lock runs
+    /// synchronously, so the change has then read the profiles and waits to save them. The file gets
+    /// <paramref name="content"/> in between, as another process would have saved it.
+    /// </summary>
+    private async Task ReplaceFileBeforeTheSaveAsync(Func<Task> change, byte[] content)
+    {
+        Task running;
+        using (new FileStream(_path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+        {
+            running = change();
+            running.IsCompleted.Should().BeFalse("the change waits for the profiles lock");
+            await File.WriteAllBytesAsync(_path, content);
+        }
+
+        await running;
+    }
+
+    private static void ReplaceDev(ProfileCollection collection, AuthProfile replacement)
+    {
+        replacement.Index = collection.GetByName("dev")!.Index;
+        collection.RemoveByName("dev").Should().BeTrue();
+        collection.Add(replacement);
+    }
+
+    /// <summary>
+    /// The profile changes while its delete or rename confirmation is open. Except after a rename or a delete, the list
+    /// still shows the same index and name for it.
+    /// </summary>
+    [Theory]
+    [InlineData(true, "another account")]
+    [InlineData(true, "created again")]
+    [InlineData(true, "account id recorded")]
+    [InlineData(true, "renamed")]
+    [InlineData(true, "deleted")]
+    [InlineData(false, "another account")]
+    [InlineData(false, "created again")]
+    [InlineData(false, "account id recorded")]
+    [InlineData(false, "renamed")]
+    [InlineData(false, "deleted")]
+    public async Task AConfirmedChange_OfAProfileThatChangedMeanwhile_IsRefused_RefreshesTheList_AndTouchesNothing(
+        bool delete, string change)
+    {
+        await SeedDevAsync();
+        using var store = new ProfileStore(_path);
+        using var configs = new EnvironmentConfigStore(ConfigPath);
+        var credentials = new Mock<ISecureCredentialStore>();
+        var service = ServiceWithFakes(store, credentials, configs);
+        var shown = (await service.GetProfilesAsync()).Single(p => p.Name == "dev");
+
+        Action<ProfileCollection> edit = change switch
+        {
+            "another account" => c => ReplaceDev(c, Dev("app-2")),
+            "created again" => c => ReplaceDev(c, Dev(createdAt: Created.AddDays(1))),
+            "account id recorded" => c => c.GetByName("dev")!.HomeAccountId = "oid.tid",
+            "renamed" => c => c.GetByName("dev")!.Name = "production",
+            "deleted" => c => c.RemoveByName("dev"),
+            _ => throw new ArgumentOutOfRangeException(nameof(change)),
+        };
+        var content = await ContentAfterAsync(edit);
+        await File.WriteAllBytesAsync(_path, content);
+        var configContent = await File.ReadAllBytesAsync(ConfigPath);
+
+        var refreshes = 0;
+        var refused = (await FluentActions.Awaiting(() => PPDS.Cli.Tui.Dialogs.ProfileSelectorDialog.ChangeConfirmedAsync(
+            service,
+            s => delete ? s.DeleteProfileAsync(shown) : s.RenameProfileAsync(shown, "new-name"),
+            () =>
+            {
+                refreshes++;
+                return Task.CompletedTask;
+            })).Should().ThrowAsync<PpdsException>()).Which;
+
+        refused.ErrorCode.Should().Be(ErrorCodes.Profile.ChangedElsewhere);
+        refused.UserMessage.Should().Contain("[2] dev").And.NotContain("app-").And.NotContain("oid.tid");
+        refreshes.Should().Be(1);
+        (await File.ReadAllBytesAsync(_path)).Should().Equal(content);
+        (await File.ReadAllBytesAsync(ConfigPath)).Should().Equal(configContent);
+        credentials.VerifyNoOtherCalls();
+    }
+
+    /// <summary>The profile is replaced after the service checked it and before it saves. The store refuses the save.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AConfirmedChange_OfAProfileReplacedJustBeforeTheSave_IsRefused_AndTouchesNothing(bool delete)
+    {
+        await SeedDevAsync();
+        using var store = new ProfileStore(_path);
+        using var configs = new EnvironmentConfigStore(ConfigPath);
+        var credentials = new Mock<ISecureCredentialStore>();
+        var service = ServiceWithFakes(store, credentials, configs);
+        var shown = (await service.GetProfilesAsync()).Single(p => p.Name == "dev");
+        var content = await ContentAfterAsync(c => ReplaceDev(c, Dev("app-2")));
+        var configContent = await File.ReadAllBytesAsync(ConfigPath);
+
+        var refreshes = 0;
+        await FluentActions.Awaiting(() => ReplaceFileBeforeTheSaveAsync(
+            () => PPDS.Cli.Tui.Dialogs.ProfileSelectorDialog.ChangeConfirmedAsync(
+                service,
+                s => delete ? s.DeleteProfileAsync(shown) : s.RenameProfileAsync(shown, "new-name"),
+                () =>
+                {
+                    refreshes++;
+                    return Task.CompletedTask;
+                }),
+            content)).Should().ThrowAsync<ProfileConflictException>();
+
+        refreshes.Should().Be(1);
+        (await File.ReadAllBytesAsync(_path)).Should().Equal(content);
+        (await File.ReadAllBytesAsync(ConfigPath)).Should().Equal(configContent);
+        credentials.VerifyNoOtherCalls();
+    }
+
+    /// <summary>The ordinary case. A selection made elsewhere while the confirmation is open does not change the profile.</summary>
+    [Fact]
+    public async Task AConfirmedRenameAndDelete_OfTheProfileShown_AreMade()
+    {
+        await SeedDevAsync(new AuthProfile { Name = "third", CreatedAt = Created });
+        using var store = new ProfileStore(_path);
+        using var configs = new EnvironmentConfigStore(ConfigPath);
+        var credentials = new Mock<ISecureCredentialStore>();
+        var service = ServiceWithFakes(store, credentials, configs);
+        var confirmed = (IConfirmedProfileService)service;
+        var shown = (await service.GetProfilesAsync()).Single(p => p.Name == "dev");
+        using (var cliStore = new ProfileStore(_path))
+            await Service(cliStore).SetActiveProfileAsync("third");
+
+        var renamed = await confirmed.RenameProfileAsync(shown, "renamed");
+
+        renamed.DisplayIdentifier.Should().Be("[2] renamed");
+        FileState().GetByIndex(2)!.Name.Should().Be("renamed");
+        credentials.VerifyNoOtherCalls();
+
+        var refreshes = 0;
+        await PPDS.Cli.Tui.Dialogs.ProfileSelectorDialog.ChangeConfirmedAsync(
+            service,
+            s => s.DeleteProfileAsync(renamed),
+            () =>
+            {
+                refreshes++;
+                return Task.CompletedTask;
+            });
+
+        refreshes.Should().Be(0);
+        var file = FileState();
+        file.GetByIndex(2).Should().BeNull();
+        file.ActiveProfile!.Name.Should().Be("third");
+        credentials.Verify(c => c.RemoveAsync("app-1", It.IsAny<CancellationToken>()), Times.Once);
+        (await configs.GetConfigAsync(DevUrl)).Should().BeNull("no saved profile uses the environment any more");
+    }
+
+    /// <summary>A service that cannot check the profile is never asked to change whatever has its name now.</summary>
+    [Fact]
+    public async Task AConfirmedChange_WithAServiceThatCannotCheckTheProfile_IsRefused()
+    {
+        var service = new Mock<IProfileService>();
+        var called = false;
+
+        await FluentActions.Awaiting(() => PPDS.Cli.Tui.Dialogs.ProfileSelectorDialog.ChangeConfirmedAsync(
+            service.Object,
+            _ =>
+            {
+                called = true;
+                return Task.CompletedTask;
+            },
+            () => Task.CompletedTask)).Should().ThrowAsync<PpdsException>();
+
+        called.Should().BeFalse();
+        service.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task AProfileSummary_DoesNotSerializeOrPrintItsFingerprintOrAccountFields()
+    {
+        var profile = Dev();
+        profile.Username = "user@contoso.com";
+        profile.ObjectId = "object-id";
+        profile.HomeAccountId = "home-account-id";
+        profile.Puid = "puid-value";
+        await SeedDevAsync();
+        await File.WriteAllBytesAsync(_path, await ContentAfterAsync(c => ReplaceDev(c, profile)));
+        using var store = new ProfileStore(_path);
+
+        var shown = (await Service(store).GetProfilesAsync()).Single(p => p.Name == "dev");
+
+        shown.ProfileFingerprint.Should().NotBeNullOrEmpty();
+        foreach (var text in new[] { System.Text.Json.JsonSerializer.Serialize(shown), shown.ToString() })
+        {
+            text.Should().Contain("user@contoso.com")
+                .And.NotContain("Fingerprint").And.NotContain(shown.ProfileFingerprint!)
+                .And.NotContain("object-id").And.NotContain("home-account-id").And.NotContain("puid-value");
+        }
+    }
+
+    /// <summary>The profiles the deleting process had read show no other use of the environment, but the saved ones do.</summary>
+    [Fact]
+    public async Task Delete_KeepsTheEnvironmentConfig_WhenAProfileSavedMeanwhileUsesIt()
+    {
+        await SeedDevAsync();
+        using var store = new ProfileStore(_path);
+        using var configs = new EnvironmentConfigStore(ConfigPath);
+        var service = ServiceWithFakes(store, new Mock<ISecureCredentialStore>(), configs);
+        var content = await ContentAfterAsync(c => c.Add(new AuthProfile
+        {
+            Name = "created-elsewhere",
+            CreatedAt = Created,
+            Environment = EnvironmentInfo.Create(DevUrl.ToUpperInvariant() + "/", "Dev"),
+        }));
+
+        await ReplaceFileBeforeTheSaveAsync(() => service.DeleteProfileAsync("dev"), content);
+
+        FileState().All.Select(p => p.Name).Should().Equal("keeper", "created-elsewhere");
+        (await configs.GetConfigAsync(DevUrl)).Should().NotBeNull();
+    }
+
+    /// <summary>The profiles the deleting process had read still show another use of the environment, but the saved ones do not.</summary>
+    [Fact]
+    public async Task Delete_RemovesTheEnvironmentConfig_WhenNoSavedProfileUsesItAnyMore()
+    {
+        await SeedDevAsync(new AuthProfile
+        {
+            Name = "moved-elsewhere",
+            CreatedAt = Created,
+            Environment = EnvironmentInfo.Create(DevUrl, "Dev"),
+        });
+        using var store = new ProfileStore(_path);
+        using var configs = new EnvironmentConfigStore(ConfigPath);
+        var service = ServiceWithFakes(store, new Mock<ISecureCredentialStore>(), configs);
+        var content = await ContentAfterAsync(
+            c => c.GetByName("moved-elsewhere")!.Environment = EnvironmentInfo.Create(ProdUrl, "Prod"));
+
+        await ReplaceFileBeforeTheSaveAsync(() => service.DeleteProfileAsync("dev"), content);
+
+        FileState().GetByName("moved-elsewhere")!.Environment!.Url.Should().Be(ProdUrl);
+        (await configs.GetConfigAsync(DevUrl)).Should().BeNull();
+    }
+
+    /// <summary>When the saved profiles cannot be read after a delete, nothing shows what is still in use, so it all stays.</summary>
+    [Fact]
+    public async Task TheCleanupOfADelete_KeepsTheSecretAndTheEnvironmentConfig_WhenTheSavedProfilesCannotBeRead()
+    {
+        await SeedDevAsync();
+        using var store = new ProfileStore(_path);
+        using var configs = new EnvironmentConfigStore(ConfigPath);
+        var credentials = new Mock<ISecureCredentialStore>();
+        var service = ServiceWithFakes(store, credentials, configs);
+        await File.WriteAllTextAsync(_path, "{ \"version\": 2, \"profiles\": [");
+
+        await service.CleanUpDeletedProfileAsync(Dev(), CancellationToken.None);
+
+        credentials.VerifyNoOtherCalls();
+        (await configs.GetConfigAsync(DevUrl)).Should().NotBeNull();
+    }
+
+    /// <summary>
+    /// Clearing all profiles with an unreadable file stops before it removes anything (#2001). The token cache here is a
+    /// placeholder file in the test's own folder, and the credential store is a fake.
+    /// </summary>
+    [Fact]
+    public async Task ClearAll_WithAnUnreadableProfilesFile_KeepsTheFile_AndTouchesNoTokenOrSecret()
+    {
+        await File.WriteAllTextAsync(_path, "{ \"version\": 2, \"profiles\": [ { \"index\": 1, ");
+        var content = await File.ReadAllBytesAsync(_path);
+        var tokenCache = Path.Combine(_dir, ProfilePaths.TokenCacheFileName);
+        await File.WriteAllTextAsync(tokenCache, "placeholder");
+        using var store = new ProfileStore(_path);
+        var credentials = new Mock<ISecureCredentialStore>();
+
+        await FluentActions.Awaiting(() => ServiceWithFakes(store, credentials).ClearAllAsync())
+            .Should().ThrowAsync<ProfilesFileException>();
+
+        (await File.ReadAllBytesAsync(_path)).Should().Equal(content);
+        (await File.ReadAllTextAsync(tokenCache)).Should().Be("placeholder");
+        credentials.VerifyNoOtherCalls();
+        Directory.GetFiles(_dir).Should().BeEquivalentTo(new[] { _path, _path + ".lock", tokenCache });
     }
 }

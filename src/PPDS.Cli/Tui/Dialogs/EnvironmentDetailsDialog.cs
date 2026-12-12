@@ -183,22 +183,39 @@ internal sealed class EnvironmentDetailsDialog : TuiDialog, ITuiStateCapture<Env
 
     /// <summary>
     /// Gets the provider the dialog connects with: the tab's binding, so a tab whose profile was deleted and
-    /// re-created is refused rather than shown as the new account (#1825).
+    /// re-created is refused rather than shown as the new account (#1825). Also returns the profile of that
+    /// connection, which the labels are made from (<see cref="GetProfileLabels"/>).
     /// </summary>
-    internal static Task<ServiceProvider> ConnectAsync(
+    internal static Task<(ServiceProvider Provider, AuthProfile? Profile)> ConnectAsync(
         InteractiveSession session,
         string environmentUrl,
         ProfileBinding profile,
         CancellationToken cancellationToken)
     {
-        return session.GetServiceProviderAsync(environmentUrl, profile, cancellationToken);
+        return session.GetConnectionAsync(environmentUrl, profile, cancellationToken);
+    }
+
+    /// <summary>
+    /// The labels taken from the connection's profile, never from the active profile in the file, which another process
+    /// can change at any time (#1828). The environment type is the profile's only while its saved environment is the
+    /// one shown. It is null otherwise, and the caller then detects the type from the URL.
+    /// </summary>
+    internal static (string ConnectedAs, string? EnvironmentType) GetProfileLabels(
+        AuthProfile? profile,
+        string environmentUrl)
+    {
+        var environment = profile?.Environment;
+        var isShownEnvironment = environment?.Url is { } savedUrl
+            && EnvironmentConfig.NormalizeUrl(savedUrl) == EnvironmentConfig.NormalizeUrl(environmentUrl);
+
+        return (profile?.Username ?? "(unknown)", isShownEnvironment ? environment?.Type : null);
     }
 
     private async Task LoadDetailsInternalAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        var provider = await ConnectAsync(_session, _environmentUrl, _profile, cancellationToken);
+        var (provider, connectedProfile) = await ConnectAsync(_session, _environmentUrl, _profile, cancellationToken);
         var pool = provider.GetRequiredService<IDataverseConnectionPool>();
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -216,15 +233,8 @@ internal sealed class EnvironmentDetailsDialog : TuiDialog, ITuiStateCapture<Env
         var orgId = client.ConnectedOrgId;
         var version = client.ConnectedOrgVersion?.ToString();
 
-        // Get profile info for connected user identity
-        var store = _session.GetProfileStore();
-        var collection = await store.LoadAsync(cancellationToken);
-        var profile = collection.ActiveProfile;
-        var connectedAs = profile?.Username ?? "(unknown)";
-
-        // Get environment type from profile or detect from URL
-        var envInfo = profile?.Environment;
-        var envType = envInfo?.Type;
+        // Connected user and environment type from the profile this dialog connected as
+        var (connectedAs, envType) = GetProfileLabels(connectedProfile, _environmentUrl);
         if (cancellationToken.IsCancellationRequested)
         {
             return;

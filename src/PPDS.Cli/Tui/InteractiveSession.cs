@@ -329,6 +329,20 @@ internal sealed class InteractiveSession : IAsyncDisposable
         return provider;
     }
 
+    /// <summary>
+    /// As <see cref="GetServiceProviderAsync(string, ProfileBinding, CancellationToken)"/>, and also returns a copy of the
+    /// profile the binding was resolved to for this request (null when there is none). Use it to label the connection.
+    /// The active profile in the file is not the connection's profile once another one is selected elsewhere (#1828).
+    /// </summary>
+    internal async Task<(ServiceProvider Provider, AuthProfile? Profile)> GetConnectionAsync(
+        string environmentUrl,
+        ProfileBinding binding,
+        CancellationToken cancellationToken)
+    {
+        var (provider, resolved) = await GetProviderCoreAsync(environmentUrl, binding, cancellationToken).ConfigureAwait(false);
+        return (provider, resolved.Profile?.Clone());
+    }
+
     private async Task<(ServiceProvider Provider, ResolvedProfile Profile)> GetProviderCoreAsync(
         string environmentUrl,
         ProfileBinding binding,

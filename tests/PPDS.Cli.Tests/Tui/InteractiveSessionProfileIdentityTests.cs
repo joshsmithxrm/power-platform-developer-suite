@@ -587,6 +587,70 @@ public sealed class InteractiveSessionProfileIdentityTests : IDisposable
     }
 
     /// <summary>
+    /// The details dialog labelled its connection with the active profile in the file, so a selection made by another
+    /// process showed that account on a connection made as the tab's. A tab opened for a profile and one on the
+    /// session's default keep both their connection and their labels.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EnvironmentDetailsDialog_KeepsItsConnectionAndLabels_WhenAnotherProfileIsSelectedElsewhere(
+        bool onTheSessionsDefault)
+    {
+        var dev = Account("dev", "alice@contoso.com");
+        dev.Environment!.Type = "Sandbox";
+        var other = Account("other", "carol@contoso.com");
+        other.Environment!.Type = "Production";
+        await _profiles.SeedProfilesAsync("dev", other, dev);
+        await _session.InitializeAsync();
+        var tab = new ProfileBinding(onTheSessionsDefault ? null : "dev");
+        var before = await PPDS.Cli.Tui.Dialogs.EnvironmentDetailsDialog.ConnectAsync(_session, Url, tab, CancellationToken.None);
+        Assert.Equal(
+            ("alice@contoso.com", "Sandbox"),
+            PPDS.Cli.Tui.Dialogs.EnvironmentDetailsDialog.GetProfileLabels(before.Profile, Url));
+
+        using (var otherProcess = new ProfileStore(_profiles.Store.FilePath))
+        {
+            var collection = await otherProcess.LoadAsync();
+            collection.SetActiveByName("other");
+            await otherProcess.SaveAsync(collection);
+        }
+
+        var after = await PPDS.Cli.Tui.Dialogs.EnvironmentDetailsDialog.ConnectAsync(_session, Url, tab, CancellationToken.None);
+
+        Assert.Same(before.Provider, after.Provider);
+        Assert.Equal(
+            ("alice@contoso.com", "Sandbox"),
+            PPDS.Cli.Tui.Dialogs.EnvironmentDetailsDialog.GetProfileLabels(after.Profile, Url));
+        Assert.Equal("dev", _session.CurrentProfileName);
+        Assert.Equal("other", (await _profiles.Store.LoadAsync()).ActiveProfile!.Name); // the selection made elsewhere stays
+    }
+
+    [Fact]
+    public async Task EnvironmentDetailsDialog_DoesNotShowTheTypeOfAnEnvironmentSelectedElsewhere_OnTheTabsEnvironment()
+    {
+        await SeedAsync();
+        var tab = new ProfileBinding("dev");
+        await PPDS.Cli.Tui.Dialogs.EnvironmentDetailsDialog.ConnectAsync(_session, Url, tab, CancellationToken.None);
+
+        using (var otherProcess = new ProfileStore(_profiles.Store.FilePath))
+        {
+            var collection = await otherProcess.LoadAsync();
+            var selected = PPDS.Auth.Profiles.EnvironmentInfo.Create(TargetUrl, "Target");
+            selected.Type = "Production";
+            collection.GetByName("dev")!.Environment = selected;
+            await otherProcess.SaveAsync(collection);
+        }
+
+        var connection = await PPDS.Cli.Tui.Dialogs.EnvironmentDetailsDialog.ConnectAsync(_session, Url, tab, CancellationToken.None);
+        var (connectedAs, environmentType) =
+            PPDS.Cli.Tui.Dialogs.EnvironmentDetailsDialog.GetProfileLabels(connection.Profile, Url);
+
+        Assert.Equal("alice@contoso.com", connectedAs);
+        Assert.Null(environmentType);
+    }
+
+    /// <summary>
     /// Loads the profile again by name from the file for every provider, as the real factory
     /// (<c>ProfileServiceFactory.CreateFromProfileAsync</c>) does, and reports it as <see cref="ResolvedConnectionInfo"/>.
     /// </summary>
