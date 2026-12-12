@@ -4,10 +4,8 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
-using PPDS.Migration.Constants;
 using PPDS.Migration.Import;
 
 namespace PPDS.Migration.Progress
@@ -165,83 +163,9 @@ namespace PPDS.Migration.Progress
         }
 
         /// <summary>
-        /// The error's pattern: the one the importer assigned to it, otherwise the one its message text
-        /// matches.
+        /// The error's pattern, from the classifier shared with the console and the errors file.
         /// </summary>
-        internal static string ClassifyError(MigrationError error) =>
-            !string.IsNullOrEmpty(error.Pattern) ? error.Pattern! : ClassifyError(error.Message);
-
-        /// <summary>
-        /// Classifies an error message into a pattern category.
-        /// </summary>
-        internal static string ClassifyError(string message)
-        {
-            if (string.IsNullOrEmpty(message))
-                return string.Empty;
-
-            // Pool exhaustion - our own infrastructure error
-            if (message.Contains("pool exhausted", StringComparison.OrdinalIgnoreCase) ||
-                message.Contains("PoolExhaustedException", StringComparison.OrdinalIgnoreCase))
-            {
-                return "POOL_EXHAUSTION";
-            }
-
-            // systemuser/team does not exist - common cross-environment issue
-            if (message.Contains(EntityNames.SystemUser, StringComparison.OrdinalIgnoreCase) &&
-                message.Contains("Does Not Exist", StringComparison.OrdinalIgnoreCase))
-            {
-                return "MISSING_USER";
-            }
-
-            if (message.Contains(EntityNames.Team, StringComparison.OrdinalIgnoreCase) &&
-                message.Contains("Does Not Exist", StringComparison.OrdinalIgnoreCase))
-            {
-                return "MISSING_TEAM";
-            }
-
-            // Record does not exist (lookup reference)
-            if (Regex.IsMatch(message, @"Entity '\w+' With Id = .+ Does Not Exist", RegexOptions.IgnoreCase))
-            {
-                return "MISSING_REFERENCE";
-            }
-
-            // Self-referential parent doesn't exist
-            if (Regex.IsMatch(message, @"\w+ With Ids? = .+ Do(es)? Not Exist", RegexOptions.IgnoreCase))
-            {
-                return "MISSING_PARENT";
-            }
-
-            // Duplicate record
-            if (message.Contains("duplicate", StringComparison.OrdinalIgnoreCase) ||
-                message.Contains("already exists", StringComparison.OrdinalIgnoreCase))
-            {
-                return "DUPLICATE_RECORD";
-            }
-
-            // Permission/security
-            if (message.Contains("permission", StringComparison.OrdinalIgnoreCase) ||
-                message.Contains("privilege", StringComparison.OrdinalIgnoreCase) ||
-                message.Contains("access denied", StringComparison.OrdinalIgnoreCase))
-            {
-                return "PERMISSION_DENIED";
-            }
-
-            // Required field missing
-            if (message.Contains("required", StringComparison.OrdinalIgnoreCase) &&
-                message.Contains("field", StringComparison.OrdinalIgnoreCase))
-            {
-                return "REQUIRED_FIELD";
-            }
-
-            // Bulk operation not supported
-            if (message.Contains("not enabled on the entity", StringComparison.OrdinalIgnoreCase) ||
-                message.Contains("Multiple is not supported", StringComparison.OrdinalIgnoreCase))
-            {
-                return "BULK_NOT_SUPPORTED";
-            }
-
-            return string.Empty;
-        }
+        internal static string ClassifyError(MigrationError error) => ImportErrorClassifier.Classify(error);
 
         /// <summary>
         /// Custom TimeSpan converter for JSON serialization.
