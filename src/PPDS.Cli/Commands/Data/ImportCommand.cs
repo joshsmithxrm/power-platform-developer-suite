@@ -81,11 +81,7 @@ public static class ImportCommand
             DefaultValueFactory = _ => false
         };
 
-        var skipUnresolvedLookupsOption = new Option<bool>("--skip-unresolved-lookups")
-        {
-            Description = "Null unresolved lookups instead of failing the record [default: True] (requires --resolve-lookups)",
-            DefaultValueFactory = _ => true
-        };
+        var skipUnresolvedLookupsOption = CreateSkipUnresolvedLookupsOption();
 
         var impersonateOwnersOption = new Option<bool>("--impersonate-owners")
         {
@@ -153,6 +149,12 @@ public static class ImportCommand
             var debug = parseResult.GetValue(debugOption);
             var errorReport = parseResult.GetValue(errorReportOption);
 
+            // Refused before anything is signed in, read or sent (#2038).
+            if (impersonateOwners && userMappingFile == null)
+            {
+                return RefuseImpersonationWithoutUserMapping(outputFormat);
+            }
+
             var bypassPlugins = DataCommandGroup.ParseBypassPlugins(bypassPluginsValue);
 
             return await ExecuteAsync(
@@ -163,6 +165,53 @@ public static class ImportCommand
         });
 
         return command;
+    }
+
+    /// <summary>
+    /// Creates the <c>--skip-unresolved-lookups</c> option shared by <c>data import</c> and <c>data copy</c>.
+    /// </summary>
+    internal static Option<bool> CreateSkipUnresolvedLookupsOption() => new("--skip-unresolved-lookups")
+    {
+        Description = "Leave a deferred (self-referencing or circular) lookup unset and list it as a warning when the record it references was not written by the import (not in the data, filtered out, in a skipped entity, or its write failed), even if it exists in the target. " +
+            "Without it the record fails (exit 2); with --continue-on-error false the run then stops after the records are written, before any deferred lookup, file upload, state change, duplicate rule publication or many-to-many association. " +
+            "Re-running in Upsert mode after fixing the data or passing this option rewrites the same records by ID. " +
+            "Whatever this option, when a table's write result cannot be matched to its records (for example a failure that names no record), its records get no deferred update and each of their deferred lookups is listed as a warning",
+        DefaultValueFactory = _ => false
+    };
+
+    /// <summary>
+    /// The exit code for a finished import or copy: 0 when it succeeded, otherwise <see cref="ExitCodes.Failure"/> (2),
+    /// including when a record failed on an unresolved lookup.
+    /// </summary>
+    internal static int ToExitCode(ImportResult result) => result.Success ? ExitCodes.Success : ExitCodes.Failure;
+
+    /// <summary>
+    /// Lists on stderr the deferred lookups that were left unset: those skipped because
+    /// --skip-unresolved-lookups was passed, and, whatever that option, those of records whose
+    /// first write result could not be matched to its records.
+    /// </summary>
+    internal static void WriteUnresolvedLookupWarnings(ImportResult result)
+    {
+        const int maxShown = 20;
+        var skipped = result.Warnings
+            .Where(w => w.Code == ImportWarningCodes.UnresolvedLookupSkipped)
+            .ToList();
+        if (skipped.Count == 0)
+        {
+            return;
+        }
+
+        Console.Error.WriteLine();
+        Console.Error.WriteLine($"Unresolved lookups left unset ({skipped.Count:N0}):");
+        foreach (var warning in skipped.Take(maxShown))
+        {
+            Console.Error.WriteLine($"  {warning.Entity}: {warning.Message}");
+        }
+
+        if (skipped.Count > maxShown)
+        {
+            Console.Error.WriteLine($"  ... and {skipped.Count - maxShown:N0} more (all are listed in the --error-report summary)");
+        }
     }
 
     private static async Task<int> ExecuteAsync(
@@ -226,39 +275,8 @@ public static class ImportCommand
                 new WhoAmIRequest(), cancellationToken);
             var currentUserId = whoAmIResponse.UserId;
 
-            UserMappingCollection? userMappings = null;
-            if (userMappingFile != null)
-            {
-                progressReporter.Report(new ProgressEventArgs
-                {
-                    Phase = MigrationPhase.Analyzing,
-                    Message = $"Loading user mappings from {userMappingFile.Name}..."
-                });
-
-                var mappingReader = new UserMappingReader();
-                userMappings = await mappingReader.ReadAsync(userMappingFile.FullName, cancellationToken);
-
-                progressReporter.Report(new ProgressEventArgs
-                {
-                    Phase = MigrationPhase.Analyzing,
-                    Message = $"Loaded {userMappings.Mappings.Count} user mapping(s)."
-                });
-            }
-            else if (stripOwnerFields)
-            {
-                // When stripping owner fields without explicit mapping, create a default mapping
-                // that will use the current user as fallback for any unresolved user references
-                userMappings = new UserMappingCollection { UseCurrentUserAsDefault = true };
-            }
-
-            if (stripOwnerFields)
-            {
-                progressReporter.Report(new ProgressEventArgs
-                {
-                    Phase = MigrationPhase.Analyzing,
-                    Message = "Owner fields will be stripped (ownerid, createdby, modifiedby, etc.)"
-                });
-            }
+            var userMappings = await LoadUserMappingsAsync(
+                userMappingFile, stripOwnerFields, progressReporter, cancellationToken);
 
             // Create streaming output manager if error report path specified
             ImportOutputManager? outputManager = null;
@@ -337,7 +355,12 @@ public static class ImportCommand
                     Console.Error.WriteLine($"  Summary: {outputManager.SummaryPath}");
                 }
 
-                return result.Success ? ExitCodes.Success : ExitCodes.Failure;
+                if (outputFormat != OutputFormat.Json)
+                {
+                    WriteUnresolvedLookupWarnings(result);
+                }
+
+                return ToExitCode(result);
             }
             finally
             {
@@ -369,5 +392,72 @@ public static class ImportCommand
             }
             return ExitCodes.Failure;
         }
+    }
+
+    /// <summary>
+    /// <c>--impersonate-owners</c> needs the target users from <c>--user-mapping</c>; without it the
+    /// command is refused with <see cref="ErrorCodes.Validation.InvalidArguments"/> and exit code 3.
+    /// </summary>
+    internal static int RefuseImpersonationWithoutUserMapping(OutputFormat outputFormat)
+    {
+        var error = new StructuredError(
+            ErrorCodes.Validation.InvalidArguments,
+            "--impersonate-owners requires --user-mapping: the owners to impersonate are the target users " +
+            "of the mapping file. Pass --user-mapping <file> (see 'ppds data users'), or leave out --impersonate-owners.",
+            Target: "--user-mapping");
+
+        if (outputFormat == OutputFormat.Json)
+        {
+            ServiceFactory.CreateOutputWriter(outputFormat).WriteError(error);
+        }
+        else
+        {
+            Console.Error.WriteLine($"Error: {error.Message}");
+        }
+
+        return ExitCodes.InvalidArguments;
+    }
+
+    /// <summary>
+    /// Reads the user mapping file when one is given and reports whether owner fields are stripped.
+    /// Without a file there is no user mapping, with or without <c>--strip-owner-fields</c>.
+    /// </summary>
+    internal static async Task<UserMappingCollection?> LoadUserMappingsAsync(
+        FileInfo? userMappingFile,
+        bool stripOwnerFields,
+        IProgressReporter progressReporter,
+        CancellationToken cancellationToken)
+    {
+        UserMappingCollection? userMappings = null;
+        if (userMappingFile != null)
+        {
+            progressReporter.Report(new ProgressEventArgs
+            {
+                Phase = MigrationPhase.Analyzing,
+                Message = $"Loading user mappings from {userMappingFile.Name}..."
+            });
+
+            var mappingReader = new UserMappingReader();
+            userMappings = await mappingReader.ReadAsync(userMappingFile.FullName, cancellationToken);
+
+            progressReporter.Report(new ProgressEventArgs
+            {
+                Phase = MigrationPhase.Analyzing,
+                Message = $"Loaded {userMappings.Mappings.Count} user mapping(s)."
+            });
+        }
+
+        // --strip-owner-fields without a mapping file builds no mapping: it removes the owner fields,
+        // and every other lookup (to a user, a team or any record) is sent as it is in the data (#2038).
+        if (stripOwnerFields)
+        {
+            progressReporter.Report(new ProgressEventArgs
+            {
+                Phase = MigrationPhase.Analyzing,
+                Message = "Owner fields will be stripped (ownerid, createdby, modifiedby, etc.)"
+            });
+        }
+
+        return userMappings;
     }
 }

@@ -7,29 +7,31 @@ using PPDS.Cli.Services;
 using PPDS.Dataverse.DependencyInjection;
 using PPDS.Mcp.Infrastructure;
 
-// --version short-circuits startup entirely: print the resolved package version and exit
-// instead of hosting. This must run before the stdout redirect below — version output is
-// data, and stdout is only reserved for the protocol once the server actually runs.
-// Documented in the README's "Report a Bug" section; see #1273/#1324.
-if (McpSessionOptions.IsVersionRequested(args))
+// The start-up decision runs before anything else. --version anywhere prints the resolved
+// package version to stdout and exits (version output is data; stdout is only reserved for
+// the protocol once the server runs; #1273/#1324). Any argument the server does not accept
+// is refused on stderr with a non-zero exit before the host is built (#1718). The server is
+// read-only unless --allow-writes is given (#1786), so a misspelled or swallowed argument can
+// only lose write capability, never gain it. The log level comes from
+// --log-level, then PPDS_MCP_LOG_LEVEL, then Warning.
+var startup = McpStartup.Decide(
+    args, Environment.GetEnvironmentVariable("PPDS_MCP_LOG_LEVEL"), Console.Out, Console.Error);
+if (startup.ExitCode is int exitCode)
 {
-    Console.WriteLine(ServerVersion.Resolve(typeof(ServerVersion).Assembly));
-    return 0;
+    return exitCode;
 }
+
+var sessionOptions = startup.SessionOptions!;
+var logLevel = startup.LogLevel;
 
 // MCP servers MUST NOT write to stdout (reserved for protocol).
 // Redirect all console output to stderr before any logging occurs.
 Console.SetOut(Console.Error);
 
-// Parse session options before building the host.
-var sessionOptions = McpSessionOptions.Parse(args);
-
-// Resolve the log level from --log-level / PPDS_MCP_LOG_LEVEL. Falls back to Warning so
-// MCP servers stay quiet by default (the prior hardcoded behaviour), but operators can
-// now crank the level up without rebuilding.
-var logLevel = ResolveLogLevel(args);
-
-var builder = Host.CreateApplicationBuilder(args);
+// The arguments are not passed to the host builder: every argument has been accepted and
+// read above, and the host's command-line configuration must not reinterpret any of them
+// (for example --environment <url> as the hosting environment name).
+var builder = Host.CreateApplicationBuilder();
 
 // Configure logging to stderr only (stdout is reserved for MCP protocol messages).
 builder.Logging.ClearProviders();
@@ -80,51 +82,3 @@ using var host = builder.Build();
 await host.Services.GetRequiredService<McpToolContext>().InitializeAsync();
 await host.RunAsync();
 return 0;
-
-// --- helpers -----------------------------------------------------------------
-
-static LogLevel ResolveLogLevel(string[] args)
-{
-    // --log-level wins over env-var so the operator can override on an ad-hoc launch.
-    for (int i = 0; i < args.Length; i++)
-    {
-        var arg = args[i];
-        if (string.Equals(arg, "--log-level", StringComparison.OrdinalIgnoreCase))
-        {
-            if (i + 1 < args.Length && TryParseLogLevel(args[i + 1], out var fromFlag))
-            {
-                return fromFlag;
-            }
-        }
-        else if (arg.StartsWith("--log-level=", StringComparison.OrdinalIgnoreCase))
-        {
-            var value = arg.Substring("--log-level=".Length);
-            if (TryParseLogLevel(value, out var fromFlag))
-            {
-                return fromFlag;
-            }
-        }
-    }
-
-    var envValue = Environment.GetEnvironmentVariable("PPDS_MCP_LOG_LEVEL");
-    if (!string.IsNullOrWhiteSpace(envValue) && TryParseLogLevel(envValue, out var fromEnv))
-    {
-        return fromEnv;
-    }
-
-    return LogLevel.Warning;
-}
-
-static bool TryParseLogLevel(string raw, out LogLevel level)
-{
-    // Accept the standard Microsoft.Extensions.Logging names case-insensitively.
-    // Enum.TryParse with ignoreCase=true handles: Trace/Debug/Information/Warning/Error/Critical/None.
-    if (Enum.TryParse<LogLevel>(raw, ignoreCase: true, out level) &&
-        Enum.IsDefined(typeof(LogLevel), level))
-    {
-        return true;
-    }
-
-    level = LogLevel.Warning;
-    return false;
-}

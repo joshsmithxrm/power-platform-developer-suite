@@ -11,7 +11,7 @@
 
 ## Zero-config install
 
-Install from the Marketplace and you're done. The extension ships a platform-specific VSIX that bundles a self-contained, single-file `ppds` CLI daemon for your operating system. There is no separate download step, no global tool install, no .NET runtime to manage. The only thing you provide is a Dataverse authentication profile, and the sidebar walks you through creating one on first run. Stateless CI hosts can skip the profile entirely and authenticate through environment variables instead.
+Install from the Marketplace and you're done. The extension ships a platform-specific VSIX that bundles a self-contained, single-file `ppds` CLI daemon for your operating system. The only thing you provide is a Dataverse authentication profile, and the sidebar walks you through creating one on first run. Stateless CI hosts can skip the profile entirely and authenticate through environment variables instead.
 
 The bundled daemon uses .NET 10. Native OS dependencies and Microsoft's supported
 OS versions still apply; Linux VS Code additionally requires glibc 2.28. The
@@ -58,11 +58,11 @@ Uniform grid of every v1.0 panel — each opens directly on an environment from 
 
 ### Profile and environment management
 
-Sidebar tree groups every authentication profile and its discovered environments. Click to switch; the status-bar indicator shows the active profile and offers a quick-pick switcher. Environment color theming applies a 3-pixel top border by type — Dev, Test, Prod — so a stray production query is hard to miss.
+Sidebar tree groups every authentication profile and its discovered environments. Clicking an environment only selects it; to change the active profile's default environment, right-click it and choose **Set as Default**, then confirm. This always changes the active profile's default, also when the row is under another profile. The status-bar indicator shows the active profile and offers a quick-pick switcher. Environment color theming applies a 3-pixel top border by type — Dev, Test, Prod — so a stray production query is hard to miss.
 
 ## The `ppds` CLI daemon
 
-The extension is a thin UI over `ppds serve`, the same daemon you can run headlessly. Every capability surfaced in a panel is also reachable from the CLI — profile management, environment discovery, solution export, plugin deployment, schema extraction, bulk migration, query execution. That means the same code paths cover local exploration, scripted automation, and CI jobs. When you want to promote a workflow out of the IDE, run `ppds` in a terminal or wire it into GitHub Actions; nothing about the extension locks you in. The daemon starts automatically on activation and stops when VS Code closes, so there is no background process to manage.
+The extension is a thin UI over `ppds serve`, the same daemon you can run headlessly. Every capability surfaced in a panel is also reachable from the CLI — profile management, environment discovery, solution export, plugin deployment, schema extraction, bulk migration, query execution. When you want to promote a workflow out of the IDE, run `ppds` in a terminal or wire it into GitHub Actions; nothing about the extension locks you in. The daemon starts automatically on activation and stops when VS Code closes, so there is no background process to manage.
 
 ## AI-ready: MCP + scriptable CLI
 
@@ -73,7 +73,7 @@ PPDS ships a companion MCP server — `ppds-mcp-server` — that exposes more th
 1. Install the extension from the Marketplace.
 2. Open the PPDS sidebar via the activity-bar icon.
 3. Create an authentication profile (or set the `PPDS_*` environment variables).
-4. Select an environment from the Profiles tree.
+4. Right-click an environment in the Profiles tree and choose **Set as Default**, then confirm. This sets the active profile's default environment, also when the row is under another profile. The default is shared with the PPDS CLI, TUI and MCP server; a single click on an environment only selects it.
 5. Create a new notebook and run your first query.
 
 ## Settings
@@ -82,6 +82,7 @@ PPDS ships a companion MCP server — `ppds-mcp-server` — that exposes more th
 |---------|---------|-------------|
 | `ppds.queryDefaultTop` | 100 | Default TOP value for SQL queries when none is specified. |
 | `ppds.autoStartDaemon` | true | Start `ppds serve` automatically when the extension activates. |
+| `ppds.daemon.allowPathFallback` | false | User setting: when no bundled daemon exists, start `ppds` from PATH. |
 
 ## Part of PPDS — a developer platform
 

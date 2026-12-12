@@ -64,8 +64,19 @@ internal abstract class TuiScreenBase : ITuiScreen
     /// <summary>
     /// The profile name this screen is bound to.
     /// Each tab can independently target a different profile.
+    /// Setting it starts a new binding, bound to the profile's sign-in identity at the next connection.
     /// </summary>
-    public string? ProfileName { get; internal set; }
+    public string? ProfileName
+    {
+        get => ProfileBinding.ProfileName;
+        internal set => ProfileBinding = new ProfileBinding(value);
+    }
+
+    /// <summary>
+    /// The binding of this screen's profile to the sign-in identity of its first connection, so the screen never
+    /// goes on working as another account that has since been given the same profile name (#1825).
+    /// </summary>
+    internal ProfileBinding ProfileBinding { get; private set; } = new(null);
 
     /// <summary>
     /// Cancellation token that fires when the screen is closed or disposed.
@@ -98,7 +109,7 @@ internal abstract class TuiScreenBase : ITuiScreen
     {
         if (EnvironmentUrl is null)
             throw new InvalidOperationException("Cannot get service provider: screen has no bound environment.");
-        return Session.GetServiceProviderAsync(EnvironmentUrl, ProfileName, ct);
+        return Session.GetServiceProviderAsync(EnvironmentUrl, ProfileBinding, ct);
     }
 
     /// <summary>
@@ -108,7 +119,7 @@ internal abstract class TuiScreenBase : ITuiScreen
     {
         if (EnvironmentUrl is null)
             throw new InvalidOperationException("Cannot get SQL query service: screen has no bound environment.");
-        return Session.GetSqlQueryServiceAsync(EnvironmentUrl, ProfileName, ct);
+        return Session.GetSqlQueryServiceAsync(EnvironmentUrl, ProfileBinding, ct);
     }
 
     /// <inheritdoc />

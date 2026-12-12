@@ -52,11 +52,19 @@
     <Copy
       SourceFiles="$(PkgMicrosoft_NETFramework_ReferenceAssemblies_net462)\build\.NETFramework\v4.6.2\mscorlib.dll"
       DestinationFiles="$(OutDir)TestAssets\mscorlib.dll" />
+    <!-- The targeting pack this build compiled against, so extraction tests can compile a
+         modern .NET fixture that references System.Runtime as an SDK build does (#1331). -->
+    <Copy
+      SourceFiles="@(ReferencePath)"
+      Condition="'%(ReferencePath.FrameworkReferenceName)' == 'Microsoft.NETCore.App'"
+      DestinationFolder="$(OutDir)TestAssets\NetCoreAppRef" />
   </Target>
 
   <ItemGroup>
     <!-- Shared hang guard for tests that wait on a completion signal (#1684). -->
     <Compile Include="..\Shared\HangBackstop.cs" Link="Shared\HangBackstop.cs" />
+    <!-- In-process Dataverse stand-in behind the real bulk executor (#1946). -->
+    <Compile Include="..\Shared\FakeBulkDataverse.cs" Link="Shared\FakeBulkDataverse.cs" />
   </ItemGroup>
 
 </Project>

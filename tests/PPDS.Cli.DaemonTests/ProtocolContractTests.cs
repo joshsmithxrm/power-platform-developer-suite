@@ -45,6 +45,7 @@ public class ProtocolContractTests : IClassFixture<DaemonTestFixture>
         "customApis/unregister",
         "customApis/update",
         "customApis/updateParameter",
+        "daemon/hello",
         "dataProviders/get",
         "dataProviders/list",
         "dataProviders/register",
