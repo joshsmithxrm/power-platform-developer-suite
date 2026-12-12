@@ -19,8 +19,9 @@ namespace PPDS.Cli.Infrastructure;
 /// version of their format. The CLI no longer writes those URLs.
 /// </para>
 /// <para>
-/// The CLI never reads a file's <c>$schema</c> value. A file that names another location, including the
-/// URLs that earlier releases wrote, is read exactly as before.
+/// The CLI deserializes a file's <c>$schema</c> value but neither fetches the URL nor uses it to select the
+/// format. A file that names another location, including the URLs that earlier releases wrote, is still
+/// supported.
 /// </para>
 /// </remarks>
 public static class PublishedSchemas
