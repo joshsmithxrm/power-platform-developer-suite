@@ -280,6 +280,42 @@ describe('Extension Smoke Tests', () => {
         expect(languages).toContain('fetchxml');
     });
 
+    it('passes the PPDS log to the notebook controller and logs waiting confirmed requests on deactivate (#2026)', async () => {
+        const created: { args: unknown[]; logWaitingConfirmedRequests: ReturnType<typeof vi.fn> }[] = [];
+        vi.doMock('../../notebooks/DataverseNotebookController.js', () => ({
+            DataverseNotebookController: class {
+                logWaitingConfirmedRequests = vi.fn();
+                constructor(...args: unknown[]) { created.push({ args, logWaitingConfirmedRequests: this.logWaitingConfirmedRequests }); }
+                dispose = vi.fn();
+                selectEnvironment = vi.fn();
+                getNotebookQueryContext = vi.fn();
+            },
+        }));
+        try {
+            const vscode = await import('vscode');
+            const ext = await import('../../extension.js');
+            const context = {
+                subscriptions: [],
+                extensionUri: { fsPath: '/test', scheme: 'file' },
+                extensionPath: '/test',
+                extensionMode: 1,
+                globalState: { get: vi.fn(), update: vi.fn() },
+                workspaceState: { get: vi.fn(), update: vi.fn() },
+            } as any;
+            ext.activate(context);
+            expect(created).toHaveLength(1);
+            const createOutputChannel = vscode.window.createOutputChannel as any;
+            const index = createOutputChannel.mock.calls.findIndex((call: any[]) => call[0] === 'PPDS');
+            const logChannel = createOutputChannel.mock.results[index].value;
+            expect(created[0].args[1]).toBe(logChannel);
+            expect(created[0].logWaitingConfirmedRequests).not.toHaveBeenCalled();
+            ext.deactivate();
+            expect(created[0].logWaitingConfirmedRequests).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.doUnmock('../../notebooks/DataverseNotebookController.js');
+        }
+    });
+
     it('DaemonClient class can be imported', async () => {
         const { DaemonClient } = await import('../../daemonClient.js');
         expect(DaemonClient).toBeDefined();
