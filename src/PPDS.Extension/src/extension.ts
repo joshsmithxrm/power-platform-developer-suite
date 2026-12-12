@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 
 import { DaemonClient } from './daemonClient.js';
-import { daemonStartFailureMessage } from './daemonProtocol.js';
+import { claimStartFailureReport, daemonStartFailureMessage } from './daemonProtocol.js';
 import type { ProfileInfo } from './types.js';
 import { ProfileTreeDataProvider, ProfileTreeItem, getProfileId } from './views/profileTreeView.js';
 import { ToolsTreeDataProvider } from './views/toolsTreeView.js';
@@ -52,11 +52,14 @@ let logChannel: vscode.LogOutputChannel | undefined;
  *
  * @param commandName Stable identifier written into every log line. When
  *     omitted, the handler name (if any) or the literal `anonymous` is used.
+ * @param shouldNotify Decides whether a failure is also shown to the user. It
+ *     is always logged. When omitted, every failure is shown.
  */
 function cmd(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generic command wrapper accepts arbitrary args
     handler: (...args: any[]) => any,
     commandName?: string,
+    shouldNotify: (err: unknown) => boolean = () => true,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generic command wrapper accepts arbitrary args
 ): (...args: any[]) => Promise<void> {
     const resolvedName = commandName ?? handler.name ?? 'anonymous';
@@ -91,7 +94,7 @@ function cmd(
                 errorMessage: msg,
             });
             if (stack) logChannel?.debug(stack);
-            void showErrorWithReport(`PPDS: ${msg}`);
+            if (shouldNotify(err)) void showErrorWithReport(`PPDS: ${msg}`);
         }
     };
 }
@@ -214,19 +217,22 @@ export function activate(context: vscode.ExtensionContext): void {
     );
 
     // ── Restart Daemon Command ───────────────────────────────────────
+    // Activation may be waiting for the same start-up, and the client shows a refusal itself, so the command
+    // shows a failed start-up only when nobody has shown it yet.
     context.subscriptions.push(
         vscode.commands.registerCommand('ppds.restartDaemon', cmd(async () => {
             await client.restart();
             vscode.window.showInformationMessage('PPDS daemon restarted.');
-        }, 'ppds.restartDaemon'))
+        }, 'ppds.restartDaemon', claimStartFailureReport))
     );
 
     // Auto-start daemon if configured (default: true)
     if (config.get<boolean>('autoStartDaemon', true)) {
         void client.start().catch(err => {
             // A refused start-up (no usable binary, or another protocol version) was already shown by the client.
+            // A failed restart that replaced this start-up was already shown by the restart command.
             const message = daemonStartFailureMessage(err);
-            if (message) void showErrorWithReport(message);
+            if (message && claimStartFailureReport(err)) void showErrorWithReport(message);
         });
     }
 

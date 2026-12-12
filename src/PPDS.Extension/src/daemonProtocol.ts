@@ -25,6 +25,8 @@ export type DaemonBinarySource = 'bundled' | 'debug build' | 'PATH';
 export interface DaemonBinary {
     readonly path: string;
     readonly source: DaemonBinarySource;
+    /** True when no PATH directory has a ppds, so `path` is only a name. A match under the PATH entry `.` can be that same name. */
+    readonly notFound?: boolean;
 }
 
 /** What a compatible daemon reported in `daemon/hello`. */
@@ -54,13 +56,37 @@ export class DaemonIncompatibleError extends DaemonStartupRefusedError {
     }
 }
 
+/** The daemon client was disposed, which also ends a start-up still in flight. This is never shown as a failure. */
+export class DaemonDisposedError extends Error {
+    constructor() {
+        super('DaemonClient is disposed');
+        this.name = 'DaemonDisposedError';
+    }
+}
+
 /**
  * The notification to show when starting the daemon at activation fails, or `undefined` when the failure is a
- * refusal the daemon client has already shown, so the user sees one notification, not two.
+ * refusal the daemon client has already shown, so the user sees one notification, not two. A start-up ended by
+ * disposal has no message either.
  */
 export function daemonStartFailureMessage(err: unknown): string | undefined {
-    if (err instanceof DaemonStartupRefusedError) return undefined;
+    if (err instanceof DaemonStartupRefusedError || err instanceof DaemonDisposedError) return undefined;
     return `PPDS daemon failed to start: ${err instanceof Error ? err.message : String(err)}`;
+}
+
+/** The start-up failures already shown. Every caller of a start-up gets the same error object, so it identifies the start-up. */
+const reportedStartFailures = new WeakSet<object>();
+
+/**
+ * Claims the one notification of a failed start-up for the caller. Returns false when the daemon client,
+ * activation or the restart command has already shown this failure, or when the start-up ended by disposal.
+ */
+export function claimStartFailureReport(err: unknown): boolean {
+    if (err instanceof DaemonDisposedError) return false;
+    if (typeof err !== 'object' || err === null) return true;
+    if (reportedStartFailures.has(err)) return false;
+    reportedStartFailures.add(err);
+    return true;
 }
 
 /**
@@ -139,4 +165,57 @@ export function findOnPath(
         if (isExecutable(candidate)) return candidate;
     }
     return undefined;
+}
+
+const HEADER_END = '\r\n\r\n';
+const CONTENT_LENGTH = /(?:^|\r\n)content-length:[ \t]*(\d+)[ \t]*(?:\r\n|$)/i;
+
+/** Encodes one JSON-RPC message as it goes over the daemon's stdio. */
+export function encodeFrame(message: object): Buffer {
+    const body = Buffer.from(JSON.stringify(message));
+    return Buffer.concat([Buffer.from(`Content-Length: ${body.length}${HEADER_END}`), body]);
+}
+
+/**
+ * Cuts daemon output into whole frames, each passed on only when its last byte is there. A frame that a crash cut
+ * short is never passed on, so it cannot swallow what is written after it. A header block without a length is
+ * skipped.
+ */
+export class FrameSplitter {
+    private header: Buffer = Buffer.alloc(0);
+    private frame: Buffer[] = [];
+    /** The number of body bytes still to come, or `undefined` while a header is read. */
+    private missing: number | undefined;
+
+    /** Takes the next bytes and returns the bytes of every frame they complete, in order. */
+    push(chunk: Buffer): Buffer[] {
+        const complete: Buffer[] = [];
+        let rest = chunk;
+        while (rest.length > 0) {
+            if (this.missing === undefined) {
+                const text: Buffer = this.header.length > 0 ? Buffer.concat([this.header, rest]) : rest;
+                const end = text.indexOf(HEADER_END);
+                if (end === -1) {
+                    this.header = text;
+                    break;
+                }
+                this.header = Buffer.alloc(0);
+                rest = text.subarray(end + HEADER_END.length);
+                const length = CONTENT_LENGTH.exec(text.toString('latin1', 0, end))?.[1];
+                if (length === undefined) continue;
+                this.missing = Number(length);
+                this.frame = [Buffer.from(`Content-Length: ${length}${HEADER_END}`)];
+            }
+            const part = rest.subarray(0, this.missing);
+            this.frame.push(part);
+            this.missing -= part.length;
+            rest = rest.subarray(part.length);
+            if (this.missing === 0) {
+                for (const piece of this.frame) complete.push(piece);
+                this.frame = [];
+                this.missing = undefined;
+            }
+        }
+        return complete;
+    }
 }
