@@ -60,6 +60,7 @@ public static class ExceptionMapper
 
             // Validation/argument errors
             PPDS.Auth.Profiles.EnvironmentConfigFileException => ExitCodes.InvalidArguments,
+            PPDS.Migration.Formats.ArchiveValueFormatException => ExitCodes.InvalidArguments,
             ArgumentException => ExitCodes.InvalidArguments,
             ConfigurationException => ExitCodes.InvalidArguments,
 
@@ -135,6 +136,10 @@ public static class ExceptionMapper
             // The environments file holds a value PPDS cannot read (#1829)
             PPDS.Auth.Profiles.EnvironmentConfigFileException fileEx =>
                 (fileEx.ErrorCode, fileEx.Field),
+
+            // A data archive value not in its column type's format (#1943)
+            PPDS.Migration.Formats.ArchiveValueFormatException valueEx =>
+                (valueEx.ErrorCode, valueEx.FieldName),
 
             // Configuration exceptions
             ConfigurationException configEx =>
