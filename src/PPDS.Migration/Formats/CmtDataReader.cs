@@ -62,7 +62,72 @@ namespace PPDS.Migration.Formats
 #else
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.Asynchronous);
 #endif
-            return await ReadAsync(stream, progress, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                return await ReadAsync(stream, progress, cancellationToken).ConfigureAwait(false);
+            }
+            catch (SchemaAttributeException ex) when (ex.ArchiveEntry is not null && ex.ArchiveFile is null)
+            {
+                // Name the archive the caller gave, so the user knows what to correct (#2081).
+                throw ex.InArchive(ex.ArchiveEntry!, path);
+            }
+        }
+
+        /// <summary>
+        /// Reads only the schema of the data archive at <paramref name="path"/> (its <c>data_schema.xml</c>, else
+        /// <c>schema.xml</c>), without reading the records, so a caller can refuse an archive whose schema PPDS cannot
+        /// read before it connects to anything.
+        /// </summary>
+        /// <param name="path">The path of the data archive.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>The archive's schema.</returns>
+        /// <exception cref="SchemaAttributeException">The schema holds a setting PPDS cannot read; the message names the entry and the archive.</exception>
+        public async Task<MigrationSchema> ReadSchemaAsync(string path, CancellationToken cancellationToken = default)
+        {
+            if (string.IsNullOrEmpty(path))
+            {
+                throw new ArgumentNullException(nameof(path));
+            }
+
+            if (!File.Exists(path))
+            {
+                throw new FileNotFoundException($"Data file not found: {path}", path);
+            }
+
+#if NET8_0_OR_GREATER
+            await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.Asynchronous);
+#else
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.Asynchronous);
+#endif
+            using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
+            try
+            {
+                return await ReadArchiveSchemaAsync(archive, cancellationToken).ConfigureAwait(false);
+            }
+            catch (SchemaAttributeException ex) when (ex.ArchiveEntry is not null && ex.ArchiveFile is null)
+            {
+                throw ex.InArchive(ex.ArchiveEntry!, path);
+            }
+        }
+
+        private async Task<MigrationSchema> ReadArchiveSchemaAsync(ZipArchive archive, CancellationToken cancellationToken)
+        {
+            var schemaEntry = archive.GetEntry("data_schema.xml") ?? archive.GetEntry("schema.xml")
+                ?? throw new InvalidOperationException("Data archive does not contain a schema file (data_schema.xml or schema.xml)");
+
+            using var schemaStream = schemaEntry.Open();
+            using var memoryStream = new MemoryStream();
+            await schemaStream.CopyToAsync(memoryStream, cancellationToken).ConfigureAwait(false);
+            memoryStream.Position = 0;
+            try
+            {
+                return await _schemaReader.ReadAsync(memoryStream, cancellationToken).ConfigureAwait(false);
+            }
+            catch (SchemaAttributeException ex)
+            {
+                // Name the entry, so the user knows what to correct (#2081).
+                throw ex.InArchive(schemaEntry.FullName, archiveFile: null);
+            }
         }
 
         /// <inheritdoc />
@@ -84,21 +149,7 @@ namespace PPDS.Migration.Formats
             using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
 
             // Read schema from archive
-            var schemaEntry = archive.GetEntry("data_schema.xml") ?? archive.GetEntry("schema.xml");
-            MigrationSchema schema;
-
-            if (schemaEntry != null)
-            {
-                using var schemaStream = schemaEntry.Open();
-                using var memoryStream = new MemoryStream();
-                await schemaStream.CopyToAsync(memoryStream, cancellationToken).ConfigureAwait(false);
-                memoryStream.Position = 0;
-                schema = await _schemaReader.ReadAsync(memoryStream, cancellationToken).ConfigureAwait(false);
-            }
-            else
-            {
-                throw new InvalidOperationException("Data archive does not contain a schema file (data_schema.xml or schema.xml)");
-            }
+            var schema = await ReadArchiveSchemaAsync(archive, cancellationToken).ConfigureAwait(false);
 
             // Read data from archive
             var dataEntry = archive.GetEntry("data.xml") ?? throw new InvalidOperationException("Data archive does not contain data.xml");
