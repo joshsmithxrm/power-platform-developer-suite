@@ -693,6 +693,38 @@ describe('DaemonClient hands the callers of a replaced start-up to the replaceme
         expect(startups[1].proc.kill).toHaveBeenCalledTimes(1);
     });
 
+    it('counts a heartbeat that a closed connection refuses at once as failed', async () => {
+        const started = client.start();
+        startups[0].answer = () => { throw new Error('Connection is closed.'); };
+        startups[0].hello.resolve(helloResult(DAEMON_PROTOCOL_VERSION));
+        await started;
+
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('Heartbeat failed (1/3)'));
+        expect(client.state).toBe('ready');
+
+        await vi.advanceTimersByTimeAsync(2 * 30_000);
+        expect(client.state).toBe('error');
+        expect(startups[0].proc.kill).toHaveBeenCalledTimes(1);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('ends a start-up once when its connection fails at once and its process then reports an error and exits', async () => {
+        vi.mocked(createMessageConnection).mockImplementationOnce(() => { throw new Error('write failed'); });
+
+        const failure = await client.start().catch((e: unknown) => e);
+        startups[0].proc.emit('error', new Error('late error'));
+        startups[0].proc.emit('exit', 1);
+        await flush();
+
+        expect((failure as Error).message).toBe('write failed');
+        expect(client.state).toBe('error');
+        expect(log.error).not.toHaveBeenCalled();
+        expect(vscode.window.showErrorMessage).not.toHaveBeenCalled();
+        expect(startups).toHaveLength(1);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
     it('ends a pending start-up silently for every caller when the client is disposed', async () => {
         const activation = client.start().catch((e: unknown) => e);
         const call = client.authList().catch((e: unknown) => e);
@@ -1089,6 +1121,145 @@ describe('DaemonClient refusal is remembered', () => {
 
         expect(spawn).toHaveBeenCalledTimes(1);
         expect(client.state).toBe('ready');
+    });
+});
+
+describe('DaemonClient ties a refusal to the selected binary only (#2099)', () => {
+    /** The places a ppds can be, in the order the extension looks at them. The last three are on PATH. */
+    const PLACES = ['bundle', 'debug', 'earlier', 'match', 'later'] as const;
+    type Place = typeof PLACES[number];
+
+    let scratch: string;
+    let tempRoot: string;
+    let dirs: Record<Place, string>;
+    let client: DaemonClient;
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ppds-selected-'));
+        dirs = {
+            bundle: path.join(scratch, 'ext', 'bin'),
+            debug: path.join(scratch, 'PPDS.Cli', 'bin', 'Debug', 'net8.0'),
+            earlier: path.join(scratch, 'path-earlier'),
+            match: path.join(scratch, 'path-match'),
+            later: path.join(scratch, 'path-later'),
+        };
+        for (const place of PLACES) fs.mkdirSync(dirs[place], { recursive: true });
+        // The copies of a debug build go to a directory of this test's own.
+        tempRoot = path.join(scratch, 'temp');
+        fs.mkdirSync(tempRoot);
+        for (const name of ['TEMP', 'TMP', 'TMPDIR']) vi.stubEnv(name, tempRoot);
+        vi.stubEnv('PATH', [dirs.earlier, dirs.match, dirs.later].join(path.delimiter));
+        fake.allowPathFallback = true;
+        fake.hello = () => Promise.resolve(helloResult(DAEMON_PROTOCOL_VERSION - 1));
+        client = new DaemonClient(path.join(scratch, 'ext'), log as never);
+    });
+
+    afterEach(() => {
+        client.dispose();
+        fakeFiles.current = undefined;
+        vi.unstubAllEnvs();
+        fs.rmSync(scratch, { recursive: true, force: true });
+    });
+
+    const executable = (place: Place): string => path.join(dirs[place], `ppds${EXT}`);
+    const assembly = (place: Place): string => path.join(dirs[place], 'ppds.dll');
+
+    function install(...places: Place[]): void {
+        for (const place of places) {
+            makeExecutable(dirs[place]);
+            fs.writeFileSync(assembly(place), 'dll');
+        }
+    }
+
+    const attempt = (): Promise<unknown> => client.authList().catch((e: unknown) => e);
+
+    it.each<{ selected: Place; present: Place[] }>([
+        { selected: 'bundle', present: ['bundle', 'debug', 'match', 'later'] },
+        { selected: 'debug', present: ['debug', 'match', 'later'] },
+        { selected: 'match', present: ['match', 'later'] },
+    ])('keeps the refusal of the $selected binary while only other files change', async ({ selected, present }) => {
+        install(...present);
+        const refusal = await attempt();
+        expect(refusal).toBeInstanceOf(DaemonIncompatibleError);
+
+        for (const other of PLACES.filter(place => place !== selected)) {
+            // Where no executable is present, this is a ppds.dll on its own, which nothing could start.
+            fs.writeFileSync(assembly(other), `a rebuilt ppds.dll in ${other}`);
+            if (present.includes(other)) fs.writeFileSync(executable(other), 'a newer build');
+            expect(await attempt()).toBe(refusal);
+        }
+        expect(spawn).toHaveBeenCalledTimes(1);
+        expect(vscode.window.showErrorMessage).toHaveBeenCalledTimes(1);
+
+        fs.writeFileSync(assembly(selected), 'the rebuilt ppds.dll of the selected binary');
+        fake.hello = () => Promise.resolve(helloResult(DAEMON_PROTOCOL_VERSION));
+        await client.authList();
+        expect(spawn).toHaveBeenCalledTimes(2);
+        expect(client.state).toBe('ready');
+    });
+
+    it.each<{ change: string; present: Place[]; apply: () => void }>([
+        { change: 'the bundled binary appears before a match on PATH', present: ['match'], apply: () => { install('bundle'); } },
+        { change: 'a debug build appears before a match on PATH', present: ['match'], apply: () => { install('debug'); } },
+        { change: 'an earlier match on PATH appears', present: ['match'], apply: () => { install('earlier'); } },
+        { change: 'the bundled binary appears before a debug build', present: ['debug'], apply: () => { install('bundle'); } },
+        { change: 'a match on PATH appears where there was none', present: [], apply: () => { install('match'); } },
+        { change: 'the bundled binary is removed', present: ['bundle', 'match'], apply: () => { fs.rmSync(executable('bundle')); } },
+        { change: 'the bundled binary has another time', present: ['bundle'], apply: () => { fs.utimesSync(executable('bundle'), 1, 1); } },
+        { change: 'the setting is turned off', present: ['bundle'], apply: () => { fake.allowPathFallback = false; } },
+    ])('tries again exactly once when $change', async ({ present, apply }) => {
+        install(...present);
+        const refusal = await attempt();
+        expect(await attempt()).toBe(refusal);
+        expect(spawn).toHaveBeenCalledTimes(1);
+
+        apply();
+        const next = await attempt();
+        expect(next).toBeInstanceOf(DaemonIncompatibleError);
+        expect(next).not.toBe(refusal);
+        expect(await attempt()).toBe(next);
+        expect(spawn).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+        { next: 'the ppds on PATH is refused', allow: true, launches: 1 },
+        { next: 'the PATH fallback is off', allow: false, launches: 0 },
+    ])('does not copy an unchanged debug build again after the copy failed and $next', async ({ allow, launches }) => {
+        // The client sees a debug build whose directory is not on the disk, so every copy of it fails.
+        const debugDir = path.join(scratch, 'missing', 'PPDS.Cli', 'bin', 'Debug', 'net8.0');
+        const files = new Map([
+            [path.join(debugDir, `ppds${EXT}`), { size: 10, mtimeMs: 1 }],
+            [path.join(debugDir, 'ppds.dll'), { size: 20, mtimeMs: 1 }],
+            [executable('match'), { size: 10, mtimeMs: 1 }],
+            [assembly('match'), { size: 20, mtimeMs: 1 }],
+        ]);
+        fakeFiles.current = files;
+        fake.allowPathFallback = allow;
+        client.dispose();
+        client = new DaemonClient(path.join(scratch, 'missing', 'ext'), log as never);
+        /** Returns the number of copies begun since the last call. */
+        const copies = (): number => {
+            const found = fs.readdirSync(tempRoot);
+            for (const name of found) fs.rmSync(path.join(tempRoot, name), { recursive: true, force: true });
+            return found.length;
+        };
+
+        const refusal = await attempt();
+        expect(refusal).toBeInstanceOf(DaemonStartupRefusedError);
+        expect(copies()).toBe(1);
+        for (let i = 0; i < 3; i++) expect(await attempt()).toBe(refusal);
+        expect(copies()).toBe(0);
+        expect(spawn).toHaveBeenCalledTimes(launches);
+
+        files.set(path.join(debugDir, 'ppds.dll'), { size: 20, mtimeMs: 2 });
+        const next = await attempt();
+        expect(next).toBeInstanceOf(DaemonStartupRefusedError);
+        expect(next).not.toBe(refusal);
+        expect(copies()).toBe(1);
+        expect(await attempt()).toBe(next);
+        expect(copies()).toBe(0);
+        expect(spawn).toHaveBeenCalledTimes(2 * launches);
     });
 });
 
