@@ -247,19 +247,26 @@ export abstract class WebviewPanelBase<
 
         // Invalidate in-flight loads now: the awaits below give them time to land on the new state.
         this.invalidateRequests();
+        // A later pick makes this one stale: after each await below, it stops before touching the
+        // panel's state, title or toolbar, which belong to the later pick (#2076).
+        const pickCurrent = this.captureEnvironment();
         this.profileName = result.profileName;
         this.environmentUrl = result.url;
         this.environmentDisplayName = result.displayName;
         this.environmentType = result.type;
-        this.environmentId = await this.resolveEnvironmentId(daemon);
+        const environmentId = await this.resolveEnvironmentId(daemon);
+        if (!pickCurrent()) return;
+        this.environmentId = environmentId;
+        let config: Awaited<ReturnType<DaemonClient['envConfigGet']>> | undefined;
         try {
-            const config = await daemon.envConfigGet(result.url);
-            this.environmentColor = config.resolvedColor ?? null;
-            if (!this.environmentType && config.resolvedType) {
-                this.environmentType = config.resolvedType;
-            }
+            config = await daemon.envConfigGet(result.url);
         } catch {
-            this.environmentColor = null;
+            config = undefined;
+        }
+        if (!pickCurrent()) return;
+        this.environmentColor = config?.resolvedColor ?? null;
+        if (!this.environmentType && config?.resolvedType) {
+            this.environmentType = config.resolvedType;
         }
         this.updatePanelTitle(panelId, multipleInstances);
         this.postMessage({
