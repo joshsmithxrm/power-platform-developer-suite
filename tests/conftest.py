@@ -6,6 +6,7 @@ by bare name, and ``tests/`` for shared test helpers such as ``hang_bound``
 """
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -16,3 +17,15 @@ if str(_SCRIPTS) not in sys.path:
 _TESTS = _REPO / "tests"
 if str(_TESTS) not in sys.path:
     sys.path.insert(0, str(_TESTS))
+
+
+def pytest_configure(config):
+    """Offer the run to the timing observer, which applies the full opt-in check."""
+    if os.environ.get("GITHUB_JOB") != "workflow-tests":
+        return
+    try:
+        from ppds_pytest_timing import activate
+
+        activate(config)
+    except Exception:  # Timing must never affect the verdict; no report means no data.
+        pass

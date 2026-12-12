@@ -1,0 +1,440 @@
+"""Tests for the opt-in CI timing observer (``tests/ppds_pytest_timing.py``).
+
+Behaviour is checked through small throwaway suites run in subprocesses with
+the real conftest and observer. The child environment is rebuilt each time, so
+these tests behave the same when the outer run is itself being observed.
+"""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import ppds_pytest_timing as timing
+
+TESTS = Path(__file__).resolve().parent.parent
+PYTEST = (sys.executable, "-m", "pytest")
+OPT_IN = (*PYTEST, "tests/", "-q")
+SECRET = "hunter2"
+
+linux_only = pytest.mark.skipif(
+    not sys.platform.startswith("linux"), reason="the observer only activates on Linux"
+)
+
+MIXED = '''
+import pytest
+
+@pytest.fixture
+def broken():
+    raise RuntimeError("hunter2 fixture")
+
+@pytest.fixture
+def broken_teardown():
+    yield
+    raise RuntimeError("hunter2 teardown")
+
+@pytest.mark.parametrize("value", ["hunter2", "x" * 5000])
+def test_pass(value):
+    print("hunter2 output")
+
+def test_fail():
+    assert "hunter2" == "other"
+
+@pytest.mark.skip(reason="hunter2 mark")
+def test_skip_mark():
+    pass
+
+def test_skip_call():
+    pytest.skip("hunter2 call")
+
+@pytest.mark.xfail(reason="hunter2 xfail")
+def test_xfail():
+    assert False
+
+def test_error(broken):
+    pass
+
+def test_teardown_error(broken_teardown):
+    pass
+'''
+
+SUBTESTS = '''
+import unittest
+
+def test_native(subtests):
+    for index in range(3):
+        with subtests.test("hunter2", index=index):
+            assert index != 1
+
+class CaseTest(unittest.TestCase):
+    def test_unit(self):
+        for index in range(4):
+            with self.subTest("hunter2", index=index):
+                pass
+'''
+
+DIFFERENTIAL = '''
+import time
+import pytest
+
+@pytest.fixture(scope="module")
+def args_report():
+    time.sleep(0.02)
+    return "hunter2"
+
+@pytest.fixture(scope="module")
+def shell_report(request):
+    return request.getfixturevalue("args_report")
+
+@pytest.fixture(scope="module")
+def raw_report():
+    raise RuntimeError("hunter2")
+
+@pytest.fixture
+def hunter2_fixture():
+    return 1
+
+def test_shell(shell_report):
+    pass
+
+def test_args(args_report):
+    pass
+
+def test_raw(raw_report):
+    pass
+
+def test_other(hunter2_fixture):
+    pass
+'''
+
+SAME_NAME_ELSEWHERE = '''
+import pytest
+
+@pytest.fixture
+def args_report():
+    return 1
+
+def test_unrelated(args_report):
+    pass
+'''
+
+NESTED = '''
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+HERE = Path(__file__).resolve().parent
+
+@pytest.fixture
+def inner(tmp_path):
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    for name in ("conftest.py", "ppds_pytest_timing.py"):
+        shutil.copy(HERE / name, tests / name)
+    (tests / "test_inner.py").write_text("def test_inner(): pass")
+    (tmp_path / "pytest.ini").write_text("[pytest]")
+    return tmp_path
+
+def test_subprocess(inner):
+    command = [sys.executable, "-m", "pytest", "tests/", "-q"]
+    done = subprocess.run(command, cwd=inner, capture_output=True, text=True)
+    assert done.returncode == 0
+    assert "1 passed" in done.stdout
+    assert "ppdst" not in done.stdout
+
+def test_in_process(inner, monkeypatch, capsys):
+    monkeypatch.chdir(inner)
+    assert pytest.main(["tests/", "-q"]) == 0
+    output = capsys.readouterr().out
+    assert "1 passed" in output
+    assert "ppdst" not in output
+'''
+
+SABOTAGE = '''
+import pytest
+import ppds_pytest_timing
+
+def boom(*args):
+    raise RuntimeError("hunter2")
+
+ppds_pytest_timing.Observer.{method} = boom
+
+@pytest.fixture
+def broken():
+    raise ValueError("fixture failure")
+
+def test_pass():
+    pass
+
+def test_error(broken):
+    pass
+'''
+
+OVER_BUDGET = '''
+import pytest
+import ppds_pytest_timing
+
+ppds_pytest_timing.MAX_REPORT_BYTES = 2000
+
+@pytest.mark.parametrize("value", range(100))
+def test_many(value):
+    pass
+'''
+
+
+def make_suite(root, files):
+    tests = root / "tests"
+    tests.mkdir()
+    (root / "tmp").mkdir()
+    (root / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    for name in ("conftest.py", "ppds_pytest_timing.py"):
+        shutil.copy(TESTS / name, tests / name)
+    for name, source in files.items():
+        path = tests / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source, encoding="utf-8")
+    return root
+
+
+def run(root, command=OPT_IN, **overrides):
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(("PYTEST_", "GITHUB_", "PPDS_"))
+    }
+    env.update(timing.REQUIRED_ENV)
+    env.update(PYTEST_DISABLE_PLUGIN_AUTOLOAD="1", TMPDIR=str(root / "tmp"))
+    env.update(overrides)
+    return subprocess.run(
+        command, cwd=root, env=env, capture_output=True, text=True, timeout=120
+    )
+
+
+def report_lines(result):
+    return [line for line in result.stdout.splitlines() if line.startswith("ppdst ")]
+
+
+def rows(result, kind):
+    cells = [line.split()[1:] for line in report_lines(result)]
+    return [row[1:] for row in cells if row[0] == kind]
+
+
+def pairs(result, kind):
+    (row,) = rows(result, kind)
+    return dict(cell.split("=") for cell in row)
+
+
+def visible(result):
+    """Everything pytest itself reported, with elapsed times removed."""
+    lines = [
+        re.sub(r" in \d+\.\d+s.*", "", line)
+        for line in result.stdout.splitlines()
+        if line.strip() and not line.startswith("ppdst ")
+    ]
+    return result.returncode, lines
+
+
+def assert_private(result):
+    text = "\n".join(report_lines(result))
+    assert text.isascii()
+    assert SECRET not in text
+    assert "test_" not in text
+    assert ".py" not in text
+    assert max(map(len, text.splitlines())) < 200
+
+
+@pytest.mark.parametrize(
+    ("platform", "changes", "args", "expected"),
+    [
+        ("linux", {}, ("tests/", "-q"), True),
+        ("linux", {}, ["tests/", "-q"], True),
+        ("win32", {}, ("tests/", "-q"), False),
+        ("darwin", {}, ("tests/", "-q"), False),
+        ("linux", {"GITHUB_ACTIONS": "false"}, ("tests/", "-q"), False),
+        ("linux", {"GITHUB_JOB": "build"}, ("tests/", "-q"), False),
+        ("linux", {"PPDS_DIFF_REQUIRE": "0"}, ("tests/", "-q"), False),
+        ("linux", {timing.SENTINEL: "1"}, ("tests/", "-q"), False),
+        ("linux", {}, ("tests", "-q"), False),
+        ("linux", {}, ("tests/",), False),
+        ("linux", {}, ("-q", "tests/"), False),
+        ("linux", {}, ("tests/", "-q", "-x"), False),
+    ],
+)
+def test_opt_in_predicate(platform, changes, args, expected):
+    env = {**timing.REQUIRED_ENV, **changes}
+    assert timing.should_observe(env, platform, args) is expected
+
+
+@pytest.mark.parametrize("missing", sorted(timing.REQUIRED_ENV))
+def test_every_signal_is_required(missing):
+    env = {key: value for key, value in timing.REQUIRED_ENV.items() if key != missing}
+    assert not timing.should_observe(env, "linux", timing.REQUIRED_ARGS)
+
+
+@linux_only
+def test_mixed_outcomes_reconcile_without_changing_the_run(tmp_path):
+    root = make_suite(tmp_path, {"test_mixed.py": MIXED})
+    observed = run(root)
+    plain = run(root, GITHUB_JOB="other")
+
+    assert report_lines(plain) == []
+    assert visible(observed) == visible(plain)
+    assert observed.returncode == 1
+    assert pairs(observed, "end") == {"status": "complete", "reasons": "none"}
+    assert_private(observed)
+
+    counts = pairs(observed, "P")
+    expected = {"passed": 3, "failed": 1, "skipped": 2, "xfailed": 1, "error": 2}
+    assert {key: int(counts[key]) for key in expected} == expected
+    skips = pairs(observed, "K")
+    assert skips == {"setup": "1", "call": "1", "teardown": "0", "xfail": "1"}
+
+    nodes = rows(observed, "N")
+    assert len(nodes) == 8
+    assert all(re.fullmatch(r"[0-9a-f]{12}", cell) for row in nodes for cell in row[:2])
+    assert sorted(row[2] for row in nodes) == sorted(
+        ["passed"] * 2 + ["failed"] + ["skipped"] * 2 + ["xfailed"] + ["error"] * 2
+    )
+    (module,) = rows(observed, "M")
+    totals = pairs(observed, "T")
+    for index, phase in enumerate(timing.PHASES):
+        node_sum = sum(int(row[4 + index]) for row in nodes)
+        assert node_sum == int(module[3 + index]) == int(totals[phase])
+
+
+@linux_only
+@pytest.mark.skipif(not timing.BUILTIN_SUBTESTS, reason="needs built-in subtests")
+def test_subtests_are_counted_but_not_timed_as_phases(tmp_path):
+    result = run(make_suite(tmp_path, {"test_subs.py": SUBTESTS}))
+
+    assert result.returncode == 1
+    assert pairs(result, "end")["status"] == "complete"
+    nodes = {row[2]: row[-3:] for row in rows(result, "N")}
+    assert nodes == {"failed": ["2", "1", "0"], "passed": ["4", "0", "0"]}
+    assert pairs(result, "S") == {"passed": "6", "failed": "1", "skipped": "0"}
+    assert pairs(result, "P")["subtests"] == "7"
+    assert pairs(result, "T")["nodes"] == "2"
+    assert_private(result)
+
+
+@linux_only
+def test_known_fixtures_are_attributed_separately_from_the_rest(tmp_path):
+    files = {
+        "hooks/differential/test_hook_differential.py": DIFFERENTIAL,
+        "test_elsewhere.py": SAME_NAME_ELSEWHERE,
+    }
+    result = run(make_suite(tmp_path, files))
+
+    assert result.returncode == 1
+    assert pairs(result, "end")["status"] == "complete"
+    fixtures = {row[0]: [int(cell) for cell in row[1:]] for row in rows(result, "F")}
+    assert set(fixtures) == {*timing.KNOWN_FIXTURES, "rest"}
+    args, shell = fixtures["args_report"], fixtures["shell_report"]
+    assert args[0] == shell[0] == fixtures["raw_report"][0] == 1
+    assert args[2] >= 15_000
+    assert shell[2] == shell[1] - args[1]
+    assert fixtures["timing_report"] == fixtures["ordinary_report"] == [0, 0, 0]
+    assert fixtures["rest"][0] == 2
+    assert len(rows(result, "O")) == 2
+    exclusive = sum(values[2] for values in fixtures.values())
+    assert int(pairs(result, "T")["fixtures"]) == exclusive
+    assert sorted(row[1] for row in rows(result, "M")) == ["-", "differential"]
+    assert_private(result)
+
+
+@linux_only
+def test_nested_runs_stay_silent(tmp_path):
+    result = run(make_suite(tmp_path, {"test_nested.py": NESTED}))
+
+    assert result.returncode == 0, result.stdout
+    assert len(rows(result, "begin")) == len(rows(result, "end")) == 1
+    assert pairs(result, "T")["nodes"] == "2"
+
+
+@linux_only
+def test_sentinel_is_set_for_the_run_and_then_removed(tmp_path):
+    check = f"import os\ndef test_set(): assert os.environ[{timing.SENTINEL!r}] == '1'\n"
+    driver = (
+        "import os, pytest\n"
+        "code = pytest.main(['tests/', '-q'])\n"
+        f"print('exit', int(code), 'left', {timing.SENTINEL!r} in os.environ)\n"
+    )
+    root = make_suite(tmp_path, {"test_sentinel.py": check})
+    result = run(root, command=(sys.executable, "-c", driver))
+
+    assert "exit 0 left False" in result.stdout
+    assert pairs(result, "end")["status"] == "complete"
+
+
+@linux_only
+@pytest.mark.parametrize("method", ["_record_report", "_record_fixture", "render"])
+def test_observer_failure_keeps_the_verdict(tmp_path, method):
+    source = SABOTAGE.format(method=method)
+    root = make_suite(tmp_path, {"test_sabotage.py": source})
+    observed = run(root)
+
+    assert visible(observed) == visible(run(root, GITHUB_JOB="other"))
+    assert observed.returncode == 1
+    assert len(rows(observed, "begin")) == 1
+    end = pairs(observed, "end")
+    assert end["status"] == "disqualified"
+    assert "observer-fault" in end["reasons"].split(",")
+    assert_private(observed)
+
+
+@linux_only
+def test_unimportable_observer_is_ignored(tmp_path):
+    files = {
+        "ppds_pytest_timing.py": "raise RuntimeError('hunter2')\n",
+        "test_ok.py": "def test_ok(): pass\n",
+    }
+    result = run(make_suite(tmp_path, files))
+
+    assert result.returncode == 0
+    assert "1 passed" in result.stdout
+    assert report_lines(result) == []
+
+
+@linux_only
+def test_over_budget_report_is_reduced_and_disqualified(tmp_path):
+    result = run(make_suite(tmp_path, {"test_budget.py": OVER_BUDGET}))
+
+    assert result.returncode == 0
+    end = pairs(result, "end")
+    assert end == {"status": "disqualified", "reasons": "over-budget"}
+    assert rows(result, "N") == []
+    assert pairs(result, "T")["nodes"] == "100"
+    assert sum(len(line) + 1 for line in report_lines(result)) <= 2000
+
+
+@linux_only
+def test_collection_error_is_disqualified(tmp_path):
+    files = {
+        "test_bad.py": "raise RuntimeError('hunter2')\n",
+        "test_ok.py": "def test_ok(): pass\n",
+    }
+    result = run(make_suite(tmp_path, files))
+
+    assert result.returncode == 2
+    end = pairs(result, "end")
+    assert end["status"] == "disqualified"
+    assert {"abnormal-exit", "unfinished-nodes"} <= set(end["reasons"].split(","))
+    assert pairs(result, "P")["collect-error"] == "1"
+    assert_private(result)
+
+
+@linux_only
+def test_different_command_is_not_observed(tmp_path):
+    root = make_suite(tmp_path, {"test_ok.py": "def test_ok(): pass\n"})
+    result = run(root, command=(*PYTEST, "tests", "-q"))
+
+    assert result.returncode == 0
+    assert report_lines(result) == []
