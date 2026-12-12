@@ -478,8 +478,11 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
                 { location: vscode.ProgressLocation.Notification, title: `Registering ${entityType}...` },
                 async () => {
                     switch (entityType) {
+                        // The upload form replaces the binary of the node the user selected: send its id,
+                        // so the daemon updates that record and never another one with the same name.
                         case 'assembly':
                             await this.daemon.pluginsRegisterAssembly(
+                                { id: uploadTargetId(parentId ?? fields['id']) },
                                 String(fields['content'] ?? ''),
                                 fields['solutionName'] !== undefined ? String(fields['solutionName']) : undefined,
                                 this.environmentUrl,
@@ -488,6 +491,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
                             break;
                         case 'package':
                             await this.daemon.pluginsRegisterPackage(
+                                { id: uploadTargetId(parentId ?? fields['id']) },
                                 String(fields['content'] ?? ''),
                                 fields['solutionName'] !== undefined ? String(fields['solutionName']) : undefined,
                                 this.environmentUrl,
@@ -531,6 +535,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
                     switch (entityType) {
                         case 'assembly':
                             await this.daemon.pluginsRegisterAssembly(
+                                { id: uploadTargetId(id) },
                                 String(fields['content'] ?? ''),
                                 fields['solutionName'] !== undefined ? String(fields['solutionName']) : undefined,
                                 this.environmentUrl,
@@ -665,4 +670,16 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
 </body>
 </html>`;
     }
+}
+
+/** The record id of the selected tree node an assembly or package upload replaces. */
+function uploadTargetId(nodeId: unknown): string {
+    const value = typeof nodeId === 'string' ? nodeId.trim() : '';
+    // Tree node ids may carry a type prefix ("assembly:<id>"), as in loadDetail.
+    const colonIdx = value.indexOf(':');
+    const id = colonIdx >= 0 ? value.slice(colonIdx + 1) : value;
+    if (!id) {
+        throw new Error('select the assembly or package to update in the tree first');
+    }
+    return id;
 }

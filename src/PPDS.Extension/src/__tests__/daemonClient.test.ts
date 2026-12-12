@@ -1007,4 +1007,40 @@ describe('DaemonClient', () => {
             );
         });
     });
+
+    // GH #2142: the daemon requires a name or an id for an assembly or package upload.
+    describe('pluginsRegisterAssembly and pluginsRegisterPackage', () => {
+        const ID = '0f8fad5b-d9cb-469f-a165-70867728950e';
+
+        it('sends the selected assembly id with the content, and no name', async () => {
+            mockConnection.sendRequest.mockResolvedValueOnce({ id: ID });
+
+            const result = await client.pluginsRegisterAssembly({ id: ID }, 'TVqQ', undefined, 'https://a.crm.dynamics.com', 'dev');
+
+            expect(mockConnection.sendRequest).toHaveBeenCalledWith('plugins/registerAssembly', {
+                id: ID, content: 'TVqQ', environmentUrl: 'https://a.crm.dynamics.com', profileName: 'dev',
+            });
+            expect(result).toEqual({ id: ID });
+        });
+
+        it('sends the selected package id with the content and solution, and no name', async () => {
+            mockConnection.sendRequest.mockResolvedValueOnce({ id: ID });
+
+            await client.pluginsRegisterPackage({ id: ID }, 'UEsD', 'MySolution');
+
+            expect(mockConnection.sendRequest).toHaveBeenCalledWith('plugins/registerPackage', {
+                id: ID, content: 'UEsD', solutionName: 'MySolution',
+            });
+        });
+
+        it('sends a name, and no id, when the target is a name', async () => {
+            mockConnection.sendRequest.mockResolvedValueOnce({ id: ID });
+
+            await client.pluginsRegisterAssembly({ name: 'Contoso.Plugins' }, 'TVqQ');
+
+            expect(mockConnection.sendRequest).toHaveBeenCalledWith('plugins/registerAssembly', {
+                name: 'Contoso.Plugins', content: 'TVqQ',
+            });
+        });
+    });
 });
