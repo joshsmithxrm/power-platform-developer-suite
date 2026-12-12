@@ -165,7 +165,7 @@ var query = new QueryExpression(Account.EntityLogicalName);
 3. Check if first argument is a string literal
 4. Map entity name to suggested early-bound class
 
-**Known entity mappings:** 19 common Dataverse entities are mapped to their PascalCase class names. Unknown entities get simple first-letter capitalization.
+**Known entity mappings:** 19 common Dataverse entities are mapped to their PascalCase class names. For unknown entities, a heuristic splits the name on underscores, drops empty segments, uppercases only each segment's first character (invariant culture), and concatenates the results, e.g. `custom_entity` => `CustomEntity`. Null, empty, or underscore-only names are returned unchanged. Generated class names may differ.
 
 ---
 

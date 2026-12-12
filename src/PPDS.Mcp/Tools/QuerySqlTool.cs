@@ -54,7 +54,7 @@ public sealed class QuerySqlTool : McpToolBase
             if (Context.IsReadOnly && stmt is not SelectStatement)
             {
                 throw ReadOnlyRefusal(
-                    "DML operations (INSERT, UPDATE, DELETE) are disabled. This MCP session was started with --read-only.");
+                    "DML operations (INSERT, UPDATE, DELETE) are disabled: this MCP session is read-only.");
             }
 
             // Apply row limit only if the user hasn't already specified a TOP clause.
