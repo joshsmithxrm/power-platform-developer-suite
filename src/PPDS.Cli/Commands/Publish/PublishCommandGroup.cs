@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Commands.WebResources;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Dataverse.Pooling;
 using PPDS.Cli.Services.Solutions;
@@ -48,11 +49,11 @@ public static class PublishCommandGroup
     /// </summary>
     public static Command Create()
     {
-        var namesArgument = new Argument<string[]>("names")
+        var namesArgument = RecordIdValues.IdOrName(new Argument<string[]>("names")
         {
             Description = "Web resource names, partial names, or GUIDs to publish",
             Arity = ArgumentArity.ZeroOrMore
-        };
+        });
 
         var command = new Command("publish", "Publish Dataverse customizations")
         {

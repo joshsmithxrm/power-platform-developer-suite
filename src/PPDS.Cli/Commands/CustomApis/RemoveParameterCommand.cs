@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services;
 
@@ -15,10 +16,10 @@ public static class RemoveParameterCommand
 {
     public static Command Create()
     {
-        var apiNameArgument = new Argument<string>("api-name")
+        var apiNameArgument = RecordIdValues.IdOrName(new Argument<string>("api-name")
         {
             Description = "Custom API unique name or GUID"
-        };
+        });
 
         var paramNameArgument = new Argument<string>("param-name")
         {

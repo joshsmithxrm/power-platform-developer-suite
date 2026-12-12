@@ -2,6 +2,7 @@ using System.CommandLine;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.Forms;
 
@@ -12,12 +13,12 @@ internal static class FieldLayoutCommand
     internal static Command Create(bool move, Func<string?, string?, GlobalOptionValues, CancellationToken, Task<ServiceProvider>>? factory)
     {
         var entity = new Option<string>("--entity") { Required = true, Description = "Entity logical name" };
-        var form = new Option<string>("--form") { Required = true, Description = "Form name or ID" };
-        var section = new Option<string>("--section") { Required = true, Description = "Section label, name or ID" };
+        var form = RecordIdValues.IdOrName(new Option<string>("--form") { Required = true, Description = "Form name or ID" });
+        var section = RecordIdValues.IdOrName(new Option<string>("--section") { Required = true, Description = "Section label, name or ID" });
         var fields = new Option<string>("--fields") { Required = true, Description = "Complete comma-separated permutation of existing section fields; no additions or removals" };
         var field = new Option<string>("--field") { Required = true, Description = "Existing field logical name" };
-        var from = new Option<string>("--from-section") { Required = true, Description = "Source section label, name or ID" };
-        var to = new Option<string>("--to-section") { Required = true, Description = "Target section label, name or ID" };
+        var from = RecordIdValues.IdOrName(new Option<string>("--from-section") { Required = true, Description = "Source section label, name or ID" });
+        var to = RecordIdValues.IdOrName(new Option<string>("--to-section") { Required = true, Description = "Target section label, name or ID" });
         var before = new Option<string?>("--before-field") { Description = "Insert before this unique target field's standalone row; default appends a cross-section move" };
         var solution = new Option<string?>("--solution") { Description = "Solution unique name to associate after the layout operation" };
         var publish = new Option<bool>("--publish") { Description = "Publish all pending table customizations after the layout operation" };

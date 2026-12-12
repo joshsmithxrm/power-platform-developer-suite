@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Plugins.Registration;
 
@@ -22,10 +23,10 @@ public static class GetCommand
             Description = "Entity type: assembly, package, type, step, image"
         };
 
-        var nameOrIdArgument = new Argument<string>("name-or-id")
+        var nameOrIdArgument = RecordIdValues.IdOrName(new Argument<string>("name-or-id")
         {
             Description = "Entity name or GUID"
-        };
+        });
 
         var command = new Command("get", "Get details for a specific plugin entity")
         {

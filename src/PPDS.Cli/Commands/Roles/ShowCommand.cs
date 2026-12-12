@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.Roles;
 
@@ -15,10 +16,10 @@ public static class ShowCommand
 {
     public static Command Create()
     {
-        var roleArgument = new Argument<string>("role")
+        var roleArgument = RecordIdValues.IdOrName(new Argument<string>("role")
         {
             Description = "Role ID (GUID) or name"
-        };
+        });
 
         var command = new Command("show", "Show role details and assigned users")
         {

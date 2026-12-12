@@ -2,6 +2,7 @@ using System.CommandLine;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.ModelDrivenApps;
 
@@ -15,10 +16,10 @@ public static class AddCopilotCommand
 {
     public static Command Create()
     {
-        var botOption = new Option<string?>("--bot")
+        var botOption = RecordIdValues.IdOrName(new Option<string?>("--bot")
         {
             Description = "[Required] Copilot agent (bot) display name, schema name, or id"
-        };
+        });
 
         var dryRunOption = new Option<bool>("--dry-run")
         {
