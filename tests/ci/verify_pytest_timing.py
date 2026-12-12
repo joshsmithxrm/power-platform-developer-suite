@@ -272,6 +272,52 @@ def test_many(value):
 '''
 
 
+# Runs the suite in-process with one activation step broken.
+ACTIVATION_DRIVER = '''
+import os
+import pytest
+
+FAULT = {fault!r}
+SENTINEL = {sentinel!r}
+NAME = "ppds-timing-observer"
+Environ = type(os.environ)
+Manager = pytest.PytestPluginManager
+set_item = Environ.__setitem__
+register = Manager.register
+unregister = Manager.unregister
+writes = []
+
+def faulty_set_item(self, key, value):
+    if key == SENTINEL:
+        writes.append(value)
+        if len(writes) == 1 and FAULT == "write-raises":
+            raise OSError("hunter2")
+        if len(writes) == 1 and FAULT == "write-ignored":
+            return
+    set_item(self, key, value)
+
+def faulty_register(self, plugin, name=None):
+    if name == NAME and FAULT == "register-before-add":
+        raise RuntimeError("hunter2")
+    result = register(self, plugin, name)
+    if name == NAME and FAULT in ("register-after-add", "unregister"):
+        raise RuntimeError("hunter2")
+    return result
+
+def faulty_unregister(self, plugin=None, name=None):
+    if FAULT == "unregister" and self.get_name(plugin) == NAME:
+        raise RuntimeError("hunter2")
+    return unregister(self, plugin, name)
+
+Environ.__setitem__ = faulty_set_item
+Manager.register = faulty_register
+Manager.unregister = faulty_unregister
+code = pytest.main(["tests/", "-q"])
+print("sentinel left:", SENTINEL in os.environ)
+raise SystemExit(int(code))
+'''
+
+
 def make_suite(root, files):
     tests = root / "tests"
     tests.mkdir()
@@ -660,6 +706,38 @@ def test_diverging_skip_categories_are_disqualified(tmp_path):
     assert pairs(result, "P")["skipped"] == "1"
     end = pairs(result, "end")
     assert end == {"status": "disqualified", "reasons": "skip-mismatch"}
+
+
+@linux_only
+@pytest.mark.parametrize(
+    ("fault", "statuses"),
+    [
+        ("none", ["status=complete"]),
+        ("write-raises", []),
+        ("write-ignored", []),
+        ("register-before-add", []),
+        ("register-after-add", []),
+        # The observer cannot be removed, so its report must not be usable.
+        ("unregister", ["status=disqualified"]),
+    ],
+)
+def test_activation_fault_leaves_no_valid_report(tmp_path, fault, statuses):
+    files = {
+        "test_fail.py": "def test_fail(): assert False\n",
+        # Passes only if the nested subprocess and in-process runs are silent.
+        "test_nested.py": NESTED,
+    }
+    root = make_suite(tmp_path, files)
+    driver = ACTIVATION_DRIVER.format(fault=fault, sentinel=timing.SENTINEL)
+    command = (sys.executable, "-c", driver)
+    observed = run(root, command=command)
+
+    assert visible(observed) == visible(run(root, command=command, GITHUB_JOB="other"))
+    assert observed.returncode == 1
+    assert "1 failed, 2 passed" in observed.stdout
+    assert "sentinel left: False" in observed.stdout
+    assert [row[0] for row in rows(observed, "end")] == statuses
+    assert len(rows(observed, "begin")) == len(statuses)
 
 
 class SubtestReport(SimpleNamespace):

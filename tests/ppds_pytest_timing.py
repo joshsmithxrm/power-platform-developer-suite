@@ -25,6 +25,7 @@ import os
 import sys
 import time
 from collections import Counter
+from contextlib import suppress
 from dataclasses import dataclass, field
 
 import pytest
@@ -59,6 +60,12 @@ SKIP_KINDS = (*PHASES, "xfail")
 # failed. This depends on the kind of subtest, so pytest's verdict decides.
 BUILTIN_SUBTESTS = getattr(pytest, "version_tuple", (0,)) >= (9,)
 
+# pytest's outcomes are not Exceptions; xfail is a kind of fail.
+SWALLOWED = (Exception, pytest.fail.Exception, pytest.skip.Exception)
+
+# Keeps nested in-process runs silent, independently of the environment.
+_latched = False
+
 
 def should_observe(environ, platform, args, addopts=()):
     """Return whether this is the outer, dedicated CI invocation.
@@ -76,13 +83,52 @@ def should_observe(environ, platform, args, addopts=()):
     )
 
 
+def _mark_active():
+    """Set the sentinel that nested runs inherit; return whether it took effect."""
+    os.environ[SENTINEL] = "1"
+    return os.environ.get(SENTINEL) == "1"
+
+
+def _release():
+    """Let later runs activate again, once the outer session is over."""
+    global _latched
+    # Activation requires the sentinel to be absent, so removal restores it.
+    with suppress(*SWALLOWED):
+        os.environ.pop(SENTINEL, None)
+    _latched = False
+
+
 def activate(config):
-    """Register the observer if this run opted in."""
+    """Register the observer if this run opted in and nested runs are silenced."""
+    global _latched
     args = config.invocation_params.args
-    if should_observe(os.environ, sys.platform, args, config.getini("addopts")):
-        config.pluginmanager.register(Observer(), "ppds-timing-observer")
-        # Inherited by nested pytest runs, in-process or not, to keep them silent.
-        os.environ[SENTINEL] = "1"
+    if _latched or not should_observe(
+        os.environ, sys.platform, args, config.getini("addopts")
+    ):
+        return
+    # Nested runs stay blocked until the session ends, even if a step below fails.
+    _latched = True
+    config.add_cleanup(_release)
+
+    marked = False
+    with suppress(*SWALLOWED):
+        marked = _mark_active()
+    if not marked:
+        # This run stays unobserved; the retry only silences nested subprocesses.
+        with suppress(*SWALLOWED):
+            _mark_active()
+        return
+
+    observer = Observer()
+    try:
+        config.pluginmanager.register(observer, "ppds-timing-observer")
+    except BaseException:
+        # It may be partly registered. Should removal fail too, the fault
+        # disqualifies its report. The caller decides what to swallow.
+        observer.faults += 1
+        with suppress(*SWALLOWED):
+            config.pluginmanager.unregister(observer)
+        raise
 
 
 def _digest(text):
@@ -181,8 +227,7 @@ class Observer:
     def _guard(self, action, *args):
         try:
             return action(*args)
-        except (Exception, pytest.fail.Exception, pytest.skip.Exception):
-            # pytest's outcomes are not Exceptions; xfail is a kind of fail.
+        except SWALLOWED:
             self.faults += 1
             return None
 
@@ -220,10 +265,6 @@ class Observer:
             text = self._guard(_document, [], ["observer-fault"])
         if text is not None:
             self._guard(terminalreporter.write_line, text)
-
-    def pytest_unconfigure(self):
-        # Activation requires the sentinel to be absent, so removal restores it.
-        self._guard(lambda: os.environ.pop(SENTINEL, None))
 
     # Recording
 
