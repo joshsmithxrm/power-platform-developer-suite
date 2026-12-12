@@ -149,7 +149,10 @@
           "description": "Primary entity logical name. Use 'none' for global messages."
         },
         "secondaryEntity": {
-          "type": "string",
+          "type": [
+            "string",
+            "null"
+          ],
           "description": "Secondary entity logical name for relationship messages (Associate, etc.)."
         },
         "stage": {
@@ -227,7 +230,10 @@
           "default": false
         },
         "stepId": {
-          "type": "string",
+          "type": [
+            "string",
+            "null"
+          ],
           "description": "Step identifier for associating images with specific steps on multi-step plugins."
         },
         "images": {

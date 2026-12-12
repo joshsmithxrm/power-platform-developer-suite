@@ -87,6 +87,34 @@ public sealed class ExtractSchemaUrlTests : IDisposable
         }
     }
 
+    // An attribute property set to null in the plugin source is written as null, not left out.
+    [Theory]
+    [InlineData("1.0", PublishedSchemaFiles.PluginRegistrationV1)]
+    [InlineData("2.0", PublishedSchemaFiles.PluginRegistrationV2)]
+    public async Task Extract_StepAttributeWithExplicitNulls_WritesNullsTheSchemasAccept(string version, string majorSchema)
+    {
+        var dll = CompileDll(", SecondaryEntityLogicalName = null, StepId = null");
+        var output = Path.Combine(_scratch, "registrations.json");
+
+        var (exit, stdout, stderr) = await InvokeAsync(
+            ["--input", dll, "--output", output, "--registration-version", version]);
+
+        Assert.True(exit == 0, stderr + stdout);
+        var json = await File.ReadAllTextAsync(output);
+        using var document = JsonDocument.Parse(json);
+        Assert.Equal(version, document.RootElement.GetProperty("version").GetString());
+        var type = Assert.Single(document.RootElement.GetProperty("assemblies")[0].GetProperty("types").EnumerateArray());
+        var step = Assert.Single(type.GetProperty("steps").EnumerateArray());
+        Assert.Equal("Update", step.GetProperty("message").GetString());
+        foreach (var property in new[] { "secondaryEntity", "stepId" })
+        {
+            Assert.True(step.TryGetProperty(property, out var value), $"'{property}' is not written.\n{json}");
+            Assert.Equal(JsonValueKind.Null, value.ValueKind);
+        }
+        PublishedSchemaFiles.AssertValid(majorSchema, json);
+        PublishedSchemaFiles.AssertValid(PublishedSchemaFiles.PluginRegistrationRoot, json);
+    }
+
     [Theory]
     [InlineData("3.0", null)]
     [InlineData("1.0", "3.0")]
@@ -130,19 +158,20 @@ public sealed class ExtractSchemaUrlTests : IDisposable
         }
     }
 
-    private string CompileDll()
+    // The extra arguments are C# source appended to the step attribute's argument list.
+    private string CompileDll(string extraStepArguments = "")
     {
         // Not included in the package, so the fixture writes the compiled assembly into the scratch directory.
         PluginPackageTestFixture.Create(_scratch, "unused.nupkg", "Unused", new TestPackageAssembly(
             "Contoso.SchemaPlugins",
             "Contoso.SchemaPlugins.dll",
-            """
+            $$"""
             using System;
             using Microsoft.Xrm.Sdk;
             using PPDS.Plugins;
             namespace Contoso.Plugins
             {
-                [PluginStep(Message = "Update", EntityLogicalName = "account", Stage = PluginStage.PostOperation)]
+                [PluginStep(Message = "Update", EntityLogicalName = "account", Stage = PluginStage.PostOperation{{extraStepArguments}})]
                 public sealed class AccountPlugin : IPlugin
                 {
                     public void Execute(IServiceProvider serviceProvider) { }

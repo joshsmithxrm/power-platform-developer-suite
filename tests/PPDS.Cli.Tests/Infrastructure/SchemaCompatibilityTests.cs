@@ -194,6 +194,59 @@ public sealed class SchemaCompatibilityTests
         }
         """;
 
+    // "plugins extract" writes null for a step attribute property that the plugin source sets to null.
+    private const string Registration10Nulls = """
+        {
+          "$schema": "https://raw.githubusercontent.com/joshsmithxrm/power-platform-developer-suite/main/schemas/v1/plugin-registration.schema.json",
+          "version": "1.0",
+          "assemblies": [
+            {
+              "name": "Contoso.Plugins",
+              "types": [
+                {
+                  "typeName": "Contoso.Plugins.AccountPlugin",
+                  "steps": [
+                    {
+                      "message": "Update",
+                      "entity": "account",
+                      "secondaryEntity": null,
+                      "stage": "PostOperation",
+                      "stepId": null
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+        """;
+
+    private const string Registration20Nulls = """
+        {
+          "$schema": "https://raw.githubusercontent.com/joshsmithxrm/power-platform-developer-suite/main/schemas/v2/plugin-registration.schema.json",
+          "version": "2.0",
+          "assemblies": [
+            {
+              "name": "Contoso.Plugins",
+              "types": [
+                {
+                  "typeName": "Contoso.Plugins.AccountPlugin",
+                  "steps": [
+                    {
+                      "message": "Update",
+                      "entity": "account",
+                      "secondaryEntity": null,
+                      "stage": "PostOperation",
+                      "stepId": null
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+        """;
+
     // The form that releases before the major schemas wrote, with the root URL and version 1.0.
     private const string Mapping10RootSchema = """
         {
@@ -329,6 +382,8 @@ public sealed class SchemaCompatibilityTests
         nameof(RegistrationNoVersionNoSchema) => RegistrationNoVersionNoSchema,
         nameof(Registration20RootSchema) => Registration20RootSchema,
         nameof(Registration20NoSchema) => Registration20NoSchema,
+        nameof(Registration10Nulls) => Registration10Nulls,
+        nameof(Registration20Nulls) => Registration20Nulls,
         nameof(Mapping10RootSchema) => Mapping10RootSchema,
         nameof(Mapping10NoSchema) => Mapping10NoSchema,
         nameof(Mapping10NullsRootSchema) => Mapping10NullsRootSchema,
@@ -343,6 +398,8 @@ public sealed class SchemaCompatibilityTests
     [InlineData(nameof(RegistrationNoVersionNoSchema), "1.0", PublishedSchemaFiles.PluginRegistrationV1)]
     [InlineData(nameof(Registration20RootSchema), "2.0", PublishedSchemaFiles.PluginRegistrationV2)]
     [InlineData(nameof(Registration20NoSchema), "2.0", PublishedSchemaFiles.PluginRegistrationV2)]
+    [InlineData(nameof(Registration10Nulls), "1.0", PublishedSchemaFiles.PluginRegistrationV1)]
+    [InlineData(nameof(Registration20Nulls), "2.0", PublishedSchemaFiles.PluginRegistrationV2)]
     public void FrozenRegistrationFile_LoadsAndValidatesAgainstItsMajorAndTheRoot(string name, string version, string majorSchema)
     {
         var json = Frozen(name);
@@ -408,6 +465,27 @@ public sealed class SchemaCompatibilityTests
             schemaFile,
             Change(Frozen(name), "\"stage\": \"PostOperation\"", "\"stage\": \"DuringOperation\""),
             "/assemblies/0/types/0/steps/0/stage enum ");
+
+    // A step's secondaryEntity and stepId accept null and text only, and its message and entity still refuse null.
+    [Theory]
+    [InlineData("\"secondaryEntity\": null", "\"secondaryEntity\": 5", "secondaryEntity")]
+    [InlineData("\"secondaryEntity\": null", "\"secondaryEntity\": [\"contact\"]", "secondaryEntity")]
+    [InlineData("\"stepId\": null", "\"stepId\": 5", "stepId")]
+    [InlineData("\"stepId\": null", "\"stepId\": false", "stepId")]
+    [InlineData("\"message\": \"Update\"", "\"message\": null", "message")]
+    [InlineData("\"entity\": \"account\"", "\"entity\": null", "entity")]
+    public void RegistrationStepWithAValueOfTheWrongType_IsRefusedByTheMajorAndTheRoot(
+        string oldValue, string newValue, string property)
+    {
+        var expectedError = $"/assemblies/0/types/0/steps/0/{property} type ";
+        var version1 = Change(Registration10Nulls, oldValue, newValue);
+        var version2 = Change(Registration20Nulls, oldValue, newValue);
+
+        PublishedSchemaFiles.AssertInvalid(PublishedSchemaFiles.PluginRegistrationV1, version1, expectedError);
+        PublishedSchemaFiles.AssertInvalid(PublishedSchemaFiles.PluginRegistrationRoot, version1, expectedError);
+        PublishedSchemaFiles.AssertInvalid(PublishedSchemaFiles.PluginRegistrationV2, version2, expectedError);
+        PublishedSchemaFiles.AssertInvalid(PublishedSchemaFiles.PluginRegistrationRoot, version2, expectedError);
+    }
 
     [Theory]
     [InlineData(PublishedSchemaFiles.CsvMappingRoot)]
