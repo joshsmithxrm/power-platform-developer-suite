@@ -427,28 +427,11 @@ internal sealed class SqlQueryScreen : TuiScreenBase, ITuiStateCapture<SqlQueryS
                 _statusSpinner.Stop();
                 _statusLabel.Visible = true;
 
-                var result = MessageBox.Query(
-                    "Confirm DML Operation",
-                    dmlEx.Message + "\n\nDo you want to proceed?",
-                    "Execute", "Cancel");
-
-                if (result == 0) // "Execute" button
-                {
-                    TuiDebugLog.Log("User confirmed DML operation, retrying with IsConfirmed=true");
-                    _statusLabel.Visible = false;
-                    _presenter.ConfirmDml();
-                    var queryText = _queryInput.Text.ToString() ?? string.Empty;
-                    var task = _presenter.UseFetchXmlMode
-                        ? _presenter.ExecuteFetchXmlAsync(queryText, ScreenCancellation)
-                        : _presenter.ExecuteAsync(queryText, ScreenCancellation);
-                    ErrorService.FireAndForget(task, "RetryDmlConfirmed");
-                }
-                else
-                {
-                    TuiDebugLog.Log("User cancelled DML operation");
-                    _statusText = "DML operation cancelled.";
-                    _statusLabel.Text = _statusText;
-                }
+                // The statement that asked, not the editor's text now: the dialog shows it and the retry runs it.
+                var statement = _presenter.PendingDmlStatement;
+                if (statement is null)
+                    return;
+                ErrorService.FireAndForget(ConfirmAndRunDmlAsync(statement), "ConfirmDml");
             });
         };
 
@@ -660,9 +643,18 @@ internal sealed class SqlQueryScreen : TuiScreenBase, ITuiStateCapture<SqlQueryS
     }
 
     /// <summary>
-    /// Starts a query execution via the presenter with UI spinner management.
+    /// The editor's text. Internal so tests can type a statement and then change it while a confirmation is open.
     /// </summary>
-    private void StartPresenterExecution()
+    internal string QueryText
+    {
+        get => _queryInput.Text?.ToString() ?? string.Empty;
+        set => _queryInput.Text = value;
+    }
+
+    /// <summary>
+    /// Starts a query execution via the presenter with UI spinner management (what F5 does).
+    /// </summary>
+    internal void StartPresenterExecution()
     {
         var sql = _queryInput.Text.ToString() ?? string.Empty;
 
@@ -717,6 +709,75 @@ internal sealed class SqlQueryScreen : TuiScreenBase, ITuiStateCapture<SqlQueryS
             ? _presenter.ExecuteFetchXmlAsync(sql, ScreenCancellation)
             : _presenter.ExecuteAsync(sql, ScreenCancellation);
         ErrorService.FireAndForget(task, "ExecuteQuery");
+    }
+
+    private const int DmlStatementMaxLines = 10;
+    private const int DmlStatementMaxWidth = 100;
+
+    /// <summary>
+    /// The statement as the DML confirmation shows it: at most ten lines of at most 100 characters, the rest
+    /// elided with a note, so a long script cannot push the buttons off the screen.
+    /// </summary>
+    internal static IReadOnlyList<string> FormatDmlStatement(string statement)
+    {
+        var lines = statement.Replace("\r\n", "\n").Split('\n')
+            .Select(l => l.TrimEnd())
+            .SkipWhile(string.IsNullOrWhiteSpace)
+            .ToList();
+        while (lines.Count > 0 && string.IsNullOrWhiteSpace(lines[^1]))
+            lines.RemoveAt(lines.Count - 1);
+
+        var shown = new List<string> { "Statement:" };
+        foreach (var line in lines.Take(DmlStatementMaxLines))
+        {
+            shown.Add("  " + (line.Length > DmlStatementMaxWidth ? line[..(DmlStatementMaxWidth - 3)] + "..." : line));
+        }
+        if (lines.Count > DmlStatementMaxLines)
+            shown.Add($"  ... and {lines.Count - DmlStatementMaxLines} more line(s)");
+        return shown;
+    }
+
+    /// <summary>
+    /// Asks to confirm the statement that needs DML confirmation, naming it and the environment, and on a yes runs
+    /// that statement once with the confirmation (#1733). Cancel is the default.
+    /// The target is the presenter's environment and profile, captured when the dialog opens: the presenter keeps
+    /// the environment it was created with, so after a switch the tab's own environment is not where the statement
+    /// goes. The confirmed statement runs on that same presenter.
+    /// </summary>
+    internal async Task ConfirmAndRunDmlAsync(string statement)
+    {
+        var presenter = _presenter;
+        var environmentUrl = presenter.EnvironmentUrl;
+        var environmentName = string.Equals(EnvironmentUrl, environmentUrl, StringComparison.OrdinalIgnoreCase)
+            ? EnvironmentDisplayName
+            : null;
+        var profileName = presenter.Profile.ProfileName ?? Session.DefaultProfileName;
+
+        var answer = await ConfirmWriteToAsync(
+            environmentUrl,
+            environmentName,
+            profileName,
+            "Confirm DML Operation",
+            "Run this statement? It changes data.",
+            "Execute",
+            FormatDmlStatement(statement));
+
+        if (!answer.Confirmed)
+        {
+            TuiDebugLog.Log("User cancelled DML operation");
+            _statusText = "DML operation cancelled.";
+            Application.MainLoop?.Invoke(() => _statusLabel.Text = _statusText);
+            return;
+        }
+
+        TuiDebugLog.Log("User confirmed DML operation, retrying with IsConfirmed=true");
+        Application.MainLoop?.Invoke(() => _statusLabel.Visible = false);
+        if (IsScreenClosing)
+        {
+            ReportWriteInterrupted("The confirmed SQL write", requestSent: false);
+            return;
+        }
+        await presenter.ExecuteAsync(statement, ScreenCancellation, dmlConfirmed: true);
     }
 
     /// <summary>

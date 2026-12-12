@@ -34,7 +34,6 @@ internal sealed class SqlQueryPresenter : IDisposable
     private bool _useTdsEndpoint;
     private bool _useFetchXmlMode;
     private bool _lastExecutionUsedFetchXml;
-    private bool _confirmedDml;
 
     // Read-only properties
     public string? LastSql => _lastSql;
@@ -117,6 +116,12 @@ internal sealed class SqlQueryPresenter : IDisposable
     /// </summary>
     internal ProfileBinding Profile => _profile;
 
+    /// <summary>
+    /// The environment this presenter's queries run against. A DML confirmation names this environment, not the tab's
+    /// current one, because this is where the confirmed statement goes (#1733).
+    /// </summary>
+    internal string EnvironmentUrl => _environmentUrl;
+
     public void ToggleTds()
     {
         _useTdsEndpoint = !_useTdsEndpoint;
@@ -133,10 +138,11 @@ internal sealed class SqlQueryPresenter : IDisposable
             : "Input: SQL");
     }
 
-    public void ConfirmDml()
-    {
-        _confirmedDml = true;
-    }
+    /// <summary>
+    /// The statement that last asked for DML confirmation: the confirmation shows it, and a confirmed retry runs it
+    /// rather than whatever the editor holds by then (#1733).
+    /// </summary>
+    public string? PendingDmlStatement { get; private set; }
 
     public void CancelQuery()
     {
@@ -148,7 +154,13 @@ internal sealed class SqlQueryPresenter : IDisposable
     /// Flattened single try-catch (AC-24) -- no nested try blocks.
     /// The UI timer is NOT managed here since the presenter is Terminal.Gui-free.
     /// </summary>
-    public async Task ExecuteAsync(string sql, CancellationToken screenCancellation)
+    /// <param name="sql">The statement to run.</param>
+    /// <param name="screenCancellation">Cancelled when the tab closes.</param>
+    /// <param name="dmlConfirmed">
+    /// True only for the run the user confirmed. It is an argument rather than presenter state, so another run started
+    /// while the confirmation is open cannot pick it up (#1733).
+    /// </param>
+    public async Task ExecuteAsync(string sql, CancellationToken screenCancellation, bool dmlConfirmed = false)
     {
         // Validation
         if (string.IsNullOrWhiteSpace(sql))
@@ -169,6 +181,8 @@ internal sealed class SqlQueryPresenter : IDisposable
         StatusChanged?.Invoke("Executing query...");
 
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        var isConfirmed = dmlConfirmed;
+        var requestSent = false;
 
         try // Single try-catch -- AC-24 flatten
         {
@@ -176,10 +190,6 @@ internal sealed class SqlQueryPresenter : IDisposable
 
             var service = await _session.GetSqlQueryServiceAsync(_environmentUrl, _profile, queryCt);
             TuiDebugLog.Log("Got service, executing streaming query...");
-
-            // AC-13: capture and reset DML confirmation flag
-            var isConfirmed = _confirmedDml;
-            _confirmedDml = false;
 
             var request = new SqlQueryRequest
             {
@@ -202,6 +212,8 @@ internal sealed class SqlQueryPresenter : IDisposable
             IReadOnlyDictionary<string, QueryValue>? firstRow = null;
             SqlQueryResultKind? resultKind = null;
 
+            queryCt.ThrowIfCancellationRequested();
+            requestSent = true;
             await foreach (var chunk in service.ExecuteStreamingAsync(request, StreamingChunkSize, queryCt))
             {
                 if (firstRow == null && chunk.Rows.Count > 0)
@@ -281,11 +293,27 @@ internal sealed class SqlQueryPresenter : IDisposable
         catch (OperationCanceledException) when (screenCancellation.IsCancellationRequested)
         {
             _isExecuting = false;
-            // Screen is closing — silently swallow
+            // Screen is closing. A confirmed write that reached the service may have applied part of its rows: say so
+            // where it outlives the tab (#1733). One cancelled before it was sent changed nothing. A read is dropped
+            // silently.
+            if (isConfirmed && requestSent)
+            {
+                _session.GetErrorService().ReportError(
+                    "A confirmed SQL write was interrupted because its tab closed. Part of it may already have been " +
+                    $"applied to {_environmentUrl}; check the data before running it again.",
+                    context: "Write.Interrupted");
+            }
+            else if (isConfirmed)
+            {
+                _session.GetErrorService().ReportError(
+                    "A confirmed SQL write was cancelled because its tab closed; nothing was sent.",
+                    context: "Write.Interrupted");
+            }
         }
         catch (PpdsException dmlEx) when (dmlEx.ErrorCode == ErrorCodes.Query.DmlConfirmationRequired)
         {
             _isExecuting = false;
+            PendingDmlStatement = sql;
             DmlConfirmationRequired?.Invoke(dmlEx);
         }
         catch (Exception ex)
