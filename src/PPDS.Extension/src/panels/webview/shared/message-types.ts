@@ -387,6 +387,7 @@ export type ConnectionReferencesPanelHostToWebview =
     | { command: 'solutionListLoaded'; solutions: SolutionOptionDto[] }
     | { command: 'deploymentSettingsSynced'; filePath: string; envVars: DeploymentSettingsSyncStatsDto; connectionRefs: DeploymentSettingsSyncStatsDto }
     | { command: 'connectionsLoaded'; logicalName: string; connections: ConnectionPickerOptionDto[] }
+    | { command: 'connectionsLoadFailed'; logicalName: string; message: string }
     | { command: 'connectionBound'; detail: ConnectionReferenceDetailViewDto; environmentId: string | null }
     | { command: 'error'; message: string }
     | { command: 'daemonReconnected' };
