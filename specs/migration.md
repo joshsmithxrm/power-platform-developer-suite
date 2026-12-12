@@ -1073,7 +1073,14 @@ private static readonly Dictionary<string, string> MatchFields = new()
 | Time-zone independent | Date and time without a zone `yyyy-MM-ddTHH:mm:ss`, fractional seconds allowed |
 | Missing or unknown | No value; `IS [NOT] NULL` only |
 
-`LIKE` on a date and time column is refused. Values compared with every other column type are stored as typed.
+`LIKE` on a date and time column is refused. A value compared with a number column must be a number whose meaning does not depend on the number format of the user who runs the export (#2029), whatever the regional settings of the machine that runs `data schema`:
+
+| Column type | Accepted form |
+|-------------|---------------|
+| Whole number (Integer), big whole number (BigInt) | ASCII digits with an optional minus sign: `1500`, `-3` |
+| Decimal, floating point (Double), currency (Money) | The same, with an optional `.` and digits: `1500`, `-3`, `1.5` |
+
+`'1,5'`, `'1 000'`, `'1e5'`, `'$5'` and any other text are refused, and so is `LIKE` on a number column. Values compared with every other column type are stored as typed.
 
 ---
 
