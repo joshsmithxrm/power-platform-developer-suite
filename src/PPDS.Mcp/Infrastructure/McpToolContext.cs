@@ -120,7 +120,20 @@ public sealed partial class McpToolContext : IDisposable
         try
         {
             if (_initialized) return;
-            var collection = await _profileStore.LoadAsync(cancellationToken).ConfigureAwait(false);
+            ProfileCollection collection;
+            try
+            {
+                collection = await _profileStore.LoadAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (ProfileStoreException ex)
+            {
+                // The profiles file cannot be read (#2001): the server still starts, and every tool reports this
+                // message (which names the file and says what to do), as for a missing profile.
+                _startupError = ex.Message;
+                _initialized = true;
+                return;
+            }
+
             var profile = _sessionOptions.Profile is not null
                 ? collection.GetByNameOrIndex(_sessionOptions.Profile)
                 : collection.ActiveProfile;
