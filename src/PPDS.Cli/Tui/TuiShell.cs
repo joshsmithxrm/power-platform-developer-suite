@@ -112,14 +112,8 @@ internal sealed class TuiShell : Window, ITuiStateCapture<TuiShellState>
         // Hide splash if still showing
         HideSplash();
 
-        // Capture profile and environment from the screen (set at construction)
-        var screenBase = screen as TuiScreenBase;
-        var envUrl = screenBase?.EnvironmentUrl ?? _session.CurrentEnvironmentUrl;
-        var envName = screenBase?.EnvironmentDisplayName ?? _session.CurrentEnvironmentDisplayName;
-        var profileName = screenBase?.ProfileName ?? _session.DefaultProfileName;
-        var profileIdentity = _session.CurrentProfileIdentity;
-
-        _tabManager.AddTab(screen, envUrl, envName, profileName, profileIdentity);
+        // The tab shows the screen's own environment, profile and that profile's identity (#1824).
+        _tabManager.AddScreen(screen, _session);
     }
 
     private void OnScreenCloseRequested()
@@ -201,8 +195,7 @@ internal sealed class TuiShell : Window, ITuiStateCapture<TuiShellState>
         _currentScreen.OnActivated(_hotkeyRegistry);
 
         // Sync status bar to reflect this tab's profile and environment
-        _session.UpdateDisplayedProfile(activeTab.ProfileName, activeTab.ProfileIdentity);
-        _session.UpdateDisplayedEnvironment(activeTab.EnvironmentUrl, activeTab.EnvironmentDisplayName);
+        _tabManager.ShowActiveTabIn(_session);
 
         RebuildMenuBar();
         _currentScreen.Content.SetFocus();
@@ -325,7 +318,7 @@ internal sealed class TuiShell : Window, ITuiStateCapture<TuiShellState>
         _hotkeyRegistrations.Add(_hotkeyRegistry.Register(
             Key.AltMask | Key.P,
             HotkeyScope.Global,
-            "Switch profile",
+            "Choose profile (opens or activates its tab)",
             ShowProfileSelector));
 
         _hotkeyRegistrations.Add(_hotkeyRegistry.Register(
@@ -850,37 +843,44 @@ internal sealed class TuiShell : Window, ITuiStateCapture<TuiShellState>
         }
     }
 
-    private async Task SetActiveProfileForTabAsync(ProfileSummary profile)
+    /// <summary>
+    /// Makes the chosen profile the session default and gives it a tab. An open tab never changes its profile or
+    /// environment, so what a tab shows is what its queries and writes run on, also while a query is running (#1824).
+    /// </summary>
+    private Task SetActiveProfileForTabAsync(ProfileSummary profile)
     {
-        await _session.SetActiveProfileAsync(
-            profile.DisplayIdentifier,
-            profile.EnvironmentUrl,
-            profile.EnvironmentName);
-
-        Application.MainLoop?.Invoke(() =>
-        {
-            // Update the active tab's profile binding
-            var activeIndex = _tabManager.ActiveIndex;
-            if (activeIndex >= 0)
+        // Starts on the UI thread, which ProfileSwitchFlow needs to read the tabs before its first await.
+        return ProfileSwitchFlow.RunAsync(
+            _session,
+            _tabManager,
+            profile,
+            action => Application.MainLoop?.Invoke(() =>
             {
-                // Update the screen's profile and environment
-                if (_currentScreen is TuiScreenBase screenBase)
-                {
-                    screenBase.ProfileName = profile.DisplayIdentifier;
-                    screenBase.EnvironmentUrl = profile.EnvironmentUrl;
-                    screenBase.EnvironmentDisplayName = profile.EnvironmentName;
-                }
+                action();
+                _statusBar.Refresh();
+            }),
+            OpenSqlTabForProfile,
+            message => _statusLine.SetMessage(message));
+    }
 
-                // Update tab info
-                _tabManager.UpdateTabProfile(
-                    activeIndex,
-                    profile.DisplayIdentifier,
-                    profile.Identity,
-                    profile.EnvironmentUrl,
-                    profile.EnvironmentName);
-            }
+    /// <summary>
+    /// Opens a SQL tab on the profile's environment, bound to the profile with the identity it shows and signs in as.
+    /// </summary>
+    private void OpenSqlTabForProfile(ProfileSummary profile, TabProfile tabProfile)
+    {
+        HideSplash();
 
-            _statusBar.Refresh();
+        Application.MainLoop?.AddIdle(() =>
+        {
+            var sqlScreen = new SqlQueryScreen(
+                _deviceCodeCallback,
+                _session,
+                profile.EnvironmentUrl,
+                profile.EnvironmentName,
+                tabProfile);
+            NavigateTo(sqlScreen);
+
+            return false;
         });
     }
 
