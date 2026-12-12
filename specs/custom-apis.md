@@ -237,8 +237,8 @@ ppds custom-apis register myorg_ApproveInvoice \
 | Option | Required | Description |
 |--------|----------|-------------|
 | `<unique-name>` | Yes | API unique name (format: `{prefix}_{name}`) |
-| `--plugin` | Yes | Implementing plugin type name |
-| `--assembly` | Yes | Assembly containing the plugin type |
+| `--plugin` | Yes | Implementing plugin type name (matched within the assembly; a name two types in it share is refused) |
+| `--assembly` | Yes | Name or ID of the assembly containing the plugin type (a name matching more than one assembly is refused, #2018) |
 | `--display-name` | No | Display name (defaults to unique name) |
 | `--binding-type` | No | Global (default), Entity, or EntityCollection |
 | `--bound-entity` | Conditional | Required when binding-type is Entity or EntityCollection |
@@ -314,8 +314,8 @@ ppds custom-apis set-plugin myorg_ApproveInvoice --none
 | Option | Required | Description |
 |--------|----------|-------------|
 | `<unique-name-or-id>` | Yes | Custom API unique name or ID |
-| `--plugin` | Conditional | Plugin type name (required unless `--none`) |
-| `--assembly` | Conditional | Assembly containing the plugin type (required with `--plugin`) |
+| `--plugin` | Conditional | Plugin type name or ID (required unless `--none`). A name matching more than one plugin type is refused with `Validation.InvalidValue` (exit 3) and the candidate ids, and nothing is changed (#2018) |
+| `--assembly` | No | Assembly name that narrows a `--plugin` name lookup to types in that assembly |
 | `--none` | No | Clear the plugin type (unlink) |
 
 #### Extension Surface
@@ -1027,6 +1027,7 @@ Custom APIs are added to the existing `registrations.json` schema (defined in [p
 | AC-30 | `set-plugin` with non-existent plugin type throws `PpdsException` with `CustomApi.PluginTypeNotFound` | `CustomApiServiceTests.SetPlugin_InvalidType_ThrowsNotFound` | 🔲 |
 | AC-31 | RPC: `customApis/setPlugin` with pluginTypeName+assemblyName sets plugin type and returns success | `CustomApiRpcTests.SetPlugin_Link_ReturnsSuccess` | 🔲 |
 | AC-32 | RPC: `customApis/setPlugin` with pluginTypeName=null clears plugin type and returns success | `CustomApiRpcTests.SetPlugin_Unlink_ReturnsSuccess` | 🔲 |
+| AC-33 | `set-plugin`, `customApis/setPlugin` and `register --assembly` refuse a plugin type or assembly name that matches more than one record with `Validation.InvalidValue` and the candidate ids, and change nothing; `--assembly` narrows the type query (#2018) | `CustomApiServiceTests.SetPlugin_AmbiguousTypeName_IsRefusedAndNothingIsUpdated`, `PluginReconciliationWriteTests.Rpc_SetPlugin_AmbiguousPluginTypeName_IsReportedWithItsCodeAndCandidates`, `AssemblyTypeEndpointNameResolutionTests` | ✅ |
 
 ### Edge Cases
 
@@ -1200,6 +1201,7 @@ If Dataverse adds new parameter types in future:
 
 | Date | Change |
 |------|--------|
+| 2026-12-04 | Ambiguous plugin type and assembly names are refused instead of resolved to the first match; `--plugin` and `register --assembly` take an id; `set-plugin --assembly` narrows the lookup; AC-33 (#2018) |
 | 2026-03-26 | v1 completion: add set-plugin command (#427), remove IsManaged gatekeeping (#660), add new ACs |
 | 2026-03-23 | Initial spec |
 

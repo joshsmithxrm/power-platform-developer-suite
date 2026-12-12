@@ -180,6 +180,14 @@ EventHub excludes .NETBinary from MessageFormat options.
 4. **Delete**: Delete `serviceendpoint` record
 5. **Confirm**: Return deletion summary
 
+**Lookup by name (#2018):** `get`, `update` and `unregister` resolve a name with one `Equal` condition on
+`name` (Dataverse's comparison rules apply). One match selects it and none is not found. A name that
+matches more than one endpoint is never resolved to the first: the command selects none, changes nothing and
+fails with `Validation.InvalidValue` (exit 3), listing up to 20 candidate ids with each contract type (and
+the ids in the exception's `Context`), as plugin step names do (`specs/plugins.md`, "Step and image
+names"), so the user can retry with an id. Registering a webhook or endpoint under a name already in use is
+still refused as `ServiceEndpoint.NameInUse`, however many endpoints share it.
+
 ### Surface-Specific Behavior
 
 #### CLI Surface
@@ -740,6 +748,7 @@ Response:
 | AC-20 | TUI: Service endpoints appear as root nodes alongside packages and assemblies | `PluginRegistrationScreenTests.TreeShowsServiceEndpoints` | 🔲 |
 | AC-21 | MCP: `serviceEndpoints_list` returns all endpoints (read-only) | `McpServiceEndpointTests.List_ReturnsAll` | 🔲 |
 | AC-22 | No managed component gatekeeping — all operations available on managed endpoints; no IsManaged check before update/unregister. Dataverse is the authority. | `ServiceEndpointServiceTests.ManagedEndpoint_OperationsNotBlocked` | 🔲 |
+| AC-23 | `get`, `update` and `unregister` refuse an endpoint name that matches more than one endpoint with `Validation.InvalidValue` (exit 3) and the candidate ids, before any write; one match acts on it, none is not found; a name already used twice still refuses registration as `ServiceEndpoint.NameInUse` (#2018) | `AssemblyTypeEndpointNameResolutionTests` (endpoint commands with two, one and no matches; `RegisterWebhook_WithANameAlreadyUsedTwice_StillReportsNameInUse`) | ✅ |
 
 ### Edge Cases
 
@@ -871,6 +880,7 @@ public async Task Unregister_WithChildren_NoForce_ThrowsCascadeError()
 
 | Date | Change |
 |------|--------|
+| 2026-12-04 | An endpoint name matching more than one endpoint is refused instead of resolved to the first match (#2018); AC-23 |
 | 2026-03-26 | v1 completion: remove IsManaged gatekeeping (#660), clarify step registration cross-reference (#65) |
 | 2026-03-23 | Initial spec |
 

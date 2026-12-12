@@ -894,7 +894,7 @@ public class CustomApiServiceTests
         };
 
         _mockPluginRegistrationService
-            .Setup(s => s.GetPluginTypeByNameAsync("TestNamespace.TestPlugin", It.IsAny<CancellationToken>()))
+            .Setup(s => s.GetPluginTypeByNameAsync("TestNamespace.TestPlugin", null, It.IsAny<CancellationToken>()))
             .ReturnsAsync(pluginTypeInfo);
 
         // Act
@@ -929,7 +929,7 @@ public class CustomApiServiceTests
         var apiId = Guid.NewGuid();
 
         _mockPluginRegistrationService
-            .Setup(s => s.GetPluginTypeByNameAsync("NonExistent.Plugin", It.IsAny<CancellationToken>()))
+            .Setup(s => s.GetPluginTypeByNameAsync("NonExistent.Plugin", null, It.IsAny<CancellationToken>()))
             .ReturnsAsync((PluginTypeInfo?)null);
 
         // Act & Assert
@@ -951,7 +951,7 @@ public class CustomApiServiceTests
         };
 
         _mockPluginRegistrationService
-            .Setup(s => s.GetPluginTypeByNameAsync("TestNamespace.TestPlugin", It.IsAny<CancellationToken>()))
+            .Setup(s => s.GetPluginTypeByNameAsync("TestNamespace.TestPlugin", null, It.IsAny<CancellationToken>()))
             .ReturnsAsync(pluginTypeInfo);
 
         // Act - call twice with same type
@@ -980,7 +980,7 @@ public class CustomApiServiceTests
         };
 
         _mockPluginRegistrationService
-            .Setup(s => s.GetPluginTypeByNameAsync("TestNamespace.TestPlugin", It.IsAny<CancellationToken>()))
+            .Setup(s => s.GetPluginTypeByNameAsync("TestNamespace.TestPlugin", "MyAssembly", It.IsAny<CancellationToken>()))
             .ReturnsAsync(pluginTypeInfo);
 
         // Act — should succeed because assemblyName matches
@@ -994,27 +994,69 @@ public class CustomApiServiceTests
     }
 
     [Fact]
-    public async Task SetPlugin_AssemblyName_ThrowsWhenMismatch()
+    public async Task SetPlugin_AssemblyName_ThrowsWhenTheAssemblyHoldsNoSuchType()
+    {
+        // Arrange — the assembly narrows the lookup itself (GH #2018), so a type only in another assembly is not found.
+        var apiId = Guid.NewGuid();
+
+        _mockPluginRegistrationService
+            .Setup(s => s.GetPluginTypeByNameAsync("TestNamespace.TestPlugin", "MyAssembly", It.IsAny<CancellationToken>()))
+            .ReturnsAsync((PluginTypeInfo?)null);
+
+        // Act & Assert
+        var ex = await Assert.ThrowsAsync<PpdsException>(
+            () => _sut.SetPluginTypeAsync(apiId, "TestNamespace.TestPlugin", "MyAssembly"));
+        Assert.Equal(ErrorCodes.CustomApi.PluginTypeNotFound, ex.ErrorCode);
+        Assert.Contains("was not found in assembly 'MyAssembly'", ex.Message);
+        Assert.Null(_updatedEntity);
+    }
+
+    [Fact]
+    public async Task SetPlugin_TypeIdInAnotherAssembly_ThrowsWhenMismatch()
     {
         // Arrange
         var apiId = Guid.NewGuid();
         var pluginTypeId = Guid.NewGuid();
-        var pluginTypeInfo = new PluginTypeInfo
-        {
-            Id = pluginTypeId,
-            TypeName = "TestNamespace.TestPlugin",
-            AssemblyName = "DifferentAssembly"
-        };
-
         _mockPluginRegistrationService
-            .Setup(s => s.GetPluginTypeByNameAsync("TestNamespace.TestPlugin", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(pluginTypeInfo);
+            .Setup(s => s.GetPluginTypeByNameOrIdAsync(pluginTypeId.ToString(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PluginTypeInfo { Id = pluginTypeId, TypeName = "TestNamespace.TestPlugin", AssemblyName = "DifferentAssembly" });
 
-        // Act & Assert — should throw because assemblyName doesn't match
+        // Act & Assert
         var ex = await Assert.ThrowsAsync<PpdsException>(
-            () => _sut.SetPluginTypeAsync(apiId, "TestNamespace.TestPlugin", "MyAssembly"));
+            () => _sut.SetPluginTypeAsync(apiId, pluginTypeId.ToString(), "MyAssembly"));
         Assert.Equal(ErrorCodes.CustomApi.PluginTypeNotFound, ex.ErrorCode);
         Assert.Contains("DifferentAssembly", ex.Message);
+        Assert.Null(_updatedEntity);
+    }
+
+    [Fact]
+    public async Task SetPlugin_TypeId_SetsThatType()
+    {
+        var apiId = Guid.NewGuid();
+        var pluginTypeId = Guid.NewGuid();
+        _mockPluginRegistrationService
+            .Setup(s => s.GetPluginTypeByNameOrIdAsync(pluginTypeId.ToString(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PluginTypeInfo { Id = pluginTypeId, TypeName = "TestNamespace.TestPlugin", AssemblyName = "MyAssembly" });
+
+        await _sut.SetPluginTypeAsync(apiId, pluginTypeId.ToString(), "MyAssembly");
+
+        Assert.Equal(pluginTypeId, _updatedEntity!.GetAttributeValue<EntityReference>(CustomAPI.Fields.PluginTypeId).Id);
+    }
+
+    [Fact]
+    public async Task SetPlugin_AmbiguousTypeName_IsRefusedAndNothingIsUpdated()
+    {
+        var apiId = Guid.NewGuid();
+        _mockPluginRegistrationService
+            .Setup(s => s.GetPluginTypeByNameAsync("TestNamespace.TestPlugin", "MyAssembly", It.IsAny<CancellationToken>()))
+            .ThrowsAsync(PluginNameAmbiguity.Create("Plugin type", "TestNamespace.TestPlugin",
+                [(Guid.NewGuid(), "a"), (Guid.NewGuid(), "b")], moreRecords: false));
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(
+            () => _sut.SetPluginTypeAsync(apiId, "TestNamespace.TestPlugin", "MyAssembly"));
+
+        Assert.Equal(ErrorCodes.Validation.InvalidValue, ex.ErrorCode);
+        Assert.Null(_updatedEntity);
     }
 
     #endregion

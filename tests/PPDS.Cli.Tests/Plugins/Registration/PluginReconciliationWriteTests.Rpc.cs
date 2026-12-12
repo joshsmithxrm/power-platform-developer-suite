@@ -242,17 +242,22 @@ public partial class PluginReconciliationWriteTests
         private readonly ServiceProvider _services;
         private readonly Mock<IDaemonConnectionPoolManager> _daemon;
         public RpcMethodHandler Handler { get; }
-        private RpcFixture(string path, ProfileStore store, IPluginRegistrationService registration, string target, string profile)
+        private RpcFixture(string path, ProfileStore store, IPluginRegistrationService registration, string target, string profile,
+            PPDS.Cli.Services.ICustomApiService? customApis)
         {
             _path = path;
             _auth = new ServiceCollection().AddSingleton(store).BuildServiceProvider();
-            _services = new ServiceCollection().AddSingleton(registration).BuildServiceProvider();
+            var services = new ServiceCollection().AddSingleton(registration);
+            if (customApis != null)
+                services.AddSingleton(customApis);
+            _services = services.BuildServiceProvider();
             _daemon = new Mock<IDaemonConnectionPoolManager>(MockBehavior.Strict);
             _daemon.Setup(p => p.GetOrCreateServiceProviderAsync(It.Is<IReadOnlyList<string>>(names => names.Count == 1 && names[0] == profile),
                 target, It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>())).ReturnsAsync(_services);
             Handler = new RpcMethodHandler(_daemon.Object, _auth);
         }
-        public static async Task<RpcFixture> CreateAsync(IPluginRegistrationService registration, string target = "https://offline.invalid", string profile = "offline")
+        public static async Task<RpcFixture> CreateAsync(IPluginRegistrationService registration, string target = "https://offline.invalid", string profile = "offline",
+            PPDS.Cli.Services.ICustomApiService? customApis = null)
         {
             var path = Path.Combine(Path.GetTempPath(), "ppds-rpc-metadata-" + Guid.NewGuid().ToString("N") + ".json");
             Assert.False(File.Exists(path));
@@ -261,7 +266,7 @@ public partial class PluginReconciliationWriteTests
             metadata.Add(new AuthProfile { Name = "offline", Environment = new PPDS.Auth.Profiles.EnvironmentInfo { Url = "https://offline.invalid" } }, setAsActive: true);
             if (profile != "offline")
                 metadata.Add(new AuthProfile { Name = profile, Environment = new PPDS.Auth.Profiles.EnvironmentInfo { Url = "https://saved-profile-default.invalid" } }, setAsActive: false);
-            return new RpcFixture(path, store, registration, target, profile);
+            return new RpcFixture(path, store, registration, target, profile, customApis);
         }
         public void AssertTargetUsedOnce() => _daemon.Verify(p => p.GetOrCreateServiceProviderAsync(It.IsAny<IReadOnlyList<string>>(), It.IsAny<string>(), It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>()), Times.Once);
         public void AssertNoProfileSaved() => Assert.False(File.Exists(_path));
