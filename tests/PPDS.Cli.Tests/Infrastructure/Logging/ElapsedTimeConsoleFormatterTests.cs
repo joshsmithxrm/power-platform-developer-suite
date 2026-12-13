@@ -180,6 +180,63 @@ public class ElapsedTimeConsoleFormatterTests
         Assert.Matches(@"(?m)^\s+at\s", writer.ToString());
     }
 
+    [Fact]
+    public void Write_KeepsEveryAggregateBranchAndItsCauses_OnOneLine_WithoutStackTrace()
+    {
+        OperationClock.Start();
+        var formatter = new ElapsedTimeConsoleFormatter();
+        using var writer = new StringWriter();
+
+        // Concurrent work fails with one branch per failed item; each branch has its own cause.
+        var first = Thrown(new InvalidOperationException(
+            "First branch failed",
+            Thrown(new TimeoutException("First cause"))));
+        var later = Thrown(new PPDS.Cli.Infrastructure.Errors.PpdsException(
+            "Later.Code",
+            "Later line one\nlater line two",
+            Thrown(new ArgumentException("Cause line one\r\ncause line two"))));
+        var aggregate = Thrown(new AggregateException("Parallel work failed", first, later));
+
+        formatter.Write(ErrorEntry(aggregate), null, writer);
+        var output = writer.ToString();
+        var lines = output.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+
+        // The log line itself, then the exception summary: exactly one line for the whole tree.
+        Assert.Equal(2, lines.Length);
+        Assert.StartsWith("  System.AggregateException: Parallel work failed", lines[1], StringComparison.Ordinal);
+        Assert.EndsWith(
+            " ---> System.InvalidOperationException: First branch failed ---> System.TimeoutException: First cause" +
+            " ---> Later.Code: Later line one later line two ---> System.ArgumentException: Cause line one cause line two",
+            lines[1],
+            StringComparison.Ordinal);
+        Assert.DoesNotContain('\r', lines[1]);
+        Assert.DoesNotContain('\n', lines[1]);
+        Assert.DoesNotMatch(@"(?m)^\s+at\s", output);
+    }
+
+    [Fact]
+    public void Write_WritesAnAggregateExactlyAsToString_WhenStackTraceIsAskedFor()
+    {
+        OperationClock.Start();
+        var formatter = new ElapsedTimeConsoleFormatter { IncludeStackTrace = true };
+        using var writer = new StringWriter();
+
+        // Never thrown, so the expected text has no machine-dependent stack frames.
+        var aggregate = new AggregateException(
+            "Parallel work failed",
+            new InvalidOperationException("First branch failed", new TimeoutException("First cause")),
+            new PPDS.Cli.Infrastructure.Errors.PpdsException(
+                "Later.Code",
+                "Later line one\nlater line two",
+                new ArgumentException("Cause line one\r\ncause line two")));
+
+        formatter.Write(ErrorEntry(aggregate), null, writer);
+        var output = writer.ToString();
+        var exceptionStart = output.IndexOf(Environment.NewLine, StringComparison.Ordinal) + Environment.NewLine.Length;
+
+        Assert.Equal(aggregate.ToString() + Environment.NewLine, output.Substring(exceptionStart));
+    }
+
     private static Exception Thrown(Exception exception)
     {
         try

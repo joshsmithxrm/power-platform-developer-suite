@@ -89,17 +89,34 @@ public sealed class ElapsedTimeConsoleFormatter : ConsoleFormatter
     }
 
     /// <summary>
-    /// One line naming the failure and each inner exception by error code (or exception type) and
+    /// One line naming the failure and each inner exception (every branch of an aggregate, depth-first,
+    /// each followed by its own causes) by error code (or exception type) and
     /// message, joined by " ---> " as in <see cref="Exception.ToString"/>; no stack frames.
     /// </summary>
     private static string DescribeWithoutStackTrace(Exception exception)
     {
         var parts = new List<string>();
-        for (var current = exception; current != null; current = current.InnerException)
+        var pending = new Stack<Exception>();
+        pending.Push(exception);
+        while (pending.TryPop(out var current))
         {
             parts.Add(current is PpdsException ppds
                 ? $"{ppds.ErrorCode}: {OnOneLine(ppds.UserMessage)}"
                 : $"{current.GetType().FullName}: {OnOneLine(current.Message)}");
+
+            if (current is AggregateException aggregate)
+            {
+                // Pushed in reverse so branches are written in order. An exception shared by several
+                // branches is written under each of them, as Exception.ToString() does.
+                for (var i = aggregate.InnerExceptions.Count - 1; i >= 0; i--)
+                {
+                    pending.Push(aggregate.InnerExceptions[i]);
+                }
+            }
+            else if (current.InnerException is { } inner)
+            {
+                pending.Push(inner);
+            }
         }
 
         return "  " + string.Join(" ---> ", parts);
