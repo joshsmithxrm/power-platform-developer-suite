@@ -30,7 +30,9 @@ MAX_FILES = 1_000
 GIT_TIMEOUT_SECONDS = 60
 
 SHA = re.compile(r"[0-9a-f]{40}")
-RAW_ENTRY = re.compile(rb":([0-7]{6}) ([0-7]{6}) [0-9a-f]{40} [0-9a-f]{40} ([A-Z])\d*")
+# Plain additions and modifications never carry a similarity score.
+RAW_ENTRY = re.compile(rb":([0-7]{6}) ([0-7]{6}) ([0-9a-f]{40}) ([0-9a-f]{40}) ([A-Z])")
+NULL_BLOB = b"0" * 40
 
 # (old mode, new mode, status): content edits and additions of regular files.
 # Deletions, renames (delete + add), links, submodules and mode changes are not here.
@@ -44,30 +46,56 @@ DIRS = rb"(?:\w[\w-]*/)*"
 NAME = rb"\w[\w-]*"
 DOTTED_NAME = NAME + rb"(?:\.[\w-]+)*"
 
+# Add a project only after confirming the existing path filters cover it.
+PROJECT = rb"PPDS\.(?:Cli|Mcp|Query|Auth|Dataverse|Migration|Plugins|Analyzers)"
+PACKAGE = rb"(?:" + PROJECT + rb"|PPDS\.Extension)"
+
 FAST_PATH = re.compile(
     b"|".join(
         (
             rb"README\.md",
             rb"CHANGELOG\.md",
             rb"docs/" + DOTTED_NAME + rb"\.md",
+            # path_kind first rejects specs named in POLICY_SPEC_WORDS.
+            rb"specs/" + DOTTED_NAME + rb"\.md",
+            rb"src/" + PACKAGE + rb"/(?:README|CHANGELOG)\.md",
             # Other dotted names, such as vitest.config.ts, are deliberately unknown.
             rb"src/PPDS\.Extension/src/" + DIRS + NAME + rb"(?:(?:\.(?:test|spec))?\.ts|\.css)",
         )
     )
 )
 
-# Add a project only after confirming the existing path filters cover it.
-PROJECT = rb"PPDS\.(?:Cli|Mcp|Query)"
+# Only .cs files are guaranteed to match the existing .NET code filters. Other
+# test inputs, such as .json or .sql fixtures, are deliberately unknown.
 CSHARP_PATH = re.compile(
     b"|".join(
         (
             rb"src/" + PROJECT + rb"/" + DIRS + DOTTED_NAME + rb"\.cs",
             rb"tests/" + PROJECT + rb"\.Tests/" + DIRS + DOTTED_NAME + rb"\.cs",
-            rb"tests/" + PROJECT + rb"\.Tests/" + DIRS + rb"(?:Fixtures|TestData)/"
-            + DIRS + DOTTED_NAME + rb"\.(?:json|sql|txt|csv|xml)",
         )
     )
 )
+
+# Specs for CI gates, agent policy and environment hook safety describe enforced
+# behavior, so a spec with any of these words in its name forces full CI.
+POLICY_SPEC_WORDS = {
+    b"ci",
+    b"gate",
+    b"gates",
+    b"agent",
+    b"agents",
+    b"claude",
+    b"policy",
+    b"policies",
+    b"hook",
+    b"hooks",
+    b"safety",
+    b"guard",
+    b"guards",
+    b"enforcement",
+    b"workflow",
+    b"workflows",
+}
 
 # Dependency, toolchain and build-output names are never ordinary inputs.
 BLOCKED_SEGMENTS = {
@@ -166,14 +194,26 @@ def parse_diff(raw: bytes) -> list[bytes]:
         match = RAW_ENTRY.fullmatch(meta)
         if not match or not path:
             raise ForceFull("malformed_diff")
-        if match.groups() not in PLAIN_EDITS:
+        old_mode, new_mode, old_blob, new_blob, status = match.groups()
+        if (old_mode, new_mode, status) not in PLAIN_EDITS:
             raise ForceFull("non_plain_edit")
+        # Only an addition lacks an old blob, and a modification must change the blob.
+        if (
+            (old_blob == NULL_BLOB) != (status == b"A")
+            or new_blob == NULL_BLOB
+            or old_blob == new_blob
+        ):
+            raise ForceFull("malformed_diff")
         paths.append(path)
     return paths
 
 
 def path_kind(path: bytes) -> str:
     if BLOCKED_SEGMENTS.intersection(path.lower().split(b"/")):
+        return "unknown"
+    if path.startswith(b"specs/") and POLICY_SPEC_WORDS.intersection(
+        re.split(rb"[/._-]+", path.lower())
+    ):
         return "unknown"
     if FAST_PATH.fullmatch(path):
         return "fast"

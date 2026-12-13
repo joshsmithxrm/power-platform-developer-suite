@@ -97,8 +97,18 @@ def repo(tmp_path):
     return Repo(tmp_path)
 
 
-def entry(path=b"docs/guide.md", old=b"100644", new=b"100644", status=b"M"):
-    return b":%s %s %s %s %s\0%s\0" % (old, new, b"1" * 40, b"2" * 40, status, path)
+ZERO_BLOB = b"0" * 40
+OLD_BLOB = b"ce013625030ba8dba906f756967f9e9ca394464a"
+NEW_BLOB = b"3b18e512dba79e4c8300dd08aeb37f8e728b8dad"
+
+
+def entry(path=b"docs/guide.md", old=b"100644", new=b"100644", status=b"M",
+          old_blob=OLD_BLOB, new_blob=NEW_BLOB):
+    return b":%s %s %s %s %s\0%s\0" % (old, new, old_blob, new_blob, status, path)
+
+
+def addition(path=b"docs/guide.md", status=b"A", old_blob=ZERO_BLOB, new_blob=NEW_BLOB):
+    return entry(path, old=b"000000", status=status, old_blob=old_blob, new_blob=new_blob)
 
 
 # Path classification
@@ -113,6 +123,11 @@ def entry(path=b"docs/guide.md", old=b"100644", new=b"100644", status=b"M"):
     b"src/PPDS.Extension/src/panels/styles/main.css",
     b"src/PPDS.Extension/src/__tests__/fixtures/sample.ts",
     b"src/PPDS.Extension/src/panels/query.test.ts",
+    b"src/PPDS.Extension/README.md",
+    b"src/PPDS.Extension/CHANGELOG.md",
+    b"specs/query-engine.md",
+    b"specs/release-1.2.md",
+    b"specs/environment-variables.md",
 ])
 def test_fast_paths(path):
     assert ci_impact.path_kind(path) == "fast"
@@ -123,12 +138,20 @@ def test_fast_paths(path):
     b"src/PPDS.Query/Parsing/Parser.Select.cs",
     b"src/PPDS.Mcp/Tools/QueryTool.cs",
     b"tests/PPDS.Cli.Tests/Commands/QueryTests.cs",
-    b"tests/PPDS.Cli.Tests/Fixtures/output.json",
-    b"tests/PPDS.Query.Tests/TestData/joins/left.sql",
-    b"tests/PPDS.Mcp.Tests/Fixtures/response.json",
+    b"tests/PPDS.Cli.Tests/Fixtures/SampleCommand.cs",
 ])
 def test_known_csharp_paths(path):
     assert ci_impact.path_kind(path) == "csharp"
+
+
+@pytest.mark.parametrize("project", [
+    b"Cli", b"Mcp", b"Query", b"Auth", b"Dataverse", b"Migration", b"Plugins", b"Analyzers",
+])
+def test_every_csharp_project(project):
+    for path in (b"src/PPDS.%s/Core/Thing.cs", b"tests/PPDS.%s.Tests/Core/ThingTests.cs"):
+        assert ci_impact.path_kind(path % project) == "csharp"
+    for path in (b"src/PPDS.%s/README.md", b"src/PPDS.%s/CHANGELOG.md"):
+        assert ci_impact.path_kind(path % project) == "fast"
 
 
 @pytest.mark.parametrize("path", [
@@ -152,6 +175,42 @@ def test_known_csharp_paths(path):
     b"tests/PPDS.Cli.Tests/settings.json",
     b"src/PPDS.Cli/obj/Generated.cs",
     b"src/PPDS.Unlisted/Thing.cs",
+    b"src/PPDS.Extension/Thing.cs",
+    b"tests/PPDS.Extension.Tests/ThingTests.cs",
+    b"tests/PPDS.Unlisted.Tests/ThingTests.cs",
+    # Fixture inputs do not match the .NET code filters
+    b"tests/PPDS.Cli.Tests/Fixtures/output.json",
+    b"tests/PPDS.Query.Tests/TestData/joins/left.sql",
+    b"tests/PPDS.Mcp.Tests/Fixtures/response.json",
+    b"tests/PPDS.Migration.Tests/TestData/schema.xml",
+    b"tests/PPDS.Migration.Tests/TestData/rows.csv",
+    b"tests/PPDS.Auth.Tests/Fixtures/token.txt",
+    # Markdown outside the recognized prose locations
+    b"CLAUDE.md",
+    b"src/README.md",
+    b"src/PPDS.Unlisted/README.md",
+    b"src/PPDS.CliX/README.md",
+    b"src/PPDSxCli/README.md",
+    b"src/PPDS.Cli/readme.md",
+    b"src/PPDS.Cli/NOTES.md",
+    b"src/PPDS.Cli/Commands/README.md",
+    b"src/PPDS.Cli/README.md\n",
+    b"src/PPDS.Analyzers/AnalyzerReleases.Shipped.md",
+    b"src/PPDS.Extension/CLAUDE.md",
+    b"tests/PPDS.Cli.Tests/README.md",
+    b"specs/nested/query.md",
+    b"specs/query.json",
+    b"specs/.hidden.md",
+    b"specs/../README.md",
+    # Specs describing enforced CI, agent or hook behavior
+    b"specs/ci-gate.md",
+    b"specs/CI.md",
+    b"specs/merge_gates.md",
+    b"specs/agent-policy.md",
+    b"specs/AGENTS.md",
+    b"specs/environment-hook-safety.md",
+    b"specs/env.hooks.md",
+    b"specs/workflow-enforcement.md",
     # Lookalikes, escapes and odd names
     b"docs/nested/guide.md",
     b"docs/guide.md.py",
@@ -192,6 +251,14 @@ def test_unknown_paths(path):
     (entry(new=b"120000", status=b"T"), "non_plain_edit"),
     (entry(new=b"100755"), "non_plain_edit"),
     (entry(old=b"000000", new=b"160000", status=b"A"), "non_plain_edit"),
+    (entry(status=b"M999"), "malformed_diff"),
+    (addition(status=b"A999"), "malformed_diff"),
+    (entry(old_blob=ZERO_BLOB), "malformed_diff"),
+    (entry(new_blob=ZERO_BLOB), "malformed_diff"),
+    (entry(old_blob=ZERO_BLOB, new_blob=ZERO_BLOB), "malformed_diff"),
+    (entry(new_blob=OLD_BLOB), "malformed_diff"),
+    (addition(old_blob=OLD_BLOB), "malformed_diff"),
+    (addition(new_blob=ZERO_BLOB), "malformed_diff"),
     (entry() + entry(path=b"mystery.bin"), "unrecognized_path"),
     (entry() * (ci_impact.MAX_FILES + 1), "too_many_files"),
 ])
@@ -199,6 +266,20 @@ def test_rejected_diffs(raw, reason):
     with pytest.raises(ci_impact.ForceFull) as caught:
         ci_impact.classify(raw)
     assert caught.value.reason == reason
+
+
+@pytest.mark.parametrize("raw, paths, decision", [
+    (entry(), [b"docs/guide.md"], ci_impact.FAST),
+    (addition(), [b"docs/guide.md"], ci_impact.FAST),
+    (
+        addition(path=b"src/PPDS.Auth/Token.cs") + entry(path=b"src/PPDS.Auth/CHANGELOG.md"),
+        [b"src/PPDS.Auth/Token.cs", b"src/PPDS.Auth/CHANGELOG.md"],
+        ci_impact.KNOWN,
+    ),
+])
+def test_accepted_diffs(raw, paths, decision):
+    assert ci_impact.parse_diff(raw) == paths
+    assert ci_impact.classify(raw) == decision
 
 
 def test_oversize_git_output(repo, monkeypatch):
@@ -228,6 +309,14 @@ def test_unexpected_error_forces_full(monkeypatch, capsys):
     ({EXTENSION: "edit\n", "README.md": "edit\n"}, FAST),
     ({CSHARP: "edit\n"}, KNOWN),
     ({CSHARP: "edit\n", DOC: "edit\n", EXTENSION: "edit\n"}, KNOWN),
+    ({EXTENSION: "edit\n", "src/PPDS.Extension/CHANGELOG.md": "notes\n"}, FAST),
+    ({CSHARP: "edit\n", "src/PPDS.Cli/CHANGELOG.md": "notes\n",
+      "src/PPDS.Cli/README.md": "notes\n", "specs/query-engine.md": "spec\n"}, KNOWN),
+    ({"tests/PPDS.Auth.Tests/TokenTests.cs": "test\n"}, KNOWN),
+    ({CSHARP: "edit\n", "tests/PPDS.Cli.Tests/Fixtures/output.json": "{}\n"}, FULL),
+    ({EXTENSION: "edit\n", "src/PPDS.Extension/CHANGELOG.md": "notes\n",
+      "src/PPDS.Extension/package.json": "{}\n"}, FULL),
+    ({EXTENSION: "edit\n", "specs/ci-gate.md": "spec\n"}, FULL),
     ({PROPS: "<Project></Project>\n"}, FULL),
     ({DOC: "edit\n", "mystery.bin": "x\n"}, FULL),
     ({}, FULL),
