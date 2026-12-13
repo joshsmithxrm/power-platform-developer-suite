@@ -280,3 +280,24 @@ By class; these are limits of a text-reading guard, written here so that nobody 
 6. A hook input with no parseable command and no mention of a guarded program is passed.
 7. Oracle: up to two PowerShell-only failures that one fresh re-run does not reproduce are tolerated (`MAX_UNCONFIRMED`); the suite runs the launcher as `python launcher`, not through the registered shell line (the unit tests in `tests/hooks/test_shakedown_safety_launcher.py` do that).
 
+
+## CI shards
+
+`args_report` and `shell_report` take most of the Python suite's time, so CI may run the suite as
+three shards on separate runners. `PPDS_TEST_SHARD` selects one (`tests/ci_shard.py`):
+
+* `args`: every test that uses `args_report`;
+* `shell`: every test that uses `shell_report`;
+* `rest`: every other test, so a new test is never left out.
+
+Unset, the full suite runs. The CI contract is therefore either one full pytest run, or three disjoint,
+exhaustive runs under one required gate. Corpus sizes, seeds, modes, timeouts and limits are the same
+in both cases.
+
+A shard is refused unless the command is exactly `python -m pytest tests/ -q` (or the same with
+`--collect-only`, to list a shard), `PPDS_DIFF_REQUIRE=1` is set, and `workflow-tests.yml` runs all
+three shards under the gate. Each green shard reports a digest of the whole partition, and the gate
+fails when a shard is missing, not successful, or split a different suite.
+
+A test that asks for one of the two fixtures with `request.getfixturevalue` must take the fixture's
+name as a test parameter. Otherwise it lands in `rest` and fails there.
