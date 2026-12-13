@@ -1,6 +1,7 @@
 using System.CommandLine;
 using PPDS.Cli.Commands.Publish;
 using PPDS.Cli.Infrastructure;
+using PPDS.Cli.Infrastructure.InputRules;
 
 namespace PPDS.Cli.Commands.WebResources;
 
@@ -11,11 +12,11 @@ public static class PublishAliasCommand
 {
     public static Command Create()
     {
-        var namesArgument = new Argument<string[]>("names")
+        var namesArgument = RecordIdValues.IdOrName(new Argument<string[]>("names")
         {
             Description = "Web resource names, partial names, or GUIDs to publish",
             Arity = ArgumentArity.ZeroOrMore
-        };
+        });
 
         var solutionOption = new Option<string?>("--solution", "-s")
         {

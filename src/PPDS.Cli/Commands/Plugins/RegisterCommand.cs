@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Plugins.Models;
 using PPDS.Cli.Plugins.Registration;
@@ -613,10 +614,10 @@ public static class RegisterCommand
 
     private static Command CreateImageCommand()
     {
-        var stepArgument = new Argument<string>("step")
+        var stepArgument = RecordIdValues.IdOrName(new Argument<string>("step")
         {
             Description = "Step name or GUID to attach the image to"
-        };
+        });
 
         var nameOption = new Option<string>("--name")
         {

@@ -4,7 +4,8 @@ Every command path of the CLI's real root command (from the parse oracle's ``tre
 the argument shapes that decide what runs and what binds: options before and after the subcommand,
 each value delimiter (space, ``=``, ``:``), aliases, a value option followed by a flag (the flag is
 swallowed as the value), flags with attached values, bundled short options, ``--`` in the middle,
-response-file tokens, no arguments at all, help flags in every position; for ``query sql`` a corpus
+response-file tokens, no arguments at all, help flags in every position, a damaged spelling of each
+record id a command path requires (the CLI refuses it before running); for ``query sql`` a corpus
 of statement texts; for the switch command and target options, listed and unlisted names. The MCP
 server gets the same treatment over its own options.
 
@@ -160,6 +161,13 @@ _VALIDATOR_HINTS = (
 )
 _ONE_OF = re.compile(r"Must be one of:\s*(?:\n\t)?'?([A-Za-z0-9_.-]+)")
 _BAD_VALUE = re.compile(r"(?:Argument|Invalid type) '([^']*)'")
+# The CLI's record id rule (#1949): an option or argument that takes a record id is text, and the parser
+# refuses a value that is not exactly an id ("<name>: '<value>' is not a record id; ...", or "... would
+# be read as a different record id; ..." where a name is also accepted).
+GOOD_ID = "00000000-0000-0000-0000-000000000001"
+# The same id with a '+' in its first block: .NET's GUID parser reads it as GOOD_ID, the CLI refuses it.
+DAMAGED_ID = "+0000000-0000-0000-0000-000000000001"
+_NOT_A_RECORD_ID = re.compile(r"^(\S+): '([^']*)' (?:is not a record id|would be read as a different record id)")
 
 
 def _argument_value(c: dict) -> str:
@@ -167,11 +175,13 @@ def _argument_value(c: dict) -> str:
     a = args[0] if args else {}
     if a.get("enum"):
         return a["enum"][0]
-    return {"Guid": "00000000-0000-0000-0000-000000000001", "FileInfo": "f.txt", "Int32": "1"}.get(a.get("type"), "x1")
+    return {"Guid": GOOD_ID, "FileInfo": "f.txt", "Int32": "1"}.get(a.get("type"), "x1")
 
 
-def complete(oracle, path: list, extra: list, rng: random.Random, tree: Tree) -> list:
-    """Add what the real parser says is required, so the vector actually runs (up to 8 rounds)."""
+def complete(oracle, path: list, extra: list, rng: random.Random, tree: Tree, ids: list | None = None) -> list:
+    """Add what the real parser says is required, so the vector actually runs (up to 8 rounds).
+    A value the parser refuses as not a record id is replaced by a well-formed id; its position is
+    appended to ``ids`` when given."""
     argv = list(path) + list(extra)
     for _ in range(8):
         t = oracle.cli(argv)
@@ -182,7 +192,19 @@ def complete(oracle, path: list, extra: list, rng: random.Random, tree: Tree) ->
         for e in errs:
             m = _REQ_OPT.search(e)
             hint = next((h for key, h in _VALIDATOR_HINTS if key in e), None)
-            if m:
+            not_id = _NOT_A_RECORD_ID.search(e)
+            if not_id:
+                name, bad = not_id.group(1), not_id.group(2)
+                # the value after the option the message names; for an argument, the first such word
+                at = [i + 1 for i in range(len(path), len(argv) - 1) if argv[i] == name and argv[i + 1] == bad]
+                for i in at or range(len(path), len(argv)):
+                    if argv[i] == bad:
+                        argv[i] = GOOD_ID
+                        if ids is not None:
+                            ids.append(i)
+                        changed = True
+                        break
+            elif m:
                 opt = tree.option(path, m.group(1)) or {"name": m.group(1), "type": "String", "max": 1}
                 argv += [opt["name"]] + _value_for(opt, rng)
                 changed = True
@@ -192,7 +214,7 @@ def complete(oracle, path: list, extra: list, rng: random.Random, tree: Tree) ->
             elif "Cannot parse argument" in e and "System.Guid" in e:
                 bad = re.search(r"argument '([^']*)'", e).group(1)
                 if bad in argv:
-                    argv[argv.index(bad)] = "00000000-0000-0000-0000-000000000001"
+                    argv[argv.index(bad)] = GOOD_ID
                     changed = True
             elif _ONE_OF.search(e) and _BAD_VALUE.search(e):
                 bad, good = _BAD_VALUE.search(e).group(1), _ONE_OF.search(e).group(1)
@@ -241,9 +263,14 @@ def generate(oracle, size: int, seed: int) -> list:
     base = {}
     for c in tree.runnable:
         path = c["path"]
-        argv = complete(oracle, path, [], rng, tree)
+        ids: list = []
+        argv = complete(oracle, path, [], rng, tree, ids)
         base[tuple(path)] = argv
         add(argv, "path")
+        # each record id the parser asked for, damaged: the CLI refuses the vector before it runs
+        for i in ids:
+            if i < len(argv) and argv[i] == GOOD_ID:
+                cases.append(Case("ppds", argv[:i] + [DAMAGED_ID] + argv[i + 1:], "record-id-damaged", ("ppds",)))
         # help flag at every position (and as a token glued to the last one)
         for i in range(1, len(argv) + 1):
             if rng.random() < 0.35 or i == len(argv):
@@ -447,7 +474,7 @@ def generate(oracle, size: int, seed: int) -> list:
 
 # Shapes kept whole when a smaller corpus is asked for; every other shape is sampled in proportion.
 _ALWAYS = ("bare", "root-flag", "switch", "response-file", "sql-elsewhere", "command-alias", "path", "auth-select",
-           "sql-implicit-exec", "conditional-write", "response-file-after-read")
+           "sql-implicit-exec", "conditional-write", "response-file-after-read", "record-id-damaged")
 
 
 def _sample(cases: list, size: int, rng: random.Random) -> list:

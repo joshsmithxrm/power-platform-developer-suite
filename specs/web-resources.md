@@ -140,7 +140,7 @@ Browse, view, edit, and publish web resources. Features a FileSystemProvider for
 
 All commands that accept a web resource identifier use shared resolution logic:
 
-1. **GUID** — if the argument parses as a GUID, look up directly by ID
+1. **GUID** — if the argument is exactly a record id (8-4-4-4-12 hexadecimal digits, optionally in one pair of braces), look up directly by ID; a value that .NET's GUID parser would read as an id without being exactly one (the 32-digit form, parentheses, `+` or `0x` inside a block, surrounding white space, all zeros) is refused before the command runs, with exit code 3 (#1949)
 2. **Exact name** — query for a resource whose `name` matches exactly
 3. **Partial match** — query for resources whose `name` ends with the argument (e.g., `app.js` matches `new_/scripts/app.js`)
 

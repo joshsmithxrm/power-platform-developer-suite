@@ -31,6 +31,7 @@ using PPDS.Cli.Commands.Users;
 using PPDS.Cli.Commands;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Services.UpdateCheck;
 using PPDS.Cli.Commands.Logs;
 using PPDS.Dataverse.Diagnostics;
@@ -110,7 +111,7 @@ public static class Program
             CommandAliasDeprecation.WarnIfDeprecatedAliasUsed(parseResult);
             EnvironmentAliasPolicy.WarnIfDeprecatedEntityAliasUsed(parseResult);
 
-            return await parseResult.InvokeAsync();
+            return await InvokeAsync(parseResult);
         }
         catch (OperationCanceledException)
         {
@@ -138,6 +139,13 @@ public static class Program
         }
         // ────────────────────────────────────────────────────────────────────────────────
     }
+
+    /// <summary>
+    /// Runs a parsed command line. A value refused by an option value rule (a damaged record id, #1949) ends the run
+    /// with <see cref="ExitCodes.InvalidArguments"/> before any command action runs.
+    /// </summary>
+    internal static async Task<int> InvokeAsync(ParseResult parseResult)
+        => OptionValueRules.Refusal(parseResult) ?? await parseResult.InvokeAsync();
 
     /// <summary>Constructs the command tree without invoking startup or command actions.</summary>
     internal static RootCommand CreateRootCommand(bool includeInternal) =>
