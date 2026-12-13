@@ -24,7 +24,20 @@ def failures(needs: dict) -> list[str]:
             errors.append(f"{job}: required suite did not succeed ({result})")
         elif selected == "false" and result not in ("skipped", "success"):
             errors.append(f"{job}: unexpected result for an unneeded suite ({result})")
-    return errors
+    return errors + python_errors(outputs, needs.get("python-tests", {}))
+
+
+def python_errors(outputs: dict, python: dict) -> list[str]:
+    """The Python suite must prove that it ran exactly what was selected, not only that it is green."""
+    skip_bulk = outputs.get("skip_bulk")
+    if skip_bulk not in ("true", "false"):
+        return [f"python-tests: missing or invalid bulk selection ({skip_bulk!r})"]
+    if outputs.get("python") != "true":
+        return [] if skip_bulk == "true" else ["python-tests: the bulk tests are needed, but the suite is not selected"]
+    expected = "reduced" if skip_bulk == "true" else "full"
+    evidence = (python.get("outputs") or {}).get("evidence")
+    return [] if evidence == expected else [
+        f"python-tests: completion evidence is {evidence!r}, expected {expected!r}"]
 
 
 def main() -> int:

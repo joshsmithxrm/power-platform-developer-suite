@@ -13,13 +13,15 @@ spec.loader.exec_module(gate)
 
 
 def needs(selected="true", result="success"):
+    skip_bulk = "true" if selected == "false" else "false"  # The bulk tests need the Python suite.
     return {
-        "changes": {"result": "success", "outputs": {"code": "false", "extraction": "false", "python": selected}},
+        "changes": {"result": "success", "outputs": {"code": "false", "extraction": "false", "python": selected,
+                                                     "skip_bulk": skip_bulk}},
         "test": {"result": "skipped"},
         "test-linux": {"result": "skipped"},
         "single-file-extraction": {"result": "skipped"},
         "vsix-artifacts": {"result": "skipped"},
-        "python-tests": {"result": result},
+        "python-tests": {"result": result, "outputs": {"evidence": "full"} if selected == "true" else {}},
     }
 
 
@@ -33,6 +35,34 @@ def needs(selected="true", result="success"):
 ])
 def test_suite_truth_table(selected, result, passes):
     assert (not gate.failures(needs(selected, result))) == passes
+
+
+@pytest.mark.parametrize("python,skip_bulk,evidence,passes", [
+    ("true", "false", "full", True), ("true", "true", "reduced", True),
+    ("true", "false", "reduced", False),  # The bulk tests were needed, but were left out.
+    ("true", "true", "full", False), ("true", "false", "", False), ("true", "false", None, False),
+    ("true", "true", None, False), ("true", None, "full", False), ("true", "", "reduced", False),
+    ("true", "True", "reduced", False),
+    ("false", "true", None, True), ("false", "false", None, False), ("false", None, None, False),
+])
+def test_python_suite_must_prove_that_it_ran_what_was_selected(python, skip_bulk, evidence, passes):
+    payload = needs(python, "success" if python == "true" else "skipped")
+    payload["changes"]["outputs"]["skip_bulk"] = skip_bulk
+    payload["python-tests"]["outputs"] = {} if evidence is None else {"evidence": evidence}
+    assert (not gate.failures(payload)) == passes
+
+
+@pytest.mark.parametrize("result", ["failure", "cancelled", "skipped", "missing"])
+def test_evidence_does_not_replace_the_result(result):
+    assert gate.failures(needs("true", result))
+
+
+def test_missing_python_job_or_outputs_fail():
+    payload = needs()
+    del payload["python-tests"]["outputs"]
+    assert gate.failures(payload)
+    del payload["python-tests"]
+    assert gate.failures(payload)
 
 
 @pytest.mark.parametrize("result", ["failure", "cancelled", "skipped", None])
@@ -111,6 +141,7 @@ def test_reusable_python_suite_feeds_always_reporting_gate():
     assert "pull_request" not in called_triggers
     assert "push" not in called_triggers
     assert "concurrency" not in called
+    # tests/ci/test_ci_shard.py checks the shards and their gate.
     assert any(step.get("run") == "python -m pytest tests/ -q"
                for step in called["jobs"]["workflow-tests"]["steps"])
     # The Windows job must keep existing and keep failing (not skipping) without its tools.
