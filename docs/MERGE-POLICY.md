@@ -70,11 +70,9 @@ category when its diff changes anything the category names, in any way, comments
 included. The one exception is in category 7: a change only to help text or a description that does
 not say whether a write happens or is confirmed.
 
-1. **Workflows and the rest of `.github/`.** This covers workflows, composite actions,
-   `dependabot.yml`, and the pull request and issue templates. The agents' account cannot push
-   anything under `.github/workflows/`. An agent prepares such a change as a patch file
-   (`git format-patch`) for the maintainer to push. If a push is refused for this reason, the agent
-   stops there and does not look for another way.
+1. **Repository configuration.** This covers files under `.github/`, including composite actions,
+   `dependabot.yml`, and issue and pull request templates. For pull requests into `develop`, this
+   category excludes `.github/workflows/`.
 2. **Agent rules, settings and hooks.** This covers everything under `.claude/`, plus `AGENTS.md`,
    `CLAUDE.md`, `CONTRIBUTING.md`, `docs/MERGE-POLICY.md`, `docs/MAINTAINER-SESSION-RULES.md`,
    `docs/CONTRIBUTOR-LIFECYCLE.md` and `specs/test-gates.md`.
@@ -85,7 +83,7 @@ not say whether a write happens or is confirmed.
    - the plugin key files: `src/PPDS.Plugins/PPDS.Plugins.PublicKey` and any `.snk` file;
    - the properties `SignAssembly`, `PublicSign`, `DelaySign` and `AssemblyOriginatorKeyFile` in any
      `.csproj`, `.props` or `.targets` file;
-   - the signing workflows and scripts, which categories 1 and 3 already cover.
+   - the signing workflows and scripts.
 5. **Sign-in and crypto code.** This covers `src/PPDS.Auth/`. Code elsewhere that encrypts,
    decrypts or stores credentials or tokens has no folder of its own. Whether a change to it is in
    this category is not clear, so it is maintainer first under the rule at the top of this section.
