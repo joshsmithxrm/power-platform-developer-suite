@@ -402,6 +402,20 @@ export function describeCancelledConfirmedError(error: unknown, note?: string): 
     return `${first}\n${errorReason(error)}`;
 }
 
+/**
+ * Text for a confirmed request whose result arrived but is not shown, because a newer execution,
+ * a target change or a closed panel took its place. The outcome is still stated, so a write that
+ * ran is never dropped without a word: the affected count, the failed rows with their reason, or
+ * that the daemon reported it did not succeed. `note` says why the result is not shown.
+ */
+export function describeUnshownConfirmedResult(result: QueryResultResponse, note: string): string {
+    const failure = describeDmlFailure(result, { confirmedDml: true });
+    if (failure) return `The confirmed statement ran with failures. ${note}\n${failure}\nCheck the data before running it again.`;
+    if (result.success === false) return `The daemon reported that the confirmed statement did not succeed. ${note} Check the data before running it again.`;
+    const affected = dmlCounts(result, true).affected;
+    return `The confirmed statement completed${affected !== undefined ? `: ${affected} row(s) affected` : ''}. ${note}`;
+}
+
 /** Opens the full statement and runs the review prompt; `continue` means show the modal again with Execute. */
 async function openAndReview(statement: string, name: string, signal: AbortSignal | undefined): Promise<DmlConfirmation | 'continue'> {
     let opened: 'read-only' | 'copy';

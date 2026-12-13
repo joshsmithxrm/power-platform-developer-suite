@@ -1,5 +1,3 @@
-using System.Diagnostics;
-using System.Reflection;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using PPDS.Auth.Profiles;
@@ -98,12 +96,20 @@ public sealed class StdoutCarriesOnlyDataTests
     [Fact]
     public async Task Debug_LogLinesGoToStderr_WithAStackTrace_AndARunningElapsedStamp()
     {
-        // Put the process-wide clock back in its never-started state, so the stamp check below
-        // cannot pass because some earlier test started it: the command itself must start it.
-        ResetOperationClockToNeverStarted();
-        Assert.Equal(TimeSpan.Zero, OperationClock.Elapsed);
+        string stdout, stderr;
+        try
+        {
+            // Put the process-wide clock back in its never-started state, so the stamp check below
+            // cannot pass because some earlier test started it: the command itself must start it.
+            OperationClock.UseTimeProvider(new SteppingTimeProvider());
+            Assert.Equal(TimeSpan.Zero, OperationClock.Elapsed);
 
-        var (_, stdout, stderr) = await RunWithFixtureProfile($"solutions list --environment {FixtureUrl} --debug");
+            (_, stdout, stderr) = await RunWithFixtureProfile($"solutions list --environment {FixtureUrl} --debug");
+        }
+        finally
+        {
+            OperationClock.UseTimeProvider(TimeProvider.System);
+        }
 
         Assert.DoesNotMatch(LogLine, stdout);
 
@@ -111,7 +117,7 @@ public sealed class StdoutCarriesOnlyDataTests
         Assert.Matches(new Regex(@"^\[\+\d{2,}:\d{2}:\d{2}\.\d{3}\] dbug: ", RegexOptions.Multiline), stderr);
         Assert.Matches(StackFrame, stderr);
 
-        // The elapsed-time stamp shows real elapsed time, not a clock that was never started.
+        // The elapsed-time stamp comes from a started clock; a clock that was never started stays at zero.
         var stamps = ElapsedStamp.Matches(stderr).Select(m => m.Groups[1].Value).ToList();
         Assert.NotEmpty(stamps);
         Assert.Contains(stamps, s => s != "00:00:00.000");
@@ -233,14 +239,16 @@ public sealed class StdoutCarriesOnlyDataTests
     }
 
     /// <summary>
-    /// Stops and zeroes the private stopwatch behind <see cref="OperationClock"/>, which has no public reset.
-    /// This class runs in a collection that is not run in parallel with any other, so no test races it.
+    /// Moves forward one second on every read, so a started <see cref="OperationClock"/> always shows
+    /// a nonzero elapsed time without depending on real time. Reads can come from several threads.
     /// </summary>
-    private static void ResetOperationClockToNeverStarted()
+    private sealed class SteppingTimeProvider : TimeProvider
     {
-        var field = typeof(OperationClock).GetField("Stopwatch", BindingFlags.NonPublic | BindingFlags.Static)
-            ?? throw new InvalidOperationException("OperationClock's private Stopwatch field was not found; update this test.");
-        ((Stopwatch)field.GetValue(null)!).Reset();
+        private long _ticks;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => Interlocked.Add(ref _ticks, TimeSpan.TicksPerSecond);
     }
 
     private static async Task<(int Exit, string Stdout, string Stderr)> RunWithFixtureProfile(string commandLine)

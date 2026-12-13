@@ -110,6 +110,43 @@ public sealed class FormsProtocolTests
         forms.Verify(f => f.ListAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    [Fact]
+    public async Task DefaultSession_RefusesFormWritesOverTheProtocol_NamingAllowWrites_AndStillPreviews()
+    {
+        // A server started with no arguments (#1786): the draft save and the publication are refused before any scope,
+        // so the form service, and with it Dataverse, is never reached. A dry run writes nothing and still runs.
+        var formId = Guid.NewGuid();
+        var hash = new string('a', 64);
+        var forms = new Mock<IFormService>(MockBehavior.Strict);
+        forms.Setup(f => f.AddFieldDraftAsync(It.Is<AddFieldDraftRequest>(r => r.DryRun), It.IsAny<IProgressReporter>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new FormAuthoringResult { EnvironmentUrl = "https://fixture.example.test", EntityLogicalName = "fixture_table",
+                FormId = formId, Status = "planned", DryRun = true });
+        await using var fixture = await Fixture.CreateAsync(forms.Object, McpSessionOptions.Parse([]));
+
+        foreach (var (name, arguments) in new (string, Dictionary<string, object?>)[]
+        {
+            ("ppds_forms_add_field", new() { ["entityLogicalName"] = "fixture_table", ["formId"] = formId, ["sectionId"] = Guid.NewGuid(),
+                ["fieldLogicalName"] = "fixture_value", ["expectedDraftHash"] = hash, ["confirmEnvironment"] = "https://fixture.example.test" }),
+            ("ppds_forms_publish", new() { ["entityLogicalName"] = "fixture_table", ["formId"] = formId, ["expectedDraftHash"] = hash,
+                ["confirmPublishEntity"] = "fixture_table", ["confirmEnvironment"] = "https://fixture.example.test" }),
+        })
+        {
+            var response = await fixture.Step($"the MCP response to '{name}'", t => fixture.Client.CallToolAsync(name, arguments, cancellationToken: t));
+            response.IsError.Should().BeTrue();
+            var text = JsonSerializer.Serialize(response);
+            text.Should().Contain("Environment.ReadOnly").And.Contain("--allow-writes");
+        }
+        fixture.ScopesCreated.Should().Be(0);
+
+        var preview = await fixture.CallAsync("ppds_forms_add_field", new()
+        {
+            ["entityLogicalName"] = "fixture_table", ["formId"] = formId, ["sectionId"] = Guid.NewGuid(),
+            ["fieldLogicalName"] = "fixture_value", ["expectedDraftHash"] = hash, ["dryRun"] = true
+        });
+        preview.Should().Contain("planned");
+        forms.Verify(f => f.AddFieldDraftAsync(It.Is<AddFieldDraftRequest>(r => !r.DryRun), It.IsAny<IProgressReporter>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     private sealed class InlineProgress(Action<ProgressNotificationValue> callback) : IProgress<ProgressNotificationValue>
     {
         public void Report(ProgressNotificationValue value) => callback(value);
@@ -129,16 +166,21 @@ public sealed class FormsProtocolTests
         public CancellationToken Token => _lifetime.Token;
         public Task<T> Step<T>(string awaiting, Func<CancellationToken, Task<T>> call) => HangBackstop.WaitAsync(call, awaiting);
         public Task<T> Step<T>(string awaiting, Func<CancellationToken, ValueTask<T>> call) => HangBackstop.WaitAsync(t => call(t).AsTask(), awaiting);
-        public static async Task<Fixture> CreateAsync(IFormService forms)
+        public int ScopesCreated;
+
+        // Writes are allowed unless the caller passes the options a server started without --allow-writes has (#1786).
+        public static async Task<Fixture> CreateAsync(IFormService forms, McpSessionOptions? options = null)
         {
             var f = new Fixture();
             Directory.CreateDirectory(f._directory);
             f._store = new(Path.Combine(f._directory, "profiles.json"));
             await f._store.SaveAsync(new() { ActiveProfileIndex = 1, Profiles = [new() { Index = 1, Name = "fixture", Environment = new() { Url = "https://fixture.example.test" } }] });
-            f._context = new(Mock.Of<IMcpConnectionPoolManager>(), f._store, Mock.Of<ISecureCredentialStore>(), new())
+            f._context = new(Mock.Of<IMcpConnectionPoolManager>(), f._store, Mock.Of<ISecureCredentialStore>(),
+                options ?? new McpSessionOptions { ReadOnly = false })
             {
                 ServiceProviderFactory = (_, target, _, _) =>
                 {
+                    Interlocked.Increment(ref f.ScopesCreated);
                     var confirmation = new Mock<IEnvironmentConfirmationService>();
                     confirmation.SetupGet(c => c.Context).Returns(target);
                     return new ServiceCollection().AddSingleton(forms).AddSingleton(confirmation.Object).BuildServiceProvider();

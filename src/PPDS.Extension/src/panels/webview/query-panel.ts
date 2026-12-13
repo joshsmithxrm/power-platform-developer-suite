@@ -862,6 +862,12 @@ window.addEventListener('message', (event: MessageEvent<QueryPanelHostToWebview>
         case 'appendResults':
             handleAppendResults(msg.data);
             break;
+        case 'resultsCleared':
+            handleResultsCleared(msg.message);
+            break;
+        case 'loadMoreCancelled':
+            handleLoadMoreCancelled(msg.message);
+            break;
         case 'queryError':
             showError(msg.error);
             if (msg.diagnostics?.length) setDiagnosticMarkers(msg.diagnostics);
@@ -1033,6 +1039,50 @@ function handleAppendResults(data: QueryResultResponse): void {
     resultsFilter.setItems(allRows);
     updateStatus(data);
     loadMoreBar.style.display = moreRecords ? '' : 'none';
+}
+
+/**
+ * The panel's environment or profile changed: drop the previous target's rows and paging state so
+ * Load More cannot page them on the new target. A running execution keeps its spinner; its answer
+ * ends it.
+ */
+function handleResultsCleared(message: string): void {
+    allRows = [];
+    columns = [];
+    displayedRows = [];
+    pagingCookie = null;
+    currentPage = 1;
+    moreRecords = false;
+    sortColumn = -1;
+    lastEntityName = null;
+    lastIsAggregate = false;
+    // Emptying the filter re-renders the results area; a running execution keeps its view.
+    const executingView = isExecuting ? resultsWrapper.innerHTML : undefined;
+    resultsFilter.setItems([]);
+    resultsFilter.clear();
+    clearSelection();
+    loadMoreBar.style.display = 'none';
+    filterBar.classList.remove('visible');
+    transpileWarningBanner.style.display = 'none';
+    dataSourceBanner.style.display = 'none';
+    if (executingView !== undefined) {
+        resultsWrapper.innerHTML = executingView;
+        return;
+    }
+    showDmlFailure(undefined);
+    resultsWrapper.innerHTML = '<div class="empty-state">' + escapeHtml(message) + '</div>';
+    statusText.textContent = 'Ready';
+    rowCountEl.textContent = '';
+    executionTimeEl.textContent = '';
+}
+
+/** Cancel stopped a Load More page request: show the rows already loaded again and offer Load More. */
+function handleLoadMoreCancelled(message: string): void {
+    resetExecuteBtn();
+    resultsFilter.setItems(allRows);
+    loadMoreBar.style.display = moreRecords && pagingCookie ? '' : 'none';
+    statusText.textContent = message;
+    rowCountEl.textContent = allRows.length + ' row' + (allRows.length !== 1 ? 's' : '') + (moreRecords ? ' (more available)' : '');
 }
 
 function setDiagnosticMarkers(diagnostics: Array<{ start: number; length: number; severity: string; message: string }>): void {

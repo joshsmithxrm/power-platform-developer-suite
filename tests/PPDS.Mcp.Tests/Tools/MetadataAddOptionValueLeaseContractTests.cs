@@ -259,7 +259,7 @@ public sealed class MetadataAddOptionValueLeaseContractTests
                     Token = token;
                     return invoke(request, token);
                 });
-            _context = new McpToolContext(_pools.Object, _store, _credentials.Object, new McpSessionOptions())
+            _context = new McpToolContext(_pools.Object, _store, _credentials.Object, new McpSessionOptions { ReadOnly = false })
             {
                 ServiceProviderFactory = (connection, _, _, _) =>
                 {

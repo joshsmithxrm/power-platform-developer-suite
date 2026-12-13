@@ -680,6 +680,36 @@ unaffected and prompt for their own DML.
 confirmed execution is never paged; the panel says so in its warning banner instead of offering
 Load More.
 
+**Late answers in the Data Explorer.** An answer (result, error or cancel) that arrives after a
+newer execution started, after the panel's environment or profile changed (picking the same
+environment and profile again is not a change, except in a panel opened from a notebook: there
+the pick releases the profile identity the notebook pinned, so it counts as a change), or after
+the panel was closed never posts its
+result and never updates the panel's last statement, result or records, so Refresh, Load More and
+export keep working on the current execution. A late error is not retried after re-authentication
+and a late "confirmation required" opens no confirmation. A Load More page is treated the same
+way. When a newer execution owns the view, nothing is posted; when only the target changed, the
+view of that execution ends with "Not shown: the panel's environment or profile changed…"; a
+cancel the user asked for still ends as cancelled. The answer to a confirmed request is never
+dropped without a word: its result says the statement completed (with the affected count), ran
+with failures (with counts and reason) or did not succeed, and its error (a cancel included) is
+read by the rules above; this goes in the panel when the target changed, and in a notification
+when a newer execution replaced it or the panel was closed, and both name the environment the
+statement was sent to.
+
+**Switching before Load More or Export.** The last result belongs to the environment and profile
+it came from. Changing the panel's environment or profile (by the same rule as above) clears the
+last statement, result and records, and the webview drops its rows, paging cookie and Load More
+bar and says to run a query for the new target. Load More and Export then send nothing: Load More
+says there is no result for the current target, and Export asks for a query first. Both also check,
+before sending, that the result still belongs to the panel's current target. The export picker
+title and the completion message name the environment the result came from; a change of target or
+result while the export options are open starts no export.
+
+**Cancel during Load More.** A page request carries its own cancellation token. Cancel or Escape
+while a page loads cancels that request and says "Cancelling…" at once; a page that arrives after
+the cancel is not appended, the rows already loaded are shown again and Load More is offered again.
+
 | ID | Criterion | Test | Status |
 |---|---|---|---|
 | AC-DML-01 | A notebook DML cell runs only after a modal naming target, profile and statement; the confirmed request carries the same text and target as the first, unconfirmed one, even if the cell or binding changed while the modal was open. | `DataverseNotebookController.test.ts`: `asks once in a modal naming target, profile and statement, then sends the same text and target confirmed`, `sends the confirmed request for the shown text and target even if the cell and binding change while the modal is open` | ✅ |
@@ -696,6 +726,8 @@ Load More.
 | AC-DML-12 | A cancel after the confirmed request was sent (including replacement by a newer Data Explorer execution) says records may have changed and keeps what came back; "may have partly applied" is not said for answers given before execution. | `DataverseNotebookController.test.ts`: `keeps the result and says records may have changed when cancelled after the confirmed request returned`, `says records may have changed when the confirmed request is cancelled in flight`; `queryPanelDmlSafety.test.ts`: `says records may have changed when cancelled after the confirmed request was sent`; `queryPanelDmlSafety.test.ts`: `a confirmed request replaced by a newer execution still says it was submitted, without posting over the newer one`; `dmlSafety.test.ts`: `treats only pre-execution answers as having changed nothing`; `DataverseNotebookController.test.ts`: `shows a confirmed request that is still confirmation-required as an error instead of prompting again` | ✅ |
 | AC-DML-14 | A cancel of a request the daemon has not answered is acknowledged at once ("Cancelling… waiting for the daemon", Cancel control marked as used) without stating an outcome; the error answering a cancelled confirmed request is read: a rejected-before-execution code does not say records may have changed, and any error shows the daemon's code and message. | `queryPanelDmlSafety.test.ts`: `says at once that the cancel was sent, states no outcome while the daemon holds the confirmed request, then shows its reason`, `says at once that the cancel was sent for an unconfirmed request, then says the query was cancelled`, `posts no cancelling state when nothing is running`, `does not say it waits for the daemon when cancelled while the profile is being pinned`, `does not say records may have changed when the cancelled confirmed request is answered with %s, and shows the reason`; `cancel-control.test.ts`: `shows that it was used while cancelling, and is restored afterwards`, `lets Escape cancel only while executing and before the Cancel control was used`; `DataverseNotebookController.test.ts`: `says at once that the cancel was sent, states no outcome while the daemon holds the confirmed request, then shows its reason`, `says at once that the cancel was sent for an unconfirmed request, then says the query was cancelled`, `does not say records may have changed when the cancelled confirmed request is answered with %s, and shows the reason`; `dmlSafety.test.ts`: `reads the answer to a cancelled confirmed request: rejected before execution, a daemon error, or a local error`, `treats safety-guard refusals as rejected before execution on the cancel path, but not the row cap`; `e2e/dml-confirmation.spec.ts` cases 4a, 4b, 4c | ✅ |
 | AC-DML-13 | Hidden characters (including U+2028/U+2029) in the statement, environment names and target labels are shown as `<U+XXXX>` with a note; the captured text is sent unchanged. | `DataverseNotebookController.test.ts`: `shows control and bidirectional characters visibly but sends the captured text unchanged`; `dmlSafety.test.ts`: `makes control and bidirectional characters visible and keeps line breaks`; `queryPanelDmlSafety.test.ts`: `shows reported write targets and makes hidden characters in names visible`; `DataverseNotebookController.test.ts`: `marks a target with no type as protected and a target with no URL as another environment` | ✅ |
+| AC-DML-15 | A late Data Explorer answer (after a newer execution, an environment or profile change, or panel close) never posts its result or updates panel state, is not retried or confirmed, and Load More pages are guarded the same way; the late answer of a confirmed request still states what happened to the statement and names the environment it was sent to. | `queryPanelLateAnswer.test.ts`: every case; `dmlSafety.test.ts`: `states the outcome of a confirmed result that is not shown: affected rows, failed rows, or no success` | ✅ |
+| AC-DML-16 | After an environment or profile change, Load More and Export send nothing for the previous result and rows of two targets never share one grid; the export title and completion message name the result's environment; Cancel during Load More cancels the page request, says so at once and does not append a late page. | `queryPanelLateAnswer.test.ts`: `Data Explorer: Load More and Export after the panel switched environment or profile` (every case), `Data Explorer: Cancel during Load More` (every case) | ✅ |
 
 ### Monaco Editor Integration
 
