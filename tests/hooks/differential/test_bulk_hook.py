@@ -74,7 +74,7 @@ def test_bulk_hook_ci_order_and_early_failure(tmp_path, ci):
     )
     env = {**os.environ, "GITHUB_ACTIONS": "true" if ci else "false", "PPDS_DIFF_REQUIRE": "1",
            "PYTEST_ADDOPTS": "", "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
-    run = subprocess.run([sys.executable, "-m", "pytest", "tests/", "-q"],
+    run = subprocess.run([sys.executable, "-m", "pytest", "tests/", "-q", "--color=no"],
                          cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
     out = run.stdout
     assert run.returncode == 1 and "1 failed, 3 passed" in out, out + run.stderr
