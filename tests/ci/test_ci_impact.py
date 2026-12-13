@@ -260,7 +260,7 @@ def test_unknown_paths(path):
     (addition(old_blob=OLD_BLOB), "malformed_diff"),
     (addition(new_blob=ZERO_BLOB), "malformed_diff"),
     (entry() + entry(path=b"mystery.bin"), "unrecognized_path"),
-    (entry() * (ci_impact.MAX_FILES + 1), "too_many_files"),
+    pytest.param(entry() * (ci_impact.MAX_FILES + 1), "too_many_files", id="too_many_files"),
 ])
 def test_rejected_diffs(raw, reason):
     with pytest.raises(ci_impact.ForceFull) as caught:
