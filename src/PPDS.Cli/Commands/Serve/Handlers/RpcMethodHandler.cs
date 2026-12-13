@@ -161,7 +161,7 @@ public partial class RpcMethodHandler : IDisposable
                 StartedAt = _daemonStartedAt,
                 CorrelationId = CorrelationIdScope.Current ?? string.Empty,
                 HeartbeatCount = count,
-                DaemonVersion = typeof(RpcMethodHandler).Assembly.GetName().Version?.ToString() ?? "unknown"
+                DaemonVersion = DaemonInformationalVersion
             });
         });
     }
@@ -193,7 +193,7 @@ public partial class RpcMethodHandler : IDisposable
         [JsonPropertyName("heartbeatCount")]
         public long HeartbeatCount { get; set; }
 
-        /// <summary>Daemon (PPDS.Cli) assembly version.</summary>
+        /// <summary>Daemon (PPDS.Cli) informational version, the same value <c>daemon/hello</c> reports.</summary>
         [JsonPropertyName("daemonVersion")]
         public string DaemonVersion { get; set; } = string.Empty;
     }
