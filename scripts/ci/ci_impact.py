@@ -97,6 +97,19 @@ POLICY_SPEC_WORDS = {
     b"workflows",
 }
 
+# These files look like prose or extension-only source, but .NET tests read them
+# from the checkout, so a change can break the .NET suite. The existing .NET path
+# filters do not cover them, so they must force full CI:
+#   CHANGELOG.md       read by tests/PPDS.Cli.Tests/Preservation/ChangelogTests.cs
+#   daemonProtocol.ts  read by tests/PPDS.Cli.Tests/Commands/Serve/Handlers/
+#                      RpcMethodHandlerHelloTests.cs
+# Entries are lowercase: path_kind compares case-insensitively because differently
+# cased paths name the same file on Windows.
+DOTNET_TEST_INPUTS = {
+    b"src/ppds.dataverse/changelog.md",
+    b"src/ppds.extension/src/daemonprotocol.ts",
+}
+
 # Dependency, toolchain and build-output names are never ordinary inputs.
 BLOCKED_SEGMENTS = {
     b"node_modules",
@@ -209,6 +222,8 @@ def parse_diff(raw: bytes) -> list[bytes]:
 
 
 def path_kind(path: bytes) -> str:
+    if path.lower() in DOTNET_TEST_INPUTS:
+        return "unknown"
     if BLOCKED_SEGMENTS.intersection(path.lower().split(b"/")):
         return "unknown"
     if path.startswith(b"specs/") and POLICY_SPEC_WORDS.intersection(

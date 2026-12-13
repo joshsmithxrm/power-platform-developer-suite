@@ -150,8 +150,10 @@ def test_known_csharp_paths(path):
 def test_every_csharp_project(project):
     for path in (b"src/PPDS.%s/Core/Thing.cs", b"tests/PPDS.%s.Tests/Core/ThingTests.cs"):
         assert ci_impact.path_kind(path % project) == "csharp"
-    for path in (b"src/PPDS.%s/README.md", b"src/PPDS.%s/CHANGELOG.md"):
-        assert ci_impact.path_kind(path % project) == "fast"
+    assert ci_impact.path_kind(b"src/PPDS.%s/README.md" % project) == "fast"
+    # ChangelogTests.cs reads the Dataverse changelog, so it is not just prose.
+    changelog_kind = "unknown" if project == b"Dataverse" else "fast"
+    assert ci_impact.path_kind(b"src/PPDS.%s/CHANGELOG.md" % project) == changelog_kind
 
 
 @pytest.mark.parametrize("path", [
@@ -237,6 +239,28 @@ def test_unknown_paths(path):
     assert ci_impact.path_kind(path) == "unknown"
 
 
+@pytest.mark.parametrize("others", [
+    (),
+    (b"docs/guide.md",),
+    (b"src/PPDS.Cli/Program.cs",),
+    (b"docs/guide.md", b"src/PPDS.Cli/Program.cs"),
+], ids=["alone", "with_docs", "with_csharp", "with_both"])
+@pytest.mark.parametrize("path", [
+    b"src/PPDS.Dataverse/CHANGELOG.md",
+    b"src/PPDS.Extension/src/daemonProtocol.ts",
+    # Case aliases name the same files on Windows
+    b"src/ppds.dataverse/changelog.md",
+    b"src/PPDS.Extension/src/DaemonProtocol.ts",
+    b"src/PPDS.Extension/src/daemonprotocol.ts",
+])
+def test_dotnet_test_inputs_force_full(path, others):
+    assert ci_impact.path_kind(path) == "unknown"
+    raw = b"".join(entry(path=name) for name in (path, *others))
+    with pytest.raises(ci_impact.ForceFull) as caught:
+        ci_impact.classify(raw)
+    assert caught.value.reason == "unrecognized_path"
+
+
 # Raw diff parsing
 
 
@@ -317,6 +341,12 @@ def test_unexpected_error_forces_full(monkeypatch, capsys):
     ({EXTENSION: "edit\n", "src/PPDS.Extension/CHANGELOG.md": "notes\n",
       "src/PPDS.Extension/package.json": "{}\n"}, FULL),
     ({EXTENSION: "edit\n", "specs/ci-gate.md": "spec\n"}, FULL),
+    ({"src/PPDS.Dataverse/CHANGELOG.md": "notes\n"}, FULL),
+    ({"src/PPDS.Dataverse/CHANGELOG.md": "notes\n", DOC: "edit\n"}, FULL),
+    ({"src/PPDS.Dataverse/CHANGELOG.md": "notes\n", CSHARP: "edit\n"}, FULL),
+    ({"src/PPDS.Extension/src/daemonProtocol.ts": "edit\n"}, FULL),
+    ({"src/PPDS.Extension/src/daemonProtocol.ts": "edit\n", DOC: "edit\n"}, FULL),
+    ({"src/PPDS.Extension/src/daemonProtocol.ts": "edit\n", CSHARP: "edit\n"}, FULL),
     ({PROPS: "<Project></Project>\n"}, FULL),
     ({DOC: "edit\n", "mystery.bin": "x\n"}, FULL),
     ({}, FULL),
