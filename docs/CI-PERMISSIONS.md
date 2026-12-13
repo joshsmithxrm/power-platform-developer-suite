@@ -6,8 +6,14 @@ A job-level map replaces the workflow map; omitted scopes become `none`.
 
 Build, test, docs smoke, Marketplace listing, TUI E2E, Python regression, and
 reference-cache trust workflows use `contents: read`. Native extraction and
-cache-trust jobs retain that read-only scope. Their `dorny/paths-filter` jobs additionally
-need `pull-requests: read` to list changed files on PR events. Status-only
+cache-trust jobs retain that read-only scope. Only the `changes` jobs in `build.yml`
+and `test.yml` use `dorny/paths-filter`. They pass the filter an empty token, so on
+PRs it diffs the checked-out merge against its immutable base commit and needs no
+pull request access. Only these two jobs also have
+`actions: read`, used on pushes to check that the previous tip passed both Build
+and Test. They have no write grant;
+if that evidence cannot be read, every suite runs. See the
+[staged suite selection rules](../specs/test-gates.md#staged-suite-selection). Status-only
 aggregators use `permissions: {}`. The Test aggregate uses `contents: read`
 to check out its tested status evaluator; it has no write grant. These workflows'
 checkouts set `persist-credentials: false`: their later steps do not push Git
@@ -88,7 +94,9 @@ Run `python -m pytest tests/ci/test_workflow_permissions.py -q` for the token
 policy, then `python -m pytest tests/ -q` for the existing regression suite.
 The policy tests discover all workflow jobs, check the read-only validation
 workflows and checkout credentials, and enforce the elevated-scope allowlist.
-Hosted PR checks verify the paths-filter API access and normal CI execution.
+On hosted PR checks, verify that paths-filter in the Build and Test `changes` jobs
+compares the checked-out merge with the PR's immutable base commit, and that the
+rest of CI runs normally.
 
 References: [GitHub permission maps](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#permissions),
 [the PR creation and approval setting](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository#preventing-github-actions-from-creating-or-approving-pull-requests),

@@ -5,7 +5,7 @@ import json
 import os
 import sys
 
-SUITES = (("code", "test"), ("code", "test-linux"), ("extraction", "single-file-extraction"),
+SUITES = (("code", "test"), ("code", "test-linux"), ("native", "single-file-extraction"),
           ("extraction", "vsix-artifacts"), ("python", "python-tests"))
 
 
@@ -15,6 +15,8 @@ def failures(needs: dict) -> list[str]:
         return [f"Changes detection did not succeed: {changes.get('result', 'missing')}"]
     outputs = changes.get("outputs", {})
     errors = []
+    if outputs.get("skip_differential") not in ("true", "false"):
+        errors.append(f"python-tests: invalid skip_differential ({outputs.get('skip_differential')!r})")
     for flag, job in SUITES:
         selected = outputs.get(flag)
         result = needs.get(job, {}).get("result", "missing")

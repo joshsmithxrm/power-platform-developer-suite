@@ -62,12 +62,51 @@ DOTNET_INPUT_PROBES = (
 )
 
 
+# Exact outputs of the Test changes job. They are pinned as whole expressions
+# because operator order carries the safety rule: dispatch keeps its fixed
+# selection, then anything except an explicit force_full=false selects every
+# suite, and only then may a reduction or a path filter decide. A reordered or
+# shortened expression could silently turn a failed proof into a skipped suite.
+CHANGE_OUTPUTS = {
+    "code": "${{ github.event_name == 'workflow_dispatch' && 'false'"
+            " || steps.impact.outputs.force_full != 'false' && 'true'"
+            " || steps.filter.outputs.code }}",
+    "extraction": "${{ github.event_name == 'workflow_dispatch' && 'true'"
+                  " || steps.impact.outputs.force_full != 'false' && 'true'"
+                  " || steps.filter.outputs.extraction }}",
+    "native": "${{ github.event_name == 'workflow_dispatch' && 'true'"
+              " || steps.impact.outputs.force_full != 'false' && 'true'"
+              " || steps.impact.outputs.skip_native == 'true' && 'false'"
+              " || steps.filter.outputs.extraction }}",
+    "python": "${{ github.event_name == 'workflow_dispatch' && 'true'"
+              " || steps.impact.outputs.force_full != 'false' && 'true'"
+              " || steps.filter.outputs.python }}",
+    "skip_differential": "${{ steps.impact.outputs.skip_differential == 'true' }}",
+}
+
+# Pushes are isolated by run ID; other events still share a group per ref and event.
+CONCURRENCY = {
+    "group": "${{ github.workflow }}-${{ github.ref }}-"
+             "${{ github.event_name == 'push' && github.run_id || github.event_name }}",
+    "cancel-in-progress": True,
+}
+
+
+def aggregate_outputs(flags):
+    """Add the outputs the aggregate receives when no reduction applies."""
+    return {**flags, "native": flags["extraction"], "skip_differential": False}
+
+
 def classifications(workflow, changed_paths, event="pull_request"):
     """Evaluate finite path probes, not a general Picomatch or event emulator.
 
     fnmatchcase is sufficient for the literal paths/patterns exercised here.
     These tests follow supplied changed paths into the workflow's job selection;
     they do not reproduce dorny/paths-filter's GitHub PR/push change discovery.
+
+    The result is the path-filter decision alone: force_full=false with no
+    reduction. All five output expressions are pinned here, while broadening and
+    reductions are exercised in test_impact_workflow.py.
     """
     changes = workflow["jobs"]["changes"]
     steps = [s for s in changes["steps"] if str(s.get("uses", "")).startswith("dorny/paths-filter@")]
@@ -75,10 +114,10 @@ def classifications(workflow, changed_paths, event="pull_request"):
     step = steps[0]
     assert step["if"] == "github.event_name != 'workflow_dispatch'"
     filters = yaml.safe_load(step["with"]["filters"])
+    assert step["id"] == "filter"
+    assert changes["outputs"] == CHANGE_OUTPUTS
     flags = {}
     for name, forced in (("code", "false"), ("extraction", "true"), ("python", "true")):
-        expected = "${{ github.event_name == 'workflow_dispatch' && '" + forced + "' || steps." + step["id"] + ".outputs." + name + " }}"
-        assert changes["outputs"][name] == expected
         assert all(isinstance(pattern, str) for pattern in filters[name])
         flags[name] = (forced == "true") if event == "workflow_dispatch" else any(
             fnmatchcase(path, pattern) for path in changed_paths for pattern in filters[name])
@@ -89,17 +128,18 @@ def extraction_routes(workflow, changed_paths, event="pull_request"):
     # These fixtures use literal paths and directory/** selectors from the real filter.
     selected = classifications(workflow, changed_paths, event)["extraction"]
     routes = {}
-    for name in ["single-file-extraction", "vsix-artifacts"]:
+    # Only the standalone job uses native, which equals extraction without a reduction.
+    for name, output in (("single-file-extraction", "native"), ("vsix-artifacts", "extraction")):
         job = workflow["jobs"][name]
         needs = [job["needs"]] if isinstance(job["needs"], str) else job["needs"]
         assert "changes" in needs
-        assert job["if"] == "needs.changes.outputs.extraction == 'true'"
+        assert job["if"] == f"needs.changes.outputs.{output} == 'true'"
         routes[name] = len(job["strategy"]["matrix"]["include"]) if selected else 0
     return routes
 
 
 def dotnet_routing_contract(workflow, path, event):
-    flags = classifications(workflow, [path], event)
+    flags = aggregate_outputs(classifications(workflow, [path], event))
     assert flags["code"], f"Full .NET routing missing for {path}"
     test = workflow["jobs"]["test"]
     assert test["needs"] == "changes"
@@ -339,7 +379,7 @@ def manual_artifact_contract(workflow):
     triggers = workflow.get("on", workflow.get(True))
     assert triggers["workflow_dispatch"] == {}
     assert workflow["permissions"] == {"contents": "read"}
-    assert workflow["concurrency"]["group"] == "${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}"
+    assert workflow["concurrency"] == CONCURRENCY
     jobs = workflow["jobs"]
     assert classifications(workflow, [], "workflow_dispatch") == {"code": False, "extraction": True, "python": True}
     assert extraction_routes(workflow, [], "workflow_dispatch") == {"single-file-extraction": 5, "vsix-artifacts": 4}
@@ -364,7 +404,10 @@ def test_manual_artifact_qualification_is_exact_ref_read_only_and_bounded():
 
 
 @pytest.mark.parametrize("mutation", ["filter-on-dispatch", "missing-output", "full-dotnet", "moving-ref", "write-grant",
-                                     "shared-concurrency", "automatic-check-name", "automatic-dotnet-name"])
+                                     "shared-concurrency", "automatic-check-name", "automatic-dotnet-name",
+                                     "coalesced-pushes", "uncancelled-pull-requests", "fail-open-impact",
+                                     "missing-native-output", "native-without-fallback", "forced-differential-skip",
+                                     "standalone-follows-extraction", "vsix-follows-native"])
 def test_manual_artifact_route_rejects_unsafe_or_incomplete_wiring(mutation):
     workflow = yaml.safe_load(sources()[PATHS[1]])
     jobs = workflow["jobs"]
@@ -384,6 +427,22 @@ def test_manual_artifact_route_rejects_unsafe_or_incomplete_wiring(mutation):
         jobs["test-status"]["name"] = "test-status"
     if mutation == "automatic-dotnet-name":
         jobs["test"]["name"] = "test"
+    if mutation == "coalesced-pushes":
+        workflow["concurrency"]["group"] = "${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}"
+    if mutation == "uncancelled-pull-requests":
+        workflow["concurrency"]["cancel-in-progress"] = False
+    if mutation == "fail-open-impact":
+        jobs["changes"]["outputs"]["code"] = jobs["changes"]["outputs"]["code"].replace("!= 'false'", "== 'true'")
+    if mutation == "missing-native-output":
+        del jobs["changes"]["outputs"]["native"]
+    if mutation == "native-without-fallback":
+        jobs["changes"]["outputs"]["native"] = "${{ steps.filter.outputs.extraction }}"
+    if mutation == "forced-differential-skip":
+        jobs["changes"]["outputs"]["skip_differential"] = "true"
+    if mutation == "standalone-follows-extraction":
+        jobs["single-file-extraction"]["if"] = "needs.changes.outputs.extraction == 'true'"
+    if mutation == "vsix-follows-native":
+        jobs["vsix-artifacts"]["if"] = "needs.changes.outputs.native == 'true'"
     with pytest.raises(AssertionError):
         manual_artifact_contract(workflow)
 
@@ -394,7 +453,7 @@ def test_docs_and_manual_routes_preserve_fail_closed_aggregate():
     module_spec.loader.exec_module(aggregate)
     workflow = yaml.safe_load(sources()[PATHS[1]])
     for event in ("pull_request", "workflow_dispatch"):
-        flags = classifications(workflow, DOCUMENTATION_PROBES, event)
+        flags = aggregate_outputs(classifications(workflow, DOCUMENTATION_PROBES, event))
         needs = {"changes": {"result": "success", "outputs": {k: str(v).lower() for k, v in flags.items()}}}
         for flag, job in aggregate.SUITES:
             needs[job] = {"result": "success" if flags[flag] else "skipped"}

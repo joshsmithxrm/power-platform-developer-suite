@@ -30,7 +30,12 @@ permissions:
 # have no Python test files, so pytest simply skips them.)
 
 on:
-  workflow_call: {}
+  workflow_call:
+    inputs:
+      skip_differential:
+        description: Leave out tests/hooks/differential. Test sets this only for proven unrelated changes.
+        type: boolean
+        default: false
   workflow_dispatch: {}
 
 # Automatic runs are owned by Test's change classifier and required aggregate.
@@ -64,9 +69,16 @@ jobs:
         run: pip install pytest pyyaml
 
       - name: Run Python regression suite
+        if: ${{ !inputs.skip_differential }}
         env:
           PPDS_DIFF_REQUIRE: '1'
         run: python -m pytest tests/ -q
+
+      - name: Run Python regression suite without differential tests
+        if: ${{ inputs.skip_differential }}
+        env:
+          PPDS_DIFF_REQUIRE: '1'
+        run: python -m pytest tests/ -q --ignore=tests/hooks/differential
 
   # The inspector and PATHEXT tests drive real PowerShell 7 and the Windows SDK sn.exe, so the
   # Ubuntu job above skips them. This job runs only those tests, on the image the hosted signing

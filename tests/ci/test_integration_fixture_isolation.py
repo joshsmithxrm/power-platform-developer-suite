@@ -39,9 +39,23 @@ REFUSAL_SCRIPT = (
 # 2026-12-01: main and develop share CI. Push paths use the previous branch tip;
 # the Codecov upload stays scoped to main and PRs targeting main.
 # The Build aggregate also rejects missing classification and skipped selected jobs.
+# Staged change-impact rollout: both changes jobs gain actions: read to check that
+# the previous tip passed Build and Test, and every suite is selected unless the
+# impact step explicitly reports force_full=false. Test adds the native and
+# skip_differential outputs; only single-file-extraction uses native. Each push
+# gets its own concurrency group. No write scope is added.
+# A failed or incomplete path filter, or an adapter result that is not one complete
+# valid set, also selects every suite with both reductions off.
+# On pull requests both path filters diff the checked-out merge against its base
+# commit, with no token, instead of reading the changeable PR file list. Both
+# changes jobs therefore drop pull-requests: read. Push selection is unchanged.
+# These are fixed LF-normalized digests, so any later workflow edit fails until its
+# pin is deliberately updated. Never compute the expected value from the checkout.
+# The constant keeps its historical name: a pin records exact content and is not
+# evidence of review, approval or a hosted run.
 REVIEWED_WORKFLOW_HASHES = {
-    "build.yml": "1ea5a418baa8b53661949060137734492f9978c0b3d4e77e45af2773063c73e6",
-    "test.yml": "9e5f15c7cd1c1a9854e433a687128063494b1d8f7536b892e15ee97583976d07",
+    "build.yml": "9b50677a7c21001a21e461769b913d7feda6d8b90bd2ef22558ac3f756f18c4a",
+    "test.yml": "de240f2ef41176a6c703059cbc7139cef9d97242c82969982b97d0773f4650b8",
 }
 
 
@@ -171,7 +185,9 @@ def test_automatic_events_and_required_aggregate_names_are_preserved(name, aggre
     assert workflow[event_key(workflow)] == expected_events
     selection = next(step for step in workflow["jobs"]["changes"]["steps"]
                      if step.get("uses", "").startswith("dorny/paths-filter@"))
-    assert selection["with"]["base"] == "${{ github.ref }}", "push selection must use the previous tip of its own branch"
+    assert selection["with"]["token"] == "", "pull request selection must not read the changeable PR file list"
+    assert selection["with"]["base"] == "${{ github.event.pull_request.base.sha || github.ref }}", (
+        "pull requests must use their base commit, and pushes the previous tip of their own branch")
     job = workflow["jobs"][aggregate]
     assert job.get("name", aggregate) == expected_name
     assert job["if"] == "always()"
@@ -191,6 +207,25 @@ def test_path_scoped_checks_cover_both_branches(name, events):
         assert triggers[event]["paths"], "preserve the existing scope for this specialized lane"
     if name == "marketplace-listing-gate.yml":
         assert set(triggers["pull_request"]) == {"paths"}, "listing PRs already run on all bases"
+
+
+@pytest.mark.parametrize("name", ["build.yml", "test.yml"])
+def test_pushes_are_not_coalesced_and_other_events_still_cancel(name):
+    # The next push needs its parent's completed runs as evidence, so a newer push
+    # must not cancel them. Pull requests still cancel superseded runs.
+    assert load_workflow(name)["concurrency"] == {
+        "group": "${{ github.workflow }}-${{ github.ref }}-"
+                 "${{ github.event_name == 'push' && github.run_id || github.event_name }}",
+        "cancel-in-progress": True,
+    }
+
+
+def test_build_selects_every_suite_without_an_explicit_proof():
+    # A missing or malformed impact result must select the suite, not skip it.
+    assert load_workflow("build.yml")["jobs"]["changes"]["outputs"] == {
+        name: "${{ steps.impact.outputs.force_full != 'false' && 'true' || steps.filter.outputs." + name + " }}"
+        for name in ("code", "extension")
+    }
 
 
 def test_coverage_token_upload_stays_on_its_original_routes():

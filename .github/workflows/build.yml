@@ -10,27 +10,33 @@ on:
     branches: [main, develop]
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Every push gets its own group, so a later push never cancels or replaces an earlier one.
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && github.run_id || github.event_name }}
   cancel-in-progress: true
 
 jobs:
   changes:
     permissions:
       contents: read
-      pull-requests: read # paths-filter lists changed files on pull requests.
+      actions: read # Pushes check that the previous tip passed Build and Test.
     runs-on: ubuntu-latest
+    # Anything other than an explicit force_full=false selects every suite.
     outputs:
-      code: ${{ steps.filter.outputs.code }}
-      extension: ${{ steps.filter.outputs.extension }}
+      code: ${{ steps.impact.outputs.force_full != 'false' && 'true' || steps.filter.outputs.code }}
+      extension: ${{ steps.impact.outputs.force_full != 'false' && 'true' || steps.filter.outputs.extension }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: dorny/paths-filter@v4
         id: filter
+        continue-on-error: true # The impact step turns a failed filter into a full run.
         with:
-          # Use this branch's previous tip on pushes. PRs use their base via the GitHub API.
-          base: ${{ github.ref }}
+          # Without a token, PRs diff the checked-out merge against its base commit instead of
+          # reading the changeable PR file list. Pushes use this branch's previous tip.
+          token: ''
+          base: ${{ github.event.pull_request.base.sha || github.ref }}
           filters: |
             code:
               - '**.cs'
@@ -49,6 +55,34 @@ jobs:
               - '.nvmrc'
               - 'package.json'
               - 'package-lock.json'
+      - name: Classify change impact
+        id: impact
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          FILTER_OUTCOME: ${{ steps.filter.outcome }}
+          FILTER_FLAGS: code=${{ steps.filter.outputs.code }},extension=${{ steps.filter.outputs.extension }}
+          GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
+        run: |
+          # Run the base revision's adapter, never the proposed one. Any failure means a full run.
+          # Its outputs go to a private file and are published only as one complete, valid set.
+          gate="$RUNNER_TEMP/ci_impact_gate.py"
+          flags='^code=(true|false),(extension=(true|false)|extraction=(true|false),python=(true|false))$'
+          valid=$'^force_full=(true\nskip_differential=false\nskip_native=false'
+          valid+=$'|false\nskip_differential=(true|false)\nskip_native=(true|false))$'
+          if ! { [[ "$FILTER_OUTCOME" == success && "$FILTER_FLAGS" =~ $flags ]] &&
+                 [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] &&
+                 git show "$BASE_SHA:scripts/ci/ci_impact_gate.py" > "$gate" &&
+                 result="$(mktemp "$RUNNER_TEMP/ci_impact.XXXXXX")" &&
+                 GITHUB_OUTPUT="$result" timeout 150 python3 -I -B "$gate" &&
+                 outputs="$(cat "$result")" &&
+                 [[ "$outputs" =~ $valid ]] &&
+                 printf '%s\n' "$outputs" | cmp -s - "$result"; }; then
+            echo "CI impact: full run (path filter or trusted adapter unavailable, failed or invalid)"
+            outputs=$'force_full=true\nskip_differential=false\nskip_native=false'
+          fi
+          printf '%s\n' "$outputs" >> "$GITHUB_OUTPUT"
 
   # Dependency review for PRs - checks for vulnerabilities in dependency changes.
   # build-status requires it to succeed on every pull request; it does not run on a push.

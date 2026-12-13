@@ -14,7 +14,8 @@ spec.loader.exec_module(gate)
 
 def needs(selected="true", result="success"):
     return {
-        "changes": {"result": "success", "outputs": {"code": "false", "extraction": "false", "python": selected}},
+        "changes": {"result": "success", "outputs": {"code": "false", "extraction": "false", "native": "false",
+                                                     "python": selected, "skip_differential": "false"}},
         "test": {"result": "skipped"},
         "test-linux": {"result": "skipped"},
         "single-file-extraction": {"result": "skipped"},
@@ -87,6 +88,31 @@ def test_selected_vsix_matrix_must_succeed(result):
     payload["single-file-extraction"]["result"] = "success"
     payload["vsix-artifacts"]["result"] = result
     assert any("vsix-artifacts" in error for error in gate.failures(payload))
+
+
+@pytest.mark.parametrize("result", ["failure", "cancelled", "skipped", "missing"])
+def test_selected_native_suite_must_succeed(result):
+    payload = needs()
+    payload["changes"]["outputs"].update(extraction="true", native="true")
+    payload["vsix-artifacts"]["result"] = "success"
+    payload["single-file-extraction"]["result"] = result
+    assert any(error.startswith("single-file-extraction:") for error in gate.failures(payload))
+
+
+def test_omitting_native_does_not_excuse_vsix():
+    payload = needs()
+    payload["changes"]["outputs"].update(extraction="true", native="false")
+    assert [error.split(":")[0] for error in gate.failures(payload)] == ["vsix-artifacts"]
+    payload["vsix-artifacts"]["result"] = "success"
+    assert gate.failures(payload) == []
+
+
+@pytest.mark.parametrize("flag", ["code", "extraction", "native", "python", "skip_differential"])
+@pytest.mark.parametrize("value", [None, "", "unknown", "True"])
+def test_unknown_classification_fails(flag, value):
+    payload = needs()
+    payload["changes"]["outputs"][flag] = value
+    assert gate.failures(payload)
 
 
 def test_reusable_python_suite_feeds_always_reporting_gate():

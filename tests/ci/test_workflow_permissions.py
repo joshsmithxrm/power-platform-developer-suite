@@ -28,6 +28,10 @@ UNPRIVILEGED_WORKFLOWS = (
     "changelog-check.yml",
 )
 
+# Only these jobs read Actions run results: on a push they check that the previous
+# tip passed Build and Test. The scope is read-only and must not spread to others.
+PUSH_EVIDENCE_JOBS = {("build.yml", "changes"), ("test.yml", "changes")}
+
 # Each entry is a required, bounded exception, not permission to give writes
 # to every job in the same workflow. New read-only jobs need no allowlist edit.
 WRITE_PERMISSION_REASONS = {
@@ -108,6 +112,9 @@ def test_unprivileged_workflows_use_minimum_permissions(workflow_name: str) -> N
             for step in job.get("steps", [])
         ):
             expected = {}
+        elif (workflow_name, job_name) in PUSH_EVIDENCE_JOBS:
+            # Their path filters diff local commits, so they need no pull request access.
+            expected = {"contents": "read", "actions": "read"}
         elif uses_paths_filter:
             expected = {"contents": "read", "pull-requests": "read"}
         else:
