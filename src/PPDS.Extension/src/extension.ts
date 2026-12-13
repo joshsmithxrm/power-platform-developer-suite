@@ -1,11 +1,13 @@
 import * as vscode from 'vscode';
 
 import { DaemonClient } from './daemonClient.js';
+import { claimStartFailureReport, daemonStartFailureMessage } from './daemonProtocol.js';
 import type { ProfileInfo } from './types.js';
 import { ProfileTreeDataProvider, ProfileTreeItem, getProfileId } from './views/profileTreeView.js';
 import { ToolsTreeDataProvider } from './views/toolsTreeView.js';
 import { registerProfileCommands } from './commands/profileCommands.js';
 import { registerEnvironmentConfigCommand } from './commands/environmentConfigCommand.js';
+import { registerDefaultEnvironmentCommands } from './commands/defaultEnvironmentCommands.js';
 import { registerBrowserCommands } from './commands/browserCommands.js';
 import { registerEnvironmentDetailsCommand } from './commands/environmentDetailsCommand.js';
 import { ExplainDocumentProvider } from './providers/explainDocumentProvider.js';
@@ -50,11 +52,14 @@ let logChannel: vscode.LogOutputChannel | undefined;
  *
  * @param commandName Stable identifier written into every log line. When
  *     omitted, the handler name (if any) or the literal `anonymous` is used.
+ * @param shouldNotify Decides whether a failure is also shown to the user. It
+ *     is always logged. When omitted, every failure is shown.
  */
 function cmd(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generic command wrapper accepts arbitrary args
     handler: (...args: any[]) => any,
     commandName?: string,
+    shouldNotify: (err: unknown) => boolean = () => true,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generic command wrapper accepts arbitrary args
 ): (...args: any[]) => Promise<void> {
     const resolvedName = commandName ?? handler.name ?? 'anonymous';
@@ -89,7 +94,7 @@ function cmd(
                 errorMessage: msg,
             });
             if (stack) logChannel?.debug(stack);
-            void showErrorWithReport(`PPDS: ${msg}`);
+            if (shouldNotify(err)) void showErrorWithReport(`PPDS: ${msg}`);
         }
     };
 }
@@ -212,18 +217,22 @@ export function activate(context: vscode.ExtensionContext): void {
     );
 
     // ── Restart Daemon Command ───────────────────────────────────────
+    // Activation may be waiting for the same start-up, and the client shows a refusal itself, so the command
+    // shows a failed start-up only when nobody has shown it yet.
     context.subscriptions.push(
         vscode.commands.registerCommand('ppds.restartDaemon', cmd(async () => {
             await client.restart();
             vscode.window.showInformationMessage('PPDS daemon restarted.');
-        }, 'ppds.restartDaemon'))
+        }, 'ppds.restartDaemon', claimStartFailureReport))
     );
 
     // Auto-start daemon if configured (default: true)
     if (config.get<boolean>('autoStartDaemon', true)) {
         void client.start().catch(err => {
-            const msg = err instanceof Error ? err.message : String(err);
-            void showErrorWithReport(`PPDS daemon failed to start: ${msg}`);
+            // A refused start-up (no usable binary, or another protocol version) was already shown by the client.
+            // A failed restart that replaced this start-up was already shown by the restart command.
+            const message = daemonStartFailureMessage(err);
+            if (message && claimStartFailureReport(err)) void showErrorWithReport(message);
         });
     }
 
@@ -303,22 +312,11 @@ export function activate(context: vscode.ExtensionContext): void {
     // ── Profile Commands ────────────────────────────────────────────────
     registerProfileCommands(context, client, () => { profileTreeProvider.refresh(); refreshToolsState(); statusBar.refresh(); });
 
+    // ── Default Environment Commands (confirmed, never a tree click) ────
+    registerDefaultEnvironmentCommands(context, client, () => { profileTreeProvider.refresh(); refreshToolsState(); });
+
     // ── Environment Commands (tree context menu) ────────────────────────
     context.subscriptions.push(
-        // Set as Default — persists environment to profile
-        vscode.commands.registerCommand('ppds.setDefaultEnvironment', async (item: { envUrl: string; envDisplayName: string }) => {
-            if (!item?.envUrl) return;
-            try {
-                await client.envSelect(item.envUrl);
-                profileTreeProvider.refresh();
-                refreshToolsState();
-                vscode.window.showInformationMessage(`Default environment set to ${item.envDisplayName}`);
-            } catch (err) {
-                const msg = err instanceof Error ? err.message : String(err);
-                void showErrorWithReport(`Failed to set environment: ${msg}`);
-            }
-        }),
-
         // Open Data Explorer targeting this environment
         vscode.commands.registerCommand('ppds.openDataExplorerForEnv', cmd((item: { envUrl: string; envDisplayName: string }) => {
             if (!item?.envUrl) return;
@@ -419,35 +417,6 @@ export function activate(context: vscode.ExtensionContext): void {
             } catch (err) {
                 const msg = err instanceof Error ? err.message : String(err);
                 void showErrorWithReport(`Failed to remove environment: ${msg}`);
-            }
-        }),
-
-        // Manual URL entry — saves to environments.json + sets as default
-        vscode.commands.registerCommand('ppds.switchProfileEnvironmentManual', async () => {
-            const url = await vscode.window.showInputBox({
-                title: 'Dataverse Environment URL',
-                prompt: 'Enter the full URL (e.g., https://myorg.crm.dynamics.com)',
-                placeHolder: 'https://myorg.crm.dynamics.com',
-                ignoreFocusOut: true,
-                validateInput: (value) => {
-                    if (!value.trim()) return 'URL is required';
-                    try { new URL(value.trim()); return undefined; }
-                    catch { return 'Enter a valid URL'; }
-                },
-            });
-            if (!url) return;
-            const trimmedUrl = url.trim();
-            try {
-                // Save to environments.json so it persists
-                await client.envConfigSet({ environmentUrl: trimmedUrl });
-                // Set as default
-                await client.envSelect(trimmedUrl);
-                profileTreeProvider.refresh();
-                refreshToolsState();
-                vscode.window.showInformationMessage(`Environment set to ${trimmedUrl}`);
-            } catch (err) {
-                const msg = err instanceof Error ? err.message : String(err);
-                void showErrorWithReport(`Failed to set environment: ${msg}`);
             }
         }),
     );

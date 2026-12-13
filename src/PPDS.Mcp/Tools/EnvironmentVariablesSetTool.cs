@@ -40,7 +40,7 @@ public sealed class EnvironmentVariablesSetTool : McpToolBase
         {
             if (Context.IsReadOnly)
             {
-                throw new InvalidOperationException(
+                throw ReadOnlyRefusal(
                     "Cannot set environment variable value: this MCP session is read-only.");
             }
 
@@ -49,13 +49,15 @@ public sealed class EnvironmentVariablesSetTool : McpToolBase
 
             var success = await service.SetValueAsync(schemaName, value, cancellationToken).ConfigureAwait(false);
 
+            // A variable that does not exist is an error, with the code the CLI reports for it (#1719).
+            if (!success)
+                throw new PpdsException(ErrorCodes.Operation.NotFound, $"Environment variable '{schemaName}' not found.");
+
             return new EnvironmentVariablesSetResult
             {
-                Success = success,
+                Success = true,
                 SchemaName = schemaName,
-                Message = success
-                    ? $"Environment variable '{schemaName}' value updated successfully."
-                    : $"Environment variable '{schemaName}' not found."
+                Message = $"Environment variable '{schemaName}' value updated successfully."
             };
         }
         catch (PpdsException ex)

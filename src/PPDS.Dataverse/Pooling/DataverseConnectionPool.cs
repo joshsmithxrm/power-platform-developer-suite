@@ -175,10 +175,16 @@ namespace PPDS.Dataverse.Pooling
         }
 
         /// <summary>
-        /// Initializes a new connection pool from DataverseOptions configuration.
-        /// This constructor maintains backward compatibility with existing DI registration.
+        /// Initializes a new connection pool from <see cref="DataverseOptions"/> configuration.
+        /// This is the constructor that <c>AddDataverseConnectionPool</c> registers: one
+        /// <see cref="ConnectionStringSource"/> is created for each entry in
+        /// <see cref="DataverseOptions.Connections"/>, and <see cref="DataverseOptions.Pool"/>
+        /// supplies the pool options. To build a pool from other connection sources, use the
+        /// <see cref="IConnectionSource"/>-based constructor.
         /// </summary>
-        [Obsolete("Use the IConnectionSource-based constructor for new code.")]
+        /// <param name="options">Dataverse options holding the connections and pool options.</param>
+        /// <param name="throttleTracker">Throttle tracking service.</param>
+        /// <param name="logger">Logger instance.</param>
         public DataverseConnectionPool(
             IOptions<DataverseOptions> options,
             IThrottleTracker throttleTracker,

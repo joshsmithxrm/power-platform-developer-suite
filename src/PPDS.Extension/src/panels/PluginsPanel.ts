@@ -168,7 +168,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             if (!isCurrent()) return;
             const msg = error instanceof Error ? error.message : String(error);
 
-            if (await handleAuthError(this.daemon, error, isRetry, () => this.loadTree(true))) {
+            if (await handleAuthError(this.daemon, error, isRetry, () => this.loadTree(true), this.profileName)) {
                 return;
             }
             if (!isCurrent()) return;
