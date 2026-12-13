@@ -57,7 +57,10 @@ public sealed class FormsTools(McpToolContext context) : McpToolBase(context)
             new AddFieldDraftRequest(entityLogicalName, formId, sectionId, fieldLogicalName, expectedDraftHash,
                 solutionUniqueName, dryRun, confirmEnvironment),
             new McpFormProgressReporter(progress), cancellationToken),
-            cancellationToken, (nameof(entityLogicalName), entityLogicalName),
+            cancellationToken,
+            // A dry run writes nothing and stays available in a read-only session (#1786).
+            refuseWhenReadOnly: dryRun ? null : "Cannot add a form field: this MCP session is read-only.",
+            (nameof(entityLogicalName), entityLogicalName),
             (nameof(fieldLogicalName), fieldLogicalName), (nameof(expectedDraftHash), expectedDraftHash));
 
     [McpServerTool(Name = "ppds_forms_publish", ReadOnly = false)]
@@ -70,14 +73,26 @@ public sealed class FormsTools(McpToolContext context) : McpToolBase(context)
         => InvokeAsync(provider => provider.GetRequiredService<IFormService>().PublishFormEntityAsync(
             new PublishFormEntityRequest(entityLogicalName, formId, expectedDraftHash, confirmPublishEntity, confirmEnvironment),
             new McpFormProgressReporter(progress), cancellationToken),
-            cancellationToken, (nameof(entityLogicalName), entityLogicalName),
+            cancellationToken,
+            refuseWhenReadOnly: "Cannot publish table customizations: this MCP session is read-only.",
+            (nameof(entityLogicalName), entityLogicalName),
             (nameof(expectedDraftHash), expectedDraftHash), (nameof(confirmPublishEntity), confirmPublishEntity));
 
-    private async Task<T> InvokeAsync<T>(
+    private Task<T> InvokeAsync<T>(
         Func<ServiceProvider, Task<T>> action, CancellationToken ct, params (string name, object? value)[] required)
+        => InvokeAsync(action, ct, refuseWhenReadOnly: null, required);
+
+    // A writing call passes the refusal text: in a read-only session it is refused before any scope or connection,
+    // with the same code as every other write tool (#1786).
+    private async Task<T> InvokeAsync<T>(
+        Func<ServiceProvider, Task<T>> action, CancellationToken ct, string? refuseWhenReadOnly,
+        params (string name, object? value)[] required)
     {
         try
         {
+            if (refuseWhenReadOnly is not null && Context.IsReadOnly)
+                throw ReadOnlyRefusal(refuseWhenReadOnly);
+
             await using var provider = await CreateScopeAsync(ct, required).ConfigureAwait(false);
             return await action(provider).ConfigureAwait(false);
         }
