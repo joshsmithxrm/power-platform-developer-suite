@@ -234,7 +234,7 @@ public class ElapsedTimeConsoleFormatterTests
         var output = writer.ToString();
         var exceptionStart = output.IndexOf(Environment.NewLine, StringComparison.Ordinal) + Environment.NewLine.Length;
 
-        Assert.Equal(aggregate.ToString() + Environment.NewLine, output.Substring(exceptionStart));
+        Assert.Equal(aggregate + Environment.NewLine, output.Substring(exceptionStart));
     }
 
     private static Exception Thrown(Exception exception)
