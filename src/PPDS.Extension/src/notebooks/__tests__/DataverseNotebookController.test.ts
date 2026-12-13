@@ -1256,7 +1256,6 @@ describe('DataverseNotebookController DML safety', () => {
             const nb = sqlNotebook(`clos${rlo}ing`, ['UPDATE account SET name = name WHERE statecode = 0']);
             const running = run(nb);
             await vi.waitFor(() => expect(confirmedCalls(daemon)).toHaveLength(1));
-            controller.logWaitingConfirmedRequests();
             close(nb);
             held.resolve(summary(1, 0));
             await running;
@@ -1270,6 +1269,63 @@ describe('DataverseNotebookController DML safety', () => {
                 expect(line).not.toContain(ls);
             }
             expect(log.warn.mock.calls[0][0]).toContain('Dev<U+202E>dorP<U+2028>fake');
+            controller.dispose();
+        });
+
+        it('shows hidden characters in names as <U+XXXX> in both log lines when the extension shuts down', async () => {
+            const log = logStub();
+            const { daemon, controller, run } = setup(log as unknown as vscode.LogOutputChannel);
+            const rlo = String.fromCharCode(0x202E);
+            const ls = String.fromCharCode(0x2028);
+            daemon.envList.mockResolvedValue({ environments: [{ apiUrl: A, friendlyName: `Dev${rlo}dorP${ls}fake`, type: 'Development', id: '0', environmentId: '0' }] });
+            const held = holdConfirmedAnswer(daemon);
+            answerDml(CONFIRM);
+            const running = run(sqlNotebook(`clos${rlo}ing`, ['UPDATE account SET name = name WHERE statecode = 0']));
+            await vi.waitFor(() => expect(confirmedCalls(daemon)).toHaveLength(1));
+            const reported = controller.logWaitingConfirmedRequests();
+            controller.dispose();
+            held.resolve(summary(1, 0));
+            await running;
+            await reported;
+            const lines = log.warn.mock.calls.map(call => String(call[0]));
+            expect(lines).toHaveLength(2);
+            expect(lines[0]).toContain('was still waiting for the daemon');
+            expect(lines[1]).toContain('1 row(s) affected');
+            for (const line of lines) {
+                expect(line).toMatch(/^PPDS notebook clos<U\+202E>ing\.ppdsnb: /);
+                expect(line).toContain(`Dev<U+202E>dorP<U+2028>fake (${A})`);
+                expect(line).toContain('shown as <U+XXXX>');
+                expect(line).not.toContain(rlo);
+                expect(line).not.toContain(ls);
+            }
+            expect(notifications()).toHaveLength(0);
+        });
+
+        it('logs the answer once, without a notification, when the notebook closes after shutdown has started', async () => {
+            const log = logStub();
+            const { daemon, controller, run } = setup(log as unknown as vscode.LogOutputChannel);
+            const held = holdConfirmedAnswer(daemon);
+            answerDml(CONFIRM);
+            const nb = sqlNotebook('closing', ['UPDATE account SET name = name WHERE statecode = 0']);
+            const running = run(nb);
+            await vi.waitFor(() => expect(confirmedCalls(daemon)).toHaveLength(1));
+            const reported = controller.logWaitingConfirmedRequests();
+            // A second call neither logs again nor waits for anything else.
+            expect(controller.logWaitingConfirmedRequests()).toBe(reported);
+            let settled = false;
+            void reported.then(() => { settled = true; });
+            close(nb);
+            expect(daemon.querySql.mock.calls.at(-1)![1].isCancellationRequested).toBe(true);
+            await new Promise<void>(resolve => { setImmediate(resolve); });
+            expect(settled).toBe(false);
+            held.resolve(summary(4, 0));
+            await running;
+            await reported;
+            const lines = log.warn.mock.calls.map(call => String(call[0]));
+            expect(lines).toHaveLength(2);
+            expect(lines[1]).toContain('The confirmed statement completed: 4 row(s) affected.');
+            expect(lines[1]).toContain('the extension shut down');
+            expect(notifications()).toHaveLength(0);
             controller.dispose();
         });
 
@@ -1317,12 +1373,13 @@ describe('DataverseNotebookController DML safety', () => {
             const nb = sqlNotebook('closing', ['UPDATE account SET name = name WHERE statecode = 0']);
             const running = run(nb);
             await vi.waitFor(() => expect(confirmedCalls(daemon)).toHaveLength(1));
-            controller.logWaitingConfirmedRequests();
+            const reported = controller.logWaitingConfirmedRequests();
             expect(log.warn).toHaveBeenCalledTimes(1);
             expect(log.warn.mock.calls[0][0]).toContain(`PPDS notebook closing.ppdsnb: a confirmed statement sent to Environment 0 (${A}) was still waiting for the daemon when the extension shut down.`);
             controller.dispose();
             answer(held);
             await running;
+            await reported;
             expect(log.warn).toHaveBeenCalledTimes(2);
             const line = String(log.warn.mock.calls[1][0]);
             expect(line).toMatch(/^PPDS notebook closing\.ppdsnb: /);
@@ -1338,7 +1395,7 @@ describe('DataverseNotebookController DML safety', () => {
             guardLikeDaemon(daemon);
             answerDml(CONFIRM);
             await run(sqlNotebook('done', ['UPDATE account SET name = name WHERE statecode = 0']));
-            controller.logWaitingConfirmedRequests();
+            await controller.logWaitingConfirmedRequests();
             expect(log.warn).not.toHaveBeenCalled();
             expect(notifications()).toHaveLength(0);
             controller.dispose();

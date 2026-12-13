@@ -86,6 +86,15 @@ function notebookLabel(notebook: vscode.NotebookDocument): string {
 interface WaitingConfirmedRequest {
     readonly notebook: vscode.NotebookDocument;
     readonly context: NotebookExecutionContext;
+    /** Resolves once the request has settled and its outcome has been reported. Never rejects. */
+    readonly reported: Promise<void>;
+    readonly markReported: () => void;
+}
+
+function trackConfirmedRequest(notebook: vscode.NotebookDocument, context: NotebookExecutionContext): WaitingConfirmedRequest {
+    let markReported!: () => void;
+    const reported = new Promise<void>(resolve => { markReported = resolve; });
+    return { notebook, context, reported, markReported };
 }
 
 export class DataverseNotebookController implements vscode.Disposable {
@@ -101,6 +110,9 @@ export class DataverseNotebookController implements vscode.Disposable {
     private executionOrder = 0;
     private runSequence = 0;
     private disposed = false;
+    /** Set as soon as the extension starts to shut down, which is before VS Code disposes this controller. */
+    private shuttingDown = false;
+    private shutdownReports: Promise<void> | undefined;
 
     /** `log` is the PPDS log channel; the answer to a confirmed request whose cell is gone is written there. */
     constructor(private readonly daemon: DaemonClient, private readonly log?: vscode.LogOutputChannel) {
@@ -251,7 +263,7 @@ export class DataverseNotebookController implements vscode.Disposable {
     }
 
     private ownsRun(state: NotebookState, run: NotebookRun): boolean {
-        return !this.disposed && this.states.get(state.notebook.uri.toString()) === state && state.active === run;
+        return !this.shuttingDown && this.states.get(state.notebook.uri.toString()) === state && state.active === run;
     }
 
     private async processQueue(state: NotebookState): Promise<void> {
@@ -340,7 +352,7 @@ export class DataverseNotebookController implements vscode.Disposable {
 
     /** Why a cell can no longer show its answer. */
     private goneReason(): string {
-        return this.disposed ? 'the extension shut down' : 'the notebook was closed';
+        return this.shuttingDown ? 'the extension shut down' : 'the notebook was closed';
     }
 
     /**
@@ -357,16 +369,22 @@ export class DataverseNotebookController implements vscode.Disposable {
         } catch {
             // The log channel may already be closed during shutdown.
         }
-        if (!this.disposed) void vscode.window.showWarningMessage(message);
+        if (!this.shuttingDown) void vscode.window.showWarningMessage(message);
     }
 
     /**
-     * Writes one PPDS log line for each confirmed request the daemon has not answered yet. Called when
-     * the extension deactivates, before VS Code closes the log channel and the daemon client stops the
-     * daemon: the daemon is stopped, so its answer never arrives and this line is the only record.
+     * Marks the extension as shutting down and writes one PPDS log line for each confirmed request the
+     * daemon has not answered yet, both synchronously. Called when the extension deactivates, before the
+     * daemon client stops the daemon: if no answer arrives before the process ends, this line is the only
+     * record. The result resolves once each of those requests has settled and its outcome is logged, so
+     * the caller must keep the log open until then. Later calls log nothing and return the same result.
      */
-    logWaitingConfirmedRequests(): void {
-        for (const waiting of this.waitingConfirmed) {
+    logWaitingConfirmedRequests(): Promise<void> {
+        this.shuttingDown = true;
+        if (this.shutdownReports) return this.shutdownReports;
+        const waitingNow = [...this.waitingConfirmed];
+        this.shutdownReports = Promise.all(waitingNow.map(waiting => waiting.reported)).then(() => undefined);
+        for (const waiting of waitingNow) {
             const { name, where, note } = this.visibleNames(waiting.notebook, waiting.context);
             try {
                 this.log?.warn(`PPDS notebook ${name}: a confirmed statement sent to ${where} `
@@ -376,6 +394,7 @@ export class DataverseNotebookController implements vscode.Disposable {
                 // The log channel may already be closed.
             }
         }
+        return this.shutdownReports;
     }
 
     private contextOutputs(context: NotebookExecutionContext, executedAt: string): vscode.NotebookCellOutput[] {
@@ -413,6 +432,7 @@ export class DataverseNotebookController implements vscode.Disposable {
         /** Set once the daemon has said this cell is DML; any non-success after that stops the run. */
         let isDml = false;
         let confirmedDml = false;
+        let waiting: WaitingConfirmedRequest | undefined;
         /** Set while a request of this cell waits for the daemon, so a cancel says at once that it was sent. */
         let awaitingDaemon = false;
         const ask = async <T>(request: () => Promise<T>): Promise<T> => {
@@ -457,7 +477,7 @@ export class DataverseNotebookController implements vscode.Disposable {
                     // One confirmed request for this text and target. A second confirmation-required
                     // answer is not re-prompted; it surfaces as an error below.
                     confirmedDml = true;
-                    const waiting: WaitingConfirmedRequest = { notebook: state.notebook, context };
+                    waiting = trackConfirmedRequest(state.notebook, context);
                     this.waitingConfirmed.add(waiting);
                     try {
                         result = await ask(() => this.daemon.querySql({ sql: content, ...target, dmlSafety: { isConfirmed: true } }, entry.cts.token));
@@ -525,6 +545,8 @@ export class DataverseNotebookController implements vscode.Disposable {
             await writeOutputs([this.errorOutput(error), ...(confirmedDml && dmlMayHaveApplied(error) ? [textOutput(SUBMITTED_MAY_HAVE_APPLIED)] : [])]);
             return stopIfDml('an earlier DML cell failed');
         } finally {
+            // Any report of the confirmed answer has been written by now: shutdown may close the log.
+            waiting?.markReported();
             entry.abort.signal.removeEventListener('abort', onAbort);
             if (this.activeExecutions.get(cellUri) === entry) this.activeExecutions.delete(cellUri);
             tokenDisposable.dispose();
@@ -663,6 +685,7 @@ export class DataverseNotebookController implements vscode.Disposable {
 
     dispose(): void {
         this.disposed = true;
+        this.shuttingDown = true;
         for (const state of this.states.values()) this.interruptHandler(state.notebook);
         this.states.clear();
         this.environmentTypes.clear();
