@@ -183,24 +183,24 @@ public class PowerPlatformTokenProviderTests
     }
 
     [Fact]
-    public void GetTokenForResourceAsync_NullResource_Throws()
+    public async Task GetTokenForResourceAsync_NullResource_Throws()
     {
         using var provider = new PowerPlatformTokenProvider();
 
         var act = async () => await provider.GetTokenForResourceAsync(null!);
 
-        act.Should().ThrowAsync<ArgumentNullException>()
+        await act.Should().ThrowAsync<ArgumentNullException>()
             .WithParameterName("resource");
     }
 
     [Fact]
-    public void GetTokenForResourceAsync_EmptyResource_Throws()
+    public async Task GetTokenForResourceAsync_EmptyResource_Throws()
     {
         using var provider = new PowerPlatformTokenProvider();
 
         var act = async () => await provider.GetTokenForResourceAsync("");
 
-        act.Should().ThrowAsync<ArgumentNullException>()
+        await act.Should().ThrowAsync<ArgumentNullException>()
             .WithParameterName("resource");
     }
 
