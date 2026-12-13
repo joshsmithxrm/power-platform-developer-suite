@@ -114,6 +114,137 @@ public sealed class GetCommandReadFailureTests
         Assert.Equal(ErrorCodes.Connection.Throttled, ErrorCode(stdout));
     }
 
+    [Theory]
+    [MemberData(nameof(Outcomes))]
+    public Task GetPublished_ByName_LookupFailure_ReportsItsOwnCodeAndExitCode(string kind, string expectedCode, int expectedExit)
+        => AssertLookupFailureAsync(Name, unpublished: false, kind, expectedCode, expectedExit);
+
+    [Theory]
+    [MemberData(nameof(Outcomes))]
+    public Task GetPublished_ById_LookupFailure_ReportsItsOwnCodeAndExitCode(string kind, string expectedCode, int expectedExit)
+        => AssertLookupFailureAsync(Id.ToString(), unpublished: false, kind, expectedCode, expectedExit);
+
+    [Theory]
+    [MemberData(nameof(Outcomes))]
+    public Task GetUnpublished_ByName_LookupFailure_ReportsItsOwnCodeAndExitCode(string kind, string expectedCode, int expectedExit)
+        => AssertLookupFailureAsync(Name, unpublished: true, kind, expectedCode, expectedExit);
+
+    [Theory]
+    [MemberData(nameof(Outcomes))]
+    public Task GetUnpublished_ById_LookupFailure_ReportsItsOwnCodeAndExitCode(string kind, string expectedCode, int expectedExit)
+        => AssertLookupFailureAsync(Id.ToString(), unpublished: true, kind, expectedCode, expectedExit);
+
+    [Fact]
+    public async Task Get_LookupCancelledByTheCaller_StaysACancellation()
+    {
+        using var cts = new CancellationTokenSource();
+        var cancellation = new OperationCanceledException(cts.Token);
+        var client = ClientWithLookup(() =>
+        {
+            cts.Cancel();
+            return Task.FromException<EntityCollection>(cancellation);
+        });
+
+        var (exit, stdout, _) = await RunAsync(client, CommandLine(Name, unpublished: false), cts.Token);
+
+        AssertReportedUnchanged(cancellation, exit, stdout);
+        VerifyOnlyTheLookupRan(client);
+    }
+
+    [Fact]
+    public async Task Get_LookupFailureThatIsNotADataverseFailure_IsReportedUnchanged()
+    {
+        var failure = new InvalidCastException("unexpected response type");
+        var client = ClientWithLookup(() => Task.FromException<EntityCollection>(failure));
+
+        var (exit, stdout, _) = await RunAsync(client, CommandLine(Name, unpublished: false));
+
+        AssertReportedUnchanged(failure, exit, stdout);
+        VerifyOnlyTheLookupRan(client);
+    }
+
+    [Fact]
+    public async Task Get_LookupFailureThatAlreadyHasACode_KeepsThatCode()
+    {
+        var failure = new PpdsException(ErrorCodes.WebResource.NotEditable, "Already coded.", new InvalidOperationException("inner"));
+        var client = ClientWithLookup(() => Task.FromException<EntityCollection>(failure));
+
+        var (exit, stdout, _) = await RunAsync(client, CommandLine(Name, unpublished: false));
+
+        Assert.Equal(ErrorCodes.WebResource.NotEditable, ErrorCode(stdout));
+        AssertReportedUnchanged(failure, exit, stdout);
+        VerifyOnlyTheLookupRan(client);
+    }
+
+    [Theory]
+    [InlineData(Name, false)]
+    [InlineData(Name, true)]
+    [InlineData("44444444-4444-4444-4444-444444444444", false)]
+    [InlineData("44444444-4444-4444-4444-444444444444", true)]
+    public async Task Get_LookupSucceedsWithNoRows_IsWebResourceNotFound(string target, bool unpublished)
+    {
+        var client = ClientWithLookup(() => Task.FromResult(new EntityCollection()));
+
+        var (exit, stdout, _) = await RunAsync(client, CommandLine(target, unpublished));
+
+        Assert.Equal(ExitCodes.NotFoundError, exit);
+        Assert.Equal(ErrorCodes.WebResource.NotFound, ErrorCode(stdout));
+        VerifyOnlyTheLookupRan(client);
+    }
+
+    [Fact]
+    public async Task Get_LookupMatchesSeveralResources_IsAmbiguous()
+    {
+        var other = Row();
+        other.Id = Guid.Parse("55555555-5555-5555-5555-555555555555");
+        other[WebResource.Fields.Name] = "new_/forms/app.js";
+        var client = ClientWithLookup(() => Task.FromResult(new EntityCollection([Row(), other])));
+
+        var (exit, stdout, _) = await RunAsync(client, CommandLine("app.js", unpublished: false));
+
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
+        Assert.Equal(ErrorCodes.WebResource.Ambiguous, ErrorCode(stdout));
+        VerifyOnlyTheLookupRan(client);
+    }
+
+    private static async Task AssertLookupFailureAsync(
+        string target, bool unpublished, string kind, string expectedCode, int expectedExit)
+    {
+        var client = ClientWithLookup(() =>
+            Task.FromException<EntityCollection>(WebResourceContentReadFailureTests.Make(kind)));
+
+        var (exit, stdout, _) = await RunAsync(client, CommandLine(target, unpublished));
+
+        Assert.Equal(expectedExit, exit);
+        Assert.NotEqual(ExitCodes.NotFoundError, exit);
+        Assert.Equal(expectedCode, ErrorCode(stdout));
+        VerifyOnlyTheLookupRan(client);
+    }
+
+    private static void AssertReportedUnchanged(Exception failure, int exit, string stdout)
+    {
+        Assert.Equal(ExceptionMapper.ToExitCode(failure), exit);
+        Assert.Equal(ExceptionMapper.Map(failure, context: "getting web resource", debug: false).Code, ErrorCode(stdout));
+    }
+
+    /// <summary>One lookup query was sent, and neither the published nor the unpublished content was read.</summary>
+    private static void VerifyOnlyTheLookupRan(Mock<IPooledClient> client)
+    {
+        client.Verify(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()), Times.Once);
+        client.Verify(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    private static string CommandLine(string target, bool unpublished)
+        => $"webresources get {target}{(unpublished ? " --unpublished" : string.Empty)} --output-format json";
+
+    private static Mock<IPooledClient> ClientWithLookup(Func<Task<EntityCollection>> lookup)
+    {
+        var client = new Mock<IPooledClient>(MockBehavior.Loose);
+        client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .Returns(lookup);
+        return client;
+    }
+
     private static Mock<IPooledClient> ClientWithOneResource()
     {
         var client = new Mock<IPooledClient>(MockBehavior.Loose);
@@ -135,7 +266,8 @@ public sealed class GetCommandReadFailureTests
         return json.RootElement.GetProperty("error").GetProperty("code").GetString();
     }
 
-    private static async Task<(int Exit, string Stdout, string Stderr)> RunAsync(Mock<IPooledClient> client, string commandLine)
+    private static async Task<(int Exit, string Stdout, string Stderr)> RunAsync(
+        Mock<IPooledClient> client, string commandLine, CancellationToken cancellationToken = default)
     {
         var pool = new Mock<IDataverseConnectionPool>(MockBehavior.Strict);
         pool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
@@ -160,7 +292,7 @@ public sealed class GetCommandReadFailureTests
         {
             Console.SetOut(stdout);
             Console.SetError(stderr);
-            var exit = await parsed.InvokeAsync();
+            var exit = await parsed.InvokeAsync(cancellationToken: cancellationToken);
             return (exit, stdout.ToString(), stderr.ToString());
         }
         finally

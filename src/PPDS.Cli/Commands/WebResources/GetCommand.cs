@@ -5,6 +5,7 @@ using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.WebResources;
+using PPDS.Dataverse.Models;
 
 namespace PPDS.Cli.Commands.WebResources;
 
@@ -94,9 +95,18 @@ public static class GetCommand
                 Console.Error.WriteLine();
             }
 
-            // Resolve name to ID
-            var resources = (await webResourceService.ListAsync(cancellationToken: cancellationToken)).Items;
-            var resolveResult = WebResourceNameResolver.Resolve(name, resources);
+            // Resolve name to ID. A failed lookup is reported with its own code, like a failed content read (#2010).
+            ListResult<WebResourceInfo> lookup;
+            try
+            {
+                lookup = await webResourceService.ListAsync(cancellationToken: cancellationToken);
+            }
+            catch (Exception ex) when (WebResourceReadFailure.Translate(ex, "the list of web resources", cancellationToken) is { } failure)
+            {
+                throw failure;
+            }
+
+            var resolveResult = WebResourceNameResolver.Resolve(name, lookup.Items);
 
             if (!resolveResult.IsSuccess)
             {

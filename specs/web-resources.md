@@ -160,7 +160,7 @@ Type shortcuts: `--type text` (HTML/CSS/JS/XML/XSL/SVG/RESX), `--type image` (PN
 
 **`ppds webresources get <name|id> [--unpublished] [--output <path>]`**
 
-Get web resource content. Defaults to published content (SDK convention). `--unpublished` fetches the latest saved draft via `RetrieveUnpublished`. A read that fails reports its own error code and exit code (for example `Connection.Throttled` with the connection-error exit code); only a resource that does not exist is `WebResource.NotFound` (#2010).
+Get web resource content. Defaults to published content (SDK convention). `--unpublished` fetches the latest saved draft via `RetrieveUnpublished`. A read that fails, whether the initial lookup by name or ID or the content read that follows it, reports its own error code and exit code (for example `Connection.Throttled` with the connection-error exit code); only a resource that does not exist is `WebResource.NotFound` (#2010).
 
 Output: content to stdout (pipeable per Constitution I1). `--output <path>` writes to file. Binary types error on stdout with message to use `--output`.
 
