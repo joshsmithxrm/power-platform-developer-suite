@@ -6,9 +6,10 @@ other test. A new test therefore always belongs to exactly one shard.
 
 A shard is refused (a usage error) unless the run is the CI command itself, without extra options
 from the environment or the pytest configuration, no other hook changes the collected suite, and the
-workflow runs all three shards under one gate (``workflow_problems``). A green shard that finished
-every selected test writes a digest of the whole partition to ``GITHUB_OUTPUT``; the gate requires the
-same digest from all three runners.
+workflow runs all three shards under one gate (``workflow_problems``). A green shard in which every
+selected test passed and finished writes a digest of the whole partition to ``GITHUB_OUTPUT``; the gate
+requires the same digest from all three runners. A skip, xfail or xpass fails the shard, except for the
+Windows-only tests in ``PLATFORM_SKIPS``.
 
 Loaded by ``tests/ci/conftest.py``. A run that never collects ``tests/ci`` is not split and leaves no
 receipt, so the gate fails.
@@ -30,6 +31,15 @@ RUN = "python -m pytest tests/ -q"
 # Shard -> the expensive fixture whose consumers it runs. "rest" takes every other test.
 OWNED = {"args": "args_report", "shell": "shell_report"}
 SHARDS = (*OWNED, "rest")
+# The only skips a shard accepts, and only in "rest": file in tests/ci -> exact reason.
+PLATFORM_SKIPS = {
+    "test_hosted_signing_compatibility.py":
+        "Windows PowerShell 7 host required for this real-process regression",
+    "test_independent_rebuild.py": "Windows UNC path grammar",
+    "test_inspect_release_assemblies.py": "Windows PowerShell native-launch contract",
+    "test_plugin_signing.py": "Windows process environment contract",
+    "test_verify_release_inputs.py": "Windows signed public fixture supplied by local release validation",
+}
 
 # The only accepted gate job. It carries the required check name.
 GATE = {
@@ -142,6 +152,9 @@ class Shard:
     def __init__(self, requested: str):
         self.requested = requested
         self.selected: list = []  # ids of the tests this shard has to run
+        self.passed: list = []  # ids of the tests whose call passed
+        self.skipped: list = []  # ids of the tests that PLATFORM_SKIPS lets skip
+        self.rejected: list = []  # ids of the tests with any other skip, an xfail or an xpass
         self.finished: list = []  # ids of the tests that ran to the end of their teardown
         self.digest = ""  # of the whole partition
 
@@ -178,20 +191,43 @@ class Shard:
             pytest.fail(f"{name} was requested in shard {self.requested}: name it as a fixture argument or "
                         "as a test parameter so that tests/ci_shard.py can place this test", pytrace=False)
 
+    def _is_platform_skip(self, report) -> bool:
+        if (self.requested != "rest" or type(report) is not pytest.TestReport
+                or report.when == "teardown" or hasattr(report, "wasxfail")):
+            return False
+        location, _, reason = report.longrepr
+        path = Path(location).resolve()
+        return (path.parent == REPO / "tests" / "ci"
+                and (path.name, reason.removeprefix("Skipped: ")) in PLATFORM_SKIPS.items())
+
     def pytest_runtest_logreport(self, report):
-        if report.when == "teardown":
-            self.finished.append(report.nodeid)
+        """Record the outcome of each test. A subtest reports a subclass of ``TestReport`` under the id of
+        its test: it never counts as the call of that test, but its skip or xfail is rejected too."""
+        if report.skipped or hasattr(report, "wasxfail"):
+            (self.skipped if self._is_platform_skip(report) else self.rejected).append(report.nodeid)
+        elif report.passed and type(report) is pytest.TestReport:
+            if report.when == "call":
+                self.passed.append(report.nodeid)
+            elif report.when == "teardown":
+                self.finished.append(report.nodeid)
 
     @pytest.hookimpl(trylast=True)
     def pytest_sessionfinish(self, session):
-        """Write the receipt of a green shard, or fail it when it did not finish exactly its selection
-        (for example after ``pytest.exit(returncode=0)``)."""
+        """Write the receipt of a green shard, or fail it when it did not pass and finish exactly its
+        selection (for example after a skip or ``pytest.exit(returncode=0)``)."""
         if session.exitstatus != 0 or session.config.option.collectonly:
             return
-        if not self.selected or sorted(self.finished) != sorted(self.selected):
+        selected, problem = sorted(self.selected), ""
+        if self.rejected:
+            problem = f"unexpected skip, xfail or xpass: {', '.join(sorted(set(self.rejected)))}"
+        elif sorted(self.passed + self.skipped) != selected or sorted(self.finished) != selected:
+            problem = (f"the finished tests ({len(self.finished)}: {len(self.passed)} passed, "
+                       f"{len(self.skipped)} platform skips) differ from the selected tests ({len(selected)})")
+        elif not self.passed:
+            problem = "no selected test passed"
+        if problem:
             session.exitstatus = pytest.ExitCode.TESTS_FAILED
-            _say(session.config, f"shard {self.requested}: the finished tests ({len(self.finished)}) "
-                                 f"differ from the selected tests ({len(self.selected)})")
+            _say(session.config, f"shard {self.requested}: {problem}")
             return
         output = os.environ.get("GITHUB_OUTPUT")
         if output:

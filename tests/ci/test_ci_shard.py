@@ -235,12 +235,86 @@ def test_a_suite_that_another_hook_changed_is_refused(tmp_path, body, conftest, 
 @pytest.mark.parametrize("body, conftest", [
     ("\n\ndef test_exit():\n    pytest.exit('early', returncode=0)\n", ""),
     ("", "def pytest_collection_finish(session):\n    session.items.pop()\n"),
-], ids=["early-exit-zero", "dropped-after-the-split"])
+    # Every test is green and torn down, but no report says that its call passed.
+    ("", "import pytest\n\n\n@pytest.hookimpl(wrapper=True)\ndef pytest_runtest_makereport():\n"
+         "    report = yield\n    if report.when == 'call':\n        report.when = 'setup'\n"
+         "    return report\n"),
+], ids=["early-exit-zero", "dropped-after-the-split", "no-successful-call"])
 def test_a_shard_that_does_not_finish_its_selection_fails(tmp_path, body, conftest):
     make_project(tmp_path, SAMPLE + body, conftest=conftest)
     code, text, _, receipt = run_project(tmp_path, "rest")
     assert code == pytest.ExitCode.TESTS_FAILED and "differ from the selected tests" in text, text
     assert receipt == []
+
+
+@pytest.mark.parametrize("shard, body", [
+    ("args", "@pytest.fixture(scope='module')\ndef args_report():\n    pytest.skip('no oracle')\n"),
+    ("args", "def test_partial(args_report):\n    pytest.skip('part')\n"),
+    # An accepted reason, but not in the file it belongs to.
+    ("rest", "def test_skip():\n    pytest.skip('Windows UNC path grammar')\n"),
+    ("rest", "def test_subtest(subtests):\n    with subtests.test('part'):\n        pytest.skip('part')\n"),
+    ("rest", "@pytest.mark.xfail\ndef test_xfail():\n    assert False\n"),
+    ("rest", "@pytest.mark.xfail\ndef test_xpass():\n    pass\n"),
+], ids=["whole-expensive-fixture", "partial", "rest", "subtest", "xfail", "xpass"])
+def test_a_shard_with_an_unexpected_skip_fails(tmp_path, shard, body):
+    make_project(tmp_path, SAMPLE + "\n\n" + body)
+    code, text, _, receipt = run_project(tmp_path, shard)
+    assert code == pytest.ExitCode.TESTS_FAILED and "unexpected skip, xfail or xpass" in text, text
+    assert receipt == []
+
+
+def add_skipped_ci_test(root: Path, name: str, reason: str, fixture: str = "") -> None:
+    (root / "tests" / "ci" / name).write_text(
+        f"import pytest\n\n\n@pytest.mark.skip(reason={reason!r})\ndef test_windows({fixture}):\n    pass\n",
+        encoding="utf-8")
+
+
+@pytest.mark.parametrize("shard, name, reason, fixture, accepted", [
+    ("rest", "test_independent_rebuild.py", "Windows UNC path grammar", "", True),
+    ("rest", "test_independent_rebuild.py", "another reason", "", False),
+    ("rest", "test_unlisted.py", "Windows UNC path grammar", "", False),
+    ("args", "test_independent_rebuild.py", "Windows UNC path grammar", "args_report", False),
+], ids=["listed", "other-reason", "other-file", "oracle-shard"])
+def test_only_a_listed_platform_skip_of_rest_is_accepted(tmp_path, shard, name, reason, fixture, accepted):
+    make_project(tmp_path)
+    add_skipped_ci_test(tmp_path, name, reason, fixture)
+    code, text, _, receipt = run_project(tmp_path, shard)
+    if accepted:
+        assert code == 0 and len(receipt) == 1, text
+    else:
+        assert code == pytest.ExitCode.TESTS_FAILED and "unexpected skip, xfail or xpass" in text, text
+        assert receipt == []
+
+
+def test_a_shard_with_only_platform_skips_fails(tmp_path):
+    make_project(tmp_path, "import pytest\n\n\n@pytest.mark.parametrize('name', ['args_report', 'shell_report'])\n"
+                           "def test_owned(name):\n    pass\n")
+    add_skipped_ci_test(tmp_path, "test_independent_rebuild.py", "Windows UNC path grammar")
+    code, text, _, receipt = run_project(tmp_path, "rest")
+    assert code == pytest.ExitCode.TESTS_FAILED and "no selected test passed" in text, text
+    assert receipt == []
+
+
+def test_passing_subtests_do_not_count_as_calls(tmp_path):
+    make_project(tmp_path, SAMPLE + '''
+
+def test_native(subtests):
+    for number in range(3):
+        with subtests.test("part", number=number):
+            pass
+
+
+import unittest
+
+
+class TestUnittest(unittest.TestCase):
+    def test_parts(self):
+        for number in range(3):
+            with self.subTest(number=number):
+                pass
+''')
+    code, text, _, receipt = run_project(tmp_path, "rest")
+    assert code == 0 and len(receipt) == 1, text
 
 
 def test_collect_only_leaves_no_receipt(tmp_path):
