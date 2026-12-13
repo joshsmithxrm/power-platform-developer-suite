@@ -239,6 +239,75 @@ public sealed class StdoutCarriesOnlyDataTests
     }
 
     /// <summary>
+    /// A command that succeeds and prints data writes the same parseable JSON to stdout at every log
+    /// level. 'data analyze' reads only the schema file, so it needs no profile or connection.
+    /// </summary>
+    [Fact]
+    public async Task SuccessfulCommand_JsonOutput_IsTheSameDataAtEveryLogLevel()
+    {
+        const string schemaXml = """
+            <entities>
+              <entity name="account" primaryidfield="accountid" primarynamefield="name">
+                <fields>
+                  <field name="accountid" type="uniqueidentifier" primaryKey="true" />
+                  <field name="name" type="string" />
+                </fields>
+              </entity>
+              <entity name="contact" primaryidfield="contactid" primarynamefield="fullname">
+                <fields>
+                  <field name="contactid" type="uniqueidentifier" primaryKey="true" />
+                  <field name="fullname" type="string" />
+                  <field name="accountid" type="lookup" lookupType="account" />
+                </fields>
+              </entity>
+            </entities>
+            """;
+
+        var directory = Path.Combine(Path.GetTempPath(), $"ppds-2028-analyze-{Guid.NewGuid():N}");
+        try
+        {
+            Directory.CreateDirectory(directory);
+            var schemaPath = Path.Combine(directory, "schema.xml");
+            await File.WriteAllTextAsync(schemaPath, schemaXml);
+
+            string? defaultStdout = null;
+            foreach (var level in Levels)
+            {
+                // Separate tokens, not a split command line: the temporary path may contain spaces.
+                var args = new List<string> { "data", "analyze", "--schema", schemaPath, "--output-format", "json" };
+                if (level.Length > 0)
+                    args.Add(level);
+
+                var parsed = PPDS.Cli.Program.CreateRootCommand(includeInternal: false).Parse(args.ToArray());
+                Assert.Empty(parsed.Errors);
+
+                var (exit, stdout, _) = await InvokeCaptured(parsed);
+
+                Assert.Equal(0, exit);
+                Assert.DoesNotMatch(LogLine, stdout);
+                using var document = JsonDocument.Parse(stdout);
+                Assert.Equal(2, document.RootElement.GetProperty("entityCount").GetInt32());
+                var entities = document.RootElement.GetProperty("tiers").EnumerateArray()
+                    .SelectMany(t => t.GetProperty("entities").EnumerateArray())
+                    .Select(e => e.GetString()!)
+                    .ToArray();
+                Assert.Equal(new[] { "account", "contact" }, entities);
+
+                // The first level is the default; the others must print exactly the same text.
+                defaultStdout ??= stdout;
+                Assert.True(
+                    string.Equals(defaultStdout, stdout, StringComparison.Ordinal),
+                    $"stdout with '{level}' differs from the default output.\nDefault:\n{defaultStdout}\nActual:\n{stdout}");
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    /// <summary>
     /// Moves forward one second on every read, so a started <see cref="OperationClock"/> always shows
     /// a nonzero elapsed time without depending on real time. Reads can come from several threads.
     /// </summary>
