@@ -611,6 +611,12 @@
           "type": "boolean",
           "default": true,
           "description": "Automatically start the ppds serve daemon when the extension activates"
+        },
+        "ppds.daemon.allowPathFallback": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "description": "When the bundled ppds daemon is missing (and there is no development build), start a ppds found on PATH instead. Off by default. User settings only: a workspace cannot turn it on. The extension still refuses a daemon whose protocol version differs from its own; the log names the binary it started."
         }
       }
     },
@@ -664,7 +670,7 @@
   },
   "dependencies": {
     "@vscode/webview-ui-toolkit": "^1.4.0",
-    "dompurify": "^3.4.17",
+    "dompurify": "^3.5.1",
     "monaco-editor": "0.55.1",
     "vscode-jsonrpc": "^10.0.0"
   },

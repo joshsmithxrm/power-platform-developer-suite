@@ -306,6 +306,47 @@ public sealed class FormAuthoringTests
     }
 
     [Fact]
+    [Trait("AC", "AC-80")]
+    public async Task PublicationPreparationFailure_HasItsOwnCode_AndNothingIsWrittenOrPublished()
+    {
+        // #1654: a failure before the publish request is sent is not Forms.PublicationFailed, which means
+        // "the form XML step was done and the publication then failed".
+        using var h = new Harness();
+        var hash = FormService.ComputeDraftHash(h.Draft);
+        h.ReadFailure = new IOException("connection lost");
+        var act = () => h.Service.PublishFormEntityAsync(new("account", Harness.FormId, hash, "account"));
+        var error = (await act.Should().ThrowAsync<PpdsException>()).Which;
+        error.ErrorCode.Should().Be(FormErrorCodes.PublicationPreparationFailed).And.Be("Forms.PublicationPreparationFailed");
+        error.UserMessage.Should().Contain("nothing was written or published");
+        AssertNoGuidOrStackTrace(error.UserMessage);
+        ExceptionMapper.Map(error).Code.Should().Be("Forms.PublicationPreparationFailed");
+        ExceptionMapper.ToExitCode(error).Should().Be(ExitCodes.Failure);
+        h.Writes.Should().Be(0);
+        h.Publications.Should().Be(0);
+    }
+
+    [Fact]
+    [Trait("AC", "AC-80")]
+    public async Task DraftSolutionThatDoesNotResolve_IsInvalidSolution_BeforeAnyWrite()
+    {
+        // #1654: the MCP draft path checks the solution before writing; an unknown name is Forms.InvalidSolution, never Solution.NotFound.
+        using var h = new Harness { MissingSolution = true };
+        var act = () => h.Service.AddFieldDraftAsync(h.Request() with { SolutionUniqueName = "nonexistent" });
+        var error = (await act.Should().ThrowAsync<PpdsException>()).Which;
+        error.ErrorCode.Should().Be("Forms.InvalidSolution");
+        AssertNoGuidOrStackTrace(error.UserMessage);
+        ExceptionMapper.ToExitCode(error).Should().Be(ExitCodes.Failure);
+        h.Writes.Should().Be(0);
+        h.Associations.Should().Be(0);
+    }
+
+    private static void AssertNoGuidOrStackTrace(string message)
+    {
+        message.Should().NotMatchRegex(@"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
+        message.Should().NotContain(" at ").And.NotContain("   at ");
+    }
+
+    [Fact]
     public async Task CancelledBeforePlanning_PropagatesCancellation_AndDoesNotAcquireClient()
     {
         using var h = new Harness();
@@ -326,13 +367,13 @@ public sealed class FormAuthoringTests
         public FormService Service { get; }
         public string Draft = TimelineFormFixture.Xml;
         public string Published = TimelineFormFixture.Xml;
-        public bool Managed, ManagedSolution, Optimistic, IgnoreWrite, IgnorePublish, Associated, MissingForm;
+        public bool Managed, ManagedSolution, MissingSolution, Optimistic, IgnoreWrite, IgnorePublish, Associated, MissingForm;
         public int FormType = 2;
         public string[] Columns = ["name", "telephone1"];
         public bool Customizable = true;
         public int Writes, Associations, Publications;
         public string? PublishXml;
-        public Exception? WriteFailure, AssociationFailure;
+        public Exception? WriteFailure, AssociationFailure, ReadFailure;
         public Func<Task>? BeforeWrite;
         public UpdateRequest? UpdateRequest;
         public readonly List<QueryExpression> Queries = [];
@@ -350,6 +391,7 @@ public sealed class FormAuthoringTests
                     {
                         case RetrieveUnpublishedMultipleRequest read:
                             Queries.Add((QueryExpression)read.Query);
+                            if (ReadFailure is not null) throw ReadFailure;
                             return new RetrieveUnpublishedMultipleResponse { Results = new ParameterCollection { ["EntityCollection"] = Forms(Draft) } };
                         case RetrieveEntityRequest:
                             var entityMetadata = new EntityMetadata();
@@ -373,7 +415,8 @@ public sealed class FormAuthoringTests
                     return Task.FromResult(q.EntityName switch
                     {
                         "systemform" => Forms(Published),
-                        "solution" => new EntityCollection([new Entity("solution", Guid.NewGuid()) { ["ismanaged"] = ManagedSolution }]),
+                        "solution" => MissingSolution ? new EntityCollection()
+                            : new EntityCollection([new Entity("solution", Guid.NewGuid()) { ["ismanaged"] = ManagedSolution }]),
                         "solutioncomponent" => new EntityCollection(Associated ? [new Entity("solutioncomponent", Guid.NewGuid())] : []),
                         _ => throw new InvalidOperationException(q.EntityName)
                     });

@@ -157,7 +157,7 @@ public sealed partial class FormService : IFormService
                 await writeClient.UpdateAsync(entity, ct);
             }
 
-            await ApplySideEffectsAsync(formId, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
+            await ApplyRequestedSideEffectsAsync(formId, entityLogicalName, request.SolutionUniqueName, request.Publish, formXmlWritten: true, ct);
         }
         catch (OperationCanceledException) { throw; }
         catch (PpdsException) { throw; }
@@ -474,7 +474,7 @@ public sealed partial class FormService : IFormService
                 reporter?.ReportPhase("Unchanged", $"Requested fields are already present in section '{request.SectionLabel}'.");
                 ct.ThrowIfCancellationRequested();
                 // Explicit solution/publication requests keep their established effects, without an XML update.
-                await ApplySideEffectsAsync(formId, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
+                await ApplyRequestedSideEffectsAsync(formId, entityLogicalName, request.SolutionUniqueName, request.Publish, formXmlWritten: false, ct);
             }
             return new(added.ToArray(), alreadyPresent.ToArray(), duplicateRequests.ToArray(), added.Count > 0,
                 request.SolutionUniqueName is not null, request.Publish)
@@ -725,7 +725,54 @@ public sealed partial class FormService : IFormService
 
         await SubmitFormXmlAsync(xml, formId, ct);
 
-        await ApplySideEffectsAsync(formId, entityLogicalName, solutionUniqueName, publish, ct);
+        await ApplyRequestedSideEffectsAsync(formId, entityLogicalName, solutionUniqueName, publish, formXmlWritten: true, ct);
+    }
+
+    /// <summary>
+    /// Runs the explicit solution association, then the explicit publication, after the form XML step of the CLI form
+    /// writers. Sends exactly what <see cref="ApplySideEffectsAsync"/> sends, in the same order. A failure of either step
+    /// other than a cancellation or a <see cref="PpdsException"/> is <see cref="FormErrorCodes.SolutionAssociationFailed"/>
+    /// or <see cref="FormErrorCodes.PublicationFailed"/>, and its message says whether the form XML was written, whether
+    /// the association completed and, for an association failure, that publication was not attempted.
+    /// </summary>
+    private async Task ApplyRequestedSideEffectsAsync(
+        Guid formId,
+        string entityLogicalName,
+        string? solutionUniqueName,
+        bool publish,
+        bool formXmlWritten,
+        CancellationToken ct)
+    {
+        var state = formXmlWritten
+            ? "The form XML was written"
+            : "The form XML needed no change and was not written";
+        if (solutionUniqueName is not null)
+        {
+            try
+            {
+                await ApplySideEffectsAsync(formId, entityLogicalName, solutionUniqueName, false, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException and not PpdsException)
+            {
+                throw new PpdsException(FormErrorCodes.SolutionAssociationFailed,
+                    $"{state}; adding the form to solution '{solutionUniqueName}' then failed: {ex.Message}" +
+                    (publish ? " Publication was not attempted." : ""), ex);
+            }
+            state += $" and the form was added to solution '{solutionUniqueName}'";
+        }
+
+        if (publish)
+        {
+            try
+            {
+                await ApplySideEffectsAsync(formId, entityLogicalName, null, true, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException and not PpdsException)
+            {
+                throw new PpdsException(FormErrorCodes.PublicationFailed,
+                    $"{state}; publishing table '{entityLogicalName}' then failed: {ex.Message}", ex);
+            }
+        }
     }
 
     /// <summary>Sends <paramref name="xml"/> verbatim as the form's <c>formxml</c>. Callers validate first.</summary>

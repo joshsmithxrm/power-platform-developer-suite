@@ -26,4 +26,9 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\PPDS.Migration\PPDS.Migration.csproj" />
   </ItemGroup>
+
+  <ItemGroup>
+    <!-- In-process Dataverse stand-in behind the real bulk executor (#1946). -->
+    <Compile Include="..\Shared\FakeBulkDataverse.cs" Link="Shared\FakeBulkDataverse.cs" />
+  </ItemGroup>
 </Project>

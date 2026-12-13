@@ -39,6 +39,26 @@
     <EmbedUntrackedSources>true</EmbedUntrackedSources>
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+
+    <!-- NuGet lock file (#1669). Restore writes packages.lock.json next to this
+         project; commit it with any change to this project's packages. In CI
+         (GitHub Actions sets CI=true, including the publish workflow) restore runs
+         in locked mode and fails when the lock file is out of date. Locally,
+         restore updates the lock file instead; run dotnet restore with its
+         locked-mode option to check it the way CI does.
+         Regenerate and commit the lock file whenever a package this project uses
+         changes version (MinVer, Microsoft.SourceLink.GitHub, or the
+         reference-assemblies pins here and in Directory.Packages.props): run
+         dotnet restore on this project with its force-evaluate option, outside CI.
+         The exact command is in docs/HOSTED_SIGNING_COMPATIBILITY.md.
+         A runtime-specific restore (the CLI's single-file publish passes a runtime
+         identifier, and restore hands it on to this referenced project) would need
+         runtime sections the committed lock file does not have. Such a restore
+         uses a lock file under obj instead and is not locked; the net462 build
+         itself does not depend on a runtime identifier. -->
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <NuGetLockFilePath Condition="'$(RuntimeIdentifier)$(RuntimeIdentifiers)' != ''">$(BaseIntermediateOutputPath)packages.runtime.lock.json</NuGetLockFilePath>
+    <RestoreLockedMode Condition="'$(RestoreLockedMode)' == '' and '$(CI)' == 'true' and '$(RuntimeIdentifier)$(RuntimeIdentifiers)' == ''">true</RestoreLockedMode>
   </PropertyGroup>
 
   <ItemGroup>
@@ -49,6 +69,16 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.SourceLink.GitHub" PrivateAssets="All" />
     <PackageReference Include="MinVer" PrivateAssets="all" />
+    <!-- The SDK adds this package itself only when no .NET Framework 4.6.2
+         targeting pack is installed, so a Windows image with the pack would restore
+         a different graph from the lock file and fail in locked mode. Reference it
+         always, with the SDK's item metadata, so every machine restores the same
+         graph. The version is written here rather than taken from the SDK's
+         MicrosoftNETFrameworkReferenceAssembliesLatestPackageVersion property:
+         global.json lets any later 10.0.1xx patch build, and a different SDK must
+         not change the locked graph. Changing it means regenerating the lock file
+         (see above). -->
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" IsImplicitlyDefined="true" PrivateAssets="All" />
   </ItemGroup>
 
 </Project>

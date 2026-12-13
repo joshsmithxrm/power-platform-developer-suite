@@ -1011,10 +1011,17 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             new LabelExpectation<OptionSetMetadataBase>("display name", request.DisplayName, c => c.DisplayName),
             new LabelExpectation<OptionSetMetadataBase>("description", request.Description, c => c.Description)).ConfigureAwait(false);
 
-        reporter?.ReportInfo($"Global choice '{request.Name}' updated. Changes must be published to take effect.");
+        reporter?.ReportInfo(GlobalChoiceUpdatedMessage(request.Name));
         _logger?.LogInformation("Updated global choice {Name}", request.Name);
         return notices;
     }
+
+    /// <summary>
+    /// The completion message for a global choice update, shared by every surface (#1649). The update changes only the
+    /// display name and description; edits to both were observed live to be visible to a published read at once, so
+    /// the message does not ask for a publish. The requests sent are unchanged: this operation never publishes.
+    /// </summary>
+    internal static string GlobalChoiceUpdatedMessage(string name) => $"Global choice '{name}' updated.";
 
     /// <inheritdoc />
     public async Task DeleteGlobalChoiceAsync(
