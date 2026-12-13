@@ -157,6 +157,120 @@ class NegativeBreakingTailTests(unittest.TestCase):
                 c = self.classify_body(self.NOTES + self.TAIL, title)
                 self.assertEqual(c.group, "C")
 
+    def test_dependabot_style_bodies_are_exempt(self):
+        link = (
+            "Bumps [vscode-jsonrpc](https://github.com/microsoft/"
+            "vscode-languageserver-node/tree/HEAD/jsonrpc) from 10.0.0 to 10.0.2.\n"
+        )
+        html_notes = (
+            "<details>\n"
+            "<summary>Release notes</summary>\n"
+            '<p><em>Sourced from <a href="https://example.test/r">releases</a>.</em></p>\n'
+            "<blockquote>\n"
+            "<h2>10.0.2</h2>\n"
+            "<!-- raw HTML omitted -->\n"
+            "<ul>\n"
+            "<li>Fix a crash in <code>read()</code></li>\n"
+            "</ul>\n"
+            "<!-- raw HTML omitted -->\n"
+            "</blockquote>\n"
+            "</details>\n"
+            "<br />\n\n"
+        )
+        commands = (
+            "You can trigger a rebase by commenting `@dependabot rebase`.\n\n"
+            "<details>\n"
+            "<summary>Dependabot commands and options</summary>\n"
+            "<br />\n\n"
+            "- `@dependabot recreate` will recreate this PR\n"
+            "- `@dependabot show <dependency name> ignore conditions` will show "
+            "all of the ignore conditions of the specified dependency\n\n"
+            "</details>\n\n"
+        )
+        bodies = {
+            "html notes": link + html_notes,
+            "html notes and commands": link + html_notes + commands,
+            "plain notes": link + "\n## Release notes\n\n- Fix `read()`.\n\n",
+            "code name": "Updates `vscode-jsonrpc` from 10.0.0 to 10.0.2\n\n",
+            "plain name": "Updated vscode-jsonrpc from 10.0.0 to 10.0.2.\n\n",
+        }
+        for title in (
+            self.PATCH_TITLE,
+            "Bump vscode-jsonrpc from 10.0.0 to 10.0.2",
+        ):
+            for name, notes in bodies.items():
+                with self.subTest(title=title, body=name):
+                    expected = self.classify_body(notes, title)
+                    self.assertEqual(expected.group, "A")
+                    for body in (
+                        notes + self.TAIL,
+                        (notes + self.TAIL).replace("\n", "\r\n"),
+                    ):
+                        self.assertEqual(self.classify_body(body, title), expected)
+
+    def test_ambiguous_title_stays_group_c(self):
+        for title in (
+            "Bump foo from 1.0.0 to 1.0.1 and bar from 2.0.0 to 3.0.0",
+            "Bump foo from 1.0.0 to 1.0.1, bar from 2.0.0 to 3.0.0",
+            "Bump foo from 1.0.0 to 1.0.x",
+            "Bump foo from 1.0.0 to 1.0.1 BREAKING CHANGE",
+            "BREAKING: Bump foo from 1.0.0 to 1.0.1",
+            "Bump foo from 1.0.0 to 1.0.1 in /src/A and /src/B",
+            "Bump foo from 1.0.0 to 1.0.1-beta.1",
+            "Bump foo from v1.0.0 to v1.0.1",
+            "Bump foo from 1.0 to 1.0.1",
+            "Bump foo from 1.0.0 to 1.0.0",
+        ):
+            with self.subTest(title=title):
+                c = self.classify_body(self.NOTES + self.TAIL, title)
+                self.assertEqual(c.group, "C")
+
+    def test_contradictory_member_stays_group_c(self):
+        title = "Bump foo from 1.0.0 to 1.0.1"
+        own = "Updates foo from 1.0.0 to 1.0.1\n"
+        self.assertEqual(
+            self.classify_body(own + "\n" + self.TAIL, title).group, "A"
+        )
+        for notes in (
+            own + "Updates bar from 2.0.0 to 3.0.0\n",
+            own + "Updates Azure.Identity from 1.10.0 to 1.10.1\n",
+            own + "Updates `bar` to 3.0.0\n",
+            own + "- bar: 2.0.0 -> 3.0.0\n",
+            own + "| Package | From | To |\n",
+            "Bumps [bar](https://example.test/bar) from 1.0.0 to 1.0.1.\n",
+            "Bumps [foo](https://example.test/foo) from 1.0.0 to 2.0.0.\n",
+            "Bumps [foo](https://example.test/foo) and "
+            "[bar](https://example.test/bar).\n",
+            "Updates foo from 1.0.0 to 1.0.1 and Azure.Identity\n",
+        ):
+            with self.subTest(notes=notes):
+                c = self.classify_body(notes + "\n" + self.TAIL, title)
+                self.assertEqual(c.group, "C")
+
+    def test_markup_that_may_hide_the_tail_stays_group_c(self):
+        for markup in (
+            "```\ncode\n\n",
+            "```\ncode\n```\n\n",
+            "~~~\ncode\n\n",
+            "> ```\n> code\n\n",
+            "<!-- hidden\n\n",
+            "<!-- closed -->\n\n",
+            "<!-- raw HTML omitted\n\n",
+            "<details>\n<summary>Notes</summary>\n\n",
+            "<blockquote>\nquoted\n\n",
+            "<pre>\ncode\n\n",
+            "<div hidden>\n\n",
+            '<a title="\n\n',
+            "<details><blockquote></details></blockquote>\n\n",
+            "<details>\n\n`</details>`\n\n",
+            "<details>\n\n    </details>\n\n",
+            "<details>\n\n\\</details>\n\n",
+            "<details>\nNotes\n</details>\n",
+        ):
+            with self.subTest(markup=markup):
+                c = self.classify_body(self.NOTES + markup + self.TAIL)
+                self.assertEqual(c.group, "C")
+
     def test_member_sets_are_unchanged(self):
         members = (
             "Updates `foo` from 1.0.0 to 1.0.1\n"

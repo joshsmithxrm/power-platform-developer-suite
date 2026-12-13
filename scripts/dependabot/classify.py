@@ -523,24 +523,106 @@ def changelog_signals_breaking(body: str) -> bool:
 _NEGATIVE_BREAKING_TAIL = "## Breaking changes\n\nBreaking: no"
 
 
-def _drop_negative_breaking_tail(body: str, labels: Iterable[str]) -> str:
+# The only title shape that may discount the tail: one package, plain X.Y.Z
+# versions with the same X.Y, and at most one path. Matched with fullmatch().
+_NUM = r"(?:0|[1-9][0-9]{0,9})"
+_EXACT_PATCH_TITLE_RE = re.compile(
+    r"(?:(?:build|chore|ci|deps|fix)(?:\([A-Za-z0-9_./-]+\))?: )?"
+    r"[Bb]ump (?P<pkg>@?[A-Za-z0-9][A-Za-z0-9._/-]*)"
+    rf" from (?P<from>(?P<base>{_NUM}\.{_NUM})\.(?P<from_patch>{_NUM}))"
+    rf" to (?P<to>(?P=base)\.(?P<to_patch>{_NUM}))"
+    r"(?: in /[A-Za-z0-9._/@-]+)?"
+)
+
+# Text that may describe a version update: "from X to Y", "X -> Y", a From/To
+# table, or a "Bumps ..." / "Updates ..." line naming a package or version.
+_MEMBER_SIGNAL_RE = re.compile(
+    r"\bfrom\s+(?:version\s+)?\S+\s+to\s+(?:version\s+)?\S*[0-9]"
+    r"|[0-9]`?\s*(?:->|→)\s*`?v?[0-9]"
+    r"|\|\s*from\s*\|\s*to\s*\|"
+    r"|^[ \t]*(?:bumps?|updates|updated)\b[^\n]*[0-9\[`@]",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+_HTML_TAG_RE = re.compile(r"<(/?)([A-Za-z][A-Za-z0-9-]*)(?:\s[^<>]*|/)?>")
+_VOID_TAGS = frozenset({"br", "hr", "img", "input"})
+
+# Fixed Dependabot text that looks like unsafe markup but is harmless.
+_HARMLESS_MARKUP = (
+    "<!-- raw HTML omitted -->",
+    "`@dependabot show <dependency name> ignore conditions`",
+)
+
+
+def _is_unambiguous_patch_bump(title: str, notes: str) -> bool:
+    """True if the title is one exact patch bump and ``notes`` names no other update.
+
+    Any other version update in the notes counts as a contradiction, even one
+    quoted from the package's own changelog.
+    """
+    match = _EXACT_PATCH_TITLE_RE.fullmatch(title)
+    if not match or int(match.group("to_patch")) <= int(match.group("from_patch")):
+        return False
+    pkg = re.escape(match.group("pkg"))
+    versions = re.escape(f" from {match.group('from')} to {match.group('to')}")
+    statement = re.compile(
+        rf"^(?:Bumps?|Updates|Updated) (?:\[{pkg}\]\([^()\s]*\)|`{pkg}`|{pkg})"
+        rf"{versions}\.?[ \t]*$",
+        re.MULTILINE,
+    )
+    return not _MEMBER_SIGNAL_RE.search(statement.sub("", notes))
+
+
+def _has_ambiguous_markup(notes: str) -> bool:
+    """True if markup in ``notes`` might hide or swallow the text after it.
+
+    Not a Markdown parser: it rejects every fence and HTML comment, code spans
+    that are not simple, and HTML tags that are not strictly nested and closed.
+    """
+    for literal in _HARMLESS_MARKUP:
+        notes = notes.replace(literal, " ")
+    if re.search(r"``|~~~|\\[`<]", notes):
+        return True
+    for line in notes.split("\n"):
+        if line.count("`") % 2:
+            return True  # a code span may continue on the next line
+        if "<" in line and any(s in line for s in ("`", "\t", "    ")):
+            return True  # the tag may be literal code
+    open_tags: list[str] = []
+    for tag in _HTML_TAG_RE.finditer(notes):
+        name = tag.group(2).lower()
+        if tag.group(1):
+            if not open_tags or open_tags.pop() != name:
+                return True
+        elif name not in _VOID_TAGS:
+            open_tags.append(name)
+    if open_tags:
+        return True
+    # Anything left that still opens like a tag, comment or declaration.
+    return re.search(r"<[A-Za-z/!?]", _HTML_TAG_RE.sub(" ", notes)) is not None
+
+
+def _drop_negative_breaking_tail(title: str, body: str, labels: Iterable[str]) -> str:
     """Return ``body`` without a final, exact ``Breaking: no`` section.
 
     That section's heading alone would trip ``changelog_signals_breaking``.
     The body is returned unchanged if the tail differs in any way (other than
-    CRLF line endings or trailing whitespace), if "breaking" appears anywhere
-    else in the body, or if the PR has a ``breaking-change`` label. The last
-    two checks ignore case.
+    CRLF line endings or trailing whitespace), if "breaking" appears in the
+    title or anywhere else in the body, or if the PR has a ``breaking-change``
+    label (both ignoring case). It is also unchanged unless the title and body
+    describe one exact patch bump and no markup could hide the section.
     """
     text = body.replace("\r\n", "\n").rstrip()
     if not text.endswith(_NEGATIVE_BREAKING_TAIL):
         return body
     rest = text[:-len(_NEGATIVE_BREAKING_TAIL)]
-    if rest and not rest.endswith("\n"):
-        return body  # the heading does not start its own line
-    if "breaking" in rest.lower():
+    if rest.strip("\n") and not rest.endswith("\n\n"):
+        return body  # no blank line before the heading, so it may not be one
+    if "breaking" in rest.lower() or "breaking" in title.lower():
         return body
     if any((label or "").lower() == "breaking-change" for label in labels):
+        return body
+    if not _is_unambiguous_patch_bump(title, rest) or _has_ambiguous_markup(rest):
         return body
     return rest
 
@@ -746,7 +828,9 @@ def _classify_by_version(pr: dict) -> Classification:
     # Breaking-change markers in body — Group C even if version looks minor.
     # Only a single-package patch bump may discount an exact "Breaking: no" tail.
     checked_body = (
-        _drop_negative_breaking_tail(body, labels) if update_type == "patch" else body
+        _drop_negative_breaking_tail(title, body, labels)
+        if update_type == "patch"
+        else body
     )
     if changelog_signals_breaking(checked_body):
         return Classification(
