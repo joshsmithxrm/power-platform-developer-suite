@@ -520,6 +520,31 @@ def changelog_signals_breaking(body: str) -> bool:
     return any(n in body for n in needles)
 
 
+_NEGATIVE_BREAKING_TAIL = "## Breaking changes\n\nBreaking: no"
+
+
+def _drop_negative_breaking_tail(body: str, labels: Iterable[str]) -> str:
+    """Return ``body`` without a final, exact ``Breaking: no`` section.
+
+    That section's heading alone would trip ``changelog_signals_breaking``.
+    The body is returned unchanged if the tail differs in any way (other than
+    CRLF line endings or trailing whitespace), if "breaking" appears anywhere
+    else in the body, or if the PR has a ``breaking-change`` label. The last
+    two checks ignore case.
+    """
+    text = body.replace("\r\n", "\n").rstrip()
+    if not text.endswith(_NEGATIVE_BREAKING_TAIL):
+        return body
+    rest = text[:-len(_NEGATIVE_BREAKING_TAIL)]
+    if rest and not rest.endswith("\n"):
+        return body  # the heading does not start its own line
+    if "breaking" in rest.lower():
+        return body
+    if any((label or "").lower() == "breaking-change" for label in labels):
+        return body
+    return rest
+
+
 def _classify_member_set(
     number: int,
     package: Optional[str],
@@ -719,7 +744,11 @@ def _classify_by_version(pr: dict) -> Classification:
         )
 
     # Breaking-change markers in body — Group C even if version looks minor.
-    if changelog_signals_breaking(body):
+    # Only a single-package patch bump may discount an exact "Breaking: no" tail.
+    checked_body = (
+        _drop_negative_breaking_tail(body, labels) if update_type == "patch" else body
+    )
+    if changelog_signals_breaking(checked_body):
         return Classification(
             pr_number=number,
             group="C",

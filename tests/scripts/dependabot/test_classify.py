@@ -39,6 +39,180 @@ def make_pr(
     }
 
 
+class NegativeBreakingTailTests(unittest.TestCase):
+    """An exact closing "Breaking: no" section does not escalate a patch bump."""
+
+    NOTES = "Bumps the package.\n\n## Release notes\n\n- Fix a crash.\n\n"
+    TAIL = "## Breaking changes\n\nBreaking: no"
+    PATCH_TITLE = (
+        "deps(extension): bump vscode-jsonrpc from 10.0.0 to 10.0.2 "
+        "in /src/PPDS.Extension"
+    )
+    TOOLING_TITLE = (
+        "deps(extension): bump vitest from 5.1.1 to 5.1.2 in /src/PPDS.Extension"
+    )
+
+    def classify_body(self, body, title=PATCH_TITLE, **overrides):
+        fields = {
+            "labels": ["npm", "dependencies"],
+            "head_ref": "dependabot/npm_and_yarn/src/PPDS.Extension/example",
+            "files": [
+                "src/PPDS.Extension/package.json",
+                "src/PPDS.Extension/package-lock.json",
+            ],
+        }
+        fields.update(overrides)
+        return classify.classify_pr(make_pr(title=title, body=body, **fields))
+
+    def test_exact_tail_classifies_as_if_absent(self):
+        body = self.NOTES + self.TAIL
+        bodies = {
+            "lf": body,
+            "crlf": body.replace("\n", "\r\n"),
+            "trailing whitespace": body + " \r\n\n\t",
+            "tail only": self.TAIL,
+        }
+        for title in (self.PATCH_TITLE, self.TOOLING_TITLE):
+            expected = self.classify_body(self.NOTES, title)
+            self.assertEqual(expected.group, "A")
+            for name, text in bodies.items():
+                with self.subTest(title=title, body=name):
+                    self.assertEqual(self.classify_body(text, title), expected)
+
+    def test_exact_tail_keeps_metadata(self):
+        cases = (
+            (self.PATCH_TITLE, "vscode-jsonrpc", "10.0.0", "10.0.2", "patch bump"),
+            (self.TOOLING_TITLE, "vitest", "5.1.1", "5.1.2", "tooling/test package"),
+        )
+        for title, package, from_v, to_v, reason in cases:
+            with self.subTest(package=package):
+                c = self.classify_body(self.NOTES + self.TAIL, title)
+                self.assertEqual(c.ecosystem, "npm")
+                self.assertEqual(c.update_type, "patch")
+                self.assertEqual(c.package, package)
+                self.assertEqual(c.from_version, from_v)
+                self.assertEqual(c.to_version, to_v)
+                self.assertIn(reason, c.reason)
+
+    def test_inexact_tail_stays_group_c(self):
+        heading = "## Breaking changes\n\n"
+        tails = (
+            heading + "Breaking: yes",
+            heading + "Breaking: No",
+            heading + "Breaking: None",
+            heading + "Breaking: no.",
+            heading + "Breaking: **no**",
+            heading,
+            self.TAIL + "\n\nFooter text",
+            self.TAIL + "\n\n---",
+            "#" + self.TAIL,
+            "> " + self.TAIL,
+            " " + self.TAIL,
+            "Text " + self.TAIL,
+            "## Breaking Changes\n\nBreaking: no",
+            "## Breaking changes:\n\nBreaking: no",
+            "## Breaking changes\nBreaking: no",
+            "## Breaking changes\n \nBreaking: no",
+            "## Breaking changes\n\n\nBreaking: no",
+        )
+        for title in (self.PATCH_TITLE, self.TOOLING_TITLE):
+            for tail in tails:
+                with self.subTest(title=title, tail=tail):
+                    c = self.classify_body(self.NOTES + tail, title)
+                    self.assertEqual(c.group, "C")
+
+    def test_other_breaking_text_stays_group_c(self):
+        others = (
+            "BREAKING CHANGE: an API was removed.",
+            "Contains a breaking change.",
+            "This is a non-breaking update.",
+            "Label: breaking-change",
+            "bReAkInG",
+            "Breaking: yes",
+            "Breaking: no",
+            "## Breaking changes",
+            self.TAIL,
+        )
+        for title in (self.PATCH_TITLE, self.TOOLING_TITLE):
+            for other in others:
+                with self.subTest(title=title, other=other):
+                    body = self.NOTES + other + "\n\n" + self.TAIL
+                    self.assertEqual(self.classify_body(body, title).group, "C")
+
+    def test_breaking_change_label_stays_group_c(self):
+        for label in ("breaking-change", "Breaking-Change"):
+            with self.subTest(label=label):
+                c = self.classify_body(
+                    self.NOTES + self.TAIL, labels=["npm", "dependencies", label]
+                )
+                self.assertEqual(c.group, "C")
+
+    def test_non_patch_bumps_stay_group_c(self):
+        for title in (
+            "Bump vscode-jsonrpc from 10.0.0 to 10.1.0",
+            "Bump vitest from 5.1.1 to 5.2.0",
+            "Bump vscode-jsonrpc from 10.0.0 to 11.0.0",
+        ):
+            with self.subTest(title=title):
+                c = self.classify_body(self.NOTES + self.TAIL, title)
+                self.assertEqual(c.group, "C")
+
+    def test_member_sets_are_unchanged(self):
+        members = (
+            "Updates `foo` from 1.0.0 to 1.0.1\n"
+            "Updates `bar` from 2.3.4 to 2.3.5\n\n"
+        )
+        for title in (
+            "Bump the npm_and_yarn group with 2 updates",
+            "Bump foo and bar in /src/PPDS.Extension",
+        ):
+            with self.subTest(title=title):
+                with_tail = self.classify_body(members + self.TAIL, title)
+                self.assertEqual(with_tail.group, "C")
+                headingless = self.classify_body(members + "Breaking: no", title)
+                self.assertEqual(headingless.group, "A")
+
+    def test_overrides_still_apply(self):
+        cases = (
+            (
+                "B",
+                "diff touches auth-critical path",
+                self.PATCH_TITLE,
+                {"files": ["src/PPDS.Auth/PPDS.Auth.csproj"]},
+            ),
+            (
+                "B",
+                "maintainer first",
+                "Bump Microsoft.Identity.Client from 4.56.0 to 4.56.1",
+                {
+                    "labels": ["nuget", "dependencies"],
+                    "files": ["Directory.Packages.props"],
+                },
+            ),
+            (
+                "C",
+                "diff touches .github/",
+                self.PATCH_TITLE,
+                {"files": [".github/dependabot.yml"]},
+            ),
+            (
+                "C",
+                "GitHub Actions bump",
+                "Bump actions/checkout from 4.1.0 to 4.1.1",
+                {
+                    "labels": ["github_actions", "dependencies"],
+                    "files": [".github/workflows/ci.yml"],
+                },
+            ),
+        )
+        for group, reason, title, overrides in cases:
+            with self.subTest(reason=reason):
+                c = self.classify_body(self.NOTES + self.TAIL, title, **overrides)
+                self.assertEqual(c.group, group)
+                self.assertIn(reason, c.reason)
+                self.assertNotIn("BREAKING", c.reason)
+
+
 class TestParseTitle(unittest.TestCase):
     def test_simple_npm_bump(self):
         pkg, fv, tv = classify.parse_title("Bump knip from 6.1.0 to 6.3.0")
