@@ -357,6 +357,65 @@ export const DML_SUBMITTED_THEN_CANCELLED = 'Cancelled after the confirmed state
 /** Shown when a confirmed request failed after it was sent. */
 export const DML_SUBMITTED_MAY_HAVE_APPLIED = 'The confirmed statement had been submitted, so it may have partly applied. Check the data before running it again.';
 
+/** Shown at once when the user cancels a request the daemon has not answered yet. States no outcome. */
+export const CANCEL_PENDING = 'Cancelling… waiting for the daemon to answer the cancelled request.';
+/** Shown at once when the user cancels a confirmed request the daemon has not answered yet. States no outcome. */
+export const CANCEL_PENDING_CONFIRMED = 'Cancelling… waiting for the daemon. The confirmed statement was submitted and may still be running; '
+    + 'what happened to it is shown when the daemon answers.';
+/** Shown at once when the user cancels while no request of the execution is with the daemon (for example during confirmation). */
+export const CANCEL_PENDING_LOCAL = 'Cancelling…';
+
+/** The daemon's code and message of an error, or the error's own message when it is not a daemon answer. */
+function errorReason(error: unknown): string {
+    const message = (error instanceof Error ? error.message : String(error)).trim() || 'no message';
+    if (!(error instanceof ResponseError)) return `Error: ${message}`;
+    const code = optionalString(dmlErrorData(error)?.code);
+    return code ? `Daemon (${code}): ${message}` : `Daemon: ${message}`;
+}
+
+/**
+ * Safety-guard refusals the daemon raises while preparing the statement, before it executes
+ * anything: the missing-WHERE and cross-environment `Query.DmlBlocked` (DmlSafetyGuard, in
+ * SqlQueryService.PrepareExecutionAsync) and `Safety.ShakedownActive` (EnsureCanMutate, before the
+ * plan runs). `Query.DmlRowCapExceeded` is not listed: no daemon raises it, so when it would be
+ * raised is not known.
+ */
+const REFUSED_BEFORE_EXECUTION = new Set(['Query.DmlBlocked', 'Safety.ShakedownActive']);
+
+function refusedBeforeExecution(error: unknown): boolean {
+    const data = dmlErrorData(error);
+    return data?.dmlBlocked === true || (data?.code !== undefined && REFUSED_BEFORE_EXECUTION.has(data.code));
+}
+
+/**
+ * Final text when the user cancelled a confirmed request and the daemon answered that request with
+ * an error. The error is read, not assumed: an answer the daemon gives before it executes anything
+ * (a pre-execution code or a safety-guard refusal) says so and nothing about changed records; any
+ * other answer keeps "records may already have been changed". Both show the daemon's code and
+ * message. `note` is added after the first sentence.
+ */
+export function describeCancelledConfirmedError(error: unknown, note?: string): string {
+    const extra = note ? ` ${note}` : '';
+    const first = dmlMayHaveApplied(error) && !refusedBeforeExecution(error)
+        ? `${DML_SUBMITTED_THEN_CANCELLED}${extra} Check the data before running it again.`
+        : `The daemon rejected the confirmed statement before running it.${extra}`;
+    return `${first}\n${errorReason(error)}`;
+}
+
+/**
+ * Text for a confirmed request whose result arrived but is not shown, because a newer execution,
+ * a target change or a closed panel took its place. The outcome is still stated, so a write that
+ * ran is never dropped without a word: the affected count, the failed rows with their reason, or
+ * that the daemon reported it did not succeed. `note` says why the result is not shown.
+ */
+export function describeUnshownConfirmedResult(result: QueryResultResponse, note: string): string {
+    const failure = describeDmlFailure(result, { confirmedDml: true });
+    if (failure) return `The confirmed statement ran with failures. ${note}\n${failure}\nCheck the data before running it again.`;
+    if (result.success === false) return `The daemon reported that the confirmed statement did not succeed. ${note} Check the data before running it again.`;
+    const affected = dmlCounts(result, true).affected;
+    return `The confirmed statement completed${affected !== undefined ? `: ${affected} row(s) affected` : ''}. ${note}`;
+}
+
 /** Opens the full statement and runs the review prompt; `continue` means show the modal again with Execute. */
 async function openAndReview(statement: string, name: string, signal: AbortSignal | undefined): Promise<DmlConfirmation | 'continue'> {
     let opened: 'read-only' | 'copy';

@@ -221,7 +221,7 @@ public sealed class InteractiveSessionLifecycleTests : IDisposable
     }
 
     [Fact]
-    public async Task SetActiveProfileAsync_InvalidatesExistingProvider()
+    public async Task SetActiveProfileAsync_SameProfile_KeepsItsProvider()
     {
         // Arrange
         var profile = TempProfileStore.CreateTestProfile(
@@ -230,18 +230,18 @@ public sealed class InteractiveSessionLifecycleTests : IDisposable
         await _tempStore.SeedProfilesAsync("TestProfile", profile);
 
         var session = new InteractiveSession(null, _tempStore.Store, _envConfigStore, new TuiStateStore(Path.GetTempFileName()), _mockFactory);
-        await session.GetServiceProviderAsync("https://test.crm.dynamics.com");
+        var original = await session.GetServiceProviderAsync("https://test.crm.dynamics.com");
         _mockFactory.Reset();
 
-        // Act - Switch to same profile (simulates credential refresh)
+        // Act - Select the profile that is already the default, by name
         await session.SetActiveProfileAsync(
             "TestProfile",
             "https://test.crm.dynamics.com");
 
-        await HangBackstop.WaitAsync(_mockFactory.FirstCreationSinceReset, "the fire-and-forget re-warm to create a provider");
-
-        // Assert - Provider should have been recreated
-        Assert.True(_mockFactory.CreationLog.Count >= 1);
+        // Assert - Providers are cached by the profile's sign-in identity (#1825), which selecting it again does not
+        // change, so the provider is the same whether the profile is named or used as the default.
+        Assert.Same(original, await session.GetServiceProviderAsync("https://test.crm.dynamics.com", "TestProfile", CancellationToken.None));
+        Assert.Empty(_mockFactory.CreationLog);
     }
 
     [Fact]

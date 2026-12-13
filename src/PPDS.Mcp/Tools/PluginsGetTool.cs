@@ -5,6 +5,7 @@ using ModelContextProtocol.Server;
 using PPDS.Dataverse.Query;
 using PPDS.Mcp.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Plugins.Registration;
 
 namespace PPDS.Mcp.Tools;
 
@@ -230,7 +231,7 @@ public sealed class PluginsGetTool : McpToolBase
         };
     }
 
-    private static async Task<PluginsGetResult> GetStepAsync(
+    internal static async Task<PluginsGetResult> GetStepAsync(
         string nameOrId,
         IQueryExecutor queryExecutor,
         CancellationToken cancellationToken)
@@ -240,8 +241,9 @@ public sealed class PluginsGetTool : McpToolBase
             ? $@"<condition attribute=""sdkmessageprocessingstepid"" operator=""eq"" value=""{id}"" />"
             : $@"<condition attribute=""name"" operator=""eq"" value=""{QueryValueExtensions.EscapeXml(nameOrId)}"" />";
 
+        // A name lookup reads the first page of matches (no top="1") so that an ambiguous name is refused, not resolved to the first row.
         var fetchXml = $@"
-            <fetch top=""1"">
+            <fetch{(isGuid ? @" top=""1""" : string.Empty)}>
                 <entity name=""sdkmessageprocessingstep"">
                     <attribute name=""sdkmessageprocessingstepid"" />
                     <attribute name=""name"" />
@@ -275,7 +277,7 @@ public sealed class PluginsGetTool : McpToolBase
             </fetch>";
 
         var result = await queryExecutor.ExecuteFetchXmlAsync(fetchXml, null, null, false, cancellationToken).ConfigureAwait(false);
-        var record = result.Records.FirstOrDefault();
+        var record = isGuid ? result.Records.FirstOrDefault() : SelectSingleNameMatch(result, "Step", nameOrId, "sdkmessageprocessingstepid", DescribeStepCandidate);
 
         if (record == null)
             return new PluginsGetResult { Found = false };
@@ -310,7 +312,7 @@ public sealed class PluginsGetTool : McpToolBase
         };
     }
 
-    private static async Task<PluginsGetResult> GetImageAsync(
+    internal static async Task<PluginsGetResult> GetImageAsync(
         string nameOrId,
         IQueryExecutor queryExecutor,
         CancellationToken cancellationToken)
@@ -320,8 +322,9 @@ public sealed class PluginsGetTool : McpToolBase
             ? $@"<condition attribute=""sdkmessageprocessingstepimageid"" operator=""eq"" value=""{id}"" />"
             : $@"<condition attribute=""name"" operator=""eq"" value=""{QueryValueExtensions.EscapeXml(nameOrId)}"" />";
 
+        // A name lookup reads the first page of matches (no top="1") so that an ambiguous name is refused, not resolved to the first row.
         var fetchXml = $@"
-            <fetch top=""1"">
+            <fetch{(isGuid ? @" top=""1""" : string.Empty)}>
                 <entity name=""sdkmessageprocessingstepimage"">
                     <attribute name=""sdkmessageprocessingstepimageid"" />
                     <attribute name=""name"" />
@@ -344,7 +347,7 @@ public sealed class PluginsGetTool : McpToolBase
             </fetch>";
 
         var result = await queryExecutor.ExecuteFetchXmlAsync(fetchXml, null, null, false, cancellationToken).ConfigureAwait(false);
-        var record = result.Records.FirstOrDefault();
+        var record = isGuid ? result.Records.FirstOrDefault() : SelectSingleNameMatch(result, "Image", nameOrId, "sdkmessageprocessingstepimageid", DescribeImageCandidate);
 
         if (record == null)
             return new PluginsGetResult { Found = false };
@@ -370,6 +373,56 @@ public sealed class PluginsGetTool : McpToolBase
         };
     }
 
+    /// <summary>
+    /// Returns the only record a step or image name matched, or null when none matched. A name that matches
+    /// several records (or a full page with more to come) is refused through <see cref="PluginNameAmbiguity"/>,
+    /// the same rule and message the CLI uses (GH #1714).
+    /// </summary>
+    private static IReadOnlyDictionary<string, QueryValue>? SelectSingleNameMatch(
+        PPDS.Dataverse.Query.QueryResult result,
+        string kind,
+        string name,
+        string idColumn,
+        Func<IReadOnlyDictionary<string, QueryValue>, string> describeCandidate)
+    {
+        var records = result.Records;
+        if (records.Count <= 1 && !result.MoreRecords)
+            return records.FirstOrDefault();
+
+        throw PluginNameAmbiguity.Create(
+            kind,
+            name,
+            records.Select(r => (r.GetGuid(idColumn), describeCandidate(r))).ToList(),
+            result.MoreRecords);
+    }
+
+    private static string DescribeStepCandidate(IReadOnlyDictionary<string, QueryValue> step)
+    {
+        var id = step.GetGuid("sdkmessageprocessingstepid");
+        var message = step.GetString("messagename");
+        var entity = step.GetString("primaryentity") ?? "none";
+        var pluginType = step.GetString("plugintypename");
+
+        var details = new List<string>();
+        if (!string.IsNullOrEmpty(message)) details.Add($"{message} of {entity}");
+        if (!string.IsNullOrEmpty(pluginType)) details.Add($"plugin type {pluginType}");
+
+        return details.Count == 0 ? id.ToString() : $"{id} ({string.Join(", ", details)})";
+    }
+
+    private static string DescribeImageCandidate(IReadOnlyDictionary<string, QueryValue> image)
+    {
+        var id = image.GetGuid("sdkmessageprocessingstepimageid");
+        var stepId = image.GetGuidNullable("sdkmessageprocessingstepid");
+        var stepName = image.GetString("stepname");
+
+        if (stepId is null)
+            return id.ToString();
+
+        return string.IsNullOrEmpty(stepName)
+            ? $"{id} (step {stepId})"
+            : $"{id} (step '{stepName}' {stepId})";
+    }
 }
 
 /// <summary>

@@ -74,8 +74,11 @@ export abstract class WebviewPanelBase<
         return () => !this._disposed && epoch === this._environmentEpoch;
     }
 
-    /** Invalidate every in-flight request. Called whenever the panel's environment changes. */
-    private invalidateRequests(): void {
+    /**
+     * Invalidate every in-flight request. Called whenever the panel's environment changes;
+     * a panel with its own environment picker (`QueryPanel`) calls it when its target changes.
+     */
+    protected invalidateRequests(): void {
         this._environmentEpoch++;
     }
 

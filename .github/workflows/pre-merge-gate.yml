@@ -1,6 +1,6 @@
 name: Pre-Merge Gate
 
-# Enforces one rule before any PR is merged into main, per the v1-launch
+# Enforces one rule before any PR is merged into main or develop, per the v1-launch
 # retro (item #11), and reports PR size for information.
 #
 # Rule 3 (major dependency evidence): scripts/ci/check_major_bump_tested.py
@@ -15,7 +15,7 @@ name: Pre-Merge Gate
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, edited]
-    branches: [main]
+    branches: [main, develop]
 
 permissions:
   actions: read

@@ -55,56 +55,76 @@ namespace PPDS.Migration.UserMapping
             var targetUsers = await QueryUsersAsync(targetPool, cancellationToken).ConfigureAwait(false);
             _logger?.LogInformation("Found {Count} users in target", targetUsers.Count);
 
-            // Build lookup by AAD Object ID
+            // Lookups by AAD Object ID and, as fallback, by domain name. Every target user that shares a key is kept,
+            // so a source user whose key matches more than one enabled target user is reported as ambiguous and left
+            // unmapped instead of being mapped to one of them (#2019).
             var targetByAadId = targetUsers
                 .Where(u => u.AadObjectId.HasValue)
-                .ToDictionary(u => u.AadObjectId!.Value, u => u);
+                .GroupBy(u => u.AadObjectId!.Value)
+                .ToDictionary(g => g.Key, g => (IReadOnlyList<UserInfo>)g.ToList());
 
-            // Build lookup by domain name as fallback
             var targetByDomain = targetUsers
-                .Where(u => !string.IsNullOrEmpty(u.DomainName))
-                .GroupBy(u => u.DomainName!.ToLowerInvariant())
-                .ToDictionary(g => g.Key, g => g.First());
+                .Where(u => !string.IsNullOrWhiteSpace(u.DomainName))
+                .GroupBy(u => DomainKey(u.DomainName!))
+                .ToDictionary(g => g.Key, g => (IReadOnlyList<UserInfo>)g.ToList());
 
             // Match users
             var mappings = new List<UserMappingMatch>();
             var unmapped = new List<UserInfo>();
+            var ambiguous = new List<UserMappingAmbiguity>();
 
             foreach (var sourceUser in sourceUsers)
             {
-                UserInfo? targetUser = null;
+                IReadOnlyList<UserInfo>? candidates = null;
                 string? matchedBy = null;
 
                 // Try AAD Object ID first (most reliable)
                 if (sourceUser.AadObjectId.HasValue &&
-                    targetByAadId.TryGetValue(sourceUser.AadObjectId.Value, out targetUser))
+                    targetByAadId.TryGetValue(sourceUser.AadObjectId.Value, out candidates))
                 {
                     matchedBy = "AadObjectId";
                 }
                 // Fallback to domain name
-                else if (!string.IsNullOrEmpty(sourceUser.DomainName) &&
-                         targetByDomain.TryGetValue(sourceUser.DomainName.ToLowerInvariant(), out targetUser))
+                else if (!string.IsNullOrWhiteSpace(sourceUser.DomainName) &&
+                         targetByDomain.TryGetValue(DomainKey(sourceUser.DomainName!), out candidates))
                 {
                     matchedBy = "DomainName";
                 }
 
-                if (targetUser != null && matchedBy != null)
+                if (candidates == null || matchedBy == null)
+                {
+                    unmapped.Add(sourceUser);
+                }
+                else if (candidates.Count == 1)
                 {
                     mappings.Add(new UserMappingMatch
                     {
                         Source = sourceUser,
-                        Target = targetUser,
+                        Target = candidates[0],
                         MatchedBy = matchedBy
                     });
                 }
                 else
                 {
-                    unmapped.Add(sourceUser);
+                    _logger?.LogWarning(
+                        "Source user {SourceUser} matches {Count} enabled target users by {MatchedBy}; left unmapped",
+                        sourceUser.FullName, candidates.Count, matchedBy);
+
+                    ambiguous.Add(new UserMappingAmbiguity
+                    {
+                        Source = sourceUser,
+                        MatchedBy = matchedBy,
+                        Candidates = candidates
+                            .OrderBy(u => u.FullName, StringComparer.OrdinalIgnoreCase)
+                            .ThenBy(u => u.DomainName, StringComparer.OrdinalIgnoreCase)
+                            .ThenBy(u => u.SystemUserId)
+                            .ToList()
+                    });
                 }
             }
 
-            _logger?.LogInformation("Matched {Matched} users, {Unmapped} unmapped",
-                mappings.Count, unmapped.Count);
+            _logger?.LogInformation("Matched {Matched} users, {Unmapped} unmapped, {Ambiguous} ambiguous",
+                mappings.Count, unmapped.Count, ambiguous.Count);
 
             return new UserMappingResult
             {
@@ -112,6 +132,7 @@ namespace PPDS.Migration.UserMapping
                 TargetUserCount = targetUsers.Count,
                 Mappings = mappings,
                 UnmappedUsers = unmapped,
+                AmbiguousUsers = ambiguous,
                 MatchedByAadId = mappings.Count(m => m.MatchedBy == "AadObjectId"),
                 MatchedByDomain = mappings.Count(m => m.MatchedBy == "DomainName")
             };
@@ -134,6 +155,9 @@ namespace PPDS.Migration.UserMapping
                     new XComment($" Generated {DateTime.UtcNow:O} "),
                     new XComment($" Source: {result.SourceUserCount} users, Target: {result.TargetUserCount} users "),
                     new XComment($" Matched: {result.Mappings.Count} (AAD: {result.MatchedByAadId}, Domain: {result.MatchedByDomain}) "),
+                    result.AmbiguousUsers.Count > 0
+                        ? new XComment($" Ambiguous, not mapped: {result.AmbiguousUsers.Count} (each matches more than one target user) ")
+                        : null,
                     result.Mappings.Select(m => new XElement("mapping",
                         new XAttribute("sourceId", m.Source.SystemUserId),
                         new XAttribute("sourceName", m.Source.FullName),
@@ -161,6 +185,9 @@ namespace PPDS.Migration.UserMapping
             _logger?.LogInformation("Wrote {Count} user mappings", result.Mappings.Count);
         }
 
+        // Domain names are compared ignoring case and surrounding white space.
+        private static string DomainKey(string domainName) => domainName.Trim().ToLowerInvariant();
+
         private static async Task<List<UserInfo>> QueryUsersAsync(
             IDataverseConnectionPool pool,
             CancellationToken cancellationToken)
@@ -185,7 +212,8 @@ namespace PPDS.Migration.UserMapping
                         SystemUser.Fields.InternalEMailAddress,
                         SystemUser.Fields.AzureActiveDirectoryObjectId,
                         SystemUser.Fields.IsDisabled,
-                        SystemUser.Fields.AccessMode
+                        SystemUser.Fields.AccessMode,
+                        SystemUser.Fields.BusinessUnitId
                     ),
                     Criteria = new FilterExpression
                     {
@@ -212,6 +240,7 @@ namespace PPDS.Migration.UserMapping
 
                 foreach (var e in results.Entities)
                 {
+                    var businessUnit = e.GetAttributeValue<EntityReference>(SystemUser.Fields.BusinessUnitId);
                     users.Add(new UserInfo
                     {
                         SystemUserId = e.Id,
@@ -220,7 +249,11 @@ namespace PPDS.Migration.UserMapping
                         Email = e.GetAttributeValue<string>(SystemUser.Fields.InternalEMailAddress),
                         AadObjectId = e.GetAttributeValue<Guid?>(SystemUser.Fields.AzureActiveDirectoryObjectId),
                         IsDisabled = e.GetAttributeValue<bool>(SystemUser.Fields.IsDisabled),
-                        AccessMode = e.GetAttributeValue<Microsoft.Xrm.Sdk.OptionSetValue>(SystemUser.Fields.AccessMode)?.Value ?? 0
+                        AccessMode = e.GetAttributeValue<Microsoft.Xrm.Sdk.OptionSetValue>(SystemUser.Fields.AccessMode)?.Value ?? 0,
+                        BusinessUnitId = businessUnit?.Id,
+                        BusinessUnitName = !string.IsNullOrEmpty(businessUnit?.Name)
+                            ? businessUnit!.Name
+                            : e.FormattedValues.TryGetValue(SystemUser.Fields.BusinessUnitId, out var formatted) ? formatted : null
                     });
                 }
 
@@ -243,7 +276,8 @@ namespace PPDS.Migration.UserMapping
     public interface IUserMappingGenerator
     {
         /// <summary>
-        /// Generates user mappings between source and target environments.
+        /// Generates user mappings between source and target environments. A source user whose key matches more than
+        /// one enabled target user is not mapped; it is returned in <see cref="UserMappingResult.AmbiguousUsers"/>.
         /// </summary>
         Task<UserMappingResult> GenerateAsync(
             IDataverseConnectionPool sourcePool,
@@ -292,9 +326,17 @@ namespace PPDS.Migration.UserMapping
         public IReadOnlyList<UserMappingMatch> Mappings { get; set; } = Array.Empty<UserMappingMatch>();
 
         /// <summary>
-        /// Gets or sets the unmapped source users.
+        /// Gets or sets the source users that match no target user. Users in <see cref="AmbiguousUsers"/> are not
+        /// included.
         /// </summary>
         public IReadOnlyList<UserInfo> UnmappedUsers { get; set; } = Array.Empty<UserInfo>();
+
+        /// <summary>
+        /// Gets or sets the source users whose Azure AD Object ID, or else domain name, matches more than one enabled
+        /// target user. They are left unmapped (not in <see cref="Mappings"/>) and are not in
+        /// <see cref="UnmappedUsers"/>.
+        /// </summary>
+        public IReadOnlyList<UserMappingAmbiguity> AmbiguousUsers { get; set; } = Array.Empty<UserMappingAmbiguity>();
 
         /// <summary>
         /// Gets or sets the count of users matched by AAD Object ID.
@@ -326,6 +368,27 @@ namespace PPDS.Migration.UserMapping
         /// Gets or sets how the match was determined.
         /// </summary>
         public string MatchedBy { get; set; } = "";
+    }
+
+    /// <summary>
+    /// A source user that matches more than one enabled target user and is therefore left unmapped.
+    /// </summary>
+    public class UserMappingAmbiguity
+    {
+        /// <summary>
+        /// Gets or sets the source user.
+        /// </summary>
+        public UserInfo Source { get; set; } = null!;
+
+        /// <summary>
+        /// Gets or sets the key that matched more than one target user: <c>AadObjectId</c> or <c>DomainName</c>.
+        /// </summary>
+        public string MatchedBy { get; set; } = "";
+
+        /// <summary>
+        /// Gets or sets the target users that match, ordered by full name, then domain name, then system user ID.
+        /// </summary>
+        public IReadOnlyList<UserInfo> Candidates { get; set; } = Array.Empty<UserInfo>();
     }
 
     /// <summary>
@@ -367,5 +430,15 @@ namespace PPDS.Migration.UserMapping
         /// Gets or sets the access mode.
         /// </summary>
         public int AccessMode { get; set; }
+
+        /// <summary>
+        /// Gets or sets the ID of the user's business unit.
+        /// </summary>
+        public Guid? BusinessUnitId { get; set; }
+
+        /// <summary>
+        /// Gets or sets the name of the user's business unit.
+        /// </summary>
+        public string? BusinessUnitName { get; set; }
     }
 }
