@@ -220,12 +220,13 @@ def test_options_from_the_pytest_configuration_are_refused(tmp_path):
     assert ran == [] and receipt == []
 
 
-@pytest.mark.parametrize("conftest, message", [
-    ("def pytest_collection_modifyitems(items):\n    items.pop()\n", "changed the collected suite"),
-    ("def pytest_itemcollected(item):\n    item._nodeid = 'same'\n", "duplicate test ids"),
+@pytest.mark.parametrize("body, conftest, message", [
+    ("", "def pytest_collection_modifyitems(items):\n    items.pop()\n", "changed the collected suite"),
+    # A plain test with the same id as a parametrized one: the ids are duplicates as soon as they are collected.
+    ('\n\nglobals()["test_dynamic[record]"] = lambda: None\n', "", "duplicate test ids"),
 ], ids=["dropped-test", "duplicate-ids"])
-def test_a_suite_that_another_hook_changed_is_refused(tmp_path, conftest, message):
-    make_project(tmp_path, conftest=conftest)
+def test_a_suite_that_another_hook_changed_is_refused(tmp_path, body, conftest, message):
+    make_project(tmp_path, SAMPLE + body, conftest=conftest)
     code, text, ran, receipt = run_project(tmp_path, "rest")
     assert code == pytest.ExitCode.USAGE_ERROR and message in text, text
     assert ran == [] and receipt == []
