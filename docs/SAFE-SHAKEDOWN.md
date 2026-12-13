@@ -483,9 +483,14 @@ host label are compared case-insensitively against the allowlist. The
 active profile's own name does not count: a profile named like a listed
 environment that holds an unlisted one is refused. A target typed in a command
 is compared as written: equal to an allowlist entry, or a URL whose host
-is one. The CLI itself may resolve a name that is not exactly one
-environment's name by a partial match; list environments by a name that
-matches exactly one of them.
+is one. The CLI, the daemon and the MCP server resolve a typed
+environment only by an exact match, in any case: the full URL (a
+trailing slash ignored), its host without the scheme, the unique name,
+the URL name, the organization ID or the display name. Part of a name or
+URL selects nothing, and a name that two environments carry is refused,
+so a typed name that is on the allowlist cannot reach another
+environment through a partial match (#1834). List environments by a
+name that only one of them carries, or by URL.
 
 **Fail-safe:** with an allowlist configured, if the profile store is
 missing, malformed, or has no active profile, the hook **blocks** (the spec
@@ -567,17 +572,21 @@ refused too).
 - `ppds version` passes only alone or with `--check`; `--update` replaces
   the CLI under test.
 - `ppds-mcp-server` during shakedown MUST be launched with `--read-only` —
-  the server can otherwise issue arbitrary writes via its tools, which
-  would defeat the write-block boundary. The flag counts as the server's
+  a server started with `--allow-writes` can issue arbitrary writes via its
+  tools, which would defeat the write-block boundary. Since #1786 the server
+  is read-only by default and refuses `--read-only` together with
+  `--allow-writes`, so the required flag states the default; the hook still
+  requires it. The flag counts as the server's
   own parser reads it: the exact token, not the value of `--profile`,
-  `--environment` or `--allowed-env` (`--allowed-env --read-only` starts
-  the server writable). Through `dotnet run`, a `--read-only` before `--`
+  `--environment` or `--allowed-env` (`--allowed-env --read-only` started
+  the server writable before #1718; the server now refuses it). Through `dotnet run`, a `--read-only` before `--`
   counts only when no option `dotnet run` does not recognise comes before
   it, and the tokens before and after `--` are checked in both orders;
   `dotnet run --project src/PPDS.Mcp -- --read-only` counts.
   Only the bare flag counts: `--read-only=<value>` (`=true`, `=false`, `=`)
   is refused with a message that the server only accepts the bare flag,
-  because the server ignores the valued form and starts writable (#1718).
+  because the server ignored the valued form and started writable before
+  #1718 (it now refuses to start).
 - `ppds env select` passes only when an allowlist is configured, because
   then Concern 1 checks its target; with no allowlist nothing checks it,
   and it is refused.

@@ -181,8 +181,10 @@ CI runs the same checks either way.
 
 ## Making changes
 
-Create a branch from `main` (`feat/...`, `fix/...` or `chore/...`), keep commits
+Create a branch from `develop` (`feat/...`, `fix/...` or `chore/...`), keep commits
 focused, follow the patterns in the surrounding code, and add or update tests.
+`main` is reserved for release promotion, so do not branch from it or target it
+for ordinary contributions.
 
 Maintainers follow the shared [contributor lifecycle](docs/CONTRIBUTOR-LIFECYCLE.md)
 when choosing where work lands, verifying actual squash credit, and assigning
@@ -265,13 +267,16 @@ to.
 
 ### Process
 
-1. Open the PR against `main` and fill in the template: a summary, what you ran
-   to test it, and any breaking changes. Put `Closes #N` on its own line for
-   each issue it resolves. Use conventional-commit form,
-   `type(scope): summary` (for example `fix(cli): ...` or `docs: ...`), for the PR
-   title and for your commit subjects: PRs are squash-merged, and the squash commit
-   on `main` takes its subject from the PR title, or from the commit subject when
-   the PR has a single commit.
+1. Open the PR against `develop` and fill in the template with a summary, what you
+   ran to test it, and any breaking changes. GitHub preselects `main`, so set the
+   base explicitly, for example with `gh pr create --base develop`. Put `Closes #N`
+   on its own line for each issue the PR resolves. This reference is for human
+   readers. GitHub ignores closing keywords on PRs that target a non-default branch
+   such as `develop`, so it will not link the issue or close it on merge. Use
+   conventional-commit form, `type(scope): summary` (for example `fix(cli): ...` or
+   `docs: ...`), for the PR title and for your commit subjects. PRs are
+   squash-merged, and the squash commit on `develop` takes its subject from the PR
+   title, or from the commit subject when the PR has a single commit.
 2. For user-visible changes, add an entry to the affected package's
    `src/<package>/CHANGELOG.md` under the right heading (Added, Changed, Fixed and
    so on) of the `## [X.Y.Z] - Unreleased` section near the top, citing the PR or
