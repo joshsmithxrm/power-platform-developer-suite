@@ -453,9 +453,17 @@ public sealed class SqlQueryService : ISqlQueryService
             TranspiledFetchXml = isFirstChunk ? planResult.FetchXml : null,
             DataSources = streamDataSources,
             AppliedHints = streamAppliedHints,
-            ExecutionMode = DetectExecutionMode(planResult.RootNode)
+            ExecutionMode = DetectExecutionMode(planResult.RootNode),
+            ResultKind = DescribeResultKind(planResult.RootNode)
         };
     }
+
+    private static SqlQueryResultKind DescribeResultKind(IQueryPlanNode rootNode) => rootNode switch
+    {
+        ScriptExecutionNode => SqlQueryResultKind.Script,
+        DmlExecuteNode => SqlQueryResultKind.Write,
+        _ => SqlQueryResultKind.Rows
+    };
 
     // ═══════════════════════════════════════════════════════════════════
     //  Shared execution pipeline

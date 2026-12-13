@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -628,8 +629,63 @@ public class MetadataAuthoringServiceTests
         message.Should().NotContain("ppds ");
     }
 
+    // #1649: a global choice display-name or description edit was observed live to be visible to a published read at
+    // once, so the completion message does not ask for a publish.
+    [Theory]
+    [InlineData("Priority", null)]
+    [InlineData(null, "Ranks the work")]
+    [InlineData("Priority", "Ranks the work")]
+    public async Task UpdateGlobalChoiceAsync_SuccessMessage_DoesNotAskForAPublish(string? displayName, string? description)
+    {
+        var (requests, _) = SetUpGlobalChoiceUpdate();
+
+        var message = await CaptureSingleInfoMessageAsync(reporter =>
+            _service.UpdateGlobalChoiceAsync(new UpdateGlobalChoiceRequest
+            {
+                SolutionUniqueName = "TestSolution",
+                Name = "new_priority",
+                DisplayName = displayName,
+                Description = description
+            }, reporter));
+
+        message.Should().Be("Global choice 'new_priority' updated.");
+        message.Should().NotContainEquivalentOf("publish");
+        requests().Should().NotContain(r => r.RequestName == "PublishXml" || r.RequestName == "PublishAllXml");
+    }
+
+    // #1649 changes only the message: the requests the update sends (and their order) are the ones it sent before.
     [Fact]
-    public async Task UpdateGlobalChoiceAsync_SuccessMessage_TellsUserToPublish()
+    public async Task UpdateGlobalChoiceAsync_SendsTheSameRequests_AndNoPublish()
+    {
+        var (requests, _) = SetUpGlobalChoiceUpdate();
+
+        await _service.UpdateGlobalChoiceAsync(new UpdateGlobalChoiceRequest
+        {
+            SolutionUniqueName = "TestSolution",
+            Name = "new_priority",
+            DisplayName = "Priority",
+            Description = "Ranks the work"
+        });
+
+        requests().Select(Describe).Should().Equal(
+            "RetrieveOptionSet new_priority asIfPublished=True",
+            "UpdateOptionSet new_priority solution=TestSolution mergeLabels=True display=Priority description=Ranks the work",
+            "RetrieveOptionSet new_priority asIfPublished=True");
+
+        static string Describe(OrganizationRequest r) => r switch
+        {
+            RetrieveOptionSetRequest g => $"RetrieveOptionSet {g.Name} asIfPublished={g.RetrieveAsIfPublished}",
+            UpdateOptionSetRequest u => $"UpdateOptionSet {u.OptionSet.Name} solution={u.SolutionUniqueName} mergeLabels={u.MergeLabels} " +
+                $"display={u.OptionSet.DisplayName?.LocalizedLabels.SingleOrDefault()?.Label} description={u.OptionSet.Description?.LocalizedLabels.SingleOrDefault()?.Label}",
+            _ => r.RequestName
+        };
+    }
+
+    /// <summary>Every request sent through the pooled client, in order.</summary>
+    private IEnumerable<OrganizationRequest> SentRequests()
+        => _client.Invocations.Where(i => i.Method.Name == "ExecuteAsync").Select(i => (OrganizationRequest)i.Arguments[0]);
+
+    private (Func<IEnumerable<OrganizationRequest>> Requests, OptionSetMetadata Existing) SetUpGlobalChoiceUpdate()
     {
         var existingOs = new OptionSetMetadata { Name = "new_priority" };
         var retrieveResponse = new RetrieveOptionSetResponse();
@@ -643,18 +699,7 @@ public class MetadataAuthoringServiceTests
                 return Task.FromResult(new OrganizationResponse());
             });
         LabelWriteStore.Attach(_client); // label/colour read-backs answered from the writes
-
-        var message = await CaptureSingleInfoMessageAsync(reporter =>
-            _service.UpdateGlobalChoiceAsync(new UpdateGlobalChoiceRequest
-            {
-                SolutionUniqueName = "TestSolution",
-                Name = "new_priority",
-                DisplayName = "Priority"
-            }, reporter));
-
-        message.Should().Contain("publish",
-            because: "choice label changes aren't visible until publish");
-        message.Should().NotContain("ppds ");
+        return (SentRequests, existingOs);
     }
 
     private static async Task<string> CaptureSingleInfoMessageAsync(Func<IMetadataAuthoringProgressReporter, Task> act)

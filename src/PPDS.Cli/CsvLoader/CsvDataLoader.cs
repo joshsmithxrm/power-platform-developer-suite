@@ -290,7 +290,7 @@ public sealed class CsvDataLoader
         }
 
         // 5. Parse CSV and build entities
-        var (entities, parseErrors) = await BuildEntitiesAsync(
+        var (entities, entityRowNumbers, parseErrors) = await BuildEntitiesAsync(
             csvPath,
             options,
             mappings,
@@ -349,12 +349,15 @@ public sealed class CsvDataLoader
             progress: progress,
             cancellationToken: cancellationToken);
 
-        // 8. Map bulk operation errors
+        // 8. Map bulk operation errors. The error index is the record's position in `entities`;
+        // rows that failed parsing are not in that list, so map it back to the row it was read from.
         foreach (var bulkError in bulkResult.Errors)
         {
             errors.Add(new LoadError
             {
-                RowNumber = bulkError.Index + 1, // 1-based row number
+                RowNumber = bulkError.Index >= 0 && bulkError.Index < entityRowNumbers.Count
+                    ? entityRowNumbers[bulkError.Index]
+                    : 0, // Position unknown: LoadError treats 0 as "no row"
                 ErrorCode = LoadErrorCodes.DataverseError,
                 Message = bulkError.Message
             });
@@ -509,7 +512,7 @@ public sealed class CsvDataLoader
         }
     }
 
-    private async Task<(List<Entity> Entities, List<LoadError> Errors)> BuildEntitiesAsync(
+    private async Task<(List<Entity> Entities, List<int> EntityRowNumbers, List<LoadError> Errors)> BuildEntitiesAsync(
         string csvPath,
         CsvLoadOptions options,
         Dictionary<string, ColumnMappingEntry> mappings,
@@ -518,6 +521,8 @@ public sealed class CsvDataLoader
         CancellationToken cancellationToken)
     {
         var entities = new List<Entity>();
+        // entityRowNumbers[i] is the CSV row (1-based, excluding header) that entities[i] was built from.
+        var entityRowNumbers = new List<int>();
         var errors = new List<LoadError>();
         var parser = new CsvRecordParser();
 
@@ -710,10 +715,11 @@ public sealed class CsvDataLoader
             if (!hasError)
             {
                 entities.Add(entity);
+                entityRowNumbers.Add(rowNumber);
             }
         }
 
-        return (entities, errors);
+        return (entities, entityRowNumbers, errors);
     }
 
     private static string? FindHeaderForField(
