@@ -1,11 +1,30 @@
-"""Make a skipped differential oracle impossible to miss: every skip in this folder is printed, with
-its reason, at the end of the pytest run (also under ``-q``)."""
+"""Schedule the slow reports together after ordinary CI tests and surface failures and skips."""
 from __future__ import annotations
 
+import os
+import re
+from pathlib import Path
+
 _SKIPS = []
+_ORACLE_MODULE = Path(__file__).with_name("test_hook_differential.py")
+_CI = os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("PPDS_DIFF_REQUIRE") == "1"
+
+
+def pytest_collection_modifyitems(items):
+    # Stable partition: preserve every item, module fixture reuse, and the order
+    # within the oracle module (including its dynamically requested fixtures).
+    if _CI:
+        items.sort(key=lambda item: item.path == _ORACLE_MODULE)
 
 
 def pytest_runtest_logreport(report):
+    if _CI and report.failed:
+        # Under -q the traceback can be tens of minutes away. Print only a
+        # test source location, never parameters, captured output or payloads.
+        path, line, _ = report.location
+        name = Path(path).name
+        if re.fullmatch(r"[A-Za-z0-9_.-]+\.py", name) and isinstance(line, int):
+            print(f"\nFailed at {name}:{line + 1} ({report.when}). Continuing the suite.", flush=True)
     if report.skipped and "hooks/differential" in report.nodeid.replace("\\\\", "/"):
         reason = report.longrepr[2] if isinstance(report.longrepr, tuple) else str(report.longrepr)
         _SKIPS.append((report.nodeid.split("::", 1)[-1], reason))
