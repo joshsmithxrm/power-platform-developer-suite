@@ -5,9 +5,9 @@ permissions:
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
-    branches: [main]
+    branches: [main, develop]
   # Explicitly qualify native/VSIX artifacts at the selected ref without publishing.
   # This also runs Python contracts, but does not claim full .NET/Extension qualification.
   workflow_dispatch: {}
@@ -34,6 +34,8 @@ jobs:
         id: filter
         if: github.event_name != 'workflow_dispatch'
         with:
+          # Use this branch's previous tip on pushes. PRs use their base via the GitHub API.
+          base: ${{ github.ref }}
           filters: |
             code:
               - '**.cs'
@@ -143,6 +145,7 @@ jobs:
         dotnet test --configuration Release --no-build --verbosity normal --filter "Category!=Integration" --collect:"XPlat Code Coverage" --results-directory ./coverage
 
     - name: Upload coverage to Codecov
+      if: github.ref == 'refs/heads/main' || github.base_ref == 'main'
       uses: codecov/codecov-action@v7
       with:
         token: ${{ secrets.CODECOV_TOKEN }}

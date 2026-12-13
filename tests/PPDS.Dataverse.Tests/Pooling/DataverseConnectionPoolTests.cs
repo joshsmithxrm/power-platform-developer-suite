@@ -685,13 +685,11 @@ public class DataverseConnectionPoolTests
         var logger = NullLogger<DataverseConnectionPool>.Instance;
 
         // Act & Assert
-#pragma warning disable CS0618 // Type or member is obsolete
         Assert.Throws<ConfigurationException>(() =>
             new DataverseConnectionPool(
                 options,
                 throttleTracker,
                 logger));
-#pragma warning restore CS0618
     }
 
     #endregion

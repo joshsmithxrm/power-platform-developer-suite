@@ -9,13 +9,21 @@ namespace PPDS.Auth.Discovery;
 /// </summary>
 public static class EnvironmentResolver
 {
+    private const int MaxListed = 10;
+
     /// <summary>
-    /// Resolves an environment by identifier (name, URL, or ID).
+    /// Resolves an environment by identifier. Only exact matches count (case-insensitive, surrounding spaces
+    /// ignored): the organization ID, the full URL (a trailing slash ignored), the host of the URL without a
+    /// scheme, the unique name, the URL name or the display name. An identifier that is only part of a name or
+    /// URL resolves to nothing, so a command never reaches an environment the user did not name.
     /// </summary>
     /// <param name="environments">The collection of environments to search.</param>
-    /// <param name="identifier">The identifier to match (friendly name, unique name, URL, or ID).</param>
-    /// <returns>The matching environment, or null if not found.</returns>
-    /// <exception cref="AmbiguousMatchException">If multiple environments match.</exception>
+    /// <param name="identifier">The identifier to match (ID, URL, host, unique name, URL name or display name).</param>
+    /// <returns>The one environment the identifier names exactly, or null if it names none.</returns>
+    /// <exception cref="AmbiguousMatchException">
+    /// If the identifier names more than one environment exactly (for example two environments with the same
+    /// display name, or one's display name equal to another's unique name). The message lists them by name and URL.
+    /// </exception>
     public static DiscoveredEnvironment? Resolve(
         IReadOnlyList<DiscoveredEnvironment> environments,
         string identifier)
@@ -24,68 +32,110 @@ public static class EnvironmentResolver
             return null;
 
         identifier = identifier.Trim();
+        var isId = Guid.TryParse(identifier, out var id) && id != Guid.Empty;
 
-        // Try exact match by ID first
-        if (Guid.TryParse(identifier, out var guidId))
-        {
-            var byId = environments.FirstOrDefault(e => e.Id == guidId);
-            if (byId != null)
-                return byId;
-        }
+        var matches = environments.Where(e =>
+            (isId && e.Id == id) ||
+            MatchesUrl(e, identifier) ||
+            EqualsIgnoreCase(e.UniqueName, identifier) ||
+            EqualsIgnoreCase(e.UrlName, identifier) ||
+            EqualsIgnoreCase(e.FriendlyName, identifier)).ToList();
+        matches = DistinctById(matches);
 
-        // Try exact match by URL
-        var byUrl = environments.FirstOrDefault(e =>
-            string.Equals(e.ApiUrl, identifier, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(e.Url, identifier, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(e.ApiUrl.TrimEnd('/'), identifier.TrimEnd('/'), StringComparison.OrdinalIgnoreCase));
-
-        if (byUrl != null)
-            return byUrl;
-
-        // Try exact match by unique name
-        var byUniqueName = environments.FirstOrDefault(e =>
-            string.Equals(e.UniqueName, identifier, StringComparison.OrdinalIgnoreCase));
-
-        if (byUniqueName != null)
-            return byUniqueName;
-
-        // Try exact match by friendly name
-        var byFriendlyName = environments.FirstOrDefault(e =>
-            string.Equals(e.FriendlyName, identifier, StringComparison.OrdinalIgnoreCase));
-
-        if (byFriendlyName != null)
-            return byFriendlyName;
-
-        // Try partial URL match (just the subdomain part)
-        var byUrlPartial = environments.Where(e =>
-            e.ApiUrl.Contains(identifier, StringComparison.OrdinalIgnoreCase) ||
-            (e.UrlName != null && e.UrlName.Equals(identifier, StringComparison.OrdinalIgnoreCase))).ToList();
-
-        if (byUrlPartial.Count == 1)
-            return byUrlPartial[0];
-
-        if (byUrlPartial.Count > 1)
+        if (matches.Count > 1)
         {
             throw new AmbiguousMatchException(
-                $"Multiple environments match '{identifier}':\n" +
-                string.Join("\n", byUrlPartial.Select(e => $"  - {e.FriendlyName} ({e.UniqueName})")));
+                $"Multiple environments match '{identifier}' exactly:\n" +
+                ListByNameAndUrl(matches) +
+                "\nName the environment by its full URL.");
         }
 
-        // Try partial friendly name match
-        var byFriendlyPartial = environments.Where(e =>
-            e.FriendlyName.Contains(identifier, StringComparison.OrdinalIgnoreCase)).ToList();
+        return matches.Count == 1 ? matches[0] : null;
+    }
 
-        if (byFriendlyPartial.Count == 1)
-            return byFriendlyPartial[0];
+    /// <summary>
+    /// Describes why an identifier resolved to no environment, for an error message. Lists the environments whose
+    /// name or URL contains the identifier (which an exact identifier is required to select), or, when there are
+    /// none, the environments available, each by display name and URL.
+    /// </summary>
+    /// <param name="environments">The environments that were searched.</param>
+    /// <param name="identifier">The identifier that matched no environment exactly.</param>
+    /// <returns>A message that starts "Environment '&lt;identifier&gt;' not found."</returns>
+    public static string DescribeNoMatch(IReadOnlyList<DiscoveredEnvironment> environments, string identifier)
+    {
+        ArgumentNullException.ThrowIfNull(environments);
+        identifier = identifier?.Trim() ?? string.Empty;
 
-        if (byFriendlyPartial.Count > 1)
+        var notFound = $"Environment '{identifier}' not found.";
+        if (environments.Count == 0)
+            return $"{notFound} No environments are visible to this profile.";
+
+        var rule = " An environment is selected only by its exact URL, host, unique name, URL name, ID or display name.";
+        var near = identifier.Length == 0
+            ? new List<DiscoveredEnvironment>()
+            : environments.Where(e =>
+                ContainsIgnoreCase(e.FriendlyName, identifier) ||
+                ContainsIgnoreCase(e.UniqueName, identifier) ||
+                ContainsIgnoreCase(e.UrlName, identifier) ||
+                ContainsIgnoreCase(e.ApiUrl, identifier) ||
+                ContainsIgnoreCase(e.Url, identifier)).ToList();
+
+        return near.Count > 0
+            ? $"{notFound}{rule} Near matches (not selected):\n{ListByNameAndUrl(near)}"
+            : $"{notFound}{rule} Available:\n{ListByNameAndUrl(environments)}";
+    }
+
+    private static bool MatchesUrl(DiscoveredEnvironment environment, string identifier)
+    {
+        var wanted = identifier.TrimEnd('/');
+        var hasScheme = wanted.Contains("://", StringComparison.Ordinal);
+        foreach (var candidate in new[] { environment.ApiUrl, environment.Url })
         {
-            throw new AmbiguousMatchException(
-                $"Multiple environments match '{identifier}':\n" +
-                string.Join("\n", byFriendlyPartial.Select(e => $"  - {e.FriendlyName} ({e.UniqueName})")));
+            if (string.IsNullOrWhiteSpace(candidate))
+                continue;
+
+            var url = candidate.Trim().TrimEnd('/');
+            if (string.Equals(url, wanted, StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            // A URL typed without its scheme: compare with the whole host, never part of it.
+            if (!hasScheme && Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+                string.Equals(uri.Host, wanted, StringComparison.OrdinalIgnoreCase))
+                return true;
         }
 
-        return null;
+        return false;
+    }
+
+    private static bool EqualsIgnoreCase(string? value, string identifier)
+        => !string.IsNullOrWhiteSpace(value) && string.Equals(value.Trim(), identifier, StringComparison.OrdinalIgnoreCase);
+
+    private static bool ContainsIgnoreCase(string? value, string identifier)
+        => !string.IsNullOrEmpty(value) && value.Contains(identifier, StringComparison.OrdinalIgnoreCase);
+
+    // Discovery can list one environment twice: entries with the same organization ID are one environment.
+    private static List<DiscoveredEnvironment> DistinctById(IEnumerable<DiscoveredEnvironment> environments)
+    {
+        var seen = new HashSet<Guid>();
+        return environments.Where(e => e.Id == Guid.Empty || seen.Add(e.Id)).ToList();
+    }
+
+    private static string ListByNameAndUrl(IReadOnlyList<DiscoveredEnvironment> environments)
+    {
+        environments = DistinctById(environments);
+        var lines = environments.Take(MaxListed).Select(e =>
+        {
+            var url = !string.IsNullOrWhiteSpace(e.ApiUrl) ? e.ApiUrl : e.Url;
+            var name = !string.IsNullOrWhiteSpace(e.FriendlyName) ? e.FriendlyName
+                : !string.IsNullOrWhiteSpace(e.UniqueName) ? e.UniqueName
+                : "(no name)";
+            return string.IsNullOrWhiteSpace(url) ? $"  - {name}" : $"  - {name} ({url})";
+        }).ToList();
+
+        if (environments.Count > MaxListed)
+            lines.Add($"  … (+{environments.Count - MaxListed} more)");
+
+        return string.Join("\n", lines);
     }
 
     /// <summary>

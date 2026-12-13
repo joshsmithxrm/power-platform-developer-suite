@@ -241,4 +241,28 @@ public class FetchXmlScanNodeTests
         // The original FetchXml property is preserved
         Assert.Contains("top=", node.FetchXml);
     }
+
+    [Fact]
+    public async Task ExecutionOptions_ArePassedToTheOptionsOverload()
+    {
+        var options = new QueryExecutionOptions { BypassPlugins = true, BypassFlows = true };
+        var mockExecutor = new Mock<IQueryExecutor>(MockBehavior.Strict);
+        mockExecutor
+            .Setup(x => x.ExecuteFetchXmlAsync(It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<string?>(), It.IsAny<bool>(), options, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(MakeResult("account", 2));
+
+        var node = new FetchXmlScanNode("<fetch><entity name='account'><attribute name='name' /></entity></fetch>", "account");
+        var ctx = new QueryPlanContext(mockExecutor.Object, executionOptions: options);
+
+        var rows = new List<QueryRow>();
+        await foreach (var row in node.ExecuteAsync(ctx))
+        {
+            rows.Add(row);
+        }
+
+        Assert.Equal(2, rows.Count);
+        mockExecutor.Verify(
+            x => x.ExecuteFetchXmlAsync(It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<string?>(), It.IsAny<bool>(), options, It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
 }

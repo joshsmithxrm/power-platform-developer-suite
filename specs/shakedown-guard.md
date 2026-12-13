@@ -227,7 +227,7 @@ Descriptors are informational — they populate `PpdsException.UserMessage` and 
 #### MCP Surface
 
 - MCP tools continue to call the Application Services they already call. The guard fires inside those services, and MCP's existing exception-to-tool-error marshalling surfaces the error to the tool caller.
-- MCP's per-process `--read-only` gate remains in place. When both are active, the first check to fire wins in the call path — typically the tool-layer `--read-only` since it runs before the service method is entered. When MCP is NOT launched with `--read-only` but the shakedown sentinel is active, the service-layer guard fires.
+- MCP's per-process read-only gate remains in place; since #1786 it is on unless the server is launched with `--allow-writes` (`--read-only` states the default). When both are active, the first check to fire wins in the call path — typically the tool-layer read-only check since it runs before the service method is entered. When MCP is launched with `--allow-writes` and the shakedown sentinel is active, the service-layer guard fires.
 
 ### Constraints
 

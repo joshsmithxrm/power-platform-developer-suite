@@ -54,7 +54,7 @@ function makeProfile(overrides: Partial<ProfileInfo> = {}): ProfileInfo {
         identity: 'user@example.com',
         authMethod: 'DeviceCode',
         cloud: 'Public',
-        environment: { url: 'https://dev.crm.dynamics.com', displayName: 'Dev Org' },
+        environment: { url: 'https://dev.crm.dynamics.com', displayName: 'Dev Org', environmentId: null },
         isActive: false,
         createdAt: '2026-01-01T00:00:00Z',
         lastUsedAt: '2026-03-01T00:00:00Z',
@@ -103,7 +103,7 @@ describe('ProfileTreeItem', () => {
     });
 
     it('sets description to environment displayName', () => {
-        const profile = makeProfile({ environment: { url: 'https://dev.crm.dynamics.com', displayName: 'Dev Org' } });
+        const profile = makeProfile({ environment: { url: 'https://dev.crm.dynamics.com', displayName: 'Dev Org', environmentId: null } });
         const item = new ProfileTreeItem(profile);
         expect(item.description).toBe('Dev Org');
     });
@@ -138,7 +138,7 @@ describe('ProfileTreeItem', () => {
             identity: 'dev@example.com',
             authMethod: 'ClientSecret',
             cloud: 'Public',
-            environment: { url: 'https://dev.crm.dynamics.com', displayName: 'Dev Org' },
+            environment: { url: 'https://dev.crm.dynamics.com', displayName: 'Dev Org', environmentId: null },
             isActive: true,
         });
         const item = new ProfileTreeItem(profile);
@@ -214,6 +214,14 @@ describe('ProfileTreeDataProvider', () => {
         expect(children).toHaveLength(2);
         expect(children[0]).toBeInstanceOf(EnvironmentTreeItem);
         expect(children[1]).toBeInstanceOf(ManualUrlTreeItem);
+    });
+
+    it('environment nodes have no click command, default or not (#1726)', () => {
+        const nonDefault = new EnvironmentTreeItem('https://prod.crm.dynamics.com', 'Prod Org', null, false, 'discovered');
+        const isDefault = new EnvironmentTreeItem('https://dev.crm.dynamics.com', 'Dev Org', null, true, 'saved');
+        expect((nonDefault as { command?: unknown }).command).toBeUndefined();
+        expect((isDefault as { command?: unknown }).command).toBeUndefined();
+        expect(new ManualUrlTreeItem().label).toBe('Set Default Environment by URL...');
     });
 
     it('getChildren returns empty array for a leaf element', async () => {

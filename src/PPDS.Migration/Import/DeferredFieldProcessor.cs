@@ -41,6 +41,9 @@ namespace PPDS.Migration.Import
             _logger = logger;
         }
 
+        private const string NotWrittenReason =
+            "the referenced record was not written by this import (it is not in the data, a filter or a skipped entity left it out, or its write failed)";
+
         /// <inheritdoc />
         public string PhaseName => "Deferred Fields";
 
@@ -58,7 +61,12 @@ namespace PPDS.Migration.Import
             var stopwatch = Stopwatch.StartNew();
             var totalUpdated = 0;
             var totalFailures = 0;
+            var skipUnresolved = context.Options.SkipUnresolvedLookups;
+            var unresolvedErrors = new List<MigrationError>();
+            var pending = new List<(string EntityName, string FieldList, List<Entity> Updates)>();
 
+            // Pass 1: build every entity's updates and find unresolved lookups before anything is written,
+            // so that a run that must stop on an unresolved lookup writes no deferred lookup at all.
             foreach (var (entityName, fields) in context.Plan.DeferredFields)
             {
                 if (!context.Data.EntityData.TryGetValue(entityName, out var records))
@@ -68,27 +76,81 @@ namespace PPDS.Migration.Import
 
                 var fieldList = string.Join(", ", fields);
 
-                // Collect all updates for this entity upfront
                 var updates = new List<Entity>();
                 foreach (var record in records)
                 {
-                    if (!context.IdMappings.TryGetNewId(entityName, record.Id, out var newId))
+                    // A record the entity phase did not write (a filter skipped it or its write failed)
+                    // gets no deferred update: it does not exist to be updated. A record whose write
+                    // outcome could not be matched to its records may or may not exist, so it gets no
+                    // update either, and each deferred lookup it carries is listed as left unset.
+                    if (!context.IdMappings.TryGetNewId(entityName, record.Id, out var newId)
+                        || (context.WrittenRecords != null && !context.WrittenRecords.Contains(entityName, record.Id)))
                     {
+                        if (context.WrittenRecords != null && context.WrittenRecords.IsUnknown(entityName, record.Id))
+                        {
+                            WarnWriteUnknown(context, entityName, record, fields);
+                        }
+
                         continue;
                     }
 
                     var update = new Entity(entityName, newId);
                     var hasUpdates = false;
+                    List<string>? unresolved = null;
 
                     foreach (var fieldName in fields)
                     {
                         if (record.Contains(fieldName) && record[fieldName] is EntityReference er)
                         {
-                            if (context.IdMappings.TryGetNewId(er.LogicalName, er.Id, out var mappedId))
+                            // Resolved only if the referenced record was written by this import's entity
+                            // phase: not filtered out, and its write did not fail.
+                            if (context.IdMappings.TryGetNewId(er.LogicalName, er.Id, out var mappedId)
+                                && (context.WrittenRecords == null || context.WrittenRecords.Contains(er.LogicalName, er.Id)))
                             {
                                 update[fieldName] = new EntityReference(er.LogicalName, mappedId);
                                 hasUpdates = true;
                             }
+                            else
+                            {
+                                (unresolved ??= new List<string>()).Add(
+                                    $"{fieldName} -> {er.LogicalName} {er.Id}");
+                            }
+                        }
+                    }
+
+                    if (unresolved != null)
+                    {
+                        if (skipUnresolved)
+                        {
+                            foreach (var lookup in unresolved)
+                            {
+                                context.Warnings.AddWarning(new ImportWarning
+                                {
+                                    Code = ImportWarningCodes.UnresolvedLookupSkipped,
+                                    Entity = entityName,
+                                    Message = $"Record {record.Id}: lookup {lookup} could not be resolved " +
+                                              $"({NotWrittenReason}) and was left unset.",
+                                    Impact = "1 lookup left unset"
+                                });
+                            }
+                        }
+                        else
+                        {
+                            unresolvedErrors.Add(new MigrationError
+                            {
+                                Phase = MigrationPhase.ProcessingDeferredFields,
+                                EntityLogicalName = entityName,
+                                RecordId = record.Id,
+                                Message = $"Lookup {string.Join("; ", unresolved)} could not be resolved: " +
+                                          $"{NotWrittenReason}. None of the record's " +
+                                          $"deferred lookups ({fieldList}) was set; they are not part of the record's " +
+                                          "entity-phase write. " +
+                                          "To leave unresolved lookups unset instead, enable SkipUnresolvedLookups " +
+                                          "(--skip-unresolved-lookups)."
+                            });
+
+                            // The record fails: no deferred update is sent for it.
+                            continue;
                         }
                     }
 
@@ -104,6 +166,17 @@ namespace PPDS.Migration.Import
                     continue;
                 }
 
+                pending.Add((entityName, fieldList, updates));
+            }
+
+            if (unresolvedErrors.Count > 0 && !context.Options.ContinueOnError)
+            {
+                throw new UnresolvedLookupException(unresolvedErrors);
+            }
+
+            // Pass 2: write the deferred lookups.
+            foreach (var (entityName, fieldList, updates) in pending)
+            {
                 _logger?.LogDebug("Processing {Count} deferred field updates for {Entity} ({Fields})",
                     updates.Count, entityName, fieldList);
 
@@ -133,14 +206,41 @@ namespace PPDS.Migration.Import
             _logger?.LogInformation("Updated {Count} deferred field records in {Duration}ms",
                 totalUpdated, stopwatch.ElapsedMilliseconds);
 
+            // Errors holds only the records that failed because of an unresolved lookup;
+            // FailureCount also counts updates Dataverse rejected.
+            var failures = totalFailures + unresolvedErrors.Count;
             return new PhaseResult
             {
-                Success = totalFailures == 0 || context.Options.ContinueOnError,
-                RecordsProcessed = totalUpdated + totalFailures,
+                Success = failures == 0 || context.Options.ContinueOnError,
+                RecordsProcessed = totalUpdated + failures,
                 SuccessCount = totalUpdated,
-                FailureCount = totalFailures,
-                Duration = stopwatch.Elapsed
+                FailureCount = failures,
+                Duration = stopwatch.Elapsed,
+                Errors = unresolvedErrors
             };
+        }
+
+        // These lookups are listed as warnings, not errors, so a record whose write failed is not counted
+        // as failed a second time.
+        private static void WarnWriteUnknown(
+            ImportContext context, string entityName, Entity record, IReadOnlyList<string> fields)
+        {
+            foreach (var fieldName in fields)
+            {
+                if (record.Contains(fieldName) && record[fieldName] is EntityReference er)
+                {
+                    context.Warnings.AddWarning(new ImportWarning
+                    {
+                        Code = ImportWarningCodes.UnresolvedLookupSkipped,
+                        Entity = entityName,
+                        Message = $"Record {record.Id}: lookup {fieldName} -> {er.LogicalName} {er.Id} was left unset: " +
+                                  $"the outcome of the {entityName} write could not be matched to its records, so it " +
+                                  "is not known whether this record was written. Check the entity-phase errors, then " +
+                                  "import again.",
+                        Impact = "1 lookup left unset"
+                    });
+                }
+            }
         }
 
         private async Task<(int SuccessCount, int FailureCount)> ExecuteUpdatesAsync(
