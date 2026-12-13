@@ -240,7 +240,9 @@ internal static class Program
         // src/PPDS.Mcp/Program.cs: --version anywhere prints the version and exits before hosting.
         if (McpSessionOptions.IsVersionRequested(argv))
             return new JsonObject { ["runs"] = false, ["version"] = true };
-        var o = McpSessionOptions.Parse(argv);
+        // src/PPDS.Mcp/Program.cs: an argument the server does not accept refuses start-up (#1718).
+        if (!McpSessionOptions.TryParse(argv, out var o, out _))
+            return new JsonObject { ["runs"] = false, ["refused"] = true };
         return new JsonObject
         {
             ["runs"] = true,

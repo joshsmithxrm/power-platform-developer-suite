@@ -177,6 +177,8 @@ def test_allow_list_is_bash_only_and_unchanged_in_kind():
 # these lists in the same pull request. `git merge` is absent from the ask
 # list by the maintainer's decision of 2026-11-20; `git reset`, `git apply`,
 # `git am` and `gh pr merge` were removed on main by #1861 and #1862.
+# `gh issue close` was removed after that: a closed issue can be reopened,
+# and closing a pull request (`gh pr close`) still asks.
 EXPECTED_DENY_COMMANDS = [
     "git push --force",
     "git push -f",
@@ -204,7 +206,6 @@ EXPECTED_ASK_COMMANDS = [
     "git tag -d",
     "git tag -fa",
     "gh pr close",
-    "gh issue close",
     "gh release create",
     "gh repo create",
     "gh repo delete",

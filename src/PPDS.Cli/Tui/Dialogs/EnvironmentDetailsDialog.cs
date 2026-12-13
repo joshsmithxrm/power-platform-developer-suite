@@ -20,7 +20,7 @@ internal sealed class EnvironmentDetailsDialog : TuiDialog, ITuiStateCapture<Env
     private readonly string _environmentUrl;
     private readonly string? _environmentDisplayName;
     private readonly ITuiThemeService _themeService;
-    private readonly string? _profileName;
+    private readonly ProfileBinding _profile;
     private readonly CancellationTokenSource _cancellationSource = new();
     private bool _disposed;
 
@@ -41,17 +41,19 @@ internal sealed class EnvironmentDetailsDialog : TuiDialog, ITuiStateCapture<Env
     /// <param name="session">The interactive session for connection pool access.</param>
     /// <param name="environmentUrl">The environment URL to query.</param>
     /// <param name="environmentDisplayName">The environment display name (optional).</param>
+    /// <param name="profile">The tab's profile binding, so the dialog connects as the tab's account (null for the
+    /// session's default profile).</param>
     public EnvironmentDetailsDialog(
         InteractiveSession session,
         string environmentUrl,
         string? environmentDisplayName = null,
-        string? profileName = null) : base("View Organization Info", session)
+        ProfileBinding? profile = null) : base("View Organization Info", session)
     {
         _session = session ?? throw new ArgumentNullException(nameof(session));
         _errorService = session.GetErrorService();
         _environmentUrl = environmentUrl ?? throw new ArgumentNullException(nameof(environmentUrl));
         _environmentDisplayName = environmentDisplayName;
-        _profileName = profileName;
+        _profile = profile ?? new ProfileBinding(null);
         _themeService = session.GetThemeService();
 
         Width = Dim.Percent(80);
@@ -179,11 +181,24 @@ internal sealed class EnvironmentDetailsDialog : TuiDialog, ITuiStateCapture<Env
         _errorService.FireAndForget(LoadDetailsInternalAsync(cancellationToken), "LoadEnvironmentDetails");
     }
 
+    /// <summary>
+    /// Gets the provider the dialog connects with: the tab's binding, so a tab whose profile was deleted and
+    /// re-created is refused rather than shown as the new account (#1825).
+    /// </summary>
+    internal static Task<ServiceProvider> ConnectAsync(
+        InteractiveSession session,
+        string environmentUrl,
+        ProfileBinding profile,
+        CancellationToken cancellationToken)
+    {
+        return session.GetServiceProviderAsync(environmentUrl, profile, cancellationToken);
+    }
+
     private async Task LoadDetailsInternalAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        var provider = await _session.GetServiceProviderAsync(_environmentUrl, _profileName, cancellationToken);
+        var provider = await ConnectAsync(_session, _environmentUrl, _profile, cancellationToken);
         var pool = provider.GetRequiredService<IDataverseConnectionPool>();
 
         cancellationToken.ThrowIfCancellationRequested();
