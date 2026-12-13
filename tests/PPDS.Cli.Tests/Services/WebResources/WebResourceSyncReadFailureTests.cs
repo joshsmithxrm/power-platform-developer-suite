@@ -140,23 +140,22 @@ public sealed class WebResourceSyncReadFailureTests : IDisposable
         await PullThenEditAsync();
         _metadataReadFailure = WebResourceContentReadFailureTests.Make(kind);
 
-        // The metadata read UpdateContentAsync makes is outside this change: most failures become a per-resource
-        // error, and an HTTP timeout surfaces as a cancellation that stops the push. Either way nothing is written.
-        PushResult? result = null;
+        // The metadata read UpdateContentAsync makes is outside this change: a failure becomes a per-resource error,
+        // except that an HTTP timeout may instead surface as a cancellation that stops the push. Either way nothing
+        // is written. Any other exception fails the test.
         try
         {
-            result = await _sync.PushAsync(PushOpts(overwriteConflicts: true), null);
+            var result = await _sync.PushAsync(PushOpts(overwriteConflicts: true), null);
+
+            Assert.NotNull(result);
+            Assert.Contains(result.Errors, e => e.Name == Name);
+            Assert.Empty(result.Pushed);
+            VerifyNoWrite();
         }
         catch (OperationCanceledException) when (kind == "timeout: HTTP request cancelled by its own timer")
         {
+            VerifyNoWrite();
         }
-
-        if (result is not null)
-        {
-            Assert.Contains(result.Errors, e => e.Name == Name);
-            Assert.Empty(result.Pushed);
-        }
-        VerifyNoWrite();
     }
 
     [Fact]
