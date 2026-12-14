@@ -5,6 +5,10 @@ import * as path from 'path';
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
+// Loaded statically so the slow first (cold) load happens during collection, not within a test's timeout.
+// Vitest hoists the vi.mock calls below above this import, so the entry point still gets the mocks.
+import * as extensionEntry from '../../extension.js';
+
 // Mock vscode module
 vi.mock('vscode', () => {
     const disposable = { dispose: vi.fn() };
@@ -209,10 +213,9 @@ describe('Extension Smoke Tests', () => {
         vi.resetModules();
     });
 
-    it('exports activate and deactivate functions', async () => {
-        const ext = await import('../../extension.js');
-        expect(typeof ext.activate).toBe('function');
-        expect(typeof ext.deactivate).toBe('function');
+    it('exports activate and deactivate functions', () => {
+        expect(typeof extensionEntry.activate).toBe('function');
+        expect(typeof extensionEntry.deactivate).toBe('function');
     });
 
     it('activate registers expected commands', async () => {

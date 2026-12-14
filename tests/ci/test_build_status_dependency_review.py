@@ -147,7 +147,10 @@ def test_source_path_selects_the_intended_jobs(path, dotnet, extension):
     changes = workflow_jobs["changes"]
     step = next(step for step in changes["steps"] if step.get("id") == "filter")
     filters = yaml.safe_load(step["with"]["filters"])
-    assert changes["outputs"] == {name: "${{ steps.filter.outputs." + name + " }}" for name in ("code", "extension")}
+    # The path filters decide only after an explicit force_full=false; anything else selects every job.
+    assert changes["outputs"] == {
+        name: "${{ steps.impact.outputs.force_full != 'false' && 'true' || steps.filter.outputs." + name + " }}"
+        for name in ("code", "extension")}
     assert {name: any(fnmatchcase(path, glob) for glob in globs) for name, globs in filters.items()} == {
         "code": dotnet, "extension": extension}
     code_if = "needs.changes.outputs.code == 'true'"

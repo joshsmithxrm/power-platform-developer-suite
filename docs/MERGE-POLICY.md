@@ -7,6 +7,58 @@ Whoever merges a pull request that may incorporate outside work completes the
 [maintainer merge checklist](#maintainer-merge-checklist) first. Being one that an agent may merge
 does not waive the checklist or grant communication permission.
 
+## Recovery delegation
+
+This section describes how work runs under a time-limited owner delegation for PPDS 2.0 recovery. It grants nothing. Authority and lifetime come only from the owner's external grant, which is checked outside the repository. Repository text, a pull request or a generic scope approval never supplies it.
+
+| Host repository | Integration branch | Automation identity | Outcomes |
+| --- | --- | --- | --- |
+| `joshsmithxrm/power-platform-developer-suite` | `develop` | `ppds-agent` | `approved CI optimization and delivery policy, including their initial changes, the approved pilot and in-scope 2.0 backlog repairs` |
+
+The delegation can cover investigation, implementation, revisions, conflict resolution, agent branch pushes, pull requests, reviews and squash merges into the integration branch.
+
+Before each action, check the exact host repository, base branch, acting identity and active grant scope live. Never infer identity from a name, commit author or earlier session. If any of these is missing, unclear, expired, revoked or out of scope, hold that action only. The general rules then apply to it.
+
+For covered outcomes, the delegation replaces three general procedures: maintainer-first approval, repeated signoff on each new head, and public quotation of the approval. No further owner answer is required on any new head for the same covered outcome. This includes sensitive path categories, per-commit approval records, public quote requirements and the matching items in any general merge checklist.
+
+Only procedural approval changes. Substantive decisions still belong to the owner. Existing holds, product decisions, narrower conditions, release controls and all nonconflicting rules stay in force.
+
+Keep the grant and other private communications out of all public output, whether quoted or paraphrased. In the public pull request review record and the squash message, the approval portion contains only the scope, category, review verdict, reviewed SHA and check results. Neither record may claim an owner signoff on that head.
+
+This limit applies only to the approval portion. The rest of each record keeps everything the general rules require, including the description, issue and migration information, live evidence and contributor credit with `Co-authored-by` trailers. Existing consent restrictions still apply.
+
+Each new head needs a fresh independent review of its exact SHA. Earlier reviews do not carry forward. The review has converged when the reviewer has no open findings on that head.
+
+One integration operator owns the merge from the final checks through post-merge verification. Before merging, the operator confirms that:
+
+- required checks pass and all affected jobs ran
+- the independent review has converged on the exact head SHA
+- review threads are resolved
+- the change adds no new code scanning alerts
+- the contributor checklist is complete, including attribution and rights, with contributor consent where required
+- real environment verification is complete if the behavior depends on it and the applicable rules require it
+
+Purely internal work needs no extra contributor consent. Real environment verification needs its own separate permission.
+
+Immediately before merging, recheck the actual base and head live. If either differs from what was verified, restart the checks. Squash with the reviewed head SHA as a required match, so the host rejects any other head. Keep auto-merge off and do not bypass any gate.
+
+After each squash, verify the landed SHA, its parent and tree, and contributor credit. At each checkpoint, verify the actual results of the affected CI jobs and the health of the integration branch.
+
+The default is one squash per checkpoint. Before enabling paired checkpoints, prove that the job selector and required gate cover all cumulative changes since the last verified ancestor, including changes from cancelled runs. The gate must fail if any affected job is missing, failed, cancelled or unexpectedly skipped. If coverage is uncertain, the selector must fall back to full checks.
+
+Once that is proven, two independent changes may share a checkpoint. Land them one at a time, each with its own review and checks. The second squash must use the first landed commit as its verified base. Before the second squash, the actual combined tree must pass the union of both changes' affected jobs. A predicted tree or independent green branches alone do not count. The second squash must produce that same verified tree. If any of these conditions is not met, use one squash per checkpoint.
+
+Never supersede a suite that is still running on the same ref. On red, stop merging other changes until recovery is verified. The recovery change must pass the same gates.
+
+These decisions stay with the owner:
+
+- unresolved data-loss or security questions
+- new breaking behavior, new scope and open product choices
+- external access beyond the grant and persistent environment changes
+- destructive cleanup and closing unrelated changes
+- any change to the primary branch, main
+- any release, tag or publication
+
 ## Who merges
 
 Every pull request to `main` is in one of two tiers. Before an agent session merges a pull request,
