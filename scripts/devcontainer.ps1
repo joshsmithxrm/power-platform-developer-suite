@@ -199,9 +199,25 @@ function Get-SendPaths([string]$Source, [string]$Destination) {
             [void]$parents.Add($path)
         }
     }
-    foreach ($path in (Read-GitPaths $sourceList)) {
+    $checked = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    :sourceEntry foreach ($path in (Read-GitPaths $sourceList)) {
         if ($path.EndsWith('/') -or $path -match '(^|/)(\.git|\.worktrees)(/|$)') { continue }
         if ($path -match '(^|/)(\.{0,2})(/|$)|\\') { throw 'Ambiguous Git path. No files were sent.' }
+        # A tracked path may still appear in the index after a parent was
+        # replaced by a link. Do not let rsync follow such a parent.
+        $dir = $Source
+        $parts = $path.Split('/')
+        for ($i = 0; $i -lt $parts.Length - 1; $i++) {
+            $dir = [IO.Path]::Combine($dir, $parts[$i])
+            if ($checked.Contains($dir)) { continue }
+            try { $attrs = [IO.File]::GetAttributes($dir) }
+            catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { continue sourceEntry }
+            if (($attrs -band [IO.FileAttributes]::ReparsePoint) -or
+                -not ($attrs -band [IO.FileAttributes]::Directory)) {
+                throw 'Unsafe host parent directory. No files were sent.'
+            }
+            [void]$checked.Add($dir)
+        }
         # Refuse both file/directory substitutions and exact collisions.
         $prefix = $path
         while ($true) {
@@ -220,7 +236,7 @@ function Get-CleanContainerBranch([string]$Directory) {
     if ($LASTEXITCODE -ne 0 -or $branch -isnot [string] -or -not $branch) {
         throw 'Cannot verify a checked-out branch in the container.'
     }
-    $status = devcontainer exec --workspace-folder $WorkspaceFolder git -C $Directory status --porcelain
+    $status = devcontainer exec --workspace-folder $WorkspaceFolder git -C $Directory status --untracked-files=all --ignore-submodules=none --porcelain
     if ($LASTEXITCODE -ne 0 -or $status) {
         throw 'The selected container checkout must be clean. Inspect and save your work first.'
     }
@@ -493,6 +509,13 @@ switch ($Command) {
         # --files-from must not expand a directory into ignored children.
         $copy = 'test -d "$1" && test ! -L "$1" && test -e "$1/.git" && ' +
             'test ! -L .worktrees && test -e /source/.git && ' +
+            # Recheck the same ancestors inside the read-only mount. Count
+            # records so a failed or unsupported NUL read stops the copy.
+            'checked=0 && while IFS= read -r -d "" path; do ' +
+            '  while [ "${path%/*}" != "$path" ]; do path=${path%/*}; ' +
+            '    [ ! -L "/source/$path" ] || exit 1; done; ' +
+            '  checked=$((checked + 1)); done < /send-list && ' +
+            'test "$checked" -eq ' + $paths.Count + ' && ' +
             'apk add --no-cache rsync >/dev/null && ' +
             'rsync -a --no-recursive --from0 --files-from=/send-list --ignore-missing-args ' +
             '--chown=1000:1000 --exclude=.git --exclude=.worktrees -- /source/ "$1/"'

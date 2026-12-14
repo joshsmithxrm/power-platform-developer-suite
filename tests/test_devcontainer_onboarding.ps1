@@ -32,6 +32,7 @@ function docker {
                 $mount = $args | Where-Object { $_ -match 'target=/send-list,readonly$' }
                 if ($mount -notmatch '^type=bind,source=(.*),target=/send-list,readonly$') { throw 'Missing manifest.' }
                 Copy-Item -LiteralPath $Matches[1] -Destination selected.bin
+                $script = $script.Replace('done < /send-list', 'done < ../selected.bin')
                 Push-Location volume
                 try {
                     $inert = 'test() { if [[ $2 = /source/.git ]]; then return 0; fi; builtin test "$@"; }; ' +
@@ -85,7 +86,11 @@ function devcontainer {
             else { 'https://github.com/joshsmithxrm/power-platform-developer-suite.git' }
         }
         '--show-current' { 'feature' }
-        '--porcelain' { if ($env:FAIL_AT -eq 'dirty') { ' M unsaved' } }
+        '--porcelain' {
+            if ($args -notcontains '--untracked-files=all') { throw 'Untracked files might be hidden.' }
+            if ($env:FAIL_AT -eq 'dirty') { ' M unsaved' }
+            if ($env:FAIL_AT -eq 'untracked') { '?? new.txt' }
+        }
         'for path in .worktrees/*' {
             # Execute only the listing with Bash builtins. No Git or Docker.
             Push-Location volume

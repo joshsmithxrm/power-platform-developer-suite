@@ -196,6 +196,7 @@ def test_send_keeps_the_destination_literal_and_refuses_dirty_work(tmp_path):
         checkout = root / ".worktrees/volume only"
         checkout.mkdir(parents=True)
         (checkout / ".git").touch()
+    (tmp_path / ".worktrees/volume only/src").mkdir()
     (tmp_path / "volume/ready").touch()
     copy = run_helper(tmp_path, "send")
     assert copy.returncode == 0, copy.stderr
@@ -206,15 +207,38 @@ def test_send_keeps_the_destination_literal_and_refuses_dirty_work(tmp_path):
     assert dirty.returncode != 0 and "</source/>" not in dirty.stdout
 
 
-@pytest.mark.parametrize("failure", ["source", "target", "collision", "directory", "ancestor", "truncated"])
+@pytest.mark.parametrize("failure", ["source", "target", "collision", "directory", "ancestor", "truncated", "untracked"])
 def test_send_refuses_ignored_collisions_or_unreliable_lists(tmp_path, failure):
     for root in (tmp_path, tmp_path / "volume"):
         checkout = root / ".worktrees/volume only"
         checkout.mkdir(parents=True)
         (checkout / ".git").touch()
     (tmp_path / "volume/ready").touch()
+    (tmp_path / ".worktrees/volume only/src").mkdir()
     result = run_helper(tmp_path, "send", fail=failure)
     assert result.returncode != 0 and not (tmp_path / "selected.bin").exists()
+
+
+def test_send_rejects_a_link_in_place_of_a_tracked_parent(tmp_path):
+    for root in (tmp_path, tmp_path / "volume"):
+        checkout = root / ".worktrees/volume only"
+        checkout.mkdir(parents=True)
+        (checkout / ".git").touch()
+    (tmp_path / "volume/ready").touch()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "new file.txt").write_text("private")
+    link = tmp_path / ".worktrees/volume only/src"
+    if os.name == "nt":
+        # A junction exercises the reparse-point check without symlink privileges.
+        subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command",
+                        "New-Item -ItemType Junction -Path src -Target (Resolve-Path ../../outside).Path"],
+                       cwd=link.parent, check=True, timeout=CHILD_PROCESS_HANG_BOUND_SECONDS)
+    else:
+        link.symlink_to(outside, target_is_directory=True)
+    result = run_helper(tmp_path, "send")
+    assert result.returncode != 0 and "Unsafe host parent" in result.stderr
+    assert not (tmp_path / "selected.bin").exists()
 
 
 @pytest.mark.parametrize("failure", ["origin", "fetch"])
