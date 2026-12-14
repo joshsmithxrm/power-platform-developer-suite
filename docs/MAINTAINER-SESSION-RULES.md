@@ -49,7 +49,7 @@ or unclear, ask the maintainer and hold the dependent work.
 
 | # | Rule |
 |---|---|
-| S1 | A notes file exists from the first hour. Standing instructions are quoted in it word for word. |
+| S1 | A notes file exists from the first hour. |
 | S2 | The coordinating session does not write product code. |
 | S3 | A worker session is retired and replaced after three fix rounds or one context compaction; the coordinating session at each phase boundary. |
 | S4 | One coordinating session per release. If two agents work on one release, they share one status file both read and write. |
