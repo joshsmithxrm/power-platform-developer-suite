@@ -35,38 +35,78 @@ function Write-Step($msg) { Write-Host "  $msg" -ForegroundColor Cyan }
 function Write-Ok($msg)   { Write-Host "  $msg" -ForegroundColor Green }
 function Write-Err($msg)  { Write-Host "  $msg" -ForegroundColor Red }
 
-function Get-ContainerId {
-    docker ps -aq --filter "label=devcontainer.local_folder=$WorkspaceFolder" 2>$null
+function Get-VerifiedContainer {
+    param([switch]$ForRemoval)
+
+    $ids = @(docker ps -aq --no-trunc --filter "label=devcontainer.local_folder=$WorkspaceFolder")
+    if ($LASTEXITCODE -ne 0) { throw 'Could not list containers.' }
+    if ($ids.Count -gt 1) { throw 'Multiple matching containers. Inspect them individually in Docker.' }
+
+    # The label identifies a host folder. Named volumes are shared across
+    # folders, including containers that are stopped and can be restarted.
+    $expected = @{
+        '/workspaces/ppds' = $WorkspaceVolume
+        '/home/vscode/.nuget' = $NugetVolume
+        '/home/vscode/.ppds' = $AuthVolume
+    }
+    foreach ($volume in $expected.Values) {
+        $owners = @(docker ps -aq --no-trunc --filter "volume=$volume")
+        if ($LASTEXITCODE -ne 0) { throw 'Could not check PPDS volume use.' }
+        if ($owners | Where-Object { $_ -cnotin $ids }) {
+            throw 'Another container uses a PPDS volume. Inspect all attachments and back up work before continuing.'
+        }
+    }
+    if (!$ids.Count) { return }
+
+    $id = $ids[0]
+    $json = docker inspect --type container --format '{{json .Mounts}}' $id
+    if ($LASTEXITCODE -ne 0 -or !$json) { throw 'Could not verify dev container mounts.' }
+    $mounts = @($json | ConvertFrom-Json)
+    if (!$ForRemoval -and $mounts.Destination -match '^(/home/vscode/\.claude(/|$)|/tmp/host-(claude-|gitconfig))') {
+        Write-Err 'This container still mounts personal files. Save your work and rebuild it without deleting volumes.'
+        exit 1
+    }
+    foreach ($path in $expected.Keys) {
+        $match = @($mounts | Where-Object { $_.Destination -ceq $path })
+        if ($match.Count -ne 1 -or $match[0].Type -cne 'volume' -or $match[0].Name -cne $expected[$path] -or
+            ($mounts.Destination -clike "$path/*")) {
+            throw 'Unexpected PPDS mount. Check volume names, types and destinations in Docker.'
+        }
+    }
+    return $id
+}
+
+function Assert-ContainerRunning {
+    $id = Get-VerifiedContainer
+    $running = @(docker ps -q --no-trunc --filter "label=devcontainer.local_folder=$WorkspaceFolder")
+    if ($LASTEXITCODE -ne 0 -or !$id -or $running.Count -ne 1 -or $running[0] -cne $id) {
+        throw 'Could not verify a single running PPDS container.'
+    }
 }
 
 function Stop-Container {
-    $ids = @(Get-ContainerId)
-    if ($LASTEXITCODE -ne 0) { throw 'Could not list containers.' }
-    if ($ids.Count -gt 1) { throw 'Multiple matching containers. Inspect them individually in Docker.' }
-    if ($ids.Count -eq 1) {
+    $id = Get-VerifiedContainer -ForRemoval
+    if ($id) {
         Write-Step 'Stopping container...'
-        foreach ($id in $ids) {
-            docker rm -f $id | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw 'Container removal failed. Check container status.' }
-        }
+        docker rm -f $id | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Container removal failed. Check container status.' }
     }
 }
 
 function Ensure-ContainerRunning {
-    $id = docker ps -q --filter "label=devcontainer.local_folder=$WorkspaceFolder"
+    $id = Get-VerifiedContainer
+    $running = @(docker ps -q --no-trunc --filter "label=devcontainer.local_folder=$WorkspaceFolder")
     if ($LASTEXITCODE -ne 0) { throw 'Could not check the dev container.' }
-    if ($id -and (Get-WorkspaceState) -ne 'ready') {
-        throw 'The workspace is empty. Run ./scripts/devcontainer.ps1 up first.'
+    if ($running.Count) {
+        if ($running.Count -ne 1 -or $running[0] -cne $id) { throw 'Container identity changed.' }
+        if ((Get-WorkspaceState) -ne 'ready') { throw 'The workspace is empty. Run ./scripts/devcontainer.ps1 up first.' }
+        return
     }
-    if (-not $id) {
-        $null = Initialize-Volumes
-        Write-Step 'Container not running, starting it...'
-        devcontainer up --workspace-folder $WorkspaceFolder | Out-Null
-        if ($LASTEXITCODE -ne 0) {
-            Write-Err 'Failed to start container.'
-            exit 1
-        }
-    }
+    $null = Initialize-Volumes
+    Write-Step 'Container not running, starting it...'
+    devcontainer up --workspace-folder $WorkspaceFolder | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Failed to start container.' }
+    Assert-ContainerRunning
 }
 
 function Get-WorkspaceState {
@@ -191,28 +231,14 @@ function Sync-ContainerFromOrigin {
     Write-Ok 'Fetched origin branches. Local branches and working files were left in place.'
 }
 
-# An existing container keeps its mounts even after the configuration changes.
-# Check stopped containers too, before any command can restart or enter one.
-if ($Command -notin @('help', 'status', 'down')) {
-    $containers = @(Get-ContainerId)
-    if ($LASTEXITCODE -ne 0) { throw 'Could not check existing dev containers.' }
-    if ($containers.Count -gt 1) { throw 'Multiple matching containers. Inspect them individually in Docker.' }
-    foreach ($container in $containers) {
-        $targets = docker inspect --format '{{range .Mounts}}{{println .Destination}}{{end}}' $container
-        if ($LASTEXITCODE -ne 0 -or -not $targets) { throw 'Could not verify dev container mounts.' }
-        if ($targets -match '^(/home/vscode/\.claude(/|$)|/tmp/host-(claude-|gitconfig))') {
-            Write-Err 'This container still mounts personal files. Save your work and rebuild it without deleting volumes.'
-            exit 1
-        }
-    }
-}
-
 switch ($Command) {
     'up' {
+        $null = Get-VerifiedContainer
         Initialize-Volumes
         Write-Step 'Building and starting devcontainer...'
         devcontainer up --workspace-folder $WorkspaceFolder
         if ($LASTEXITCODE -eq 0) {
+            Assert-ContainerRunning
             Write-Ok 'Container is running.'
             Write-Host ''
             Write-Host '  Next steps:' -ForegroundColor Yellow

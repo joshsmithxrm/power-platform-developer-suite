@@ -11,15 +11,34 @@ function docker {
     $global:LASTEXITCODE = 0
     switch ($args[0]) {
         'ps' {
-            if ($env:FAIL_AT -ne 'stopped') { 'existing' }
+            if ($env:FAIL_AT -ne 'stopped' -or $global:started) { 'existing' }
             if ($env:FAIL_AT -eq 'multiple') { 'second' }
+            if ($args -contains 'volume=ppds-workspace' -and $args -contains '-aq' -and
+                $env:FAIL_AT -eq 'shared') { 'another-checkout' }
+            if ($env:FAIL_AT -eq 'list-error' -and $args -contains 'volume=ppds-auth-cache') {
+                $global:LASTEXITCODE = 1
+            }
         }
         'rm' {
             if ($args[1] -ne '-f' -or $args[2] -ne 'existing') { throw 'Unexpected removal.' }
             Write-Host 'Container removal requested'
             if ($env:FAIL_AT -eq 'remove') { $global:LASTEXITCODE = 1 }
         }
-        'inspect' { '/workspaces/ppds'; $env:LEGACY_MOUNT }
+        'inspect' {
+            if ($args -notcontains '{{json .Mounts}}' -or $args[-1] -ne 'existing') { throw 'Bad inspect' }
+            $workspace = @{ Type='volume'; Name='ppds-workspace'; Destination='/workspaces/ppds' }
+            if ($env:FAIL_AT -eq 'bind') { $workspace.Type = 'bind' }
+            if ($env:FAIL_AT -eq 'swapped' -or ($env:FAIL_AT -eq 'after' -and $global:started)) {
+                $workspace.Name = 'unrelated'
+            }
+            $mounts = @(
+                $workspace
+                @{ Type='volume'; Name='ppds-nuget-cache'; Destination='/home/vscode/.nuget' }
+                @{ Type='volume'; Name='ppds-auth-cache'; Destination='/home/vscode/.ppds' }
+            )
+            if ($env:LEGACY_MOUNT) { $mounts += @{ Destination=$env:LEGACY_MOUNT } }
+            $mounts | ConvertTo-Json -Compress
+        }
         'run' {
             if ($env:LEGACY_MOUNT) { throw 'Must inspect before setup.' }
             if ($args -contains '--inspect') {
@@ -50,7 +69,7 @@ function devcontainer {
     }
     $global:LASTEXITCODE = 0
     if ($env:LEGACY_MOUNT) { throw 'Must not enter the container.' }
-    if ($args[0] -eq 'up') { Write-Host 'Bootstrap requested'; return }
+    if ($args[0] -eq 'up') { $global:started = $true; Write-Host 'Bootstrap requested'; return }
     if ($args[0] -ne 'exec') { throw 'Unexpected launcher action.' }
     if ($env:TEST_ACTION -eq 'up') { throw 'Startup must not sync or modify refs.' }
     if ($args -contains 'fetch') {
@@ -73,7 +92,7 @@ function devcontainer {
             }
             finally { Pop-Location }
         }
-        'bash' { Write-Host 'Selected root' }
+        'bash' { Write-Output 'Selected root' }
         '.worktrees/volume only' {
             switch ($args[-3]) {
                 'cd "$1" && exec bash' { Write-Host 'Selected volume only' }
@@ -95,7 +114,7 @@ if ($env:TEST_ACTION -eq 'shortcut') {
     function git { & $env:TEST_GIT @args }
     . ./scripts/dev-profile.ps1
     if ($env:FAIL_AT -eq 'other') { Set-Location ../.. }
-    dev up
+    if ($env:FAIL_AT -eq 'interactive') { dev shell root } else { dev up }
     exit 0
 }
 if ($env:TEST_ACTION -in @('dev-push', 'dev-reset')) {

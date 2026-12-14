@@ -131,6 +131,9 @@ volumes, independent of the host UID. Workspace, NuGet cache and PPDS
 profile volumes persist across rebuilds.
 Use them only with trusted code. Existing containers retain their original
 mounts. If you see a legacy mount warning, do not enter that container.
+Use one container and one host checkout at a time. Named volumes are shared
+across checkouts. An older launcher can still remove work from a shared
+volume. Stop using older launchers, including from linked checkouts.
 Inventory all mounts, including old session volumes and host bind mounts.
 Use Docker's volume backup tools to save each volume to a protected
 location outside Docker. Check `ppds-workspace`, `ppds-nuget-cache`,
@@ -141,7 +144,9 @@ before cleanup. Save any work outside the mounted volumes separately.
 
 For a rebuild, verify the container and its mounts in Docker first.
 From the host, `./scripts/devcontainer.ps1 down` forcibly removes the
-container, including its writable layer, while retaining named volumes.
+verified container for this checkout, including its writable layer, while
+retaining named volumes. If another container uses one of these volumes,
+even while stopped, inspect it separately. The helper refuses shared use.
 After a successful removal, run `./scripts/devcontainer.ps1 up` from
 the updated checkout. Inspect the resulting mounts and use `git status`
 in the new container to verify your work. No volume deletion is required.

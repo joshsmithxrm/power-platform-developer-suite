@@ -25,7 +25,12 @@ function dev {
         return
     }
 
-    # Call dev.ps1 — capture pipeline output for navigation (Set-Location)
+    # Keep interactive input and output connected to the terminal.
+    if ($args.Count -and $args[0] -in @('up', 'shell', 'sync', 'down')) {
+        & $context.DevScript @args
+        return
+    }
+    # Capture only the dashboard's navigation result.
     $result = & $context.DevScript @args
     if ($result -and (Test-Path $result -ErrorAction SilentlyContinue)) {
         Set-Location $result

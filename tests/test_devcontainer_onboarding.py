@@ -208,6 +208,9 @@ def test_shortcut_uses_only_the_updated_checkout(tmp_path):
             (scripts / name).write_text("throw 'Stale launcher'")
     result = run_helper(linked, "shortcut")
     assert result.returncode == 0 and "Bootstrap requested" in result.stdout, result.stderr
+    (linked / "volume/ready").touch()
+    interactive = run_helper(linked, "shortcut", fail="interactive")
+    assert interactive.returncode == 0 and "Selected root" in interactive.stdout, interactive.stderr
     other = run_helper(linked, "shortcut", fail="other")
     assert other.returncode != 0 and "intended updated checkout" in other.stderr, other.stderr
     assert "Bootstrap requested" not in other.stdout
@@ -289,6 +292,21 @@ def test_multiple_containers_must_be_disambiguated(tmp_path, action):
     assert result.returncode != 0 and "Multiple matching containers" in result.stderr
     assert "Container removal requested" not in result.stdout
     assert "Bootstrap requested" not in result.stdout
+
+
+@pytest.mark.parametrize("action,failure", [
+    ("up", "shared"), ("down", "shared"), ("up", "list-error"),
+    ("sync", "swapped"), ("down", "swapped"), ("shell", "bind"),
+    ("down", "bind"), ("up", "after"),
+])
+def test_rejects_foreign_or_unverified_volume_users(tmp_path, action, failure):
+    result = run_helper(tmp_path, action, fail=failure)
+    assert result.returncode != 0, result.stdout
+    expected = {"shared": "Another container", "list-error": "Could not check PPDS volume"}
+    assert expected.get(failure, "Unexpected PPDS mount") in result.stderr
+    assert ("Bootstrap requested" in result.stdout) == (failure == "after")
+    for marker in ("Container removal requested", "Fetch requested", "Container is running"):
+        assert marker not in result.stdout
 
 
 @pytest.mark.parametrize("failure", ["remove", ""])
