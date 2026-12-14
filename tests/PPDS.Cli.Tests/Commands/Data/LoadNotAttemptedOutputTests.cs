@@ -132,7 +132,7 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
     [Fact]
     public void CaptureWriter_WriteAfterDispose_DoesNotThrow()
     {
-        var writer = new CaptureWriter();
+        var writer = new LateWriteTolerantCaptureWriter();
         using (writer)
         {
             writer.Write("run");
@@ -169,8 +169,8 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
 
         var previousOut = Console.Out;
         var previousError = Console.Error;
-        using var stdout = new CaptureWriter();
-        using var stderr = new CaptureWriter();
+        using var stdout = new LateWriteTolerantCaptureWriter();
+        using var stderr = new LateWriteTolerantCaptureWriter();
         try
         {
             Console.SetOut(stdout);
@@ -189,41 +189,6 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
         }
     }
 
-    /// <summary>
-    /// Captures console text. Writes and snapshots take the same lock, and a write after disposal is harmless: the
-    /// command's Progress&lt;T&gt; callbacks run on the thread pool and may still write when the run is over.
-    /// </summary>
-    private sealed class CaptureWriter : TextWriter
-    {
-        private readonly StringBuilder _text = new();
-
-        public override Encoding Encoding => Encoding.Unicode;
-
-        public override void Write(char value)
-        {
-            lock (_text)
-            {
-                _text.Append(value);
-            }
-        }
-
-        public override void Write(string? value)
-        {
-            lock (_text)
-            {
-                _text.Append(value);
-            }
-        }
-
-        public override string ToString()
-        {
-            lock (_text)
-            {
-                return _text.ToString();
-            }
-        }
-    }
-
     private static EntityMetadata AccountMetadata()
     {
         var metadata = new EntityMetadata { LogicalName = "account" };
@@ -233,5 +198,40 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
             new IntegerAttributeMetadata { LogicalName = "count" }
         });
         return metadata;
+    }
+}
+
+/// <summary>
+/// Captures console text. Writes and snapshots take the same lock, and a write after disposal is harmless: the
+/// command's Progress&lt;T&gt; callbacks run on the thread pool and may still write when the run is over.
+/// </summary>
+internal sealed class LateWriteTolerantCaptureWriter : TextWriter
+{
+    private readonly StringBuilder _text = new();
+
+    public override Encoding Encoding => Encoding.Unicode;
+
+    public override void Write(char value)
+    {
+        lock (_text)
+        {
+            _text.Append(value);
+        }
+    }
+
+    public override void Write(string? value)
+    {
+        lock (_text)
+        {
+            _text.Append(value);
+        }
+    }
+
+    public override string ToString()
+    {
+        lock (_text)
+        {
+            return _text.ToString();
+        }
     }
 }

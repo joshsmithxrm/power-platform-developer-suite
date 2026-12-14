@@ -42,8 +42,8 @@ public class TruncateCommandOutputTests
 
         var previousOut = Console.Out;
         var previousError = Console.Error;
-        using var stdout = new StringWriter();
-        using var stderr = new StringWriter();
+        using var stdout = new LateWriteTolerantCaptureWriter();
+        using var stderr = new LateWriteTolerantCaptureWriter();
         try
         {
             Console.SetOut(stdout);

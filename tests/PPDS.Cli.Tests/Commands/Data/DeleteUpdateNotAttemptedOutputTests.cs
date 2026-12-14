@@ -249,6 +249,46 @@ public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
         Assert.Equal(2, root.GetProperty("notAttemptedCount").GetInt32());
     }
 
+    [Fact]
+    public void CapturedConsole_WriteAfterRestoreAndDispose_DoesNotThrow_AndIsKept()
+    {
+        // A late progress callback has already read Console.Out or Console.Error, so it holds the synchronized wrapper
+        // the console installed around the capture writer, and writes to it after the run restored the console.
+        var previousOut = Console.Out;
+        var previousError = Console.Error;
+        using var stdout = CreateCaptureWriter();
+        using var stderr = CreateCaptureWriter();
+        TextWriter installedOut;
+        TextWriter installedError;
+        try
+        {
+            Console.SetOut(stdout);
+            Console.SetError(stderr);
+            installedOut = Console.Out;
+            installedError = Console.Error;
+            installedOut.Write("[out-run]");
+            installedError.Write("[error-run]");
+        }
+        finally
+        {
+            Console.SetOut(previousOut);
+            Console.SetError(previousError);
+        }
+
+        stdout.Dispose();
+        stderr.Dispose();
+
+        Assert.Null(Record.Exception(() => installedError.Write("[error-late]")));
+        Assert.Null(Record.Exception(() => installedOut.Write("[out-late]")));
+
+        var errorText = stderr.ToString();
+        Assert.Contains("[error-run]", errorText);
+        Assert.Contains("[error-late]", errorText);
+        var outText = stdout.ToString();
+        Assert.Contains("[out-run]", outText);
+        Assert.Contains("[out-late]", outText);
+    }
+
     private void CancelOnAttempt(int attempt, CancellationTokenSource cts) =>
         _fake.BeforeAnswer = (_, n) =>
         {
@@ -297,8 +337,8 @@ public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
     {
         var previousOut = Console.Out;
         var previousError = Console.Error;
-        using var stdout = new StringWriter();
-        using var stderr = new StringWriter();
+        using var stdout = CreateCaptureWriter();
+        using var stderr = CreateCaptureWriter();
         try
         {
             Console.SetOut(stdout);
@@ -315,6 +355,12 @@ public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
             Console.SetError(previousError);
         }
     }
+
+    /// <summary>
+    /// Creates the writers that capture the console. A command's Progress&lt;T&gt; callback may still hold one and write
+    /// to it after the run is over and the writer is disposed.
+    /// </summary>
+    private static LateWriteTolerantCaptureWriter CreateCaptureWriter() => new LateWriteTolerantCaptureWriter();
 
     private static List<Guid> Ids(int count) =>
         Enumerable.Range(0, count).Select(i => new Guid($"00000000-0000-0000-0000-{i + 1:D12}")).ToList();
