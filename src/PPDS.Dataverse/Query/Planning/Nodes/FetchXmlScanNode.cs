@@ -54,8 +54,8 @@ public sealed class FetchXmlScanNode : IQueryPlanNode
     /// <summary>The prepared FetchXML for execution (top converted to count for paging compatibility).</summary>
     private readonly string _effectiveFetchXml;
 
-    /// <summary>Whether the FetchXML carried a <c>top</c> that was converted to <c>count</c> for execution.</summary>
-    private readonly bool _hasFetchTop;
+    /// <summary>The FetchXML's <c>top</c> value when it was converted to <c>count</c> for execution; otherwise null.</summary>
+    private readonly int? _fetchTop;
 
     /// <summary>
     /// Tracks the primary key of the last parent record on the most recently fetched page.
@@ -94,7 +94,7 @@ public sealed class FetchXmlScanNode : IQueryPlanNode
         IncludeCount = includeCount;
         NoLock = noLock;
         HasLinkedEntity = DetectLinkedEntities(fetchXml);
-        _effectiveFetchXml = PrepareFetchXmlForExecution(fetchXml, out _hasFetchTop);
+        _effectiveFetchXml = PrepareFetchXmlForExecution(fetchXml, out _fetchTop);
     }
 
     /// <summary>
@@ -178,10 +178,14 @@ public sealed class FetchXmlScanNode : IQueryPlanNode
 
             context.Statistics.IncrementPagesFetched();
 
-            // This page fills the row limit: no further page is requested. When the limit is the
-            // query's own top, the query is complete, so there is nothing to continue to (#2112).
-            var reachesRowLimit = MaxRows.HasValue && rowCount + result.Records.Count >= MaxRows.Value;
-            var topSatisfied = reachesRowLimit && _hasFetchTop;
+            // When this page fills the row limit, no further page is requested.
+            var rowsAfterPage = rowCount + result.Records.Count;
+            var reachesRowLimit = MaxRows.HasValue && rowsAfterPage >= MaxRows.Value;
+
+            // The query is complete, with nothing to continue to, only when the rows returned reach its
+            // own top. A smaller caller row limit can be filled while the top is still open (#2112).
+            var rowsReturned = reachesRowLimit ? MaxRows.GetValueOrDefault() : rowsAfterPage;
+            var topSatisfied = _fetchTop.HasValue && rowsReturned >= _fetchTop.Value;
 
             // Store paging metadata for caller-controlled paging scenarios.
             // Suppressed during parallel execution to avoid thread-unsafe writes.
@@ -261,9 +265,9 @@ public sealed class FetchXmlScanNode : IQueryPlanNode
     /// When 'top' is present, converts it to 'count' (page size) so paging works.
     /// Client-side MaxRows limiting handles the actual row cap.
     /// </summary>
-    private static string PrepareFetchXmlForExecution(string fetchXml, out bool convertedTop)
+    private static string PrepareFetchXmlForExecution(string fetchXml, out int? convertedTop)
     {
-        convertedTop = false;
+        convertedTop = null;
 
         // Quick check to avoid XML parsing overhead for non-top queries
         if (!fetchXml.Contains("top=", StringComparison.OrdinalIgnoreCase))
@@ -283,7 +287,7 @@ public sealed class FetchXmlScanNode : IQueryPlanNode
                 topAttr.Remove();
                 // Use the top value as count (page size), capped at 5000 (Dataverse max page size)
                 fetchElement.SetAttributeValue("count", Math.Min(topValue, 5000).ToString());
-                convertedTop = true;
+                convertedTop = topValue;
             }
 
             return doc.ToString(SaveOptions.DisableFormatting);

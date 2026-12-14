@@ -125,6 +125,28 @@ public class FetchXmlScanNodeTopTests
     }
 
     [Fact]
+    public async Task TopAboveTheCallersRowLimit_SinglePageFillsTheLimit_KeepsThisPagesContinuation()
+    {
+        // top 7000 with a caller row limit of 5000: the page fills the limit, but 2000 rows of the top are still
+        // open, so the query is not complete and the continuation of the page that was read is kept.
+        var fetchXml = "<fetch top=\"7000\"><entity name=\"account\"><attribute name=\"name\" /></entity></fetch>";
+        var (executor, requested) = Executor(
+            Page(5000, moreRecords: true, cookie: "cookie-page-1", pageNumber: 1),
+            Page(5000, moreRecords: true, cookie: "cookie-page-2", pageNumber: 2));
+        var node = new FetchXmlScanNode(fetchXml, "account", autoPage: false, maxRows: 5000);
+        var context = new QueryPlanContext(executor.Object);
+
+        var rows = await RunAsync(node, context);
+
+        Assert.Equal(5000, rows.Count);
+        Assert.Equal(new int?[] { 1 }, requested);
+        Assert.True(context.Statistics.LastMoreRecords);
+        Assert.Equal("cookie-page-1", context.Statistics.LastPagingCookie);
+        Assert.Equal(1, context.Statistics.LastPageNumber);
+        Assert.Equal(1, context.Statistics.PagesFetched);
+    }
+
+    [Fact]
     public async Task TopNotReached_TableHasFewerRows_ReportsTheResponse()
     {
         var fetchXml = "<fetch top=\"5\"><entity name=\"account\"><attribute name=\"name\" /></entity></fetch>";
