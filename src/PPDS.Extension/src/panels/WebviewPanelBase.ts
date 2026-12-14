@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 import type { DaemonClient } from '../daemonClient.js';
 import { showErrorWithReport } from '../utils/errorNotify.js';
 
-import { showContextPicker } from './environmentPicker.js';
+import { type ContextPickerResult, showContextPicker } from './environmentPicker.js';
 
 /**
  * Base class for webview panels with safe messaging, lifecycle management,
@@ -27,6 +27,7 @@ export abstract class WebviewPanelBase<
     private readonly _abortController = new AbortController();
     private readonly _requestGenerations = new Map<string, number>();
     private _environmentEpoch = 0;
+    private _acceptedPicks = 0;
 
     // ── Shared environment state ──────────────────────────────────────
     protected environmentUrl: string | undefined;
@@ -74,8 +75,11 @@ export abstract class WebviewPanelBase<
         return () => !this._disposed && epoch === this._environmentEpoch;
     }
 
-    /** Invalidate every in-flight request. Called whenever the panel's environment changes. */
-    private invalidateRequests(): void {
+    /**
+     * Invalidate every in-flight request. Called whenever the panel's environment changes;
+     * a panel with its own environment picker (`QueryPanel`) calls it when its target changes.
+     */
+    protected invalidateRequests(): void {
         this._environmentEpoch++;
     }
 
@@ -235,28 +239,49 @@ export abstract class WebviewPanelBase<
     }
 
     /**
+     * Show the environment picker. Returns undefined when it was cancelled, or when the user
+     * accepted another choice in this panel while this one's manual URL was being saved: the most
+     * recently accepted choice wins, not the one whose save finishes last (#2076).
+     */
+    protected async pickContext(daemon: DaemonClient): Promise<ContextPickerResult | undefined> {
+        let superseded = (): boolean => false;
+        const result = await showContextPicker(daemon, this.profileName, this.environmentUrl, () => {
+            const pick = ++this._acceptedPicks;
+            superseded = (): boolean => pick !== this._acceptedPicks;
+        });
+        return superseded() ? undefined : result;
+    }
+
+    /**
      * Standard environment picker flow: pick → update state → config → title → data reload.
      * Called from subclass `handleMessage` when receiving 'requestEnvironmentList'.
      */
     protected async handleEnvironmentPickerClick(daemon: DaemonClient, panelId: number, multipleInstances: boolean): Promise<void> {
-        const result = await showContextPicker(daemon, this.profileName, this.environmentUrl);
+        const result = await this.pickContext(daemon);
         if (!result) return;
 
         // Invalidate in-flight loads now: the awaits below give them time to land on the new state.
         this.invalidateRequests();
+        // A later pick makes this one stale: after each await below, it stops before touching the
+        // panel's state, title or toolbar, which belong to the later pick (#2076).
+        const pickCurrent = this.captureEnvironment();
         this.profileName = result.profileName;
         this.environmentUrl = result.url;
         this.environmentDisplayName = result.displayName;
         this.environmentType = result.type;
-        this.environmentId = await this.resolveEnvironmentId(daemon);
+        const environmentId = await this.resolveEnvironmentId(daemon);
+        if (!pickCurrent()) return;
+        this.environmentId = environmentId;
+        let config: Awaited<ReturnType<DaemonClient['envConfigGet']>> | undefined;
         try {
-            const config = await daemon.envConfigGet(result.url);
-            this.environmentColor = config.resolvedColor ?? null;
-            if (!this.environmentType && config.resolvedType) {
-                this.environmentType = config.resolvedType;
-            }
+            config = await daemon.envConfigGet(result.url);
         } catch {
-            this.environmentColor = null;
+            config = undefined;
+        }
+        if (!pickCurrent()) return;
+        this.environmentColor = config?.resolvedColor ?? null;
+        if (!this.environmentType && config?.resolvedType) {
+            this.environmentType = config.resolvedType;
         }
         this.updatePanelTitle(panelId, multipleInstances);
         this.postMessage({

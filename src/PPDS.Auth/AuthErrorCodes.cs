@@ -20,4 +20,7 @@ public static class AuthErrorCodes
 
     /// <summary>Environment name was not found in BAP discovery results.</summary>
     public const string EnvironmentNotFound = "Auth.EnvironmentNotFound";
+
+    /// <summary>An environment identifier names more than one discovered environment exactly.</summary>
+    public const string EnvironmentAmbiguous = "Auth.EnvironmentAmbiguous";
 }

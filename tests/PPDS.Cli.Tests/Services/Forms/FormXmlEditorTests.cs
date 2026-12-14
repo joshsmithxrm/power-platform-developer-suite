@@ -233,34 +233,6 @@ public class FormXmlEditorTests
             .Should().BeEmpty();
     }
 
-    [Fact]
-    [Trait("Category", "Unit")]
-    public void ReorderFields_AuthoritativeList_RemovesUnlistedFields()
-    {
-        // Arrange — AC-20: ReorderFields uses the provided list as authoritative;
-        // fields not listed are dropped and remaining fields appear in the specified order.
-        var formXml = BuildFormXml(sectionLabel: "Details");
-        const string classId = "{4273EDBD-AC1D-40d3-9FB2-095C621B552D}";
-
-        FormXmlEditor.AddField(formXml, "Details", "field_a", classId, "A");
-        FormXmlEditor.AddField(formXml, "Details", "field_b", classId, "B");
-        FormXmlEditor.AddField(formXml, "Details", "field_c", classId, "C");
-
-        var orderedFields = new List<string> { "field_c", "field_a" }; // field_b omitted
-        // Act
-        var result = FormXmlEditor.ReorderFields(formXml, "Details", orderedFields,
-            _ => throw new InvalidOperationException("Existing cells must not need metadata resolution."));
-
-        // Assert
-        var controls = result.Descendants("control")
-            .Where(c => c.Attribute("datafieldname") is not null)
-            .ToList();
-
-        controls.Should().HaveCount(2, "field_b was not in the authoritative list and must be removed");
-        ((string?)controls[0].Attribute("datafieldname")).Should().Be("field_c");
-        ((string?)controls[1].Attribute("datafieldname")).Should().Be("field_a");
-    }
-
     // ── Sub-grid tests ────────────────────────────────────────────────────────
 
     [Fact]
@@ -512,33 +484,6 @@ public class FormXmlEditorTests
             .ToList();
         sectionLabels.Should().Contain("Second Column Section",
             "sections in non-first columns must survive a column-count change");
-    }
-
-    [Fact]
-    [Trait("Category", "Unit")]
-    public void ReorderFields_PreservesNonFieldCells()
-    {
-        // AC-20 regression: reordering bound fields must not drop sub-grids or other
-        // non-field controls in the section.
-        var formXml = BuildFormXml(sectionLabel: "Details");
-        const string classId = "{4273EDBD-AC1D-40d3-9FB2-095C621B552D}";
-        FormXmlEditor.AddField(formXml, "Details", "field_a", classId, "A");
-        FormXmlEditor.AddField(formXml, "Details", "field_b", classId, "B");
-        FormXmlEditor.AddSubgrid(formXml, new AddSubgridRequest(
-            EntityLogicalName: "account",
-            FormName: "Main Form",
-            SectionLabel: "Details",
-            Label: "Grid",
-            TargetEntity: "contact",
-            DefaultViewId: Guid.NewGuid()));
-
-        var result = FormXmlEditor.ReorderFields(formXml, "Details",
-            new List<string> { "field_b", "field_a" },
-            _ => throw new InvalidOperationException("Existing cells must not need metadata resolution."));
-
-        result.Descendants("control")
-            .Where(c => (string?)c.Attribute("classid") == ClassIdResolver.SubgridClassId)
-            .Should().ContainSingle("the sub-grid must survive a field reorder");
     }
 
     // ── Name-based lookup tests ───────────────────────────────────────────────

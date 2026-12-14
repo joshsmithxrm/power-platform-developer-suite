@@ -14,8 +14,8 @@ namespace PPDS.Query.Planning.Nodes;
 /// </summary>
 /// <remarks>
 /// ScriptDom parses EXEC statements as ExecuteStatement with ExecuteSpecification.
-/// This node captures the message name and parameters, with the actual Dataverse
-/// message execution to be wired in a future phase via the QueryPlanContext.
+/// This node captures the message name and parameters for the plan. Executing it
+/// throws <see cref="NotSupportedException"/>: the engine does not execute Dataverse messages.
 /// </remarks>
 public sealed class ExecuteMessageNode : IQueryPlanNode
 {
@@ -59,8 +59,7 @@ public sealed class ExecuteMessageNode : IQueryPlanNode
 
         await Task.CompletedTask;
         throw new NotSupportedException(
-            $"EXECUTE '{MessageName}' is not yet supported. " +
-            "Dataverse message execution will be available in a future release.");
+            $"EXECUTE '{MessageName}' is not supported.");
     }
 }
 

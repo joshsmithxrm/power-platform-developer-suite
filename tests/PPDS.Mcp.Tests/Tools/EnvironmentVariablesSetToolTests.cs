@@ -40,7 +40,7 @@ public sealed class EnvironmentVariablesSetToolTests
             mockPoolManager.Object,
             new ProfileStore(),
             new Mock<ISecureCredentialStore>().Object,
-            new McpSessionOptions());
+            new McpSessionOptions { ReadOnly = false });
         var tool = new EnvironmentVariablesSetTool(context);
 
         // Act
@@ -60,7 +60,7 @@ public sealed class EnvironmentVariablesSetToolTests
             mockPoolManager.Object,
             new ProfileStore(),
             new Mock<ISecureCredentialStore>().Object,
-            new McpSessionOptions());
+            new McpSessionOptions { ReadOnly = false });
         var tool = new EnvironmentVariablesSetTool(context);
 
         // Act
@@ -80,7 +80,7 @@ public sealed class EnvironmentVariablesSetToolTests
             mockPoolManager.Object,
             new ProfileStore(),
             new Mock<ISecureCredentialStore>().Object,
-            new McpSessionOptions());
+            new McpSessionOptions { ReadOnly = false });
         var tool = new EnvironmentVariablesSetTool(context);
 
         // Act

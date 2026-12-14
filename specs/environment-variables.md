@@ -105,7 +105,7 @@ View environment variable definitions and their current values, update values wi
 |------|-------|--------|
 | `ppds_environment_variables_list` | `{ solutionId?, environmentUrl? }` | List with current vs default values |
 | `ppds_environment_variables_get` | `{ schemaName }` | Full detail including description and type |
-| `ppds_environment_variables_set` | `{ schemaName, value }` | Set value — AI agents can fix misconfigurations |
+| `ppds_environment_variables_set` | `{ schemaName, value }` | Set value — AI agents can fix misconfigurations. A variable that does not exist is the error `Operation.NotFound`, as on the CLI |
 
 ---
 

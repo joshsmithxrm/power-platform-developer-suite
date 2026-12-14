@@ -70,6 +70,19 @@ namespace PPDS.Migration.Progress
         public int? RelationshipsFailed { get; set; }
 
         /// <summary>
+        /// Gets or sets the number of records that failed because a deferred lookup could not be resolved.
+        /// They are included in <see cref="FailureCount"/>; their entity-phase write is not undone.
+        /// Only populated for import operations; null otherwise.
+        /// </summary>
+        public int? UnresolvedLookupFailures { get; set; }
+
+        /// <summary>
+        /// Gets or sets the number of unresolved lookups left unset instead of failing the record.
+        /// Only populated for import operations; null otherwise.
+        /// </summary>
+        public int? UnresolvedLookupsSkipped { get; set; }
+
+        /// <summary>
         /// Gets or sets the connection pool statistics at the end of the operation.
         /// </summary>
         public PoolStatistics? PoolStatistics { get; set; }
@@ -99,7 +112,8 @@ namespace PPDS.Migration.Progress
         public string? EntityLogicalName { get; set; }
 
         /// <summary>
-        /// Gets or sets the record index (position in batch).
+        /// Gets or sets the record index: the zero-based position of the record among the records
+        /// of its entity sent for import (after record filters), across all batches.
         /// </summary>
         public int? RecordIndex { get; set; }
 
@@ -132,5 +146,11 @@ namespace PPDS.Migration.Progress
         /// about which record contains the problematic reference and the pattern detected.
         /// </remarks>
         public IReadOnlyList<BatchFailureDiagnostic>? Diagnostics { get; set; }
+
+        /// <summary>
+        /// The error pattern the importer assigned to this error. When set, error reports use it instead
+        /// of classifying the message text.
+        /// </summary>
+        internal string? Pattern { get; set; }
     }
 }

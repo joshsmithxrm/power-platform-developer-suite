@@ -22,7 +22,23 @@ internal static class AsyncHelper
         [CallerMemberName] string? caller = null)
     {
 #pragma warning disable PPDS013 // Intentional fire-and-forget — this IS the centralized handler
-        _ = task.ContinueWith(t =>
+        _ = ReportFaultWhenComplete(errorService, task, context, caller);
+#pragma warning restore PPDS013
+    }
+
+    /// <summary>
+    /// The continuation behind <see cref="FireAndForget"/>: reports <paramref name="task"/>'s fault, if any, to
+    /// <paramref name="errorService"/>. <see cref="FireAndForget"/> discards the returned task; it is exposed so
+    /// tests can wait for the continuation to finish instead of for a fixed time (#1843).
+    /// </summary>
+    /// <returns>A task that completes when the continuation has run.</returns>
+    internal static Task ReportFaultWhenComplete(
+        ITuiErrorService errorService,
+        Task task,
+        string context,
+        string? caller)
+    {
+        return task.ContinueWith(t =>
         {
             if (t.IsFaulted)
             {
@@ -32,6 +48,5 @@ internal static class AsyncHelper
                     $"{context} (from {caller})");
             }
         }, TaskScheduler.Default);
-#pragma warning restore PPDS013
     }
 }
