@@ -12,7 +12,7 @@ A new-contributor walkthrough of the **core libraries** of the Power Platform De
 
 **PPDS (Power Platform Developer Suite)** is a multi-surface .NET platform for Microsoft Power Platform and Dataverse. It ships a CLI, a TUI, a VS Code extension, an MCP server, and NuGet libraries — each surface independently consumable.
 
-The governing rule of the whole codebase (see `specs/CONSTITUTION.md` and `AGENTS.md`):
+The [constitution](../specs/CONSTITUTION.md) and [contribution guide](../CONTRIBUTING.md#code-standards) share this rule.
 
 > **All business logic lives in Application Services — never in UI code.**
 
@@ -48,7 +48,7 @@ These patterns recur everywhere. Learn them once, recognize them everywhere.
 - **Application Services hold all logic.** A surface handler (CLI command, MCP tool, extension panel) only maps parameters and translates errors; it resolves an `I…Service` from DI and delegates. If you find business logic in a handler, that's a bug.
 - **Connection pooling is the performance primitive.** `IDataverseConnectionPool` hands out pooled `ServiceClient`s for parallel workloads. **The critical rule:** never reuse a single checked-out client across multiple concurrent awaited calls — each parallel branch checks out its own. Analyzer **PPDS007** (`PoolClientInParallelAnalyzer`) flags it, at suggestion severity, so the build will not stop you.
 - **Errors are wrapped, never raw.** Application Services wrap exceptions in `PpdsException` with an `ErrorCode` (flagged by analyzer **PPDS004**, `UseStructuredExceptionsAnalyzer`).
-- **`stdout` is reserved for data.** Services never write status to `stdout`; use `Console.Error` / an injected writer (flagged by **PPDS002**, `NoConsoleInServicesAnalyzer`). Note the auth library's injectable `Action<string>` writer pattern instead of direct console access.
+- **`stdout` is reserved for data.** Services report progress through the caller. The CLI renders status on stderr. **PPDS002** (`NoConsoleInServicesAnalyzer`) flags direct console access in services. Note the auth library's injectable `Action<string>` writer pattern instead of direct console access.
 - **Strongly-typed everywhere.** Metadata comes back as DTOs (`EntityMetadataDto`, `AttributeMetadataDto`, …), not raw SDK objects; columns are accessed through generated early-bound entities, not string keys.
 - **`IProgressReporter` for anything slow.** Long-running operations thread progress events through so CLI/TUI/MCP all get live feedback.
 - **PPDS.Auth's public API is tracked.** `src/PPDS.Auth/PublicAPI.Shipped.txt` / `PublicAPI.Unshipped.txt` record its exported surface; RS0016/RS0017 are build errors there. Don't hand-merge them during a rebase (see CONTRIBUTING.md).
@@ -110,7 +110,7 @@ Beyond these, the **`PPDS.Dataverse/Query/Planning/Nodes/`** and **`PPDS.Query/P
 
 ## 6. First-Day Checklist
 
-1. Read `AGENTS.md` and Part 1 of `specs/CONSTITUTION.md` (the architecture principles).
+1. Read the [contribution guide](../CONTRIBUTING.md#code-standards) and Part 1 of `specs/CONSTITUTION.md` (the architecture principles).
 2. Read `PPDS.Mcp/README.md` and `PPDS.Dataverse/README.md`.
 3. Walk tour stops 1–7 in code; skim 8–14.
 4. Internalize the pool-parallelism rule and the `PpdsException` convention — reviewers will hold you to them, and the analyzers only suggest.

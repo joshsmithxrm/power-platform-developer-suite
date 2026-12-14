@@ -6,7 +6,7 @@
 
 ## Contract
 
-The Test workflow reports its aggregate on every pull request to main. Its change
+The Test workflow reports its aggregate on every PR to `main` or `develop`. Its change
 classifier decides whether the .NET, single-file extraction and candidate VSIX
 suites are needed. The Python regression suite is needed on every run, also for a
 file that no path filter names, such as the root `CHANGELOG.md`; only its bulk
@@ -83,7 +83,8 @@ tests; a manual run of Test keeps its artifact selection.
 
 **Backstop.** `develop-full-verification.yml` runs the whole unsharded suite on the tip of `develop`
 every night. GitHub runs schedules only from the default branch, so it does nothing until the file is
-on `main`. Until then, run it by hand: `gh workflow run workflow-tests.yml --ref develop`.
+on `main`. Until then, an authorized operator can request a manual run using
+`gh workflow run workflow-tests.yml --ref develop`. Check the run and tested SHA.
 
 **Concurrency.** Build, Test, TUI E2E Tests and Credential Store Interop give each push run its own
 group on both branches. Manual runs of Test and TUI E2E Tests also get their own groups. Only a new
@@ -122,29 +123,27 @@ the new hold does not revoke or cancel them.
 
 ## Proof before merge
 
-These rules bind agent sessions that work for the maintainer (the coordinating
-session and its worker sessions); the contributor process in
-[CONTRIBUTING.md](../CONTRIBUTING.md) is unchanged for everyone else. They say
-what must be observed before such a session's pull request merges. Who may merge
-which pull request is in
-[docs/MERGE-POLICY.md](../docs/MERGE-POLICY.md#who-merges). They are separate from
-the suites above, which gate CI.
+Maintainers arrange the evidence below and verify it against the reviewed
+change before merging. Outside contributors follow [CONTRIBUTING.md](../CONTRIBUTING.md)
+and need no credentials or live environment. The [merge checklist](../docs/MERGE-POLICY.md#maintainer-merge-checklist)
+applies alongside CI. Neither passing CI nor permission to merge grants live
+access. The [Integration hold](#live-integration-hold) remains in effect.
 
-| # | Rule |
+| # | Requirement |
 |---|---|
-| P1 | A change to what is sent to Dataverse, or to how its response is read, does not merge until it has been observed against a real environment. The pull request states the run: commit, environment (by its neutral name), counts, what was left behind. "Not run live" is a reason not to merge. |
-| P2 | Live proof comes first, before review rounds, for anything that reads from or writes to Dataverse. |
-| P3 | Expected results are computed without PPDS: an SDK read-back, test code over seeded data, or a real SQL Server for expression values. |
-| P4 | A change to SQL value computation does not merge without a green differential run against a real SQL Server. |
-| P5 | The live-test route through the signed-in profile is checked in the first ten minutes of a batch. |
-| P6 | One schema-changing session per test environment at a time. The coordinating session assigns an environment to a worker; a worker never picks one. Every run uses its own throwaway solution and ends with a leftovers scan. |
-| P7 | A change that persists in an environment or in the maintainer's user settings (a provisioned language, an organisation setting, the maintainer's interface language) is made from the main session, after the maintainer's yes, with what cannot be undone stated first. |
+| P1 | Observe changes to Dataverse requests or response handling against a real, authorized environment. Record the tested commit, neutral environment label, operation, counts, expected and observed results, independent check and residual state on the PR. |
+| P2 | For any change that reads from or writes to Dataverse, obtain live proof before formal review. Inspect untrusted code for safety first. This inspection neither authorizes access nor counts as formal review. Repeat live verification before reviewing a change that affects the evidence. A mock, skip, missing permission or unavailable target leaves review and merge blocked. |
+| P3 | Compute expected results independently of PPDS. Use a separate SDK read-back for writes and independent checks against seeded data for reads. |
+| P4 | SQL value computation changes require a passing differential run against real SQL Server. Use no code from other projects. |
+| P5 | Get separate permission for the exact source, suite, credentials, operations and target. Confirm the intended safe target before any network probe, then check the signed-in profile and actual target before testing. Stop on denial, mismatch or uncertainty. Never expose credentials to untrusted code. |
+| P6 | Allow one schema writer per environment at a time. Use a dedicated disposable solution and owned fixtures for each run. Clean up only verified owned resources within permission, then scan for leftovers even on failure. Record and escalate anything left behind. |
+| P7 | Before any persistent effect of live testing on an environment, tenant, machine or user settings, describe the side effects, recovery and anything irreversible. Obtain explicit prior maintainer approval and the affected owner's permission for that action. Only the operator directly authorized for this action may perform it. Do not redelegate it. |
 
-The pull request template has a required line for the live run (P1). The merge
-tiers are in [docs/MERGE-POLICY.md](../docs/MERGE-POLICY.md#who-merges). Review rules
-are in [docs/MERGE-POLICY.md](../docs/MERGE-POLICY.md#maintainer-merge-checklist);
-rules for decisions, triage and sessions are in
-[docs/MAINTAINER-SESSION-RULES.md](../docs/MAINTAINER-SESSION-RULES.md).
+A review or comment can carry the sanitized evidence. Exclude secrets,
+environment addresses, private identities and personal paths. Follow the
+[decision and safety rules](../docs/MERGE-POLICY.md#decisions-and-safety) and
+[merge authority limits](../docs/MERGE-POLICY.md#who-merges). Report gaps
+explicitly. Required evidence must be complete before merging.
 
 ## Acceptance criteria
 
