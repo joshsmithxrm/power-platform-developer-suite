@@ -272,7 +272,7 @@ Auth-v1.1.0-beta.3  Cli-v1.1.0-beta.3  ...  (optionally: v1.1.0-beta.3)
 - Untrusted event text is rendered by tested Python helpers and issue bodies are passed to GitHub through files, never interpolated into shell commands
 - Merged fork PRs use a least-privilege `pull_request_target` path: strict merged/base/action/label gates apply, executable repository automation comes only from `github.workflow_sha`, checkout credentials are not persisted, and the historical merge checkout (including its delivery manifest) is data-only; when that manifest is absent, a trusted current fallback maps missing project references conservatively
 - Latest tag selection must use strict SemVer 2.0 precedence with ASCII digits only, never git refname sorting
-- Extension publish auto-dispatches on `Extension-v*` tag push (channel inferred from odd/even minor convention); manual dispatch remains available for override
+- Extension publish auto-dispatches on `Extension-v*` tag push (channel inferred from odd/even minor convention). Manual dispatch requires the matching channel, even for a dry run.
 - All release types must produce CHANGELOG entries before tagging
 - Stable releases (`vX.Y.0`) require a completed `docs/qa/security-review-*.md` artifact covering the changes since the last stable release before tagging — enforced in the release runbook's pre-merge verification step
 - Publish workflows poll public availability every two minutes, with a bounded 30-attempt limit, then validate installability, versions, target coverage, and checksums as applicable

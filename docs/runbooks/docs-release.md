@@ -57,7 +57,7 @@ Expected steps (in order):
 1. Check open prior rollover PR (AC-27) — fails fast if violated
 2. Build the CLI and MCP projects in Release mode for .NET 10 into `artifacts/bin`
 3. Generate the CLI, library and MCP references from assemblies and the extension reference from its package manifest
-4. Compute surface-change summary (added / removed / modified public API vs the previous tag)
+4. Compute the surface-change summary and record its reported baseline
 5. Acquire GitHub App installation token (via `actions/create-github-app-token@v3`)
 6. **ppds-docs PR:** create branch `release/v1.1.0-ref-{run_id}` in ppds-docs, push generated markdown, open PR titled `chore(reference): regenerate for v1.1.0`
 7. **Rollover PR:** in this repo, move Unshipped entries to Shipped, open PR `chore(release): v1.1.0 baseline rollover`
@@ -65,7 +65,19 @@ Expected steps (in order):
 ### 4. Review the ppds-docs PR
 
 - Docusaurus CI should have auto-built a preview — click through a handful of generated pages
-- Check the PR body's surface-change summary against your expectations
+- Verify the summary baseline independently before relying on the PR body.
+  The workflow invokes the helper without `--since-tag`. Its nearest matching
+  `v*` tag can be the current release. With no matching tag it tries
+  `HEAD~1`. Neither proves which version shipped previously.
+- In a clean checkout of the verified release commit, identify and verify
+  the preceding unified release tag and its commit from the release record.
+  For each library, verify that Git can read the relevant shipped baseline
+  at that tag. A failed read can look like an empty file. Run
+  `bash scripts/docs-gen/compute-surface-summary.sh --since-tag <verified-previous-tag>`
+  with the placeholder replaced. Compare with the actual changes, including
+  unshipped entries, which the helper does not count. For a first release or
+  missing baseline, record that limitation and review the API changes manually.
+  Resolve discrepancies before accepting the summary.
 - The smoke test reusable workflow (`docs-smoke.yml`) runs automatically if ppds-docs is configured to call it — confirms fenced C# blocks still compile against the tagged product assemblies
 
 ### 5. Review and merge the rollover PR (in this repo)
@@ -118,7 +130,7 @@ the PR. A failure can leave a branch without a PR.
 
 ### Surface-change summary looks wrong
 
-- Verify `compute-surface-summary.sh --since-tag vPREVIOUS` locally against the same tag. The script diffs `PublicAPI.Shipped.txt` contents between refs.
+- Repeat the independent comparison in Step 4. The helper compares `PublicAPI.Shipped.txt` from the specified tag with working files.
 - If the summary still looks wrong, the baseline may have drifted — inspect `PublicAPI.Shipped.txt` on main vs the tag.
 
 ### Smoke test fails on the ppds-docs PR
