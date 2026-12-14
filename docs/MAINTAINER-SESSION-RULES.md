@@ -12,6 +12,8 @@ requests an agent may merge, and how it asks about the others, is in
 [Who merges](MERGE-POLICY.md#who-merges). The rules for review, pull requests, merging and CI are in
 the [maintainer merge checklist](MERGE-POLICY.md#maintainer-merge-checklist).
 
+Before asking for approval, check whether [Recovery delegation](MERGE-POLICY.md#recovery-delegation) covers the work. Verify the owner's grant outside the repository and keep it private. For a covered outcome, that section replaces the maintainer-first, repeated signoff and public quotation steps in this document, including those in the merge checklist. A new head for the same outcome needs a fresh independent review, but no further owner answer. Substantive decisions, existing holds, release controls and all nonconflicting rules stay in force. If coverage is unclear or has lapsed, hold only that action and continue other permitted work. Combine owner questions that are ready into one message with a recommendation for each. Send urgent notices immediately.
+
 ## Decisions
 
 | # | Rule |
