@@ -85,9 +85,14 @@ tests; a manual run of Test keeps its artifact selection.
 every night. GitHub runs schedules only from the default branch, so it does nothing until the file is
 on `main`. Until then, run it by hand: `gh workflow run workflow-tests.yml --ref develop`.
 
-**Limits.** Pushes in quick succession still cancel each other, so the last of them runs everything.
-A pull request whose base moved after its event runs everything. Local tests check the logic and the
-wiring; only a hosted run shows that GitHub evaluates the workflow as intended.
+**Concurrency.** Build, Test, TUI E2E Tests and Credential Store Interop give each push run its own
+group on both branches. Manual runs of Test and TUI E2E Tests also get their own groups. Only a new
+run for the same pull request in the same workflow can supersede an earlier run. A shared branch
+group could replace a pending push even with cancellation disabled.
+
+**Limits.** Path filters still apply. A push made while the previous push lacks successful Build
+and Test results runs all Build and Test suites. A pull request whose base moved after its event
+runs everything. Local tests check the wiring. Only hosted runs show how GitHub schedules the jobs.
 
 **Rollback.** In `test.yml`, set the `skip_bulk` input of `python-tests` to `false` and the `skip_bulk`
 output of `changes` to `'false'`, and update the contract tests and the workflow hash. All shards then
@@ -153,4 +158,5 @@ rules for decisions, triage and sessions are in
 | AC-09 | Only base code can leave out the bulk tests, only for listed paths on `develop`; an unknown path, an edit that is not plain, a file that only .NET tests read, path filter results that contradict the tested commit, and every failure of the proof select every suite. | `test_filter_results_that_contradict_the_tested_commit_are_full`, `test_the_step_rejects_filter_results_that_contradict_the_tested_commit`, `test_missing_or_malformed_filter_results_are_full`, `test_every_other_path_is_full`, `test_a_file_that_only_dotnet_tests_read_is_full`, `test_a_link_submodule_or_mode_change_is_full`, `test_pull_request_to_develop`, `test_the_step_never_runs_the_proposed_scripts`, `test_a_base_without_working_scripts_is_full`, `test_only_an_explicit_result_can_leave_work_out` | ✅ |
 | AC-10 | A push is reduced only as the single child of a green push; a change in a cancelled push is covered by the next run. | `test_a_push_after_an_unverified_push_is_full`, `test_a_relevant_change_before_a_cancelled_push_is_not_lost`, `test_a_push_that_is_not_one_child_of_the_previous_tip_is_full` | ✅ |
 | AC-11 | The scheduled run checks out `develop` and runs the whole suite. | `test_the_scheduled_run_checks_the_whole_suite_of_develop` | ✅ |
+| AC-12 | Build, Test, TUI E2E Tests and Credential Store Interop isolate pushes and manual runs by run ID and restrict cancellation to the same PR within each workflow. | `test_only_runs_of_the_same_workflow_on_the_same_pr_can_supersede_each_other`, `test_manual_artifact_route_rejects_unsafe_or_incomplete_wiring` | Hosted verification pending |
 
