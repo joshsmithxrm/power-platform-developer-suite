@@ -118,7 +118,14 @@ if ($env:TEST_ACTION -eq 'shortcut') {
     function git { & $env:TEST_GIT @args }
     . ./scripts/dev-profile.ps1
     if ($env:FAIL_AT -eq 'other') { Set-Location ../.. }
-    if ($env:FAIL_AT -eq 'interactive') { dev shell root } else { dev up }
+    try {
+        if ($env:FAIL_AT -eq 'interactive') { dev shell root } else { dev up }
+    }
+    catch {
+        # Avoid host-dependent line wrapping and formatting in the captured error.
+        [Console]::Error.WriteLine($_.Exception.Message)
+        exit 1
+    }
     exit 0
 }
 if ($env:TEST_ACTION -in @('dev-push', 'dev-reset')) {
