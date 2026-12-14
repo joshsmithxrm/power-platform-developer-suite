@@ -57,6 +57,11 @@ the public PPDS origin from inside the container. Like the first clone,
 this needs network access. It leaves local branches, working files and
 stale tracking refs in place.
 
+Inside the volume, keep the clone URL above as `origin` and add your fork
+as a separate remote. Even `shell root` requires that exact origin and a
+tracked `PPDS.sln` in the main checkout. This does not constrain your
+host checkout.
+
 ### Working with existing container changes
 
 The helper no longer provides `send`, `push`, `rebase` or `reset`.
