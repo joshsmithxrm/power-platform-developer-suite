@@ -54,7 +54,7 @@ public sealed class FetchXmlScanNode : IQueryPlanNode
     /// <summary>The prepared FetchXML for execution (top converted to count for paging compatibility).</summary>
     private readonly string _effectiveFetchXml;
 
-    /// <summary>The FetchXML's <c>top</c> value when it was converted to <c>count</c> for execution; otherwise null.</summary>
+    /// <summary>The FetchXML <c>top</c> that was converted to <c>count</c> for execution, if any.</summary>
     private readonly int? _fetchTop;
 
     /// <summary>
@@ -178,13 +178,12 @@ public sealed class FetchXmlScanNode : IQueryPlanNode
 
             context.Statistics.IncrementPagesFetched();
 
-            // When this page fills the row limit, no further page is requested.
+            // When this page fills the row limit, no further page is requested. When the rows returned
+            // reach the query's own top, the query is complete, so there is nothing to continue to
+            // (#2112). A smaller caller limit does not complete the query.
             var rowsAfterPage = rowCount + result.Records.Count;
             var reachesRowLimit = MaxRows.HasValue && rowsAfterPage >= MaxRows.Value;
-
-            // The query is complete, with nothing to continue to, only when the rows returned reach its
-            // own top. A smaller caller row limit can be filled while the top is still open (#2112).
-            var rowsReturned = reachesRowLimit ? MaxRows.GetValueOrDefault() : rowsAfterPage;
+            var rowsReturned = reachesRowLimit ? MaxRows!.Value : rowsAfterPage;
             var topSatisfied = _fetchTop.HasValue && rowsReturned >= _fetchTop.Value;
 
             // Store paging metadata for caller-controlled paging scenarios.
@@ -195,6 +194,11 @@ public sealed class FetchXmlScanNode : IQueryPlanNode
                 context.Statistics.LastMoreRecords = !topSatisfied && result.MoreRecords;
                 context.Statistics.LastPageNumber = result.PageNumber;
                 context.Statistics.LastTotalCount = result.TotalCount;
+
+                // A client-side filter above this scan may still reject rows; PlanExecutor decides.
+                context.Statistics.TopContinuation = topSatisfied
+                    ? (_fetchTop!.Value, result.MoreRecords, result.PagingCookie)
+                    : null;
             }
 
             foreach (var record in result.Records)
