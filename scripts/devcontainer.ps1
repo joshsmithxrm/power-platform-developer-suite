@@ -174,7 +174,7 @@ function Read-GitPaths($Listing) {
     # Native output is one NUL-terminated string. PowerShell splits CR/LF
     # into separate records. Never guess at a path after lossy decoding.
     if ($null -eq $Listing) { return }
-    if ($Listing -isnot [string] -or -not $Listing.EndsWith([string][char]0) -or
+    if ($Listing -isnot [string] -or -not $Listing.EndsWith([string][char]0, [StringComparison]::Ordinal) -or
         $Listing.Contains([char]0xfffd) -or
         ([Console]::OutputEncoding.CodePage -ne 65001 -and $Listing -match '[^\x00-\x7f]')) {
         throw 'Could not safely decode the Git file list. No files were sent.'
@@ -182,11 +182,35 @@ function Read-GitPaths($Listing) {
     $Listing.Split([char]0, [StringSplitOptions]::RemoveEmptyEntries)
 }
 
-function Get-SendPaths([string]$Source, [string]$Destination) {
+function Get-SendContainer {
+    # send writes the *whole* named volume from a separate helper. Pin the
+    # Git checks to a container that sees exactly that view of the workspace.
+    $id = docker ps -q --no-trunc --filter "label=devcontainer.local_folder=$WorkspaceFolder"
+    if ($LASTEXITCODE -ne 0 -or $id -isnot [string] -or $id -cnotmatch '^[0-9a-f]{64}$') {
+        throw 'Expected one running dev container for send.'
+    }
+    $format = '{"actual":{{json .Mounts}},"configured":{{json .HostConfig.Mounts}}}'
+    $raw = docker inspect --type container --format $format $id
+    if ($LASTEXITCODE -ne 0 -or $raw -isnot [string]) { throw 'Could not inspect the destination.' }
+    $mounts = $raw | ConvertFrom-Json
+    $root = '/workspaces/ppds'
+    $workspace = @($mounts.actual | Where-Object { $_.Destination -ceq $root })
+    $nested = $mounts.actual | Where-Object { $_.Destination -clike "$root/*" }
+    $partial = $mounts.configured | Where-Object { $_.Target -ceq $root -and $_.VolumeOptions.Subpath }
+    if ($workspace.Count -ne 1 -or $workspace[0].Type -cne 'volume' -or
+        $workspace[0].Name -cne $WorkspaceVolume -or $workspace[0].RW -isnot [bool] -or
+        -not $workspace[0].RW -or $nested -or $partial -or
+        'configured' -notin $mounts.PSObject.Properties.Name) {
+        throw 'Expected the full writable PPDS workspace volume with no nested mounts.'
+    }
+    return $id
+}
+
+function Get-SendPaths([string]$Source, [string]$Destination, [string]$ContainerId) {
     # Git applies each checkout's own nested ignore rules and local excludes.
     $sourceList = git -C $Source ls-files -z --cached --others --exclude-standard
     if ($LASTEXITCODE -ne 0) { throw 'Could not list host files.' }
-    $targetList = devcontainer exec --workspace-folder $WorkspaceFolder git -C $Destination ls-files -z --others --ignored --exclude-standard --directory
+    $targetList = docker exec --user vscode $ContainerId git -C $Destination ls-files -z --others --ignored --exclude-standard --directory
     if ($LASTEXITCODE -ne 0) { throw 'Could not check ignored container paths.' }
 
     $protected = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -231,12 +255,25 @@ function Get-SendPaths([string]$Source, [string]$Destination) {
     }
 }
 
-function Get-CleanContainerBranch([string]$Directory) {
-    $branch = devcontainer exec --workspace-folder $WorkspaceFolder git -C $Directory branch --show-current
+function Get-CleanContainerBranch([string]$Directory, [string]$ContainerId) {
+    if ($ContainerId) {
+        $cli = 'docker'
+        $prefix = @('exec', '--user', 'vscode', $ContainerId, 'git', '-C', $Directory)
+        $index = & $cli @prefix ls-files -v -z --cached
+        if ($LASTEXITCODE -ne 0 -or -not $index) { throw 'Could not verify the destination index.' }
+        # Lowercase tags mean assume-unchanged. S denotes skip-worktree.
+        foreach ($entry in (Read-GitPaths $index)) {
+            if ($entry -cnotmatch '^H .') { throw 'The destination index may hide local work.' }
+        }
+    } else {
+        $cli = 'devcontainer'
+        $prefix = @('exec', '--workspace-folder', $WorkspaceFolder, 'git', '-C', $Directory)
+    }
+    $branch = & $cli @prefix branch --show-current
     if ($LASTEXITCODE -ne 0 -or $branch -isnot [string] -or -not $branch) {
         throw 'Cannot verify a checked-out branch in the container.'
     }
-    $status = devcontainer exec --workspace-folder $WorkspaceFolder git -C $Directory status --untracked-files=all --ignore-submodules=none --porcelain
+    $status = & $cli @prefix status --untracked-files=all --ignore-submodules=none --porcelain
     if ($LASTEXITCODE -ne 0 -or $status) {
         throw 'The selected container checkout must be clean. Inspect and save your work first.'
     }
@@ -502,9 +539,11 @@ switch ($Command) {
         }
         $branch = git -C $hostPath branch --show-current
         if ($LASTEXITCODE -ne 0 -or $branch -isnot [string] -or -not $branch) { throw 'Could not verify the source branch.' }
-        if ((Get-CleanContainerBranch $destination) -cne $branch) { throw 'Source and target branches differ.' }
+        $id = Get-SendContainer
+        $absolute = if ($subdir) { "/workspaces/ppds/$subdir" } else { '/workspaces/ppds' }
+        if ((Get-CleanContainerBranch $absolute $id) -cne $branch) { throw 'Source and target branches differ.' }
 
-        $paths = @(Get-SendPaths $hostPath $destination)
+        $paths = @(Get-SendPaths $hostPath $absolute $id)
         if (-not $paths.Count) { throw 'No eligible files to send.' }
         # --files-from must not expand a directory into ignored children.
         $copy = 'test -d "$1" && test ! -L "$1" && test -e "$1/.git" && ' +
@@ -523,6 +562,7 @@ switch ($Command) {
         try {
             if ($list -match '[,"\x00-\x1f]') { throw 'Cannot mount the temporary file list.' }
             [IO.File]::WriteAllText($list, ($paths -join [char]0) + [char]0, [Text.UTF8Encoding]::new($false))
+            if ((Get-SendContainer) -cne $id) { throw 'The dev container changed during send.' }
             docker run --rm -w /workspace -v "${WorkspaceVolume}:/workspace" `
                 --mount "type=bind,source=$hostPath,target=/source,readonly" `
                 --mount "type=bind,source=$list,target=/send-list,readonly" `

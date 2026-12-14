@@ -52,11 +52,17 @@ start a feature branch from `origin/develop` after syncing. Run `./scripts/devco
 to fetch the public PPDS origin from inside the container. Like the first
 clone, this needs network access. It leaves local branches, working files
 and stale tracking refs in place. The helper’s `rebase` targets `origin/main`.
-For a contribution to `develop`, use Git directly with the intended base. The `send` command copies host files to the selected
+For a contribution to `develop`, use Git directly with the intended base.
+
+The `send` command copies host files to the selected
 clean checkout on the same branch. It sends tracked files and new files
 that Git does not ignore on the host. It skips Git metadata and nested
 worktrees and leaves destination-only files in place. A conflict with
 existing ignored data in the container stops the copy before it starts.
+Use one running container with the full workspace volume and no nested
+mounts there. A sparse index or files marked assume-unchanged or
+skip-worktree can hide edits and stop the copy. Keep both checkouts idle
+until it finishes.
 Setup restores the solution without requiring a host Git identity or a
 personal account. Configure your Git identity before committing.
 

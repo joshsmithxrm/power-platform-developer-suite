@@ -207,8 +207,12 @@ def test_send_keeps_the_destination_literal_and_refuses_dirty_work(tmp_path):
     assert dirty.returncode != 0 and "</source/>" not in dirty.stdout
 
 
-@pytest.mark.parametrize("failure", ["source", "target", "collision", "directory", "ancestor", "truncated", "untracked"])
-def test_send_refuses_ignored_collisions_or_unreliable_lists(tmp_path, failure):
+@pytest.mark.parametrize("failure", [
+    "source", "target", "collision", "directory", "ancestor", "truncated", "untracked",
+    "index", "assume", "skip", "incomplete", "multiple", "changed", "inspect",
+    "wrong", "readonly", "bind", "nested", "partial", "missing",
+])
+def test_send_refuses_unsafe_files_or_an_unverified_destination(tmp_path, failure):
     for root in (tmp_path, tmp_path / "volume"):
         checkout = root / ".worktrees/volume only"
         checkout.mkdir(parents=True)

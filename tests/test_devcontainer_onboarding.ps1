@@ -6,8 +6,46 @@ $env:TEMP = $null
 function docker {
     $global:LASTEXITCODE = 0
     switch ($args[0]) {
-        'ps'      { 'existing' }
-        'inspect' { '/workspaces/ppds'; $env:LEGACY_MOUNT }
+        'ps' {
+            if ($args -notcontains '--no-trunc') { 'existing'; return }
+            $global:sendChecks++
+            if ($env:FAIL_AT -eq 'changed' -and $global:sendChecks -gt 1) { 'b' * 64; return }
+            if ($env:FAIL_AT -eq 'multiple') { 'b' * 64 }
+            'a' * 64
+        }
+        'inspect' {
+            if ($args -notcontains '--type') { '/workspaces/ppds'; $env:LEGACY_MOUNT; return }
+            if ($args[-2] -notlike '*json .HostConfig.Mounts*') { throw 'Missing subpath check.' }
+            $root = '/workspaces/ppds'
+            $volume = @{ Destination=$root; Name='ppds-workspace'; Type='volume'; RW=$true }
+            $view = @{ actual=@($volume); configured=@() }
+            switch ($env:FAIL_AT) {
+                'inspect' { $global:LASTEXITCODE = 1 }
+                'wrong' { $volume.Name = 'other' }
+                'readonly' { $volume.RW = $false }
+                'bind' { $volume.Type = 'bind' }
+                'nested' { $view.actual += @{ Destination="$root/.worktrees" } }
+                'partial' { $view.configured += @{ Target=$root; VolumeOptions=@{ Subpath='other' } } }
+                'missing' { $view.Remove('configured') }
+            }
+            $view | ConvertTo-Json -Compress -Depth 6
+        }
+        'exec' {
+            if ($args[2] -cne 'vscode' -or $args[3] -cne ('a' * 64) -or $args[4] -ne 'git' -or
+                $args[5] -ne '-C' -or $args[6] -cne '/workspaces/ppds/.worktrees/volume only') {
+                throw 'Git check not pinned to the destination.'
+            }
+            if ($args[-1] -eq '--cached') {
+                if ($args -cnotcontains '-v' -or $args -notcontains '-z') { throw 'Missing index tags.' }
+                switch ($env:FAIL_AT) {
+                    'index' { $global:LASTEXITCODE = 1 }
+                    'assume' { "h file.txt`0" }
+                    'skip' { "S file.txt`0" }
+                    'incomplete' { 'H file.txt' }
+                    default { "H file.txt`0" }
+                }
+            } else { Invoke-TestGit @args }
+        }
         'run' {
             if ($env:LEGACY_MOUNT) { throw 'Must inspect before setup.' }
             if ($args -contains '--inspect') {
@@ -69,6 +107,11 @@ function devcontainer {
         if ($env:FAIL_AT -eq 'fetch') { $global:LASTEXITCODE = 1 }
         return
     }
+    if ($env:TEST_ACTION -eq 'send' -and $args -contains 'git') { throw 'Unpinned Git check.' }
+    Invoke-TestGit @args
+}
+
+function Invoke-TestGit {
     switch -Wildcard ($args[-1]) {
         '--directory' {
             if ($args -notcontains '--ignored' -or $args -notcontains '--exclude-standard') { throw 'Unsafe target list.' }
@@ -77,7 +120,7 @@ function devcontainer {
                 'collision' { "file.txt`0" }
                 'directory' { "src/`0" }
                 'ancestor' { "file.txt/private`0" }
-                'truncated' { "file.txt" }
+                'truncated' { "unrelated.txt" }
                 default { ".env.local`0src/obj/`0" }
             }
         }
