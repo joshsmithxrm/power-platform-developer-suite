@@ -247,7 +247,7 @@ def test_invalid_or_truncated_frame_is_rejected(wire):
 
 def heartbeat():
     return {"jsonrpc": "2.0", "id": 1, "result": {"ok": True, "heartbeatCount": 1, "uptimeSeconds": 0,
-            "correlationId": "synthetic-correlation", "startedAt": "2026-11-09T00:00:00Z", "daemonVersion": "1.5.0.0"}}
+            "correlationId": "synthetic-correlation", "startedAt": "2026-11-09T00:00:00Z", "daemonVersion": "1.5.0-beta.1+0123abc"}}
 
 
 def test_valid_framed_heartbeat_and_negative_response_controls():

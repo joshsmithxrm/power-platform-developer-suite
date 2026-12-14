@@ -7,7 +7,12 @@ A job-level map replaces the workflow map; omitted scopes become `none`.
 Build, test, docs smoke, Marketplace listing, TUI E2E, Python regression, and
 reference-cache trust workflows use `contents: read`. Native extraction and
 cache-trust jobs retain that read-only scope. Their `dorny/paths-filter` jobs additionally
-need `pull-requests: read` to list changed files on PR events. Status-only
+need `pull-requests: read` to list changed files on PR events. In Build and Test
+those jobs also have `actions: read`: a push checks that the previous push of
+`develop` passed both workflows before any work is left out
+([specs/test-gates.md](../specs/test-gates.md)). Their classification step gets the
+token only on a push, and runs scripts from the previous tip, not from the pushed
+commit. The scheduled `develop-full-verification.yml` has `contents: read`. Status-only
 aggregators use `permissions: {}`. The Test aggregate uses `contents: read`
 to check out its tested status evaluator; it has no write grant. These workflows'
 checkouts set `persist-credentials: false`: their later steps do not push Git
