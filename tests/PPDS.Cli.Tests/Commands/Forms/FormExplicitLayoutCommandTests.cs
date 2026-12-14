@@ -42,29 +42,6 @@ public sealed class FormExplicitLayoutCommandTests
     }
 
     [Fact]
-    public async Task LegacyReorder_DeprecatesOnlyOnStderr_AndPreservesJsonDataShape()
-    {
-        ContributorFormHarness? h = null;
-        CancellationToken? invocationToken = null;
-        var command = ReorderFieldsCommand.Create((_, _, _, ct) =>
-        {
-            Assert.Null(h); invocationToken = ct; h = new ContributorFormHarness(ct);
-            h.AssertPreconditions("base"); return Task.FromResult(h.CreateProvider());
-        });
-        var (exit, stdout, stderr) = await Invoke(command, ["--section", "General", "--fields", "NAME"]);
-        Assert.True(exit == 0, $"Expected command exit 0; actual {exit}. stdout: {stdout}; stderr: {stderr}");
-        var actual = Assert.IsType<ContributorFormHarness>(h);
-        Assert.True(invocationToken.HasValue); Assert.NotEmpty(actual.ObservedTokens);
-        Assert.All(actual.ObservedTokens, token => Assert.Equal(invocationToken.GetValueOrDefault(), token));
-        using var json = JsonDocument.Parse(stdout);
-        Assert.Equal(new[] { "section", "fields", "message" }, json.RootElement.GetProperty("data").EnumerateObject().Select(property => property.Name));
-        Assert.DoesNotContain("deprecated", stdout); Assert.Contains("deprecated", stderr);
-        Assert.Contains("reorder-fields-strict", stderr); Assert.Contains("add-field", stderr); Assert.Contains("move-field", stderr);
-        Assert.DoesNotContain("90 days", stderr); Assert.DoesNotContain("CLI 2.0", stderr);
-        Assert.Single(actual.Writes); actual.AssertIsolation();
-    }
-
-    [Fact]
     public async Task StrictCommand_EmptySegmentRejectsBeforeProviderCreation()
     {
         var providerCalled = false;

@@ -26,7 +26,10 @@ UNPRIVILEGED_WORKFLOWS = (
     "workflow-tests.yml",
     "reference-cache-trust.yml",
     "changelog-check.yml",
+    "develop-full-verification.yml",
 )
+# These jobs also read workflow runs: a push may be reduced only after a green previous push.
+PUSH_EVIDENCE_JOBS = {("build.yml", "changes"), ("test.yml", "changes")}
 
 # Each entry is a required, bounded exception, not permission to give writes
 # to every job in the same workflow. New read-only jobs need no allowlist edit.
@@ -112,6 +115,9 @@ def test_unprivileged_workflows_use_minimum_permissions(workflow_name: str) -> N
             expected = {"contents": "read", "pull-requests": "read"}
         else:
             expected = {"contents": "read"}
+        if (workflow_name, job_name) in PUSH_EVIDENCE_JOBS:
+            assert uses_paths_filter
+            expected = {**expected, "actions": "read"}
         assert _effective_permissions(workflow, job) == expected, (
             f"{workflow_name}:{job_name}: expected only {expected!r}, got "
             f"{_effective_permissions(workflow, job)!r}"

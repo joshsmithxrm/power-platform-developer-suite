@@ -82,6 +82,7 @@ The PPDS CLI provides a command-line interface for Power Platform development op
 3. Commands return structured exit codes for automation
 4. Long operations must accept `CancellationToken` for Ctrl+C handling
 5. Commands must validate inputs before connecting to Dataverse
+6. The text table of `query sql`, `query fetch` and `query history execute` prints an id (a value that is a GUID) whole and shortens long values in other columns. A result with a single column prints every value whole. A long value does not widen the header, the separator or other rows. An id longer than 68 characters (the longest standard GUID text) is printed exactly as it is and makes only its own row wider. The layout does not depend on the terminal width, so a table can be wider than the terminal
 
 ### Entry Point
 

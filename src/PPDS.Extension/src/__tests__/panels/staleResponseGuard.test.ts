@@ -61,7 +61,7 @@ afterEach(() => {
     vi.resetAllMocks();
 });
 
-function baseDaemon(extra: Record<string, unknown>) {
+function baseDaemon<T extends Record<string, unknown>>(extra: T) {
     return {
         onDidReconnect: vi.fn(() => ({ dispose: vi.fn() })),
         authList: vi.fn().mockResolvedValue({ profiles: [] }),
