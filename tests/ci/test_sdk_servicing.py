@@ -16,6 +16,7 @@ CHECKOUT_JOBS = (
     ("build.yml", "build"),
     ("codeql.yml", "analyze"),
     ("credential-store-interop.yml", "interop"),
+    ("develop-full-verification.yml", "full-python-suite"),
     ("docs-release.yml", "release"),
     ("docs-smoke.yml", "smoke"),
     ("extension-publish.yml", "publish"),
