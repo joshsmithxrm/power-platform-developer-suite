@@ -75,7 +75,7 @@ git() {
         [[ $3 != "$BAD_GIT" ]] || return 1
         case $3 in
             rev-parse|ls-files) return 0 ;;
-            config) echo https://github.com/joshsmithxrm/power-platform-developer-suite.git ;;
+            config|remote) echo https://github.com/joshsmithxrm/power-platform-developer-suite.git ;;
             *) exit 89 ;;
         esac
         return
@@ -122,7 +122,7 @@ def test_direct_start_and_read_only_inspection(tmp_path):
     assert run_setup(tmp_path, "--inspect").stdout.strip() == "unknown"
     (tmp_path / "volume/.git").mkdir()
     (tmp_path / "volume/PPDS.sln").touch()
-    for failed in ("rev-parse", "ls-files", "config"):
+    for failed in ("rev-parse", "ls-files", "config", "remote"):
         assert run_setup(tmp_path, "--inspect", bad_git=failed).stdout.strip() == "unknown"
     assert run_setup(tmp_path, "--inspect").stdout.strip() == "ready"
 
@@ -198,6 +198,37 @@ def linked_checkout(tmp_path, *, second=False):
                        timeout=CHILD_PROCESS_HANG_BOUND_SECONDS)
     (volume / "ready").touch()
     return volume / ".worktrees/volume only"
+
+
+def test_workspace_probe_requires_one_canonical_origin(tmp_path):
+    linked_checkout(tmp_path)
+    workspace = tmp_path / "volume"
+    (workspace / "PPDS.sln").touch()
+    env = {k: os.environ[k] for k in ("PATH", "SystemRoot", "PATHEXT") if k in os.environ}
+    env.update(HOME=str(tmp_path), USERPROFILE=str(tmp_path), GIT_CONFIG_GLOBAL=os.devnull,
+               GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file", GIT_TERMINAL_PROMPT="0",
+               GIT_CEILING_DIRECTORIES=str(tmp_path))
+
+    def run(*args):
+        return subprocess.run(args, cwd=workspace, env=env, text=True, check=True, capture_output=True,
+                              timeout=CHILD_PROCESS_HANG_BOUND_SECONDS).stdout.strip()
+
+    def inspect():
+        return run(bash_path(), "--noprofile", "--norc", (CONTAINER / "setup.sh").as_posix(), "--inspect")
+
+    canonical = "https://github.com/joshsmithxrm/power-platform-developer-suite.git"
+    fork = "https://example.invalid/other.git"
+    run("git", "add", "PPDS.sln")
+    run("git", "remote", "add", "origin", fork)
+    run("git", "config", "--add", "remote.origin.url", canonical)
+    assert inspect() == "unknown"
+    run("git", "config", "--replace-all", "remote.origin.url", canonical)
+    assert inspect() == "ready"
+    run("git", "config", "--add", "remote.origin.url", "")
+    assert inspect() == "unknown"
+    run("git", "config", "--replace-all", "remote.origin.url", canonical)
+    run("git", "config", f"url.{fork}.insteadOf", canonical)
+    assert inspect() == "unknown"
 
 
 def test_shortcut_uses_only_the_updated_checkout(tmp_path):

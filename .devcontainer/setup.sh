@@ -5,11 +5,15 @@ set -e
 # The launcher runs the same check with a read-only mount before reusing
 # a volume. Keep the probe compatible with the Alpine image's /bin/sh.
 workspace_state() {
+    # Keep a trailing sentinel so command substitution cannot discard an
+    # extra empty URL. Check local configuration and Git's effective URLs.
     if [ -d .git ] && [ ! -L .git ] && [ -f PPDS.sln ] && [ ! -L PPDS.sln ] &&
        git -c safe.directory="$PWD" rev-parse --verify 'HEAD^{commit}' >/dev/null 2>&1 &&
        git -c safe.directory="$PWD" ls-files --error-unmatch PPDS.sln >/dev/null 2>&1 &&
-       [ "$(git -c safe.directory="$PWD" config --local --get remote.origin.url)" = \
-         "https://github.com/joshsmithxrm/power-platform-developer-suite.git" ]; then
+       canonical='https://github.com/joshsmithxrm/power-platform-developer-suite.git' &&
+       configured=$(git -c safe.directory="$PWD" config --local --get-all remote.origin.url && printf .) &&
+       effective=$(git -c safe.directory="$PWD" remote get-url --all origin && printf .) &&
+       [ "$configured" = "$(printf '%s\n.' "$canonical")" ] && [ "$effective" = "$configured" ]; then
         echo ready
     elif [ -r . ] && [ -x . ]; then
         for path in .[!.]* ..?* *; do
