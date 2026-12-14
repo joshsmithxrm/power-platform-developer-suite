@@ -217,8 +217,8 @@ function Select-WorkingDirectory {
 
 function Sync-ContainerFromOrigin {
     # Use the same public source as the first clone. Never stage a host bundle
-    # or clear refs before fetching. Reject a missing main and exclude a remote
-    # branch named HEAD so the local origin/HEAD symbolic ref is left alone.
+    # or clear refs before fetching. Require both main and develop. Exclude the
+    # remote HEAD branch to leave the local origin/HEAD symbolic ref alone.
     $origin = devcontainer exec --workspace-folder $WorkspaceFolder git remote get-url --all origin
     if ($LASTEXITCODE -ne 0 -or $origin -isnot [string] -or $origin -cne $RepoUrl) {
         throw 'Cannot verify the PPDS origin. No sync was started.'
@@ -226,7 +226,8 @@ function Sync-ContainerFromOrigin {
 
     devcontainer exec --workspace-folder $WorkspaceFolder env GIT_TERMINAL_PROMPT=0 git -c credential.helper= `
         fetch --atomic --no-tags --no-prune --no-write-fetch-head --no-recurse-submodules --no-auto-maintenance `
-        $RepoUrl '+refs/heads/main:refs/remotes/origin/main' '+refs/heads/*:refs/remotes/origin/*' '^refs/heads/HEAD'
+        $RepoUrl '+refs/heads/main:refs/remotes/origin/main' '+refs/heads/develop:refs/remotes/origin/develop' `
+        '+refs/heads/*:refs/remotes/origin/*' '^refs/heads/HEAD'
     if ($LASTEXITCODE -ne 0) { throw 'Sync failed. Check container network access and the origin refs.' }
     Write-Ok 'Fetched origin branches. Local branches and working files were left in place.'
 }

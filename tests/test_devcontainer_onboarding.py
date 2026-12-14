@@ -130,6 +130,8 @@ def test_direct_start_and_read_only_inspection(tmp_path):
 def run_helper(tmp_path, action="up", *, legacy="", fail="", target="volume only"):
     pwsh = shutil.which("pwsh")
     if not pwsh:
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            pytest.fail("Hosted container checks require PowerShell 7")
         pytest.skip("PowerShell 7 required for the dev container helper")
     (tmp_path / ".devcontainer").mkdir(exist_ok=True)
     (tmp_path / "scripts").mkdir(exist_ok=True)
@@ -380,10 +382,15 @@ def test_sync_transaction_preserves_tracking_head_and_dirty_work_on_failure(tmp_
         git(folder, "commit", "--allow-empty", "-m", folder.name)
     git(src, "branch", "second")
     git(dst, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git(dst, "update-ref", "refs/remotes/origin/develop", "HEAD")
     git(dst, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
     (dst / "unsaved").write_bytes(b"keep")
     local_head = git(dst, "rev-parse", "HEAD").stdout
     before = git(dst, "show-ref").stdout
+    # A stale contribution base must never be reported as freshly fetched.
+    assert git(dst, *args, check=False).returncode != 0
+    assert git(dst, "show-ref").stdout == before
+    git(src, "branch", "develop")
     # A lock on the second branch must leave the first one untouched.
     lock = dst / ".git/refs/remotes/origin/second.lock"
     lock.touch()
@@ -392,6 +399,7 @@ def test_sync_transaction_preserves_tracking_head_and_dirty_work_on_failure(tmp_
     lock.unlink()
     git(dst, *args)
     assert git(dst, "rev-parse", "origin/main").stdout == git(src, "rev-parse", "HEAD").stdout
+    assert git(dst, "rev-parse", "origin/develop").stdout == git(src, "rev-parse", "HEAD").stdout
     assert git(dst, "symbolic-ref", "refs/remotes/origin/HEAD").stdout.strip() == "refs/remotes/origin/main"
     assert git(dst, "rev-parse", "HEAD").stdout == local_head
     assert (dst / "unsaved").read_bytes() == b"keep"
