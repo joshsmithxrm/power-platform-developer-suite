@@ -170,6 +170,51 @@ function Sync-ContainerFromOrigin {
     Write-Ok 'Fetched origin branches. Local branches and working files were left in place.'
 }
 
+function Read-GitPaths($Listing) {
+    # Native output is one NUL-terminated string. PowerShell splits CR/LF
+    # into separate records. Never guess at a path after lossy decoding.
+    if ($null -eq $Listing) { return }
+    if ($Listing -isnot [string] -or -not $Listing.EndsWith([string][char]0) -or
+        $Listing.Contains([char]0xfffd) -or
+        ([Console]::OutputEncoding.CodePage -ne 65001 -and $Listing -match '[^\x00-\x7f]')) {
+        throw 'Could not safely decode the Git file list. No files were sent.'
+    }
+    $Listing.Split([char]0, [StringSplitOptions]::RemoveEmptyEntries)
+}
+
+function Get-SendPaths([string]$Source, [string]$Destination) {
+    # Git applies each checkout's own nested ignore rules and local excludes.
+    $sourceList = git -C $Source ls-files -z --cached --others --exclude-standard
+    if ($LASTEXITCODE -ne 0) { throw 'Could not list host files.' }
+    $targetList = devcontainer exec --workspace-folder $WorkspaceFolder git -C $Destination ls-files -z --others --ignored --exclude-standard --directory
+    if ($LASTEXITCODE -ne 0) { throw 'Could not check ignored container paths.' }
+
+    $protected = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $parents = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in (Read-GitPaths $targetList)) {
+        $path = $entry.TrimEnd('/')
+        [void]$protected.Add($path)
+        while ($path.Contains('/')) {
+            $path = $path.Substring(0, $path.LastIndexOf('/'))
+            [void]$parents.Add($path)
+        }
+    }
+    foreach ($path in (Read-GitPaths $sourceList)) {
+        if ($path.EndsWith('/') -or $path -match '(^|/)(\.git|\.worktrees)(/|$)') { continue }
+        if ($path -match '(^|/)(\.{0,2})(/|$)|\\') { throw 'Ambiguous Git path. No files were sent.' }
+        # Refuse both file/directory substitutions and exact collisions.
+        $prefix = $path
+        while ($true) {
+            if ($protected.Contains($prefix) -or $parents.Contains($path)) {
+                throw 'Host files conflict with ignored data in the container. No files were sent.'
+            }
+            if (-not $prefix.Contains('/')) { break }
+            $prefix = $prefix.Substring(0, $prefix.LastIndexOf('/'))
+        }
+        $path
+    }
+}
+
 function Get-CleanContainerBranch([string]$Directory) {
     $branch = devcontainer exec --workspace-folder $WorkspaceFolder git -C $Directory branch --show-current
     if ($LASTEXITCODE -ne 0 -or $branch -isnot [string] -or -not $branch) {
@@ -443,16 +488,26 @@ switch ($Command) {
         if ($LASTEXITCODE -ne 0 -or $branch -isnot [string] -or -not $branch) { throw 'Could not verify the source branch.' }
         if ((Get-CleanContainerBranch $destination) -cne $branch) { throw 'Source and target branches differ.' }
 
-        # Path data stays in a single positional argument. Never mirror deletions
-        # or recursively change ownership of unrelated files in the workspace.
+        $paths = @(Get-SendPaths $hostPath $destination)
+        if (-not $paths.Count) { throw 'No eligible files to send.' }
+        # --files-from must not expand a directory into ignored children.
         $copy = 'test -d "$1" && test ! -L "$1" && test -e "$1/.git" && ' +
             'test ! -L .worktrees && test -e /source/.git && ' +
             'apk add --no-cache rsync >/dev/null && ' +
-            'rsync -a --chown=1000:1000 --exclude=.git --exclude=.worktrees -- /source/ "$1/"'
-        docker run --rm -w /workspace -v "${WorkspaceVolume}:/workspace" `
-            --mount "type=bind,source=$hostPath,target=/source,readonly" `
-            alpine sh -c $copy send $destination
-        if ($LASTEXITCODE -ne 0) { throw 'Copy failed. Inspect the selected checkout before retrying.' }
+            'rsync -a --no-recursive --from0 --files-from=/send-list --ignore-missing-args ' +
+            '--chown=1000:1000 --exclude=.git --exclude=.worktrees -- /source/ "$1/"'
+        $list = [IO.Path]::GetTempFileName()
+        try {
+            if ($list -match '[,"\x00-\x1f]') { throw 'Cannot mount the temporary file list.' }
+            [IO.File]::WriteAllText($list, ($paths -join [char]0) + [char]0, [Text.UTF8Encoding]::new($false))
+            docker run --rm -w /workspace -v "${WorkspaceVolume}:/workspace" `
+                --mount "type=bind,source=$hostPath,target=/source,readonly" `
+                --mount "type=bind,source=$list,target=/send-list,readonly" `
+                alpine sh -c $copy send $destination
+            if ($LASTEXITCODE -ne 0) { throw 'Copy failed. Inspect the selected checkout before retrying.' }
+        } finally {
+            Remove-Item -LiteralPath $list -Force
+        }
         Write-Ok "Copied files to $destination ($branch)."
     }
 

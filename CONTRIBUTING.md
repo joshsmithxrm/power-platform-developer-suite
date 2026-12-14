@@ -52,8 +52,10 @@ to fetch the public PPDS origin from inside the container. Like the first
 clone, this needs network access. It leaves local branches, working files
 and stale tracking refs in place. The explicit `rebase` command syncs first
 and stops on failure. The `send` command copies host files to the selected
-clean checkout on the same branch. It skips Git metadata and nested worktrees
-and leaves destination-only files in place.
+clean checkout on the same branch. It sends tracked files and new files
+that Git does not ignore on the host. It skips Git metadata and nested
+worktrees and leaves destination-only files in place. A conflict with
+existing ignored data in the container stops the copy before it starts.
 Setup restores the solution without requiring a host Git identity or a
 personal account. Configure your Git identity before committing.
 

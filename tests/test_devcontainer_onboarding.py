@@ -200,8 +200,21 @@ def test_send_keeps_the_destination_literal_and_refuses_dirty_work(tmp_path):
     copy = run_helper(tmp_path, "send")
     assert copy.returncode == 0, copy.stderr
     assert "</source/>\n<.worktrees/volume only/>" in copy.stdout
+    assert all(f"<{flag}>" in copy.stdout for flag in ("--no-recursive", "--from0", "--files-from=/send-list"))
+    assert (tmp_path / "selected.bin").read_bytes() == b"file.txt\0src/edited [1].cs\0src/new file.txt\0"
     dirty = run_helper(tmp_path, "send", fail="dirty")
     assert dirty.returncode != 0 and "</source/>" not in dirty.stdout
+
+
+@pytest.mark.parametrize("failure", ["source", "target", "collision", "directory", "ancestor", "truncated"])
+def test_send_refuses_ignored_collisions_or_unreliable_lists(tmp_path, failure):
+    for root in (tmp_path, tmp_path / "volume"):
+        checkout = root / ".worktrees/volume only"
+        checkout.mkdir(parents=True)
+        (checkout / ".git").touch()
+    (tmp_path / "volume/ready").touch()
+    result = run_helper(tmp_path, "send", fail=failure)
+    assert result.returncode != 0 and not (tmp_path / "selected.bin").exists()
 
 
 @pytest.mark.parametrize("failure", ["origin", "fetch"])

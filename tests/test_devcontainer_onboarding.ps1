@@ -29,6 +29,9 @@ function docker {
                 if ($args[-1] -ne '.worktrees/volume only' -or $args[-2] -ne 'send') { throw 'Split target.' }
                 $script = $args[-3]
                 if ($script.Contains('volume only') -or $script.Contains('--delete')) { throw 'Unsafe copy.' }
+                $mount = $args | Where-Object { $_ -match 'target=/send-list,readonly$' }
+                if ($mount -notmatch '^type=bind,source=(.*),target=/send-list,readonly$') { throw 'Missing manifest.' }
+                Copy-Item -LiteralPath $Matches[1] -Destination selected.bin
                 Push-Location volume
                 try {
                     $inert = 'test() { if [[ $2 = /source/.git ]]; then return 0; fi; builtin test "$@"; }; ' +
@@ -43,6 +46,12 @@ function docker {
 
 function git {
     $global:LASTEXITCODE = 0
+    if ($env:TEST_ACTION -eq 'send' -and $args[2] -eq 'ls-files') {
+        if ($env:FAIL_AT -eq 'source') { $global:LASTEXITCODE = 1; return }
+        if ($args -notcontains '--exclude-standard' -or $args -notcontains '--others') { throw 'Unsafe source list.' }
+        "file.txt`0src/edited [1].cs`0src/new file.txt`0"
+        return
+    }
     if ($env:TEST_ACTION -ne 'send' -or $args[2] -ne 'branch') { throw 'Unexpected host Git command.' }
     'feature'
 }
@@ -60,6 +69,17 @@ function devcontainer {
         return
     }
     switch -Wildcard ($args[-1]) {
+        '--directory' {
+            if ($args -notcontains '--ignored' -or $args -notcontains '--exclude-standard') { throw 'Unsafe target list.' }
+            switch ($env:FAIL_AT) {
+                'target' { $global:LASTEXITCODE = 1 }
+                'collision' { "file.txt`0" }
+                'directory' { "src/`0" }
+                'ancestor' { "file.txt/private`0" }
+                'truncated' { "file.txt" }
+                default { ".env.local`0src/obj/`0" }
+            }
+        }
         'origin' {
             if ($env:FAIL_AT -eq 'origin') { $global:LASTEXITCODE = 1 }
             else { 'https://github.com/joshsmithxrm/power-platform-developer-suite.git' }
