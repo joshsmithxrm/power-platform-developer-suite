@@ -638,7 +638,7 @@
     "compile": "node esbuild.js",
     "watch": "node esbuild.js --watch",
     "package": "node esbuild.js --production",
-    "lint": "eslint src",
+    "lint": "node ../../scripts/docs-gen/lint-extension-contributions.js --package-json package.json && eslint src",
     "lint:fix": "eslint src --fix",
     "lint:css": "stylelint \"src/panels/styles/**/*.css\"",
     "dead-code": "knip",
@@ -663,8 +663,7 @@
     "typecheck:webview": "tsc --noEmit -p tsconfig.webview.json",
     "typecheck:e2e": "tsc --noEmit -p tsconfig.e2e.json",
     "typecheck:test": "tsc --noEmit -p tsconfig.test.json",
-    "typecheck:all": "npm run typecheck && npm run typecheck:webview && npm run typecheck:e2e && npm run typecheck:test",
-    "prepare": "cd ../.. && git config core.hooksPath scripts/hooks"
+    "typecheck:all": "npm run typecheck && npm run typecheck:webview && npm run typecheck:e2e && npm run typecheck:test"
   },
   "overrides": {
     "dompurify": "$dompurify"
