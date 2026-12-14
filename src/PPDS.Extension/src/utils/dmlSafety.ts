@@ -313,13 +313,28 @@ function writeTargetLines(target: DmlTarget, writeTargets: DmlConfirmationOption
     })];
 }
 
+/** `@`, `?` or `#` percent-encoded once or repeatedly (`%40`, `%2540`, `%252540`), in either case. */
+const ENCODED_URL_DELIMITER = /%(?:25)*(?:40|3F|23)/i;
+/** A query or fragment standing alone, as in "#token". A number, as in "Dev #2", or nothing after the mark is not one. */
+const STANDALONE_URL_PART = /(?:^|\s)[?#](?!\d*["')\].,;:!?]{0,3}(?:\s|$))/;
+
+/**
+ * Shared by reported names, URLs and daemon text, and applied to the value as received: true when it
+ * may hold a URL's secrets in a form that cannot be separated from the rest, so none of it is shown.
+ */
+function hasInseparableSecrets(value: string): boolean {
+    return ENCODED_URL_DELIMITER.test(value) || STANDALONE_URL_PART.test(value);
+}
+
 /**
  * A reported URL as a notification and the log may show it: user information, query and fragment are
- * left out. Undefined when they cannot be separated from the rest: the URL does not parse, has a line
- * break or tab inside it (the parser would drop it unseen), or has an `@` outside its user information,
- * as when a password contains `/`, `?` or `#`. Control characters around the URL are kept for `show`.
+ * left out. Undefined when they cannot be separated from the rest: `hasInseparableSecrets`, the URL does
+ * not parse, has a line break or tab inside it (the parser would drop it unseen), or has an `@` outside
+ * its user information, as when a password contains `/`, `?` or `#`. Control characters around the URL
+ * are kept for `show`.
  */
 function urlWithoutSecrets(value: string): string | undefined {
+    if (hasInseparableSecrets(value)) return undefined;
     if (!/[@?#]/.test(value)) return value;
     const [address] = value.split(/[?#]/, 1);
     const parts = /^([\u0000- ]*)([^\t\n\r]*?)([\u0000- ]*)$/.exec(address);
@@ -344,17 +359,17 @@ const URL_LIKE_LABEL = /https?:|:\/\/|[^ ]@|@[^ ]|(?:^|[^ ])\?[^ ]|[^ ]#[^ ]/i;
  * environment's URL, so a URL-like one follows the rules of `urlWithoutSecrets`, or is not shown.
  */
 function labelWithoutSecrets(label: string): string {
-    return URL_LIKE_LABEL.test(label.trim()) ? urlWithoutSecrets(label) ?? 'name not shown' : label;
+    return hasInseparableSecrets(label) || URL_LIKE_LABEL.test(label.trim()) ? urlWithoutSecrets(label) ?? 'name not shown' : label;
 }
 
 /** Shown instead of daemon text that may hold a URL's secrets. */
 const DETAILS_NOT_SHOWN = 'Details not shown: they may contain a URL with credentials, a query or a fragment.';
 
 /**
- * `@`, `?` or `#` (or its percent-encoded form) placed as in a URL with or without its scheme. Those in
- * "Dev #2", "C# team", "R&D @ Home" or "[Ready?]." are not: they stand apart or end a word.
+ * `@`, `?` or `#` placed as in a URL with or without its scheme. Those in "Dev #2", "C# team",
+ * "R&D @ Home" or "[Ready?]." are not: they stand apart or end a word.
  */
-const URL_PART_IN_TEXT = /[^ ]@|@[^ ]|\?(?!["')\].,;:!?]{0,3}(?: |$))|[^ ]#(?!["')\].,;:!?]{0,3}(?: |$))|%(?:40|3F|23)/i;
+const URL_PART_IN_TEXT = /[^ ]@|@[^ ]|\?(?!["')\].,;:!?]{0,3}(?: |$))|[^ ]#(?!["')\].,;:!?]{0,3}(?: |$))/;
 
 /**
  * Daemon text, untrimmed, for a message shown after its cell is gone. It can echo an environment's label
@@ -365,7 +380,7 @@ function reportString(value: unknown): string | undefined {
     const text = originalString(value);
     if (text === undefined) return undefined;
     const scheme = text.search(/https?:|:\/\//i);
-    const unsafe = URL_PART_IN_TEXT.test(text) || (scheme >= 0 && /[@?#]/.test(text.slice(scheme)));
+    const unsafe = hasInseparableSecrets(text) || URL_PART_IN_TEXT.test(text) || (scheme >= 0 && /[@?#]/.test(text.slice(scheme)));
     return unsafe ? DETAILS_NOT_SHOWN : text;
 }
 

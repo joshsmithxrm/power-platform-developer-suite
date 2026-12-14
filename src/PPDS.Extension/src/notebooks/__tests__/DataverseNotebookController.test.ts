@@ -1643,7 +1643,10 @@ describe('DataverseNotebookController DML safety', () => {
             }
         });
 
-        it.each(['Dev #2', 'C# team', 'R&D @ Home', 'Ready?', 'QA: EU/West', 'https://label.crm.dynamics.com'])(
+        it.each([
+            'Dev #2', 'C# team', 'R&D @ Home', 'Ready?', 'QA: EU/West', 'https://label.crm.dynamics.com',
+            '#1 Dev', 'Dev #2, EU', '100% QA', 'https://label.crm.dynamics.com/a%20b',
+        ])(
             'shows the ordinary environment and target label %j unchanged', async label => {
                 const messages = await messagesAfter('shutdown', [{ label, url: PROD }], held => held.resolve(summary(1, 0)), { configLabel: label });
                 for (const message of messages) {
@@ -1666,17 +1669,17 @@ describe('DataverseNotebookController DML safety', () => {
             : held.reject(refused('Query.DmlBlocked', text, { dmlBlocked: true }));
 
         /** Every complete message of `messagesAfter` when the daemon's text is shown as `shown`. */
-        function echoMessages(kind: EchoKind, how: 'close' | 'shutdown', shown: string, targets = NO_TARGETS): string[] {
+        function echoMessages(kind: EchoKind, how: 'close' | 'shutdown', shown: string, targets = NO_TARGETS, name = 'Environment 0'): string[] {
             const prefix = 'PPDS notebook closing.ppdsnb: ';
-            const bound = `Bound connection: Environment 0. ${targets}`;
-            const sent = `It was sent to Environment 0 (${A}); ${how === 'close' ? 'the notebook was closed' : 'the extension shut down'}`;
+            const bound = `Bound connection: ${name}. ${targets}`;
+            const sent = `It was sent to ${name} (${A}); ${how === 'close' ? 'the notebook was closed' : 'the extension shut down'}`;
             const note = shown.includes('<U+')
                 ? ' Some characters, such as those that are invisible, reorder text or form links, are shown as <U+XXXX>.' : '';
             const answered = kind === 'a row dmlError'
                 ? `${prefix}The confirmed statement ran with failures. ${sent}, so its result is not shown. ${bound} `
                     + `DML failed: 2 row(s) failed, 3 row(s) succeeded. ${shown} Check the data before running it again.${note}`
                 : `${prefix}The daemon rejected the confirmed statement before running it. ${sent}. ${bound} Daemon (Query.DmlBlocked): ${shown}${note}`;
-            const waiting = `${prefix}a confirmed statement sent to Environment 0 (${A}) was still waiting for the daemon when the extension shut down. `
+            const waiting = `${prefix}a confirmed statement sent to ${name} (${A}) was still waiting for the daemon when the extension shut down. `
                 + `The daemon stops with the extension, so the statement may have run fully, partly or not at all. ${bound} Check the data before running it again.`;
             return how === 'close' ? [answered] : [waiting, answered];
         }
@@ -1703,10 +1706,15 @@ describe('DataverseNotebookController DML safety', () => {
             }
         });
 
-        it.each([
+        /** Unsafe values whose secrets can be separated: as a name or URL, each is shown as `https://label.crm.dynamics.com`. */
+        const SEPARABLE = [
             'https://user:sentinel@label.crm.dynamics.com',
             'https://label.crm.dynamics.com/?token=sentinel',
             'https://label.crm.dynamics.com/#sentinel',
+            'https://label.crm.dynamics.com/? sentinel',
+        ];
+        /** Malformed, schemeless and percent-encoded unsafe values: as a name or URL, none of it is shown. */
+        const INSEPARABLE = [
             'user:sentinel@label.crm.dynamics.com',
             'user:sentinel@',
             'user:sentinel @label.crm.dynamics.com',
@@ -1717,11 +1725,31 @@ describe('DataverseNotebookController DML safety', () => {
             '#sentinel',
             'https://user:sentinel@not a host/',
             'https://user:sentinel @ label.crm.dynamics.com',
-            'https://label.crm.dynamics.com/? sentinel',
             'https:\t//user:sentinel@label.crm.dynamics.com',
             'ftp://user:12/sentinel@label.crm.dynamics.com',
             'https%3A%2F%2Fuser%3Asentinel%40label.crm.dynamics.com',
-        ])('omits daemon text with the embedded and repeated URL-like label %j when no target list is known', async label => {
+            'HTTPS%3a%2F%2flabel.crm.dynamics.com%2F%3fToken%3Dsentinel',
+            'https://label.crm.dynamics.com/%3Ftoken=sentinel',
+            'label.crm.dynamics.com%23sentinel',
+            'https%253A%252F%252Fuser%253Asentinel%2540label.crm.dynamics.com',
+            'https://label.crm.dynamics.com/%25253ftoken=sentinel',
+        ];
+
+        it.each([
+            ...SEPARABLE.map(value => [value, 'https://label.crm.dynamics.com', 'https://label.crm.dynamics.com']),
+            ...INSEPARABLE.map(value => [value, 'name not shown', 'URL not shown']),
+        ])('shows no secret of %j as the bound name, a target label, a target URL and unbracketed daemon text at once', async (value, name, url) => {
+            // Both kinds of answer, one per way of going away; the next test covers every combination.
+            for (const [kind, how] of [['a Query.DmlBlocked refusal', 'close'], ['a row dmlError', 'shutdown']] as const) {
+                host.window.showWarningMessage.mockClear();
+                const messages = await messagesAfter(how, [{ label: value, url: value }],
+                    answerEchoing(kind, `Row 1 of ${value} is locked; retry ${value} later.`), { configLabel: value });
+                expect(messages).toEqual(echoMessages(kind, how, NOT_SHOWN, `${POSSIBLE}${name} (${url}).`, name));
+                for (const message of messages) expect(message).not.toContain('sentinel');
+            }
+        });
+
+        it.each([...SEPARABLE, ...INSEPARABLE])('omits daemon text with the embedded and repeated URL-like label %j when no target list is known', async label => {
             for (const [kind, how] of ECHOES) {
                 host.window.showWarningMessage.mockClear();
                 const messages = await messagesAfter(how, undefined, answerEchoing(kind, `Row 1 of [${label}] is locked; retry [${label}] later.`));
@@ -1733,6 +1761,7 @@ describe('DataverseNotebookController DML safety', () => {
         it.each([
             ["Cross-environment DML is set to read-only. Source: [Dev #2], Target: [R&D @ Home]. Change cross_env_dml_policy to 'Prompt' or 'Allow' to enable."],
             ['Source: [C# team], Target: [Ready?]. Is it locked?'],
+            ['Rows #7, #8 of Dev #2 are locked.'],
             ['Could not reach https://label.crm.dynamics.com/api/data/v9.2 (0x80040265): timeout 100%.'],
             ['Row\tlocked, literal <U+0009>.', 'Row<U+0009>locked, literal <U+003C>U+0009>.'],
             ['Row [d](https://label.crm.dynamics.com/d) locked.', 'Row [d]<U+0028>https://label.crm.dynamics.com/d) locked.'],
