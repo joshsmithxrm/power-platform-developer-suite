@@ -96,7 +96,6 @@ function Initialize-Volumes {
 
     docker run --rm -v "${NugetVolume}:/nuget" -v "${AuthVolume}:/auth" alpine chown 1000:1000 /nuget /auth
     if ($LASTEXITCODE -ne 0) { throw 'Cache ownership setup failed. Check the NuGet and PPDS profile volumes.' }
-    return $empty
 }
 
 function Get-Worktrees {
@@ -116,6 +115,9 @@ function Select-WorkingDirectory {
 
     # Target specified directly — validate and use it
     if ($Target) {
+        if ($Target -in @('main', 'root') -and $worktrees -contains $Target) {
+            throw 'Ambiguous worktree name. Select the directory interactively.'
+        }
         if ($Target -eq 'main' -or $Target -eq 'root') { return $null }
         if ($worktrees -ccontains $Target) { return ".worktrees/$Target" }
         Write-Err "Worktree '$Target' not found. Available: $($worktrees -join ', ')"
@@ -153,117 +155,31 @@ function Select-WorkingDirectory {
 }
 
 function Sync-ContainerFromOrigin {
-    # Sync origin's git state into the container via bundle (container has no credentials)
-    $containerId = (docker ps -q --filter "label=devcontainer.local_folder=$WorkspaceFolder").Trim()
-    if (-not $containerId) {
-        Write-Err 'Container is not running.'
-        return
+    # Use the same public source as the first clone. Never stage a host bundle
+    # or clear refs before fetching. Reject a missing main and exclude a remote
+    # branch named HEAD so the local origin/HEAD symbolic ref is left alone.
+    $origin = devcontainer exec --workspace-folder $WorkspaceFolder git remote get-url --all origin
+    if ($LASTEXITCODE -ne 0 -or $origin -isnot [string] -or $origin -cne $RepoUrl) {
+        throw 'Cannot verify the PPDS origin. No sync was started.'
     }
 
-    # Host fetches latest from origin
-    Write-Step 'Fetching from origin...'
-    git -C $WorkspaceFolder fetch origin --prune
-    if ($LASTEXITCODE -ne 0) {
-        Write-Err 'Failed to fetch from origin.'
-        return
-    }
+    devcontainer exec --workspace-folder $WorkspaceFolder env GIT_TERMINAL_PROMPT=0 git -c credential.helper= `
+        fetch --atomic --no-tags --no-prune --no-write-fetch-head --no-recurse-submodules --no-auto-maintenance `
+        $RepoUrl '+refs/heads/main:refs/remotes/origin/main' '+refs/heads/*:refs/remotes/origin/*' '^refs/heads/HEAD'
+    if ($LASTEXITCODE -ne 0) { throw 'Sync failed. Check container network access and the origin refs.' }
+    Write-Ok 'Fetched origin branches. Local branches and working files were left in place.'
+}
 
-    # Collect all origin refs (exclude HEAD symref — causes duplicate update errors)
-    $originRefs = @(git -C $WorkspaceFolder for-each-ref --format='%(refname)' refs/remotes/origin/) | Where-Object { $_ -ne 'refs/remotes/origin/HEAD' }
-    if ($originRefs.Count -eq 0) {
-        Write-Err 'No remote refs found.'
-        return
+function Get-CleanContainerBranch([string]$Directory) {
+    $branch = devcontainer exec --workspace-folder $WorkspaceFolder git -C $Directory branch --show-current
+    if ($LASTEXITCODE -ne 0 -or $branch -isnot [string] -or -not $branch) {
+        throw 'Cannot verify a checked-out branch in the container.'
     }
-
-    # Bundle all origin refs
-    Write-Step "Bundling $($originRefs.Count) refs from origin..."
-    $bundlePath = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
-    git -C $WorkspaceFolder bundle create $bundlePath @originRefs
-    if ($LASTEXITCODE -ne 0) {
-        Write-Err 'Failed to create bundle.'
-        Remove-Item $bundlePath -ErrorAction SilentlyContinue
-        return
+    $status = devcontainer exec --workspace-folder $WorkspaceFolder git -C $Directory status --porcelain
+    if ($LASTEXITCODE -ne 0 -or $status) {
+        throw 'The selected container checkout must be clean. Inspect and save your work first.'
     }
-
-    # Send bundle to container
-    docker cp $bundlePath "${containerId}:/tmp/sync.bundle" | Out-Null
-    $copyStatus = $LASTEXITCODE
-    Remove-Item -LiteralPath $bundlePath -ErrorAction SilentlyContinue
-    if ($copyStatus -ne 0) { throw 'Could not copy the sync bundle. Container refs are unchanged.' }
-
-    # Container: clear stale origin refs and fetch fresh ones from bundle
-    # Clearing first ensures pruning — refs deleted on origin get removed
-    # Must delete HEAD symref explicitly — update-ref --stdin doesn't handle symrefs,
-    # and an existing HEAD→main symref causes "multiple updates" error on fetch
-    devcontainer exec --workspace-folder $WorkspaceFolder bash -c "git symbolic-ref --delete refs/remotes/origin/HEAD 2>/dev/null; git for-each-ref --format='delete %(refname)' refs/remotes/origin/ | git update-ref --stdin" 2>$null
-    devcontainer exec --workspace-folder $WorkspaceFolder bash -c "git fetch /tmp/sync.bundle 'refs/remotes/origin/*:refs/remotes/origin/*'" 2>$null
-    if ($LASTEXITCODE -ne 0) {
-        Write-Err 'Failed to fetch from bundle in container.'
-        docker exec -u 0 $containerId rm -f /tmp/sync.bundle
-        return
-    }
-    $refCount = (devcontainer exec --workspace-folder $WorkspaceFolder bash -c "git for-each-ref --format='%(refname)' refs/remotes/origin/ | wc -l" 2>$null).Trim()
-    Write-Ok "Updated remote tracking refs ($refCount refs synced)."
-
-    # Fast-forward main if the main checkout is clean and on main
-    $currentBranch = devcontainer exec --workspace-folder $WorkspaceFolder git branch --show-current 2>$null
-    if ($currentBranch -ne 'main') {
-        Write-Step 'Main checkout is not on main — skipping fast-forward.'
-    }
-    else {
-        devcontainer exec --workspace-folder $WorkspaceFolder bash -c "git diff --quiet && git diff --cached --quiet" 2>$null
-        if ($LASTEXITCODE -ne 0) {
-            Write-Step 'Main checkout has uncommitted changes — skipping fast-forward.'
-        }
-        else {
-            $oldSha = (devcontainer exec --workspace-folder $WorkspaceFolder git rev-parse --short HEAD 2>$null).Trim()
-            devcontainer exec --workspace-folder $WorkspaceFolder git merge --ff-only origin/main 2>$null
-            if ($LASTEXITCODE -ne 0) {
-                Write-Err 'main has diverged from origin (local commits?) — resolve manually.'
-            }
-            else {
-                $newSha = (devcontainer exec --workspace-folder $WorkspaceFolder git rev-parse --short HEAD 2>$null).Trim()
-                if ($oldSha -eq $newSha) {
-                    Write-Ok 'main is up-to-date.'
-                }
-                else {
-                    Write-Ok "Fast-forwarded main ($oldSha -> $newSha)."
-                }
-            }
-        }
-    }
-
-    # Report worktree status
-    $worktrees = @(Get-Worktrees)
-    if ($worktrees.Count -gt 0) {
-        Write-Host ''
-        Write-Host '  Worktree status:' -ForegroundColor Yellow
-        foreach ($wt in $worktrees) {
-            $branch = (devcontainer exec --workspace-folder $WorkspaceFolder git -C ".worktrees/$wt" branch --show-current 2>$null)
-            if (-not $branch) {
-                $padWt = $wt.PadRight(20)
-                Write-Host "    $padWt (detached HEAD)" -ForegroundColor DarkYellow
-                continue
-            }
-            devcontainer exec --workspace-folder $WorkspaceFolder git -C ".worktrees/$wt" rev-parse "origin/$branch" 2>$null | Out-Null
-            if ($LASTEXITCODE -ne 0) {
-                $padWt = $wt.PadRight(20)
-                $padBranch = $branch.PadRight(25)
-                Write-Host "    $padWt $padBranch " -ForegroundColor White -NoNewline
-                Write-Host "branch deleted on origin" -ForegroundColor Red
-                continue
-            }
-            $ahead = (devcontainer exec --workspace-folder $WorkspaceFolder git -C ".worktrees/$wt" rev-list --count "origin/${branch}..HEAD" 2>$null).Trim()
-            $behind = (devcontainer exec --workspace-folder $WorkspaceFolder git -C ".worktrees/$wt" rev-list --count "HEAD..origin/${branch}" 2>$null).Trim()
-            $padWt = $wt.PadRight(20)
-            $padBranch = $branch.PadRight(25)
-            Write-Host "    $padWt $padBranch ${ahead} ahead, ${behind} behind" -ForegroundColor White
-        }
-        Write-Host ''
-    }
-
-    # Clean up (bundle was docker cp'd as root, so remove as root via -u 0)
-    docker exec -u 0 $containerId rm -f /tmp/sync.bundle
+    return $branch
 }
 
 # An existing container keeps its mounts even after the configuration changes.
@@ -283,39 +199,10 @@ if ($Command -notin @('help', 'status', 'down', 'reset')) {
 
 switch ($Command) {
     'up' {
-        $freshClone = Initialize-Volumes
-
+        Initialize-Volumes
         Write-Step 'Building and starting devcontainer...'
         devcontainer up --workspace-folder $WorkspaceFolder
         if ($LASTEXITCODE -eq 0) {
-            # Sync origin state into container (skip on fresh clone — already current)
-            if (-not $freshClone) {
-                Sync-ContainerFromOrigin
-            }
-
-            # Existing directories and worktree metadata belong to the user.
-            $hostWtDir = Join-Path $WorkspaceFolder '.worktrees'
-            # Recreate worktrees from host into the volume
-            if (Test-Path $hostWtDir) {
-                $hostWorktrees = Get-ChildItem -Directory $hostWtDir | Select-Object -ExpandProperty Name
-                foreach ($wt in $hostWorktrees) {
-                    $branch = git -C (Join-Path $hostWtDir $wt) branch --show-current 2>$null
-                    if (-not $branch) { $branch = $wt }
-                    # Check if worktree already exists in container
-                    devcontainer exec --workspace-folder $WorkspaceFolder test -e ".worktrees/$wt"
-                    if ($LASTEXITCODE -eq 1) {
-                        Write-Step "Creating worktree: $wt ($branch)..."
-                        devcontainer exec --workspace-folder $WorkspaceFolder git worktree add ".worktrees/$wt" $branch 2>$null
-                        if ($LASTEXITCODE -eq 0) {
-                            Write-Ok "Worktree ready: $wt ($branch)"
-                        }
-                        else {
-                            Write-Err "Failed to create worktree $wt — branch '$branch' may not exist on remote"
-                        }
-                    }
-                }
-            }
-
             Write-Ok 'Container is running.'
             Write-Host ''
             Write-Host '  Next steps:' -ForegroundColor Yellow
@@ -508,23 +395,15 @@ switch ($Command) {
         $subdir = Select-WorkingDirectory -Target $Target
         $workdir = if ($subdir) { $subdir } else { '.' }
 
-        # Get current branch
-        $branch = (devcontainer exec --workspace-folder $WorkspaceFolder bash -c 'cd "$1" && git branch --show-current' _ $workdir).Trim()
-        if (-not $branch) {
-            Write-Err "Could not determine branch (detached HEAD?)."
-            exit 1
-        }
-        if ($branch -eq 'main') {
-            Write-Err "Already on main — use 'sync' to fast-forward main instead."
-            exit 1
-        }
+        $branch = Get-CleanContainerBranch $workdir
+        if ($branch -eq 'main') { throw 'Rebase is for a feature branch. Main is never rebased.' }
 
         # Sync origin refs so origin/main is current
         Sync-ContainerFromOrigin
 
         # Rebase onto origin/main
         Write-Step "Rebasing '$branch' onto origin/main..."
-        devcontainer exec --workspace-folder $WorkspaceFolder bash -c 'cd "$1" && git rebase origin/main' _ $workdir
+        devcontainer exec --workspace-folder $WorkspaceFolder git -C $workdir rebase --no-autostash refs/remotes/origin/main
         if ($LASTEXITCODE -ne 0) {
             Write-Err "Rebase failed in '$workdir'. Open a container shell there and inspect git status."
             Write-Step 'If a rebase is in progress, resolve the conflicts and continue it or run git rebase --abort.'
@@ -536,41 +415,45 @@ switch ($Command) {
     }
 
     'send' {
-        # Sync host working tree into the container volume (preserves .git and .worktrees)
         Ensure-ContainerRunning
         $subdir = Select-WorkingDirectory -Target $Target
-
+        $hostPath = $WorkspaceFolder
+        $destination = '.'
         if ($subdir) {
-            $wtName = $subdir -replace '^\.worktrees/', ''
-            $hostPath = Join-Path $WorkspaceFolder ".worktrees\$wtName"
-            $containerTarget = ".worktrees/$wtName"
-            $label = "worktree '$wtName'"
-            $excludes = "--exclude='.git'"
-        }
-        else {
-            $hostPath = $WorkspaceFolder
-            $containerTarget = '.'
-            $label = 'main repo'
-            $excludes = "--exclude='.git/' --exclude='.worktrees/'"
-        }
-
-        if (-not (Test-Path $hostPath)) {
-            Write-Err "Host path not found: $hostPath"
-            exit 1
+            $name = $subdir -creplace '^\.worktrees/', ''
+            if ($name -match '[\\/:,\x00-\x1f]' -or $name -in @('', '.', '..') -or $name -cne $name.TrimEnd(' ', '.')) {
+                throw 'Invalid worktree name.'
+            }
+            $parent = Get-Item -LiteralPath (Join-Path $WorkspaceFolder '.worktrees') -Force
+            $matchesOnHost = @(Get-ChildItem -LiteralPath $parent.FullName -Force -Directory |
+                Where-Object { $_.Name -ceq $name })
+            if ($parent.LinkType -or $matchesOnHost.Count -ne 1 -or $matchesOnHost[0].LinkType) {
+                throw 'No unique matching host worktree. Nothing was copied.'
+            }
+            $hostPath = $matchesOnHost[0].FullName
+            $destination = $subdir
         }
 
-        $branch = git -C $hostPath branch --show-current 2>$null
-        if (-not $branch) { $branch = 'unknown' }
-        Write-Step "Syncing $label to container ($branch)..."
-
-        docker run --rm `
-            -v "${WorkspaceVolume}:/workspace" `
-            -v "${hostPath}:/source:ro" `
-            alpine sh -c "apk add --no-cache rsync >/dev/null 2>&1 && rsync -a --delete $excludes /source/ /workspace/${containerTarget}/ && chown -R 1000:1000 /workspace/${containerTarget}/"
-        if ($LASTEXITCODE -eq 0) {
-            Write-Ok "Synced $label to container ($branch)."
+        # Docker --mount fails if the bind source disappears. Do not allow a
+        # path to introduce another CSV field or fall back to a parent repo.
+        if ($hostPath -match '[,"\x00-\x1f]' -or -not (Test-Path -LiteralPath (Join-Path $hostPath '.git'))) {
+            throw 'Invalid host checkout for send.'
         }
-        else { Write-Err 'Sync failed.'; exit 1 }
+        $branch = git -C $hostPath branch --show-current
+        if ($LASTEXITCODE -ne 0 -or $branch -isnot [string] -or -not $branch) { throw 'Could not verify the source branch.' }
+        if ((Get-CleanContainerBranch $destination) -cne $branch) { throw 'Source and target branches differ.' }
+
+        # Path data stays in a single positional argument. Never mirror deletions
+        # or recursively change ownership of unrelated files in the workspace.
+        $copy = 'test -d "$1" && test ! -L "$1" && test -e "$1/.git" && ' +
+            'test ! -L .worktrees && test -e /source/.git && ' +
+            'apk add --no-cache rsync >/dev/null && ' +
+            'rsync -a --chown=1000:1000 --exclude=.git --exclude=.worktrees -- /source/ "$1/"'
+        docker run --rm -w /workspace -v "${WorkspaceVolume}:/workspace" `
+            --mount "type=bind,source=$hostPath,target=/source,readonly" `
+            alpine sh -c $copy send $destination
+        if ($LASTEXITCODE -ne 0) { throw 'Copy failed. Inspect the selected checkout before retrying.' }
+        Write-Ok "Copied files to $destination ($branch)."
     }
 
     'sync' {
@@ -621,8 +504,8 @@ switch ($Command) {
         Write-Host '    status                Check if container is running'
         Write-Host '    push [worktree]       Push container commits to origin via host credentials'
         Write-Host '    rebase [worktree]     Rebase feature branch onto origin/main (syncs first)'
-        Write-Host '    send [worktree]       Send host files to container (preserves .git state)'
-        Write-Host '    sync                  Sync origin git state into container (auto-runs on up)'
+        Write-Host '    send [worktree]       Copy files to a clean matching branch without mirroring deletions'
+        Write-Host '    sync                  Fetch public origin refs only (requires network access)'
         Write-Host '    reset                 Nuke container + workspace and cache volumes + rebuild from scratch'
         Write-Host ''
         Write-Host '  Examples:' -ForegroundColor White

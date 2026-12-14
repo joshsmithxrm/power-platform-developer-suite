@@ -46,7 +46,14 @@ volume on first use. Use the helper before opening the container directly.
 It can retry an empty volume after a failed clone. If the volume contains
 an incomplete checkout or a different origin, inspect and back up its
 contents before repairing it. The helper leaves those files in place.
-Check the branch inside the container before you work.
+Subsequent `up` calls leave existing branches and worktrees alone. Check the
+branch inside the container before you work. Run `./scripts/devcontainer.ps1 sync`
+to fetch the public PPDS origin from inside the container. Like the first
+clone, this needs network access. It leaves local branches, working files
+and stale tracking refs in place. The explicit `rebase` command syncs first
+and stops on failure. The `send` command copies host files to the selected
+clean checkout on the same branch. It skips Git metadata and nested worktrees
+and leaves destination-only files in place.
 Setup restores the solution without requiring a host Git identity or a
 personal account. Configure your Git identity before committing.
 

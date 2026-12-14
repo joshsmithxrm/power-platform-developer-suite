@@ -25,26 +25,26 @@ function docker {
             } elseif ($args -contains 'chown') {
                 if ($args -notcontains '1000:1000') { throw 'Wrong volume owner.' }
                 if ($args[-1] -eq $env:FAIL_AT) { $global:LASTEXITCODE = 1 }
+            } elseif ($args -contains '--mount' -and $env:TEST_ACTION -eq 'send') {
+                if ($args[-1] -ne '.worktrees/volume only' -or $args[-2] -ne 'send') { throw 'Split target.' }
+                $script = $args[-3]
+                if ($script.Contains('volume only') -or $script.Contains('--delete')) { throw 'Unsafe copy.' }
+                Push-Location volume
+                try {
+                    $inert = 'test() { if [[ $2 = /source/.git ]]; then return 0; fi; builtin test "$@"; }; ' +
+                        'apk() { :; }; rsync() { printf "<%s>\n" "$@"; }; '
+                    & $env:TEST_BASH --noprofile --norc -c ($inert + $script) send $args[-1]
+                } finally { Pop-Location }
             } else { throw "Unexpected Docker run." }
         }
-        'cp' { if ($args[1] -ne $global:Bundle) { throw 'Unexpected bundle.' } }
-        'exec' { if ($args[-1] -ne '/tmp/sync.bundle') { throw 'Unexpected exec.' } }
         default { throw "Unexpected Docker operation." }
     }
 }
 
 function git {
     $global:LASTEXITCODE = 0
-    switch ($args[2]) {
-        'fetch' {}
-        'for-each-ref' { 'refs/remotes/origin/main' }
-        'bundle' {
-            $global:Bundle = $args[4]
-            if ((Split-Path -Parent $global:Bundle) -ne (Get-Location).Path) { throw 'Unexpected temp path.' }
-            Write-Host 'Bundled without TEMP'
-        }
-        default { throw 'Unexpected host Git command.' }
-    }
+    if ($env:TEST_ACTION -ne 'send' -or $args[2] -ne 'branch') { throw 'Unexpected host Git command.' }
+    'feature'
 }
 
 function devcontainer {
@@ -52,12 +52,20 @@ function devcontainer {
     if ($env:LEGACY_MOUNT) { throw 'Must not enter the container.' }
     if ($args[0] -eq 'up') { Write-Host 'Bootstrap requested'; return }
     if ($args[0] -ne 'exec') { throw 'Unexpected launcher action.' }
+    if ($env:TEST_ACTION -eq 'up') { throw 'Startup must not sync or modify refs.' }
+    if ($args -contains 'fetch') {
+        Write-Host 'Fetch requested'
+        $args[6..($args.Length - 1)] | ConvertTo-Json | Set-Content fetch.json
+        if ($env:FAIL_AT -eq 'fetch') { $global:LASTEXITCODE = 1 }
+        return
+    }
     switch -Wildcard ($args[-1]) {
-        'git symbolic-ref *' {}
-        'git fetch /tmp/sync.bundle *' {}
-        'git for-each-ref *' { '1' }
+        'origin' {
+            if ($env:FAIL_AT -eq 'origin') { $global:LASTEXITCODE = 1 }
+            else { 'https://github.com/joshsmithxrm/power-platform-developer-suite.git' }
+        }
         '--show-current' { 'feature' }
-        'origin/feature' { $global:LASTEXITCODE = 1 }
+        '--porcelain' { if ($env:FAIL_AT -eq 'dirty') { ' M unsaved' } }
         'for path in .worktrees/*' {
             # Execute only the listing with Bash builtins. No Git or Docker.
             Push-Location volume
@@ -72,6 +80,5 @@ function devcontainer {
     }
 }
 
-if ($env:TEST_ACTION -eq 'shell') { & ./scripts/devcontainer.ps1 shell 'volume only' }
-else { & ./scripts/devcontainer.ps1 up }
+& ./scripts/devcontainer.ps1 $env:TEST_ACTION 'volume only'
 exit $LASTEXITCODE

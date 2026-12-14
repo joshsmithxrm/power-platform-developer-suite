@@ -59,7 +59,7 @@ def test_container_needs_no_host_files_or_personal_tools():
             assert marker not in helper
     launcher = (ROOT / "scripts/devcontainer.ps1").read_text(encoding="utf-8")
     assert "$env:TEMP" not in launcher
-    assert launcher.count("[IO.Path]::GetTempPath()") == 2
+    assert "[IO.Path]::GetTempPath()" in launcher
 
 
 def run_setup(tmp_path, *args, status=0, bad_git=""):
@@ -183,9 +183,82 @@ def test_existing_workspace_preserves_container_only_worktree(tmp_path):
     (worktree / ".git").write_bytes(b"gitdir: ../volume-only")
     (worktree / "changes").write_bytes(b"uncommitted")
     up = run_helper(tmp_path)
-    assert up.returncode == 0 and "Bundled without TEMP" in up.stdout, up.stderr
-    assert "volume only" in up.stdout and "Clone requested" not in up.stdout
+    assert up.returncode == 0 and "Bootstrap requested" in up.stdout, up.stderr
+    assert "Clone requested" not in up.stdout and "Fetch requested" not in up.stdout
     shell = run_helper(tmp_path, "shell")
     assert shell.returncode == 0 and "Selected volume only" in shell.stdout, shell.stderr
     assert (worktree / ".git").read_bytes() == b"gitdir: ../volume-only"
     assert (worktree / "changes").read_bytes() == b"uncommitted"
+
+
+def test_send_keeps_the_destination_literal_and_refuses_dirty_work(tmp_path):
+    for root in (tmp_path, tmp_path / "volume"):
+        checkout = root / ".worktrees/volume only"
+        checkout.mkdir(parents=True)
+        (checkout / ".git").touch()
+    (tmp_path / "volume/ready").touch()
+    copy = run_helper(tmp_path, "send")
+    assert copy.returncode == 0, copy.stderr
+    assert "</source/>\n<.worktrees/volume only/>" in copy.stdout
+    dirty = run_helper(tmp_path, "send", fail="dirty")
+    assert dirty.returncode != 0 and "</source/>" not in dirty.stdout
+
+
+@pytest.mark.parametrize("failure", ["origin", "fetch"])
+def test_rebase_stops_if_sync_fails(tmp_path, failure):
+    checkout = tmp_path / "volume/.worktrees/volume only"
+    checkout.mkdir(parents=True)
+    (checkout / ".git").touch()
+    (tmp_path / "volume/ready").touch()
+    result = run_helper(tmp_path, "rebase", fail=failure)
+    assert result.returncode != 0 and "Rebasing" not in result.stdout
+    assert ("Fetch requested" in result.stdout) == (failure == "fetch")
+
+
+def test_sync_transaction_preserves_tracking_head_and_dirty_work_on_failure(tmp_path):
+    (tmp_path / "volume").mkdir()
+    (tmp_path / "volume/ready").touch()
+    result = run_helper(tmp_path, "sync")
+    assert result.returncode == 0, result.stderr
+    args = json.loads((tmp_path / "fetch.json").read_text(encoding="utf-8-sig"))
+    assert args[:3] == ["-c", "credential.helper=", "fetch"]
+    assert "--atomic" in args
+    # Exercise the captured arguments entirely locally. No host Git settings,
+    # network protocols, authentication or container are needed.
+    origin = "https://github.com/joshsmithxrm/power-platform-developer-suite.git"
+    assert origin in args
+    src, dst = tmp_path / "origin", tmp_path / "workspace"
+    args[args.index(origin)] = src.as_uri()
+    env = {k: os.environ[k] for k in ("PATH", "SystemRoot", "PATHEXT") if k in os.environ}
+    env.update(HOME=str(tmp_path), USERPROFILE=str(tmp_path), GIT_CONFIG_GLOBAL=os.devnull,
+               GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file", GIT_TERMINAL_PROMPT="0",
+               GIT_CEILING_DIRECTORIES=str(tmp_path))
+
+    def git(folder, *command, check=True):
+        return subprocess.run(
+            ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", *command],
+            cwd=folder, env=env, capture_output=True, text=True, check=check,
+            timeout=CHILD_PROCESS_HANG_BOUND_SECONDS,
+        )
+
+    for folder in (src, dst):
+        folder.mkdir()
+        git(folder, "init", "-b", "main")
+        git(folder, "commit", "--allow-empty", "-m", folder.name)
+    git(src, "branch", "second")
+    git(dst, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git(dst, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    (dst / "unsaved").write_bytes(b"keep")
+    local_head = git(dst, "rev-parse", "HEAD").stdout
+    before = git(dst, "show-ref").stdout
+    # A lock on the second branch must leave the first one untouched.
+    lock = dst / ".git/refs/remotes/origin/second.lock"
+    lock.touch()
+    assert git(dst, *args, check=False).returncode != 0
+    assert git(dst, "show-ref").stdout == before
+    lock.unlink()
+    git(dst, *args)
+    assert git(dst, "rev-parse", "origin/main").stdout == git(src, "rev-parse", "HEAD").stdout
+    assert git(dst, "symbolic-ref", "refs/remotes/origin/HEAD").stdout.strip() == "refs/remotes/origin/main"
+    assert git(dst, "rev-parse", "HEAD").stdout == local_head
+    assert (dst / "unsaved").read_bytes() == b"keep"
