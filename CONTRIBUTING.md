@@ -46,17 +46,35 @@ volume on first use. Use the helper before opening the container directly.
 It can retry an empty volume after a failed clone. If the volume contains
 an incomplete checkout or a different origin, inspect and back up its
 contents before repairing it. The helper leaves those files in place.
-Subsequent `up` calls leave existing branches and worktrees alone. Check the
-branch inside the container before you work. For an ordinary contribution,
-start a feature branch from `origin/develop` after syncing. In another host terminal, run
-`./scripts/devcontainer.ps1 sync` to fetch the public PPDS origin from inside the container. Like the first
-clone, this needs network access. It leaves local branches, working files
-and stale tracking refs in place. The helper’s `rebase` targets `origin/main`.
-For a contribution to `develop`, use Git directly with the intended base.
+Subsequent `up` calls leave existing branches and worktrees alone. In
+another host terminal, run `./scripts/devcontainer.ps1 sync` to fetch
+the public PPDS origin from inside the container. Like the first clone,
+this needs network access. It leaves local branches, working files and
+stale tracking refs in place.
 
-The container helper no longer provides `send` or `push`. The `dev push`
-shortcut was also removed. Your host checkout and the container volume are
-independent. Prefer editing in the checkout where you plan to commit.
+### Working with existing container changes
+
+The helper no longer provides `send`, `push`, `rebase` or `reset`.
+The `dev push` and `dev reset` shortcuts are also retired. Your host
+checkout and the container volume are independent. Prefer editing in
+the checkout where you plan to commit.
+
+Inside the container, check `git worktree list`, `git status --ignored`
+and `git branch -vv`. For an ordinary contribution, start from the
+verified `origin/develop` after syncing. For example, at the repository
+root, use `git worktree add --no-track -b <feature> .worktrees/<feature> origin/develop`
+with a new, simple branch name. Substitute your own names for placeholders.
+
+To update an existing private feature branch, first save and back up
+your work, including ignored files. Confirm the checkout and intended
+base with `git branch --show-current` and `git log --oneline --left-right HEAD...origin/develop`.
+Start with a clean worktree. Create a recovery ref with
+`git branch <unused-backup-name> HEAD`. If you choose to replay your own
+commits, use `git rebase --no-update-refs --no-autostash origin/develop`
+on a Git version that supports those options. Stop on errors. For a
+conflict, inspect `git status` and use `git rebase --abort` to abandon
+an in-progress rebase. Avoid rewriting shared branches.
+
 To move a change between them, use a feature branch on a remote you trust.
 
 1. In the source checkout, check `git status`, stage the intended paths and
@@ -86,9 +104,21 @@ The container uses the fixed `vscode` user (UID and GID 1000) for its named
 volumes, independent of the host UID. Workspace, NuGet cache and PPDS
 profile volumes persist across rebuilds.
 Use them only with trusted code. Existing containers retain their original
-mounts. If the helper detects legacy personal mounts, save any work outside
-the volumes and rebuild the container with the updated configuration before
-using it again. Avoid `reset` for this migration. It deletes these volumes.
+mounts. If you see a legacy mount warning, do not enter that container.
+Use Docker's volume backup tools to save each volume to a protected
+location outside Docker. Check all three volumes (`ppds-workspace`,
+`ppds-nuget-cache`, `ppds-auth-cache`) and keep profile data private.
+Stop writers before backing up, and verify a restore to separate volumes
+before cleanup. Save any work outside the mounted volumes separately.
+
+For a rebuild, verify the container and its mounts in Docker first.
+From the host, `./scripts/devcontainer.ps1 down` forcibly removes the
+container, including its writable layer, while retaining named volumes.
+After a successful removal, run `./scripts/devcontainer.ps1 up` from
+the updated checkout. Inspect the resulting mounts and use `git status`
+in the new container to verify your work. No volume deletion is required.
+
+### Debugging in VS Code
 
 | Debug configuration (F5) | Purpose |
 |--------------------------|---------|

@@ -59,7 +59,7 @@ def test_container_needs_no_host_files_or_personal_tools():
             assert marker not in helper
     launcher = (ROOT / "scripts/devcontainer.ps1").read_text(encoding="utf-8")
     assert "$env:TEMP" not in launcher
-    for marker in ("reset --hard", "/tmp/push.bundle", "rsync", "--force-with-lease"):
+    for marker in ("reset --hard", "/tmp/push.bundle", "rsync", "--force-with-lease", "docker volume rm", "docker rmi"):
         assert marker not in launcher
 
 
@@ -193,7 +193,7 @@ def test_existing_workspace_preserves_container_only_worktree(tmp_path):
 
 
 @pytest.mark.parametrize("failure", ["other", "case", "unreadable"])
-@pytest.mark.parametrize("action", ["shell", "ppds", "rebase"])
+@pytest.mark.parametrize("action", ["shell", "ppds"])
 def test_unrelated_worktree_stops_before_use(tmp_path, failure, action):
     checkout = tmp_path / "volume/.worktrees/volume only"
     checkout.mkdir(parents=True)
@@ -202,7 +202,7 @@ def test_unrelated_worktree_stops_before_use(tmp_path, failure, action):
     result = run_helper(tmp_path, action, fail=failure)
     assert result.returncode != 0
     assert ("Cannot verify" if failure == "unreadable" else "does not belong") in result.stderr
-    for marker in ("Build requested", "Fetch requested", "Selected volume only", "Rebasing"):
+    for marker in ("Build requested", "Fetch requested", "Selected volume only"):
         assert marker not in result.stdout
 
 
@@ -220,35 +220,38 @@ def test_tui_from_volume_worktree(tmp_path, failure):
     assert "Fetch requested" not in result.stdout
 
 
-@pytest.mark.parametrize("action", ["send", "push", "dev-push"])
+@pytest.mark.parametrize("action", ["send", "push", "rebase", "reset", "dev-push", "dev-reset"])
 def test_retired_commands_are_rejected_before_container_access(tmp_path, action):
     result = run_helper(tmp_path, action)
     assert result.returncode != 0
-    assert ("push shortcut was retired" if action == "dev-push" else action) in result.stderr
+    assert ("shortcut was retired" if action.startswith("dev-") else action) in result.stderr
     assert not (tmp_path / "unexpected-access").exists()
     assert not list((tmp_path / "volume").iterdir())
 
 
-@pytest.mark.parametrize("failure", ["dirty", "untracked"])
-def test_rebase_refuses_unsaved_container_changes(tmp_path, failure):
-    checkout = tmp_path / "volume/.worktrees/volume only"
-    checkout.mkdir(parents=True)
-    (checkout / ".git").touch()
-    (tmp_path / "volume/ready").touch()
-    result = run_helper(tmp_path, "rebase", fail=failure)
-    assert result.returncode != 0 and "must be clean" in result.stderr
-    assert "Fetch requested" not in result.stdout
-
-
 @pytest.mark.parametrize("failure", ["origin", "fetch"])
-def test_rebase_stops_if_sync_fails(tmp_path, failure):
-    checkout = tmp_path / "volume/.worktrees/volume only"
-    checkout.mkdir(parents=True)
-    (checkout / ".git").touch()
+def test_sync_propagates_failure(tmp_path, failure):
+    (tmp_path / "volume").mkdir()
     (tmp_path / "volume/ready").touch()
-    result = run_helper(tmp_path, "rebase", fail=failure)
-    assert result.returncode != 0 and "Rebasing" not in result.stdout
+    result = run_helper(tmp_path, "sync", fail=failure)
+    assert result.returncode != 0 and "Fetched origin branches" not in result.stdout
     assert ("Fetch requested" in result.stdout) == (failure == "fetch")
+
+
+@pytest.mark.parametrize("action", ["down", "up", "shell", "ppds", "sync"])
+def test_multiple_containers_must_be_disambiguated(tmp_path, action):
+    result = run_helper(tmp_path, action, fail="multiple")
+    assert result.returncode != 0 and "Multiple matching containers" in result.stderr
+    assert "Container removal requested" not in result.stdout
+    assert "Bootstrap requested" not in result.stdout
+
+
+@pytest.mark.parametrize("failure", ["remove", ""])
+def test_down_removes_container_only(tmp_path, failure):
+    result = run_helper(tmp_path, "down", fail=failure)
+    assert "Container removal requested" in result.stdout
+    assert (result.returncode == 0) == (not failure)
+    assert ("Named volumes were retained" in result.stdout) == (not failure)
 
 
 def test_sync_transaction_preserves_tracking_head_and_dirty_work_on_failure(tmp_path):

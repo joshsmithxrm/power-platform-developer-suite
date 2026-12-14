@@ -11,16 +11,13 @@
     .\scripts\devcontainer.ps1 shell query-engine-v3    # bash shell in worktree
     .\scripts\devcontainer.ps1 ppds                     # launch TUI (prompts for worktree, builds if needed)
     .\scripts\devcontainer.ps1 ppds query-engine-v3     # launch TUI in worktree
-    .\scripts\devcontainer.ps1 down                     # stop container
-    .\scripts\devcontainer.ps1 rebase                     # rebase onto origin/main (prompts for worktree)
-    .\scripts\devcontainer.ps1 rebase query-engine-v3    # rebase worktree onto origin/main
+    .\scripts\devcontainer.ps1 down                     # remove container, keep named volumes
     .\scripts\devcontainer.ps1 sync                      # sync origin git state into container
-    .\scripts\devcontainer.ps1 reset                    # nuke everything, full clean rebuild
 #>
 
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('up', 'shell', 'ppds', 'down', 'status', 'rebase', 'sync', 'reset', 'help')]
+    [ValidateSet('up', 'shell', 'ppds', 'down', 'status', 'sync', 'help')]
     [string]$Command = 'help',
 
     [Parameter(Position = 1)]
@@ -43,10 +40,15 @@ function Get-ContainerId {
 }
 
 function Stop-Container {
-    $ids = Get-ContainerId
-    if ($ids) {
+    $ids = @(Get-ContainerId)
+    if ($LASTEXITCODE -ne 0) { throw 'Could not list containers.' }
+    if ($ids.Count -gt 1) { throw 'Multiple matching containers. Inspect them individually in Docker.' }
+    if ($ids.Count -eq 1) {
         Write-Step 'Stopping container...'
-        $ids | ForEach-Object { docker rm -f $_ } | Out-Null
+        foreach ($id in $ids) {
+            docker rm -f $id | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'Container removal failed. Check container status.' }
+        }
     }
 }
 
@@ -185,23 +187,12 @@ function Sync-ContainerFromOrigin {
     Write-Ok 'Fetched origin branches. Local branches and working files were left in place.'
 }
 
-function Get-CleanContainerBranch([string]$Directory) {
-    $branch = devcontainer exec --workspace-folder $WorkspaceFolder git -C $Directory branch --show-current
-    if ($LASTEXITCODE -ne 0 -or $branch -isnot [string] -or -not $branch) {
-        throw 'Cannot verify a checked-out branch in the container.'
-    }
-    $status = devcontainer exec --workspace-folder $WorkspaceFolder git -C $Directory status --untracked-files=all --ignore-submodules=none --porcelain
-    if ($LASTEXITCODE -ne 0 -or $status) {
-        throw 'The selected container checkout must be clean. Inspect and save your work first.'
-    }
-    return $branch
-}
-
 # An existing container keeps its mounts even after the configuration changes.
 # Check stopped containers too, before any command can restart or enter one.
-if ($Command -notin @('help', 'status', 'down', 'reset')) {
+if ($Command -notin @('help', 'status', 'down')) {
     $containers = @(Get-ContainerId)
     if ($LASTEXITCODE -ne 0) { throw 'Could not check existing dev containers.' }
+    if ($containers.Count -gt 1) { throw 'Multiple matching containers. Inspect them individually in Docker.' }
     foreach ($container in $containers) {
         $targets = docker inspect --format '{{range .Mounts}}{{println .Destination}}{{end}}' $container
         if ($LASTEXITCODE -ne 0 -or -not $targets) { throw 'Could not verify dev container mounts.' }
@@ -256,7 +247,7 @@ switch ($Command) {
 
     'down' {
         Stop-Container
-        Write-Ok 'Container stopped.'
+        Write-Ok 'No matching container remains. Named volumes were retained.'
     }
 
     'status' {
@@ -270,63 +261,9 @@ switch ($Command) {
         }
     }
 
-    'rebase' {
-        # Rebase feature branch onto origin/main (syncs origin refs first)
-        Ensure-ContainerRunning
-        $subdir = Select-WorkingDirectory -Target $Target
-        $workdir = if ($subdir) { $subdir } else { '.' }
-
-        $branch = Get-CleanContainerBranch $workdir
-        if ($branch -eq 'main') { throw 'Rebase is for a feature branch. Main is never rebased.' }
-
-        # Sync origin refs so origin/main is current
-        Sync-ContainerFromOrigin
-
-        # Rebase onto origin/main
-        Write-Step "Rebasing '$branch' onto origin/main..."
-        devcontainer exec --workspace-folder $WorkspaceFolder git -C $workdir rebase --no-autostash refs/remotes/origin/main
-        if ($LASTEXITCODE -ne 0) {
-            Write-Err "Rebase failed in '$workdir'. Open a container shell there and inspect git status."
-            Write-Step 'If a rebase is in progress, resolve the conflicts and continue it or run git rebase --abort.'
-            exit 1
-        }
-
-        $newBase = (devcontainer exec --workspace-folder $WorkspaceFolder bash -c 'cd "$1" && git log --oneline -1 origin/main' _ $workdir).Trim()
-        Write-Ok "Rebased '$branch' onto origin/main ($newBase)."
-    }
-
     'sync' {
         Ensure-ContainerRunning
         Sync-ContainerFromOrigin
-    }
-
-    'reset' {
-        Write-Step 'Nuking everything for a clean rebuild...'
-
-        # Stop and remove container
-        Stop-Container
-
-        # Remove all named volumes
-        foreach ($vol in @($WorkspaceVolume, $NugetVolume, $AuthVolume)) {
-            $exists = docker volume ls -q --filter "name=^${vol}$"
-            if ($exists) {
-                Write-Step "Removing volume $vol..."
-                docker volume rm $vol | Out-Null
-            }
-        }
-
-        # Remove devcontainer images (both manual and CLI-generated)
-        $images = docker images --format "{{.Repository}}:{{.Tag}}" | Where-Object {
-            $_ -match 'ppds-devcontainer' -or $_ -match 'vsc-ppds-'
-        }
-        foreach ($img in $images) {
-            Write-Step "Removing image $img..."
-            docker rmi $img 2>$null | Out-Null
-        }
-
-        # Fresh start — volume + container
-        Write-Step 'Starting fresh...'
-        & $PSCommandPath up
     }
 
     'help' {
@@ -339,17 +276,14 @@ switch ($Command) {
         Write-Host '    up                    Build + clone into volume + start'
         Write-Host '    shell [worktree]      Open bash shell (prompts for worktree if any exist)'
         Write-Host '    ppds [worktree]       Launch PPDS TUI (builds if needed, prompts for worktree)'
-        Write-Host '    down                  Stop the container'
+        Write-Host '    down                  Remove the container and keep named volumes'
         Write-Host '    status                Check if container is running'
-        Write-Host '    rebase [worktree]     Rebase feature branch onto origin/main (syncs first)'
         Write-Host '    sync                  Fetch public origin refs only (requires network access)'
-        Write-Host '    reset                 Nuke container + workspace and cache volumes + rebuild from scratch'
         Write-Host ''
         Write-Host '  Examples:' -ForegroundColor White
         Write-Host '    .\scripts\devcontainer.ps1 ppds                      # build + launch TUI'
         Write-Host '    .\scripts\devcontainer.ps1 ppds query-engine-v3      # TUI from worktree'
         Write-Host '    .\scripts\devcontainer.ps1 shell main               # shell at repo root'
-        Write-Host '    .\scripts\devcontainer.ps1 rebase query-engine-v3    # rebase worktree onto origin/main'
         Write-Host '    .\scripts\devcontainer.ps1 sync                      # sync origin refs into container'
         Write-Host ''
     }

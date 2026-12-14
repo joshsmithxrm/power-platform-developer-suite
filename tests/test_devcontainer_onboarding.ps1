@@ -4,13 +4,21 @@ $env:PATH = ''
 $env:TEMP = $null
 
 function docker {
-    if ($env:TEST_ACTION -in @('send', 'push', 'dev-push')) {
+    if ($env:TEST_ACTION -in @('send', 'push', 'rebase', 'reset', 'dev-push', 'dev-reset')) {
         Set-Content unexpected-access 'container'
         throw 'Unexpected container access.'
     }
     $global:LASTEXITCODE = 0
     switch ($args[0]) {
-        'ps'      { if ($env:FAIL_AT -ne 'stopped') { 'existing' } }
+        'ps' {
+            if ($env:FAIL_AT -ne 'stopped') { 'existing' }
+            if ($env:FAIL_AT -eq 'multiple') { 'second' }
+        }
+        'rm' {
+            if ($args[1] -ne '-f' -or $args[2] -ne 'existing') { throw 'Unexpected removal.' }
+            Write-Host 'Container removal requested'
+            if ($env:FAIL_AT -eq 'remove') { $global:LASTEXITCODE = 1 }
+        }
         'inspect' { '/workspaces/ppds'; $env:LEGACY_MOUNT }
         'run' {
             if ($env:LEGACY_MOUNT) { throw 'Must inspect before setup.' }
@@ -36,7 +44,7 @@ function docker {
 }
 
 function devcontainer {
-    if ($env:TEST_ACTION -in @('send', 'push', 'dev-push')) {
+    if ($env:TEST_ACTION -in @('send', 'push', 'rebase', 'reset', 'dev-push', 'dev-reset')) {
         Set-Content unexpected-access 'container'
         throw 'Unexpected container access.'
     }
@@ -55,12 +63,6 @@ function devcontainer {
         'origin' {
             if ($env:FAIL_AT -eq 'origin') { $global:LASTEXITCODE = 1 }
             else { 'https://github.com/joshsmithxrm/power-platform-developer-suite.git' }
-        }
-        '--show-current' { 'feature' }
-        '--porcelain' {
-            if ($args -notcontains '--untracked-files=all') { throw 'Untracked files might be hidden.' }
-            if ($env:FAIL_AT -eq 'dirty') { ' M unsaved' }
-            if ($env:FAIL_AT -eq 'untracked') { '?? new.txt' }
         }
         '--git-common-dir' {
             if ($args[-4] -ceq '.') { '/workspaces/ppds/.git'; return }
@@ -95,8 +97,8 @@ function devcontainer {
     }
 }
 
-if ($env:TEST_ACTION -eq 'dev-push') {
-    & ./scripts/dev.ps1 -RepoRoot $PWD.Path push
+if ($env:TEST_ACTION -in @('dev-push', 'dev-reset')) {
+    & ./scripts/dev.ps1 -RepoRoot $PWD.Path $env:TEST_ACTION.Substring(4)
     exit 0
 }
 & ./scripts/devcontainer.ps1 $env:TEST_ACTION 'volume only'
