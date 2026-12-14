@@ -18,6 +18,8 @@ public interface IWebResourceSyncService
     /// <summary>
     /// Reads the tracking file, detects local edits, checks for server conflicts,
     /// uploads modified text resources in parallel, and updates the tracking file.
+    /// The tracking file is updated only when the connected environment is the one it records;
+    /// after a push to another environment it is left unchanged.
     /// </summary>
     Task<PushResult> PushAsync(PushOptions options, IOperationProgress? progress, CancellationToken cancellationToken = default);
 }
@@ -49,7 +51,7 @@ public sealed record PullOptions(
 /// <param name="Folder">Folder containing pulled web resources.</param>
 /// <param name="CurrentEnvironmentUrl">Environment URL of the current connection.</param>
 /// <param name="OverwriteConflicts">If true, skips server-conflict detection: resources changed on the server since the pull are overwritten. Does not affect the environment check.</param>
-/// <param name="AllowOtherEnvironment">If true, allows a push to a connected environment other than the one the folder was pulled from. Does not affect conflict detection.</param>
+/// <param name="AllowOtherEnvironment">If true, allows a push to a connected environment other than the one the folder was pulled from. Does not affect conflict detection. Such a push leaves the tracking file unchanged.</param>
 /// <param name="DryRun">If true, reports what would be pushed without making changes.</param>
 /// <param name="Publish">If true, publishes successfully uploaded resources after upload.</param>
 public sealed record PushOptions(
@@ -90,13 +92,16 @@ public sealed record ErrorResource(string Name, string Error);
 /// <param name="Errors">Resources that errored during the push (per-item upload, refresh, or publish failures).</param>
 /// <param name="DryRun">True if this was a dry-run (no mutations applied).</param>
 /// <param name="PublishedCount">Number of resources published (only when Publish=true and not DryRun).</param>
+/// <param name="OtherEnvironment">True when the connected environment is not the one the tracking file records
+/// (allowed by <see cref="PushOptions.AllowOtherEnvironment"/>). Such a push never updates the tracking file.</param>
 public sealed record PushResult(
     IReadOnlyList<PushedResource> Pushed,
     IReadOnlyList<ConflictResource> Conflicts,
     IReadOnlyList<SkippedResource> Skipped,
     IReadOnlyList<ErrorResource> Errors,
     bool DryRun,
-    int PublishedCount);
+    int PublishedCount,
+    bool OtherEnvironment = false);
 
 /// <summary>A resource that was uploaded.</summary>
 public sealed record PushedResource(string Name, string LocalPath);

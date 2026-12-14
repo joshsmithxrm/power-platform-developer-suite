@@ -16,6 +16,8 @@ namespace PPDS.Migration.Models
     /// <para>Note: <see cref="UseCurrentUserAsDefault"/> is checked by the import logic,
     /// not by <see cref="TryGetMappedUserId"/>. When true, the importer substitutes the
     /// current user's ID before falling back to unchanged behavior.</para>
+    /// <para>The importer applies the mapping, <see cref="DefaultUserId"/> and the current-user fallback
+    /// to <c>systemuser</c> references only. A <c>team</c> reference never goes through it.</para>
     /// </remarks>
     public class UserMappingCollection
     {
@@ -33,7 +35,9 @@ namespace PPDS.Migration.Models
 
         /// <summary>
         /// Gets or sets whether to use the current user as the default when no mapping is found.
-        /// Checked by import logic; takes precedence over <see cref="DefaultUserId"/>.
+        /// Checked by import logic after <see cref="DefaultUserId"/>: it applies only when the user has no
+        /// entry in <see cref="Mappings"/> and <see cref="DefaultUserId"/> is not set, and only when the
+        /// importer is given the current user's ID.
         /// </summary>
         public bool UseCurrentUserAsDefault { get; set; } = true;
 

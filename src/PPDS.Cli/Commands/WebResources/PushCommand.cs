@@ -94,6 +94,12 @@ public static class PushCommand
         "pass both only if you mean both.";
 
     /// <summary>
+    /// Status line after a push to an environment other than the one the folder was pulled from (#2020).
+    /// </summary>
+    internal const string OtherEnvironmentNotRecordedMessage =
+        "This push went to an environment other than the one this folder was pulled from; the tracking file was left unchanged.";
+
+    /// <summary>
     /// Runs the command. <paramref name="connect"/> builds the connected service provider;
     /// tests pass a stand-in so no sign-in can start.
     /// </summary>
@@ -216,6 +222,11 @@ public static class PushCommand
                     {
                         Console.Error.WriteLine($"Published {result.PublishedCount} web resource(s)");
                     }
+
+                    if (result.OtherEnvironment)
+                    {
+                        Console.Error.WriteLine(OtherEnvironmentNotRecordedMessage);
+                    }
                 }
 
                 if (result.Errors.Count > 0)
@@ -276,6 +287,7 @@ public static class PushCommand
         Folder = path,
         DryRun = result.DryRun,
         PublishedCount = result.PublishedCount,
+        OtherEnvironment = result.OtherEnvironment,
         Pushed = result.Pushed.Select(p => new PushedOutput { Name = p.Name, LocalPath = p.LocalPath }).ToList(),
         Conflicts = result.Conflicts.Select(c => new ConflictOutput
         {
@@ -299,6 +311,10 @@ public static class PushCommand
 
         [JsonPropertyName("publishedCount")]
         public int PublishedCount { get; set; }
+
+        /// <summary>True when the connected environment is not the one the folder was pulled from; the tracking file is then not updated.</summary>
+        [JsonPropertyName("otherEnvironment")]
+        public bool OtherEnvironment { get; set; }
 
         [JsonPropertyName("pushed")]
         public List<PushedOutput> Pushed { get; set; } = [];
