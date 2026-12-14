@@ -199,10 +199,23 @@ namespace PPDS.Migration.Import
             try
             {
                 // Phase 1: Process tiers
-                var tierResult = await ProcessTiersAsync(
-                    context, entityResults, errors, warnings, cancellationToken).ConfigureAwait(false);
+                var teamReferences = new ConcurrentBag<TeamReferenceTally>();
+                TierProcessingResult tierResult;
+                try
+                {
+                    tierResult = await ProcessTiersAsync(
+                        context, entityResults, errors, warnings, teamReferences, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // The failure result carries the warning too.
+                    ReportUnwrittenTeamReferences(teamReferences, context, warnings);
+                    throw;
+                }
                 totalImported = tierResult.TotalImported;
                 var phase1Duration = stopwatch.Elapsed;
+
+                ReportUnwrittenTeamReferences(teamReferences, context, warnings);
 
                 // Phase 2: Process deferred fields
                 context.OutputManager?.LogProgress("Starting deferred fields phase");
@@ -539,6 +552,7 @@ namespace PPDS.Migration.Import
             ConcurrentBag<EntityImportResult> entityResults,
             ConcurrentBag<MigrationError> errors,
             IWarningCollector warnings,
+            ConcurrentBag<TeamReferenceTally> teamReferences,
             CancellationToken cancellationToken)
         {
             var totalEntities = context.Data.EntityData.Count;
@@ -603,6 +617,7 @@ namespace PPDS.Migration.Import
                             context,
                             effectiveMode,
                             warnings,
+                            teamReferences,
                             ct).ConfigureAwait(false);
 
                         entityResults.Add(result);
@@ -813,6 +828,7 @@ namespace PPDS.Migration.Import
             ImportContext context,
             ImportMode effectiveMode,
             IWarningCollector warnings,
+            ConcurrentBag<TeamReferenceTally> teamReferences,
             CancellationToken cancellationToken)
         {
             var entityStopwatch = Stopwatch.StartNew();
@@ -849,7 +865,7 @@ namespace PPDS.Migration.Import
             // Prepare records: apply handlers, remap lookups, null deferred fields, filter
             var preparedRecords = new List<Entity>();
             List<Guid?>? ownerMappingList = options.ImpersonateOwners ? new List<Guid?>() : null;
-            var teamsNotImported = new TeamReferenceTally(context);
+            var teamTally = new TeamReferenceTally(entityName, tierNumber);
             foreach (var record in records)
             {
                 // Step 1: Apply record filters
@@ -944,11 +960,15 @@ namespace PPDS.Migration.Import
 
                 var prepared = PrepareRecordForImport(
                     transformed, deferredSet, fieldMetadata, idMappings, options, effectiveMode,
-                    teamsNotImported, preparedRecords.Count);
+                    teamTally, preparedRecords.Count);
                 preparedRecords.Add(prepared);
             }
 
-            ReportTeamsNotImported(entityName, teamsNotImported, warnings, progress);
+            // Published before the write, so the references are still reported if the write throws.
+            if (!teamTally.IsEmpty)
+            {
+                teamReferences.Add(teamTally);
+            }
 
             // Convert to array for ExecuteWithOwnerGroupingAsync
             var ownerMapping = ownerMappingList?.ToArray();
@@ -1266,7 +1286,7 @@ namespace PPDS.Migration.Import
             IdMappingCollection idMappings,
             ImportOptions options,
             ImportMode effectiveMode,
-            TeamReferenceTally teamsNotImported,
+            TeamReferenceTally teamTally,
             int recordOrdinal)
         {
             var prepared = new Entity(record.LogicalName);
@@ -1304,9 +1324,9 @@ namespace PPDS.Migration.Import
                 if (attr.Value is EntityReference er)
                 {
                     var mappedRef = RemapEntityReference(er, idMappings, options);
-                    if (IsTeamReference(er.LogicalName) && !teamsNotImported.IsWrittenInThisRun(er))
+                    if (IsTeamReference(er.LogicalName))
                     {
-                        teamsNotImported.Add(recordOrdinal, attr.Key, er);
+                        teamTally.Add(recordOrdinal, attr.Key, er);
                     }
                     if (mappedRef != null)
                     {
@@ -1394,9 +1414,28 @@ namespace PPDS.Migration.Import
         }
 
         /// <summary>
+        /// Reports the team references whose team was not written, one warning per entity, ordered by tier
+        /// and entity name. Call only after every entity write has ended: a team can be written in the same
+        /// tier as, or a later tier than, the records that reference it.
+        /// </summary>
+        private static void ReportUnwrittenTeamReferences(
+            IEnumerable<TeamReferenceTally> teamReferences,
+            ImportContext context,
+            IWarningCollector warnings)
+        {
+            foreach (var tally in teamReferences
+                .OrderBy(t => t.TierNumber)
+                .ThenBy(t => t.EntityName, StringComparer.Ordinal))
+            {
+                tally.RemoveWrittenTeams(context);
+                ReportTeamsNotImported(tally.EntityName, tally, warnings, context.Progress);
+            }
+        }
+
+        /// <summary>
         /// Lists, without ids, the teams an entity's records reference that this import does not write.
-        /// Raised before the write: such a reference is sent with the source team id, and if the target has
-        /// no team with that id, Dataverse rejects the record.
+        /// Such a reference is sent with the source team id, and if the target has no team with that id,
+        /// Dataverse rejects the record.
         /// </summary>
         private static void ReportTeamsNotImported(
             string entityName,
@@ -1409,6 +1448,7 @@ namespace PPDS.Migration.Import
                 return;
             }
 
+            var recordCount = tally.CountRecords();
             const int maxTeamsShown = 10;
             var named = tally.Teams.Where(t => !string.IsNullOrWhiteSpace(t.Name)).ToList();
             var unnamed = tally.Teams.Where(t => string.IsNullOrWhiteSpace(t.Name)).ToList();
@@ -1432,7 +1472,7 @@ namespace PPDS.Migration.Import
             }
 
             var message =
-                $"{tally.RecordCount} record(s) reference a team that this import does not write: " +
+                $"{recordCount} record(s) reference a team that this import does not write: " +
                 $"{string.Join(", ", parts)}. A team is not resolved through the user mapping; the team " +
                 "reference is sent unchanged. If the target has no team with that id, Dataverse rejects the " +
                 "record and it fails; in a bulk write, the other records sent in the same batch can fail " +
@@ -1443,7 +1483,7 @@ namespace PPDS.Migration.Import
                 Code = ImportWarningCodes.TeamReferenceNotImported,
                 Entity = entityName,
                 Message = message,
-                Impact = $"{tally.RecordCount} record(s) fail if the team does not exist in the target"
+                Impact = $"{recordCount} record(s) fail if the team does not exist in the target"
             });
 
             progress.Report(new ProgressEventArgs
@@ -1454,34 +1494,45 @@ namespace PPDS.Migration.Import
         }
 
         /// <summary>
-        /// The team references of one entity's records that the import does not write, by team.
-        /// Used for one entity at a time, from one thread.
+        /// The non-deferred team references of one entity's records, by team. Filled by the one worker that
+        /// prepares the entity, and read only after all entity workers have ended.
         /// </summary>
         private sealed class TeamReferenceTally
         {
-            private readonly ImportContext _context;
-            private readonly HashSet<int> _records = new();
             private readonly Dictionary<Guid, TeamEntry> _teams = new();
 
-            public TeamReferenceTally(ImportContext context)
+            public TeamReferenceTally(string entityName, int tierNumber)
             {
-                _context = context;
+                EntityName = entityName;
+                TierNumber = tierNumber;
             }
 
-            // A team counts as written only by the rule the deferred lookups use: a team in the data
-            // whose write failed, or whose outcome is unknown, is not written.
-            public bool IsWrittenInThisRun(EntityReference team) =>
-                _context.TryGetWrittenId(team.LogicalName, team.Id, out _);
+            public string EntityName { get; }
+
+            public int TierNumber { get; }
 
             public bool IsEmpty => _teams.Count == 0;
 
-            public int RecordCount => _records.Count;
-
             public IEnumerable<TeamEntry> Teams => _teams.Values;
+
+            // A team counts as written only by the rule the deferred lookups use: a team in the data
+            // whose write failed, or whose outcome is unknown, is not written.
+            public void RemoveWrittenTeams(ImportContext context)
+            {
+                var written = _teams.Keys
+                    .Where(id => context.TryGetWrittenId(EntityNames.Team, id, out _))
+                    .ToList();
+                foreach (var id in written)
+                {
+                    _teams.Remove(id);
+                }
+            }
+
+            // A record that references several of the teams counts once.
+            public int CountRecords() => _teams.Values.SelectMany(t => t.Records).Distinct().Count();
 
             public void Add(int recordOrdinal, string fieldName, EntityReference team)
             {
-                _records.Add(recordOrdinal);
                 if (!_teams.TryGetValue(team.Id, out var entry))
                 {
                     entry = new TeamEntry();
