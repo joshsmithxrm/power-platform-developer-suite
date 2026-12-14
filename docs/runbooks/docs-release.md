@@ -32,36 +32,31 @@ If any library has accumulated public API in `Unshipped.txt`, that's expected �
 
 ### 2. Tag and push (the maintainer's step)
 
-The maintainer creates and pushes every tag; a session never does
-([VERSIONING.md](../VERSIONING.md#9-decisions-in-documents), rule 9.2). The
-session prepares the command with the real version and the full hash of the
-commit to tag (`git fetch origin` then `git rev-parse origin/main`), hands it
-over, and waits.
-
-**Maintainer runs:**
-
-```bash
-git fetch origin
-git rev-parse origin/main      # must print <release-commit-full-sha>
-git tag v<version> <release-commit-full-sha>   # use the appropriate semver, e.g. v1.1.0
-git push origin "refs/tags/v<version>"
-```
+Only the maintainer may create or push tags. Apply the
+[release authority checks](release.md#release-authority) to every action here,
+including previews, reruns and the two PRs. Follow the
+[Step 8 single-tag procedure](release.md#8-post-merge-prepare-the-tag-commands)
+for the unified tag only after the preceding product waves have been verified
+and reported. Use the reviewed landed commit and the approved version.
+For a patch, follow the coordinated patch instructions in Step 8 without
+creating a unified tag. Wait for confirmation and independently verify the
+actual result before proceeding.
 
 The tag push triggers `.github/workflows/docs-release.yml`.
 
 ### 3. Monitor the workflow
 
-The session watches the run (read-only):
+Verify the workflow, run ID, attempt and tagged commit before watching the run.
 
 ```bash
-gh run watch --exit-status
+gh run watch <verified-run-id> --exit-status
 ```
 
 Expected steps (in order):
 
 1. Check open prior rollover PR (AC-27) — fails fast if violated
-2. Build `PPDS.sln -c Release` into `artifacts/bin`
-3. Run all four generators against the built assemblies
+2. Build the CLI and MCP projects in Release mode for .NET 10 into `artifacts/bin`
+3. Generate the CLI, library and MCP references from assemblies and the extension reference from its package manifest
 4. Compute surface-change summary (added / removed / modified public API vs the previous tag)
 5. Acquire GitHub App installation token (via `actions/create-github-app-token@v3`)
 6. **ppds-docs PR:** create branch `release/v1.1.0-ref-{run_id}` in ppds-docs, push generated markdown, open PR titled `chore(reference): regenerate for v1.1.0`
@@ -82,36 +77,44 @@ Expected steps (in order):
 ## Dry-run
 
 To validate the pipeline without opening real PRs, the maintainer dispatches
-the workflow (a session never does) and the session watches the run.
+the workflow against the approved ref. Verify the preview result before any further action.
 **Maintainer runs:**
 
 ```bash
-gh workflow run docs-release.yml -f dry_run=true
+gh workflow run docs-release.yml --ref <reviewed-ref> -f dry_run=true
 ```
 
 Then, read-only:
 
 ```bash
-gh run watch --exit-status
+gh run watch <verified-run-id> --exit-status
 ```
 
-The workflow executes steps 1–4 normally, uploads the generated output + PR body + rollover diff as a workflow artifact, and exits. Download the artifact from the run page to inspect.
-
-Use this when:
-- Testing a change to a generator's output shape
-- Verifying the App token is working before a real release
-- Spot-checking a surface-change summary before cutting the tag
+The preview skips the open-rollover check, GitHub App authentication and
+both PRs. It cannot verify the App token. Check the run log for rollover
+output and inspect the generated reference files and proposed PR body in
+the `docs-release-dry-run` artifact. Compare the summary with the expected
+surface changes before proceeding.
 
 ## Recovery
 
 ### Release workflow fails mid-run
 
-The maintainer re-runs a workflow; a session does not.
+Only the maintainer can rerun a workflow after the release authority checks.
 
-- **Before App-token step:** safe to re-run after fixing the underlying issue. No cross-repo state mutated.
-- **After App-token but before PRs opened:** re-run; tokens are short-lived (auto-rotate).
-- **After ppds-docs PR opened, before rollover PR opened:** manually close the ppds-docs PR, re-run the workflow. The branch name includes the `run_id` suffix so there's no collision.
-- **Both PRs opened but one failed to push commits:** treat as a normal PR — push fixes manually; no workflow re-run needed.
+Before a retry, check the exact tag, attempt, prior operations and current
+state of both repositories. Each helper pushes its branch before opening
+the PR. A failure can leave a branch without a PR.
+
+- In ppds-docs, check `release/<tag>-ref-<run-id>`. A rerun retains the run ID.
+- In PPDS, check `chore/rollover-<tag>`. Even a new run can reuse this name.
+- Check for open, merged and closed PRs and verify the commit IDs and files.
+  If work exists, preserve it and reconcile the remaining steps with the
+  maintainer. Closing a PR does not free its branch. Never assume a retry
+  can replace existing work. Any change in either repository needs its own
+  authorization.
+- If neither operation started, fix and verify the cause before requesting
+  a retry. Stop if you cannot establish what already happened.
 
 ### Surface-change summary looks wrong
 
