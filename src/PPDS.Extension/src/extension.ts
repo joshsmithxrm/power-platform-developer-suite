@@ -37,6 +37,9 @@ import { logCommand, newClientCorrelationId } from './utils/structuredLog.js';
 
 let daemonClient: DaemonClient | undefined;
 let logChannel: vscode.LogOutputChannel | undefined;
+let notebookControllerInstance: DataverseNotebookController | undefined;
+/** Closes the PPDS log of the current activation; see createLogCloser. */
+let closeLog: (() => Promise<void>) | undefined;
 
 /**
  * Wraps a command handler with structured start/end/error logging.
@@ -177,7 +180,12 @@ export function activate(context: vscode.ExtensionContext): void {
 
     // Create structured log channel
     logChannel = vscode.window.createOutputChannel('PPDS', { log: true });
-    context.subscriptions.push(logChannel);
+    // VS Code disposes the subscriptions right after it calls deactivate, without awaiting it. The log is
+    // therefore not registered itself: what is registered closes it after the last waiting answer is written.
+    notebookControllerInstance = undefined;
+    const closeThisLog = createLogCloser(logChannel);
+    closeLog = closeThisLog;
+    context.subscriptions.push({ dispose: () => { void closeThisLog(); } });
 
     // Global unhandled rejection logging — catches async errors that escape
     // individual command handlers so they appear in the PPDS log for diagnostics
@@ -429,7 +437,8 @@ export function activate(context: vscode.ExtensionContext): void {
     );
 
     // ── Notebook Controller ───────────────────────────────────────────
-    const notebookController = new DataverseNotebookController(client);
+    const notebookController = new DataverseNotebookController(client, logChannel);
+    notebookControllerInstance = notebookController;
     context.subscriptions.push(notebookController);
 
     // ── Environment Config Command ────────────────────────────────────
@@ -489,6 +498,32 @@ export function activate(context: vscode.ExtensionContext): void {
     registerPanelCommands(context, client, webResourceFsp);
 }
 
-export function deactivate(): void {
-    // Cleanup is handled by disposables
+/**
+ * Returns a function that starts shutdown and closes `channel` exactly once, however often and from
+ * wherever it is called (deactivate, or the registered subscription when activation failed).
+ *
+ * The confirmed notebook statements still waiting are logged synchronously. The channel closes only
+ * after each of them has settled and its answer is logged, and never before the subscriptions that VS Code
+ * disposes in the same turn. No timeout is needed: one of those subscriptions is the daemon client, and
+ * closing its connection rejects every request still pending.
+ */
+function createLogCloser(channel: vscode.LogOutputChannel): () => Promise<void> {
+    let closing: Promise<void> | undefined;
+    const close = async (): Promise<void> => {
+        try {
+            await notebookControllerInstance?.logWaitingConfirmedRequests();
+        } finally {
+            channel.dispose();
+        }
+    };
+    return () => {
+        closing ??= close();
+        return closing;
+    };
+}
+
+export function deactivate(): Promise<void> | undefined {
+    // Other cleanup is handled by disposables. VS Code awaits this result after it has disposed them, so
+    // an answer that has already reached the extension is logged before the process ends.
+    return closeLog?.();
 }
