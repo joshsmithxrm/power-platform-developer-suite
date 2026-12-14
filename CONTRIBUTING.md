@@ -54,15 +54,29 @@ clone, this needs network access. It leaves local branches, working files
 and stale tracking refs in place. The helper’s `rebase` targets `origin/main`.
 For a contribution to `develop`, use Git directly with the intended base.
 
-The `send` command copies host files to the selected
-clean checkout on the same branch. It sends tracked files and new files
-that Git does not ignore on the host. It skips Git metadata and nested
-worktrees and leaves destination-only files in place. A conflict with
-existing ignored data in the container stops the copy before it starts.
-Use one running container with the full workspace volume and no nested
-mounts there. A sparse index or files marked assume-unchanged or
-skip-worktree can hide edits and stop the copy. Keep both checkouts idle
-until it finishes.
+The container helper no longer provides `send` or `push`. The `dev push`
+shortcut was also removed. Your host checkout and the container volume are
+independent. Prefer editing in the checkout where you plan to commit.
+To move a change between them, use a feature branch on a remote you trust.
+
+1. In the source checkout, check `git status`, stage the intended paths and
+   review `git diff --cached` before committing. Check that the branch history
+   contains only work you intend to share.
+2. Check the destination with `git remote get-url --push <remote>`.
+   Preview with `git push --dry-run <remote> HEAD:refs/heads/<new-branch>`.
+   If the destination and commits are correct and you have permission, repeat
+   without `--dry-run`. Use a new branch name. Stop on rejection.
+3. In the other checkout, verify the remote, fetch that branch with
+   `git fetch <remote> <new-branch>` and inspect `git log HEAD..FETCH_HEAD`
+   and `git diff HEAD...FETCH_HEAD`. Check that `git rev-parse FETCH_HEAD`
+   matches the intended source commit. Review it in a fresh directory with
+   `git worktree add -b <new-local-branch> <new-directory> FETCH_HEAD`.
+   Keep the original branches and any local changes intact.
+
+Use your own authenticated remote only in a trusted checkout. If you do
+not have credentials in the container, keep work there local or use the
+host for new work. Never mount your host credential store for this purpose.
+
 Setup restores the solution without requiring a host Git identity or a
 personal account. Configure your Git identity before committing.
 

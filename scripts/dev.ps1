@@ -30,8 +30,8 @@ $ErrorActionPreference = 'Stop'
 
 # --- Constants ---
 
-$ReservedSubcommands = @('status', 'pr', 'clean', 'help', 'up', 'shell', 'down', 'sync', 'reset', 'push')
-$DevcontainerCommands = @('up', 'shell', 'down', 'sync', 'reset', 'push')
+$ReservedSubcommands = @('status', 'pr', 'clean', 'help', 'up', 'shell', 'down', 'sync', 'reset')
+$DevcontainerCommands = @('up', 'shell', 'down', 'sync', 'reset')
 
 # --- Repo Root Resolution ---
 
@@ -880,7 +880,7 @@ function Show-Help {
     Write-Host "    dev clean [--dry-run]   Remove merged worktrees" -ForegroundColor DarkGray
     Write-Host ""
     Write-Host "  Container (requires scripts/devcontainer.ps1):" -ForegroundColor Yellow
-    Write-Host "    dev up/down/shell/sync/reset/push" -ForegroundColor DarkGray
+    Write-Host "    dev up/down/shell/sync/reset" -ForegroundColor DarkGray
     Write-Host ""
 }
 
@@ -916,6 +916,7 @@ if ($command -eq '--help' -or $command -eq '-h') {
 
 # Reserved subcommands
 switch ($command) {
+    'push'   { throw 'The container push shortcut was retired. Review your branch and remote in Git.' }
     'help'   { Show-Help; return }
     'status' {
         $target = if ($restArgs.Count -gt 0) { $restArgs[0] } else { $null }

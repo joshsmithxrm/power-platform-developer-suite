@@ -59,7 +59,8 @@ def test_container_needs_no_host_files_or_personal_tools():
             assert marker not in helper
     launcher = (ROOT / "scripts/devcontainer.ps1").read_text(encoding="utf-8")
     assert "$env:TEMP" not in launcher
-    assert "[IO.Path]::GetTempPath()" in launcher
+    for marker in ("reset --hard", "/tmp/push.bundle", "rsync", "--force-with-lease"):
+        assert marker not in launcher
 
 
 def run_setup(tmp_path, *args, status=0, bad_git=""):
@@ -133,7 +134,7 @@ def run_helper(tmp_path, action="up", *, legacy="", fail=""):
     (tmp_path / ".devcontainer").mkdir(exist_ok=True)
     (tmp_path / "scripts").mkdir(exist_ok=True)
     (tmp_path / "volume").mkdir(exist_ok=True)
-    for file in ("scripts/devcontainer.ps1", ".devcontainer/setup.sh"):
+    for file in ("scripts/dev.ps1", "scripts/devcontainer.ps1", ".devcontainer/setup.sh"):
         shutil.copyfile(ROOT / file, tmp_path / file)
     env = {"HOME": str(tmp_path), "USERPROFILE": str(tmp_path), "TEST_ACTION": action,
            "TMP": str(tmp_path), "TMPDIR": str(tmp_path), "TEST_BASH": str(bash_path()),
@@ -191,58 +192,24 @@ def test_existing_workspace_preserves_container_only_worktree(tmp_path):
     assert (worktree / "changes").read_bytes() == b"uncommitted"
 
 
-def test_send_keeps_the_destination_literal_and_refuses_dirty_work(tmp_path):
-    for root in (tmp_path, tmp_path / "volume"):
-        checkout = root / ".worktrees/volume only"
-        checkout.mkdir(parents=True)
-        (checkout / ".git").touch()
-    (tmp_path / ".worktrees/volume only/src").mkdir()
+@pytest.mark.parametrize("action", ["send", "push", "dev-push"])
+def test_retired_commands_are_rejected_before_container_access(tmp_path, action):
+    result = run_helper(tmp_path, action)
+    assert result.returncode != 0
+    assert ("push shortcut was retired" if action == "dev-push" else action) in result.stderr
+    assert not (tmp_path / "unexpected-access").exists()
+    assert not list((tmp_path / "volume").iterdir())
+
+
+@pytest.mark.parametrize("failure", ["dirty", "untracked"])
+def test_rebase_refuses_unsaved_container_changes(tmp_path, failure):
+    checkout = tmp_path / "volume/.worktrees/volume only"
+    checkout.mkdir(parents=True)
+    (checkout / ".git").touch()
     (tmp_path / "volume/ready").touch()
-    copy = run_helper(tmp_path, "send")
-    assert copy.returncode == 0, copy.stderr
-    assert "</source/>\n<.worktrees/volume only/>" in copy.stdout
-    assert all(f"<{flag}>" in copy.stdout for flag in ("--no-recursive", "--from0", "--files-from=/send-list"))
-    assert (tmp_path / "selected.bin").read_bytes() == b"file.txt\0src/edited [1].cs\0src/new file.txt\0"
-    dirty = run_helper(tmp_path, "send", fail="dirty")
-    assert dirty.returncode != 0 and "</source/>" not in dirty.stdout
-
-
-@pytest.mark.parametrize("failure", [
-    "source", "target", "collision", "directory", "ancestor", "truncated", "untracked",
-    "index", "assume", "skip", "incomplete", "multiple", "changed", "inspect",
-    "wrong", "readonly", "bind", "nested", "partial", "missing",
-])
-def test_send_refuses_unsafe_files_or_an_unverified_destination(tmp_path, failure):
-    for root in (tmp_path, tmp_path / "volume"):
-        checkout = root / ".worktrees/volume only"
-        checkout.mkdir(parents=True)
-        (checkout / ".git").touch()
-    (tmp_path / "volume/ready").touch()
-    (tmp_path / ".worktrees/volume only/src").mkdir()
-    result = run_helper(tmp_path, "send", fail=failure)
-    assert result.returncode != 0 and not (tmp_path / "selected.bin").exists()
-
-
-def test_send_rejects_a_link_in_place_of_a_tracked_parent(tmp_path):
-    for root in (tmp_path, tmp_path / "volume"):
-        checkout = root / ".worktrees/volume only"
-        checkout.mkdir(parents=True)
-        (checkout / ".git").touch()
-    (tmp_path / "volume/ready").touch()
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    (outside / "new file.txt").write_text("private")
-    link = tmp_path / ".worktrees/volume only/src"
-    if os.name == "nt":
-        # A junction exercises the reparse-point check without symlink privileges.
-        subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command",
-                        "New-Item -ItemType Junction -Path src -Target (Resolve-Path ../../outside).Path"],
-                       cwd=link.parent, check=True, timeout=CHILD_PROCESS_HANG_BOUND_SECONDS)
-    else:
-        link.symlink_to(outside, target_is_directory=True)
-    result = run_helper(tmp_path, "send")
-    assert result.returncode != 0 and "Unsafe host parent" in result.stderr
-    assert not (tmp_path / "selected.bin").exists()
+    result = run_helper(tmp_path, "rebase", fail=failure)
+    assert result.returncode != 0 and "must be clean" in result.stderr
+    assert "Fetch requested" not in result.stdout
 
 
 @pytest.mark.parametrize("failure", ["origin", "fetch"])
