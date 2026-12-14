@@ -576,6 +576,29 @@ public class TeamReferenceRemapTests
     }
 
     [Fact]
+    public async Task UnnamedTeams_RecordReferencingRejectedAndMissingTeam_IsCountedOnce()
+    {
+        var rejectedTeam = new Entity("team") { Id = SupportTeamId };
+        _rejected.Add(SupportTeamId);
+        var account = new Entity("account")
+        {
+            Id = Guid.NewGuid(),
+            ["ownerid"] = new EntityReference("team", SupportTeamId),
+            ["new_reviewteamid"] = new EntityReference("team", Guid.NewGuid())
+        };
+
+        var result = await ImportWithProgressAsync(
+            Data(new Dictionary<string, List<Entity>>
+            {
+                ["team"] = new() { rejectedTeam },
+                ["account"] = new() { account }
+            }),
+            Plan(new[] { "team" }, new[] { "account" }));
+
+        ShouldReportTeams(result, "2 teams with no name in the data (1 record(s))");
+    }
+
+    [Fact]
     public async Task TeamNotImported_IsReportedWithCountAndNames_WithoutIds()
     {
         var first = TeamOwnedAccount();

@@ -865,7 +865,7 @@ namespace PPDS.Migration.Import
             // Prepare records: apply handlers, remap lookups, null deferred fields, filter
             var preparedRecords = new List<Entity>();
             List<Guid?>? ownerMappingList = options.ImpersonateOwners ? new List<Guid?>() : null;
-            var teamTally = new TeamReferenceTally(entityName, tierNumber);
+            var teamsNotImported = new TeamReferenceTally(entityName, tierNumber);
             foreach (var record in records)
             {
                 // Step 1: Apply record filters
@@ -960,14 +960,14 @@ namespace PPDS.Migration.Import
 
                 var prepared = PrepareRecordForImport(
                     transformed, deferredSet, fieldMetadata, idMappings, options, effectiveMode,
-                    teamTally, preparedRecords.Count);
+                    teamsNotImported, preparedRecords.Count);
                 preparedRecords.Add(prepared);
             }
 
             // Published before the write, so the references are still reported if the write throws.
-            if (!teamTally.IsEmpty)
+            if (!teamsNotImported.IsEmpty)
             {
-                teamReferences.Add(teamTally);
+                teamReferences.Add(teamsNotImported);
             }
 
             // Convert to array for ExecuteWithOwnerGroupingAsync
@@ -1286,7 +1286,7 @@ namespace PPDS.Migration.Import
             IdMappingCollection idMappings,
             ImportOptions options,
             ImportMode effectiveMode,
-            TeamReferenceTally teamTally,
+            TeamReferenceTally teamsNotImported,
             int recordOrdinal)
         {
             var prepared = new Entity(record.LogicalName);
@@ -1326,7 +1326,7 @@ namespace PPDS.Migration.Import
                     var mappedRef = RemapEntityReference(er, idMappings, options);
                     if (IsTeamReference(er.LogicalName))
                     {
-                        teamTally.Add(recordOrdinal, attr.Key, er);
+                        teamsNotImported.Add(recordOrdinal, attr.Key, er);
                     }
                     if (mappedRef != null)
                     {
@@ -1465,7 +1465,7 @@ namespace PPDS.Migration.Import
 
             if (unnamed.Count > 0)
             {
-                var unnamedRecords = unnamed.Sum(t => t.RecordCount);
+                var unnamedRecords = unnamed.SelectMany(t => t.Records).Distinct().Count();
                 parts.Add(unnamed.Count == 1
                     ? $"1 team with no name in the data ({unnamedRecords} record(s))"
                     : $"{unnamed.Count} teams with no name in the data ({unnamedRecords} record(s))");
