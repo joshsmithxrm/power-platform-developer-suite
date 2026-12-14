@@ -1,9 +1,14 @@
 # Contributing to PPDS
 
-Thank you for your interest in contributing to Power Platform Developer Suite.
-This guide covers setup, building and testing each surface, and what to expect
-when you open a pull request. The project rules that are easy to miss in the code
-are summarised in [AGENTS.md](AGENTS.md); read it whether or not you use an AI tool.
+PPDS provides a CLI, TUI, RPC daemon, MCP server, VS Code extension and .NET
+libraries for Microsoft Dataverse. You can build, test and submit a fix using
+your own tools without a Dataverse account. Start with the [project
+structure](#project-structure) or jump to [build and test](#build-and-test).
+
+**Report vulnerabilities privately** using [the security policy](SECURITY.md).
+If a change risks wrong results, data loss or a write to the wrong environment,
+stop the affected operation and alert a maintainer immediately. Keep credentials,
+private environment details and personal information out of reports and logs.
 
 ## Prerequisites
 
@@ -31,7 +36,7 @@ minimum VS Code version in `src/PPDS.Extension/package.json`; CI checks both.
 ## Get the code
 
 ```bash
-git clone https://github.com/joshsmithxrm/power-platform-developer-suite.git
+git clone --branch develop https://github.com/joshsmithxrm/power-platform-developer-suite.git
 cd power-platform-developer-suite
 ```
 
@@ -50,7 +55,9 @@ or `src/PPDS.Extension/` for extension-only work. A dev container is defined in
 
 ## Build and test
 
-Unit tests need no Dataverse environment and no credentials.
+After restoring dependencies, start with a local test for the surface you changed.
+Unit tests need no Dataverse environment or credentials. Isolate temporary test
+homes and configuration so a test cannot change the user's real settings.
 
 ### .NET (CLI, TUI, MCP, libraries)
 
@@ -114,12 +121,13 @@ python -m pytest tests/ -q
 
 ### Live and integration tests
 
-Tests marked `[Trait("Category", "Integration")]`, mostly in `tests/PPDS.LiveTests`,
-run against a real Dataverse environment and skip themselves when no credentials
-are configured. You do not need to run them. No workflow that runs on pull
-requests uses Dataverse credentials, so they never run on fork PRs; the
-`Integration Tests` workflow is currently held and runs no live tests at all.
-If you do run them locally, do not point them at an environment you care about.
+Leave tests marked `[Trait("Category", "Integration")]` to maintainers. Many
+require a real environment and skip when credentials are missing. PR workflows
+use no Dataverse credentials and the `Integration Tests` workflow is on hold.
+A skip provides no live evidence. Describe the expected behaviour and gaps in
+your PR. Maintainers arrange any required [live verification](specs/test-gates.md#proof-before-merge)
+with separate permission before merging. Never share credentials or point
+untrusted code at an environment.
 
 ### Single-file plugin extraction
 
@@ -155,8 +163,8 @@ When a test covers an acceptance criterion from a spec in `specs/`, tag it with
 `[Trait("AC", "AC-12")]` and reference the test from the spec's AC table.
 
 `codecov.yml` configures a non-informational patch-coverage status for new code
-with an 80% target and a 5% threshold, so Codecov reports it as pass or fail. Branch protection requires
-only `build-status` and `test-status`, so the Codecov status does not block merging.
+with an 80% target and a 5% threshold, so Codecov reports it as pass or fail. GitHub requires
+`build-status` and `test-status`. Review Codecov results alongside them.
 `scripts/Test-NewCodeCoverage.ps1` gives a similar local view.
 
 ## The optional pre-commit hook
@@ -188,8 +196,9 @@ for ordinary contributions.
 
 Maintainers follow the shared [contributor lifecycle](docs/CONTRIBUTOR-LIFECYCLE.md)
 when choosing where work lands, verifying actual squash credit, and assigning
-post-landing communication and source-PR disposition. This policy applies with
-any tool; the local provenance check does not require an AI client.
+post-landing communication and source-PR disposition. Whatever tools you use,
+you are responsible for understanding the change, having the right to contribute
+it and reporting what you actually verified.
 
 ### Changes that cross surfaces
 
@@ -234,8 +243,8 @@ phantom API-drift conflicts.
 - Open an issue before starting a new feature, a new command or panel, a change
   to public library API, or anything that changes behaviour across surfaces, so
   we can agree on the approach before you invest time.
-- Keep each PR to one fix or feature. PRs over 50 files or 2000 changed lines are
-  flagged as large; they are not blocked, but split them where you can.
+- Keep each PR focused on one fix or feature. The size report helps reviewers
+  plan. Split independently testable changes when that makes them easier to review.
 
 ### Do I need a spec?
 
@@ -251,19 +260,15 @@ description so a maintainer can, and say in the PR what changed and why.
 
 ### Checks
 
-Branch protection requires two checks: `build-status` (dependency review on pull requests, the .NET build and the
-extension's typecheck, lint, build, unit and end-to-end tests) and `test-status`
-(the .NET unit tests on Windows and on Linux, single-file extraction, VSIX and
-Python checks). Everything else is advisory: Codecov, CodeQL, the Pre-Merge Gate
-(PR size reporting and a rule for Dependabot major updates), the TUI end-to-end
-workflow, and any automated review comments. No approving review is required by
-branch protection, but the maintainer reviews every outside contribution and
-decides it before it merges. Agent sessions that work for him merge ordinary
-changes to the project; they never merge an outside contribution without his
-answer ([docs/MERGE-POLICY.md](docs/MERGE-POLICY.md#who-merges)). If your change
-needs a run against a real Dataverse environment, the maintainer or one of his
-sessions does it before the merge and records it in the PR. You are never asked
-to.
+GitHub requires `build-status`, `test-status` and resolved conversations on
+`develop` and `main`. The workflows select suites based on the change. Check
+which jobs ran. A passing aggregate alone cannot show that a particular test ran.
+
+Before merging, maintainers also check independent review of the final revision,
+code scanning, the Pre-Merge Gate, changelog and any required live results.
+They review Codecov, applicable end-to-end tests and automated comments.
+See [who merges](docs/MERGE-POLICY.md#who-merges) for the additional safeguards
+on outside contributions.
 
 ### Process
 
@@ -277,41 +282,63 @@ to.
    `docs: ...`), for the PR title and for your commit subjects. PRs are
    squash-merged, and the squash commit on `develop` takes its subject from the PR
    title, or from the commit subject when the PR has a single commit.
-2. For user-visible changes, add an entry to the affected package's
+2. For each package with a user-visible change, add an entry to its
    `src/<package>/CHANGELOG.md` under the right heading (Added, Changed, Fixed and
    so on) of the `## [X.Y.Z] - Unreleased` section near the top, citing the PR or
    issue as `(#NNN)`. Leave the empty `## [Unreleased]` heading above it as it is;
-   the release process keeps it empty. Do not change version numbers; versions
-   come from git tags (MinVer). What counts as a breaking change, and which
+   the release process keeps it empty. Leave version changes to the release process. NuGet
+   package versions come from git tags (MinVer). What counts as a breaking change, and which
    release may contain one, is in [docs/VERSIONING.md](docs/VERSIONING.md).
-3. Wait for CI, then respond to review comments.
-4. Once the maintainer has decided, the PR is squash-merged, by him or by one of
-   his agent sessions after his answer. Merge mechanics are in
-   [docs/MERGE-POLICY.md](docs/MERGE-POLICY.md).
+3. In **Breaking changes**, put only `Breaking: no` if nothing breaks. Otherwise
+   write `Breaking: yes` followed by the impact and migration steps. Start each
+   affected breaking entry with `**Breaking:**`. Ask a maintainer to apply
+   `breaking-change` if you cannot. A maintainer can use `internal` only for
+   changes with no user-visible effect, never alongside `breaking-change`.
+4. Respond to review comments and check CI after revisions. Maintainers
+   [verify and squash](docs/MERGE-POLICY.md#maintainer-merge-checklist) the final
+   change. After landing on `develop`, an authorized maintainer checks the
+   linked issues against their acceptance criteria and closes only those
+   resolved, with a reference to the landed change.
 
 Workflow changes must follow the [Actions token permission policy](docs/CI-PERMISSIONS.md).
 Never commit secrets (`.env` files, credentials, certificates or key files).
 
-## AI-assisted contributions
-
-AI-assisted contributions are welcome. You are responsible for the change: you
-should understand it, run the tests, and say in the PR what you verified.
-
-[AGENTS.md](AGENTS.md) holds the project rules and commands for any coding agent;
-`CLAUDE.md` imports it for Claude Code. The `.claude/` folder contains skills and
-two safety hooks used by the maintainer (one refuses edits to strong-name `.snk`
-key files; one guards `ppds` commands against live environments and is off until
-you configure an allowlist, see `docs/SAFE-SHAKEDOWN.md`). All of it is optional,
-and nothing in it is needed to get a PR merged. Put your own Claude Code
-permission preferences in `.claude/settings.local.json`, which is gitignored.
-The `ppds` guard does not read that file: set your own safe environments in the
-`PPDS_SAFE_ENVS` environment variable, and keep the tracked `.claude/settings.json`
-list for environments the whole team shares.
-
 ## Code standards
 
-The architecture rules are in [AGENTS.md](AGENTS.md) and, in full, in
-[specs/CONSTITUTION.md](specs/CONSTITUTION.md). For C# in addition:
+Follow the [architecture principles](specs/CONSTITUTION.md). Trace a request
+from its surface through the shared Application Service and back.
+
+- Keep business logic and persistent state in Application Services. Let
+  services and libraries handle file I/O and SDK calls. CLI commands, TUI screens, RPC handlers, MCP tools and
+  extension panels share that path. Check for duplicated logic and races.
+- Use `IDataverseConnectionPool`. Acquire and dispose a client per operation
+  inside each parallel branch. Never share a checkout across requests or
+  construct `ServiceClient` directly. Prefer `CreateMultiple` and
+  `UpdateMultiple` on supported tables. Use FetchXML aggregates for counts.
+  `BulkOperationOptions.BatchSize` defaults to 100 records and accepts
+  values from 1 through 1,000.
+- Pass `CancellationToken` through each async call. Avoid blocking on async
+  code and dispose subscriptions and other resources. Services take
+  `IProgressReporter` for operations expected to exceed a second. Keep console
+  and UI frameworks out of services. CLI stdout carries only data. Send
+  diagnostics, progress and status to stderr.
+- Throw coded `PpdsException` errors from services. Keep technical details,
+  GUIDs and stack traces out of `UserMessage`. Redact secrets before logging.
+- Regenerate `src/PPDS.Dataverse/Generated/` with
+  `scripts/Generate-EarlyBoundModels.ps1` after authorized schema access.
+  Never hand-edit generated entities.
+- For SQL value computation, use no code from other projects. Derive expected
+  results independently. Maintainers verify changes against real SQL Server.
+- In the [extension](src/PPDS.Extension/DEVELOPMENT.md), use `daemonClient.ts`
+  with the panel's `environmentUrl` and `profileName` on every call. Handle
+  typed messages exhaustively with `assertNever`. Prefer `textContent`, escape
+  untrusted HTML and attributes with `escapeHtml` and `escapeAttr`, and use
+  `getNonce()` for the Content Security Policy script nonce.
+  Open **PPDS: Show Logs** for diagnostics. In the VS Code logs directory,
+  look for `exthost/<extensionId>/PPDS.log`. Redact private details before
+  sharing excerpts.
+
+For C# in addition:
 
 - Use file-scoped namespaces.
 - Use the early-bound entity classes with their `EntityLogicalName` and `Fields.*`
