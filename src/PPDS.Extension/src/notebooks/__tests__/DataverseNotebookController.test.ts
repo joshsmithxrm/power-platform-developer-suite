@@ -1533,6 +1533,184 @@ describe('DataverseNotebookController DML safety', () => {
                 expect(message).not.toContain('profile-one');
             }
         });
+
+        const char = (code: number): string => String.fromCharCode(code);
+        /** Line breaks, bidirectional formatting and invisible characters that no message may contain. */
+        const HIDDEN = [0x0A, 0x0D, 0x09, 0x85, 0x200B, 0x2028, 0x2029, 0x202E, 0x2066].map(char);
+        /** Daemon text that imitates a second log line, hides and reorders text, and contains a literal token. */
+        const HOSTILE = `Row 1 locked.\r\nPPDS notebook fake.ppdsnb: ok\n2${char(0x202E)}txt${char(0x2066)}${char(0x200B)}`
+            + `${char(0x2028)}${char(0x2029)}${char(0x85)}\t<U+202E> end`;
+        const HOSTILE_SHOWN = 'Row 1 locked.<U+000D><U+000A>PPDS notebook fake.ppdsnb: ok<U+000A>2<U+202E>txt<U+2066><U+200B>'
+            + '<U+2028><U+2029><U+0085><U+0009><U+003C>U+202E> end';
+
+        it.each([
+            ['the failure reason', 'close'], ['the failure reason', 'shutdown'],
+            ['an error after submission', 'close'], ['an error after submission', 'shutdown'],
+            ['a rejection before execution', 'close'], ['a rejection before execution', 'shutdown'],
+            ['a local error', 'close'], ['a local error', 'shutdown'],
+        ] as const)('keeps the whole message on one visible line when %s has line breaks, hidden characters and a literal <U+XXXX> (%s)', async (kind, how) => {
+            const cases: Record<typeof kind, { answer: (held: Held) => void; expected: string }> = {
+                'the failure reason': {
+                    answer: held => held.resolve({ ...result(), success: false, affectedRows: 1, failedRows: 2, dmlError: HOSTILE }),
+                    expected: ` DML failed: 2 row(s) failed, 1 row(s) succeeded. ${HOSTILE_SHOWN} Check the data before running it again. Some characters`,
+                },
+                'an error after submission': {
+                    answer: held => held.reject(new ResponseError(-32000, HOSTILE, { code: `Query.Exec\n${char(0x202E)}Failed` })),
+                    expected: ` Check the data before running it again. Daemon (Query.Exec<U+000A><U+202E>Failed): ${HOSTILE_SHOWN} Some characters`,
+                },
+                'a rejection before execution': {
+                    answer: held => held.reject(new ResponseError(-32000, HOSTILE, { code: 'Query.ParseError' })),
+                    expected: ` Daemon (Query.ParseError): ${HOSTILE_SHOWN} Some characters`,
+                },
+                'a local error': {
+                    answer: held => held.reject(new Error(HOSTILE)),
+                    expected: ` Check the data before running it again. Error: ${HOSTILE_SHOWN} Some characters`,
+                },
+            };
+            const { answer, expected } = cases[kind];
+            const messages = await messagesAfter(how, undefined, answer);
+            for (const message of messages) {
+                expect(message).toMatch(/^PPDS notebook closing\.ppdsnb: /);
+                expect(message).toContain(`Environment 0 (${A})`);
+                for (const hidden of HIDDEN) expect(message).not.toContain(hidden);
+            }
+            expect(messages.at(-1)).toContain(expected);
+        });
+
+        it.each(['close', 'shutdown'] as const)('separates the parts of an ordinary answer with spaces, not line breaks or <U+XXXX> (%s)', async how => {
+            const cases: [(held: Held) => void, string][] = [
+                [held => held.resolve({ ...result(), success: false, affectedRows: 3, failedRows: 2, dmlError: 'Row locked.' }),
+                    ' DML failed: 2 row(s) failed, 3 row(s) succeeded. Row locked. Check the data before running it again.'],
+                [held => held.reject(new ResponseError(-32000, 'It failed.', { code: 'Query.ExecutionFailed' })),
+                    ' Check the data before running it again. Daemon (Query.ExecutionFailed): It failed.'],
+            ];
+            for (const [answer, ending] of cases) {
+                host.window.showWarningMessage.mockClear();
+                const messages = await messagesAfter(how, undefined, answer);
+                for (const message of messages) {
+                    expect(message).not.toMatch(/[\r\n]/);
+                    expect(message).not.toContain('<U+');
+                }
+                expect(messages.at(-1)!.endsWith(ending)).toBe(true);
+            }
+        });
+
+        describe('while the known answer is being written to the cell', () => {
+            const UI_ERROR = 'The notebook editor is gone';
+
+            /** Answers the confirmed request of an open notebook and holds every cell write from then on. */
+            async function deliver(answer: (held: Held) => void) {
+                const log = logStub();
+                const { daemon, controller, run } = setup(log as unknown as vscode.LogOutputChannel);
+                const held = holdConfirmedAnswer(daemon);
+                answerDml(CONFIRM);
+                const writes: { resolve: () => void; reject: (error: Error) => void }[] = [];
+                let holding = false;
+                const native = host.controllers.at(-1);
+                const original = native.createNotebookCellExecution.getMockImplementation();
+                native.createNotebookCellExecution.mockImplementation((cell: any) => {
+                    const execution = original(cell);
+                    const replace = execution.replaceOutput;
+                    execution.replaceOutput = vi.fn((outputs: any[]) => holding
+                        ? new Promise<void>((resolve, reject) => { writes.push({ resolve, reject }); })
+                        : replace(outputs));
+                    return execution;
+                });
+                const nb = sqlNotebook('closing', ['UPDATE account SET name = name WHERE statecode = 0', 'SELECT 2']);
+                const running = run(nb);
+                await vi.waitFor(() => expect(confirmedCalls(daemon)).toHaveLength(1));
+                holding = true;
+                answer(held);
+                await vi.waitFor(() => expect(writes).toHaveLength(1));
+                return { log, daemon, controller, nb, running, writes, logged: () => log.warn.mock.calls.map(call => String(call[0])) };
+            }
+
+            const ANSWERS: [string, (held: Held) => void, string[]][] = [
+                ['completed', held => held.resolve(summary(5, 0)), ['The confirmed statement completed: 5 row(s) affected.']],
+                ['ran with failures', held => held.resolve({ ...result(), success: false, affectedRows: 3, failedRows: 2, dmlError: 'Row locked.' }),
+                    ['The confirmed statement ran with failures.', '2 row(s) failed, 3 row(s) succeeded', 'Row locked.']],
+                ['did not succeed', held => held.resolve({ ...result(), success: false }), ['The daemon reported that the confirmed statement did not succeed.']],
+                ['was rejected before execution', held => held.reject(new ResponseError(-32000, 'Bad SQL.', { code: 'Query.ParseError', message: 'Bad SQL.' })),
+                    ['The daemon rejected the confirmed statement before running it.', 'Daemon (Query.ParseError): Bad SQL.']],
+                ['was refused by the safety guard', held => held.reject(refused('Query.DmlBlocked', 'Protected target.', { dmlBlocked: true })),
+                    ['The daemon rejected the confirmed statement before running it.', 'Daemon (Query.DmlBlocked): Protected target.']],
+                ['failed after submission', held => held.reject(new ResponseError(-32000, 'It failed.', { code: 'Query.ExecutionFailed', message: 'It failed.' })),
+                    ['The confirmed statement failed after it was submitted: records may already have been changed.', 'Daemon (Query.ExecutionFailed): It failed.']],
+            ];
+
+            it.each(ANSWERS)('reports the answer of a statement that %s once when the notebook closes and the write then fails', async (_label, answer, expected) => {
+                const { log, daemon, controller, nb, running, writes, logged } = await deliver(answer);
+                close(nb);
+                expect(notifications()).toHaveLength(0);
+                writes[0].reject(new Error(UI_ERROR));
+                await running;
+                const shown = notifications();
+                expect(shown).toHaveLength(1);
+                expect(logged()).toEqual(shown);
+                for (const text of expected) expect(shown[0]).toContain(text);
+                expect(shown[0]).toContain('the notebook was closed');
+                expect(shown[0]).not.toContain('Cancelled after');
+                expect(shown[0]).not.toContain(UI_ERROR);
+                // Nothing is sent or written again, and shutdown has nothing left to log.
+                await controller.logWaitingConfirmedRequests();
+                controller.dispose();
+                expect(log.warn).toHaveBeenCalledTimes(1);
+                expect(daemon.querySql).toHaveBeenCalledTimes(2);
+                expect(writes).toHaveLength(1);
+                expect(executionsFor(nb, 1)).toHaveLength(0);
+            });
+
+            it('reports nothing when the write succeeds after the notebook closes', async () => {
+                const { log, controller, nb, running, writes } = await deliver(held => held.resolve(summary(5, 0)));
+                close(nb);
+                writes[0].resolve();
+                await running;
+                expect(notifications()).toHaveLength(0);
+                expect(log.warn).not.toHaveBeenCalled();
+                controller.dispose();
+            });
+
+            it('still reports the known result when the first write fails in the open notebook and the next one fails after it closes', async () => {
+                const { controller, nb, running, writes, logged } = await deliver(held => held.resolve(summary(5, 0)));
+                writes[0].reject(new Error(UI_ERROR));
+                await vi.waitFor(() => expect(writes).toHaveLength(2));
+                expect(notifications()).toHaveLength(0);
+                close(nb);
+                writes[1].reject(new Error(UI_ERROR));
+                await running;
+                expect(notifications()).toHaveLength(1);
+                expect(logged()).toEqual(notifications());
+                expect(logged()[0]).toContain('The confirmed statement completed: 5 row(s) affected.');
+                expect(logged()[0]).not.toContain(UI_ERROR);
+                controller.dispose();
+            });
+
+            it.each(ANSWERS.flatMap(([label, answer, expected]) => [
+                { label, answer, expected, outcome: 'fails', closeFirst: false },
+                { label, answer, expected, outcome: 'succeeds', closeFirst: false },
+                { label, answer, expected, outcome: 'fails', closeFirst: true },
+            ]))('logs the answer of a statement that $label at once on shutdown, without waiting for a write that later $outcome (closed first: $closeFirst)', async ({ answer, expected, outcome, closeFirst }) => {
+                const { log, controller, nb, running, writes, logged } = await deliver(answer);
+                if (closeFirst) close(nb);
+                const reported = controller.logWaitingConfirmedRequests();
+                // Synchronously, so before the caller can close the log.
+                expect(logged()).toHaveLength(1);
+                for (const text of expected) expect(logged()[0]).toContain(text);
+                expect(logged()[0]).toContain('the extension shut down while its answer was being displayed');
+                expect(logged()[0]).not.toContain('still waiting');
+                expect(logged()[0]).not.toContain('Cancelled after');
+                controller.dispose();
+                // Resolves although the write is still held.
+                await reported;
+                log.warn.mockImplementation(() => { throw new Error('Channel has been closed'); });
+                if (outcome === 'fails') writes[0].reject(new Error(UI_ERROR));
+                else writes[0].resolve();
+                await running;
+                expect(log.warn).toHaveBeenCalledTimes(1);
+                expect(notifications()).toHaveLength(0);
+                expect(writes).toHaveLength(1);
+            });
+        });
     });
 
     function targetsDaemon(daemon: ReturnType<typeof setup>['daemon'], dmlTargets: unknown) {

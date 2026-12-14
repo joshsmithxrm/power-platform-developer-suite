@@ -696,7 +696,7 @@ describe('Extension Smoke Tests', () => {
         }
 
         /** Activates the extension and runs a notebook cell until its confirmed request waits for the daemon. */
-        async function activateWithWaitingStatement() {
+        async function activateWithWaitingStatement(replaceOutput: () => Promise<void> = async () => undefined) {
             const loaded = await load();
             const { vscode, ext, context, DaemonClient } = loaded;
             const { ResponseError } = await import('vscode-jsonrpc/node');
@@ -722,7 +722,7 @@ describe('Extension Smoke Tests', () => {
 
             const native = vscode.notebooks.createNotebookController.mock.results.at(-1).value;
             native.createNotebookCellExecution = vi.fn(() => ({
-                executionOrder: 0, start: vi.fn(), end: vi.fn(), replaceOutput: vi.fn(async () => undefined),
+                executionOrder: 0, start: vi.fn(), end: vi.fn(), replaceOutput: vi.fn(replaceOutput),
                 token: { onCancellationRequested: vi.fn(() => ({ dispose: vi.fn() })) },
             }));
             const notebook: any = {
@@ -792,6 +792,32 @@ describe('Extension Smoke Tests', () => {
             await host.running;
             expect(host.lines()).toHaveLength(2);
             expect(host.lines()[1]).toContain('The confirmed statement completed: 7 row(s) affected.');
+            expect(host.notifications()).toHaveLength(0);
+            expect(host.channel.dispose).toHaveBeenCalledTimes(1);
+        });
+
+        it.each(['fails', 'succeeds'])('logs a known answer and closes the PPDS log once without waiting for a cell write that later %s', async outcome => {
+            const writes: { resolve: () => void; reject: (error: Error) => void }[] = [];
+            let holding = false;
+            const host = await activateWithWaitingStatement(() => holding
+                ? new Promise<void>((resolve, reject) => { writes.push({ resolve, reject }); })
+                : Promise.resolve());
+            holding = true;
+            host.answer(5);
+            await vi.waitFor(() => expect(writes).toHaveLength(1));
+            const closing = host.ext.deactivate();
+            expect(host.lines()).toHaveLength(1);
+            expect(host.lines()[0]).toContain('The confirmed statement completed: 5 row(s) affected.');
+            expect(host.lines()[0]).not.toContain('still waiting');
+            host.disposeSubscriptions();
+            await closing;
+            expect(host.channel.dispose).toHaveBeenCalledTimes(1);
+
+            const warnings = host.channel.warn.mock.calls.length;
+            if (outcome === 'fails') writes[0].reject(new Error('The notebook editor is gone'));
+            else writes[0].resolve();
+            await host.running;
+            expect(host.channel.warn).toHaveBeenCalledTimes(warnings);
             expect(host.notifications()).toHaveLength(0);
             expect(host.channel.dispose).toHaveBeenCalledTimes(1);
         });

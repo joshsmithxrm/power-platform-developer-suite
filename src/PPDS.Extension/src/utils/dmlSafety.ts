@@ -409,6 +409,8 @@ const DECLINED = 'Not executed: DML confirmation was declined. No records were c
 
 /** Shown when a cancel arrives after the confirmed request was sent. */
 export const DML_SUBMITTED_THEN_CANCELLED = 'Cancelled after the confirmed statement was submitted: records may already have been changed.';
+/** Reported when a confirmed request had already failed, without a cancel, before its cell was gone. */
+const DML_SUBMITTED_THEN_FAILED = 'The confirmed statement failed after it was submitted: records may already have been changed.';
 /** Shown when a confirmed request failed after it was sent. */
 export const DML_SUBMITTED_MAY_HAVE_APPLIED = 'The confirmed statement had been submitted, so it may have partly applied. Check the data before running it again.';
 
@@ -448,11 +450,14 @@ function refusedBeforeExecution(error: unknown): boolean {
  * (a pre-execution code or a safety-guard refusal) says so and nothing about changed records; any
  * other answer keeps "records may already have been changed". Both show the daemon's code and
  * message. `note` is added after the first sentence. `show` prepares the daemon's text for display.
+ * `cancelled` is false when the error arrived before any cancel, so no cancel is claimed.
  */
-export function describeCancelledConfirmedError(error: unknown, note?: string, show: (text: string) => string = text => text): string {
+export function describeCancelledConfirmedError(
+    error: unknown, note?: string, show: (text: string) => string = text => text, cancelled = true,
+): string {
     const extra = note ? ` ${note}` : '';
     const first = dmlMayHaveApplied(error) && !refusedBeforeExecution(error)
-        ? `${DML_SUBMITTED_THEN_CANCELLED}${extra} Check the data before running it again.`
+        ? `${cancelled ? DML_SUBMITTED_THEN_CANCELLED : DML_SUBMITTED_THEN_FAILED}${extra} Check the data before running it again.`
         : `The daemon rejected the confirmed statement before running it.${extra}`;
     return `${first}\n${show(errorReason(error))}`;
 }
@@ -465,8 +470,8 @@ export function describeCancelledConfirmedError(error: unknown, note?: string, s
  * prepares the daemon's text for display.
  */
 export function describeUnshownConfirmedResult(result: QueryResultResponse, note: string, show: (text: string) => string = text => text): string {
-    const failure = describeDmlFailure(result, { confirmedDml: true });
-    if (failure) return `The confirmed statement ran with failures. ${note}\n${show(failure)}\nCheck the data before running it again.`;
+    const failure = describeDmlFailure(result, { confirmedDml: true }, show);
+    if (failure) return `The confirmed statement ran with failures. ${note}\n${failure}\nCheck the data before running it again.`;
     if (result.success === false) return `The daemon reported that the confirmed statement did not succeed. ${note} Check the data before running it again.`;
     const affected = dmlCounts(result, true).affected;
     return `The confirmed statement completed${affected !== undefined ? `: ${affected} row(s) affected` : ''}. ${note}`;
@@ -546,11 +551,13 @@ export interface DmlFailureContext {
  * Reads the additive response fields (`success: false`, `affectedRows`, `failedRows`,
  * `dmlError`), sent only by daemons that report DML outcomes. For a confirmed DML request it
  * also reads the one-row summary (`affected_rows`, `failed_rows`) every daemon returns; that
- * form carries no reason.
+ * form carries no reason. `show` prepares the daemon's reason for display.
  */
-export function describeDmlFailure(result: QueryResultResponse, context: DmlFailureContext): string | undefined {
+export function describeDmlFailure(
+    result: QueryResultResponse, context: DmlFailureContext, show: (text: string) => string = text => text,
+): string | undefined {
     const counts = dmlCounts(result, context.confirmedDml);
-    const reason = typeof result.dmlError === 'string' && result.dmlError.trim() ? result.dmlError.trim() : undefined;
+    const reason = typeof result.dmlError === 'string' && result.dmlError.trim() ? show(result.dmlError.trim()) : undefined;
     const reportedFailure = result.success === false && (reason !== undefined || counts.failed !== undefined);
     const rowsFailed = counts.failed !== undefined && counts.failed > 0;
     if (!reportedFailure && !rowsFailed) return undefined;
