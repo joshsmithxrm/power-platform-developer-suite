@@ -937,12 +937,19 @@ switch ($command) {
 
 # Devcontainer delegation
 if ($DevcontainerCommands -contains $command) {
-    $dcScript = Join-Path $root 'scripts' 'devcontainer.ps1'
-    if (Test-Path $dcScript) {
-        & $dcScript @Args_
-    } else {
-        Write-Host "  No devcontainer script found in this repo." -ForegroundColor Red
+    # The dashboard can inspect the main worktree, but it must never launch
+    # that checkout's container helper on behalf of a linked checkout.
+    $here = git rev-parse --show-toplevel 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not $here -or
+        [IO.Path]::GetFullPath((Join-Path $here 'scripts')) -cne $PSScriptRoot -or
+        ($RepoRoot -and [IO.Path]::GetFullPath($RepoRoot) -cne [IO.Path]::GetFullPath($here))) {
+        throw 'Use ./scripts/devcontainer.ps1 directly from the intended updated checkout.'
     }
+    $dcScript = Join-Path $PSScriptRoot 'devcontainer.ps1'
+    if (-not (Test-Path -LiteralPath $dcScript -PathType Leaf)) {
+        throw 'No container launcher in this checkout.'
+    }
+    & $dcScript @Args_
     return
 }
 

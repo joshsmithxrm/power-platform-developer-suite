@@ -64,6 +64,13 @@ host checkout.
 
 ### Working with existing container changes
 
+Use the direct launcher in the updated checkout. A previously loaded
+`dev` function, a personal copy or an older checkout can still start an
+older launcher. If you use the optional shortcut, review and dot-source
+`./scripts/dev-profile.ps1` again from the updated checkout. It now uses
+the adjacent `dev.ps1` without searching personal folders. Container
+shortcuts require that same checkout.
+
 The helper no longer provides `send`, `push`, `rebase` or `reset`.
 The `dev push` and `dev reset` shortcuts are also retired. Your host
 checkout and the container volume are independent. Prefer editing in
@@ -124,9 +131,11 @@ volumes, independent of the host UID. Workspace, NuGet cache and PPDS
 profile volumes persist across rebuilds.
 Use them only with trusted code. Existing containers retain their original
 mounts. If you see a legacy mount warning, do not enter that container.
+Inventory all mounts, including old session volumes and host bind mounts.
 Use Docker's volume backup tools to save each volume to a protected
-location outside Docker. Check all three volumes (`ppds-workspace`,
-`ppds-nuget-cache`, `ppds-auth-cache`) and keep profile data private.
+location outside Docker. Check `ppds-workspace`, `ppds-nuget-cache`,
+`ppds-auth-cache` and any additional volumes such as the legacy
+`ppds-claude-sessions`. Keep session data and profile backups private.
 Stop writers before backing up, and verify a restore to separate volumes
 before cleanup. Save any work outside the mounted volumes separately.
 

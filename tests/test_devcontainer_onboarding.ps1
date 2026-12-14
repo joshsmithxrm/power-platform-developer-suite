@@ -91,6 +91,13 @@ function devcontainer {
     }
 }
 
+if ($env:TEST_ACTION -eq 'shortcut') {
+    function git { & $env:TEST_GIT @args }
+    . ./scripts/dev-profile.ps1
+    if ($env:FAIL_AT -eq 'other') { Set-Location ../.. }
+    dev up
+    exit 0
+}
 if ($env:TEST_ACTION -in @('dev-push', 'dev-reset')) {
     & ./scripts/dev.ps1 -RepoRoot $PWD.Path $env:TEST_ACTION.Substring(4)
     exit 0

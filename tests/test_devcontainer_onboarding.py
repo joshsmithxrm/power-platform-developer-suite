@@ -134,7 +134,8 @@ def run_helper(tmp_path, action="up", *, legacy="", fail="", target="volume only
     (tmp_path / ".devcontainer").mkdir(exist_ok=True)
     (tmp_path / "scripts").mkdir(exist_ok=True)
     (tmp_path / "volume").mkdir(exist_ok=True)
-    for file in ("scripts/dev.ps1", "scripts/devcontainer.ps1", ".devcontainer/setup.sh"):
+    for file in ("scripts/dev.ps1", "scripts/dev-profile.ps1",
+                 "scripts/devcontainer.ps1", ".devcontainer/setup.sh"):
         shutil.copyfile(ROOT / file, tmp_path / file)
     env = {"HOME": str(tmp_path), "USERPROFILE": str(tmp_path), "TEST_ACTION": action,
            "TMP": str(tmp_path), "TMPDIR": str(tmp_path), "TEST_BASH": str(bash_path()),
@@ -197,6 +198,19 @@ def linked_checkout(tmp_path, *, second=False):
                        timeout=CHILD_PROCESS_HANG_BOUND_SECONDS)
     (volume / "ready").touch()
     return volume / ".worktrees/volume only"
+
+
+def test_shortcut_uses_only_the_updated_checkout(tmp_path):
+    linked = linked_checkout(tmp_path)
+    for scripts in (tmp_path / "volume/scripts", linked / "dotfiles/scripts"):
+        scripts.mkdir(parents=True)
+        for name in ("dev.ps1", "devcontainer.ps1"):
+            (scripts / name).write_text("throw 'Stale launcher'")
+    result = run_helper(linked, "shortcut")
+    assert result.returncode == 0 and "Bootstrap requested" in result.stdout, result.stderr
+    other = run_helper(linked, "shortcut", fail="other")
+    assert other.returncode != 0 and "intended updated checkout" in other.stderr, other.stderr
+    assert "Bootstrap requested" not in other.stdout
 
 
 def test_existing_workspace_preserves_container_only_worktree(tmp_path):
