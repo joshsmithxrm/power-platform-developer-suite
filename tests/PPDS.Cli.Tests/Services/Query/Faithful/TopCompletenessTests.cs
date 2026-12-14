@@ -39,6 +39,43 @@ public class TopCompletenessTests
         Assert.Equal(1, result.PageNumber);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // the TUI's prefetching scan
+    public async Task SqlTopBelowTheMatchingRows_ReturnsTheFirstRowOfTheSameQueryWithoutTop(bool prefetch)
+    {
+        // Control: the same statement without TOP matches exactly two rows, k8 and k10 (text order: k10 first).
+        var controlDataverse = SelectFixture.Create();
+        var control = (await controlDataverse.CreateSqlQueryService().ExecuteAsync(new SqlQueryRequest
+        {
+            Sql = "SELECT accountnumber FROM account WHERE numberofemployees > 10 ORDER BY accountnumber",
+            EnablePrefetch = prefetch
+        })).Result;
+
+        Assert.Equal(new object?[] { "k10", "k8" }, FaithfulSelect.Column(control, "accountnumber"));
+        Assert.Single(controlDataverse.FetchXml);
+        Assert.False(control.MoreRecords);
+        Assert.Null(control.PagingCookie);
+        Assert.Equal(1, control.PageNumber);
+
+        // TOP 1 leaves a matching row unread, and the query is still complete.
+        var topDataverse = SelectFixture.Create();
+        var top = (await topDataverse.CreateSqlQueryService().ExecuteAsync(new SqlQueryRequest
+        {
+            Sql = "SELECT TOP 1 accountnumber FROM account WHERE numberofemployees > 10 ORDER BY accountnumber",
+            EnablePrefetch = prefetch
+        })).Result;
+
+        Assert.Equal(new object?[] { "k10" }, FaithfulSelect.Column(top, "accountnumber"));
+        Assert.Single(topDataverse.FetchXml);
+        Assert.Contains("count=\"1\"", topDataverse.FetchXml[0]);
+        Assert.Contains("page=\"1\"", topDataverse.FetchXml[0]);
+        Assert.DoesNotContain(" top=", topDataverse.FetchXml[0]);
+        Assert.False(top.MoreRecords);
+        Assert.Null(top.PagingCookie);
+        Assert.Equal(1, top.PageNumber);
+    }
+
     [Fact]
     public async Task SqlTopAboveTheMatchingRows_OneRequest_ReportsComplete()
     {
