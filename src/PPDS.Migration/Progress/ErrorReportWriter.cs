@@ -107,7 +107,7 @@ namespace PPDS.Migration.Progress
             // Build detailed error list
             foreach (var error in errors)
             {
-                var pattern = ClassifyError(error.Message);
+                var pattern = ClassifyError(error);
                 report.Errors.Add(new DetailedError
                 {
                     EntityLogicalName = error.EntityLogicalName ?? string.Empty,
@@ -151,7 +151,7 @@ namespace PPDS.Migration.Progress
 
             foreach (var error in errors)
             {
-                var patternKey = ClassifyError(error.Message);
+                var patternKey = ClassifyError(error);
                 if (!string.IsNullOrEmpty(patternKey))
                 {
                     patterns.TryGetValue(patternKey, out var count);
@@ -163,6 +163,13 @@ namespace PPDS.Migration.Progress
                 .OrderByDescending(p => p.Value)
                 .ToDictionary(p => p.Key, p => p.Value);
         }
+
+        /// <summary>
+        /// The error's pattern: the one the importer assigned to it, otherwise the one its message text
+        /// matches.
+        /// </summary>
+        internal static string ClassifyError(MigrationError error) =>
+            !string.IsNullOrEmpty(error.Pattern) ? error.Pattern! : ClassifyError(error.Message);
 
         /// <summary>
         /// Classifies an error message into a pattern category.

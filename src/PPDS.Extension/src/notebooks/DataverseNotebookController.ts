@@ -6,7 +6,8 @@ import type { QueryResultResponse } from '../types.js';
 import { isAuthError } from '../utils/errorUtils.js';
 import { showErrorWithReport } from '../utils/errorNotify.js';
 import {
-    UNCONFIRMED_DML_SAFETY, confirmDmlExecution, describeDmlFailure, dmlMayHaveApplied, dmlRefusalMessage, dmlServerMessage, dmlWriteTargets, isDmlConfirmationRequired,
+    UNCONFIRMED_DML_SAFETY, confirmDmlExecution, describeCancelledConfirmedError, describeDmlFailure, dmlMayHaveApplied, dmlRefusalMessage, dmlServerMessage,
+    dmlWriteTargets, isDmlConfirmationRequired, CANCEL_PENDING, CANCEL_PENDING_CONFIRMED,
     DML_SUBMITTED_MAY_HAVE_APPLIED as SUBMITTED_MAY_HAVE_APPLIED, DML_SUBMITTED_THEN_CANCELLED as SUBMITTED_THEN_CANCELLED,
 } from '../utils/dmlSafety.js';
 
@@ -347,6 +348,21 @@ export class DataverseNotebookController implements vscode.Disposable {
         /** Set once the daemon has said this cell is DML; any non-success after that stops the run. */
         let isDml = false;
         let confirmedDml = false;
+        /** Set while a request of this cell waits for the daemon, so a cancel says at once that it was sent. */
+        let awaitingDaemon = false;
+        const ask = async <T>(request: () => Promise<T>): Promise<T> => {
+            awaitingDaemon = true;
+            try {
+                return await request();
+            } finally {
+                awaitingDaemon = false;
+            }
+        };
+        const onAbort = (): void => {
+            // A closed notebook has no cell to tell; disposal is excluded by ownsExecution.
+            if (awaitingDaemon && !state.notebook.isClosed) void writeOutput(textOutput(confirmedDml ? CANCEL_PENDING_CONFIRMED : CANCEL_PENDING));
+        };
+        entry.abort.signal.addEventListener('abort', onAbort, { once: true });
         const completed: CellOutcome = {};
         const stopIfDml = (reason: string): CellOutcome => isDml ? { stop: reason } : completed;
         try {
@@ -362,12 +378,12 @@ export class DataverseNotebookController implements vscode.Disposable {
             const cancelled = (): boolean => entry.abort.signal.aborted || run.cancelled;
             let result: QueryResultResponse;
             if (isFetchXml) {
-                result = await this.daemon.queryFetch({ fetchXml: content, ...target }, entry.cts.token);
+                result = await ask(() => this.daemon.queryFetch({ fetchXml: content, ...target }, entry.cts.token));
             } else {
                 // Same flow as the Data Explorer: always send unconfirmed safety options so the
                 // daemon's DML guard runs; confirm only when the daemon says the statement needs it.
                 try {
-                    result = await this.daemon.querySql({ sql: content, ...target, dmlSafety: { ...UNCONFIRMED_DML_SAFETY } }, entry.cts.token);
+                    result = await ask(() => this.daemon.querySql({ sql: content, ...target, dmlSafety: { ...UNCONFIRMED_DML_SAFETY } }, entry.cts.token));
                 } catch (error) {
                     if (cancelled() || !isDmlConfirmationRequired(error)) throw error;
                     isDml = true;
@@ -376,7 +392,7 @@ export class DataverseNotebookController implements vscode.Disposable {
                     // One confirmed request for this text and target. A second confirmation-required
                     // answer is not re-prompted; it surfaces as an error below.
                     confirmedDml = true;
-                    result = await this.daemon.querySql({ sql: content, ...target, dmlSafety: { isConfirmed: true } }, entry.cts.token);
+                    result = await ask(() => this.daemon.querySql({ sql: content, ...target, dmlSafety: { isConfirmed: true } }, entry.cts.token));
                 }
             }
             if (cancelled() && !confirmedDml) {
@@ -401,7 +417,8 @@ export class DataverseNotebookController implements vscode.Disposable {
             if (!success) return stopIfDml('an earlier DML cell did not succeed');
         } catch (error) {
             if (entry.abort.signal.aborted || run.cancelled) {
-                await writeOutput(textOutput(confirmedDml ? `${SUBMITTED_THEN_CANCELLED} Check the data before running it again.` : 'Query cancelled'));
+                // The daemon's answer is read: it can show the confirmed request was rejected before execution.
+                await writeOutput(textOutput(confirmedDml ? describeCancelledConfirmedError(error) : 'Query cancelled'));
                 return stopIfDml('an earlier DML cell was cancelled');
             }
             if (!ownsExecution()) return completed;
@@ -423,6 +440,7 @@ export class DataverseNotebookController implements vscode.Disposable {
             await writeOutputs([this.errorOutput(error), ...(confirmedDml && dmlMayHaveApplied(error) ? [textOutput(SUBMITTED_MAY_HAVE_APPLIED)] : [])]);
             return stopIfDml('an earlier DML cell failed');
         } finally {
+            entry.abort.signal.removeEventListener('abort', onAbort);
             if (this.activeExecutions.get(cellUri) === entry) this.activeExecutions.delete(cellUri);
             tokenDisposable.dispose();
             entry.cts.dispose();

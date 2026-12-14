@@ -233,9 +233,7 @@ public partial class RpcMethodHandler
 
         if (!result.Success)
         {
-            throw new RpcException(
-                ErrorCodes.Connection.EnvironmentNotFound,
-                result.ErrorMessage ?? $"Environment '{environment}' not found");
+            throw EnvSelectFailure(result, environment);
         }
 
         var resolved = result.Environment!;
