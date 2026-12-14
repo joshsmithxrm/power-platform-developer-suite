@@ -48,8 +48,8 @@ an incomplete checkout or a different origin, inspect and back up its
 contents before repairing it. The helper leaves those files in place.
 Subsequent `up` calls leave existing branches and worktrees alone. Check the
 branch inside the container before you work. For an ordinary contribution,
-start a feature branch from `origin/develop` after syncing. Run `./scripts/devcontainer.ps1 sync`
-to fetch the public PPDS origin from inside the container. Like the first
+start a feature branch from `origin/develop` after syncing. In another host terminal, run
+`./scripts/devcontainer.ps1 sync` to fetch the public PPDS origin from inside the container. Like the first
 clone, this needs network access. It leaves local branches, working files
 and stale tracking refs in place. The helper’s `rebase` targets `origin/main`.
 For a contribution to `develop`, use Git directly with the intended base.
@@ -62,15 +62,17 @@ To move a change between them, use a feature branch on a remote you trust.
 1. In the source checkout, check `git status`, stage the intended paths and
    review `git diff --cached` before committing. Check that the branch history
    contains only work you intend to share.
-2. Check the destination with `git remote get-url --push <remote>`.
+2. Check `git remote get-url --push --all <remote>`. Stop unless there is
+   exactly one intended, trusted push destination.
    Preview with `git push --dry-run <remote> HEAD:refs/heads/<new-branch>`.
    If the destination and commits are correct and you have permission, repeat
    without `--dry-run`. Use a new branch name. Stop on rejection.
+   Record the source commit ID with `git rev-parse HEAD`.
 3. In the other checkout, verify the remote, fetch that branch with
    `git fetch <remote> <new-branch>` and inspect `git log HEAD..FETCH_HEAD`
    and `git diff HEAD...FETCH_HEAD`. Check that `git rev-parse FETCH_HEAD`
-   matches the intended source commit. Review it in a fresh directory with
-   `git worktree add -b <new-local-branch> <new-directory> FETCH_HEAD`.
+   matches the recorded source commit ID. Review that ID in a new directory with
+   `git worktree add -b <new-local-branch> <new-directory> <commit-id>`.
    Keep the original branches and any local changes intact.
 
 Use your own authenticated remote only in a trusted checkout. If you do

@@ -96,12 +96,31 @@ function Initialize-Volumes {
 
 function Get-Worktrees {
     # A volume can contain work that has never existed on the host.
-    $list = 'for path in .worktrees/*; do ' +
-        '[ -d "$path" ] && [ ! -L "$path" ] && [ -f "$path/.git" ] || continue; ' +
+    $list = '[ ! -L .worktrees ] || exit 1; for path in .worktrees/*; do ' +
+        'case "$path" in *[[:cntrl:]]*) exit 1;; esac; ' +
+        '[ -d "$path" ] && [ ! -L "$path" ] && [ -f "$path/.git" ] && [ ! -L "$path/.git" ] || continue; ' +
         'printf "%s\n" "${path##*/}"; done'
     $names = devcontainer exec --workspace-folder $WorkspaceFolder sh -c $list
     if ($LASTEXITCODE -ne 0) { throw 'Could not list container worktrees.' }
-    if ($names) { $names }
+    if (-not $names) { return }
+
+    # The checkout and its linked worktrees must share the same refs.
+    $common = Get-ContainerGitDirectory '.'
+    foreach ($name in $names) {
+        $path = ".worktrees/$name"
+        if (-not [string]::Equals((Get-ContainerGitDirectory $path), $common, [StringComparison]::Ordinal)) {
+            throw 'Found a checkout that does not belong to the PPDS workspace.'
+        }
+        $name
+    }
+}
+
+function Get-ContainerGitDirectory([string]$Directory) {
+    $common = devcontainer exec --workspace-folder $WorkspaceFolder git -C $Directory rev-parse --path-format=absolute --git-common-dir
+    if ($LASTEXITCODE -ne 0 -or $common -isnot [string] -or -not $common.StartsWith('/')) {
+        throw 'Cannot verify the repository for a container worktree.'
+    }
+    return $common
 }
 
 function Select-WorkingDirectory {

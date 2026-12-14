@@ -192,6 +192,34 @@ def test_existing_workspace_preserves_container_only_worktree(tmp_path):
     assert (worktree / "changes").read_bytes() == b"uncommitted"
 
 
+@pytest.mark.parametrize("failure", ["other", "case", "unreadable"])
+@pytest.mark.parametrize("action", ["shell", "ppds", "rebase"])
+def test_unrelated_worktree_stops_before_use(tmp_path, failure, action):
+    checkout = tmp_path / "volume/.worktrees/volume only"
+    checkout.mkdir(parents=True)
+    (checkout / ".git").touch()
+    (tmp_path / "volume/ready").touch()
+    result = run_helper(tmp_path, action, fail=failure)
+    assert result.returncode != 0
+    assert ("Cannot verify" if failure == "unreadable" else "does not belong") in result.stderr
+    for marker in ("Build requested", "Fetch requested", "Selected volume only", "Rebasing"):
+        assert marker not in result.stdout
+
+
+@pytest.mark.parametrize("failure", ["stopped", "build", ""])
+def test_tui_from_volume_worktree(tmp_path, failure):
+    checkout = tmp_path / "volume/.worktrees/volume only"
+    checkout.mkdir(parents=True)
+    (checkout / ".git").touch()
+    (tmp_path / "volume/ready").touch()
+    result = run_helper(tmp_path, "ppds", fail=failure)
+    assert ("Bootstrap requested" in result.stdout) == (failure == "stopped")
+    assert "Build requested" in result.stdout, result.stderr
+    assert (result.returncode == 0) == (failure != "build"), result.stderr
+    assert ("TUI requested" in result.stdout) == (failure != "build")
+    assert "Fetch requested" not in result.stdout
+
+
 @pytest.mark.parametrize("action", ["send", "push", "dev-push"])
 def test_retired_commands_are_rejected_before_container_access(tmp_path, action):
     result = run_helper(tmp_path, action)

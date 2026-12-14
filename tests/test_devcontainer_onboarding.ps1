@@ -10,7 +10,7 @@ function docker {
     }
     $global:LASTEXITCODE = 0
     switch ($args[0]) {
-        'ps'      { 'existing' }
+        'ps'      { if ($env:FAIL_AT -ne 'stopped') { 'existing' } }
         'inspect' { '/workspaces/ppds'; $env:LEGACY_MOUNT }
         'run' {
             if ($env:LEGACY_MOUNT) { throw 'Must inspect before setup.' }
@@ -62,15 +62,34 @@ function devcontainer {
             if ($env:FAIL_AT -eq 'dirty') { ' M unsaved' }
             if ($env:FAIL_AT -eq 'untracked') { '?? new.txt' }
         }
-        'for path in .worktrees/*' {
+        '--git-common-dir' {
+            if ($args[-4] -ceq '.') { '/workspaces/ppds/.git'; return }
+            if ($args[-4] -cne '.worktrees/volume only') { throw 'Unexpected checkout.' }
+            switch ($env:FAIL_AT) {
+                'other' { '/workspaces/other/.git' }
+                'case' { '/workspaces/PPDS/.git' }
+                'unreadable' { $global:LASTEXITCODE = 1 }
+                default { '/workspaces/ppds/.git' }
+            }
+        }
+        '*for path in .worktrees/*' {
             # Execute only the listing with Bash builtins. No Git or Docker.
             Push-Location volume
             try { & $env:TEST_BASH --noprofile --norc -c $args[-1] }
             finally { Pop-Location }
         }
         '.worktrees/volume only' {
-            if ($args[-3] -ne 'cd "$1" && exec bash') { throw 'Expected a quoted worktree argument.' }
-            Write-Host 'Selected volume only'
+            switch ($args[-3]) {
+                'cd "$1" && exec bash' { Write-Host 'Selected volume only' }
+                'cd "$1" && dotnet build src/PPDS.Cli -f net10.0' {
+                    Write-Host 'Build requested'
+                    if ($env:FAIL_AT -eq 'build') { $global:LASTEXITCODE = 1 }
+                }
+                'cd "$1" && PPDS_FORCE_TUI=1 dotnet src/PPDS.Cli/bin/Debug/net10.0/ppds.dll' {
+                    Write-Host 'TUI requested'
+                }
+                default { throw 'Expected a quoted worktree argument.' }
+            }
         }
         default { throw "Unexpected container command: $args" }
     }
