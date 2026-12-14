@@ -131,7 +131,9 @@ the code to its new location. Category 7 has one narrow help-text exception.
    category excludes `.github/workflows/`.
 2. **Project rules, settings and hooks.** This covers everything under `.claude/`, plus `AGENTS.md`,
    `CLAUDE.md`, `CONTRIBUTING.md`, `docs/MERGE-POLICY.md`, `docs/MAINTAINER-SESSION-RULES.md`,
-   `docs/CONTRIBUTOR-LIFECYCLE.md` and `specs/test-gates.md`.
+   `docs/CONTRIBUTOR-LIFECYCLE.md`, `specs/test-gates.md`,
+   `docs/runbooks/release.md`, `docs/runbooks/docs-release.md` and
+   `docs/runbooks/dependency-review.md`.
 3. **Scripts that a workflow runs, or that decide what merges.** Today these are `scripts/ci/`,
    `scripts/dependabot/` and `scripts/docs-gen/`. A script in any other folder joins this category
    the day a workflow runs it.
@@ -233,7 +235,8 @@ runbook and changes whose runtime behaviour the reviewer wants to inspect.
 
 ## Grouped Dependabot PRs
 
-Use `scripts/dependabot/classify.py` on the complete PR. Check the result against
+Follow the [dependency review guide](runbooks/dependency-review.md) and run
+`scripts/dependabot/classify.py` on the complete PR. Check the result against
 the actual diff, notes and [maintainer-first categories](#maintainer-first).
 Apply the most conservative result across all members, including grouped and
 multi-package updates. A classification cannot waive a review or permit a merge.
