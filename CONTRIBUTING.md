@@ -198,8 +198,11 @@ npm run ext:test
 npm run ext:compile
 ```
 
-The `npm install` also turns on the [pre-commit hook](#the-optional-pre-commit-hook)
-for your clone. `npm run ext:compile` runs esbuild, which does not type-check. Run
+`npm run ext:lint` checks command metadata and runs ESLint. PPDS no longer
+configures Git hooks during extension setup. See [older installations](#older-installations)
+if an earlier install enabled a hook in your clone.
+
+`npm run ext:compile` runs esbuild, which does not type-check. Run
 `typecheck:all` too, or type errors reach CI (and users) unnoticed. CI also runs
 the end-to-end suite (`npm run ext:test:e2e`, which downloads VS Code) and an
 advisory dead-code check (`npm run dead-code --prefix src/PPDS.Extension`).
@@ -275,25 +278,28 @@ with an 80% target and a 5% threshold, so Codecov reports it as pass or fail. Gi
 `build-status` and `test-status`. Review Codecov results alongside them.
 `scripts/Test-NewCodeCoverage.ps1` gives a similar local view.
 
-## The optional pre-commit hook
+## Older installations
 
-`scripts/hooks/pre-commit` runs checks on what you have staged. It is not
-installed when you clone. Running `npm install --prefix src/PPDS.Extension` turns
-it on (the extension's `prepare` script sets `core.hooksPath`), or enable it yourself:
+The repository no longer ships a pre-commit hook. Run the [build and test
+commands](#build-and-test) for the components you change. If your team used
+the old helper to launch local scripts in `scripts/hooks/pre-commit.d`, arrange
+to run those scripts separately. Review them first.
 
-```bash
-git config core.hooksPath scripts/hooks
-```
+Older extension installs could set the repository's `core.hooksPath` to
+`scripts/hooks`, replacing a custom local path or masking inherited hooks.
+An old setting can still mask other hooks even after the helper is gone.
+Updating leaves existing settings in place. Installing from an older branch
+can set the path again. Check the values and their sources in the affected
+worktree with
+`git config --show-origin --show-scope --get-all core.hooksPath`. An unset key
+returns no value and exit status 1. Git can still use its default hooks directory.
 
-When any `.cs` or `.csproj` file is staged it runs `dotnet build PPDS.sln` and then
-the whole .NET unit suite, so such a commit takes a couple of minutes. When
-`.ts`, `.tsx` or `.js` files under `src/PPDS.Extension/` are staged it runs
-`typecheck:all`, ESLint and Vitest (skipped with a warning if the extension's
-`node_modules` is missing), and a staged `src/PPDS.Extension/package.json` has its
-contributions linted. A commit of other files, such as documentation, runs none of
-these. Skip it for one commit with
-`git commit --no-verify`, or turn it off with `git config --unset core.hooksPath`.
-CI runs the same checks either way.
+Keep intentional settings. If you recognize an unwanted entry from an old
+install in the repository config, back up that file first. Restore the prior
+path from a trusted record, or remove only that exact entry if you know there
+was no previous local value. Review the hooks that would take effect first.
+Local config can affect all linked worktrees. If the origin or prior path is
+unclear, check with whoever manages the hooks before editing anything.
 
 ## Making changes
 
