@@ -90,9 +90,11 @@ group on both branches. Manual runs of Test and TUI E2E Tests also get their own
 run for the same pull request in the same workflow can supersede an earlier run. A shared branch
 group could replace a pending push even with cancellation disabled.
 
-**Limits.** Path filters still apply. A push made while the previous push lacks successful Build
-and Test results runs all Build and Test suites. A pull request whose base moved after its event
-runs everything. Local tests check the wiring. Only hosted runs show how GitHub schedules the jobs.
+**Limits.** Path filters still apply. Build and Test classify each push independently. Each workflow
+runs its full suite unless it can verify both successful push runs for the previous tip when it checks.
+The two workflows may observe different results. For a pull request, each classifier compares the
+tested merge parents with the base and head from the event. A mismatch selects full coverage.
+Advancing the base later does not itself invalidate that comparison. Only hosted runs show scheduling.
 
 **Rollback.** In `test.yml`, set the `skip_bulk` input of `python-tests` to `false` and the `skip_bulk`
 output of `changes` to `'false'`, and update the contract tests and the workflow hash. All shards then
@@ -107,8 +109,9 @@ Dataverse call or cleanup, and declares no environment, action, cache or OIDC
 grant. It reports that no live tests ran; skipped or absent execution is never
 reported as passed. This is an explicit hold, not a replacement live test suite.
 
-Automatic Build/Test content is pinned to reviewed baselines: Build remains at R,
-while Test includes the approved .NET 10/read-only native and VSIX validation.
+The reviewed Build and Test hashes are in `REVIEWED_WORKFLOW_HASHES` in
+`tests/ci/test_integration_fixture_isolation.py`. Test includes the approved
+.NET 10 read-only native and VSIX validation.
 Their required aggregate names and fail-closed Test behavior are preserved.
 This transition changes no repository protection or credentials and does not
 implement a trusted issuer or approval protocol. A future live route requires
@@ -152,7 +155,7 @@ rules for decisions, triage and sessions are in
 | AC-03 | Integration subscribes only to input-free manual dispatch; PR, main push and all other automatic events cannot select the patched workflow. | `test_integration_subscribes_only_to_input_free_manual_dispatch`, `test_automatic_or_callable_trigger_mutants_are_rejected`, `test_manual_dispatch_input_mutant_is_rejected` | ✅ |
 | AC-04 | Manual dispatch has one bounded refusal job with no token scopes, environment, actions, checkout, credentials, executable inputs or live commands. | `test_integration_is_one_bounded_tokenless_refusal`, `test_unsafe_hold_mutants_are_rejected_without_execution`, `test_integration_hold_has_no_token_scopes_or_elevated_exception` | ✅ |
 | AC-05 | The actual refusal command fails and reports no tests ran; no skipped-as-passed aggregate or success placeholder remains. | `test_actual_refusal_bash_fails_and_reports_no_live_tests`, `test_unsafe_hold_mutants_are_rejected_without_execution` | ✅ |
-| AC-06 | Automatic Build/Test content matches the reviewed baselines (Build at R; Test with the approved .NET 10/read-only native and VSIX validation), while required aggregate names and fail-closed Test behavior are preserved. | `test_automatic_build_and_test_git_contents_match_reviewed_baselines`, `test_automatic_events_and_required_aggregate_names_are_preserved`, `test_suite_truth_table`, `test_classifier_must_succeed`, `test_needed_dotnet_cannot_unexpectedly_skip` | ✅ |
+| AC-06 | Automatic Build/Test content matches `REVIEWED_WORKFLOW_HASHES`, while required aggregate names and fail-closed Test behavior are preserved. | `test_automatic_build_and_test_git_contents_match_reviewed_baselines`, `test_automatic_events_and_required_aggregate_names_are_preserved`, `test_suite_truth_table`, `test_classifier_must_succeed`, `test_needed_dotnet_cannot_unexpectedly_skip` | ✅ |
 | AC-07 | The three shards run every test exactly once, and an incomplete, narrowed or unexpectedly skipping shard leaves no receipt. | `test_three_shards_run_every_test_exactly_once`, `test_a_run_that_is_not_the_ci_run_is_refused`, `test_a_shard_with_an_unexpected_skip_fails`, `test_a_module_that_skips_during_collection_is_refused`, `test_a_run_that_does_not_collect_tests_ci_leaves_no_receipt`, `test_the_real_differential_tests_are_in_the_expected_shards` | ✅ |
 | AC-08 | The Python gate and `test-status` reject a missing job, a missing or mismatched receipt, and a skip that was not selected. | `test_every_job_must_end_exactly_as_selected`, `test_a_tampered_partial_or_mismatched_receipt_is_rejected`, `test_python_suite_must_prove_that_it_ran_what_was_selected` | ✅ |
 | AC-09 | Only base code can leave out the bulk tests, only for listed paths on `develop`; an unknown path, an edit that is not plain, a file that only .NET tests read, path filter results that contradict the tested commit, and every failure of the proof select every suite. | `test_filter_results_that_contradict_the_tested_commit_are_full`, `test_the_step_rejects_filter_results_that_contradict_the_tested_commit`, `test_missing_or_malformed_filter_results_are_full`, `test_every_other_path_is_full`, `test_a_file_that_only_dotnet_tests_read_is_full`, `test_a_link_submodule_or_mode_change_is_full`, `test_pull_request_to_develop`, `test_the_step_never_runs_the_proposed_scripts`, `test_a_base_without_working_scripts_is_full`, `test_only_an_explicit_result_can_leave_work_out` | ✅ |
