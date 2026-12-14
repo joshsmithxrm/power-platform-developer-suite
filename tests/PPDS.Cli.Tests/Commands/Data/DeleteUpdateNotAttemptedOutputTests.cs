@@ -159,7 +159,7 @@ public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Delete_FaultLeavesRecordsUnanswered_ThenCancelAfterTheLastAnswer_IsNotReportedAsCancelled(bool json)
+    public async Task Delete_FaultLeavesRecordsUnanswered_CancelledWhileTheLastRequestIsInFlight_IsNotReportedAsCancelled(bool json)
     {
         // The only batch stops at its fault, leaving two records unanswered; the cancellation arrives while that answer
         // is on its way back, after the last batch was sent. The run was not cut short by the cancellation: it is
@@ -263,7 +263,7 @@ public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
 
     private void SetUpFilter(List<Guid> ids) =>
         _query.Setup(q => q.QueryIdsByFilterAsync("account", "statecode eq 0", It.IsAny<int?>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((IReadOnlyList<Guid>)ids);
+            .ReturnsAsync(ids);
 
     private Task<ServiceProvider> Provider(string? profile, string? environment, GlobalOptionValues options, CancellationToken ct)
     {

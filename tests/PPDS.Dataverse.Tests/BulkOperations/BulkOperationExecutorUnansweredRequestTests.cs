@@ -2,6 +2,7 @@ using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using PPDS.Dataverse.BulkOperations;
+using PPDS.Dataverse.Progress;
 using PPDS.Tests.Shared;
 using Xunit;
 
@@ -276,11 +277,11 @@ public class BulkOperationExecutorUnansweredRequestTests
     }
 
     /// <summary>
-    /// A cancellation that arrives after the last batch was answered did not cut anything short: records left
-    /// unanswered by a fault (ContinueOnError off) are not reported as cancelled.
+    /// A cancellation that arrives while the last request is in flight, and does not stop its answer, did not cut
+    /// anything short: records left unanswered by a fault (ContinueOnError off) are not reported as cancelled.
     /// </summary>
     [Fact]
-    public async Task FaultLeavesRecordsUnanswered_CancelledAfterTheLastAnswer_IsNotCancelled()
+    public async Task FaultLeavesRecordsUnanswered_CancelledWhileTheLastRequestIsInFlight_IsNotCancelled()
     {
         var fake = new FakeBulkDataverse();
         var ids = Ids(3);
@@ -298,6 +299,85 @@ public class BulkOperationExecutorUnansweredRequestTests
         cts.IsCancellationRequested.Should().BeTrue();
         result.NotAttemptedCount.Should().Be(2);
         result.WasCancelled.Should().BeFalse();
+    }
+
+    /// <summary>
+    /// A cancellation that arrives after the final answer was counted, but before the run returns, cut nothing short:
+    /// the counts stand and the run is not reported as cancelled, with or without records left unanswered by a fault.
+    /// </summary>
+    [Theory]
+    [InlineData(null, 6, 0, 0)]
+    [InlineData(4, 4, 1, 1)]
+    public async Task Sequential_CancelledAfterTheFinalAnswer_IsNotCancelled(
+        int? failingIndex, int succeeded, int failed, int noAnswer)
+    {
+        // Six ids in batches of three: [0,1,2] [3,4,5]. When id 4 fails, id 5 gets no answer.
+        var fake = new FakeBulkDataverse();
+        var ids = Ids(6);
+        if (failingIndex is { } index)
+        {
+            fake.FailingIds.Add(ids[index]);
+        }
+
+        using var cts = new CancellationTokenSource();
+        // The sequential executor reports after it has counted a batch's answer, so once every id was sent this is
+        // after the final answer.
+        var progress = new SynchronousProgress(() =>
+        {
+            if (SentDeleteCount(fake) == ids.Count)
+            {
+                cts.Cancel();
+            }
+        });
+
+        var result = await fake.CreateExecutor().DeleteMultipleAsync(
+            Entity, ids, DeleteOptions(batchSize: 3, continueOnError: false), progress: progress, cancellationToken: cts.Token);
+
+        cts.IsCancellationRequested.Should().BeTrue();
+        SentDeleteCount(fake).Should().Be(ids.Count);
+        fake.DeletedIds.Should().HaveCount(succeeded);
+        result.SuccessCount.Should().Be(succeeded);
+        result.FailureCount.Should().Be(failed);
+        result.NotAttemptedCount.Should().Be(noAnswer);
+        result.IsSuccess.Should().Be(failingIndex is null);
+        result.WasCancelled.Should().BeFalse("every batch was answered before the cancellation");
+    }
+
+    /// <summary>
+    /// A run cancelled before its second batch is answered counts as not attempted both the records that were sent
+    /// without getting an answer and the records that were never sent.
+    /// </summary>
+    [Fact]
+    public async Task Sequential_CancelledBeforeTheSecondAnswer_CountsSentAndUnsentRecordsAsNotAttempted()
+    {
+        var fake = new FakeBulkDataverse();
+        var ids = Ids(6);
+        using var cts = new CancellationTokenSource();
+        fake.BeforeAnswer = (_, attempt) =>
+        {
+            if (attempt == 2)
+            {
+                cts.Cancel();
+                throw new OperationCanceledException(cts.Token);
+            }
+
+            return Task.CompletedTask;
+        };
+
+        var result = await fake.CreateExecutor().DeleteMultipleAsync(
+            Entity, ids, DeleteOptions(batchSize: 2, continueOnError: false), cancellationToken: cts.Token);
+
+        // What the fake received in this run, not a rule about which batches must be sent.
+        var sent = SentDeleteCount(fake);
+        var unsent = ids.Count - sent;
+        sent.Should().Be(4);
+        unsent.Should().Be(2);
+        fake.DeletedIds.Should().Equal(ids.Take(2));
+        result.SuccessCount.Should().Be(2);
+        result.FailureCount.Should().Be(0);
+        result.NotAttemptedCount.Should().Be(sent - fake.DeletedIds.Count + unsent);
+        result.IsSuccess.Should().BeFalse();
+        result.WasCancelled.Should().BeTrue();
     }
 
     /// <summary>A parallel run that is cancelled throws, so it cannot report the unanswered batches as succeeded.</summary>
@@ -352,4 +432,18 @@ public class BulkOperationExecutorUnansweredRequestTests
     private static List<Guid> Ids(int count) => Enumerable.Range(0, count).Select(IdFor).ToList();
 
     private static Guid IdFor(int i) => new($"00000000-0000-0000-0000-{i + 1:D12}");
+
+    /// <summary>The number of standard deletes the fake received, answered or not.</summary>
+    private static int SentDeleteCount(FakeBulkDataverse fake) =>
+        fake.Requests.OfType<ExecuteMultipleRequest>().Sum(r => r.Requests.Count);
+
+    /// <summary>Runs its callback inside Report; Progress&lt;T&gt; would post it to the thread pool.</summary>
+    private sealed class SynchronousProgress : IProgress<ProgressSnapshot>
+    {
+        private readonly Action _onReport;
+
+        public SynchronousProgress(Action onReport) => _onReport = onReport;
+
+        public void Report(ProgressSnapshot value) => _onReport();
+    }
 }

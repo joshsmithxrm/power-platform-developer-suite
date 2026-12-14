@@ -2348,8 +2348,9 @@ public class SqlQueryServiceTests
         var ex = streaming
             ? await Assert.ThrowsAsync<PpdsException>(async () =>
             {
-                await foreach (var _ in service.ExecuteStreamingAsync(request))
+                await foreach (var chunk in service.ExecuteStreamingAsync(request))
                 {
+                    Assert.NotNull(chunk);
                 }
             })
             : await Assert.ThrowsAsync<PpdsException>(() => service.ExecuteAsync(request));

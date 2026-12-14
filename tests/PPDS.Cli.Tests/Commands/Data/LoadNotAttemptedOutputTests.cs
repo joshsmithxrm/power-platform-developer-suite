@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Xrm.Sdk;
@@ -128,6 +129,18 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
         }
     }
 
+    [Fact]
+    public void CaptureWriter_WriteAfterDispose_DoesNotThrow()
+    {
+        var writer = new CaptureWriter();
+        using (writer)
+        {
+            writer.Write("run");
+        }
+
+        Assert.Null(Record.Exception(() => writer.Write("late")));
+    }
+
     private static FakeBulkDataverse Fake(int parallelism)
     {
         var fake = new FakeBulkDataverse(parallelism);
@@ -156,9 +169,8 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
 
         var previousOut = Console.Out;
         var previousError = Console.Error;
-        // Not disposed: the command's Progress<T> callbacks run on the thread pool and may write after the run.
-        var stdout = new StringWriter();
-        var stderr = new StringWriter();
+        using var stdout = new CaptureWriter();
+        using var stderr = new CaptureWriter();
         try
         {
             Console.SetOut(stdout);
@@ -174,6 +186,41 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
         {
             Console.SetOut(previousOut);
             Console.SetError(previousError);
+        }
+    }
+
+    /// <summary>
+    /// Captures console text. Writes and snapshots take the same lock, and a write after disposal is harmless: the
+    /// command's Progress&lt;T&gt; callbacks run on the thread pool and may still write when the run is over.
+    /// </summary>
+    private sealed class CaptureWriter : TextWriter
+    {
+        private readonly StringBuilder _text = new();
+
+        public override Encoding Encoding => Encoding.Unicode;
+
+        public override void Write(char value)
+        {
+            lock (_text)
+            {
+                _text.Append(value);
+            }
+        }
+
+        public override void Write(string? value)
+        {
+            lock (_text)
+            {
+                _text.Append(value);
+            }
+        }
+
+        public override string ToString()
+        {
+            lock (_text)
+            {
+                return _text.ToString();
+            }
         }
     }
 
