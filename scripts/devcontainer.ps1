@@ -259,6 +259,7 @@ switch ($Command) {
         else {
             devcontainer exec --workspace-folder $WorkspaceFolder bash
         }
+        if ($LASTEXITCODE -ne 0) { throw "Container shell exited with code $LASTEXITCODE." }
     }
 
     'ppds' {
@@ -274,6 +275,7 @@ switch ($Command) {
 
         Write-Step 'Launching TUI...'
         devcontainer exec --workspace-folder $WorkspaceFolder bash -c 'cd "$1" && PPDS_FORCE_TUI=1 dotnet src/PPDS.Cli/bin/Debug/net10.0/ppds.dll' _ $workdir
+        if ($LASTEXITCODE -ne 0) { throw "Container TUI exited with code $LASTEXITCODE." }
     }
 
     'down' {

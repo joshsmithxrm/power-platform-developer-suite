@@ -301,6 +301,13 @@ def test_tui_from_volume_worktree(tmp_path, failure):
     assert "Fetch requested" not in result.stdout
 
 
+@pytest.mark.parametrize("action,target", [("shell", "root"), ("ppds", "volume only")])
+def test_launch_failure_is_reported_by_helper(tmp_path, action, target):
+    linked_checkout(tmp_path)
+    result = run_helper(tmp_path, action, target=target, fail="launch")
+    assert result.returncode != 0 and "exited with code 23" in result.stderr, result.stderr
+
+
 @pytest.mark.parametrize("action", ["send", "push", "rebase", "reset", "dev-push", "dev-reset"])
 def test_retired_commands_are_rejected_before_container_access(tmp_path, action):
     result = run_helper(tmp_path, action)

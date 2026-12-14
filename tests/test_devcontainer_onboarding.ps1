@@ -78,6 +78,10 @@ function devcontainer {
         if ($env:FAIL_AT -eq 'fetch') { $global:LASTEXITCODE = 1 }
         return
     }
+    if ($env:FAIL_AT -eq 'launch' -and ($args[-1] -eq 'bash' -or $args[-3] -like '*PPDS_FORCE_TUI*')) {
+        $global:LASTEXITCODE = 23
+        return
+    }
     switch -Wildcard ($args[-1]) {
         'origin' {
             if ($env:FAIL_AT -eq 'origin') { $global:LASTEXITCODE = 1 }
@@ -122,4 +126,7 @@ if ($env:TEST_ACTION -in @('dev-push', 'dev-reset')) {
     exit 0
 }
 & ./scripts/devcontainer.ps1 $env:TEST_ACTION $env:TEST_TARGET
-exit $LASTEXITCODE
+# The helper must signal a failure itself. Do not inherit a native command's
+# stale exit code when the script returns normally.
+if ($?) { exit 0 }
+exit 1
