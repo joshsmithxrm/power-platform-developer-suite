@@ -15,7 +15,7 @@ import {
 
 import { getNonce } from './webviewUtils.js';
 import { WebviewPanelBase } from './WebviewPanelBase.js';
-import { getEnvironmentPickerHtml, showContextPicker } from './environmentPicker.js';
+import { getEnvironmentPickerHtml } from './environmentPicker.js';
 import type { QueryPanelWebviewToHost, QueryPanelHostToWebview } from './webview/shared/message-types.js';
 import { assertNever } from './webview/shared/assert-never.js';
 
@@ -289,7 +289,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
                 }
                 break;
             case 'requestEnvironmentList': {
-                const env = await showContextPicker(this.daemon, this.profileName, this.environmentUrl);
+                const env = await this.pickContext(this.daemon);
                 if (env) {
                     const before = this.captureTarget();
                     this.profileName = env.profileName;

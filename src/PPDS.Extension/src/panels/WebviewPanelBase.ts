@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 import type { DaemonClient } from '../daemonClient.js';
 import { showErrorWithReport } from '../utils/errorNotify.js';
 
-import { showContextPicker } from './environmentPicker.js';
+import { type ContextPickerResult, showContextPicker } from './environmentPicker.js';
 
 /**
  * Base class for webview panels with safe messaging, lifecycle management,
@@ -27,6 +27,7 @@ export abstract class WebviewPanelBase<
     private readonly _abortController = new AbortController();
     private readonly _requestGenerations = new Map<string, number>();
     private _environmentEpoch = 0;
+    private _acceptedPicks = 0;
 
     // ── Shared environment state ──────────────────────────────────────
     protected environmentUrl: string | undefined;
@@ -238,11 +239,25 @@ export abstract class WebviewPanelBase<
     }
 
     /**
+     * Show the environment picker. Returns undefined when it was cancelled, or when the user
+     * accepted another choice in this panel while this one's manual URL was being saved: the most
+     * recently accepted choice wins, not the one whose save finishes last (#2076).
+     */
+    protected async pickContext(daemon: DaemonClient): Promise<ContextPickerResult | undefined> {
+        let superseded = (): boolean => false;
+        const result = await showContextPicker(daemon, this.profileName, this.environmentUrl, () => {
+            const pick = ++this._acceptedPicks;
+            superseded = (): boolean => pick !== this._acceptedPicks;
+        });
+        return superseded() ? undefined : result;
+    }
+
+    /**
      * Standard environment picker flow: pick → update state → config → title → data reload.
      * Called from subclass `handleMessage` when receiving 'requestEnvironmentList'.
      */
     protected async handleEnvironmentPickerClick(daemon: DaemonClient, panelId: number, multipleInstances: boolean): Promise<void> {
-        const result = await showContextPicker(daemon, this.profileName, this.environmentUrl);
+        const result = await this.pickContext(daemon);
         if (!result) return;
 
         // Invalidate in-flight loads now: the awaits below give them time to land on the new state.
