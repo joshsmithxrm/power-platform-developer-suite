@@ -1653,6 +1653,109 @@ describe('DataverseNotebookController DML safety', () => {
                 }
             });
 
+        const NOT_SHOWN = 'Details not shown: they may contain a URL with credentials, a query or a fragment.';
+        const NO_TARGETS = 'The daemon did not report which environments the statement could write to.';
+        const ECHOES = [
+            ['a Query.DmlBlocked refusal', 'close'], ['a Query.DmlBlocked refusal', 'shutdown'],
+            ['a row dmlError', 'close'], ['a row dmlError', 'shutdown'],
+        ] as const;
+        type EchoKind = typeof ECHOES[number][0];
+
+        const answerEchoing = (kind: EchoKind, text: string) => (held: Held): void => kind === 'a row dmlError'
+            ? held.resolve({ ...result(), success: false, affectedRows: 3, failedRows: 2, dmlError: text })
+            : held.reject(refused('Query.DmlBlocked', text, { dmlBlocked: true }));
+
+        /** Every complete message of `messagesAfter` when the daemon's text is shown as `shown`. */
+        function echoMessages(kind: EchoKind, how: 'close' | 'shutdown', shown: string, targets = NO_TARGETS): string[] {
+            const prefix = 'PPDS notebook closing.ppdsnb: ';
+            const bound = `Bound connection: Environment 0. ${targets}`;
+            const sent = `It was sent to Environment 0 (${A}); ${how === 'close' ? 'the notebook was closed' : 'the extension shut down'}`;
+            const note = shown.includes('<U+')
+                ? ' Some characters, such as those that are invisible, reorder text or form links, are shown as <U+XXXX>.' : '';
+            const answered = kind === 'a row dmlError'
+                ? `${prefix}The confirmed statement ran with failures. ${sent}, so its result is not shown. ${bound} `
+                    + `DML failed: 2 row(s) failed, 3 row(s) succeeded. ${shown} Check the data before running it again.${note}`
+                : `${prefix}The daemon rejected the confirmed statement before running it. ${sent}. ${bound} Daemon (Query.DmlBlocked): ${shown}${note}`;
+            const waiting = `${prefix}a confirmed statement sent to Environment 0 (${A}) was still waiting for the daemon when the extension shut down. `
+                + `The daemon stops with the extension, so the statement may have run fully, partly or not at all. ${bound} Check the data before running it again.`;
+            return how === 'close' ? [answered] : [waiting, answered];
+        }
+
+        it.each(ECHOES)('omits daemon text that echoes URL-valued labels, and keeps the outcome, code and counts, for %s (%s)', async (kind, how) => {
+            const source = 'https://source-user:source-pass@source.crm.dynamics.com/?q=source-query#source-fragment';
+            const target = 'target-user:target-pass@remote.crm.dynamics.com/?q=target-query#target-fragment';
+            // The wording of DmlSafetyGuard.CheckCrossEnvironmentDml, with both labels repeated in ordinary text.
+            const text = `Cross-environment DML is set to read-only. Source: [${source}], Target: [${target}]. `
+                + `Change cross_env_dml_policy to 'Prompt' or 'Allow' to enable. Row 7 from ${source} to ${target} was skipped; see ${source}.`;
+            const cases: [unknown, string][] = [
+                [undefined, NO_TARGETS],
+                [[{ label: source, url: PROD }], `${POSSIBLE}https://source.crm.dynamics.com (${PROD}).`],
+            ];
+            for (const [dmlTargets, targets] of cases) {
+                host.window.showWarningMessage.mockClear();
+                const messages = await messagesAfter(how, dmlTargets, answerEchoing(kind, text));
+                expect(messages).toEqual(echoMessages(kind, how, NOT_SHOWN, targets));
+                for (const message of messages) {
+                    for (const label of ['source', 'target']) {
+                        for (const part of ['user', 'pass', 'query', 'fragment']) expect(message).not.toContain(`${label}-${part}`);
+                    }
+                }
+            }
+        });
+
+        it.each([
+            'https://user:sentinel@label.crm.dynamics.com',
+            'https://label.crm.dynamics.com/?token=sentinel',
+            'https://label.crm.dynamics.com/#sentinel',
+            'user:sentinel@label.crm.dynamics.com',
+            'user:sentinel@',
+            'user:sentinel @label.crm.dynamics.com',
+            'user:sentinel\n@label.crm.dynamics.com',
+            'label.crm.dynamics.com/?token=sentinel',
+            'label.crm.dynamics.com#sentinel',
+            '?token=sentinel',
+            '#sentinel',
+            'https://user:sentinel@not a host/',
+            'https://user:sentinel @ label.crm.dynamics.com',
+            'https://label.crm.dynamics.com/? sentinel',
+            'https:\t//user:sentinel@label.crm.dynamics.com',
+            'ftp://user:12/sentinel@label.crm.dynamics.com',
+            'https%3A%2F%2Fuser%3Asentinel%40label.crm.dynamics.com',
+        ])('omits daemon text with the embedded and repeated URL-like label %j when no target list is known', async label => {
+            for (const [kind, how] of ECHOES) {
+                host.window.showWarningMessage.mockClear();
+                const messages = await messagesAfter(how, undefined, answerEchoing(kind, `Row 1 of [${label}] is locked; retry [${label}] later.`));
+                expect(messages).toEqual(echoMessages(kind, how, NOT_SHOWN));
+                for (const message of messages) expect(message).not.toContain('sentinel');
+            }
+        });
+
+        it.each([
+            ["Cross-environment DML is set to read-only. Source: [Dev #2], Target: [R&D @ Home]. Change cross_env_dml_policy to 'Prompt' or 'Allow' to enable."],
+            ['Source: [C# team], Target: [Ready?]. Is it locked?'],
+            ['Could not reach https://label.crm.dynamics.com/api/data/v9.2 (0x80040265): timeout 100%.'],
+            ['Row\tlocked, literal <U+0009>.', 'Row<U+0009>locked, literal <U+003C>U+0009>.'],
+            ['Row [d](https://label.crm.dynamics.com/d) locked.', 'Row [d]<U+0028>https://label.crm.dynamics.com/d) locked.'],
+        ])('keeps harmless daemon text: %j', async (text, shown = text) => {
+            for (const [kind, how] of ECHOES) {
+                host.window.showWarningMessage.mockClear();
+                expect(await messagesAfter(how, undefined, answerEchoing(kind, text))).toEqual(echoMessages(kind, how, shown));
+            }
+        });
+
+        it.each([
+            ['an error code', new ResponseError(-32000, 'It failed.', { code: 'user:sentinel@label' }), `Daemon (${NOT_SHOWN}): It failed.`],
+            ['a local error', new Error('connect https://user:sentinel@label.crm.dynamics.com failed'), `Error: ${NOT_SHOWN}`],
+        ])('omits a URL with credentials echoed in %s', async (_label, error, ending) => {
+            for (const how of ['close', 'shutdown'] as const) {
+                host.window.showWarningMessage.mockClear();
+                const messages = await messagesAfter(how, undefined, held => held.reject(error));
+                for (const message of messages) expect(message).not.toContain('sentinel');
+                expect(messages.at(-1)).toContain('records may already have been changed.');
+                expect(messages.at(-1)!.endsWith(` ${ending}`)).toBe(true);
+            }
+        });
+
         const EDGE_TARGETS = [
             { label: '\nPROD\t', url: `\t${PROD}\n` },
             { label: '\thttps://user:sentinel@remote.crm.dynamics.com\n', url: `\t${B}/?token=sentinel\n` },

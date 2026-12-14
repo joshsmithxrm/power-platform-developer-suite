@@ -347,6 +347,28 @@ function labelWithoutSecrets(label: string): string {
     return URL_LIKE_LABEL.test(label.trim()) ? urlWithoutSecrets(label) ?? 'name not shown' : label;
 }
 
+/** Shown instead of daemon text that may hold a URL's secrets. */
+const DETAILS_NOT_SHOWN = 'Details not shown: they may contain a URL with credentials, a query or a fragment.';
+
+/**
+ * `@`, `?` or `#` (or its percent-encoded form) placed as in a URL with or without its scheme. Those in
+ * "Dev #2", "C# team", "R&D @ Home" or "[Ready?]." are not: they stand apart or end a word.
+ */
+const URL_PART_IN_TEXT = /[^ ]@|@[^ ]|\?(?!["')\].,;:!?]{0,3}(?: |$))|[^ ]#(?!["')\].,;:!?]{0,3}(?: |$))|%(?:40|3F|23)/i;
+
+/**
+ * Daemon text, untrimmed, for a message shown after its cell is gone. It can echo an environment's label
+ * or URL anywhere, so text that may hold credentials, a query or a fragment is left out whole: where a
+ * malformed URL ends in free text is not known. After a scheme, any `@`, `?` or `#` counts.
+ */
+function reportString(value: unknown): string | undefined {
+    const text = originalString(value);
+    if (text === undefined) return undefined;
+    const scheme = text.search(/https?:|:\/\//i);
+    const unsafe = URL_PART_IN_TEXT.test(text) || (scheme >= 0 && /[@?#]/.test(text.slice(scheme)));
+    return unsafe ? DETAILS_NOT_SHOWN : text;
+}
+
 /** The connection a confirmed statement was sent on, for a message shown after its cell is gone. */
 export function describeBoundConnection(name: string, url: string, show: (text: string) => string): string {
     return `${show(labelWithoutSecrets(name))} (${show(urlWithoutSecrets(url) ?? 'URL not shown')})`;
@@ -459,7 +481,7 @@ export const CANCEL_PENDING_LOCAL = 'Cancelling…';
 
 /**
  * The daemon's code and message of an error, or the error's own message when it is not a daemon
- * answer: trimmed, or with `originalString` as received.
+ * answer: trimmed, or with `reportString` as received unless it may hold a URL's secrets.
  */
 function errorReason(error: unknown, read: (value: unknown) => string | undefined = optionalString): string {
     const message = read(error instanceof Error ? error.message : String(error)) ?? 'no message';
@@ -488,7 +510,7 @@ function refusedBeforeExecution(error: unknown): boolean {
  * (a pre-execution code or a safety-guard refusal) says so and nothing about changed records; any
  * other answer keeps "records may already have been changed". Both show the daemon's code and
  * message. `note` is added after the first sentence. `show` prepares the daemon's text for display and
- * gets it untrimmed; without `show` it is trimmed.
+ * gets it untrimmed, a code or message that may hold a URL's secrets left out; without `show` it is trimmed.
  * `cancelled` is false when the error arrived before any cancel, so no cancel is claimed.
  */
 export function describeCancelledConfirmedError(
@@ -498,7 +520,7 @@ export function describeCancelledConfirmedError(
     const first = dmlMayHaveApplied(error) && !refusedBeforeExecution(error)
         ? `${cancelled ? DML_SUBMITTED_THEN_CANCELLED : DML_SUBMITTED_THEN_FAILED}${extra} Check the data before running it again.`
         : `The daemon rejected the confirmed statement before running it.${extra}`;
-    return `${first}\n${show ? show(errorReason(error, originalString)) : errorReason(error)}`;
+    return `${first}\n${show ? show(errorReason(error, reportString)) : errorReason(error)}`;
 }
 
 /**
@@ -590,14 +612,14 @@ export interface DmlFailureContext {
  * Reads the additive response fields (`success: false`, `affectedRows`, `failedRows`,
  * `dmlError`), sent only by daemons that report DML outcomes. For a confirmed DML request it
  * also reads the one-row summary (`affected_rows`, `failed_rows`) every daemon returns; that
- * form carries no reason. `show` prepares the daemon's reason for display and gets it untrimmed;
- * without `show` it is trimmed.
+ * form carries no reason. `show` prepares the daemon's reason for display and gets it untrimmed, or
+ * left out when it may hold a URL's secrets; without `show` it is trimmed.
  */
 export function describeDmlFailure(
     result: QueryResultResponse, context: DmlFailureContext, show?: (text: string) => string,
 ): string | undefined {
     const counts = dmlCounts(result, context.confirmedDml);
-    const original = originalString(result.dmlError);
+    const original = show ? reportString(result.dmlError) : originalString(result.dmlError);
     const reason = original && show ? show(original) : original?.trim();
     const reportedFailure = result.success === false && (reason !== undefined || counts.failed !== undefined);
     const rowsFailed = counts.failed !== undefined && counts.failed > 0;
