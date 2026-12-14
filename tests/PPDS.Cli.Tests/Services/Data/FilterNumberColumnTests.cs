@@ -162,6 +162,76 @@ public class FilterNumberColumnTests
             .Should().Contain($"uses LIKE on the").And.Contain($"column '{column}'");
     }
 
+    [Theory]
+    [MemberData(nameof(EveryNumberColumn))]
+    public void Not_like_and_either_range_endpoint_are_refused_at_any_negation(string column, string _)
+    {
+        foreach (var filter in new[]
+                 {
+                     $"{column} NOT LIKE 'zq7%'", $"NOT ({column} LIKE 'zq7%')", $"NOT (NOT ({column} NOT LIKE 'zq7%'))",
+                 })
+        {
+            var act = () => Store(filter);
+
+            var ex = act.Should().Throw<PpdsException>(filter).Which;
+            ex.ErrorCode.Should().Be(ErrorCodes.Validation.InvalidValue);
+            ex.UserMessage.Should().Contain("uses LIKE on the").And.Contain($"column '{column}'")
+                .And.NotContain("zq7", "the pattern is not repeated");
+        }
+
+        foreach (var filter in new[]
+                 {
+                     $"{column} BETWEEN '+7' AND 10", $"{column} BETWEEN 1 AND '+7'",
+                     $"{column} NOT BETWEEN '+7' AND 10", $"NOT (NOT ({column} NOT BETWEEN 1 AND '+7'))",
+                 })
+        {
+            var act = () => Store(filter);
+
+            var ex = act.Should().Throw<PpdsException>(filter).Which;
+            ex.ErrorCode.Should().Be(ErrorCodes.Validation.InvalidValue);
+            ex.UserMessage.Should().Contain($"column '{column}' with '+7'");
+        }
+    }
+
+    /// <summary>The whole stored filter, so that the number check cannot change what an accepted filter stores.</summary>
+    [Theory]
+    [InlineData("numberofemployees = '1500'", """<condition attribute="numberofemployees" operator="eq" value="1500" />""")]
+    // The check is lexical: a value beyond the column's range is stored as typed.
+    [InlineData("versionnumber = '-99999999999999999999'", """<condition attribute="versionnumber" operator="eq" value="-99999999999999999999" />""")]
+    [InlineData("price < '-0.250'", """<condition attribute="price" operator="lt" value="-0.250" />""")]
+    [InlineData("ratio >= '1.5'", """<condition attribute="ratio" operator="ge" value="1.5" />""")]
+    [InlineData("revenue = '1.000'", """<condition attribute="revenue" operator="eq" value="1.000" />""")]
+    // Two values, not a decimal comma
+    [InlineData("numberofemployees IN (1,5)", """<condition attribute="numberofemployees" operator="in"><value>1</value><value>5</value></condition>""")]
+    [InlineData("price BETWEEN '0.50' AND 10", """<condition attribute="price" operator="between"><value>0.50</value><value>10</value></condition>""")]
+    [InlineData("revenue IS NULL", """<condition attribute="revenue" operator="null" />""")]
+    [InlineData("NOT (versionnumber IS NULL)", """<condition attribute="versionnumber" operator="not-null" />""")]
+    [InlineData("name = '+5'", """<condition attribute="name" operator="eq" value="+5" />""")]
+    [InlineData("name LIKE '+5%'", """<condition attribute="name" operator="like" value="+5%" />""")]
+    [InlineData("NOT (NOT (ratio <> '1.5'))", """<condition attribute="ratio" operator="ne" value="1.5" /><condition attribute="ratio" operator="not-null" />""")]
+    [InlineData("NOT (price = 1.5 OR NOT (revenue NOT BETWEEN '1' AND '2'))", """<condition attribute="price" operator="ne" value="1.5" /><condition attribute="price" operator="not-null" /><condition attribute="revenue" operator="not-between"><value>1</value><value>2</value></condition><condition attribute="revenue" operator="not-null" />""")]
+    public void Accepted_filter_is_stored_as_this_exact_xml(string filter, string conditions)
+    {
+        Store(filter).Should().Be($"<filter type=\"and\">{conditions}</filter>");
+    }
+
+    /// <summary>Refused by the translation itself, which has no column types: before connecting.</summary>
+    [Theory]
+    [InlineData("price = 1,5", "Query.ParseError")]
+    [InlineData("price = 1 000", "Query.ParseError")]
+    [InlineData("price BETWEEN 1,5 AND 10", "Query.ParseError")]
+    [InlineData("numberofemployees IN (1,5", "Query.ParseError")]
+    [InlineData("price = +5", "Validation.InvalidValue")]
+    [InlineData("name = +5", "Validation.InvalidValue")]
+    [InlineData("price = NULL", "Validation.InvalidValue")]
+    [InlineData("price IN (1, NULL)", "Validation.InvalidValue")]
+    public void Malformed_or_unsupported_syntax_is_refused_without_metadata(string filter, string errorCode)
+    {
+        var act = () => FilterTranspiler.TranspileToFetchXmlFilter("account", filter);
+
+        act.Should().Throw<PpdsException>().Which.ErrorCode.Should().Be(errorCode);
+    }
+
     [Fact]
     public void Number_like_text_on_a_text_column_is_still_stored_as_typed()
     {

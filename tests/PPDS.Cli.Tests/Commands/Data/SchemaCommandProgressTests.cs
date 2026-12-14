@@ -213,6 +213,72 @@ public class SchemaCommandProgressTests
         writer.VerifyNoOtherCalls();
     }
 
+    [Theory]
+    [InlineData("Integer", "new_amount = '1.5'", "compares the whole number column 'new_amount' with '1.5'", "for example new_amount = 1500. ")]
+    [InlineData("BigInt", "new_amount NOT IN (1, '+5')", "compares the big whole number column 'new_amount' with '+5'", "for example new_amount = 1500. ")]
+    [InlineData("Decimal", "new_amount BETWEEN '1,5' AND 10", "compares the decimal column 'new_amount' with '1,5'", "for example new_amount = 1500.25. ")]
+    [InlineData("Double", "NOT (new_amount LIKE 'zq7%')", "uses LIKE on the floating point column 'new_amount'", "for example new_amount >= 1500.25. ")]
+    [InlineData("Money", "new_amount LIKE 'zq7%'", "uses LIKE on the currency column 'new_amount'", "for example new_amount >= 1500.25. ")]
+    [InlineData("Money", "new_missing = 1", "names the column 'new_missing'", "ppds metadata attributes lead")]
+    public async Task A_refusal_on_the_last_of_three_tables_says_what_to_write_and_touches_nothing(
+        string type, string lastFilter, string refusal, string recovery)
+    {
+        var metadata = new Mock<IMetadataQueryService>();
+        metadata.Setup(m => m.GetAttributesAsync(It.IsAny<string>(), null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { Column("name", "String"), Column("new_amount", type) });
+        var (provider, generator, writer) = ServicesWithMetadata(metadata);
+        await using var _ = provider;
+        var reporter = new RecordingReporter();
+        var options = new SchemaGeneratorOptions
+        {
+            EntityFilters = new Dictionary<string, string>
+            {
+                ["account"] = FilterTranspiler.TranspileToFetchXmlFilter("account", "name = '+5'"),
+                ["contact"] = FilterTranspiler.TranspileToFetchXmlFilter("contact", "new_amount IN (1,5)"),
+                ["lead"] = FilterTranspiler.TranspileToFetchXmlFilter("lead", lastFilter),
+            },
+        };
+
+        var directory = Directory.CreateDirectory(
+            Path.Combine(Path.GetTempPath(), $"ppds-schema-filter-{Guid.NewGuid():N}"));
+        try
+        {
+            var existing = new FileInfo(Path.Combine(directory.FullName, "existing.xml"));
+            var missing = new FileInfo(Path.Combine(directory.FullName, "missing.xml"));
+            var bytes = new byte[] { 0xEF, 0xBB, 0xBF, (byte)'<', (byte)'a', (byte)'/', (byte)'>', 0x0D, 0x0A };
+            File.WriteAllBytes(existing.FullName, bytes);
+
+            foreach (var file in new[] { existing, missing })
+            {
+                metadata.Invocations.Clear();
+                var output = new Mock<IOutputWriter>();
+
+                var exit = await SchemaCommand.GenerateAndWriteAsync(
+                    provider, new List<string> { "account", "contact", "lead" }, file, options, output.Object,
+                    reporter, CancellationToken.None);
+
+                exit.Should().Be(3);
+                var error = output.Invocations.Should().ContainSingle().Which.Arguments[0]
+                    .Should().BeOfType<StructuredError>().Which;
+                error.Code.Should().Be("Validation.InvalidValue");
+                error.Target.Should().Be("--filter");
+                error.Message.Should().Contain("filter for 'lead'").And.Contain(refusal).And.Contain(recovery)
+                    .And.Contain("the schema file was not written").And.NotContain("zq7");
+                metadata.Invocations.Select(i => (string?)i.Arguments[0]).Should().Equal("account", "contact", "lead");
+            }
+
+            reporter.Messages.Should().BeEmpty();
+            generator.VerifyNoOtherCalls();
+            writer.VerifyNoOtherCalls();
+            directory.GetFiles().Select(f => f.Name).Should().Equal("existing.xml");
+            File.ReadAllBytes(existing.FullName).Should().Equal(bytes);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public async Task A_later_table_whose_columns_cannot_be_read_generates_and_writes_nothing()
     {
