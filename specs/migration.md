@@ -1076,7 +1076,33 @@ private static readonly Dictionary<string, string> MatchFields = new()
 | Time-zone independent | Date and time without a zone `yyyy-MM-ddTHH:mm:ss`, fractional seconds allowed |
 | Missing or unknown | No value; `IS [NOT] NULL` only |
 
-`LIKE` on a date and time column is refused. Values compared with every other column type are stored as typed.
+`LIKE` on a date and time column is refused. A value compared with a number column must be a number whose meaning does not depend on the number format of the user who runs the export (#2029), whatever the regional settings of the machine that runs `data schema`:
+
+| Column type | Accepted form |
+|-------------|---------------|
+| Whole number (Integer), big whole number (BigInt) | An optional `-`, then ASCII digits: `1500`, `-3`, `'1500'` |
+| Decimal, floating point (Double), currency (Money) | The same, optionally followed by `.` and digits: `1500`, `-3`, `1.5`, `'-0.25'` |
+
+The only sign is `-`: a leading plus is refused, quoted or not. Every value of an `IN` list and both ends of a `BETWEEN` must have the accepted form, also under `NOT`. `IS [NOT] NULL` is accepted on every number column. An accepted value is stored as typed, without its quotes.
+
+| Refused on a number column | Why |
+|----------------------------|-----|
+| `'+5'`, `'5-'`, `'−5'` (U+2212) | A sign other than a leading `-` |
+| `'1,5'`, `'1,000.5'`, `'1 000'`, `'1_000'` | A decimal comma, separator or space. `IN (1,5)` is accepted: it is a list of two values |
+| `.5`, `'5.'` | No digits before or after the `.` |
+| `1.5`, `1.0`, `'1.000'` on a whole-number column | A decimal point |
+| `'1e5'`, `'$5'`, `'0x10'`, `'١٥'`, `'NaN'` | Anything other than ASCII digits |
+| `LIKE '15%'`, `NOT LIKE '15%'` | A text pattern |
+
+Unquoted `= 1,5` and `= 1 000` do not parse, and unquoted `+5`, `1e5` and `$5` are not supported literals on any column; these are refused before connecting. Values compared with any column that is neither a number nor a date and time column are stored as typed, so `'+5'`, `'1,5'` and `LIKE '15%'` remain accepted on a text column.
+
+**Limits.** The check looks only at how the value is written. It does not check the column's range or precision, so Dataverse can still refuse an accepted value, and it does not interpret a value by any locale. It does not promise the same rules as #1912; parity with it is left to future work.
+
+**Refusal.** The number check needs the column types, so it runs after the metadata read and before the schema generator starts, generation progress is reported or the schema file is written. The command exits 3 with `Validation.InvalidValue` for `--filter`. The message names the table, the column, its type in words (such as "currency") and the accepted form with an example. It repeats a refused value, but for `LIKE` or `NOT LIKE` it names the `LIKE` operator and not the pattern. One refused filter stops the command, even when the filters of earlier tables pass; no file is created and an existing one is left unchanged. If a table's columns cannot be read, the filter is not accepted either: the command fails with `Query.ExecutionFailed` (exit 2).
+
+**Recovery.** Rewrite the value in the accepted form and run the command again: `'1,5'` as `1.5` if a decimal was meant, `'1 000'` as `1000`, `'+5'` as `5`. Replace `LIKE` on a number column with a comparison, `IN` or `BETWEEN`.
+
+**Compatibility.** Before #2029, values on number columns were stored as typed and `LIKE` was accepted on them. The quoted forms in the table above, unquoted `.5` and `5.`, unquoted `1.5` and `1.0` on a whole-number column, and `LIKE` and `NOT LIKE` are therefore refused where they used to be accepted. The check does not change the XML stored for a filter that is still accepted.
 
 ---
 
