@@ -19,7 +19,7 @@ The delegation can cover investigation, implementation, revisions, conflict reso
 
 Before each action, check the exact host repository, base branch, acting identity and active grant scope live. Never infer identity from a name, commit author or earlier session. If any of these is missing, unclear, expired, revoked or out of scope, hold that action only. The general rules then apply to it.
 
-For covered outcomes, the delegation replaces three general procedures: maintainer-first approval, repeated signoff on each new head, and public quotation of the approval. No further owner answer is required on any new head for the same covered outcome. This includes sensitive path categories, per-commit approval records, public quote requirements and the matching items in any general merge checklist.
+For covered outcomes, the delegation replaces maintainer-first approval and repeated signoff on each new head. Follow the limits below for the approval portion of each record. No further owner answer is required on any new head for the same covered outcome. This includes sensitive path categories, per-commit approval records and the matching items in any general merge checklist.
 
 Only procedural approval changes. Substantive decisions still belong to the owner. Existing holds, product decisions, narrower conditions, release controls and all nonconflicting rules stay in force.
 
@@ -98,8 +98,8 @@ a group:
   whose notes signal a breaking change stays his under the classifier's existing Group C rule. A
   reviewer who finds a breaking change the classifier did not detect treats the bump as Group C: its
   tier is not clear.
-  Every GitHub Actions bump stays his as well (category 9). The agent comments on the pull request with the group and the classifier's reason,
-  and puts it on the list of decisions waiting (D5).
+  Every GitHub Actions bump stays his as well (category 9). The agent comments on the pull request
+  with the group and the classifier's reason and waits for the maintainer's decision.
 
 A Dependabot pull request that falls in any maintainer-first category below is maintainer first,
 whatever its group.
@@ -193,15 +193,19 @@ not say whether a write happens or is confirmed.
     and makes every publication himself; no session runs them, even after his yes
     ([VERSIONING.md](VERSIONING.md#9-decisions-in-documents), rule 9.2).
 
-**How an agent asks.** The agent puts the pull request on the list of decisions waiting
-(D5 in [MAINTAINER-SESSION-RULES.md](MAINTAINER-SESSION-RULES.md)). It gives the pull request, its
-head commit, the category that applies and the review verdict. The answer is the maintainer's own
-words, or the maintainer merging it himself. D3 applies. The place of record for a go-first answer
-is the pull request's "Review record": the agent records the answer there, quoted and dated, before
-it merges, and the squash commit message carries that record. Because the merge is pinned to the
-reviewed commit, the answer is recorded for that head commit, and a new head commit has no recorded
-answer. After the answer, the agent merges under the same conditions as in
-[Agents merge](#agents-merge).
+**Approval for a specific head.** For an outcome covered by [Recovery delegation](#recovery-delegation),
+follow that section for approval and for the approval portion of each record. A new head for the
+same covered outcome needs fresh independent review of its exact SHA without further signoff.
+
+For a maintainer-first pull request outside that delegation, the maintainer may merge personally.
+An agent merging such a pull request must obtain the maintainer's explicit approval for that pull
+request and its exact reviewed head SHA. Include the applicable category and review verdict in the
+request. A new head in this case requires fresh review and approval. Before merging, the agent
+verifies the decision and records the approval date, outcome, category, review verdict and reviewed
+SHA in the pull request's "Review record". The squash message carries that record.
+
+Keep private communications out of both records. In either case, all [Agents merge](#agents-merge)
+checks still apply when an agent merges.
 
 ## Auto-Merge
 
