@@ -374,7 +374,11 @@ def manual_artifact_contract(workflow):
     triggers = workflow.get("on", workflow.get(True))
     assert triggers["workflow_dispatch"] == {}
     assert workflow["permissions"] == {"contents": "read"}
-    assert workflow["concurrency"]["group"] == "${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}"
+    assert workflow["concurrency"] == {
+        "group": "${{ github.event_name == 'pull_request' && format('test-pr-{0}', github.event.pull_request.number)"
+                 " || format('test-run-{0}', github.run_id) }}",
+        "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+    }
     jobs = workflow["jobs"]
     assert classifications(workflow, [], "workflow_dispatch") == {"code": False, "extraction": True, "python": True}
     assert extraction_routes(workflow, [], "workflow_dispatch") == {"single-file-extraction": 5, "vsix-artifacts": 4}
