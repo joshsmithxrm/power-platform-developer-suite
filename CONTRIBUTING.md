@@ -42,11 +42,17 @@ or `src/PPDS.Extension/` for extension-only work.
 For a dev container, install Docker and the Dev Container CLI, then run
 `./scripts/devcontainer.ps1 up` followed by `./scripts/devcontainer.ps1 shell`
 in PowerShell. The helper clones the default branch into a separate Docker
-volume on first use. Check the branch inside the container before you work.
+volume on first use. Use the helper before opening the container directly.
+It can retry an empty volume after a failed clone. If the volume contains
+an incomplete checkout or a different origin, inspect and back up its
+contents before repairing it. The helper leaves those files in place.
+Check the branch inside the container before you work.
 Setup restores the solution without requiring a host Git identity or a
 personal account. Configure your Git identity before committing.
 
-The workspace, NuGet cache and PPDS profile volumes persist across rebuilds.
+The container uses the fixed `vscode` user (UID and GID 1000) for its named
+volumes, independent of the host UID. Workspace, NuGet cache and PPDS
+profile volumes persist across rebuilds.
 Use them only with trusted code. Existing containers retain their original
 mounts. If the helper detects legacy personal mounts, save any work outside
 the volumes and rebuild the container with the updated configuration before

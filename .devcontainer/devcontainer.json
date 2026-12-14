@@ -11,6 +11,7 @@
     "source=ppds-auth-cache,target=/home/vscode/.ppds,type=volume"
   ],
   "remoteUser": "vscode",
+  "updateRemoteUserUID": false,
   "postCreateCommand": "bash /usr/local/share/ppds/setup.sh",
   "customizations": {
     "vscode": {

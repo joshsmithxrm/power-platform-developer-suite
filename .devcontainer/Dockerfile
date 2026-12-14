@@ -67,6 +67,8 @@ RUN apt-get clean && rm -rf /var/lib/apt/lists/*
 # Run the setup script shipped with this image, even on an existing volume.
 COPY setup.sh /usr/local/share/ppds/setup.sh
 RUN sed -i 's/\r$//' /usr/local/share/ppds/setup.sh && bash -n /usr/local/share/ppds/setup.sh
+# Named volume ownership is independent of the host account.
+RUN test "$(id -u vscode):$(id -g vscode)" = 1000:1000
 USER vscode
 
 # Set terminal and locale for TUI support (Terminal.Gui)

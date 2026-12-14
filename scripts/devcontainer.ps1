@@ -56,7 +56,12 @@ function Stop-Container {
 
 function Ensure-ContainerRunning {
     $id = docker ps -q --filter "label=devcontainer.local_folder=$WorkspaceFolder"
+    if ($LASTEXITCODE -ne 0) { throw 'Could not check the dev container.' }
+    if ($id -and (Get-WorkspaceState) -ne 'ready') {
+        throw 'The workspace is empty. Run ./scripts/devcontainer.ps1 up first.'
+    }
     if (-not $id) {
+        $null = Initialize-Volumes
         Write-Step 'Container not running, starting it...'
         devcontainer up --workspace-folder $WorkspaceFolder | Out-Null
         if ($LASTEXITCODE -ne 0) {
@@ -66,71 +71,42 @@ function Ensure-ContainerRunning {
     }
 }
 
-function Ensure-WorkspaceVolume {
-    # Create volume if it doesn't exist
-    $volExists = docker volume ls -q --filter "name=^${WorkspaceVolume}$"
-    if (-not $volExists) {
-        Write-Step "Creating workspace volume ($WorkspaceVolume)..."
-        docker volume create $WorkspaceVolume | Out-Null
+function Get-WorkspaceState {
+    # Use the host bootstrap, never a script from the volume being checked.
+    $setup = (Get-Content -Raw -LiteralPath (Join-Path $WorkspaceFolder '.devcontainer/setup.sh')).Replace("`r", '')
+    $state = docker run --rm --network none --user 1000:1000 --entrypoint sh `
+        -v "${WorkspaceVolume}:/workspace:ro" -w /workspace alpine/git -c $setup setup.sh --inspect
+    if ($LASTEXITCODE -ne 0 -or $state -isnot [string] -or $state -notin @('empty', 'ready')) {
+        throw 'Unrecognized or incomplete PPDS workspace. Inspect and back up the volume before retrying. No checkout was replaced.'
+    }
+    return $state
+}
 
-        # Clone repo into the volume (always clone default branch, switch later inside container)
-        Write-Step "Cloning repo into volume..."
-        docker run --rm -v "${WorkspaceVolume}:/workspace" alpine/git clone $RepoUrl /workspace
-        if ($LASTEXITCODE -ne 0) { throw 'Workspace clone failed. Inspect the preserved volume before retrying.' }
-        # Fix ownership — alpine/git runs as root, devcontainer runs as vscode (uid 1000)
-        docker run --rm -v "${WorkspaceVolume}:/workspace" alpine chown -R 1000:1000 /workspace
+function Initialize-Volumes {
+    # Docker creates missing named volumes when mounted. Only clone into an empty one.
+    $empty = (Get-WorkspaceState) -eq 'empty'
+    if ($empty) {
+        Write-Step 'Preparing an empty workspace...'
+        docker run --rm -v "${WorkspaceVolume}:/workspace" alpine chown 1000:1000 /workspace
         if ($LASTEXITCODE -ne 0) { throw 'Workspace ownership setup failed. The volume was preserved.' }
-        Write-Ok 'Workspace volume ready.'
+        docker run --rm --user 1000:1000 -e HOME=/tmp -v "${WorkspaceVolume}:/workspace" alpine/git clone $RepoUrl /workspace | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw 'Workspace clone failed. Inspect the preserved volume before retrying.' }
+        if ((Get-WorkspaceState) -ne 'ready') { throw 'Workspace is still empty after cloning.' }
     }
-    else {
-        Write-Ok 'Workspace volume exists.'
-    }
+
+    docker run --rm -v "${NugetVolume}:/nuget" -v "${AuthVolume}:/auth" alpine chown 1000:1000 /nuget /auth
+    if ($LASTEXITCODE -ne 0) { throw 'Cache ownership setup failed. Check the NuGet and PPDS profile volumes.' }
+    return $empty
 }
 
 function Get-Worktrees {
-    # The host is the source of truth for which worktrees should exist.
-    # The container volume may have stale worktree directories from previous sessions.
-    # Strategy: get host worktree names, then clean up any container directories not on that list.
-
-    # 1. Get worktree names the HOST knows about
-    $hostWorktreeNames = @()
-    $hostRaw = git -C $WorkspaceFolder worktree list --porcelain 2>$null
-    if ($LASTEXITCODE -ne 0) {
-        Write-Warn "git worktree list failed — skipping stale worktree cleanup"
-        # Fall back to just listing container directories without cleanup
-        $containerRaw = devcontainer exec --workspace-folder $WorkspaceFolder sh -c 'ls -d .worktrees/*/ 2>/dev/null' 2>$null
-        if ($containerRaw) {
-            $containerRaw -split "`n" | ForEach-Object { ($_.Trim() -replace '/$','') -replace '^\.worktrees/','' } | Where-Object { $_ }
-        }
-        return
-    }
-    if ($hostRaw) {
-        $hostRaw -split "`n" | ForEach-Object {
-            if ($_ -match '\.worktrees[/\\]([^\s]+)') {
-                $hostWorktreeNames += $Matches[1]
-            }
-        }
-    }
-
-    # 2. Get worktree directories that exist in the CONTAINER
-    $containerRaw = devcontainer exec --workspace-folder $WorkspaceFolder sh -c 'ls -d .worktrees/*/ 2>/dev/null' 2>$null
-    if (-not $containerRaw) { return }
-
-    $containerDirs = $containerRaw -split "`n" | ForEach-Object {
-        ($_.Trim() -replace '/$','') -replace '^\.worktrees/',''
-    } | Where-Object { $_ }
-
-    # 3. Clean up container worktrees not tracked by host, return valid ones
-    foreach ($dir in $containerDirs) {
-        if ($hostWorktreeNames -contains $dir) {
-            $dir
-        } else {
-            Write-Warn "Removing stale container worktree: .worktrees/$dir"
-            devcontainer exec --workspace-folder $WorkspaceFolder git worktree remove --force ".worktrees/$dir" 2>$null | Out-Null
-            # If git worktree remove fails (already orphaned), force-delete the directory
-            devcontainer exec --workspace-folder $WorkspaceFolder sh -c "test -d .worktrees/$dir && rm -rf .worktrees/$dir" 2>$null | Out-Null
-        }
-    }
+    # A volume can contain work that has never existed on the host.
+    $list = 'for path in .worktrees/*; do ' +
+        '[ -d "$path" ] && [ ! -L "$path" ] && [ -f "$path/.git" ] || continue; ' +
+        'printf "%s\n" "${path##*/}"; done'
+    $names = devcontainer exec --workspace-folder $WorkspaceFolder sh -c $list
+    if ($LASTEXITCODE -ne 0) { throw 'Could not list container worktrees.' }
+    if ($names) { $names }
 }
 
 function Select-WorkingDirectory {
@@ -138,16 +114,15 @@ function Select-WorkingDirectory {
 
     $worktrees = @(Get-Worktrees)
 
-    # No worktrees — use repo root
-    if ($worktrees.Count -eq 0) { return $null }
-
     # Target specified directly — validate and use it
     if ($Target) {
         if ($Target -eq 'main' -or $Target -eq 'root') { return $null }
-        if ($worktrees -contains $Target) { return ".worktrees/$Target" }
+        if ($worktrees -ccontains $Target) { return ".worktrees/$Target" }
         Write-Err "Worktree '$Target' not found. Available: $($worktrees -join ', ')"
         exit 1
     }
+
+    if ($worktrees.Count -eq 0) { return $null }
 
     # Get main branch name from container
     $mainBranch = devcontainer exec --workspace-folder $WorkspaceFolder git branch --show-current 2>$null
@@ -202,7 +177,7 @@ function Sync-ContainerFromOrigin {
 
     # Bundle all origin refs
     Write-Step "Bundling $($originRefs.Count) refs from origin..."
-    $bundlePath = Join-Path $env:TEMP 'ppds-sync.bundle'
+    $bundlePath = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
     git -C $WorkspaceFolder bundle create $bundlePath @originRefs
     if ($LASTEXITCODE -ne 0) {
         Write-Err 'Failed to create bundle.'
@@ -212,7 +187,9 @@ function Sync-ContainerFromOrigin {
 
     # Send bundle to container
     docker cp $bundlePath "${containerId}:/tmp/sync.bundle" | Out-Null
-    Remove-Item $bundlePath -ErrorAction SilentlyContinue
+    $copyStatus = $LASTEXITCODE
+    Remove-Item -LiteralPath $bundlePath -ErrorAction SilentlyContinue
+    if ($copyStatus -ne 0) { throw 'Could not copy the sync bundle. Container refs are unchanged.' }
 
     # Container: clear stale origin refs and fetch fresh ones from bundle
     # Clearing first ensures pruning — refs deleted on origin get removed
@@ -229,7 +206,7 @@ function Sync-ContainerFromOrigin {
     Write-Ok "Updated remote tracking refs ($refCount refs synced)."
 
     # Fast-forward main if the main checkout is clean and on main
-    $currentBranch = (devcontainer exec --workspace-folder $WorkspaceFolder git branch --show-current 2>$null).Trim()
+    $currentBranch = devcontainer exec --workspace-folder $WorkspaceFolder git branch --show-current 2>$null
     if ($currentBranch -ne 'main') {
         Write-Step 'Main checkout is not on main — skipping fast-forward.'
     }
@@ -262,13 +239,13 @@ function Sync-ContainerFromOrigin {
         Write-Host ''
         Write-Host '  Worktree status:' -ForegroundColor Yellow
         foreach ($wt in $worktrees) {
-            $branch = (devcontainer exec --workspace-folder $WorkspaceFolder bash -c "cd .worktrees/$wt && git branch --show-current" 2>$null).Trim()
+            $branch = (devcontainer exec --workspace-folder $WorkspaceFolder git -C ".worktrees/$wt" branch --show-current 2>$null)
             if (-not $branch) {
                 $padWt = $wt.PadRight(20)
                 Write-Host "    $padWt (detached HEAD)" -ForegroundColor DarkYellow
                 continue
             }
-            devcontainer exec --workspace-folder $WorkspaceFolder bash -c "cd .worktrees/$wt && git rev-parse origin/$branch" 2>$null | Out-Null
+            devcontainer exec --workspace-folder $WorkspaceFolder git -C ".worktrees/$wt" rev-parse "origin/$branch" 2>$null | Out-Null
             if ($LASTEXITCODE -ne 0) {
                 $padWt = $wt.PadRight(20)
                 $padBranch = $branch.PadRight(25)
@@ -276,8 +253,8 @@ function Sync-ContainerFromOrigin {
                 Write-Host "branch deleted on origin" -ForegroundColor Red
                 continue
             }
-            $ahead = (devcontainer exec --workspace-folder $WorkspaceFolder bash -c "cd .worktrees/$wt && git rev-list --count origin/${branch}..HEAD" 2>$null).Trim()
-            $behind = (devcontainer exec --workspace-folder $WorkspaceFolder bash -c "cd .worktrees/$wt && git rev-list --count HEAD..origin/${branch}" 2>$null).Trim()
+            $ahead = (devcontainer exec --workspace-folder $WorkspaceFolder git -C ".worktrees/$wt" rev-list --count "origin/${branch}..HEAD" 2>$null).Trim()
+            $behind = (devcontainer exec --workspace-folder $WorkspaceFolder git -C ".worktrees/$wt" rev-list --count "HEAD..origin/${branch}" 2>$null).Trim()
             $padWt = $wt.PadRight(20)
             $padBranch = $branch.PadRight(25)
             Write-Host "    $padWt $padBranch ${ahead} ahead, ${behind} behind" -ForegroundColor White
@@ -306,17 +283,7 @@ if ($Command -notin @('help', 'status', 'down', 'reset')) {
 
 switch ($Command) {
     'up' {
-        $freshClone = -not (docker volume ls -q --filter "name=^${WorkspaceVolume}$")
-        Ensure-WorkspaceVolume
-
-        # Ensure cache volumes exist with correct ownership (Docker creates as root)
-        foreach ($vol in @($NugetVolume, $AuthVolume)) {
-            $exists = docker volume ls -q --filter "name=^${vol}$"
-            if (-not $exists) {
-                docker volume create $vol | Out-Null
-            }
-        }
-        docker run --rm -v "${NugetVolume}:/nuget" -v "${AuthVolume}:/auth" alpine sh -c "chown -R 1000:1000 /nuget /auth"
+        $freshClone = Initialize-Volumes
 
         Write-Step 'Building and starting devcontainer...'
         devcontainer up --workspace-folder $WorkspaceFolder
@@ -326,23 +293,8 @@ switch ($Command) {
                 Sync-ContainerFromOrigin
             }
 
-            # Repair host worktrees — fix .git files that have container Linux paths
+            # Existing directories and worktree metadata belong to the user.
             $hostWtDir = Join-Path $WorkspaceFolder '.worktrees'
-            if (Test-Path $hostWtDir) {
-                $hostWorktrees = Get-ChildItem -Directory $hostWtDir | Select-Object -ExpandProperty Name
-                foreach ($wt in $hostWorktrees) {
-                    $wtGitFile = Join-Path $hostWtDir $wt '.git'
-                    if (Test-Path $wtGitFile) {
-                        $gitdir = (Get-Content $wtGitFile -Raw).Trim()
-                        if ($gitdir -match '^gitdir:\s*/workspaces/') {
-                            $correctPath = Join-Path $WorkspaceFolder ".git/worktrees/$wt"
-                            Write-Step "Repairing worktree '$wt' .git file (was container Linux path)..."
-                            Set-Content -Path $wtGitFile -Value "gitdir: $($correctPath -replace '\\','/')" -NoNewline
-                        }
-                    }
-                }
-            }
-
             # Recreate worktrees from host into the volume
             if (Test-Path $hostWtDir) {
                 $hostWorktrees = Get-ChildItem -Directory $hostWtDir | Select-Object -ExpandProperty Name
@@ -350,8 +302,8 @@ switch ($Command) {
                     $branch = git -C (Join-Path $hostWtDir $wt) branch --show-current 2>$null
                     if (-not $branch) { $branch = $wt }
                     # Check if worktree already exists in container
-                    $exists = devcontainer exec --workspace-folder $WorkspaceFolder sh -c "test -d .worktrees/$wt && echo yes" 2>$null
-                    if ($exists -ne 'yes') {
+                    devcontainer exec --workspace-folder $WorkspaceFolder test -e ".worktrees/$wt"
+                    if ($LASTEXITCODE -eq 1) {
                         Write-Step "Creating worktree: $wt ($branch)..."
                         devcontainer exec --workspace-folder $WorkspaceFolder git worktree add ".worktrees/$wt" $branch 2>$null
                         if ($LASTEXITCODE -eq 0) {
@@ -360,21 +312,6 @@ switch ($Command) {
                         else {
                             Write-Err "Failed to create worktree $wt — branch '$branch' may not exist on remote"
                         }
-                    }
-                }
-            }
-
-            # Repair container worktrees — fix .git files that have Windows host paths
-            $containerWsFolder = (devcontainer exec --workspace-folder $WorkspaceFolder sh -c 'pwd' 2>$null).Trim()
-            $containerWorktrees = devcontainer exec --workspace-folder $WorkspaceFolder sh -c 'ls -d .worktrees/*/ 2>/dev/null' 2>$null
-            if ($containerWorktrees) {
-                $containerWorktrees -split "`n" | ForEach-Object { ($_.Trim() -replace '/$','') } | Where-Object { $_ } | ForEach-Object {
-                    $wtPath = $_
-                    $wtName = $wtPath -replace '^\.worktrees/',''
-                    $gitdir = devcontainer exec --workspace-folder $WorkspaceFolder sh -c "cat $wtPath/.git 2>/dev/null" 2>$null
-                    if ($gitdir -and $gitdir -match '[A-Z]:[\\/]') {
-                        Write-Step "Repairing container worktree '$wtName' .git file (was Windows host path)..."
-                        devcontainer exec --workspace-folder $WorkspaceFolder sh -c "echo 'gitdir: $containerWsFolder/.git/worktrees/$wtName' > $wtPath/.git"
                     }
                 }
             }
@@ -393,7 +330,7 @@ switch ($Command) {
         Ensure-ContainerRunning
         $subdir = Select-WorkingDirectory -Target $Target
         if ($subdir) {
-            devcontainer exec --workspace-folder $WorkspaceFolder bash -c "cd $subdir && exec bash"
+            devcontainer exec --workspace-folder $WorkspaceFolder bash -c 'cd "$1" && exec bash' _ $subdir
         }
         else {
             devcontainer exec --workspace-folder $WorkspaceFolder bash
@@ -493,7 +430,7 @@ switch ($Command) {
 
         # Copy bundle from container to host
         $containerId = (docker ps -q --filter "label=devcontainer.local_folder=$WorkspaceFolder").Trim()
-        $tempBundle = Join-Path $env:TEMP 'ppds-push.bundle'
+        $tempBundle = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
         docker cp "${containerId}:/tmp/push.bundle" $tempBundle | Out-Null
         if ($LASTEXITCODE -ne 0) {
             Write-Err 'Failed to copy bundle from container.'
@@ -553,7 +490,7 @@ switch ($Command) {
         if ($wtPath) {
             $wtDirty = (git -C $wtPath status --porcelain 2>$null)
             if ($wtDirty) {
-                Write-Warn "Host worktree at '$wtPath' has uncommitted changes — skipping reset. Run 'git -C $wtPath reset --hard origin/${branch}' manually."
+                Write-Warning "Host worktree at '$wtPath' has uncommitted changes — skipping reset. Run 'git -C $wtPath reset --hard origin/${branch}' manually."
             }
             else {
                 git -C $wtPath reset --hard "origin/${branch}" 2>$null | Out-Null

@@ -2,6 +2,38 @@
 # PPDS devcontainer post-create setup
 set -e
 
+# The launcher runs the same check with a read-only mount before reusing
+# a volume. Keep the probe compatible with the Alpine image's /bin/sh.
+workspace_state() {
+    if [ -d .git ] && [ ! -L .git ] && [ -f PPDS.sln ] && [ ! -L PPDS.sln ] &&
+       git -c safe.directory="$PWD" rev-parse --verify 'HEAD^{commit}' >/dev/null 2>&1 &&
+       git -c safe.directory="$PWD" ls-files --error-unmatch PPDS.sln >/dev/null 2>&1 &&
+       [ "$(git -c safe.directory="$PWD" config --local --get remote.origin.url)" = \
+         "https://github.com/joshsmithxrm/power-platform-developer-suite.git" ]; then
+        echo ready
+    elif [ -r . ] && [ -x . ]; then
+        for path in .[!.]* ..?* *; do
+            if [ -e "$path" ] || [ -L "$path" ]; then
+                echo unknown
+                return
+            fi
+        done
+        echo empty
+    else
+        echo unknown
+    fi
+}
+
+state=$(workspace_state)
+if [ "${1:-}" = --inspect ]; then
+    echo "$state"
+    exit 0
+fi
+if [ "$state" != ready ]; then
+    echo "Expected a PPDS checkout. Inspect and back up any existing files, then run ./scripts/devcontainer.ps1 up from the host." >&2
+    exit 1
+fi
+
 # Trust only the mounted workspace and its existing worktrees.
 git config --global --add safe.directory "$PWD"
 for wt_dir in .worktrees/*/; do

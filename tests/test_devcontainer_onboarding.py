@@ -11,12 +11,31 @@ from hang_bound import CHILD_PROCESS_HANG_BOUND_SECONDS
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTAINER = ROOT / ".devcontainer"
-BASH = Path("C:/Program Files/Git/bin/bash.exe") if os.name == "nt" else Path("/bin/bash")
+
+
+def bash_path():
+    if os.name == "nt":
+        # The first bash on PATH can be the Windows WSL launcher.
+        roots = [Path(os.environ[k]) / "Git" for k in ("ProgramFiles", "ProgramW6432", "ProgramFiles(x86)")
+                 if os.environ.get(k)]
+        if local := os.environ.get("LOCALAPPDATA"):
+            roots.append(Path(local) / "Programs/Git")
+        for name in ("git.exe", "bash.exe"):
+            if found := shutil.which(name):
+                roots.extend(Path(found).resolve().parents)
+        for root in roots:
+            if (root / "usr/bin/bash.exe").is_file():
+                launcher = root / "bin/bash.exe"
+                return launcher if launcher.exists() else root / "usr/bin/bash.exe"
+    elif found := shutil.which("bash"):
+        return Path(found)
+    pytest.fail("These tests need Bash (Git Bash on Windows).")
 
 
 def test_container_needs_no_host_files_or_personal_tools():
     config = json.loads((CONTAINER / "devcontainer.json").read_text(encoding="utf-8"))
     assert config["remoteUser"] == "vscode"
+    assert config["updateRemoteUserUID"] is False
     assert config["workspaceFolder"] == "/workspaces/ppds"
     assert config["workspaceMount"] == "source=ppds-workspace,target=/workspaces/ppds,type=volume"
     assert set(config["mounts"]) == {
@@ -27,6 +46,7 @@ def test_container_needs_no_host_files_or_personal_tools():
     context = CONTAINER / config["build"]["context"]
     assert (context / "setup.sh").resolve() == (CONTAINER / "setup.sh").resolve()
     image = (CONTAINER / config["build"]["dockerfile"]).read_text(encoding="utf-8")
+    assert 'test "$(id -u vscode):$(id -g vscode)" = 1000:1000' in image
     assert "COPY setup.sh /usr/local/share/ppds/setup.sh" in image
     assert config["postCreateCommand"] == "bash /usr/local/share/ppds/setup.sh"
     assert [line for line in image.splitlines() if line.startswith("USER ")][-1] == "USER vscode"
@@ -37,18 +57,28 @@ def test_container_needs_no_host_files_or_personal_tools():
         helper = (ROOT / "scripts" / script).read_text(encoding="utf-8").lower()
         for marker in ("ppds-claude-", "--dangerously-skip-permissions", "'claude'"):
             assert marker not in helper
+    launcher = (ROOT / "scripts/devcontainer.ps1").read_text(encoding="utf-8")
+    assert "$env:TEMP" not in launcher
+    assert launcher.count("[IO.Path]::GetTempPath()") == 2
 
 
-@pytest.mark.parametrize("restore_status", [0, 17])
-def test_setup_from_fresh_home(tmp_path, restore_status):
+def run_setup(tmp_path, *args, status=0, bad_git=""):
     home = tmp_path / "home"
-    home.mkdir()
-    (tmp_path / "PPDS.sln").touch()
-    # Empty PATH and Bash functions let us verify the exact requests without
-    # invoking Git, contacting a feed or changing ownership on the host.
+    home.mkdir(exist_ok=True)
+    workspace = tmp_path / "volume"
+    workspace.mkdir(exist_ok=True)
     harness = r"""
-export HOME="$PWD/home" PATH="$PWD/home"
+export PATH="$HOME"
 git() {
+    if [[ $1 == -c ]]; then
+        [[ $3 != "$BAD_GIT" ]] || return 1
+        case $3 in
+            rev-parse|ls-files) return 0 ;;
+            config) echo https://github.com/joshsmithxrm/power-platform-developer-suite.git ;;
+            *) exit 89 ;;
+        esac
+        return
+    fi
     [[ $# == 5 && $1 == config && $2 == --global && $3 == --add &&
        $4 == safe.directory && $5 == "$PWD" ]] || exit 90
     echo workspace
@@ -59,63 +89,103 @@ dotnet() {
     return "$RESTORE_STATUS"
 }
 id() { echo 1000; }
-source "$1"
+source "$@"
 """
-    env = {"HOME": str(home), "RESTORE_STATUS": str(restore_status)}
+    env = {"HOME": str(home), "RESTORE_STATUS": str(status), "BAD_GIT": bad_git}
     if os.name == "nt":
         env["SystemRoot"] = os.environ["SystemRoot"]
-    result = subprocess.run(
-        [BASH, "--noprofile", "--norc", "-c", harness, "test", (CONTAINER / "setup.sh").as_posix()],
-        cwd=tmp_path, env=env, text=True, capture_output=True, timeout=CHILD_PROCESS_HANG_BOUND_SECONDS,
+    return subprocess.run(
+        [bash_path(), "--noprofile", "--norc", "-c", harness, "test", (CONTAINER / "setup.sh").as_posix(), *args],
+        cwd=workspace, env=env, text=True, capture_output=True, timeout=CHILD_PROCESS_HANG_BOUND_SECONDS,
     )
+
+
+@pytest.mark.parametrize("restore_status", [0, 17])
+def test_setup_from_fresh_home(tmp_path, restore_status):
+    (tmp_path / "volume/.git").mkdir(parents=True)
+    (tmp_path / "volume/PPDS.sln").touch()
+    result = run_setup(tmp_path, status=restore_status)
     assert result.returncode == restore_status, result.stderr
     assert result.stdout.splitlines().count("workspace") == 1
     assert result.stdout.splitlines().count("restore") == 1
     assert ("Setup complete" in result.stdout) == (restore_status == 0)
-    assert not list(home.iterdir())
+    assert not list((tmp_path / "home").iterdir())
 
 
-@pytest.mark.parametrize("action,target", [
-    ("up", ""),
-    ("up", "/tmp/host-gitconfig"),
-    ("shell", "/home/vscode/.claude/.credentials.json"),
-])
-def test_helper_allows_fresh_setup_but_refuses_legacy_mounts(tmp_path, action, target):
+def test_direct_start_and_read_only_inspection(tmp_path):
+    result = run_setup(tmp_path)
+    assert result.returncode != 0 and "devcontainer.ps1 up" in result.stderr
+    assert "restore" not in result.stdout
+    assert run_setup(tmp_path, "--inspect").stdout.strip() == "empty"
+    (tmp_path / "volume/.personal").touch()
+    assert run_setup(tmp_path, "--inspect").stdout.strip() == "unknown"
+    (tmp_path / "volume/.git").mkdir()
+    (tmp_path / "volume/PPDS.sln").touch()
+    for failed in ("rev-parse", "ls-files", "config"):
+        assert run_setup(tmp_path, "--inspect", bad_git=failed).stdout.strip() == "unknown"
+    assert run_setup(tmp_path, "--inspect").stdout.strip() == "ready"
+
+
+def run_helper(tmp_path, action="up", *, legacy="", fail=""):
     pwsh = shutil.which("pwsh")
     if not pwsh:
         pytest.skip("PowerShell 7 required for the dev container helper")
-    shutil.copyfile(ROOT / "scripts/devcontainer.ps1", tmp_path / "devcontainer.ps1")
-    harness = r"""
-$ErrorActionPreference = 'Stop'
-$env:PATH = ''
-function docker {
-    $global:LASTEXITCODE = 0
-    switch ($args[0]) {
-        'ps'      { if ($env:LEGACY_MOUNT) { 'existing' } }
-        'inspect' { '/workspaces/ppds'; $env:LEGACY_MOUNT }
-        'volume'  { if ($args[1] -notin 'ls', 'create') { throw 'Unexpected volume operation.' } }
-        'run'     { if ($env:LEGACY_MOUNT) { throw 'Must inspect before setup.' } }
-        default   { throw "Unexpected Docker operation." }
-    }
-}
-function devcontainer {
-    if ($env:LEGACY_MOUNT) { throw 'Must not start or enter the container.' }
-    if ($args[0] -eq 'up') { Write-Host 'Bootstrap requested' }
-    if ($args[-1] -eq 'pwd') { '/workspaces/ppds' }
-    $global:LASTEXITCODE = 0
-}
-& ./devcontainer.ps1 $env:TEST_ACTION
-exit $LASTEXITCODE
-"""
+    (tmp_path / ".devcontainer").mkdir(exist_ok=True)
+    (tmp_path / "scripts").mkdir(exist_ok=True)
+    (tmp_path / "volume").mkdir(exist_ok=True)
+    for file in ("scripts/devcontainer.ps1", ".devcontainer/setup.sh"):
+        shutil.copyfile(ROOT / file, tmp_path / file)
     env = {"HOME": str(tmp_path), "USERPROFILE": str(tmp_path), "TEST_ACTION": action,
-           "LEGACY_MOUNT": target, "POWERSHELL_TELEMETRY_OPTOUT": "1"}
+           "TMP": str(tmp_path), "TMPDIR": str(tmp_path), "TEST_BASH": str(bash_path()),
+           "FAIL_AT": fail, "LEGACY_MOUNT": legacy, "POWERSHELL_TELEMETRY_OPTOUT": "1"}
     if os.name == "nt":
         env["SystemRoot"] = os.environ["SystemRoot"]
-    result = subprocess.run(
-        [pwsh, "-NoProfile", "-NonInteractive", "-Command", harness],
+        env["PATHEXT"] = ".EXE"
+    return subprocess.run(
+        [pwsh, "-NoProfile", "-NonInteractive", "-File", Path(__file__).with_suffix(".ps1")],
         cwd=tmp_path, env=env, capture_output=True, text=True, timeout=CHILD_PROCESS_HANG_BOUND_SECONDS,
     )
-    if target:
-        assert result.returncode == 1 and "mounts personal files" in result.stdout, result.stderr
-    else:
-        assert result.returncode == 0 and "Bootstrap requested" in result.stdout, result.stderr
+
+
+@pytest.mark.parametrize("action,target", [
+    ("up", "/tmp/host-gitconfig"),
+    ("shell", "/home/vscode/.claude/.credentials.json"),
+])
+def test_helper_refuses_legacy_mounts(tmp_path, action, target):
+    result = run_helper(tmp_path, action, legacy=target)
+    assert result.returncode == 1 and "mounts personal files" in result.stdout, result.stderr
+
+
+@pytest.mark.parametrize("fail", ["/workspace", "/auth", "clone"])
+def test_bootstrap_failure_and_retry(tmp_path, fail):
+    result = run_helper(tmp_path, fail=fail)
+    assert result.returncode != 0 and "Bootstrap requested" not in result.stdout
+    retry = run_helper(tmp_path)
+    assert retry.returncode == 0 and "Bootstrap requested" in retry.stdout, retry.stderr
+    # A failed cache chown leaves a valid checkout, which must not be cloned again.
+    assert ("Clone requested" in retry.stdout) == (fail != "/auth")
+
+
+def test_partial_clone_must_not_overwrite_unfamiliar_contents(tmp_path):
+    assert run_helper(tmp_path, fail="clone").returncode != 0
+    data = tmp_path / "volume/.partial"
+    data.write_bytes(b"keep")
+    retry = run_helper(tmp_path)
+    assert retry.returncode != 0 and "incomplete PPDS workspace" in retry.stderr
+    assert "Clone requested" not in retry.stdout and "Bootstrap requested" not in retry.stdout
+    assert data.read_bytes() == b"keep"
+
+
+def test_existing_workspace_preserves_container_only_worktree(tmp_path):
+    worktree = tmp_path / "volume/.worktrees/volume only"
+    worktree.mkdir(parents=True)
+    (tmp_path / "volume/ready").touch()
+    (worktree / ".git").write_bytes(b"gitdir: ../volume-only")
+    (worktree / "changes").write_bytes(b"uncommitted")
+    up = run_helper(tmp_path)
+    assert up.returncode == 0 and "Bundled without TEMP" in up.stdout, up.stderr
+    assert "volume only" in up.stdout and "Clone requested" not in up.stdout
+    shell = run_helper(tmp_path, "shell")
+    assert shell.returncode == 0 and "Selected volume only" in shell.stdout, shell.stderr
+    assert (worktree / ".git").read_bytes() == b"gitdir: ../volume-only"
+    assert (worktree / "changes").read_bytes() == b"uncommitted"
