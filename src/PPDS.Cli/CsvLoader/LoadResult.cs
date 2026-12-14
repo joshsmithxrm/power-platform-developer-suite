@@ -11,9 +11,10 @@ public sealed record LoadResult
     public bool Success => FailureCount == 0 && NotAttemptedCount == 0;
 
     /// <summary>
-    /// Number of records sent to Dataverse that got no answer (a batch that timed out, or one a cancellation cut
-    /// short): they may or may not have been written, and are in neither <see cref="SuccessCount"/> nor
-    /// <see cref="FailureCount"/>. <see cref="SuccessCount"/> + <see cref="FailureCount"/> + this is
+    /// Number of records that got no answer from Dataverse. Records that were sent (in a batch that timed out, or one a
+    /// cancellation cut short) may or may not have been written. Records that a cancellation kept from being sent were
+    /// not written. Both are in neither <see cref="SuccessCount"/> nor <see cref="FailureCount"/>.
+    /// <see cref="SuccessCount"/> + <see cref="FailureCount"/> (which includes rows that failed to parse) + this is
     /// <see cref="TotalRows"/>.
     /// </summary>
     public int NotAttemptedCount { get; init; }

@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using PPDS.Cli.Commands.Data;
@@ -29,14 +30,7 @@ public class DataTruncateUnansweredDeleteTests
         fake.FailingIds.Add(rows.Min);
         fake.RetrieveMultiple = query => Read(rows, fake, query);
 
-        var metadata = new Mock<IMetadataQueryService>();
-        metadata.Setup(m => m.GetEntityAsync("account", false, false, false, false, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new EntityMetadataDto
-            {
-                LogicalName = "account", SchemaName = "Account", DisplayName = "Account", PrimaryIdAttribute = "accountid"
-            });
-        var service = new DataTruncateService(
-            fake.Pool.Object, metadata.Object, fake.CreateExecutor(), NullLogger<DataTruncateService>.Instance);
+        var service = CreateService(fake);
 
         var result = await service.TruncateAsync("account", new DataTruncateOptions { BatchSize = 1000, ContinueOnError = false });
 
@@ -47,6 +41,92 @@ public class DataTruncateUnansweredDeleteTests
         result.RemainingCount.Should().Be(1000);
         result.StopReason.Should().Be(DataTruncateStopReason.StoppedOnError);
         TruncateCommand.ToExitCode(result).Should().Be(ExitCodes.PartialSuccess);
+    }
+
+    [Fact]
+    public async Task LastPageDeletedButItsReplyIsLost_NothingRemains_IsNotASuccess()
+    {
+        var rows = ThreeRows();
+        var fake = new FakeBulkDataverse();
+        fake.RetrieveMultiple = query => Read(rows, fake, query);
+        fake.BeforeAnswer = (request, _) =>
+        {
+            if (!Deletes(request, rows.Max))
+            {
+                return Task.CompletedTask;
+            }
+
+            // Dataverse ran the delete, then the reply was lost.
+            fake.DeletedIds.Enqueue(rows.Max);
+            return Task.FromException(new TaskCanceledException("simulated request timeout"));
+        };
+
+        var result = await CreateService(fake).TruncateAsync("account", new DataTruncateOptions { BatchSize = 2 });
+
+        result.DeletedCount.Should().Be(2);
+        result.FailedCount.Should().Be(0);
+        result.NotAttemptedCount.Should().Be(1);
+        result.RemainingCount.Should().Be(0);
+        result.StopReason.Should().Be(DataTruncateStopReason.Completed);
+        result.IsSuccess.Should().BeFalse("one delete got no answer");
+        TruncateCommand.ToExitCode(result).Should().Be(ExitCodes.PartialSuccess);
+        var message = TruncateCommand.DescribeStop(result);
+        message.Should().Contain("did not answer for 1 record(s), which may or may not have been deleted");
+        message.Should().Contain("Check what is left before running the command again");
+        message.Should().NotContain("remain").And.NotContain("attempted");
+    }
+
+    [Fact]
+    public async Task CancellationCutsOffTheLastPage_IsCancelled_NotCompleted()
+    {
+        var rows = ThreeRows();
+        using var cancellation = new CancellationTokenSource();
+        var fake = new FakeBulkDataverse();
+        fake.RetrieveMultiple = query => Read(rows, fake, query);
+        fake.BeforeAnswer = (request, _) =>
+        {
+            if (!Deletes(request, rows.Max))
+            {
+                return Task.CompletedTask;
+            }
+
+            cancellation.Cancel();
+            return Task.FromException(new OperationCanceledException(cancellation.Token));
+        };
+
+        var result = await CreateService(fake).TruncateAsync(
+            "account", new DataTruncateOptions { BatchSize = 2 }, cancellationToken: cancellation.Token);
+
+        result.DeletedCount.Should().Be(2);
+        result.FailedCount.Should().Be(0);
+        result.NotAttemptedCount.Should().Be(1);
+        result.RemainingCount.Should().BeNull("a cancelled run does not count again");
+        result.StopReason.Should().Be(DataTruncateStopReason.Cancelled);
+        result.IsSuccess.Should().BeFalse();
+        TruncateCommand.ToExitCode(result).Should().Be(ExitCodes.Failure);
+        var message = TruncateCommand.DescribeStop(result);
+        message.Should().StartWith("Cancelled:");
+        message.Should().Contain("did not answer for 1 record(s), which may or may not have been deleted");
+        message.Should().NotContain("remain").And.NotContain("attempted");
+    }
+
+    /// <summary>Three rows: with a batch size of 2, the last page holds only the last row.</summary>
+    private static SortedSet<Guid> ThreeRows() =>
+        new(Enumerable.Range(1, 3).Select(i => new Guid($"00000000-0000-0000-0000-{i:D12}")));
+
+    private static bool Deletes(OrganizationRequest request, Guid id) =>
+        request is ExecuteMultipleRequest batch && batch.Requests.OfType<DeleteRequest>().Any(d => d.Target.Id == id);
+
+    private static DataTruncateService CreateService(FakeBulkDataverse fake)
+    {
+        var metadata = new Mock<IMetadataQueryService>();
+        metadata.Setup(m => m.GetEntityAsync("account", false, false, false, false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityMetadataDto
+            {
+                LogicalName = "account", SchemaName = "Account", DisplayName = "Account", PrimaryIdAttribute = "accountid"
+            });
+        return new DataTruncateService(
+            fake.Pool.Object, metadata.Object, fake.CreateExecutor(), NullLogger<DataTruncateService>.Instance);
     }
 
     /// <summary>Pages in primary-id order after the paging cookie, and the aggregate count, over the rows not yet deleted.</summary>

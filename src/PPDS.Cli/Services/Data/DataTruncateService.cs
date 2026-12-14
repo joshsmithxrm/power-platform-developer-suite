@@ -133,8 +133,11 @@ public sealed record DataTruncateResult
     /// </summary>
     public string? InterruptionCode { get; init; }
 
-    /// <summary>True when the table was read to its end with no failure and no record is left.</summary>
-    public bool IsSuccess => StopReason == DataTruncateStopReason.Completed && FailedCount == 0 && RemainingCount == 0;
+    /// <summary>
+    /// True when the table was read to its end with no failure, Dataverse answered for every delete and no record is left.
+    /// </summary>
+    public bool IsSuccess => StopReason == DataTruncateStopReason.Completed && FailedCount == 0 && NotAttemptedCount == 0
+        && RemainingCount == 0;
 }
 
 /// <inheritdoc />
@@ -266,6 +269,14 @@ public sealed class DataTruncateService : IDataTruncateService
                     _logger.LogDebug(
                         "Truncate pass {Pass} of {Entity}: {Deleted} deleted, {Failed} failed, {NotAttempted} no answer",
                         passes, entity, result.SuccessCount, result.FailureCount, result.NotAttemptedCount);
+
+                    // The executor says whether the cancellation cut this pass short. The token alone does not: it may have
+                    // been cancelled after the last answer arrived.
+                    if (result.WasCancelled)
+                    {
+                        reason = DataTruncateStopReason.Cancelled;
+                        break;
+                    }
 
                     // A pass in which every delete fails does not end the run: the next page starts after it, so the
                     // failed records cannot hide the ones after them, and the run still ends at the end of the table.

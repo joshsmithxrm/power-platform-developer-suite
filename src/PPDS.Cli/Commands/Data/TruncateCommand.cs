@@ -327,8 +327,8 @@ public static class TruncateCommand
     }
 
     /// <summary>
-    /// 0 when the table was emptied with no failure; 2 when the counts are not certain; otherwise 1 (records failed or
-    /// were not attempted).
+    /// 0 when the table was emptied with no failure and every delete was answered. 2 when the run was cancelled or
+    /// interrupted, or a record was read again. Otherwise 1 (records failed, got no answer or were not attempted).
     /// </summary>
     /// <summary>The most failed ids the JSON output lists; <c>failedIdsOmitted</c> counts the rest.</summary>
     internal const int MaxFailedIdsInOutput = 100;
@@ -343,6 +343,7 @@ public static class TruncateCommand
 
     internal static string? DescribeStop(DataTruncateResult result) => result.StopReason switch
     {
+        _ when result.NotAttemptedCount > 0 => DescribeStopWithNoAnswer(result),
         DataTruncateStopReason.Completed when result.IsSuccess => null,
         DataTruncateStopReason.Completed when result.FailedCount > 0 =>
             "Every record of the table was attempted once; the records that failed were not retried and remain.",
@@ -365,6 +366,38 @@ public static class TruncateCommand
             "remain. Run the command again.",
         _ => null
     };
+
+    /// <summary>
+    /// The stop message when some deletes got no answer. Whether those records were deleted is not known, so it does not
+    /// say that they remain, and it asks for a check before another run.
+    /// </summary>
+    private static string DescribeStopWithNoAnswer(DataTruncateResult result)
+    {
+        var stop = result.StopReason switch
+        {
+            DataTruncateStopReason.Completed when result.FailedCount > 0 =>
+                "The table was read to its end. The records that failed were not retried.",
+            DataTruncateStopReason.Completed =>
+                "The table was read to its end.",
+            DataTruncateStopReason.Cancelled =>
+                "Cancelled: the counts above are what was known at the cancellation. Any records not yet read were not " +
+                "sent for deletion.",
+            DataTruncateStopReason.Interrupted =>
+                $"Stopped: a read or a delete failed ({result.InterruptionCode}). The counts above are what was known " +
+                "before it. Any records not yet read were not sent for deletion.",
+            DataTruncateStopReason.StoppedOnError =>
+                "Stopped at the first pass with a failure (--continue-on-error false). Any records not yet read were not " +
+                "sent for deletion.",
+            DataTruncateStopReason.DeletedRecordReadAgain =>
+                "Stopped: a record already read was read again, so the counts above are not certain.",
+            DataTruncateStopReason.PagingUnavailable =>
+                "Stopped: Dataverse returned no way to read past the last page, so records that were not read may remain.",
+            _ => "Stopped."
+        };
+
+        return $"{stop} Dataverse did not answer for {result.NotAttemptedCount:N0} record(s), which may or may not have " +
+               "been deleted. Check what is left before running the command again.";
+    }
 
     /// <summary>Renders the truncate progress on stderr.</summary>
     private sealed class ConsoleTruncateProgress : IProgressReporter

@@ -2,6 +2,7 @@ using FluentAssertions;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Pooling;
 using PPDS.Migration.Progress;
+using PPDS.Migration.Tests.Import;
 using Xunit;
 
 namespace PPDS.Migration.Tests.Progress;
@@ -482,6 +483,19 @@ public class ConsoleProgressReporterTests : IDisposable
         var output = GetOutput();
         output.Should().Contain("Source: 305 | Imported: 205 | Failed: 0 | No answer: 100");
         output.Should().Contain("100 record(s) got no answer from Dataverse: they may or may not have been written");
+    }
+
+    [Fact]
+    public async Task Complete_SourceRecordNeverSent_IsNotShownAsImported()
+    {
+        var (result, completion) = await ImportNoAnswerTests.ImportOneWrittenOneNoAnswerOneNeverSentAsync();
+        result.RecordsImported.Should().Be(1);
+        result.RecordsNotAttempted.Should().Be(1);
+        completion.SourceRecordCount.Should().Be(3);
+
+        new ConsoleProgressReporter { OperationName = "Import" }.Complete(completion);
+
+        GetOutput().Should().Contain("Source: 3 | Imported: 1 | Failed: 0 | No answer: 1");
     }
 
     [Fact]

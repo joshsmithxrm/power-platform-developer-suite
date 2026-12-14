@@ -758,6 +758,7 @@ namespace PPDS.Migration.Import
                 RecordsProcessed = result.RecordsImported + result.RecordsUpdated + totalFailureCount + relationshipResult.SuccessCount
                     + recordsNotAttempted + deferredNotAttempted,
                 SuccessCount = result.RecordsImported + result.RecordsUpdated + relationshipResult.SuccessCount,
+                EntityRecordsImported = result.RecordsImported,
                 FailureCount = totalFailureCount,
                 NotAttemptedCount = recordsNotAttempted > 0 ? recordsNotAttempted : null,
                 DeferredUpdatesNotAttempted = deferredNotAttempted > 0 ? deferredNotAttempted : null,

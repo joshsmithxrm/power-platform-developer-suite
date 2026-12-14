@@ -31,6 +31,12 @@ namespace PPDS.Migration.Progress
         public int SuccessCount { get; set; }
 
         /// <summary>
+        /// Gets or sets the number of entity records confirmed as written, without deferred updates and M2M
+        /// relationships. Null when the producer does not set it.
+        /// </summary>
+        internal int? EntityRecordsImported { get; set; }
+
+        /// <summary>
         /// Gets or sets the count of failed operations.
         /// </summary>
         public int FailureCount { get; set; }

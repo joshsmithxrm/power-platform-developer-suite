@@ -202,6 +202,32 @@ public sealed class ImportNoAnswerTests : IDisposable
         reporter.Completion!.NotAttemptedCount.Should().BeNull();
     }
 
+    /// <summary>
+    /// Imports three source records through the real importer: r0 is written, r1 gets no answer, and the contact is in
+    /// no tier, so like a filtered record it is counted in the source and never sent.
+    /// </summary>
+    internal static async Task<(ImportResult Result, MigrationResult Completion)> ImportOneWrittenOneNoAnswerOneNeverSentAsync()
+    {
+        var fake = new FakeBulkDataverse();
+        TimeOutTheRequestWith(fake, "r1");
+        var records = Records(2);
+        var data = new MigrationData
+        {
+            Schema = Data(records).Schema,
+            EntityData = new Dictionary<string, IReadOnlyList<Entity>>
+            {
+                [Entity] = records,
+                ["contact"] = new List<Entity> { new Entity("contact", Guid.NewGuid()) }
+            }
+        };
+        var reporter = new CapturingReporter();
+
+        var result = await CreateImporter(fake, 1).ImportAsync(
+            data, Plan(), new ImportOptions { RespectDisablePluginsSetting = false }, reporter);
+
+        return (result, reporter.Completion!);
+    }
+
     private static void TimeOutTheRequestWith(FakeBulkDataverse fake, string name) =>
         fake.BeforeAnswer = (request, _) =>
             request is UpsertMultipleRequest upsert && upsert.Targets.Entities.Any(e => e.GetAttributeValue<string>("name") == name)

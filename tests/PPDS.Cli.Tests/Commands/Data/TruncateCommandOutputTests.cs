@@ -117,6 +117,39 @@ public class TruncateCommandOutputTests
         Assert.Equal("Interrupted", output.GetProperty("stopReason").GetString());
     }
 
+    [Fact]
+    public async Task DeletesWithNoAnswer_NothingRemaining_ExitOne_SuccessFalse()
+    {
+        var (exit, output) = await Run(5, new DataTruncateResult
+        {
+            DeletedCount = 4, NotAttemptedCount = 1, RemainingCount = 0, Passes = 1,
+            StopReason = DataTruncateStopReason.Completed
+        });
+
+        Assert.Equal(ExitCodes.PartialSuccess, exit);
+        Assert.False(output.GetProperty("success").GetBoolean());
+        Assert.Equal(1, output.GetProperty("notAttemptedCount").GetInt32());
+        Assert.Equal(0, output.GetProperty("remainingCount").GetInt32());
+    }
+
+    [Theory]
+    [InlineData(DataTruncateStopReason.Completed)]
+    [InlineData(DataTruncateStopReason.StoppedOnError)]
+    [InlineData(DataTruncateStopReason.DeletedRecordReadAgain)]
+    [InlineData(DataTruncateStopReason.PagingUnavailable)]
+    [InlineData(DataTruncateStopReason.Cancelled)]
+    [InlineData(DataTruncateStopReason.Interrupted)]
+    public void DescribeStop_DeletesWithNoAnswer_SaysTheirStateIsUnknown(DataTruncateStopReason reason)
+    {
+        var message = TruncateCommand.DescribeStop(new DataTruncateResult { NotAttemptedCount = 2, StopReason = reason });
+
+        Assert.NotNull(message);
+        Assert.Contains("did not answer for 2 record(s), which may or may not have been deleted", message);
+        Assert.Contains("Check what is left before running the command again", message);
+        Assert.DoesNotContain("attempted", message);
+        Assert.DoesNotContain("Run the command again", message);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

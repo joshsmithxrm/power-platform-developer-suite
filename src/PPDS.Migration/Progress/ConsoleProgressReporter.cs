@@ -209,7 +209,9 @@ namespace PPDS.Migration.Progress
                     - result.RelationshipsFailed.GetValueOrDefault()
                     - result.UnresolvedLookupFailures.GetValueOrDefault();
                 // Records that got no answer are neither imported nor failed.
-                var importedCount = result.SourceRecordCount.Value - entityFailureCount - notAttempted;
+                // Source records that were filtered out were never sent, so the confirmed count is used when there is one.
+                var importedCount = result.EntityRecordsImported
+                    ?? result.SourceRecordCount.Value - entityFailureCount - notAttempted;
                 var noAnswer = notAttempted > 0 ? $" | No answer: {notAttempted:N0}" : "";
                 Console.Error.WriteLine($"        Source: {result.SourceRecordCount.Value:N0} | Imported: {importedCount:N0} | Failed: {entityFailureCount:N0}{noAnswer}");
             }
