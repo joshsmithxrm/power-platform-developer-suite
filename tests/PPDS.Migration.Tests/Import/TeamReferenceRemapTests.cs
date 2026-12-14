@@ -32,6 +32,11 @@ public class TeamReferenceRemapTests
     private readonly TieredImporter _sut;
 
     private readonly List<(string Entity, Entity Record, Guid? CallerId)> _sent = new();
+    private readonly HashSet<Guid> _rejected = new();
+    private readonly List<string> _progressMessages = new();
+
+    // Runs while a write is in flight: after its records are captured, before its result is returned.
+    private Func<string, Task>? _whileSending;
 
     private static readonly Guid SalesTeamId = Guid.NewGuid();
     private static readonly Guid SupportTeamId = Guid.NewGuid();
@@ -76,7 +81,7 @@ public class TeamReferenceRemapTests
             .Setup(x => x.UpsertMultipleAsync(
                 It.IsAny<string>(), It.IsAny<IEnumerable<Entity>>(), It.IsAny<BulkOperationOptions>(),
                 It.IsAny<DataverseClientOptions>(), It.IsAny<IProgress<ProgressSnapshot>>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string entity, IEnumerable<Entity> entities, BulkOperationOptions _,
+            .Returns(async (string entity, IEnumerable<Entity> entities, BulkOperationOptions _,
                 DataverseClientOptions? clientOptions, IProgress<ProgressSnapshot>? _, CancellationToken _) =>
             {
                 var list = entities.ToList();
@@ -88,11 +93,29 @@ public class TeamReferenceRemapTests
                     }
                 }
 
+                if (_whileSending != null)
+                {
+                    await _whileSending(entity);
+                }
+
+                // The fake target rejects the records whose ids are in _rejected.
+                var errors = list
+                    .Select((e, index) => (e, index))
+                    .Where(x => _rejected.Contains(x.e.Id))
+                    .Select(x => new BulkOperationError
+                    {
+                        Index = x.index,
+                        RecordId = x.e.Id,
+                        ErrorCode = -2147220891,
+                        Message = "Rejected by the fake target"
+                    })
+                    .ToList();
+
                 return new BulkOperationResult
                 {
-                    SuccessCount = list.Count,
-                    FailureCount = 0,
-                    Errors = Array.Empty<BulkOperationError>()
+                    SuccessCount = list.Count - errors.Count,
+                    FailureCount = errors.Count,
+                    Errors = errors
                 };
             });
     }
@@ -124,7 +147,16 @@ public class TeamReferenceRemapTests
         DefaultUserId = defaultUserId
     };
 
-    private static MigrationData Data(Dictionary<string, List<Entity>> entityRecords) => new()
+    private static Entity SalesTeam() => new("team") { Id = SalesTeamId, ["name"] = "Sales" };
+
+    private static Entity SalesOwnedAccount() => new("account")
+    {
+        Id = Guid.NewGuid(),
+        ["ownerid"] = new EntityReference("team", SalesTeamId) { Name = "Sales" }
+    };
+
+    private static MigrationData Data(
+        Dictionary<string, List<Entity>> entityRecords, string? skippedEntity = null) => new()
     {
         Schema = new MigrationSchema
         {
@@ -132,7 +164,8 @@ public class TeamReferenceRemapTests
             {
                 LogicalName = name,
                 PrimaryIdField = $"{name}id",
-                DisplayName = name
+                DisplayName = name,
+                ImportMode = name == skippedEntity ? ImportMode.Skip : null
             }).ToList()
         },
         EntityData = entityRecords.ToDictionary(kvp => kvp.Key, kvp => (IReadOnlyList<Entity>)kvp.Value)
@@ -164,6 +197,42 @@ public class TeamReferenceRemapTests
             Data(new Dictionary<string, List<Entity>> { ["account"] = accounts.ToList() }),
             Plan(new[] { "account" }),
             options);
+    }
+
+    private async Task<ImportResult> ImportWithProgressAsync(
+        MigrationData data, ExecutionPlan plan, int maxParallelEntities = 1)
+    {
+        var progress = new Mock<IProgressReporter>();
+        progress.Setup(p => p.Report(It.IsAny<ProgressEventArgs>()))
+            .Callback<ProgressEventArgs>(a =>
+            {
+                if (a.Message != null)
+                {
+                    lock (_progressMessages) { _progressMessages.Add(a.Message); }
+                }
+            });
+
+        return await _sut.ImportAsync(
+            data,
+            plan,
+            new ImportOptions { MaxParallelEntities = maxParallelEntities, RespectDisablePluginsSetting = false },
+            progress.Object);
+    }
+
+    // The result and the progress output carry the same team warnings: one for account, or none.
+    private void ShouldReportTeams(ImportResult result, params string[] expectedParts)
+    {
+        var warnings = result.Warnings.Where(w => w.Code == TeamNotImportedCode).ToList();
+        warnings.Should().HaveCount(expectedParts.Length == 0 ? 0 : 1);
+        foreach (var part in expectedParts)
+        {
+            warnings[0].Entity.Should().Be("account");
+            warnings[0].Message.Should().Contain(part);
+        }
+
+        _progressMessages
+            .Where(m => m.Contains("reference a team that this import does not write"))
+            .Should().Equal(warnings.Select(w => $"Warning: {w.Entity}: {w.Message}"));
     }
 
     #endregion
@@ -302,6 +371,231 @@ public class TeamReferenceRemapTests
         ShouldBeTeam(SentRecord(account.Id), "ownerid", SalesTeamId);
         result.Warnings.Should().NotContain(w => w.Code == TeamNotImportedCode,
             "a team imported in the same run is resolved by the import");
+    }
+
+    // #2069: a team counts as written only when its write did not fail, not because it has an id mapping.
+    [Fact]
+    public async Task TeamInDataWhoseWriteFails_IsReported_WrittenTeamIsNot_TeamNotInDataStillIs()
+    {
+        var sales = new Entity("team") { Id = SalesTeamId, ["name"] = "Sales" };
+        var support = new Entity("team") { Id = SupportTeamId, ["name"] = "Support" };
+        _rejected.Add(SupportTeamId);
+
+        var referencesWrittenAndFailed = TeamOwnedAccount(); // ownerid Sales, new_reviewteamid Support
+        var referencesWrittenOnly = new Entity("account")
+        {
+            Id = Guid.NewGuid(),
+            ["ownerid"] = new EntityReference("team", SalesTeamId) { Name = "Sales" }
+        };
+        var referencesTeamNotInData = new Entity("account")
+        {
+            Id = Guid.NewGuid(),
+            ["ownerid"] = new EntityReference("team", Guid.NewGuid()) { Name = "Marketing" }
+        };
+
+        var result = await _sut.ImportAsync(
+            Data(new Dictionary<string, List<Entity>>
+            {
+                ["team"] = new() { sales, support },
+                ["account"] = new() { referencesWrittenAndFailed, referencesWrittenOnly, referencesTeamNotInData }
+            }),
+            Plan(new[] { "team" }, new[] { "account" }),
+            new ImportOptions { RespectDisablePluginsSetting = false });
+
+        var warning = result.Warnings.Should().ContainSingle(w => w.Code == TeamNotImportedCode).Subject;
+        warning.Entity.Should().Be("account");
+        warning.Message.Should().StartWith("2 record(s) reference a team that this import does not write",
+            "the record referencing the failed team and the one referencing a team not in the data are counted");
+        warning.Message.Should().Contain("\"Support\" (new_reviewteamid; 1 record(s))",
+            "the team's write failed, so the import did not write it");
+        warning.Message.Should().Contain("\"Marketing\" (ownerid; 1 record(s))",
+            "a team not in the data is counted as before");
+        warning.Message.Should().NotContain("\"Sales\"", "a team written in this run is not counted");
+    }
+
+    // #2069: the team warning and the deferred lookups use one rule for "written in this run".
+    [Fact]
+    public async Task TeamWhoseWriteFails_IsNotWrittenForTheTeamWarningNorForADeferredLookup()
+    {
+        var support = new Entity("team") { Id = SupportTeamId, ["name"] = "Support" };
+        _rejected.Add(SupportTeamId);
+
+        var account = new Entity("account")
+        {
+            Id = Guid.NewGuid(),
+            ["ownerid"] = new EntityReference("team", SupportTeamId) { Name = "Support" },
+            ["new_reviewteamid"] = new EntityReference("team", SupportTeamId) { Name = "Support" }
+        };
+
+        var plan = Plan(new[] { "team" }, new[] { "account" });
+        plan.DeferredFields = new Dictionary<string, IReadOnlyList<string>>
+        {
+            ["account"] = new[] { "new_reviewteamid" }
+        };
+
+        var result = await _sut.ImportAsync(
+            Data(new Dictionary<string, List<Entity>>
+            {
+                ["team"] = new() { support },
+                ["account"] = new() { account }
+            }),
+            plan,
+            new ImportOptions { RespectDisablePluginsSetting = false });
+
+        result.Warnings.Should().ContainSingle(w => w.Code == TeamNotImportedCode)
+            .Which.Message.Should().Contain("\"Support\" (ownerid; 1 record(s))",
+                "the team warning does not count the failed team as written");
+        result.Errors.Should().Contain(e =>
+                e.Phase == MigrationPhase.ProcessingDeferredFields
+                && e.RecordId == account.Id
+                && e.Message.Contains("new_reviewteamid"),
+            "the deferred lookup to the same team is unresolved by the same rule");
+    }
+
+    // #2069: the final outcome of the team's write decides, not the order. ',' separates the entities of a
+    // tier, '|' separates tiers.
+    [Theory]
+    [InlineData("team,account", false)]
+    [InlineData("team,account", true)]
+    [InlineData("account,team", false)]
+    [InlineData("account,team", true)]
+    [InlineData("account|team", false)]
+    [InlineData("account|team", true)]
+    public async Task TeamWarning_FollowsTheFinalOutcome_InAnyOrder(string tiers, bool teamRejected)
+    {
+        var account = SalesOwnedAccount();
+        if (teamRejected)
+        {
+            _rejected.Add(SalesTeamId);
+        }
+
+        var result = await ImportWithProgressAsync(
+            Data(new Dictionary<string, List<Entity>>
+            {
+                ["team"] = new() { SalesTeam() },
+                ["account"] = new() { account }
+            }),
+            Plan(tiers.Split('|').Select(t => t.Split(',')).ToArray()));
+
+        _sent.Select(s => s.Entity).Should().Equal(tiers.Split(',', '|'));
+        ShouldBeTeam(SentRecord(account.Id), "ownerid", SalesTeamId);
+        ShouldReportTeams(result, teamRejected
+            ? new[] { "1 record(s) reference a team", "\"Sales\" (ownerid; 1 record(s))" }
+            : Array.Empty<string>());
+    }
+
+    // #2069: the team and account writes are in flight at the same time, so the accounts are prepared before
+    // the outcome of any team write is known.
+    [Fact]
+    public async Task OverlappingTeamWrites_OnlyRejectedAndMissingTeamsAreCounted()
+    {
+        var support = new Entity("team") { Id = SupportTeamId, ["name"] = "Support" };
+        _rejected.Add(SupportTeamId);
+
+        var referencesWrittenAndFailed = TeamOwnedAccount(); // ownerid Sales, new_reviewteamid Support
+        var referencesWrittenOnly = SalesOwnedAccount();
+        var missingTeamId = Guid.NewGuid();
+        var referencesFailedAndMissing = new Entity("account")
+        {
+            Id = Guid.NewGuid(),
+            ["ownerid"] = new EntityReference("team", missingTeamId) { Name = "Marketing" },
+            ["new_reviewteamid"] = new EntityReference("team", SupportTeamId) { Name = "Support" }
+        };
+
+        var teamSending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var accountSending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _whileSending = async entity =>
+        {
+            var (own, other) = entity == "team" ? (teamSending, accountSending) : (accountSending, teamSending);
+            own.TrySetResult();
+            await other.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        };
+
+        var result = await ImportWithProgressAsync(
+            Data(new Dictionary<string, List<Entity>>
+            {
+                ["team"] = new() { SalesTeam(), support },
+                ["account"] = new() { referencesWrittenAndFailed, referencesWrittenOnly, referencesFailedAndMissing }
+            }),
+            Plan(new[] { "account", "team" }),
+            maxParallelEntities: 2);
+
+        result.Errors.Should().ContainSingle("only the rejected team fails, and no barrier times out")
+            .Which.RecordId.Should().Be(SupportTeamId);
+        ShouldBeTeam(SentRecord(referencesWrittenAndFailed.Id), "ownerid", SalesTeamId);
+        ShouldBeTeam(SentRecord(referencesWrittenAndFailed.Id), "new_reviewteamid", SupportTeamId);
+        ShouldBeTeam(SentRecord(referencesWrittenOnly.Id), "ownerid", SalesTeamId);
+        ShouldBeTeam(SentRecord(referencesFailedAndMissing.Id), "ownerid", missingTeamId);
+
+        ShouldReportTeams(result,
+            "2 record(s) reference a team",
+            "\"Support\" (new_reviewteamid; 2 record(s))",
+            "\"Marketing\" (ownerid; 1 record(s))");
+        result.Warnings.Single(w => w.Code == TeamNotImportedCode).Message.Should().NotContain("\"Sales\"",
+            "a team written in this run is not counted");
+    }
+
+    // #2069: an import that stops in the entity phase reports by the writes that did happen.
+    [Theory]
+    [InlineData("team", true)]
+    [InlineData("contact", false)]
+    public async Task EntityPhaseThrows_FailureResultCarriesTheFinalTeamOutcome(string failingEntity, bool reported)
+    {
+        _whileSending = entity => entity == failingEntity
+            ? Task.FromException(new InvalidOperationException("The fake target is unavailable"))
+            : Task.CompletedTask;
+
+        var result = await ImportWithProgressAsync(
+            Data(new Dictionary<string, List<Entity>>
+            {
+                ["account"] = new() { SalesOwnedAccount() },
+                ["team"] = new() { SalesTeam() },
+                ["contact"] = new() { new Entity("contact") { Id = Guid.NewGuid() } }
+            }),
+            Plan(new[] { "account", "team", "contact" }));
+
+        result.Success.Should().BeFalse();
+        ShouldReportTeams(result, reported
+            ? new[] { "\"Sales\" (ownerid; 1 record(s))" }
+            : Array.Empty<string>());
+    }
+
+    [Fact]
+    public async Task TeamEntitySkipped_IsReported()
+    {
+        var result = await ImportWithProgressAsync(
+            Data(new Dictionary<string, List<Entity>>
+            {
+                ["team"] = new() { SalesTeam() },
+                ["account"] = new() { SalesOwnedAccount() }
+            }, skippedEntity: "team"),
+            Plan(new[] { "team" }, new[] { "account" }));
+
+        _sent.Should().NotContain(s => s.Entity == "team");
+        ShouldReportTeams(result, "\"Sales\" (ownerid; 1 record(s))");
+    }
+
+    [Fact]
+    public async Task UnnamedTeams_RecordReferencingRejectedAndMissingTeam_IsCountedOnce()
+    {
+        var rejectedTeam = new Entity("team") { Id = SupportTeamId };
+        _rejected.Add(SupportTeamId);
+        var account = new Entity("account")
+        {
+            Id = Guid.NewGuid(),
+            ["ownerid"] = new EntityReference("team", SupportTeamId),
+            ["new_reviewteamid"] = new EntityReference("team", Guid.NewGuid())
+        };
+
+        var result = await ImportWithProgressAsync(
+            Data(new Dictionary<string, List<Entity>>
+            {
+                ["team"] = new() { rejectedTeam },
+                ["account"] = new() { account }
+            }),
+            Plan(new[] { "team" }, new[] { "account" }));
+
+        ShouldReportTeams(result, "2 teams with no name in the data (1 record(s))");
     }
 
     [Fact]
