@@ -1415,10 +1415,11 @@ describe('DataverseNotebookController DML safety', () => {
          */
         async function messagesAfter(
             how: 'close' | 'shutdown', dmlTargets: unknown, answer: (held: Held) => void,
-            names: { notebook?: string; environment?: string } = {},
+            names: { notebook?: string; environment?: string; configLabel?: string } = {},
         ): Promise<string[]> {
             const log = logStub();
             const { daemon, controller, run } = setup(log as unknown as vscode.LogOutputChannel);
+            if (names.configLabel) daemon.envConfigGet.mockResolvedValue({ resolvedType: 'Unknown', label: names.configLabel });
             if (names.environment) {
                 daemon.envList.mockResolvedValue({ environments: [{ apiUrl: A, friendlyName: names.environment, type: 'Development', id: '0', environmentId: '0' }] });
             }
@@ -1593,6 +1594,118 @@ describe('DataverseNotebookController DML safety', () => {
                 }
                 expect(messages.at(-1)!.endsWith(ending)).toBe(true);
             }
+        });
+
+        it.each([
+            ['a result', 'close'], ['a result', 'shutdown'], ['an error', 'close'], ['an error', 'shutdown'],
+        ] as const)('leaves credentials, query and fragment out of a URL-valued environment label, both times it is named, and out of target labels and URLs (%s, %s)', async (kind, how) => {
+            const messages = await messagesAfter(how, [{
+                label: 'https://label-user:label-pass@remote.crm.dynamics.com/?q=label-query#label-fragment',
+                url: 'https://url-user:url-pass@prod.crm.dynamics.com/?q=url-query#url-fragment',
+            }], kind === 'a result'
+                ? held => held.resolve(summary(12, 0))
+                : held => held.reject(new ResponseError(-32000, 'It failed.', { code: 'Query.ExecutionFailed' })),
+            { configLabel: 'https://bound-user:bound-pass@label.crm.dynamics.com/?q=bound-query#bound-fragment' });
+            for (const message of messages) {
+                expect(message).toContain(`sent to https://label.crm.dynamics.com (${A})`);
+                expect(message).toContain(`Bound connection: https://label.crm.dynamics.com. ${POSSIBLE}https://remote.crm.dynamics.com (${PROD}).`);
+                for (const source of ['bound', 'label', 'url']) {
+                    for (const part of ['user', 'pass', 'query', 'fragment']) expect(message).not.toContain(`${source}-${part}`);
+                }
+            }
+            if (how === 'shutdown') expect(messages[0]).toContain('was still waiting for the daemon');
+            expect(messages.at(-1)).toContain(kind === 'a result'
+                ? 'The confirmed statement completed: 12 row(s) affected.' : 'Daemon (Query.ExecutionFailed): It failed.');
+        });
+
+        it.each([
+            'user:sentinel@label.crm.dynamics.com',
+            'user:sentinel@',
+            'label.crm.dynamics.com/?token=sentinel',
+            'label.crm.dynamics.com#sentinel',
+            '?token=sentinel',
+            'https://user:sentinel@',
+            'https://user:sentinel@not a host/',
+            'https:user:12#sentinel@label.crm.dynamics.com',
+            'https://user:12/sentinel@label.crm.dynamics.com',
+            'https:\t//user:sentinel@label.crm.dynamics.com',
+            'ftp://user:sentinel@label.crm.dynamics.com',
+            'Dev https://user:sentinel@label.crm.dynamics.com',
+        ])('hides an environment or target label whose secrets cannot be separated from the rest: %j', async label => {
+            for (const how of ['close', 'shutdown'] as const) {
+                host.window.showWarningMessage.mockClear();
+                const messages = await messagesAfter(how, [{ label, url: PROD }], held => held.resolve(summary(1, 0)), { configLabel: label });
+                for (const message of messages) {
+                    expect(message).toContain(`sent to name not shown (${A})`);
+                    expect(message).toContain(`Bound connection: name not shown. ${POSSIBLE}name not shown (${PROD}).`);
+                    expect(message).not.toContain('sentinel');
+                }
+            }
+        });
+
+        it.each(['Dev #2', 'C# team', 'R&D @ Home', 'Ready?', 'QA: EU/West', 'https://label.crm.dynamics.com'])(
+            'shows the ordinary environment and target label %j unchanged', async label => {
+                const messages = await messagesAfter('shutdown', [{ label, url: PROD }], held => held.resolve(summary(1, 0)), { configLabel: label });
+                for (const message of messages) {
+                    expect(message).toContain(`sent to ${label} (${A})`);
+                    expect(message).toContain(`Bound connection: ${label}. ${POSSIBLE}${label} (${PROD}).`);
+                    expect(message).not.toContain('<U+');
+                }
+            });
+
+        const EDGE_TARGETS = [
+            { label: '\nPROD\t', url: `\t${PROD}\n` },
+            { label: '\thttps://user:sentinel@remote.crm.dynamics.com\n', url: `\t${B}/?token=sentinel\n` },
+            { label: '\t', url: C },
+        ];
+
+        it.each([
+            ['a row failure', (held: Held) => held.resolve({ ...result(), success: false, affectedRows: 1, failedRows: 2, dmlError: '\tRow locked.\n' }),
+                ' DML failed: 2 row(s) failed, 1 row(s) succeeded. <U+0009>Row locked.<U+000A> Check the data before running it again. Some characters'],
+            ['an error code and message', (held: Held) => held.reject(new ResponseError(-32000, '\t<U+0009>It failed.\r\n', { code: '\nQuery.Failed\t' })),
+                ' Daemon (<U+000A>Query.Failed<U+0009>): <U+0009><U+003C>U+0009>It failed.<U+000D><U+000A> Some characters'],
+            ['a local error', (held: Held) => held.reject(new Error('\nReset.\t')), ' Error: <U+000A>Reset.<U+0009> Some characters'],
+            ['a blank error code and message', (held: Held) => held.reject(new ResponseError(-32000, '\n', { code: '\t' })), ' Daemon: no message Some characters'],
+        ])('shows control characters at the start and end of names, URLs and %s as <U+XXXX>', async (_label, answer, expected) => {
+            for (const how of ['close', 'shutdown'] as const) {
+                host.window.showWarningMessage.mockClear();
+                const messages = await messagesAfter(how, EDGE_TARGETS, answer, { configLabel: '\tDev\n' });
+                for (const message of messages) {
+                    expect(message).toContain(`sent to <U+0009>Dev<U+000A> (${A})`);
+                    expect(message).toContain(`Bound connection: <U+0009>Dev<U+000A>. ${POSSIBLE}<U+000A>PROD<U+0009> (<U+0009>${PROD}<U+000A>); `
+                        + `<U+0009>https://remote.crm.dynamics.com<U+000A> (<U+0009>${B}); unnamed environment (${C}).`);
+                    expect(message).not.toContain('sentinel');
+                    for (const hidden of HIDDEN) expect(message).not.toContain(hidden);
+                }
+                expect(messages.at(-1)).toContain(expected);
+            }
+        });
+
+        it.each(['a row failure', 'a cancelled error'] as const)('keeps trimming names in the confirmation and daemon text in an open cell (%s)', async kind => {
+            const { daemon, controller, run, interrupt } = setup();
+            const held = holdConfirmedAnswer(daemon, () => challengeWith([{ label: '\tlocal\n', url: `\t${A}\n`, type: 'Development' }, ...EDGE_TARGETS.slice(0, 1)]));
+            answerDml(CONFIRM);
+            const nb = sqlNotebook('open', ['DELETE FROM PROD.account WHERE name = 1']);
+            const running = run(nb);
+            await vi.waitFor(() => expect(confirmedCalls(daemon)).toHaveLength(1));
+            expect(modalCalls()[0][1].detail).toContain(`  - local (Development) ${A} [this environment]\n  - PROD ${PROD} [OTHER ENVIRONMENT; `);
+            expect(confirmedCalls(daemon)[0]).toEqual({
+                sql: 'DELETE FROM PROD.account WHERE name = 1', environmentUrl: A, profileName: 'profile-one', profileIdentity: 'identity-profile-one',
+                dmlSafety: { isConfirmed: true },
+            });
+            if (kind === 'a row failure') {
+                held.resolve({ ...result(), success: false, affectedRows: 1, failedRows: 2, dmlError: '\tRow locked.\n' });
+            } else {
+                interrupt(nb);
+                held.reject(new ResponseError(-32000, '\tIt failed.\n', { code: '\nQuery.Failed\t' }));
+            }
+            await running;
+            const values = executionsFor(nb, 0).at(-1).output.flatMap((output: any) => output.items.map((item: any) => item.value));
+            expect(values).toContain(kind === 'a row failure'
+                ? 'DML failed: 2 row(s) failed, 1 row(s) succeeded.\nRow locked.'
+                : 'Cancelled after the confirmed statement was submitted: records may already have been changed. Check the data before running it again.\nDaemon (Query.Failed): It failed.');
+            expect(notifications()).toHaveLength(0);
+            controller.dispose();
         });
 
         describe('while the known answer is being written to the cell', () => {

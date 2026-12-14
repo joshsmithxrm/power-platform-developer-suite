@@ -6,8 +6,8 @@ import type { QueryResultResponse } from '../types.js';
 import { isAuthError } from '../utils/errorUtils.js';
 import { showErrorWithReport } from '../utils/errorNotify.js';
 import {
-    UNCONFIRMED_DML_SAFETY, confirmDmlExecution, describeCancelledConfirmedError, describeDmlFailure, describePossibleWriteTargets, describeUnshownConfirmedResult,
-    dmlMayHaveApplied, dmlRefusalMessage, dmlServerMessage, dmlWriteTargets, isDmlConfirmationRequired, unambiguousText, visibleLine, withoutLinkSyntax,
+    UNCONFIRMED_DML_SAFETY, confirmDmlExecution, describeBoundConnection, describeCancelledConfirmedError, describeDmlFailure, describePossibleWriteTargets, describeUnshownConfirmedResult,
+    dmlMayHaveApplied, dmlRefusalMessage, dmlServerMessage, dmlWriteTargets, dmlWriteTargetsForDisplay, isDmlConfirmationRequired, unambiguousText, visibleLine, withoutLinkSyntax,
     CANCEL_PENDING, CANCEL_PENDING_CONFIRMED,
     DML_SUBMITTED_MAY_HAVE_APPLIED as SUBMITTED_MAY_HAVE_APPLIED, DML_SUBMITTED_THEN_CANCELLED as SUBMITTED_THEN_CANCELLED,
 } from '../utils/dmlSafety.js';
@@ -94,7 +94,7 @@ interface WaitingConfirmedRequest {
     answerReported?: boolean;
     readonly notebook: vscode.NotebookDocument;
     readonly context: NotebookExecutionContext;
-    /** What the daemon reported in the confirmation request the user confirmed. */
+    /** What the daemon reported in the confirmation request the user confirmed, untrimmed, for display only. */
     readonly writeTargets: ReturnType<typeof dmlWriteTargets>;
     /** Resolves once the request has settled and its outcome has been reported. Never rejects. */
     readonly reported: Promise<void>;
@@ -365,7 +365,7 @@ export class DataverseNotebookController implements vscode.Disposable {
     private confirmedRequestMessage({ notebook, context, writeTargets }: WaitingConfirmedRequest, text: ConfirmedRequestText): string {
         const changed = { value: false };
         const line = (value: string): string => visibleLine(unambiguousText(value, changed), changed);
-        const where = `${line(context.environmentName)} (${line(context.environmentUrl)})`;
+        const where = describeBoundConnection(context.environmentName, context.environmentUrl, line);
         const targets = describePossibleWriteTargets(context.environmentName, writeTargets, line);
         // Line breaks in names and daemon text are already visible: those left only separate the message's own parts.
         const body = text(where, targets, line).replace(/\n/g, ' ');
@@ -520,7 +520,7 @@ export class DataverseNotebookController implements vscode.Disposable {
                     // One confirmed request for this text and target. A second confirmation-required
                     // answer is not re-prompted; it surfaces as an error below.
                     confirmedDml = true;
-                    waiting = trackConfirmedRequest(state.notebook, context, dmlWriteTargets(error));
+                    waiting = trackConfirmedRequest(state.notebook, context, dmlWriteTargetsForDisplay(error));
                     this.waitingConfirmed.add(waiting);
                     try {
                         result = await ask(() => this.daemon.querySql({ sql: content, ...target, dmlSafety: { isConfirmed: true } }, entry.cts.token));
