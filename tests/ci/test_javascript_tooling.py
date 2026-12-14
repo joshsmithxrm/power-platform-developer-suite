@@ -27,7 +27,7 @@ def test_tooling_jobs_share_the_declared_runtime():
     assert "ARG NODE_MAJOR=" + (ROOT / ".nvmrc").read_text().strip() in container
     assert "setup_${NODE_MAJOR}.x" in container
 
-    for filename in ("build.yml", "test.yml", "tui-e2e.yml", "audit-capture.yml", "extension-publish.yml"):
+    for filename in ("build.yml", "test.yml", "tui-e2e.yml", "extension-publish.yml"):
         for name, job in workflow(filename)["jobs"].items():
             for step in job.get("steps", []):
                 if not step.get("uses", "").startswith("actions/setup-node@"):

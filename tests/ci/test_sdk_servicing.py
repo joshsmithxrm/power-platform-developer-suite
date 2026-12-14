@@ -12,7 +12,6 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 CHECKOUT_JOBS = (
-    ("audit-capture.yml", "capture"),
     ("build.yml", "build"),
     ("codeql.yml", "analyze"),
     ("credential-store-interop.yml", "interop"),

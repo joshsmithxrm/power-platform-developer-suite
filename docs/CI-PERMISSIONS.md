@@ -62,10 +62,9 @@ artifact-provided code never run with OIDC authority. The existing Plugins priva
 signing key is still exposed to MSBuild/package targets in the separate build job;
 this separation does not resolve that signing-key or build-output trust risk.
 
-Marketplace publication, the docs companion PR, and audit capture retain their
-existing separate credentials. A `GITHUB_TOKEN` permission
-map does not limit those credentials. Do not broaden the docs App installation:
-its token remains scoped to `ppds-docs`.
+Marketplace publication and the docs companion PR retain their own credentials.
+The `GITHUB_TOKEN` permission map does not limit those credentials.
+Keep the docs App installation and its token scoped to `ppds-docs`.
 
 ## Repository default and rollout
 

@@ -1,7 +1,7 @@
 # Marketplace Listing
 
 **Status:** Draft
-**Last Updated:** 2026-04-20
+**Last Updated:** 2026-12-14
 **Code:**
 - Extension README (Marketplace listing body): [`src/PPDS.Extension/README.md`](../src/PPDS.Extension/README.md)
 - Extension marketplace manifest fields: [`src/PPDS.Extension/package.json`](../src/PPDS.Extension/package.json)
@@ -22,7 +22,7 @@ The marketplace listing is the public-facing narrative for PPDS on the VS Code M
 - **Accurate narrative:** listing content matches shipped capabilities — no under-selling, no overselling, no stale claims.
 - **Discoverability:** categories, keywords, and title words match the searches a target user runs.
 - **Trust signals:** badges, banner, images, and CHANGELOG CTA compound into a credible first impression for cold visitors.
-- **Low drift:** content rules are mechanical enough that CI can enforce them, so each release updates the listing without manual audit.
+- CI checks listing structure and image format. A reviewer checks screenshot accuracy and privacy before release.
 - **Dual-audience split:** extension README answers "what does installing this give me?"; repo README answers "what is this platform?" — each document serves its readers without duplicating the other.
 
 ### Non-Goals
@@ -31,7 +31,6 @@ The marketplace listing is the public-facing narrative for PPDS on the VS Code M
 - Logo or icon design (tracked in #302; deferred to v1.1).
 - Demo GIF production (tracked in #832; deferred to v1.1).
 - Publisher verification flow itself (tracked in #786; runs in parallel, not blocking).
-- Designing the `audit-capture` pipeline (separate spec: [audit-capture.md](./audit-capture.md)).
 - The Marketplace publish mechanics beyond image-URL pinning (owned by `.github/workflows/extension-publish.yml`).
 
 ---
@@ -40,8 +39,8 @@ The marketplace listing is the public-facing narrative for PPDS on the VS Code M
 
 ```
  ┌─────────────────────┐     ┌────────────────────────┐     ┌─────────────────────┐
- │  audit-capture run  │────▶│  ppds-v1-audit repo   │────▶│ src/PPDS.Extension/ │
- │  extension          │     │  (or local fallback)   │     │   media/*.png       │
+ │  Actual extension   │────▶│  Review screenshots    │────▶│ src/PPDS.Extension/ │
+ │  Synthetic data     │     │  and provenance        │     │   media/*.png       │
  └─────────────────────┘     └────────────────────────┘     └──────────┬──────────┘
                                                                         │ referenced via
                                                                         │ relative paths
@@ -83,13 +82,12 @@ The marketplace listing is the public-facing narrative for PPDS on the VS Code M
 | `src/PPDS.Extension/README.md` | Marketplace listing body. Extension-centric hero, Features, CLI section, AI section, platform signpost. | Exists; must be rewritten to conform to Specification. |
 | `src/PPDS.Extension/package.json` marketplace fields | `displayName`, `description`, `categories`, `keywords`, `galleryBanner`, `preview`, `qna`, `icon`, `repository`, `bugs`, `homepage`. | Partial: `displayName`, `description`, `categories` (non-conformant), `keywords` (non-conformant), `icon`, `repository`, `bugs`, `homepage` present. **`galleryBanner`, `preview`, `qna` must be added.** |
 | `src/PPDS.Extension/CHANGELOG.md` | Release notes. Each release's version block may carry a "please rate" CTA. | Exists; must be updated to add CTA line. |
-| `src/PPDS.Extension/media/*.png` | Images referenced by README. Produced by `audit-capture`. | **Directory does not exist; must be created and populated.** |
+| `src/PPDS.Extension/media/*.png` | Three reviewed screenshots of the extension with synthetic content. | **All three files are solid-color placeholders. Replace them before release.** |
 | `README.md` (repo root) | GitHub landing page. Platform-centric pitch; separate audience from extension README. | Exists at 370 lines; polish pass per Surface-Specific Behavior. |
 | `.github/workflows/extension-publish.yml` | Packages and publishes the 4 platform-specific VSIX files. Packaging pins `--baseImagesUrl` to the tag SHA; publishing uses the exact validated archive through `--packagePath`. | Implemented; pre-upload identity gates are specified in `release-cycle.md`. |
 
 ### Dependencies
 
-- Depends on: [audit-capture.md](./audit-capture.md) — produces the PNGs consumed by `media/`. In particular, this spec relies on `audit-capture`'s `AUDIT_REDACT=true` default to mask env name and user principal; if that default changes in `audit-capture.md`, this spec must be re-validated against the new behavior.
 - Depends on: [authentication.md](./authentication.md) — source of truth for the 9 auth methods referenced in listing copy. If new auth methods are added there, this spec's copy must be updated.
 - Depends on: [publish.md](./publish.md) — `ppds publish` CLI command (mentioned in extension README CLI section). Name collision with "Marketplace publish" is handled in Surface-Specific Behavior copy.
 - Uses patterns from: [architecture.md](./architecture.md) — the platform framing in both READMEs aligns with the architecture spec.
@@ -118,7 +116,7 @@ The marketplace listing is the public-facing narrative for PPDS on the VS Code M
 16. `package.json` `description` MUST align with the extension README hero: mentions the platform, bundled CLI, and AI/MCP integration. MUST NOT lead with generic phrasing like "comprehensive toolkit."
 17. `package.json` `displayName` MUST remain "Power Platform Developer Suite" (brand retained per investigation).
 18. The `src/PPDS.Extension/media/` directory MUST contain the three release-gated PNGs: `notebook-hero.png`, `metadata-browser.png`, `plugin-traces.png`. PNG format only; dimensions uniform across the three.
-19. Images MUST be produced by `audit-capture run extension` (from the shared `ppds-v1-audit` repository output, or a local-fallback run against a dev profile with the same tool). Redaction of env name and user principal is delegated to `audit-capture` and guaranteed by its `AUDIT_REDACT=true` default; this spec does not restate that guarantee. If `audit-capture.md` changes the default, this spec's implementation must re-audit its images.
+19. Each PNG MUST show the actual extension running with synthetic content. A reviewer MUST approve the three final images and their provenance before tagging a release. Placeholders and mockups do not qualify.
 20. The `CHANGELOG.md` version block for any stable release MAY include a single "please rate" CTA line as the first line of the version block (before any prose). For v1.0.0 specifically, this CTA MUST be present.
 21. The packaging step MUST invoke `vsce package --target <matrix.target> --baseImagesUrl https://raw.githubusercontent.com/joshsmithxrm/power-platform-developer-suite/<release-tag-commit-sha>/src/PPDS.Extension/media/`, pinning images to the release commit. The publish step uploads that validated archive via `vsce publish --packagePath`; it MUST NOT repackage different bytes. The tag MUST exist before packaging; the SHA in `--baseImagesUrl` MUST match the tag commit.
 22. The repo-root `README.md` MUST lead with a platform-centric hero (not extension-centric), MUST include a Marketplace-install link near the top, and MUST NOT duplicate extension-specific feature documentation.
@@ -131,14 +129,16 @@ The marketplace listing is the public-facing narrative for PPDS on the VS Code M
 
 1. **Feature PR lands on `main`:** implementer updates `src/PPDS.Extension/README.md` and `CHANGELOG.md` as part of the PR if the change alters user-visible capabilities. Reviewer verifies ACs affected by the change are still green.
 2. **Release PR opens:** a release PR that touches a listing path (for example the Extension `package.json` or `CHANGELOG.md`) triggers `.github/workflows/marketplace-listing-gate.yml`, which runs the listing-verification tests (`pytest tests/extension_listing/`, see Acceptance Criteria); fix any AC drift before merge.
-3. **Tag + publish:** the release ceremony creates the `Extension-v<X.Y.Z>` tag on the release commit. CI resolves the tag SHA, packages with `--baseImagesUrl .../<sha>/...`, validates the VSIX and uploads it via `--packagePath`. Publish fails if the SHA does not match the tag commit. `workflow_dispatch` invocations MUST be blocked when `github.ref` is not a tag — SHA resolution MUST error rather than pinning to a branch HEAD.
-4. **Post-publish verification:** a smoke step opens the live Marketplace listing, confirms all images load and the rendered content matches the committed README (modulo Markdown rendering differences).
+3. Before tagging, the maintainer verifies that the screenshot review in AC-30 covers the release commit’s PNGs. Stop if any image or approval is missing or stale.
+4. Only the maintainer may create the `Extension-v<X.Y.Z>` tag on the verified release commit and initiate publication. The publish workflow resolves the tag SHA, packages with `--baseImagesUrl .../<sha>/...`, validates the VSIX and uploads that archive via `--packagePath`. Publication must fail on a SHA mismatch. Reject `workflow_dispatch` on a non-tag ref and never fall back to a branch HEAD.
+5. **Post-publish verification:** a smoke step opens the live Marketplace listing, confirms all images load and the rendered content matches the committed README (modulo Markdown rendering differences).
 
 **Image refresh flow:**
 
-1. **Shakedown or audit captures** `ppds-v1-audit` with fresh extension PNGs.
-2. **Curator** selects the three release images (or runs `audit-capture` locally against a dev profile if the shared repo isn't populated), crops/renames to the canonical filenames, commits under `src/PPDS.Extension/media/`.
-3. **README** already references `media/<file>.png` via relative paths; no README edit needed unless caption wording changes.
+1. Open the extension in an isolated demo setup with synthetic data only. Show a notebook mid-execution, the Metadata Browser and Plugin Traces. Never use personal profiles, live environments or customer data.
+2. Inspect each image and its metadata before sharing or committing it. Discard any image containing sensitive information, including credentials, real identities, tenant details, private URLs or local paths. Never attach raw captures or logs as evidence.
+3. Save only the final, uniformly sized PNGs under `src/PPDS.Extension/media/` with the names in requirement 18. Record the extension source commit, synthetic scenario and SHA-256 of each final PNG in the PR.
+4. A reviewer compares the images and captions with the running extension, checks the metadata and confirms that only synthetic data is visible. Record approval for those hashes in the PR. Repeat the review if an image or the depicted UI changes.
 
 **Listing-drift detection:**
 
@@ -266,7 +266,7 @@ Not applicable — this spec governs public-facing documentation of the Extensio
 
 ### Constraints
 
-- Images in `src/PPDS.Extension/media/` are not regenerated during normal PR work; they are refreshed as part of release gating when capabilities change visually.
+- Refresh screenshots when the depicted UI changes. Reuse approved images only while their hashes match the review and their content remains accurate.
 - `--baseImagesUrl` cannot be used with a mutable ref (branch name) — only a commit SHA. Relative paths plus branch refs cause silent image drift when `main` reshuffles; that's why the SHA pin is mandatory.
 - The extension README and repo README share the same positioning decisions (brand, platform framing, AI messaging) — changes to these across releases must be applied to both documents in the same PR to prevent drift.
 - The platform-specific publish path (`matrix.target` in the workflow) is load-bearing for the self-contained-install claim — if a generic-target publish ever gets added, AC-3 (no "install CLI separately") would become false. The workflow is therefore constrained to platform-specific targets only.
@@ -339,6 +339,7 @@ All ACs are verified by deterministic scripts under `tests/extension_listing/`. 
 | AC-27 | `README.md` (repo root) does NOT contain any of the extension-specific panel-descriptor phrases that belong to the extension README: "Five-tab entity explorer", "Timeline waterfall with trace-level management", "Virtual-scrolled results", "Notebook cell · SQL and FetchXML", "Maker Portal buttons on Solutions and Plugin Traces". (Exact, case-insensitive substring match.) | `tests/extension_listing/test_repo_readme.py` | ✅ |
 | AC-28 | `src/PPDS.Extension/package.json` `icon` file exists on disk, is a PNG (magic bytes), and has exactly 128×128 pixel dimensions (PNG IHDR chunk). | `tests/extension_listing/test_package_json.py` | ✅ |
 | AC-29 | A `release-validation` gate exists (CI job or script invocable pre-publish) that runs AC-01 through AC-28 and fails the release if any AC is not green. | `tests/extension_listing/test_release_gate.py` | ✅ |
+| AC-30 | All three screenshots match the shipping UI and have documented provenance and privacy approval for the exact PNGs in the release commit. | Manual review before tagging. Follow the image refresh flow. AC-19 through AC-21 check file structure only. | 🔲 |
 
 Status key: ✅ covered by passing test · ⚠️ test exists but failing · ❌ no test yet · 🔲 not yet implemented
 
@@ -350,7 +351,7 @@ Status key: ✅ covered by passing test · ⚠️ test exists but failing · ❌
 | `--baseImagesUrl` uses branch ref (e.g., `main`) | Workflow invokes with `.../main/...` | AC-24 fails; publish blocked. |
 | Feature PR adds a new panel but does not update the nine-panel list | README shows 9, code has 10 | AC-04 fails at release gate; requires README update. |
 | Future category added to VS Code enum | Upstream change | Validation rule's error message cites the enum — author updates validator and spec together. |
-| User rebases `main` after tag creation, shifting SHA | Release tag points to old commit | Retag on new commit; `--baseImagesUrl` SHA is resolved from the tag at publish time, so it follows. |
+| The intended release commit changes after tagging | The release tag still identifies the original commit | Stop publication. Never move or reuse a tag. For a changed commit, the maintainer must use a new version, repeat release verification and create a fresh tag. |
 | README exceeds 1200 words | e.g., 1400 | AC-08 fails; author trims content or moves to per-library section in repo README. |
 | Marketplace changes rendering rules (e.g., disallows new HTML) | Upstream change | Validation rule / AC-10 updated together with a supporting `specs/marketplace-listing.md` changelog entry. |
 
@@ -498,7 +499,6 @@ Status key: ✅ covered by passing test · ⚠️ test exists but failing · ❌
 
 ## Related Specs
 
-- [audit-capture.md](./audit-capture.md) — produces the PNGs this spec consumes.
 - [authentication.md](./authentication.md) — source of truth for the 9 auth methods referenced in listing copy.
 - [publish.md](./publish.md) — the `ppds publish` CLI command (distinct from Marketplace publish; mentioned here to avoid naming collision in the extension README).
 - [architecture.md](./architecture.md) — platform framing aligned in both READMEs.
@@ -513,6 +513,7 @@ Status key: ✅ covered by passing test · ⚠️ test exists but failing · ❌
 | 2026-04-20 | Post-`/review` revisions: tightened ambiguous ACs (hero-normalization, section-ordering via byte offsets, CHANGELOG/repo-README link positions via semantic anchors rather than line counts); replaced AC-27 content-overlap heuristic with explicit forbidden-substring list; removed unverifiable "audit-capture redaction" AC (delegated to `audit-capture.md`); added explicit workflow-change scope for `--baseImagesUrl`; added matrix-target equality AC-25; added icon-dimensions AC-28; added release-validation gate AC-29; labeled Code paths; moved redundant-variant pair list into spec body; clarified SVG scope to README body only. |
 | 2026-04-20 | Post-plan-review: corrected release-tag prefix from `v<X.Y.Z>` to `Extension-v<X.Y.Z>` to match the existing publish workflow's tag-filter at `.github/workflows/extension-publish.yml:28`; added constraint that `workflow_dispatch` must not silently pin to a branch HEAD. |
 | 2026-04-20 | Implementation landed (phases 1–5). Tests live at `tests/extension_listing/` (Python-module underscore, not the spec's earlier hyphenated draft); `tests/extension-listing/` path references updated to match. All 29 ACs flipped from 🔲 to ✅. Media PNGs are placeholder solid-color captures pending real `audit-capture run extension` output before the Extension-v1.0.0 tag. |
+| 2026-12-14 | Require three reviewed screenshots of the running extension with synthetic content and record their provenance before release. |
 
 ---
 
