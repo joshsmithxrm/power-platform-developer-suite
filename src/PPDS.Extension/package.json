@@ -673,7 +673,7 @@
     "@vscode/webview-ui-toolkit": "^1.4.0",
     "dompurify": "^3.5.1",
     "monaco-editor": "0.55.1",
-    "vscode-jsonrpc": "^10.0.0"
+    "vscode-jsonrpc": "^10.0.2"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.0",
