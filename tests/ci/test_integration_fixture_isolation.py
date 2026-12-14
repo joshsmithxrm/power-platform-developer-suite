@@ -39,9 +39,14 @@ REFUSAL_SCRIPT = (
 # 2026-12-01: main and develop share CI. Push paths use the previous branch tip;
 # the Codecov upload stays scoped to main and PRs targeting main.
 # The Build aggregate also rejects missing classification and skipped selected jobs.
+# 2026-12-13: both changes jobs run the base revision's impact classifier after the
+# path filter and gain actions: read, to check that the previous push passed. Every
+# suite is selected unless it reports force_full=false. Test passes skip_bulk to the
+# Python suite, which every run selects (a literal 'true'; the filters are unchanged).
+# No trigger, secret reference, concurrency or product job changed.
 REVIEWED_WORKFLOW_HASHES = {
-    "build.yml": "1ea5a418baa8b53661949060137734492f9978c0b3d4e77e45af2773063c73e6",
-    "test.yml": "9e5f15c7cd1c1a9854e433a687128063494b1d8f7536b892e15ee97583976d07",
+    "build.yml": "1cc54ad7588675c28ebb7bdf5d286fee9dab0d492bad203d82c1b45bb18fd8a7",
+    "test.yml": "73e3dcf1e6405dff2cd7e39897845d8555c71e01d1bf5ab6b0f74b30107c37ce",
 }
 
 

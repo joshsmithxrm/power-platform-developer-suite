@@ -236,7 +236,7 @@ public static class FetchCommand
         return fetchXml;
     }
 
-    private static void WriteTableOutput(QueryResult result)
+    internal static void WriteTableOutput(QueryResult result)
     {
         Console.WriteLine();
 
@@ -264,14 +264,7 @@ public static class FetchCommand
 
         // Print table header
         var columns = result.Columns;
-        var columnWidths = new int[columns.Count];
-
-        for (var i = 0; i < columns.Count; i++)
-        {
-            columnWidths[i] = Math.Max(
-                columns[i].Alias?.Length ?? columns[i].LogicalName.Length,
-                20);
-        }
+        var columnWidths = QueryResultFormatter.GetColumnWidths(result);
 
         // Header row
         var header = string.Join(" | ", columns.Select((c, i) =>
@@ -289,7 +282,7 @@ public static class FetchCommand
                 if (record.TryGetValue(columnName, out var queryValue) && queryValue != null)
                 {
                     var displayValue = queryValue.FormattedValue ?? queryValue.Value?.ToString() ?? "";
-                    row.Add(TruncateValue(displayValue, columnWidths[i]));
+                    row.Add(QueryResultFormatter.FormatCell(displayValue, columnWidths[i], shorten: columns.Count > 1));
                 }
                 else
                 {
@@ -306,16 +299,6 @@ public static class FetchCommand
             Console.WriteLine($"Paging cookie (for continuation):");
             Console.WriteLine(result.PagingCookie);
         }
-    }
-
-    private static string TruncateValue(string value, int maxLength)
-    {
-        if (value.Length <= maxLength)
-        {
-            return value.PadRight(maxLength);
-        }
-
-        return value.Substring(0, maxLength - 3) + "...";
     }
 
     internal static void WriteCsvOutput(QueryResult result)

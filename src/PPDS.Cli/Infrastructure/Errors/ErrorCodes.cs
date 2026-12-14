@@ -221,6 +221,12 @@ public static class ErrorCodes
         /// <summary>The operation is not supported.</summary>
         public const string NotSupported = "Operation.NotSupported";
 
+        /// <summary>
+        /// The client and the daemon speak different RPC protocol versions, or the client did not say which one
+        /// it speaks (<c>daemon/hello</c>). The message says which side to update.
+        /// </summary>
+        public const string ProtocolMismatch = "Operation.ProtocolMismatch";
+
         /// <summary>A conflicting operation is already in progress.</summary>
         public const string InProgress = "Operation.InProgress";
     }
