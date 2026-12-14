@@ -154,4 +154,90 @@ public class SchemaCommandProgressTests
         writer.Verify(w => w.WriteAsync(It.IsAny<MigrationSchema>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
             Times.Never);
     }
+
+    private static AttributeMetadataDto Column(string name, string type) => new()
+    {
+        LogicalName = name, DisplayName = name, SchemaName = name, AttributeType = type,
+    };
+
+    /// <summary>The same column name and the same value on two tables; only the tables' metadata differs.</summary>
+    private static SchemaGeneratorOptions SameColumnOnTwoTables() => new()
+    {
+        EntityFilters = new Dictionary<string, string>
+        {
+            ["account"] = FilterTranspiler.TranspileToFetchXmlFilter("account", "new_amount = '1,5'"),
+            ["contact"] = FilterTranspiler.TranspileToFetchXmlFilter("contact", "new_amount = '1,5'"),
+        },
+    };
+
+    private static (ServiceProvider Provider, Mock<ISchemaGenerator> Generator, Mock<ICmtSchemaWriter> Writer)
+        ServicesWithMetadata(Mock<IMetadataQueryService> metadata)
+    {
+        var generator = new Mock<ISchemaGenerator>();
+        var writer = new Mock<ICmtSchemaWriter>();
+        var provider = new ServiceCollection()
+            .AddSingleton(generator.Object)
+            .AddSingleton(writer.Object)
+            .AddSingleton(metadata.Object)
+            .BuildServiceProvider();
+        return (provider, generator, writer);
+    }
+
+    [Fact]
+    public async Task Each_filter_is_checked_against_its_own_table_when_the_column_name_is_shared()
+    {
+        var metadata = new Mock<IMetadataQueryService>();
+        metadata.Setup(m => m.GetAttributesAsync("account", null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { Column("new_amount", "String") });
+        metadata.Setup(m => m.GetAttributesAsync("contact", null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { Column("new_amount", "Money") });
+        var (provider, generator, writer) = ServicesWithMetadata(metadata);
+        await using var _ = provider;
+        var reporter = new RecordingReporter();
+        var output = new Mock<IOutputWriter>();
+
+        var exit = await SchemaCommand.GenerateAndWriteAsync(
+            provider, new List<string> { "account", "contact" }, Output, SameColumnOnTwoTables(), output.Object,
+            reporter, CancellationToken.None);
+
+        exit.Should().Be(ExitCodes.InvalidArguments);
+        // The text column on account takes '1,5'; only the currency column on contact refuses it.
+        output.Verify(o => o.WriteError(It.Is<StructuredError>(e =>
+            e.Code == ErrorCodes.Validation.InvalidValue && e.Target == "--filter"
+            && e.Message.Contains("filter for 'contact'") && e.Message.Contains("column 'new_amount' with '1,5'"))),
+            Times.Once);
+        output.VerifyNoOtherCalls();
+        metadata.Invocations.Select(i => (string?)i.Arguments[0]).Should().Equal("account", "contact");
+        reporter.Messages.Should().BeEmpty();
+        generator.VerifyNoOtherCalls();
+        writer.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task A_later_table_whose_columns_cannot_be_read_generates_and_writes_nothing()
+    {
+        var metadata = new Mock<IMetadataQueryService>();
+        metadata.Setup(m => m.GetAttributesAsync("account", null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { Column("new_amount", "String") });
+        metadata.Setup(m => m.GetAttributesAsync("contact", null, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("metadata unavailable"));
+        var (provider, generator, writer) = ServicesWithMetadata(metadata);
+        await using var _ = provider;
+        var reporter = new RecordingReporter();
+        var output = new Mock<IOutputWriter>();
+
+        var act = () => SchemaCommand.GenerateAndWriteAsync(
+            provider, new List<string> { "account", "contact" }, Output, SameColumnOnTwoTables(), output.Object,
+            reporter, CancellationToken.None);
+
+        // Not an invalid filter value, so it is left to the command's own error handling.
+        var ex = (await act.Should().ThrowAsync<PpdsException>()).Which;
+        ex.ErrorCode.Should().Be(ErrorCodes.Query.ExecutionFailed);
+        ex.UserMessage.Should().Contain("columns of 'contact' could not be read").And.Contain("metadata unavailable");
+        metadata.Invocations.Select(i => (string?)i.Arguments[0]).Should().Equal("account", "contact");
+        output.VerifyNoOtherCalls();
+        reporter.Messages.Should().BeEmpty();
+        generator.VerifyNoOtherCalls();
+        writer.VerifyNoOtherCalls();
+    }
 }
