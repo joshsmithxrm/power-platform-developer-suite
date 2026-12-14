@@ -304,9 +304,10 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
                         this.clearLastResult();
                         this.postMessage({ command: 'resultsCleared', message: `The environment or profile changed. Run a query to see results for ${env.displayName}.` });
                     }
-                    // A later pick of another target makes this one stale: its config answer must not
-                    // set the colour or type of that target, nor name this one in the toolbar (#2076).
-                    const pickCurrent = this.captureEnvironment();
+                    // Any later pick, also of the same target, makes this one stale: its config answer must
+                    // not set the colour or type, nor update the toolbar (#2076). The scope orders picks
+                    // only; queries and results of an unchanged target stay current.
+                    const pickCurrent = this.beginRequest('environmentPick');
                     let config: Awaited<ReturnType<DaemonClient['envConfigGet']>> | undefined;
                     try {
                         config = await this.daemon.envConfigGet(env.url);

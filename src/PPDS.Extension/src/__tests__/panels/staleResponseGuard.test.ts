@@ -241,6 +241,64 @@ describe('WebviewPanelBase environment picker: two quick picks (#2076)', () => {
         expect(panel.environmentId).toBe('id-c');
         expect(posted().filter((m: any) => m.command === 'updateEnvironment').map((m: any) => m.name)).toEqual([ENV_C]);
     });
+
+    describe('of the same environment', () => {
+        /** Picks the panel's own environment twice; both config answers are held until the test releases them. */
+        async function pickTwice() {
+            const configs = [deferred(), deferred()];
+            const { panel, daemon, posted } = importJobsPanel(vi.fn().mockResolvedValue(jobs('job')));
+            panel.environmentColor = 'Green';
+            daemon.envConfigGet.mockReturnValueOnce(configs[0].promise).mockReturnValueOnce(configs[1].promise);
+            vi.mocked(showContextPicker).mockResolvedValueOnce(toEnv(ENV_A)).mockResolvedValueOnce(toEnv(ENV_A));
+            const first: Promise<void> = panel.handleMessage({ command: 'requestEnvironmentList' });
+            await vi.waitFor(() => expect(daemon.envConfigGet).toHaveBeenCalledTimes(1));
+            const second: Promise<void> = panel.handleMessage({ command: 'requestEnvironmentList' });
+            await vi.waitFor(() => expect(daemon.envConfigGet).toHaveBeenCalledTimes(2));
+            const toolbar = () => posted().filter((m: any) => m.command === 'updateEnvironment').map((m: any) => [m.envType, m.envColor]);
+            return { panel, daemon, configs, first, second, toolbar };
+        }
+
+        it('a late success of the first pick changes neither the panel state nor the toolbar, and reloads nothing', async () => {
+            const { panel, daemon, configs, first, second, toolbar } = await pickTwice();
+            configs[1].resolve({ resolvedColor: 'Blue' });
+            await second;
+            configs[0].resolve({ resolvedColor: 'Red', resolvedType: 'Development' });
+            await first;
+
+            expect(toolbar()).toEqual([[null, 'Blue']]);
+            expect(panel.environmentType).toBeNull();
+            expect(panel.environmentColor).toBe('Blue');
+            expect(daemon.importJobsList).toHaveBeenCalledTimes(1);
+        });
+
+        it('a late rejection of the first pick does not clear the second pick\'s colour or type', async () => {
+            const { panel, daemon, configs, first, second, toolbar } = await pickTwice();
+            configs[1].resolve({ resolvedColor: 'Blue', resolvedType: 'Production' });
+            await second;
+            configs[0].reject(new Error('late failure'));
+            await first;
+
+            expect(toolbar()).toEqual([['Production', 'Blue']]);
+            expect(panel.environmentType).toBe('Production');
+            expect(panel.environmentColor).toBe('Blue');
+            expect(daemon.importJobsList).toHaveBeenCalledTimes(1);
+        });
+
+        it('a rejection of the second pick still updates the toolbar without a colour and reloads, and the first pick\'s late success does not replace it', async () => {
+            const { panel, daemon, configs, first, second, toolbar } = await pickTwice();
+            configs[1].reject(new Error('current failure'));
+            await second;
+            expect(toolbar()).toEqual([[null, null]]);
+            expect(daemon.importJobsList).toHaveBeenCalledTimes(1);
+            configs[0].resolve({ resolvedColor: 'Red', resolvedType: 'Development' });
+            await first;
+
+            expect(toolbar()).toEqual([[null, null]]);
+            expect(panel.environmentType).toBeNull();
+            expect(panel.environmentColor).toBeNull();
+            expect(daemon.importJobsList).toHaveBeenCalledTimes(1);
+        });
+    });
 });
 
 describe('per-item scopes', () => {
