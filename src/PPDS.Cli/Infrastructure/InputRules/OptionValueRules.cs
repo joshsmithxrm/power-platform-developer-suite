@@ -16,7 +16,7 @@ namespace PPDS.Cli.Infrastructure.InputRules;
 /// </summary>
 internal static class OptionValueRules
 {
-    private sealed record Rule(string Name, Func<string, string?> Problem);
+    private sealed record Rule(string Name, Func<string, string?> Problem, Func<SymbolResult, bool>? Applies);
 
     private static readonly ConditionalWeakTable<Symbol, Rule> Rules = new();
 
@@ -25,18 +25,18 @@ internal static class OptionValueRules
     /// each value given, exactly as typed, and returns null when the value is accepted, or what is wrong with it.
     /// </summary>
     /// <returns>The same symbol, so the call can wrap its declaration.</returns>
-    public static TSymbol Add<TSymbol>(TSymbol symbol, Func<string, string?> problem)
+    public static TSymbol Add<TSymbol>(TSymbol symbol, Func<string, string?> problem, Func<SymbolResult, bool>? applies = null)
         where TSymbol : Symbol
     {
         Rule rule;
         switch (symbol)
         {
             case Option option:
-                rule = new Rule(option.Name, problem);
+                rule = new Rule(option.Name, problem, applies);
                 option.Validators.Add(result => AddErrors(result, rule));
                 break;
             case Argument argument:
-                rule = new Rule($"<{argument.Name}>", problem);
+                rule = new Rule($"<{argument.Name}>", problem, applies);
                 argument.Validators.Add(result => AddErrors(result, rule));
                 break;
             default:
@@ -136,6 +136,11 @@ internal static class OptionValueRules
 
     private static IEnumerable<string> Messages(SymbolResult result, Rule rule)
     {
+        if (rule.Applies?.Invoke(result) == false)
+        {
+            yield break;
+        }
+
         foreach (var token in result.Tokens)
         {
             var problem = rule.Problem(token.Value);

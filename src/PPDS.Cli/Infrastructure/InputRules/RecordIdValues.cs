@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.CommandLine.Parsing;
 
 namespace PPDS.Cli.Infrastructure.InputRules;
 
@@ -21,12 +22,12 @@ internal static class RecordIdValues
     /// read as some id although it is not exactly one is refused (<see cref="RecordIdText.IsDamagedId"/>); anything
     /// else is a name.
     /// </summary>
-    public static TSymbol IdOrName<TSymbol>(TSymbol symbol)
+    public static TSymbol IdOrName<TSymbol>(TSymbol symbol, Func<SymbolResult, bool>? applies = null)
         where TSymbol : Symbol
         => OptionValueRules.Add(symbol, text => RecordIdText.IsDamagedId(text)
             ? $"{OptionValueRules.Quote(text)} would be read as a different record id; {RecordIdText.Rule}. " +
               "If this is a name, give the record's exact id instead"
-            : null);
+            : null, applies);
 
     /// <summary>
     /// The value is a list of record ids separated by commas, with nothing else between them: each entry must be

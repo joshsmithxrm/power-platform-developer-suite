@@ -248,12 +248,241 @@ public sealed class RecordIdOptionsTests : IDisposable
         foreach (var entry in IdOrName)
         {
             data.Add(entry[0], entry[1], "Contoso Main");
+            data.Add(entry[0], entry[1], "Main {East}");
             data.Add(entry[0], entry[1], "new_contoso.Plugins.AccountPlugin: Create of account");
         }
 
         data.Add("--ids", "plugin-traces delete --force --ids @",
             "cccccccc-0000-0000-0000-000000000001,{CCCCCCCC-0000-0000-0000-000000000002}");
         return data;
+    }
+
+    public static TheoryData<string, string, string, bool> CompleteSelectors()
+    {
+        var data = new TheoryData<string, string, string, bool>();
+        data.Add("--id", "data update", "data update --entity account --set name=x --id @", false);
+        data.Add("--id", "data delete", "data delete --entity account --force --id @", false);
+        data.Add("--id", "flows enable", "flows enable --solution s --id @", false);
+        data.Add("--id", "flows disable", "flows disable --solution s --id @", false);
+        data.Add("--default-view", "forms add-subgrid", "forms add-subgrid --entity account --form Main --section s --label l --target-entity contact --default-view @", false);
+        data.Add("<id>", "import-jobs get", "import-jobs get @", false);
+        data.Add("<id>", "import-jobs url", "import-jobs url @", false);
+        data.Add("<id>", "import-jobs wait", "import-jobs wait @", false);
+        data.Add("<id>", "import-jobs data", "import-jobs data @", false);
+        data.Add("<trace-id>", "plugin-traces get", "plugin-traces get @", false);
+        data.Add("<trace-id>", "plugin-traces related", "plugin-traces related @", false);
+        data.Add("--correlation-id", "plugin-traces related", "plugin-traces related --correlation-id @", false);
+        data.Add("<trace-id>", "plugin-traces timeline", "plugin-traces timeline @", false);
+        data.Add("--correlation-id", "plugin-traces timeline", "plugin-traces timeline --correlation-id @", false);
+        data.Add("--correlation-id", "plugin-traces list", "plugin-traces list --correlation-id @", false);
+        data.Add("--request-id", "plugin-traces list", "plugin-traces list --request-id @", false);
+        data.Add("--step-id", "plugin-traces list", "plugin-traces list --step-id @", false);
+        data.Add("<trace-id>", "plugin-traces delete", "plugin-traces delete --force @", false);
+        data.Add("--ids", "plugin-traces delete", "plugin-traces delete --force --ids @", false);
+        data.Add("<name>", "flows get", "flows get @", true);
+        data.Add("<name>", "flows url", "flows url @", true);
+        data.Add("<role>", "roles assign", "roles assign @ --user u", true);
+        data.Add("--user", "roles assign", "roles assign r --user @", true);
+        data.Add("<role>", "roles remove", "roles remove @ --user u", true);
+        data.Add("--user", "roles remove", "roles remove r --user @", true);
+        data.Add("<role>", "roles show", "roles show @", true);
+        data.Add("<user>", "users show", "users show @", true);
+        data.Add("<user>", "users roles", "users roles @", true);
+        data.Add("<name-or-id>", "plugins get", "plugins get assembly @", true);
+        data.Add("<name-or-id>", "plugins get", "plugins get package @", true);
+        data.Add("<name-or-id>", "plugins get", "plugins get step @", true);
+        data.Add("<name-or-id>", "plugins get", "plugins get image @", true);
+        data.Add("<name-or-id>", "plugins get", "plugins get type @", true);
+        data.Add("<name-or-id>", "plugins download assembly", "plugins download assembly @ --output out.bin", true);
+        data.Add("<name-or-id>", "plugins download package", "plugins download package @ --output out.bin", true);
+        data.Add("<name-or-id>", "plugins unregister", "plugins unregister assembly @", true);
+        data.Add("<name-or-id>", "plugins unregister", "plugins unregister package @", true);
+        data.Add("<name-or-id>", "plugins unregister", "plugins unregister step @", true);
+        data.Add("<name-or-id>", "plugins unregister", "plugins unregister image @", true);
+        data.Add("<name-or-id>", "plugins unregister", "plugins unregister type @", true);
+        data.Add("<step-name-or-id>", "plugins enable", "plugins enable @", true);
+        data.Add("<step-name-or-id>", "plugins disable", "plugins disable @", true);
+        data.Add("<name-or-id>", "plugins update step", "plugins update step @", true);
+        data.Add("<name-or-id>", "plugins update image", "plugins update image @", true);
+        data.Add("<name>", "plugins update package", "plugins update package @ FILE", true);
+        data.Add("<step>", "plugins register image", "plugins register image @ --name i --type pre", true);
+        data.Add("<name-or-id>", "service-endpoints get", "service-endpoints get @", true);
+        data.Add("<name-or-id>", "service-endpoints update", "service-endpoints update @", true);
+        data.Add("<name-or-id>", "service-endpoints unregister", "service-endpoints unregister @", true);
+        data.Add("<name>", "webresources get", "webresources get @", true);
+        data.Add("<name>", "webresources url", "webresources url @", true);
+        data.Add("<name>", "webresources update", "webresources update @ FILE", true);
+        data.Add("<names>", "webresources publish", "webresources publish @", true);
+        data.Add("<names>", "webresources publish", "webresources publish alpha.js @", true);
+        data.Add("<names>", "webresources publish", "webresources publish @ alpha.js", true);
+        data.Add("<names>", "publish", "publish --type webresource @", true);
+        data.Add("<names>", "publish", "publish @ --type webresource", true);
+        data.Add("<names>", "publish", "publish --type WebResource alpha.js @", true);
+        data.Add("<names>", "publish", "publish -t webresource @ alpha.js", true);
+        data.Add("<unique-name-or-id>", "custom-apis get", "custom-apis get @", true);
+        data.Add("<unique-name-or-id>", "custom-apis update", "custom-apis update @", true);
+        data.Add("<unique-name-or-id>", "custom-apis unregister", "custom-apis unregister @", true);
+        data.Add("<unique-name-or-id>", "custom-apis set-plugin", "custom-apis set-plugin @ --none", true);
+        data.Add("<api-name>", "custom-apis add-parameter", "custom-apis add-parameter @ Parameter --type String --direction Input", true);
+        data.Add("<api-name>", "custom-apis update-parameter", "custom-apis update-parameter @ Parameter", true);
+        data.Add("<api-name>", "custom-apis remove-parameter", "custom-apis remove-parameter @ Parameter", true);
+        data.Add("<name-or-id>", "data-providers get", "data-providers get @", true);
+        data.Add("<name-or-id>", "data-providers update", "data-providers update @", true);
+        data.Add("--retrieve", "data-providers update", "data-providers update p --retrieve @", true);
+        data.Add("--retrieve-multiple", "data-providers update", "data-providers update p --retrieve-multiple @", true);
+        data.Add("--create", "data-providers update", "data-providers update p --create @", true);
+        data.Add("--update", "data-providers update", "data-providers update p --update @", true);
+        data.Add("--delete", "data-providers update", "data-providers update p --delete @", true);
+        data.Add("<name-or-id>", "data-providers unregister", "data-providers unregister @", true);
+        data.Add("--data-source", "data-providers list", "data-providers list --data-source @", true);
+        data.Add("--data-source", "data-providers register", "data-providers register provider --data-source @", true);
+        data.Add("--retrieve", "data-providers register", "data-providers register provider --retrieve @ --data-source source", true);
+        data.Add("--retrieve-multiple", "data-providers register", "data-providers register provider --retrieve-multiple @ --data-source source", true);
+        data.Add("--create", "data-providers register", "data-providers register provider --create @ --data-source source", true);
+        data.Add("--update", "data-providers register", "data-providers register provider --update @ --data-source source", true);
+        data.Add("--delete", "data-providers register", "data-providers register provider --delete @ --data-source source", true);
+        data.Add("<name-or-id>", "data-sources get", "data-sources get @", true);
+        data.Add("<name-or-id>", "data-sources unregister", "data-sources unregister @", true);
+        data.Add("--view", "views get", "views get --view @ --entity account", true);
+        data.Add("--view", "views add-column", "views add-column --view @ --entity account --column name", true);
+        data.Add("--view", "views remove-column", "views remove-column --view @ --entity account --column name", true);
+        data.Add("--view", "views update-column", "views update-column --view @ --entity account --column name --width 120", true);
+        data.Add("--view", "views reorder-columns", "views reorder-columns --view @ --entity account --columns name,accountnumber", true);
+        data.Add("--view", "views set-sort", "views set-sort --view @ --entity account --sort name", true);
+        data.Add("--view", "views clear-sort", "views clear-sort --view @ --entity account", true);
+        data.Add("--view", "views set-filter", "views set-filter --view @ --entity account", true);
+        data.Add("--view", "views clear-filter", "views clear-filter --view @ --entity account", true);
+        data.Add("--view", "views set-fetchxml", "views set-fetchxml --view @ --entity account --fetchxml view.xml", true);
+        data.Add("--form", "forms get", "forms get --form @ --entity account", true);
+        data.Add("--form", "forms find-tab", "forms find-tab --form @ --entity account --label Details", true);
+        data.Add("--label", "forms find-tab", "forms find-tab --label @ --entity account --form Main", true);
+        data.Add("--form", "forms find-section", "forms find-section --form @ --entity account --label Details", true);
+        data.Add("--label", "forms find-section", "forms find-section --label @ --entity account --form Main", true);
+        data.Add("--form", "forms set-xml", "forms set-xml --form @ --entity account --xml layout.xml", true);
+        data.Add("--form", "forms add-tab", "forms add-tab --form @ --entity account --label Details", true);
+        data.Add("--form", "forms update-tab", "forms update-tab --form @ --entity account --tab Summary --label New", true);
+        data.Add("--tab", "forms update-tab", "forms update-tab --tab @ --entity account --form Main --label New", true);
+        data.Add("--form", "forms remove-tab", "forms remove-tab --form @ --entity account --tab Summary", true);
+        data.Add("--tab", "forms remove-tab", "forms remove-tab --tab @ --entity account --form Main", true);
+        data.Add("--form", "forms add-section", "forms add-section --form @ --entity account --tab Summary --label Details", true);
+        data.Add("--tab", "forms add-section", "forms add-section --tab @ --entity account --form Main --label Details", true);
+        data.Add("--form", "forms update-section", "forms update-section --form @ --entity account --section General --label New", true);
+        data.Add("--section", "forms update-section", "forms update-section --section @ --entity account --form Main --label New", true);
+        data.Add("--form", "forms remove-section", "forms remove-section --form @ --entity account --section General", true);
+        data.Add("--section", "forms remove-section", "forms remove-section --section @ --entity account --form Main", true);
+        data.Add("--form", "forms add-field", "forms add-field --form @ --entity account --section General", true);
+        data.Add("--section", "forms add-field", "forms add-field --section @ --entity account --form Main", true);
+        data.Add("--form", "forms remove-field", "forms remove-field --form @ --entity account --field name", true);
+        data.Add("--section", "forms remove-field", "forms remove-field --section @ --entity account --form Main --field name", true);
+        data.Add("--form", "forms reorder-fields-strict", "forms reorder-fields-strict --form @ --entity account --section General --fields name,accountnumber", true);
+        data.Add("--section", "forms reorder-fields-strict", "forms reorder-fields-strict --section @ --entity account --form Main --fields name,accountnumber", true);
+        data.Add("--form", "forms move-field", "forms move-field --form @ --entity account --field name --from-section First --to-section Second", true);
+        data.Add("--from-section", "forms move-field", "forms move-field --from-section @ --entity account --form Main --field name --to-section Second", true);
+        data.Add("--to-section", "forms move-field", "forms move-field --to-section @ --entity account --form Main --field name --from-section First", true);
+        data.Add("--form", "forms add-subgrid", "forms add-subgrid --form @ --entity account --section General --label Details --target-entity contact --default-view abababab-0000-0000-0000-000000000001", true);
+        data.Add("--section", "forms add-subgrid", "forms add-subgrid --section @ --entity account --form Main --label Details --target-entity contact --default-view abababab-0000-0000-0000-000000000001", true);
+        data.Add("--form", "forms remove-subgrid", "forms remove-subgrid --form @ --entity account --label Details", true);
+        data.Add("--form", "forms repair-bindings", "forms repair-bindings --form @ --entity account", true);
+        data.Add("--bot", "model-driven-app add-copilot", "model-driven-app add-copilot --bot @ --app Demo", true);
+        data.Add("--bot", "model-driven-app remove-copilot", "model-driven-app remove-copilot --bot @ --app Demo", true);
+        data.Add("--form", "model-driven-app set-forms", "model-driven-app set-forms --form @ --app Demo --entity account", true);
+        data.Add("--form", "model-driven-app set-forms", "model-driven-app set-forms --form @ --app Demo --entity account --form Second", true);
+        data.Add("--form", "model-driven-app set-forms", "model-driven-app set-forms --form First --form @ --app Demo --entity account", true);
+        data.Add("--view", "model-driven-app set-views", "model-driven-app set-views --view @ --app Demo --entity account", true);
+        data.Add("--view", "model-driven-app set-views", "model-driven-app set-views --view @ --app Demo --entity account --view Second", true);
+        data.Add("--view", "model-driven-app set-views", "model-driven-app set-views --view First --view @ --app Demo --entity account", true);
+        data.Add("--chart", "model-driven-app set-charts", "model-driven-app set-charts --chart @ --app Demo --entity account", true);
+        data.Add("--chart", "model-driven-app set-charts", "model-driven-app set-charts --chart @ --app Demo --entity account --chart Second", true);
+        data.Add("--chart", "model-driven-app set-charts", "model-driven-app set-charts --chart First --chart @ --app Demo --entity account", true);
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(CompleteSelectors))]
+    public async Task CompleteSelectors_BindExactTokenAndRejectMalformedIds(
+        string symbol, string path, string template, bool acceptsNames)
+    {
+        const string id = "a1b2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+        var cases = new List<(string Value, bool Valid)>
+        {
+            (id, true),
+            ("{" + id.ToUpperInvariant() + "}", true),
+            // Both stay 36 characters long: Guid.Parse tolerates "+" and "0x" inside blocks.
+            ("+1b2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c5d", false),
+            ("a1b2c3d4-0x6f-4a7b-8c9d-0e1f2a3b4c5d", false),
+            ("00000000-0000-0000-0000-000000000000", false)
+        };
+        if (acceptsNames) cases.Add(("Main {East}", true));
+
+        foreach (var (value, valid) in cases)
+        {
+            // Split before substituting so values and paths containing spaces remain single tokens.
+            string[] args = template.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                .Select(t => t == "FILE" ? typeof(Program).Assembly.Location : t.Replace("@", value))
+                .ToArray();
+            ParseResult parsed = Root.Value.Parse(args);
+
+            var chain = new List<string>();
+            var matches = new List<SymbolResult>();
+            for (SymbolResult? node = parsed.CommandResult; node is CommandResult command; node = command.Parent)
+            {
+                if (command.Parent is not null) chain.Insert(0, command.Command.Name);
+                matches.AddRange(command.Children.Where(child => (child switch
+                {
+                    OptionResult o when !ReferenceEquals(o.Option, GlobalOptions.CorrelationId) => o.Option.Name,
+                    ArgumentResult a => "<" + a.Argument.Name + ">",
+                    _ => null
+                }) == symbol));
+            }
+
+            Assert.Equal(path, string.Join(" ", chain));
+            Assert.Single(Assert.Single(matches).Tokens, t => t.Value == value);
+
+            if (valid)
+            {
+                Assert.Empty(parsed.Errors);
+                Assert.NotNull(parsed.Action);
+                Assert.IsNotType<ParseErrorAction>(parsed.Action);
+                continue;
+            }
+
+            // Must hold before invoking, so that no real command action can ever run.
+            Assert.IsType<ParseErrorAction>(parsed.Action);
+            var (exit, stdout, stderr) = await Capture(() => Program.InvokeAsync(parsed));
+            Assert.Equal(3, exit);
+            Assert.Empty(stdout);
+            Assert.Contains(symbol, stderr);
+            Assert.Contains(value, stderr);
+        }
+    }
+
+    [Fact]
+    public void Literal_names_that_resemble_keys_parse_without_errors()
+    {
+        var literal = new string('c', 32);
+
+        var direct = Root.Value.Parse(new[] { "publish", "--type", "entity", literal });
+        Assert.Empty(direct.Errors);
+
+        var aliased = Root.Value.Parse(new[] { "metadata", "publish", literal });
+        Assert.Empty(aliased.Errors);
+    }
+
+    [Fact]
+    public async Task Damaged_identifier_in_second_position_is_rejected_at_parse_time()
+    {
+        const string bad = "+ccccccc-0000-0000-0000-000000000001";
+
+        var parsed = Root.Value.Parse(new[] { "publish", "-t", "WEBRESOURCE", "Main Office", bad });
+
+        // Must hold before invocation so a regression can never reach a live handler.
+        Assert.IsType<ParseErrorAction>(parsed.Action);
+
+        var (exit, stdout, stderr) = await Capture(() => Program.InvokeAsync(parsed));
+
+        Assert.Equal(3, exit);
+        Assert.Empty(stdout);
+        Assert.Contains(bad, stderr, StringComparison.Ordinal);
     }
 
     [Theory]
