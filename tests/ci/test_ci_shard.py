@@ -27,7 +27,7 @@ _spec.loader.exec_module(gate)
 
 COMMIT = "c" * 40
 SHARD_VARIABLE = "PPDS_TEST_SHARD"
-# Sorts before tests/ci, so pytest collects the sample before it loads the selector.
+# Sorts before tests/ci, so pytest collects the sample before it loads tests/ci/conftest.py.
 SAMPLE_PATH = "tests/agents/test_sample.py"
 
 SAMPLE = '''
@@ -84,15 +84,25 @@ def test_nested_runs_are_not_shards(monkeypatch):
     assert pytest.main(arguments) == 0
     subprocess.run([sys.executable, "-m", "pytest", *arguments], check=True)
 '''
+# A shard needs at least one test of tests/ci.
+CI_SAMPLE = '''
+import os
+
+
+def test_ci():
+    with open(os.environ["RAN"], "a", encoding="utf-8") as stream:
+        stream.write("test_ci\\n")
+'''
 
 
 # --- Selector ------------------------------------------------------------------------------------
 
-def make_project(root: Path, sample: str = SAMPLE, ini: str = "", conftest: str = "") -> None:
+def make_project(root: Path, sample: str = SAMPLE, ini: str = "", conftest: str = "", ci_sample: str = CI_SAMPLE) -> None:
     """``conftest`` is the text of a conftest.py next to the sample."""
     (root / "tests" / "ci").mkdir(parents=True)
     for name in ("conftest.py", "ci_shard.py", "ci/conftest.py"):
         shutil.copy(ROOT / "tests" / name, root / "tests" / name)
+    (root / "tests" / "ci" / "test_in_ci.py").write_text(ci_sample, encoding="utf-8")
     (root / SAMPLE_PATH).parent.mkdir()
     (root / SAMPLE_PATH).write_text(sample, encoding="utf-8")
     (root / SAMPLE_PATH).with_name("conftest.py").write_text(conftest, encoding="utf-8")
@@ -122,14 +132,14 @@ def test_three_shards_run_every_test_exactly_once(tmp_path):
     make_project(tmp_path)
     code, text, everything, receipts = run_project(tmp_path, None)
     assert code == 0, text
-    assert len(everything) == 7 and receipts == []
+    assert len(everything) == 8 and receipts == []
     ran, digests = {}, set()
     for shard in ("args", "shell", "rest"):
         code, text, ran[shard], receipts = run_project(tmp_path, shard)
         assert code == 0, text
         assert len(receipts) == 1
         digests.add(receipts[0].pop("partition"))
-        assert receipts[0] == {"shard": shard, "commit": COMMIT, "counts": {"args": 2, "shell": 2, "rest": 3},
+        assert receipts[0] == {"shard": shard, "commit": COMMIT, "counts": {"args": 2, "shell": 2, "rest": 4},
                                "passed": len(ran[shard]), "platform_skips": 0}
     assert sorted(ran["args"]) == ["test_args", "test_dynamic[args_report]"]
     assert sorted(ran["shell"]) == ["test_dynamic[shell_report]", "test_shell"]
@@ -259,7 +269,7 @@ def test_only_a_listed_platform_skip_of_rest_is_accepted(tmp_path, shard, name, 
 
 def test_a_shard_with_only_platform_skips_fails(tmp_path):
     make_project(tmp_path, "import pytest\n\n\n@pytest.mark.parametrize('name', ['args_report', 'shell_report'])\n"
-                           "def test_owned(request, name):\n    pass\n")
+                           "def test_owned(request, name):\n    pass\n", ci_sample="")
     add_skipped_ci_test(tmp_path, "test_independent_rebuild.py", "Windows UNC path grammar")
     code, text, _, receipts = run_project(tmp_path, "rest")
     assert code == pytest.ExitCode.TESTS_FAILED and "no selected test passed" in text, text
@@ -285,7 +295,7 @@ class TestUnittest(unittest.TestCase):
                 pass
 ''')
     code, text, _, receipts = run_project(tmp_path, "rest")
-    assert code == 0 and [receipt["passed"] for receipt in receipts] == [5], text
+    assert code == 0 and [receipt["passed"] for receipt in receipts] == [6], text
 
 
 def test_collect_only_leaves_no_receipt(tmp_path):
@@ -295,11 +305,46 @@ def test_collect_only_leaves_no_receipt(tmp_path):
     assert ran == [] and receipts == []
 
 
-def test_a_run_that_does_not_collect_tests_ci_leaves_no_receipt(tmp_path):
-    """The selector is then never loaded. The run itself is green, but the gate fails without receipts."""
-    make_project(tmp_path, "def test_only():\n    pass\n", ini="norecursedirs = ci\n")
-    code, text, _, receipts = run_project(tmp_path, "args")
-    assert code == 0, text
+@pytest.mark.parametrize("ini, missing", [
+    ("norecursedirs = ci\n", ""), ("python_files = test_sample.py\n", ""), ("", "tests/ci"), ("", "tests/ci/conftest.py"),
+], ids=["ignored-directory", "ignored-files", "no-directory", "no-conftest"])
+def test_a_run_that_does_not_collect_tests_ci_leaves_no_receipt(tmp_path, ini, missing):
+    make_project(tmp_path, ini=ini)
+    if missing == "tests/ci":
+        shutil.rmtree(tmp_path / missing)
+    elif missing:
+        (tmp_path / missing).unlink()
+    code, text, ran, receipts = run_project(tmp_path, "args")
+    assert code == pytest.ExitCode.USAGE_ERROR and "no test of tests/ci was collected" in text, text
+    assert ran == [] and receipts == []
+
+
+def add_skipped_module(root: Path, path: str) -> None:
+    (root / path).parent.mkdir()
+    (root / path).write_text("import pytest\n\npytest.skip('whole module', allow_module_level=True)\n\n\n"
+                             "def test_lost():\n    pass\n", encoding="utf-8")
+
+
+EARLY, LATE = "tests/aaa/test_early.py", "tests/zzz/test_late.py"  # Collected before and after tests/ci.
+
+
+@pytest.mark.parametrize("shard", ["args", "shell", "rest"])
+@pytest.mark.parametrize("path", [EARLY, LATE], ids=["before-ci", "after-ci"])
+def test_a_module_that_skips_during_collection_is_refused(tmp_path, shard, path):
+    """Its tests are in no shard, so no receipt could show that they are missing."""
+    make_project(tmp_path)
+    add_skipped_module(tmp_path, path)
+    code, text, ran, receipts = run_project(tmp_path, shard)
+    assert code == pytest.ExitCode.USAGE_ERROR and f"skipped during collection: {path}" in text, text
+    assert ran == [] and receipts == []
+
+
+def test_an_unsharded_run_may_skip_a_module_during_collection(tmp_path):
+    make_project(tmp_path)
+    for path in (EARLY, LATE):
+        add_skipped_module(tmp_path, path)
+    code, text, ran, receipts = run_project(tmp_path, None)
+    assert code == 0 and len(ran) == 8, text
     assert receipts == []
 
 

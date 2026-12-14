@@ -42,10 +42,11 @@ REFUSAL_SCRIPT = (
 # 2026-12-13: both changes jobs run the base revision's impact classifier after the
 # path filter and gain actions: read, to check that the previous push passed. Every
 # suite is selected unless it reports force_full=false. Test passes skip_bulk to the
-# Python suite. No trigger, secret reference, concurrency or product job changed.
+# Python suite, which every run selects (a literal 'true'; the filters are unchanged).
+# No trigger, secret reference, concurrency or product job changed.
 REVIEWED_WORKFLOW_HASHES = {
     "build.yml": "1cc54ad7588675c28ebb7bdf5d286fee9dab0d492bad203d82c1b45bb18fd8a7",
-    "test.yml": "8aa41980a50f03eeb5e3c41484779acf02d2ded811ed2b5410e986ffdce3532a",
+    "test.yml": "73e3dcf1e6405dff2cd7e39897845d8555c71e01d1bf5ab6b0f74b30107c37ce",
 }
 
 

@@ -5,14 +5,15 @@
 other test. A new test therefore always belongs to exactly one shard.
 
 A shard is refused (a usage error) unless the run is the CI command itself, without extra options
-from the environment or the pytest configuration, and no other hook changes the collected suite. A
-green shard in which every selected test passed and finished writes a receipt to ``GITHUB_OUTPUT``:
-a digest of the whole partition, the size of each shard and its own totals. The gate
+from the environment or the pytest configuration, and no other hook changes the collected suite. It is
+also refused when a module skips itself while it is collected, because its tests are then in no shard,
+and when no test of ``tests/ci`` was collected (``tests/ci/conftest.py`` reports them). A green shard
+in which every selected test passed and finished writes a receipt to ``GITHUB_OUTPUT``: a digest of the
+whole partition, the size of each shard and its own totals. The gate
 (scripts/ci/check_python_shards.py) compares the receipts. A skip, xfail or xpass fails the shard,
 except for the Windows-only tests in ``PLATFORM_SKIPS``.
 
-Loaded by ``tests/ci/conftest.py``. A run that never collects ``tests/ci`` is not split and leaves no
-receipt, so the gate fails.
+Loaded by ``tests/conftest.py``, before pytest collects anything.
 """
 from __future__ import annotations
 
@@ -95,6 +96,8 @@ class Shard:
         self.requested = requested
         self.output = os.environ.get("GITHUB_OUTPUT")  # Read before any test can change it.
         self.commit = os.environ.get("GITHUB_SHA", "")
+        self.ci_collected = False  # tests/ci/conftest.py sets this for each collected test of tests/ci
+        self.uncollected: list = []  # ids of the modules, classes or directories that skipped collection
         self.selected: list = []  # ids of the tests this shard has to run
         self.passed: list = []  # ids of the tests whose call passed
         self.skipped: list = []  # ids of the tests that PLATFORM_SKIPS lets skip
@@ -103,12 +106,20 @@ class Shard:
         self.digest = ""  # of the whole partition
         self.counts: dict = {}  # tests per shard in the whole partition
 
+    def pytest_collectreport(self, report):
+        if report.skipped:
+            self.uncollected.append(report.nodeid)
+
     @pytest.hookimpl(wrapper=True, tryfirst=True)
     def pytest_collection_modifyitems(self, config, items):
-        """Split the suite after all other hooks, and refuse it when one of them changed it."""
+        """Split the suite after all other hooks, and refuse it when it is incomplete or one changed it."""
         refusal = _refusal(self.requested, config)
         if refusal:
             raise pytest.UsageError(f"{VARIABLE}: {refusal}")
+        if self.uncollected:
+            raise pytest.UsageError(f"{VARIABLE}: skipped during collection: {', '.join(self.uncollected)}")
+        if not self.ci_collected:
+            raise pytest.UsageError(f"{VARIABLE}: no test of tests/ci was collected")
         collected = sorted(item.nodeid for item in items)
         result = yield
         if sorted(item.nodeid for item in items) != collected:

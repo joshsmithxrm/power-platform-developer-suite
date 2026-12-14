@@ -6,8 +6,10 @@ previous push tip, never the proposed ones. It writes two step outputs:
     force_full  true: every suite of the workflow runs, whatever the path filters say
     skip_bulk   true: the args_report and shell_report tests may be left out (never anything else)
 
-Anything missing, ambiguous or unproven gives force_full=true and skip_bulk=false. The workflow step
-replaces a missing or malformed result with the same values.
+Anything missing, ambiguous or unproven gives force_full=true and skip_bulk=false. So do path filter
+results (FILTER_FLAGS) that do not select every suite that the tested diff needs: on a pull request the
+filter reads GitHub's file list, which can be stale. The workflow step replaces a missing or malformed
+result with the same values.
 """
 from __future__ import annotations
 
@@ -54,6 +56,17 @@ UNRELATED = re.compile(b"|".join((
 SAFETY_SPEC_WORDS = impact.POLICY_SPEC_WORDS | {b"shakedown", b"differential", b"launcher"}
 BLOCKED_SEGMENTS = {b"node_modules", b"bin", b"obj"}
 
+# The names in FILTER_FLAGS, in order: first build.yml, then test.yml.
+FLAG_SETS = (("code", "extension"), ("code", "extraction", "python"))
+# What the path filters of both workflows select, for the paths that classify accepts. A test compares
+# the two. The root CHANGELOG.md is in no filter.
+SELECTED_BY = {
+    "code": re.compile(rb".*\.cs"),
+    "extension": re.compile(rb"src/PPDS\.Extension/.*"),
+    "extraction": re.compile(rb"(?:src|tests/PPDS\.Cli\.Tests)/.*"),
+    "python": re.compile(rb"(?:src|tests|docs|specs)/.*|(?:README|CONTRIBUTING)\.md"),
+}
+
 
 def is_unrelated(path: bytes) -> bool:
     """Whether a changed file is proven not to be an input of the bulk tests."""
@@ -75,6 +88,17 @@ def classify(paths: list[bytes]) -> tuple[bool, str]:
     if all(is_unrelated(path) or impact.path_kind(path) == "csharp" for path in paths):
         return False, "known_product_source"
     raise impact.ForceFull("unrecognized_path")
+
+
+def check_filter_flags(text: str, paths: list[bytes]) -> None:
+    """ForceFull unless the path filters selected at least what these paths, accepted by classify, need."""
+    pairs = [item.partition("=") for item in text.split(",")]
+    if (tuple(name for name, _, _ in pairs) not in FLAG_SETS
+            or any(value not in ("true", "false") for _, _, value in pairs)):
+        raise impact.ForceFull("invalid_filter_flags")
+    for name, _, value in pairs:
+        if value == "false" and any(SELECTED_BY[name].fullmatch(path) for path in paths):
+            raise impact.ForceFull("filter_flags_contradict_diff")
 
 
 def push_succeeded(workflow: str, repository: str, sha: str, token: str) -> bool:
@@ -128,7 +152,10 @@ def decide(env, token: str) -> tuple[bool, str]:
     if any(name.lower().startswith(SELECTION_INPUTS) for name in names):
         raise impact.ForceFull("selection_input_changed")
     # parse_diff raises ForceFull for a deletion, rename, link, submodule or mode change.
-    return classify(impact.parse_diff(impact.git(*diff, "--raw", "--no-abbrev", base, head, "--")))
+    paths = impact.parse_diff(impact.git(*diff, "--raw", "--no-abbrev", base, head, "--"))
+    decision = classify(paths)
+    check_filter_flags(env.get("FILTER_FLAGS", ""), paths)
+    return decision
 
 
 def main() -> int:

@@ -28,7 +28,7 @@ jobs:
     outputs:
       code: ${{ github.event_name == 'workflow_dispatch' && 'false' || steps.impact.outputs.force_full != 'false' && 'true' || steps.filter.outputs.code }}
       extraction: ${{ github.event_name == 'workflow_dispatch' && 'true' || steps.impact.outputs.force_full != 'false' && 'true' || steps.filter.outputs.extraction }}
-      python: ${{ github.event_name == 'workflow_dispatch' && 'true' || steps.impact.outputs.skip_bulk != 'true' && 'true' || steps.filter.outputs.python }}
+      python: 'true'
       skip_bulk: ${{ steps.impact.outputs.force_full == 'false' && steps.impact.outputs.skip_bulk == 'true' }}
     steps:
       - uses: actions/checkout@v6

@@ -10,6 +10,7 @@ import json
 import os
 import subprocess
 import sys
+from fnmatch import fnmatchcase
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -190,10 +191,12 @@ def read_outputs(path):
 
 
 def run_main(monkeypatch, tmp_path, repo, env):
+    """Unless ``env`` says otherwise, the path filters selected every suite. None removes a variable."""
     output = tmp_path / "output"
     output.unlink(missing_ok=True)
-    for name, value in {**env, "GITHUB_OUTPUT": str(output)}.items():
-        monkeypatch.setenv(name, value)
+    for name, value in {"FILTER_FLAGS": "code=true,extraction=true,python=true", **env,
+                        "GITHUB_OUTPUT": str(output)}.items():
+        monkeypatch.delenv(name, raising=False) if value is None else monkeypatch.setenv(name, value)
     monkeypatch.chdir(repo)
     assert gate.main() == 0
     assert "GH_TOKEN" not in os.environ
@@ -314,6 +317,97 @@ def test_an_unexpected_error_is_full(monkeypatch, tmp_path):
     assert run_main(monkeypatch, tmp_path, repo, env) == FULL_RUN
 
 
+# --- Path filter results -------------------------------------------------------------------------
+
+CLI_TEST = "tests/PPDS.Cli.Tests/Commands/QueryTests.cs"
+AUTH_TEST = "tests/PPDS.Auth.Tests/TokenTests.cs"
+EXTENSION = "src/PPDS.Extension/src/extension.ts"
+ROOT_CHANGELOG = "CHANGELOG.md"
+
+
+def for_build(code, extension):
+    return f"code={code},extension={extension}".lower()
+
+
+def for_test(code, extraction, python=True):
+    return f"code={code},extraction={extraction},python={python}".lower()
+
+
+# Well-formed results that leave out a suite which the tested files need.
+CONTRADICTIONS = {
+    "cli-test-as-docs": ([CLI_TEST], for_test(False, False)),
+    "cli-test-without-native": ([CLI_TEST], for_test(True, False)),
+    "cli-test-without-dotnet": ([CLI_TEST], for_test(False, True)),
+    "cli-test-without-python": ([CLI_TEST], for_test(True, True, False)),
+    "cli-test-in-build": ([CLI_TEST], for_build(False, False)),
+    "other-test-project": ([AUTH_TEST], for_test(False, False)),
+    "source-as-docs": ([SOURCE], for_test(False, False)),
+    "source-without-native": ([SOURCE], for_test(True, False)),
+    "source-in-build": ([SOURCE], for_build(False, True)),
+    "extension-as-docs": ([EXTENSION], for_test(False, False)),
+    "extension-in-build": ([EXTENSION], for_build(False, False)),
+    "package-readme": (["src/PPDS.Cli/README.md"], for_test(False, False)),
+    "docs-without-python": ([DOC], for_test(False, False, False)),
+    "docs-and-cli-test": ([DOC, CLI_TEST], for_test(False, False)),
+    "changelog-and-docs": ([ROOT_CHANGELOG, DOC], for_test(False, False, False)),
+    "source-and-extension-in-build": ([SOURCE, EXTENSION], for_build(True, False)),
+    "extension-and-cli-test-in-build": ([EXTENSION, CLI_TEST], for_build(False, True)),
+}
+# Results that cover the tested files, some with more than they need.
+CONSISTENT = {
+    "docs": ([DOC], for_test(False, False), REDUCED),
+    "docs-in-build": ([DOC], for_build(False, False), REDUCED),
+    "docs-with-more": ([DOC], for_test(True, True), REDUCED),
+    "root-changelog": ([ROOT_CHANGELOG], for_test(False, False, False), REDUCED),
+    "root-changelog-in-build": ([ROOT_CHANGELOG], for_build(False, False), REDUCED),
+    "cli-test": ([CLI_TEST], for_test(True, True), REDUCED),
+    "cli-test-in-build": ([CLI_TEST], for_build(True, False), REDUCED),
+    "other-test-project": ([AUTH_TEST], for_test(True, False), REDUCED),
+    "extension": ([EXTENSION], for_test(False, True), REDUCED),
+    "extension-in-build": ([EXTENSION], for_build(False, True), REDUCED),
+    "source": ([SOURCE], for_test(True, True), FILTERED),
+    "source-and-extension-in-build": ([SOURCE, EXTENSION], for_build(True, True), FILTERED),
+}
+
+
+@pytest.mark.parametrize("paths, flags", CONTRADICTIONS.values(), ids=CONTRADICTIONS)
+def test_filter_results_that_contradict_the_tested_commit_are_full(monkeypatch, tmp_path, capsys, paths, flags):
+    """GitHub's file list of a pull request can be stale; the tested commit cannot."""
+    repo, env = pull_request(tmp_path, {path: "edit\n" for path in paths})
+    assert run_main(monkeypatch, tmp_path, repo, {**env, "FILTER_FLAGS": flags}) == FULL_RUN
+    assert "reason=filter_flags_contradict_diff" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("paths, flags, expected", CONSISTENT.values(), ids=CONSISTENT)
+def test_filter_results_that_cover_the_tested_commit_are_used(monkeypatch, tmp_path, paths, flags, expected):
+    repo, env = pull_request(tmp_path, {path: "edit\n" for path in paths})
+    assert run_main(monkeypatch, tmp_path, repo, {**env, "FILTER_FLAGS": flags}) == expected
+
+
+@pytest.mark.parametrize("flags", [
+    None, "", "code=true", "extension=true,code=true", "code=true,extension=true,python=true",
+    "code=true,extraction=true", "code=true,extraction=true,python=", "code=True,extension=true",
+    "code=true,extension=true,", "code=true, extension=true", "code=true,extension=true\n", "code=true=true,extension=true",
+])
+def test_missing_or_malformed_filter_results_are_full(monkeypatch, tmp_path, capsys, flags):
+    repo, env = pull_request(tmp_path, {DOC: "edit\n"})
+    assert run_main(monkeypatch, tmp_path, repo, {**env, "FILTER_FLAGS": flags}) == FULL_RUN
+    assert "reason=invalid_filter_flags" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("workflow", ["build", "test"])
+def test_the_adapter_expects_what_the_path_filters_select(workflow):
+    filters = yaml.safe_load(steps(workflow)[1]["with"]["filters"])
+    assert tuple(filters) == FILTER_FLAGS[workflow] and FILTER_FLAGS[workflow] in gate.FLAG_SETS
+    for path in (DOC, SOURCE, CLI_TEST, AUTH_TEST, EXTENSION, ROOT_CHANGELOG, "README.md", "CONTRIBUTING.md",
+                 "specs/query-engine.md", "src/PPDS.Cli/CHANGELOG.md", "src/PPDS.Extension/package.json",
+                 "src/PPDS.Extension/tools/bundle-cli.mjs", "tests/PPDS.LiveTests/Infrastructure/Cleanup.cs"):
+        gate.classify([path.encode()])  # Every probe is a path that the adapter accepts.
+        for name, patterns in filters.items():
+            selected = any(fnmatchcase(path, pattern) for pattern in patterns)
+            assert (gate.SELECTED_BY[name].fullmatch(path.encode()) is not None) == selected, (name, path)
+
+
 # --- Pushes --------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("change, expected", [(DOC, REDUCED), (SOURCE, FILTERED), (GATE, FULL_RUN)])
@@ -424,6 +518,18 @@ def test_the_step_publishes_the_decision_of_the_base_scripts(tmp_path):
     assert run_step(tmp_path, repo, env) == REDUCED
 
 
+@pytest.mark.parametrize("paths, flags", CONTRADICTIONS.values(), ids=CONTRADICTIONS)
+def test_the_step_rejects_filter_results_that_contradict_the_tested_commit(tmp_path, paths, flags):
+    repo, env = pull_request(tmp_path, {path: "edit\n" for path in paths})
+    assert run_step(tmp_path, repo, {**env, "FILTER_FLAGS": flags}) == FULL_RUN
+
+
+@pytest.mark.parametrize("paths, flags, expected", CONSISTENT.values(), ids=CONSISTENT)
+def test_the_step_uses_filter_results_that_cover_the_tested_commit(tmp_path, paths, flags, expected):
+    repo, env = pull_request(tmp_path, {path: "edit\n" for path in paths})
+    assert run_step(tmp_path, repo, {**env, "FILTER_FLAGS": flags}) == expected
+
+
 def test_the_step_never_runs_the_proposed_scripts(tmp_path):
     tripwire = "open('proposed-code-ran', 'w').close()\n"
     repo, env = pull_request(tmp_path, {GATE: tripwire, CLASSIFIER: tripwire, "json.py": tripwire})
@@ -499,8 +605,7 @@ def test_only_an_explicit_result_can_leave_work_out():
     assert WORKFLOWS["test"]["jobs"]["changes"]["outputs"] == {
         "code": "${{ " + manual + "'false' || " + forced + "steps.filter.outputs.code }}",
         "extraction": "${{ " + manual + "'true' || " + forced + "steps.filter.outputs.extraction }}",
-        "python": "${{ " + manual + "'true' || steps.impact.outputs.skip_bulk != 'true' && 'true'"
-                  " || steps.filter.outputs.python }}",
+        "python": "true",  # Every run needs the Python suite; only its bulk tests can be left out.
         "skip_bulk": "${{ steps.impact.outputs.force_full == 'false' && steps.impact.outputs.skip_bulk == 'true' }}",
     }
     assert steps("test")[2]["if"] == steps("test")[1]["if"] == "github.event_name != 'workflow_dispatch'"

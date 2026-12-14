@@ -13,28 +13,42 @@ spec.loader.exec_module(gate)
 
 
 def needs(selected="true", result="success"):
-    skip_bulk = "true" if selected == "false" else "false"  # The bulk tests need the Python suite.
     return {
         "changes": {"result": "success", "outputs": {"code": "false", "extraction": "false", "python": selected,
-                                                     "skip_bulk": skip_bulk}},
+                                                     "skip_bulk": "false"}},
         "test": {"result": "skipped"},
         "test-linux": {"result": "skipped"},
         "single-file-extraction": {"result": "skipped"},
         "vsix-artifacts": {"result": "skipped"},
-        "python-tests": {"result": result, "outputs": {"evidence": "full"} if selected == "true" else {}},
+        "python-tests": {"result": result, "outputs": {"evidence": "full"}},
     }
 
 
 @pytest.mark.parametrize("selected,result,passes", [
     ("true", "success", True), ("true", "failure", False),
     ("true", "cancelled", False), ("true", "skipped", False),
-    ("true", "missing", False), ("false", "skipped", True),
-    ("false", "success", True), ("false", "cancelled", False),
+    ("true", "missing", False), ("false", "skipped", False),  # Every run needs the Python suite.
+    ("false", "success", False), ("false", "cancelled", False),
     ("false", "failure", False), ("false", "missing", False),
-    (None, "skipped", False), ("", "success", False),
+    (None, "skipped", False), ("", "success", False), (None, "success", False),
 ])
 def test_suite_truth_table(selected, result, passes):
     assert (not gate.failures(needs(selected, result))) == passes
+
+
+@pytest.mark.parametrize("flag,jobs", [
+    ("code", ["test", "test-linux"]), ("extraction", ["single-file-extraction", "vsix-artifacts"]),
+])
+@pytest.mark.parametrize("selected,result,passes", [
+    ("true", "success", True), ("true", "skipped", False), ("false", "skipped", True), ("false", "success", True),
+    ("false", "failure", False), ("false", "cancelled", False), (None, "skipped", False), ("", "success", False),
+])
+def test_other_suites_may_be_left_out(flag, jobs, selected, result, passes):
+    payload = needs()
+    payload["changes"]["outputs"][flag] = selected
+    for job in jobs:
+        payload[job]["result"] = result
+    assert (not gate.failures(payload)) == passes
 
 
 @pytest.mark.parametrize("python,skip_bulk,evidence,passes", [
@@ -43,10 +57,13 @@ def test_suite_truth_table(selected, result, passes):
     ("true", "true", "full", False), ("true", "false", "", False), ("true", "false", None, False),
     ("true", "true", None, False), ("true", None, "full", False), ("true", "", "reduced", False),
     ("true", "True", "reduced", False),
-    ("false", "true", None, True), ("false", "false", None, False), ("false", None, None, False),
+    # A run without the Python suite is never accepted, such as when only the root CHANGELOG.md changed.
+    ("false", "true", None, False), ("false", "false", None, False), ("false", None, None, False),
+    ("false", "true", "reduced", False), (None, "true", "reduced", False), ("", "true", "reduced", False),
+    ("True", "true", "reduced", False),
 ])
 def test_python_suite_must_prove_that_it_ran_what_was_selected(python, skip_bulk, evidence, passes):
-    payload = needs(python, "success" if python == "true" else "skipped")
+    payload = needs(python, "skipped" if evidence is None and python != "true" else "success")
     payload["changes"]["outputs"]["skip_bulk"] = skip_bulk
     payload["python-tests"]["outputs"] = {} if evidence is None else {"evidence": evidence}
     assert (not gate.failures(payload)) == passes
@@ -126,6 +143,7 @@ def test_reusable_python_suite_feeds_always_reporting_gate():
     jobs = workflow["jobs"]
     assert jobs["python-tests"]["uses"] == "./.github/workflows/workflow-tests.yml"
     assert jobs["python-tests"]["if"] == "needs.changes.outputs.python == 'true'"
+    assert jobs["changes"]["outputs"]["python"] == "true"
     assert "python-tests" in jobs["test-status"]["needs"]
     assert jobs["test-status"]["if"] == "always()"
     step = jobs["test-status"]["steps"][-1]

@@ -7,10 +7,11 @@
 ## Contract
 
 The Test workflow reports its aggregate on every pull request to main. Its change
-classifier decides whether .NET, single-file extraction, candidate VSIX, and
-Python regression suites are needed. Python tests run through one reusable
-workflow, which also has one Windows job for the few tests that need real
-PowerShell 7 and the Windows SDK `sn.exe`; that job installs the pinned SDK and
+classifier decides whether the .NET, single-file extraction and candidate VSIX
+suites are needed. The Python regression suite is needed on every run, also for a
+file that no path filter names, such as the root `CHANGELOG.md`; only its bulk
+tests (below) can be left out. Python tests run through one reusable workflow,
+which also has one Windows job for the few tests that need real PowerShell 7 and the Windows SDK `sn.exe`; that job installs the pinned SDK and
 fails, rather than skips, when a required tool is missing. A needed suite must succeed; failure, cancellation, and unexpected skip
 fail the aggregate. An intentionally unneeded suite may skip. Missing
 classification fails closed.
@@ -34,7 +35,8 @@ whole suite as before.
 
 Each shard collects the whole suite, takes its own part, and leaves a receipt only when every test of
 that part passed and finished. A skip, xfail or xpass fails the shard; the exceptions are the 19
-Windows-only tests in `workflow-tests`, which are listed by file and reason. `python-complete` runs
+Windows-only tests in `workflow-tests`, which are listed by file and reason. A shard also refuses to run
+when a module skips itself during collection or when no test of `tests/ci` was collected. `python-complete` runs
 even after a failure or cancellation. It fails unless each selected job succeeded, all receipts name
 the same commit and the same split, and the split still holds the 23 known bulk tests. Adding or
 removing a bulk test or a Windows-only test means updating the counts in `check_python_shards.py`.
@@ -69,6 +71,8 @@ say:
   any letter case: .NET tests read them, but the .NET path filters do not name them
   (`DOTNET_TEST_INPUTS` in `ci_impact.py`);
 - the base has no classifier, or the classifier or a path filter fails or gives an invalid result;
+- the path filters of Build or Test did not select a suite that the files in the tested commit need; then
+  that workflow runs everything. On a pull request the filters read GitHub's file list, which can be stale;
 - the commit does not match the event, or the target is `main`;
 - a push is not one commit on top of the previous tip, or the previous tip does not have exactly one
   push run each of Build and Test that completed successfully.
@@ -87,7 +91,7 @@ wiring; only a hosted run shows that GitHub evaluates the workflow as intended.
 
 **Rollback.** In `test.yml`, set the `skip_bulk` input of `python-tests` to `false` and the `skip_bulk`
 output of `changes` to `'false'`, and update the contract tests and the workflow hash. All shards then
-run on every selected Python run. Reverting the whole change also restores the single job.
+run every time. Reverting the whole change also restores the single job.
 
 ## Live Integration hold
 
@@ -138,15 +142,15 @@ rules for decisions, triage and sessions are in
 
 | ID | Criterion | Test | Status |
 |----|-----------|------|--------|
-| AC-01 | Python-affecting paths invoke the authoritative reusable suite and are dependencies of the always-reporting test-status gate | `test_reusable_python_suite_feeds_always_reporting_gate` | ✅ |
-| AC-02 | The gate accepts needed-success and intentional skips only, rejecting failure, cancellation, unexpected skip, invalid classification, and classifier failure | `test_suite_truth_table`, `test_classifier_must_succeed`, `test_needed_dotnet_cannot_unexpectedly_skip` | ✅ |
+| AC-01 | Every change invokes the authoritative reusable Python suite, which is a dependency of the always-reporting test-status gate | `test_reusable_python_suite_feeds_always_reporting_gate`, `test_a_change_that_no_filter_names_still_needs_the_python_suite` | ✅ |
+| AC-02 | The gate accepts needed-success and intentional skips only, rejecting failure, cancellation, unexpected skip, invalid classification, an unselected Python suite, and classifier failure | `test_suite_truth_table`, `test_other_suites_may_be_left_out`, `test_classifier_must_succeed`, `test_needed_dotnet_cannot_unexpectedly_skip` | ✅ |
 | AC-03 | Integration subscribes only to input-free manual dispatch; PR, main push and all other automatic events cannot select the patched workflow. | `test_integration_subscribes_only_to_input_free_manual_dispatch`, `test_automatic_or_callable_trigger_mutants_are_rejected`, `test_manual_dispatch_input_mutant_is_rejected` | ✅ |
 | AC-04 | Manual dispatch has one bounded refusal job with no token scopes, environment, actions, checkout, credentials, executable inputs or live commands. | `test_integration_is_one_bounded_tokenless_refusal`, `test_unsafe_hold_mutants_are_rejected_without_execution`, `test_integration_hold_has_no_token_scopes_or_elevated_exception` | ✅ |
 | AC-05 | The actual refusal command fails and reports no tests ran; no skipped-as-passed aggregate or success placeholder remains. | `test_actual_refusal_bash_fails_and_reports_no_live_tests`, `test_unsafe_hold_mutants_are_rejected_without_execution` | ✅ |
 | AC-06 | Automatic Build/Test content matches the reviewed baselines (Build at R; Test with the approved .NET 10/read-only native and VSIX validation), while required aggregate names and fail-closed Test behavior are preserved. | `test_automatic_build_and_test_git_contents_match_reviewed_baselines`, `test_automatic_events_and_required_aggregate_names_are_preserved`, `test_suite_truth_table`, `test_classifier_must_succeed`, `test_needed_dotnet_cannot_unexpectedly_skip` | ✅ |
-| AC-07 | The three shards run every test exactly once, and an incomplete, narrowed or unexpectedly skipping shard leaves no receipt. | `test_three_shards_run_every_test_exactly_once`, `test_a_run_that_is_not_the_ci_run_is_refused`, `test_a_shard_with_an_unexpected_skip_fails`, `test_the_real_differential_tests_are_in_the_expected_shards` | ✅ |
+| AC-07 | The three shards run every test exactly once, and an incomplete, narrowed or unexpectedly skipping shard leaves no receipt. | `test_three_shards_run_every_test_exactly_once`, `test_a_run_that_is_not_the_ci_run_is_refused`, `test_a_shard_with_an_unexpected_skip_fails`, `test_a_module_that_skips_during_collection_is_refused`, `test_a_run_that_does_not_collect_tests_ci_leaves_no_receipt`, `test_the_real_differential_tests_are_in_the_expected_shards` | ✅ |
 | AC-08 | The Python gate and `test-status` reject a missing job, a missing or mismatched receipt, and a skip that was not selected. | `test_every_job_must_end_exactly_as_selected`, `test_a_tampered_partial_or_mismatched_receipt_is_rejected`, `test_python_suite_must_prove_that_it_ran_what_was_selected` | ✅ |
-| AC-09 | Only base code can leave out the bulk tests, only for listed paths on `develop`; an unknown path, an edit that is not plain, a file that only .NET tests read, and every failure of the proof select every suite. | `test_every_other_path_is_full`, `test_a_file_that_only_dotnet_tests_read_is_full`, `test_a_link_submodule_or_mode_change_is_full`, `test_pull_request_to_develop`, `test_the_step_never_runs_the_proposed_scripts`, `test_a_base_without_working_scripts_is_full`, `test_only_an_explicit_result_can_leave_work_out` | ✅ |
+| AC-09 | Only base code can leave out the bulk tests, only for listed paths on `develop`; an unknown path, an edit that is not plain, a file that only .NET tests read, path filter results that contradict the tested commit, and every failure of the proof select every suite. | `test_filter_results_that_contradict_the_tested_commit_are_full`, `test_the_step_rejects_filter_results_that_contradict_the_tested_commit`, `test_missing_or_malformed_filter_results_are_full`, `test_every_other_path_is_full`, `test_a_file_that_only_dotnet_tests_read_is_full`, `test_a_link_submodule_or_mode_change_is_full`, `test_pull_request_to_develop`, `test_the_step_never_runs_the_proposed_scripts`, `test_a_base_without_working_scripts_is_full`, `test_only_an_explicit_result_can_leave_work_out` | ✅ |
 | AC-10 | A push is reduced only as the single child of a green push; a change in a cancelled push is covered by the next run. | `test_a_push_after_an_unverified_push_is_full`, `test_a_relevant_change_before_a_cancelled_push_is_not_lost`, `test_a_push_that_is_not_one_child_of_the_previous_tip_is_full` | ✅ |
 | AC-11 | The scheduled run checks out `develop` and runs the whole suite. | `test_the_scheduled_run_checks_the_whole_suite_of_develop` | ✅ |
 
