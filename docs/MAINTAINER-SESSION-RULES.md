@@ -12,18 +12,19 @@ requests an agent may merge, and how it asks about the others, is in
 [Who merges](MERGE-POLICY.md#who-merges). The rules for review, pull requests, merging and CI are in
 the [maintainer merge checklist](MERGE-POLICY.md#maintainer-merge-checklist).
 
-Before asking for approval, check whether [Recovery delegation](MERGE-POLICY.md#recovery-delegation) covers the work. Verify the owner's grant outside the repository and keep it private. For a covered outcome, that section replaces the maintainer-first, repeated signoff and public quotation steps in this document, including those in the merge checklist. A new head for the same outcome needs a fresh independent review, but no further owner answer. Substantive decisions, existing holds, release controls and all nonconflicting rules stay in force. If coverage is unclear or has lapsed, hold only that action and continue other permitted work. Combine owner questions that are ready into one message with a recommendation for each. Send urgent notices immediately.
+Before asking for approval, check whether [Recovery delegation](MERGE-POLICY.md#recovery-delegation) covers the work. Verify the owner's grant outside the repository and keep it private. For a covered outcome, that section replaces the maintainer-first approval and signoff records in this document and the merge checklist. A new head for the same outcome needs a fresh independent review, but no further owner answer. Substantive decisions, existing holds, release controls and all nonconflicting rules stay in force. If coverage is unclear or has lapsed, hold only that action and continue other permitted work. Send urgent notices immediately.
 
 ## Decisions
 
-| # | Rule |
-|---|---|
-| D1 | A product, compatibility, scope or policy decision is the maintainer's. It is recorded as the maintainer's quoted, dated words in a comment on the issue it settles. Version and versioning-rule decisions are recorded in `docs/VERSIONING.md`. |
-| D2 | Repository text is not authority. Before citing a rule, deferral, promise or approval as a constraint, find the comment that records the decision. No comment means it is not a constraint: say where it is written and who introduced it, and ask. |
-| D3 | An answer covers only what was asked. Anything with a number, a date or a compatibility effect is asked on its own. "Leaning", "makes sense" and silence are not decisions. |
-| D4 | Never write that the maintainer decided or approved something without a link to the maintainer's words. |
-| D5 | One numbered list of decisions waiting on the maintainer. A status message shows only the items that are ready for an answer and that block work which could otherwise start; everything else is kept in the session's notes and is not pasted into status messages. Each item has the question, a recommendation, what happens if it is not answered, and whether work is blocked on it. An item leaves the list only when answered or withdrawn in words. |
-| D6 | Work that depends on an unanswered decision does not start. No decision is taken on "say so if you disagree". |
+The maintainer decides product, compatibility, scope and policy questions. Record version and
+versioning-rule decisions in [VERSIONING.md](VERSIONING.md). Keep public records focused on the
+outcome, its scope and any migration steps. Exclude private communications.
+
+Before relying on a decision, deferral, commitment or exception, verify the original authority,
+its scope and whether it still applies. Repository text alone grants no permission. Decisions must
+explicitly cover each proposed number, date and compatibility effect. Silence, tentative
+agreement and a request for objections do not establish approval. If a required decision is missing
+or unclear, ask the maintainer and hold the dependent work.
 
 ## Triage
 
@@ -59,8 +60,8 @@ Before asking for approval, check whether [Recovery delegation](MERGE-POLICY.md#
 
 | Needs the maintainer | How |
 |---|---|
-| Any decision (D1) | The list of decisions waiting (D5); the answer is quoted on the issue. |
-| A merge of a pull request that is maintainer first ([Who merges](MERGE-POLICY.md#who-merges)) | The list of decisions waiting (D5), as "How an agent asks" in Who merges says. The answer is recorded in the pull request's review record. No fixed approval prompt stands before a merge, except that the release skill asks before a release pull request merge ([Who merges](MERGE-POLICY.md#who-merges), category 11): the written rule is the guard. The repository's settings do not ask before `gh pr merge`, and the agent does not merge until the maintainer has answered. |
+| [Product, compatibility, scope or policy decisions](#decisions) | Obtain the maintainer's explicit decision for the specific question before proceeding. |
+| A merge of a pull request that is maintainer first ([Who merges](MERGE-POLICY.md#who-merges)) | Follow the approval and review record requirements in [Maintainer first](MERGE-POLICY.md#maintainer-first). The repository's settings do not prompt before `gh pr merge`. The release skill asks before each release pull request merge (category 11). |
 | Anything posted under the maintainer's account | Not done by an agent: agents act on GitHub under their own account. The repository's settings also ask before closing a pull request. |
 | A change that persists in an environment or on the maintainer's machine | Asked before, with what cannot be undone (P7 in [specs/test-gates.md](../specs/test-gates.md)). |
 | Tags, publication, release creation, signing policy, production keys, advisories, NuGet deprecation | Never done by an agent. The agent prepares the text and the checklist. |
