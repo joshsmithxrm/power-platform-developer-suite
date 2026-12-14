@@ -29,8 +29,23 @@ permissions:
 # `tests/` is covered automatically. (The .NET test projects under `tests/`
 # have no Python test files, so pytest simply skips them.)
 
+#
+# The suite runs as three shards (tests/ci_shard.py): `workflow-tests` runs every test except the
+# consumers of args_report and shell_report, which the two differential jobs run. Test can leave
+# those two jobs out for a proven unrelated change (specs/test-gates.md); a manual run never does.
+# `python-complete` fails unless every selected shard left a matching receipt.
+
 on:
-  workflow_call: {}
+  workflow_call:
+    inputs:
+      skip_bulk:
+        description: Leave out the args_report and shell_report tests. Only Test's classifier sets this.
+        type: boolean
+        default: false
+    outputs:
+      evidence:
+        description: "'full' or 'reduced', only when every selected job succeeded."
+        value: ${{ jobs.python-complete.outputs.evidence }}
   workflow_dispatch: {}
 
 # Automatic runs are owned by Test's change classifier and required aggregate.
@@ -38,9 +53,12 @@ on:
 # inherits the caller's name and would cancel the parent Test workflow.
 
 jobs:
+  # The dependency evidence check (scripts/ci/check_major_bump_tested.py) requires this job by name.
   workflow-tests:
     name: workflow-tests
     runs-on: ubuntu-latest
+    outputs:
+      receipt: ${{ steps.suite.outputs.receipt }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -64,9 +82,97 @@ jobs:
         run: pip install pytest pyyaml
 
       - name: Run Python regression suite
+        id: suite
         env:
           PPDS_DIFF_REQUIRE: '1'
+          PPDS_TEST_SHARD: rest
         run: python -m pytest tests/ -q
+
+  differential-args:
+    name: differential-args
+    if: ${{ !inputs.skip_bulk }}
+    runs-on: ubuntu-latest
+    outputs:
+      receipt: ${{ steps.suite.outputs.receipt }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          global-json-file: global.json
+
+      - name: Install pytest + pyyaml
+        run: pip install pytest pyyaml
+
+      - name: Run Python regression suite
+        id: suite
+        env:
+          PPDS_DIFF_REQUIRE: '1'
+          PPDS_TEST_SHARD: args
+        run: python -m pytest tests/ -q
+
+  differential-shell:
+    name: differential-shell
+    if: ${{ !inputs.skip_bulk }}
+    runs-on: ubuntu-latest
+    outputs:
+      receipt: ${{ steps.suite.outputs.receipt }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          global-json-file: global.json
+
+      - name: Install pytest + pyyaml
+        run: pip install pytest pyyaml
+
+      - name: Run Python regression suite
+        id: suite
+        env:
+          PPDS_DIFF_REQUIRE: '1'
+          PPDS_TEST_SHARD: shell
+        run: python -m pytest tests/ -q
+
+  # always(): a skipped, failed or cancelled shard must fail here, not skip this job.
+  python-complete:
+    name: python-complete
+    needs: [workflow-tests, differential-args, differential-shell, windows-tool-tests]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      evidence: ${{ steps.complete.outputs.evidence }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Require every selected shard
+        id: complete
+        env:
+          SHARD_NEEDS_JSON: ${{ toJSON(needs) }}
+          SKIP_BULK: ${{ inputs.skip_bulk == true }}
+        run: python3 scripts/ci/check_python_shards.py
 
   # The inspector and PATHEXT tests drive real PowerShell 7 and the Windows SDK sn.exe, so the
   # Ubuntu job above skips them. This job runs only those tests, on the image the hosted signing

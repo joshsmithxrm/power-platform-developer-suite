@@ -42,3 +42,4 @@ CI is the gate: the required checks are `build-status` and `test-status`. A spec
 - Architecture principles: [specs/CONSTITUTION.md](specs/CONSTITUTION.md)
 - Extension internals: [src/PPDS.Extension/DEVELOPMENT.md](src/PPDS.Extension/DEVELOPMENT.md)
 - Rules for agent sessions working for the maintainer: [docs/MAINTAINER-SESSION-RULES.md](docs/MAINTAINER-SESSION-RULES.md)
+- Before applying the general approval steps, read [Recovery delegation](docs/MERGE-POLICY.md#recovery-delegation) to see whether it covers the work. This pointer grants nothing.
