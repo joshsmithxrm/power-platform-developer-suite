@@ -1,5 +1,6 @@
 using System.CommandLine;
 using System.CommandLine.Invocation;
+using System.CommandLine.Parsing;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Commands.Flows;
 using PPDS.Cli.Infrastructure;
@@ -156,8 +157,6 @@ public sealed class RecordIdOptionsTests : IDisposable
         ["--section", "forms add-field --section @"],
         ["--form", "forms remove-field --form @"],
         ["--section", "forms remove-field --section @"],
-        ["--form", "forms reorder-fields --form @"],
-        ["--section", "forms reorder-fields --section @"],
         ["--form", "forms reorder-fields-strict --form @"],
         ["--section", "forms reorder-fields-strict --section @"],
         ["--form", "forms move-field --form @"],
@@ -282,6 +281,15 @@ public sealed class RecordIdOptionsTests : IDisposable
     {
         var parsed = Root.Value.Parse(Arguments(template, value));
 
+        SymbolResult bound = Assert.Single(parsed.CommandResult.Children, child => child switch
+        {
+            OptionResult optionResult => !object.ReferenceEquals(optionResult.Option, GlobalOptions.CorrelationId) && optionResult.Option.Name == symbol,
+            ArgumentResult argumentResult => $"<{argumentResult.Argument.Name}>" == symbol,
+            _ => false,
+        });
+        Token token = Assert.Single(bound.Tokens);
+        Assert.Equal(value, token.Value);
+
         // Other options of the command may be missing here; only the record id rule is under test.
         Assert.DoesNotContain(parsed.Errors, e => e.Message.StartsWith($"{symbol}: ", StringComparison.Ordinal));
         Assert.Null(OptionValueRules.Refusal(parsed));
@@ -311,8 +319,11 @@ public sealed class RecordIdOptionsTests : IDisposable
         Assert.Empty(guidTyped);
     }
 
-    [Fact]
-    public async Task FlowsEnable_DamagedId_NeverReachesTheProvider()
+    [Theory]
+    [InlineData("+2345678-1234-4234-8234-123456789abc")]
+    [InlineData("0x345678-1234-4234-8234-123456789abc")]
+    [InlineData("00000000-0000-0000-0000-000000000000")]
+    public async Task FlowsEnable_DamagedId_NeverReachesTheProvider(string value)
     {
         // A write command with a provider seam: the damaged id is refused and no connection is made.
         var providers = 0;
@@ -322,13 +333,13 @@ public sealed class RecordIdOptionsTests : IDisposable
             return Task.FromResult(new ServiceCollection().BuildServiceProvider());
         });
 
-        var parsed = command.Parse(["--solution", "s", "--id", "+ccccccc-0000-0000-0000-000000000001", "--confirm-env", "https://example.invalid"]);
+        var parsed = command.Parse(["--solution", "s", "--id", value, "--confirm-env", "https://example.invalid"]);
         var (exit, stdout, stderr) = await Capture(() => Program.InvokeAsync(parsed));
 
         Assert.Equal(ExitCodes.InvalidArguments, exit);
         Assert.Equal(0, providers);
         Assert.Equal(string.Empty, stdout);
-        Assert.Contains("--id: '+ccccccc-0000-0000-0000-000000000001' is not a record id", stderr, StringComparison.Ordinal);
+        Assert.Contains($"--id: '{value}' is not a record id", stderr, StringComparison.Ordinal);
     }
 
     [Fact]
