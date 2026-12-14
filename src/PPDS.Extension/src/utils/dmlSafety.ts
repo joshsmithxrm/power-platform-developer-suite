@@ -180,6 +180,27 @@ export function visibleLine(text: string, changed: { value: boolean }): string {
     return escaped;
 }
 
+/**
+ * Text for a notification in which `<U+XXXX>` always stands for one replaced character: a literal
+ * `<U+` in the text has its `<` replaced too. Sets `changed.value` when any was.
+ */
+export function unambiguousText(text: string, changed: { value: boolean }): string {
+    const escaped = text.replace(/<(?=U\+)/g, escapeChar);
+    if (escaped !== text) changed.value = true;
+    return escaped;
+}
+
+/**
+ * A whole notification message in which VS Code finds no link. VS Code turns `[text](target)` in a
+ * notification into a link, and a backslash does not prevent it; without `](` there is no link. Apply
+ * it to the finished message, so that no link can form across the parts it was put together from.
+ */
+export function withoutLinkSyntax(message: string, changed: { value: boolean }): string {
+    const escaped = message.replace(/\]\(/g, `]${escapeChar('(')}`);
+    if (escaped !== message) changed.value = true;
+    return escaped;
+}
+
 /** The modal text for a statement: whole, or its start and end with exactly what is hidden counted. */
 export function previewStatement(statement: string): StatementPreview {
     // U+2028/U+2029 count as line breaks (dialogs may render them as one) and are marked where they were.
@@ -279,6 +300,39 @@ function writeTargetLines(target: DmlTarget, writeTargets: DmlConfirmationOption
         return `  - ${visibleLine(item.label ?? item.url ?? '', changed)}${kind ? ` (${visibleLine(kind, changed)})` : ''}`
             + `${item.url ? ` ${visibleLine(item.url, changed)}` : ''} [${marks.join('; ')}]`;
     })];
+}
+
+/**
+ * A reported URL as a notification and the log may show it: user information, query and fragment are
+ * left out. Undefined when they cannot be separated from the rest.
+ */
+function urlWithoutSecrets(value: string): string | undefined {
+    if (!/[@?#]/.test(value)) return value;
+    try {
+        const url = new URL(value);
+        return ['https:', 'http:'].includes(url.protocol) ? `${url.origin}${url.pathname}`.replace(/\/+$/, '') : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+/**
+ * Where a confirmed statement could write, for a message shown after its cell is gone: the connection
+ * it was sent on, and separately the targets the daemon reported with the confirmation request. They
+ * are possible targets, not writes that happened; when none were reported, none are inferred. `show`
+ * makes a name or URL safe to display.
+ */
+export function describePossibleWriteTargets(connection: string, writeTargets: DmlConfirmationOptions['writeTargets'], show: (text: string) => string): string {
+    const bound = `Bound connection: ${show(connection)}.`;
+    if (writeTargets === DML_TARGETS_UNREADABLE) return `${bound} The daemon reported possible write targets, but they could not be read.`;
+    if (!writeTargets) return `${bound} The daemon did not report which environments the statement could write to.`;
+    const items = writeTargets.map(({ label, url }) => {
+        // A label can itself be the environment's URL.
+        const name = label?.includes('://') ? urlWithoutSecrets(label) ?? 'name not shown' : label ?? 'unnamed environment';
+        const address = url ? urlWithoutSecrets(url) ?? 'URL not shown' : 'no URL reported';
+        return `${show(name)} (${show(address)})`;
+    });
+    return `${bound} Possible write targets the daemon reported before confirmation: ${items.join('; ')}.`;
 }
 
 function otherTargetCount(target: DmlTarget, writeTargets: DmlConfirmationOptions['writeTargets']): number {
@@ -393,25 +447,26 @@ function refusedBeforeExecution(error: unknown): boolean {
  * an error. The error is read, not assumed: an answer the daemon gives before it executes anything
  * (a pre-execution code or a safety-guard refusal) says so and nothing about changed records; any
  * other answer keeps "records may already have been changed". Both show the daemon's code and
- * message. `note` is added after the first sentence.
+ * message. `note` is added after the first sentence. `show` prepares the daemon's text for display.
  */
-export function describeCancelledConfirmedError(error: unknown, note?: string): string {
+export function describeCancelledConfirmedError(error: unknown, note?: string, show: (text: string) => string = text => text): string {
     const extra = note ? ` ${note}` : '';
     const first = dmlMayHaveApplied(error) && !refusedBeforeExecution(error)
         ? `${DML_SUBMITTED_THEN_CANCELLED}${extra} Check the data before running it again.`
         : `The daemon rejected the confirmed statement before running it.${extra}`;
-    return `${first}\n${errorReason(error)}`;
+    return `${first}\n${show(errorReason(error))}`;
 }
 
 /**
  * Text for a confirmed request whose result arrived but is not shown, because a newer execution,
  * a target change or a closed panel took its place. The outcome is still stated, so a write that
  * ran is never dropped without a word: the affected count, the failed rows with their reason, or
- * that the daemon reported it did not succeed. `note` says why the result is not shown.
+ * that the daemon reported it did not succeed. `note` says why the result is not shown. `show`
+ * prepares the daemon's text for display.
  */
-export function describeUnshownConfirmedResult(result: QueryResultResponse, note: string): string {
+export function describeUnshownConfirmedResult(result: QueryResultResponse, note: string, show: (text: string) => string = text => text): string {
     const failure = describeDmlFailure(result, { confirmedDml: true });
-    if (failure) return `The confirmed statement ran with failures. ${note}\n${failure}\nCheck the data before running it again.`;
+    if (failure) return `The confirmed statement ran with failures. ${note}\n${show(failure)}\nCheck the data before running it again.`;
     if (result.success === false) return `The daemon reported that the confirmed statement did not succeed. ${note} Check the data before running it again.`;
     const affected = dmlCounts(result, true).affected;
     return `The confirmed statement completed${affected !== undefined ? `: ${affected} row(s) affected` : ''}. ${note}`;

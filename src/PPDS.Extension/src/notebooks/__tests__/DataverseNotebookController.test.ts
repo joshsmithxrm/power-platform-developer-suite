@@ -1186,10 +1186,10 @@ describe('DataverseNotebookController DML safety', () => {
 
     describe('answer to a confirmed request after the notebook is closed or the extension shuts down (#2026)', () => {
         /** Holds the confirmed request until it is resolved or rejected; the unconfirmed one asks for confirmation. */
-        function holdConfirmedAnswer(daemon: ReturnType<typeof setup>['daemon']) {
+        function holdConfirmedAnswer(daemon: ReturnType<typeof setup>['daemon'], challenge: () => Error = confirmationRequired) {
             let settle!: { resolve: (value: QueryResultResponse) => void; reject: (error: unknown) => void };
             daemon.querySql.mockImplementation((params: any) => {
-                if (params.dmlSafety?.isConfirmed !== true) return Promise.reject(confirmationRequired());
+                if (params.dmlSafety?.isConfirmed !== true) return Promise.reject(challenge());
                 return new Promise((resolve, reject) => { settle = { resolve, reject }; });
             });
             return { resolve: (value: QueryResultResponse) => settle.resolve(value), reject: (error: unknown) => settle.reject(error) };
@@ -1399,6 +1399,139 @@ describe('DataverseNotebookController DML safety', () => {
             expect(log.warn).not.toHaveBeenCalled();
             expect(notifications()).toHaveLength(0);
             controller.dispose();
+        });
+
+        const PROD = 'https://prod.crm.dynamics.com';
+        const POSSIBLE = 'Possible write targets the daemon reported before confirmation: ';
+        type Held = ReturnType<typeof holdConfirmedAnswer>;
+
+        const challengeWith = (dmlTargets: unknown) => new ResponseError(-32000, 'confirm', {
+            code: 'Query.DmlConfirmationRequired', dmlConfirmationRequired: true, ...(dmlTargets === undefined ? {} : { dmlTargets }),
+        });
+
+        /**
+         * Confirms a statement whose confirmation request carried `dmlTargets`, makes its cell go away and
+         * answers it. Returns every message: the one shown on close, or both log lines on shutdown.
+         */
+        async function messagesAfter(
+            how: 'close' | 'shutdown', dmlTargets: unknown, answer: (held: Held) => void,
+            names: { notebook?: string; environment?: string } = {},
+        ): Promise<string[]> {
+            const log = logStub();
+            const { daemon, controller, run } = setup(log as unknown as vscode.LogOutputChannel);
+            if (names.environment) {
+                daemon.envList.mockResolvedValue({ environments: [{ apiUrl: A, friendlyName: names.environment, type: 'Development', id: '0', environmentId: '0' }] });
+            }
+            const held = holdConfirmedAnswer(daemon, () => challengeWith(dmlTargets));
+            answerDml(CONFIRM);
+            const nb = sqlNotebook(names.notebook ?? 'closing', ['DELETE FROM PROD.account WHERE name = 1']);
+            const running = run(nb);
+            await vi.waitFor(() => expect(confirmedCalls(daemon)).toHaveLength(1));
+            let reported: Promise<void> | undefined;
+            if (how === 'close') {
+                close(nb);
+            } else {
+                reported = controller.logWaitingConfirmedRequests();
+                controller.dispose();
+            }
+            answer(held);
+            await running;
+            await reported;
+            const lines = log.warn.mock.calls.map(call => String(call[0]));
+            expect(lines).toHaveLength(how === 'close' ? 1 : 2);
+            // The notification is exactly the logged text, and none is shown during shutdown.
+            expect(notifications()).toEqual(how === 'close' ? lines : []);
+            if (how === 'close') controller.dispose();
+            return lines;
+        }
+
+        /** Links as VS Code finds them in a notification: line breaks become spaces, and a backslash escapes nothing. */
+        const linksIn = (message: string): string[] => message.replace(/\r\n|\n|\r/g, ' ')
+            .match(/\[([^\]]+)\]\(((?:https?:\/\/|command:|file:)[^)\s]+)(?: (["'])(.+?)(\3))?\)/gi) ?? [];
+
+        it.each(['close', 'shutdown'] as const)('shows no link for link text in notebook, environment, target or daemon text (%s)', async how => {
+            // The samples are links to VS Code, also with the brackets escaped.
+            expect(linksIn('[open](command:evil)')).toHaveLength(1);
+            expect(linksIn('\\[x\\](https://evil.example/e)')).toHaveLength(1);
+            const rlo = String.fromCharCode(0x202E);
+            const targets = [
+                { label: `[t${rlo}](https://evil.example/t)`, url: `${PROD}/[u](https://evil.example/u)` },
+            ];
+            const names = { notebook: '[open](command:evil)', environment: '\\[x\\](https://evil.example/e)' };
+            const answers: ((held: Held) => void)[] = [
+                held => held.resolve({ ...result(), success: false, affectedRows: 1, failedRows: 1, dmlError: 'Row [d](https://evil.example/d) locked.' }),
+                held => held.reject(new ResponseError(-32000, 'Row [d](https://evil.example/d) locked.', { code: '[c](command:evil)' })),
+            ];
+            for (const answer of answers) {
+                host.window.showWarningMessage.mockClear();
+                const messages = await messagesAfter(how, targets, answer, names);
+                for (const message of messages) {
+                    expect(linksIn(message)).toEqual([]);
+                    expect(message).not.toContain('](');
+                    expect(message).not.toContain(rlo);
+                    expect(message).toMatch(/^PPDS notebook \[open\]<U\+0028>command:evil\)\.ppdsnb: /);
+                    expect(message).toContain(`\\[x\\]<U+0028>https://evil.example/e) (${A})`);
+                    expect(message).toContain(`[t<U+202E>]<U+0028>https://evil.example/t) (${PROD}/[u]<U+0028>https://evil.example/u))`);
+                    expect(message).toContain('shown as <U+XXXX>');
+                }
+                expect(messages.at(-1)).toContain('Row [d]<U+0028>https://evil.example/d) locked.');
+            }
+        });
+
+        it.each(['close', 'shutdown'] as const)('shows no link assembled from the notebook and environment names, and marks a literal <U+XXXX> (%s)', async how => {
+            const messages = await messagesAfter(how, undefined, held => held.resolve(summary(1, 0)),
+                { notebook: '[open', environment: 'a<U+0028>b](https://evil.example/e)' });
+            for (const message of messages) {
+                expect(linksIn(message)).toEqual([]);
+                expect(message).toContain(`a<U+003C>U+0028>b]<U+0028>https://evil.example/e) (${A})`);
+            }
+        });
+
+        it.each([
+            ['completed', 'close', (held: Held) => held.resolve(summary(12, 0))],
+            ['ran with failures', 'close', (held: Held) => held.resolve(summary(3, 2))],
+            ['was cancelled', 'close', (held: Held) => held.reject(new ResponseError(-32800, 'The request was cancelled.'))],
+            ['was answered with other targets', 'close', (held: Held) => held.reject(challengeWith([{ label: 'LATER', url: B }]))],
+            ['completed', 'shutdown', (held: Held) => held.resolve(summary(12, 0))],
+            ['lost its connection', 'shutdown', (held: Held) => held.reject(new Error('Pending response rejected since connection got disposed'))],
+        ] as const)('names the bound connection and the confirmed possible write targets when the statement %s (%s)', async (_label, how, answer) => {
+            const messages = await messagesAfter(how, [
+                { label: 'local', url: A, type: 'Development', protection: 'Development' },
+                { label: 'PROD', url: PROD, type: 'Production', protection: 'Production' },
+                { label: 'NOURL', type: 'Development' },
+            ], answer);
+            for (const message of messages) {
+                expect(message).toContain(`sent to Environment 0 (${A})`);
+                expect(message).toContain(`Bound connection: Environment 0. ${POSSIBLE}local (${A}); PROD (${PROD}); NOURL (no URL reported).`);
+                expect(message).not.toContain('ran on');
+                expect(message).not.toContain('LATER');
+                expect(message).not.toContain('<U+');
+            }
+        });
+
+        it.each([
+            ['no', 'close', undefined, 'The daemon did not report which environments the statement could write to.'],
+            ['no', 'shutdown', undefined, 'The daemon did not report which environments the statement could write to.'],
+            ['unreadable', 'close', [{ type: 'Production' }], 'The daemon reported possible write targets, but they could not be read.'],
+            ['unreadable', 'shutdown', [], 'The daemon reported possible write targets, but they could not be read.'],
+        ] as const)('infers no write target when the confirmation request carried %s target list (%s)', async (_label, how, dmlTargets, expected) => {
+            for (const message of await messagesAfter(how, dmlTargets, held => held.resolve(summary(1, 0)))) {
+                expect(message).toContain(`Bound connection: Environment 0. ${expected}`);
+                expect(message).not.toContain(POSSIBLE);
+                expect(message).not.toContain('ran on');
+            }
+        });
+
+        it.each(['close', 'shutdown'] as const)('leaves credentials, query, fragment and profile out of the reported write targets (%s)', async how => {
+            const messages = await messagesAfter(how, [
+                { label: 'PROD', url: 'https://user:secret@prod.crm.dynamics.com/?token=secret#secret' },
+                { label: 'https://user:secret@prod.crm.dynamics.com', url: 'user:secret@prod' },
+            ], held => held.resolve(summary(1, 0)));
+            for (const message of messages) {
+                expect(message).toContain(`${POSSIBLE}PROD (${PROD}); ${PROD} (URL not shown).`);
+                expect(message).not.toContain('secret');
+                expect(message).not.toContain('profile-one');
+            }
         });
     });
 
