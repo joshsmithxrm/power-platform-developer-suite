@@ -37,8 +37,20 @@ cd power-platform-developer-suite
 
 Opening `ppds.code-workspace` in VS Code gives you solution navigation and the
 debug configurations below. You can also open the root folder for .NET-only work,
-or `src/PPDS.Extension/` for extension-only work. A dev container is defined in
-`.devcontainer/`.
+or `src/PPDS.Extension/` for extension-only work.
+
+For a dev container, install Docker and the Dev Container CLI, then run
+`./scripts/devcontainer.ps1 up` followed by `./scripts/devcontainer.ps1 shell`
+in PowerShell. The helper clones the default branch into a separate Docker
+volume on first use. Check the branch inside the container before you work.
+Setup restores the solution without requiring a host Git identity or a
+personal account. Configure your Git identity before committing.
+
+The workspace, NuGet cache and PPDS profile volumes persist across rebuilds.
+Use them only with trusted code. Existing containers retain their original
+mounts. If the helper detects legacy personal mounts, save any work outside
+the volumes and rebuild the container with the updated configuration before
+using it again. Avoid `reset` for this migration. It deletes these volumes.
 
 | Debug configuration (F5) | Purpose |
 |--------------------------|---------|

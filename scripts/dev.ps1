@@ -30,8 +30,8 @@ $ErrorActionPreference = 'Stop'
 
 # --- Constants ---
 
-$ReservedSubcommands = @('status', 'pr', 'clean', 'help', 'up', 'shell', 'claude', 'down', 'sync', 'reset', 'push')
-$DevcontainerCommands = @('up', 'shell', 'claude', 'down', 'sync', 'reset', 'push')
+$ReservedSubcommands = @('status', 'pr', 'clean', 'help', 'up', 'shell', 'down', 'sync', 'reset', 'push')
+$DevcontainerCommands = @('up', 'shell', 'down', 'sync', 'reset', 'push')
 
 # --- Repo Root Resolution ---
 
@@ -880,7 +880,7 @@ function Show-Help {
     Write-Host "    dev clean [--dry-run]   Remove merged worktrees" -ForegroundColor DarkGray
     Write-Host ""
     Write-Host "  Container (requires scripts/devcontainer.ps1):" -ForegroundColor Yellow
-    Write-Host "    dev up/down/shell/claude/sync/reset/push" -ForegroundColor DarkGray
+    Write-Host "    dev up/down/shell/sync/reset/push" -ForegroundColor DarkGray
     Write-Host ""
 }
 

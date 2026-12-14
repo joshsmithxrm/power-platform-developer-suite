@@ -9,8 +9,6 @@
     .\scripts\devcontainer.ps1 up                       # build + start + ready to go
     .\scripts\devcontainer.ps1 shell                    # bash shell (prompts for worktree)
     .\scripts\devcontainer.ps1 shell query-engine-v3    # bash shell in worktree
-    .\scripts\devcontainer.ps1 claude                   # claude code (prompts for worktree)
-    .\scripts\devcontainer.ps1 claude query-engine-v3   # claude code in worktree
     .\scripts\devcontainer.ps1 ppds                     # launch TUI (prompts for worktree, builds if needed)
     .\scripts\devcontainer.ps1 ppds query-engine-v3     # launch TUI in worktree
     .\scripts\devcontainer.ps1 down                     # stop container
@@ -26,13 +24,11 @@
 
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('up', 'shell', 'claude', 'ppds', 'down', 'status', 'send', 'push', 'rebase', 'sync', 'reset', 'help')]
+    [ValidateSet('up', 'shell', 'ppds', 'down', 'status', 'send', 'push', 'rebase', 'sync', 'reset', 'help')]
     [string]$Command = 'help',
 
     [Parameter(Position = 1)]
-    [string]$Target,
-
-    [switch]$NoPlanMode
+    [string]$Target
 )
 
 $ErrorActionPreference = 'Stop'
@@ -40,8 +36,6 @@ $WorkspaceFolder = Split-Path -Parent $PSScriptRoot
 $WorkspaceVolume = 'ppds-workspace'
 $NugetVolume = 'ppds-nuget-cache'
 $AuthVolume = 'ppds-auth-cache'
-$ClaudeSessionsVolume = 'ppds-claude-sessions'
-$PluginVolume = 'ppds-claude-plugins'
 $RepoUrl = 'https://github.com/joshsmithxrm/power-platform-developer-suite.git'
 
 function Write-Step($msg) { Write-Host "  $msg" -ForegroundColor Cyan }
@@ -82,13 +76,10 @@ function Ensure-WorkspaceVolume {
         # Clone repo into the volume (always clone default branch, switch later inside container)
         Write-Step "Cloning repo into volume..."
         docker run --rm -v "${WorkspaceVolume}:/workspace" alpine/git clone $RepoUrl /workspace
+        if ($LASTEXITCODE -ne 0) { throw 'Workspace clone failed. Inspect the preserved volume before retrying.' }
         # Fix ownership — alpine/git runs as root, devcontainer runs as vscode (uid 1000)
         docker run --rm -v "${WorkspaceVolume}:/workspace" alpine chown -R 1000:1000 /workspace
-        if ($LASTEXITCODE -ne 0) {
-            Write-Err 'Failed to clone repo into volume.'
-            docker volume rm $WorkspaceVolume | Out-Null
-            exit 1
-        }
+        if ($LASTEXITCODE -ne 0) { throw 'Workspace ownership setup failed. The volume was preserved.' }
         Write-Ok 'Workspace volume ready.'
     }
     else {
@@ -298,19 +289,34 @@ function Sync-ContainerFromOrigin {
     docker exec -u 0 $containerId rm -f /tmp/sync.bundle
 }
 
+# An existing container keeps its mounts even after the configuration changes.
+# Check stopped containers too, before any command can restart or enter one.
+if ($Command -notin @('help', 'status', 'down', 'reset')) {
+    $containers = @(Get-ContainerId)
+    if ($LASTEXITCODE -ne 0) { throw 'Could not check existing dev containers.' }
+    foreach ($container in $containers) {
+        $targets = docker inspect --format '{{range .Mounts}}{{println .Destination}}{{end}}' $container
+        if ($LASTEXITCODE -ne 0 -or -not $targets) { throw 'Could not verify dev container mounts.' }
+        if ($targets -match '^(/home/vscode/\.claude(/|$)|/tmp/host-(claude-|gitconfig))') {
+            Write-Err 'This container still mounts personal files. Save your work and rebuild it without deleting volumes.'
+            exit 1
+        }
+    }
+}
+
 switch ($Command) {
     'up' {
         $freshClone = -not (docker volume ls -q --filter "name=^${WorkspaceVolume}$")
         Ensure-WorkspaceVolume
 
         # Ensure cache volumes exist with correct ownership (Docker creates as root)
-        foreach ($vol in @($NugetVolume, $AuthVolume, $ClaudeSessionsVolume)) {
+        foreach ($vol in @($NugetVolume, $AuthVolume)) {
             $exists = docker volume ls -q --filter "name=^${vol}$"
             if (-not $exists) {
                 docker volume create $vol | Out-Null
             }
         }
-        docker run --rm -v "${NugetVolume}:/nuget" -v "${AuthVolume}:/auth" -v "${ClaudeSessionsVolume}:/sessions" alpine sh -c "chown -R 1000:1000 /nuget /auth /sessions"
+        docker run --rm -v "${NugetVolume}:/nuget" -v "${AuthVolume}:/auth" alpine sh -c "chown -R 1000:1000 /nuget /auth"
 
         Write-Step 'Building and starting devcontainer...'
         devcontainer up --workspace-folder $WorkspaceFolder
@@ -377,7 +383,6 @@ switch ($Command) {
             Write-Host ''
             Write-Host '  Next steps:' -ForegroundColor Yellow
             Write-Host '    .\scripts\devcontainer.ps1 shell     # bash shell'
-            Write-Host '    .\scripts\devcontainer.ps1 claude    # claude code'
             Write-Host '    .\scripts\devcontainer.ps1 ppds      # launch TUI'
             Write-Host ''
         }
@@ -392,17 +397,6 @@ switch ($Command) {
         }
         else {
             devcontainer exec --workspace-folder $WorkspaceFolder bash
-        }
-    }
-
-    'claude' {
-        Ensure-ContainerRunning
-        $subdir = Select-WorkingDirectory -Target $Target
-        if ($subdir) {
-            devcontainer exec --workspace-folder $WorkspaceFolder bash -c "cd $subdir && claude --dangerously-skip-permissions"
-        }
-        else {
-            devcontainer exec --workspace-folder $WorkspaceFolder claude --dangerously-skip-permissions
         }
     }
 
@@ -595,17 +589,8 @@ switch ($Command) {
         Write-Step "Rebasing '$branch' onto origin/main..."
         devcontainer exec --workspace-folder $WorkspaceFolder bash -c 'cd "$1" && git rebase origin/main' _ $workdir
         if ($LASTEXITCODE -ne 0) {
-            Write-Err "Rebase has conflicts."
-            Write-Step 'Launching Claude Code to help resolve conflicts...'
-            $planInstruction = if ($NoPlanMode) {
-                'Resolve all conflicts directly.'
-            } else {
-                'Start by using plan mode to analyze the conflicts and present a resolution strategy before making changes.'
-            }
-            $safeBranch = $branch -replace '[^a-zA-Z0-9_\-/.]', ''
-            $conflictPrompt = "A git rebase of branch '${safeBranch}' onto origin/main has resulted in merge conflicts. Run git status to see conflicted files. Analyze each conflict, resolve them, git add the resolved files, and run git rebase --continue. If there are multiple conflicting commits, continue resolving until the rebase is complete. ${planInstruction}"
-            devcontainer exec --workspace-folder $WorkspaceFolder bash -c 'cd "$1" && claude --dangerously-skip-permissions -p "$2"' _ $workdir $conflictPrompt
-            Write-Step "Claude session ended. Verify rebase is complete, then 'push' when ready."
+            Write-Err "Rebase failed in '$workdir'. Open a container shell there and inspect git status."
+            Write-Step 'If a rebase is in progress, resolve the conflicts and continue it or run git rebase --abort.'
             exit 1
         }
 
@@ -663,7 +648,7 @@ switch ($Command) {
         Stop-Container
 
         # Remove all named volumes
-        foreach ($vol in @($WorkspaceVolume, $NugetVolume, $AuthVolume, $ClaudeSessionsVolume, $PluginVolume)) {
+        foreach ($vol in @($WorkspaceVolume, $NugetVolume, $AuthVolume)) {
             $exists = docker volume ls -q --filter "name=^${vol}$"
             if ($exists) {
                 Write-Step "Removing volume $vol..."
@@ -694,7 +679,6 @@ switch ($Command) {
         Write-Host '  Commands:' -ForegroundColor White
         Write-Host '    up                    Build + clone into volume + start'
         Write-Host '    shell [worktree]      Open bash shell (prompts for worktree if any exist)'
-        Write-Host '    claude [worktree]     Start Claude Code (prompts for worktree if any exist)'
         Write-Host '    ppds [worktree]       Launch PPDS TUI (builds if needed, prompts for worktree)'
         Write-Host '    down                  Stop the container'
         Write-Host '    status                Check if container is running'
@@ -702,14 +686,9 @@ switch ($Command) {
         Write-Host '    rebase [worktree]     Rebase feature branch onto origin/main (syncs first)'
         Write-Host '    send [worktree]       Send host files to container (preserves .git state)'
         Write-Host '    sync                  Sync origin git state into container (auto-runs on up)'
-        Write-Host '    reset                 Nuke container + all volumes + rebuild from scratch'
-        Write-Host ''
-        Write-Host '  Options:' -ForegroundColor White
-        Write-Host '    -NoPlanMode           Skip plan mode when Claude resolves rebase conflicts'
+        Write-Host '    reset                 Nuke container + workspace and cache volumes + rebuild from scratch'
         Write-Host ''
         Write-Host '  Examples:' -ForegroundColor White
-        Write-Host '    .\scripts\devcontainer.ps1 claude                   # prompts for location'
-        Write-Host '    .\scripts\devcontainer.ps1 claude query-engine-v3   # straight to worktree'
         Write-Host '    .\scripts\devcontainer.ps1 ppds                      # build + launch TUI'
         Write-Host '    .\scripts\devcontainer.ps1 ppds query-engine-v3      # TUI from worktree'
         Write-Host '    .\scripts\devcontainer.ps1 shell main               # shell at repo root'
