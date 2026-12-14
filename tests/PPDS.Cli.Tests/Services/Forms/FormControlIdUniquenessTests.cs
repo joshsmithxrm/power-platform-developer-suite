@@ -187,90 +187,12 @@ public sealed class FormControlIdUniquenessTests
         AssertControlIdsUnique(written);
     }
 
-    // ── legacy reorder-fields ─────────────────────────────────────────────
-
-    [Theory]
-    [InlineData("header")]
-    [InlineData("footer")]
-    public async Task LegacyReorder_NewCellForFieldOnlyInHeaderOrFooter_GetsUniqueId(string area)
-    {
-        var p = ContributorFormFixture.Priority;
-        var h = new ContributorFormHarness(CancellationToken.None, transform: doc => doc.Root!.Add(Area(area, p, p)));
-        await h.Service.ReorderFieldsWithResultAsync(new("account", "Fixture", "General", ["name", p]));
-        var written = XDocument.Parse(Assert.Single(h.Writes));
-        Assert.Equal(p + "1", IdIn(written, "General", p));
-        AssertControlIdsUnique(written);
-        FormXmlValidator.Validate(written);
-    }
-
-    [Fact]
-    public async Task LegacyReorder_Service_PassesTableColumnNames_SoTheSuffixSkipsARealColumn()
-    {
-        // Header holds bare id p; the table also has a real column p1. The service must hand the column names to the
-        // editor, so the new reorder cell for p becomes p2, not p1.
-        var p = ContributorFormFixture.Priority;
-        var h = new ContributorFormHarness(CancellationToken.None, extraColumns: [p + "1"],
-            transform: doc => doc.Root!.Add(Area("header", p, p)));
-        await h.Service.ReorderFieldsWithResultAsync(new("account", "Fixture", "General", ["name", p]));
-        var written = XDocument.Parse(Assert.Single(h.Writes));
-        Assert.Equal(p + "2", IdIn(written, "General", p));
-        AssertControlIdsUnique(written);
-    }
-
     private static XDocument FooterForm(string footerField) => new(new XElement("form",
         new XElement("tabs", new XElement("tab", new XAttribute("id", "{10000000-0000-0000-0000-000000000001}"),
             new XElement("columns", new XElement("column", new XElement("sections",
                 new XElement("section", new XAttribute("id", "{20000000-0000-0000-0000-000000000002}"), new XAttribute("name", "general"),
                     new XElement("rows"))))))),
         Area("footer", footerField, footerField)));
-
-    private static (string, string, string) Resolve(string field) => (field, TextBox, field);
-
-    [Theory]
-    [InlineData("x", "x1")]
-    [InlineData("x1", "x")]
-    public void LegacyReorder_ReservesIdsOfEarlierNewCells_WithoutColumnNames(string firstField, string secondField)
-    {
-        string[] fields = [firstField, secondField];
-        // Footer holds bare id "x"; neither x nor x1 is in a section. Without column names, x's candidate is x1, which
-        // the other new cell also wants. Planned-but-unattached cells must reserve their ids.
-        var doc = FooterForm("x");
-        FormXmlEditor.ReorderFields(doc, "general", fields, Resolve);
-        var ids = doc.Descendants("section").Single().Descendants("control").ToDictionary(c => (string)c.Attribute("datafieldname")!, c => (string)c.Attribute("id")!);
-        // [x, x1]: x takes x1, so x1 must move on to x11. [x1, x]: x1 keeps x1, so x must move on to x2.
-        Assert.Equal(fields[0] == "x" ? "x1" : "x2", ids["x"]);
-        Assert.Equal(fields[0] == "x" ? "x11" : "x1", ids["x1"]);
-        AssertControlIdsUnique(doc);
-    }
-
-    [Theory]
-    [InlineData("x", "x1")]
-    [InlineData("x1", "x")]
-    public void LegacyReorder_WithColumnNames_SuffixSkipsTheOtherColumn_InBothOrders(string firstField, string secondField)
-    {
-        string[] fields = [firstField, secondField];
-        var doc = FooterForm("x");
-        FormXmlEditor.ReorderFields(doc, "general", fields, Resolve, ["x", "x1"]);
-        var ids = doc.Descendants("section").Single().Descendants("control").ToDictionary(c => (string)c.Attribute("datafieldname")!, c => (string)c.Attribute("id")!);
-        Assert.Equal("x2", ids["x"]);
-        Assert.Equal("x1", ids["x1"]);
-        AssertControlIdsUnique(doc);
-    }
-
-    [Fact]
-    public void LegacyReorder_IdOfACellItDrops_IsFreeForTheNewCell()
-    {
-        // The selected section holds a second placement of x with id "x1"; the reorder lists only the real column x1,
-        // so that cell is dropped and "x1" does not appear in the written XML; the new x1 control takes its bare name.
-        var doc = FooterForm("x");
-        doc.Descendants("section").Single().Element("rows")!.Add(new XElement("row", new XElement("cell",
-            new XAttribute("id", "{30000000-0000-0000-0000-000000000003}"),
-            new XElement("control", new XAttribute("id", "x1"), new XAttribute("datafieldname", "x"), new XAttribute("classid", TextBox)))));
-        FormXmlEditor.ReorderFields(doc, "general", ["x1"], Resolve, ["x", "x1"]);
-        var control = doc.Descendants("section").Single().Descendants("control").Single();
-        Assert.Equal(("x1", "x1"), ((string)control.Attribute("datafieldname")!, (string)control.Attribute("id")!));
-        AssertControlIdsUnique(doc);
-    }
 
     // ── move / existing duplicates ────────────────────────────────────────
 
@@ -308,8 +230,13 @@ public sealed class FormControlIdUniquenessTests
         Assert.True(XNode.DeepEquals(Phone(original, "Other"), Phone(written, "Other")));
         Assert.True(XNode.DeepEquals(Phone(original, "Third"), Phone(written, "Third")));
 
-        // Other writers still work on the duplicate-id form: legacy reorder of a section and a scoped removal.
-        await h.Service.ReorderFieldsWithResultAsync(new("account", "Fixture", "Other", ["telephone1"]));
+        // Other writers still work on the duplicate-id form: a strict reorder that swaps two cells and a scoped removal, each writing.
+        await h.Service.ReorderFieldsStrictAsync(new("account", "Fixture", "General", ["telephone1", "name"]));
+        Assert.Equal(2, h.Writes.Count);
+        var reordered = XDocument.Parse(h.StateXml);
+        Assert.Equal(new[] { "telephone1", "name" }, ContributorFormFixture.Section(reordered, "General").Descendants("control")
+            .Select(c => (string?)c.Attribute("datafieldname")).Where(f => f is not null));
+        Assert.Equal("telephone11", IdIn(reordered, "General", "telephone1"));
         await h.Service.RemoveFieldAsync(new("account", "Fixture", "telephone1", "Third"));
         Assert.Equal(3, h.Writes.Count);
         var final = XDocument.Parse(h.StateXml);

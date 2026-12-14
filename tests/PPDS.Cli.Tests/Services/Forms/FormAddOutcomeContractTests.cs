@@ -82,7 +82,7 @@ public sealed class FormAddOutcomeContractTests
     }
 
     [Fact]
-    public async Task LegacyImplementation_NewLayoutApisNeverFallBackToDestructiveLegacyReorderOrAdd()
+    public async Task LegacyImplementation_NewLayoutApisNeverFallBackToLegacyAdd()
     {
         var legacy = new LegacyOnlyFormService(); IFormService service = legacy;
         await Assert.ThrowsAsync<NotSupportedException>(() => service.ReorderFieldsStrictAsync(new("account", "Fixture", "General", ["name"])));
@@ -117,7 +117,6 @@ internal sealed class LegacyOnlyFormService : IFormService
     public Task RemoveSectionAsync(RemoveSectionRequest request, IProgressReporter? reporter = null, CancellationToken ct = default) => throw new NotSupportedException();
     public Task<SectionInfo?> FindSectionAsync(FindSectionRequest request, CancellationToken ct = default) => throw new NotSupportedException();
     public Task RemoveFieldAsync(RemoveFieldRequest request, IProgressReporter? reporter = null, CancellationToken ct = default) => throw new NotSupportedException();
-    public Task ReorderFieldsAsync(ReorderFieldsRequest request, IProgressReporter? reporter = null, CancellationToken ct = default) => throw new NotSupportedException();
     public Task AddSubgridAsync(AddSubgridRequest request, IProgressReporter? reporter = null, CancellationToken ct = default) => throw new NotSupportedException();
     public Task RemoveSubgridAsync(RemoveSubgridRequest request, IProgressReporter? reporter = null, CancellationToken ct = default) => throw new NotSupportedException();
 }
