@@ -302,12 +302,12 @@ public sealed class RecordIdOptionsTests : IDisposable
         data.Add("<name-or-id>", "plugins unregister", "plugins unregister type @", true);
         data.Add("<step-name-or-id>", "plugins enable", "plugins enable @", true);
         data.Add("<step-name-or-id>", "plugins disable", "plugins disable @", true);
-        data.Add("<name-or-id>", "plugins update step", "plugins update step @", true);
-        data.Add("<name-or-id>", "plugins update image", "plugins update image @", true);
+        data.Add("<name-or-id>", "plugins update step", "plugins update step @ --description Sample", true);
+        data.Add("<name-or-id>", "plugins update image", "plugins update image @ --name SampleImage", true);
         data.Add("<name>", "plugins update package", "plugins update package @ FILE", true);
         data.Add("<step>", "plugins register image", "plugins register image @ --name i --type pre", true);
         data.Add("<name-or-id>", "service-endpoints get", "service-endpoints get @", true);
-        data.Add("<name-or-id>", "service-endpoints update", "service-endpoints update @", true);
+        data.Add("<name-or-id>", "service-endpoints update", "service-endpoints update @ --description Sample", true);
         data.Add("<name-or-id>", "service-endpoints unregister", "service-endpoints unregister @", true);
         data.Add("<name>", "webresources get", "webresources get @", true);
         data.Add("<name>", "webresources url", "webresources url @", true);
@@ -320,14 +320,14 @@ public sealed class RecordIdOptionsTests : IDisposable
         data.Add("<names>", "publish", "publish --type WebResource alpha.js @", true);
         data.Add("<names>", "publish", "publish -t webresource @ alpha.js", true);
         data.Add("<unique-name-or-id>", "custom-apis get", "custom-apis get @", true);
-        data.Add("<unique-name-or-id>", "custom-apis update", "custom-apis update @", true);
+        data.Add("<unique-name-or-id>", "custom-apis update", "custom-apis update @ --description Sample", true);
         data.Add("<unique-name-or-id>", "custom-apis unregister", "custom-apis unregister @", true);
         data.Add("<unique-name-or-id>", "custom-apis set-plugin", "custom-apis set-plugin @ --none", true);
         data.Add("<api-name>", "custom-apis add-parameter", "custom-apis add-parameter @ Parameter --type String --direction Input", true);
-        data.Add("<api-name>", "custom-apis update-parameter", "custom-apis update-parameter @ Parameter", true);
+        data.Add("<api-name>", "custom-apis update-parameter", "custom-apis update-parameter @ Parameter --description Sample", true);
         data.Add("<api-name>", "custom-apis remove-parameter", "custom-apis remove-parameter @ Parameter", true);
         data.Add("<name-or-id>", "data-providers get", "data-providers get @", true);
-        data.Add("<name-or-id>", "data-providers update", "data-providers update @", true);
+        data.Add("<name-or-id>", "data-providers update", "data-providers update @ --retrieve Sample.Plugin", true);
         data.Add("--retrieve", "data-providers update", "data-providers update p --retrieve @", true);
         data.Add("--retrieve-multiple", "data-providers update", "data-providers update p --retrieve-multiple @", true);
         data.Add("--create", "data-providers update", "data-providers update p --create @", true);
@@ -350,7 +350,7 @@ public sealed class RecordIdOptionsTests : IDisposable
         data.Add("--view", "views reorder-columns", "views reorder-columns --view @ --entity account --columns name,accountnumber", true);
         data.Add("--view", "views set-sort", "views set-sort --view @ --entity account --sort name", true);
         data.Add("--view", "views clear-sort", "views clear-sort --view @ --entity account", true);
-        data.Add("--view", "views set-filter", "views set-filter --view @ --entity account", true);
+        data.Add("--view", "views set-filter", "views set-filter --view @ --entity account --condition statecode:eq:0", true);
         data.Add("--view", "views clear-filter", "views clear-filter --view @ --entity account", true);
         data.Add("--view", "views set-fetchxml", "views set-fetchxml --view @ --entity account --fetchxml view.xml", true);
         data.Add("--form", "forms get", "forms get --form @ --entity account", true);
@@ -370,8 +370,8 @@ public sealed class RecordIdOptionsTests : IDisposable
         data.Add("--section", "forms update-section", "forms update-section --section @ --entity account --form Main --label New", true);
         data.Add("--form", "forms remove-section", "forms remove-section --form @ --entity account --section General", true);
         data.Add("--section", "forms remove-section", "forms remove-section --section @ --entity account --form Main", true);
-        data.Add("--form", "forms add-field", "forms add-field --form @ --entity account --section General", true);
-        data.Add("--section", "forms add-field", "forms add-field --section @ --entity account --form Main", true);
+        data.Add("--form", "forms add-field", "forms add-field --form @ --entity account --section General --field name", true);
+        data.Add("--section", "forms add-field", "forms add-field --section @ --entity account --form Main --field name", true);
         data.Add("--form", "forms remove-field", "forms remove-field --form @ --entity account --field name", true);
         data.Add("--section", "forms remove-field", "forms remove-field --section @ --entity account --form Main --field name", true);
         data.Add("--form", "forms reorder-fields-strict", "forms reorder-fields-strict --form @ --entity account --section General --fields name,accountnumber", true);
@@ -448,6 +448,14 @@ public sealed class RecordIdOptionsTests : IDisposable
 
             // Must hold before invoking, so that no real command action can ever run.
             Assert.IsType<ParseErrorAction>(parsed.Action);
+            var rejectionError = Assert.Single(parsed.Errors);
+            var allowsCardinalityError = path is "flows enable" or "flows disable";
+            var isCardinalityError = string.Equals(rejectionError.Message, "Specify exactly one of --id, --name, or --all.", StringComparison.Ordinal);
+            if (!(allowsCardinalityError && isCardinalityError))
+            {
+                Assert.Contains(value, rejectionError.Message, StringComparison.Ordinal);
+                Assert.Contains(symbol, rejectionError.Message, StringComparison.Ordinal);
+            }
             var (exit, stdout, stderr) = await Capture(() => Program.InvokeAsync(parsed));
             Assert.Equal(3, exit);
             Assert.Empty(stdout);
@@ -456,16 +464,77 @@ public sealed class RecordIdOptionsTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("publish", new[] { "publish", "--type", "ENTITY", "alpha", "0123456789abcdef0123456789abcdef", "beta" })]
+    [InlineData("publish", new[] { "publish", "alpha", "0123456789abcdef0123456789abcdef", "beta", "-t", "entity" })]
+    [InlineData("metadata publish", new[] { "metadata", "publish", "alpha", "0123456789abcdef0123456789abcdef", "beta" })]
+    public void Parse_CompactHexLiteral_PreservesItemOrder(string expectedPath, string[] args)
+    {
+        const string literal = "0123456789abcdef0123456789abcdef";
+
+        var parsed = Root.Value.Parse(args);
+
+        Assert.Empty(parsed.Errors);
+        Assert.NotNull(parsed.Action);
+        Assert.IsNotType<ParseErrorAction>(parsed.Action);
+
+        if (string.Equals(expectedPath, "publish", StringComparison.Ordinal))
+        {
+            Assert.Equal("publish", parsed.CommandResult.Command.Name);
+            var parent = Assert.IsType<CommandResult>(parsed.CommandResult.Parent);
+            Assert.Same(parsed.RootCommandResult, parent);
+        }
+        else
+        {
+            Assert.Equal("metadata publish", expectedPath);
+            Assert.Equal("publish", parsed.CommandResult.Command.Name);
+            var parent = Assert.IsType<CommandResult>(parsed.CommandResult.Parent);
+            Assert.Equal("metadata", parent.Command.Name);
+            var grandparent = Assert.IsType<CommandResult>(parent.Parent);
+            Assert.Same(parsed.RootCommandResult, grandparent);
+        }
+
+        var items = Assert.Single(
+            parsed.CommandResult.Children.OfType<ArgumentResult>(),
+            result => string.Equals(result.Argument.Name, "names", StringComparison.Ordinal));
+        Assert.Equal(
+            new[] { "alpha", literal, "beta" },
+            items.Tokens.Select(token => token.Value).ToArray());
+    }
+
     [Fact]
     public void Literal_names_that_resemble_keys_parse_without_errors()
     {
         var literal = new string('c', 32);
 
         var direct = Root.Value.Parse(new[] { "publish", "--type", "entity", literal });
-        Assert.Empty(direct.Errors);
 
         var aliased = Root.Value.Parse(new[] { "metadata", "publish", literal });
+        Assert.Empty(direct.Errors);
         Assert.Empty(aliased.Errors);
+
+        Assert.Equal("publish", direct.CommandResult.Command.Name);
+        var directParent = Assert.IsType<CommandResult>(direct.CommandResult.Parent);
+        Assert.Same(direct.RootCommandResult, directParent);
+
+        Assert.Equal("publish", aliased.CommandResult.Command.Name);
+        var aliasedParent = Assert.IsType<CommandResult>(aliased.CommandResult.Parent);
+        Assert.Equal("metadata", aliasedParent.Command.Name);
+        var aliasedGrandparent = Assert.IsType<CommandResult>(aliasedParent.Parent);
+        Assert.Same(aliased.RootCommandResult, aliasedGrandparent);
+
+        foreach (var literalResult in new[] { direct, aliased })
+        {
+            Assert.NotNull(literalResult.Action);
+            Assert.IsNotType<ParseErrorAction>(literalResult.Action);
+
+            var literalItems = Assert.Single(
+                literalResult.CommandResult.Children.OfType<ArgumentResult>(),
+                result => string.Equals(result.Argument.Name, "names", StringComparison.Ordinal));
+            Assert.Single(
+                literalItems.Tokens,
+                token => string.Equals(token.Value, literal, StringComparison.Ordinal));
+        }
     }
 
     [Fact]
