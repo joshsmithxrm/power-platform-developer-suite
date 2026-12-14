@@ -97,47 +97,51 @@ function Initialize-Volumes {
 }
 
 function Get-Worktrees {
-    # A volume can contain work that has never existed on the host.
-    $list = '[ ! -L .worktrees ] || exit 1; for path in .worktrees/*; do ' +
-        'case "$path" in *[[:cntrl:]]*) exit 1;; esac; ' +
-        '[ -d "$path" ] && [ ! -L "$path" ] && [ -f "$path/.git" ] && [ ! -L "$path/.git" ] || continue; ' +
-        'printf "%s\n" "${path##*/}"; done'
-    $names = devcontainer exec --workspace-folder $WorkspaceFolder sh -c $list
+    # A copied folder can still point to another checkout's index.
+    # Use the root registrations and verify each pointer in both directions.
+    $list = @'
+set -o pipefail
+root=$(git rev-parse --show-toplevel) || exit 1
+[[ ! -L .worktrees ]] || exit 1
+git worktree list --porcelain -z | while IFS= read -r -d '' field; do
+    [[ $field == "worktree $root/.worktrees/"* ]] || continue
+    path=${field#worktree }
+    name=${path#"$root/.worktrees/"}
+    [[ -n $name && $name != */* && $name != *[[:cntrl:]]* ]] || continue
+    [[ -d $path && ! -L $path && -f $path/.git && ! -L $path/.git ]] || continue
+    admin=$(git -C "$path" rev-parse --absolute-git-dir 2>/dev/null) || continue
+    [[ $admin == "$root/.git/worktrees/"* && -d $admin && ! -L $admin ]] || continue
+    [[ -f $admin/gitdir && ! -L $admin/gitdir ]] || continue
+    back=$(<"$admin/gitdir") || continue
+    [[ $back == /* || $back == ?:/* ]] || back="$admin/$back"
+    [[ ${back##*/} == .git && ${back%/*} -ef $path ]] || continue
+    common=$(git -C "$path" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || continue
+    [[ $common == "$root/.git" ]] || continue
+    printf '%s\n' "$name"
+done
+'@
+    $names = devcontainer exec --workspace-folder $WorkspaceFolder bash -c ($list.Replace("`r", ''))
     if ($LASTEXITCODE -ne 0) { throw 'Could not list container worktrees.' }
-    if (-not $names) { return }
-
-    # The checkout and its linked worktrees must share the same refs.
-    $common = Get-ContainerGitDirectory '.'
-    foreach ($name in $names) {
-        $path = ".worktrees/$name"
-        if (-not [string]::Equals((Get-ContainerGitDirectory $path), $common, [StringComparison]::Ordinal)) {
-            throw 'Found a checkout that does not belong to the PPDS workspace.'
-        }
-        $name
-    }
-}
-
-function Get-ContainerGitDirectory([string]$Directory) {
-    $common = devcontainer exec --workspace-folder $WorkspaceFolder git -C $Directory rev-parse --path-format=absolute --git-common-dir
-    if ($LASTEXITCODE -ne 0 -or $common -isnot [string] -or -not $common.StartsWith('/')) {
-        throw 'Cannot verify the repository for a container worktree.'
-    }
-    return $common
+    if ($names) { $names }
 }
 
 function Select-WorkingDirectory {
     param([string]$Target)
 
+    # Allow recovery from the root even if a linked checkout is stale.
+    if ($Target -eq 'root') { return $null }
     $worktrees = @(Get-Worktrees)
 
     # Target specified directly — validate and use it
     if ($Target) {
-        if ($Target -in @('main', 'root') -and $worktrees -contains $Target) {
+        if ($Target -eq 'main' -and $worktrees -contains $Target) {
             throw 'Ambiguous worktree name. Select the directory interactively.'
         }
-        if ($Target -eq 'main' -or $Target -eq 'root') { return $null }
-        if ($worktrees -ccontains $Target) { return ".worktrees/$Target" }
-        Write-Err "Worktree '$Target' not found. Available: $($worktrees -join ', ')"
+        if ($Target -eq 'main') { return $null }
+        foreach ($name in $worktrees) {
+            if ([string]::Equals($name, $Target, [StringComparison]::Ordinal)) { return ".worktrees/$name" }
+        }
+        Write-Err "Worktree '$Target' not found or registration invalid. Available: $($worktrees -join ', ')"
         exit 1
     }
 

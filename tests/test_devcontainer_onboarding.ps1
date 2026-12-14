@@ -64,22 +64,16 @@ function devcontainer {
             if ($env:FAIL_AT -eq 'origin') { $global:LASTEXITCODE = 1 }
             else { 'https://github.com/joshsmithxrm/power-platform-developer-suite.git' }
         }
-        '--git-common-dir' {
-            if ($args[-4] -ceq '.') { '/workspaces/ppds/.git'; return }
-            if ($args[-4] -cne '.worktrees/volume only') { throw 'Unexpected checkout.' }
-            switch ($env:FAIL_AT) {
-                'other' { '/workspaces/other/.git' }
-                'case' { '/workspaces/PPDS/.git' }
-                'unreadable' { $global:LASTEXITCODE = 1 }
-                default { '/workspaces/ppds/.git' }
-            }
-        }
-        '*for path in .worktrees/*' {
-            # Execute only the listing with Bash builtins. No Git or Docker.
+        'set -o pipefail*' {
+            # Exercise the actual selection script with disposable Git checkouts.
             Push-Location volume
-            try { & $env:TEST_BASH --noprofile --norc -c $args[-1] }
+            try {
+                $probe = 'git() { "$TEST_GIT" "$@"; }' + "`n" + $args[-1]
+                & $env:TEST_BASH --noprofile --norc -c $probe
+            }
             finally { Pop-Location }
         }
+        'bash' { Write-Host 'Selected root' }
         '.worktrees/volume only' {
             switch ($args[-3]) {
                 'cd "$1" && exec bash' { Write-Host 'Selected volume only' }
@@ -101,5 +95,5 @@ if ($env:TEST_ACTION -in @('dev-push', 'dev-reset')) {
     & ./scripts/dev.ps1 -RepoRoot $PWD.Path $env:TEST_ACTION.Substring(4)
     exit 0
 }
-& ./scripts/devcontainer.ps1 $env:TEST_ACTION 'volume only'
+& ./scripts/devcontainer.ps1 $env:TEST_ACTION $env:TEST_TARGET
 exit $LASTEXITCODE

@@ -70,6 +70,15 @@ verified `origin/develop` after syncing. For example, at the repository
 root, use `git worktree add --no-track -b <feature> .worktrees/<feature> origin/develop`
 with a new, simple branch name. Substitute your own names for placeholders.
 
+The picker offers registered direct children of `.worktrees` whose Git
+pointers match in both directions. Use `./scripts/devcontainer.ps1 shell root`
+on the host to open the main checkout even if a linked checkout is stale.
+If a directory is missing from the picker, back it up before inspecting
+`git worktree list --porcelain` and the checkout's `.git` file. A copied
+folder may still share the original's index. Avoid staging, pruning or
+repairing it until you have verified the original checkout and registration.
+Create a new worktree and recover intended edits from your backup.
+
 To update an existing private feature branch, first save and back up
 your work, including ignored files. Confirm the checkout and intended
 base with `git branch --show-current` and `git log --oneline --left-right HEAD...origin/develop`.

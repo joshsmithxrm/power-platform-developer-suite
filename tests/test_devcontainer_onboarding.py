@@ -127,7 +127,7 @@ def test_direct_start_and_read_only_inspection(tmp_path):
     assert run_setup(tmp_path, "--inspect").stdout.strip() == "ready"
 
 
-def run_helper(tmp_path, action="up", *, legacy="", fail=""):
+def run_helper(tmp_path, action="up", *, legacy="", fail="", target="volume only"):
     pwsh = shutil.which("pwsh")
     if not pwsh:
         pytest.skip("PowerShell 7 required for the dev container helper")
@@ -138,6 +138,9 @@ def run_helper(tmp_path, action="up", *, legacy="", fail=""):
         shutil.copyfile(ROOT / file, tmp_path / file)
     env = {"HOME": str(tmp_path), "USERPROFILE": str(tmp_path), "TEST_ACTION": action,
            "TMP": str(tmp_path), "TMPDIR": str(tmp_path), "TEST_BASH": str(bash_path()),
+           "TEST_TARGET": target, "TEST_GIT": Path(shutil.which("git")).as_posix(),
+           "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_ALLOW_PROTOCOL": "file",
+           "GIT_CEILING_DIRECTORIES": str(tmp_path), "GIT_TERMINAL_PROMPT": "0",
            "FAIL_AT": fail, "LEGACY_MOUNT": legacy, "POWERSHELL_TELEMETRY_OPTOUT": "1"}
     if os.name == "nt":
         env["SystemRoot"] = os.environ["SystemRoot"]
@@ -177,41 +180,69 @@ def test_partial_clone_must_not_overwrite_unfamiliar_contents(tmp_path):
     assert data.read_bytes() == b"keep"
 
 
+def linked_checkout(tmp_path, *, second=False):
+    volume = tmp_path / "volume"
+    volume.mkdir()
+    env = {k: os.environ[k] for k in ("PATH", "SystemRoot", "PATHEXT") if k in os.environ}
+    env.update(HOME=str(tmp_path), USERPROFILE=str(tmp_path), GIT_CONFIG_GLOBAL=os.devnull,
+               GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file", GIT_TERMINAL_PROMPT="0",
+               GIT_CEILING_DIRECTORIES=str(tmp_path))
+    commands = [["init", "-b", "main"], ["commit", "--allow-empty", "-m", "fixture"],
+                ["worktree", "add", "-b", "feature", ".worktrees/volume only"]]
+    if second:
+        commands.append(["worktree", "add", "-b", "other", ".worktrees/second"])
+    for args in commands:
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", *args],
+                       cwd=volume, env=env, capture_output=True, check=True,
+                       timeout=CHILD_PROCESS_HANG_BOUND_SECONDS)
+    (volume / "ready").touch()
+    return volume / ".worktrees/volume only"
+
+
 def test_existing_workspace_preserves_container_only_worktree(tmp_path):
-    worktree = tmp_path / "volume/.worktrees/volume only"
-    worktree.mkdir(parents=True)
-    (tmp_path / "volume/ready").touch()
-    (worktree / ".git").write_bytes(b"gitdir: ../volume-only")
+    worktree = linked_checkout(tmp_path)
+    pointer = (worktree / ".git").read_bytes()
     (worktree / "changes").write_bytes(b"uncommitted")
     up = run_helper(tmp_path)
     assert up.returncode == 0 and "Bootstrap requested" in up.stdout, up.stderr
     assert "Clone requested" not in up.stdout and "Fetch requested" not in up.stdout
     shell = run_helper(tmp_path, "shell")
     assert shell.returncode == 0 and "Selected volume only" in shell.stdout, shell.stderr
-    assert (worktree / ".git").read_bytes() == b"gitdir: ../volume-only"
+    assert (worktree / ".git").read_bytes() == pointer
     assert (worktree / "changes").read_bytes() == b"uncommitted"
 
 
-@pytest.mark.parametrize("failure", ["other", "case", "unreadable"])
 @pytest.mark.parametrize("action", ["shell", "ppds"])
-def test_unrelated_worktree_stops_before_use(tmp_path, failure, action):
-    checkout = tmp_path / "volume/.worktrees/volume only"
-    checkout.mkdir(parents=True)
-    (checkout / ".git").touch()
-    (tmp_path / "volume/ready").touch()
-    result = run_helper(tmp_path, action, fail=failure)
-    assert result.returncode != 0
-    assert ("Cannot verify" if failure == "unreadable" else "does not belong") in result.stderr
-    for marker in ("Build requested", "Fetch requested", "Selected volume only"):
-        assert marker not in result.stdout
+def test_copied_and_stale_checkouts_cannot_share_an_index(tmp_path, action):
+    worktree = linked_checkout(tmp_path, second=True)
+    stale = worktree.parent / "copied"
+    stale.mkdir()
+    pointer = (worktree / ".git").read_bytes()
+    (stale / ".git").write_bytes(pointer)
+    result = run_helper(tmp_path, action, target="copied")
+    assert result.returncode != 0 and "registration invalid" in result.stdout
+    assert "Build requested" not in result.stdout
+    (stale / ".git").write_text("gitdir: missing")
+    valid = run_helper(tmp_path, "shell")
+    assert valid.returncode == 0 and "Selected volume only" in valid.stdout
+    # A copied pointer at a registered path must also fail. Save the
+    # fixture's hidden Git files before simulating stale registrations.
+    second = worktree.parent / "second/.git"
+    second.rename(second.with_name("original"))
+    second.write_bytes(pointer)
+    invalid = run_helper(tmp_path, action, target="second")
+    assert invalid.returncode != 0 and "registration invalid" in invalid.stdout
+    assert "Build requested" not in invalid.stdout
+    (worktree / ".git").rename(worktree / "original")
+    (worktree / ".git").write_text("gitdir: missing")
+    root = run_helper(tmp_path, "shell", target="root")
+    assert root.returncode == 0 and "Selected root" in root.stdout
+    assert (worktree / ".git").read_text() == "gitdir: missing"
 
 
 @pytest.mark.parametrize("failure", ["stopped", "build", ""])
 def test_tui_from_volume_worktree(tmp_path, failure):
-    checkout = tmp_path / "volume/.worktrees/volume only"
-    checkout.mkdir(parents=True)
-    (checkout / ".git").touch()
-    (tmp_path / "volume/ready").touch()
+    linked_checkout(tmp_path)
     result = run_helper(tmp_path, "ppds", fail=failure)
     assert ("Bootstrap requested" in result.stdout) == (failure == "stopped")
     assert "Build requested" in result.stdout, result.stderr
