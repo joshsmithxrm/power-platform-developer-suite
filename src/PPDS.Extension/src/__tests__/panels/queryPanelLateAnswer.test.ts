@@ -548,6 +548,165 @@ describe('Data Explorer: Cancel during Load More', () => {
     });
 });
 
+// #2076: with two quick picks, the first pick's environment config answer can arrive after the
+// second pick's. It must not name the first environment in the toolbar, nor give its colour or
+// type to the second, whose type the DML confirmation shows.
+describe('Data Explorer: two quick environment picks whose config answers arrive in the opposite order', () => {
+    const B = { url: 'https://b.crm.dynamics.com', profileName: 'p', displayName: 'Env B', type: null };
+    const C = { url: 'https://c.crm.dynamics.com', profileName: 'p', displayName: 'Env C', type: null };
+
+    /** Picks B, then C; B's config answer is held until C's pick has finished, then released. */
+    async function pickBThenC(panel: any, daemon: any): Promise<void> {
+        let releaseB!: (config: unknown) => void;
+        daemon.envConfigGet.mockImplementation((url: string) => url === B.url
+            ? new Promise(resolve => { releaseB = resolve; })
+            : Promise.resolve({ resolvedColor: 'Blue' }));
+        vi.mocked(showContextPicker).mockResolvedValueOnce(B).mockResolvedValueOnce(C);
+        const first = panel.handleMessage({ command: 'requestEnvironmentList' });
+        await vi.waitFor(() => expect(daemon.envConfigGet).toHaveBeenCalledWith(B.url));
+        await panel.handleMessage({ command: 'requestEnvironmentList' });
+        releaseB({ resolvedColor: 'Red', resolvedType: 'Development' });
+        await first;
+    }
+
+    it('the toolbar and the panel state stay on the second pick', async () => {
+        const { panel, daemon, posted } = setupPanel(false);
+        await pickBThenC(panel, daemon);
+        expect(panel.environmentUrl).toBe(C.url);
+        expect(panel.environmentType).toBeNull();
+        expect(panel.environmentColor).toBe('Blue');
+        const toolbar = posted().filter(message => message.command === 'updateEnvironment');
+        expect(toolbar.at(-1)).toEqual({ command: 'updateEnvironment', name: 'Env C', url: C.url, profileName: 'p', envType: null, envColor: 'Blue' });
+        expect(toolbar.map(message => message.name)).not.toContain('Env B');
+        expect(host.panels.at(-1).title).toContain('Env C');
+    });
+
+    it('the write confirmation shows the second environment with its own (unknown) type, and the statement goes there', async () => {
+        const { panel, daemon } = setupPanel(false);
+        await pickBThenC(panel, daemon);
+        daemon.querySql.mockRejectedValueOnce(confirmationRequired());
+        host.warning.mockResolvedValue(undefined);
+        await panel.handleMessage({ command: 'executeQuery', sql: DML, language: 'sql' });
+        expect(daemon.querySql).toHaveBeenCalledWith(expect.objectContaining({ environmentUrl: C.url }), expect.anything());
+        const modals = host.warning.mock.calls.filter(call => call[1]?.modal === true);
+        expect(modals).toHaveLength(1);
+        const detail: string = modals[0][1].detail;
+        expect(detail).toContain('Environment: Env C (type unknown)');
+        expect(detail).toContain(`URL: ${C.url}`);
+        expect(detail).not.toContain('Development');
+    });
+
+    it('picks whose config answers arrive in order still show the latest pick', async () => {
+        const { panel, daemon, posted } = setupPanel(false);
+        daemon.envConfigGet.mockImplementation(async (url: string) => (url === B.url ? { resolvedColor: 'Red', resolvedType: 'Development' } : { resolvedColor: 'Blue' }));
+        vi.mocked(showContextPicker).mockResolvedValueOnce(B).mockResolvedValueOnce(C);
+        await panel.handleMessage({ command: 'requestEnvironmentList' });
+        await panel.handleMessage({ command: 'requestEnvironmentList' });
+        expect(posted().filter(message => message.command === 'updateEnvironment').map(message => [message.name, message.envType, message.envColor]))
+            .toEqual([['Env B', 'Development', 'Red'], ['Env C', null, 'Blue']]);
+        expect(panel.environmentType).toBeNull();
+    });
+});
+
+// #2076: picking the current target again keeps its queries and results, but still makes the
+// config answer of an earlier pick of that target stale.
+describe('Data Explorer: the same environment picked twice in quick succession', () => {
+    const SAME = { url: ENV, profileName: 'p', displayName: 'Target Env', type: null };
+    interface HeldConfig { resolve: (config: unknown) => void; reject: (error: unknown) => void }
+
+    /** Picks the panel's own target twice; both config answers are held until the test releases them. */
+    async function pickTwice(panel: any, daemon: any): Promise<{ configs: HeldConfig[]; first: Promise<void>; second: Promise<void> }> {
+        const configs: HeldConfig[] = [];
+        daemon.envConfigGet.mockImplementation(() => new Promise((resolve, reject) => { configs.push({ resolve, reject }); }));
+        vi.mocked(showContextPicker).mockResolvedValueOnce(SAME).mockResolvedValueOnce(SAME);
+        const first = panel.handleMessage({ command: 'requestEnvironmentList' });
+        await vi.waitFor(() => expect(configs).toHaveLength(1));
+        const second = panel.handleMessage({ command: 'requestEnvironmentList' });
+        await vi.waitFor(() => expect(configs).toHaveLength(2));
+        return { configs, first, second };
+    }
+    const toolbar = (messages: any[]): any[] => messages.filter(message => message.command === 'updateEnvironment')
+        .map(message => [message.envType, message.envColor]);
+
+    it('a late success of the first pick changes neither the toolbar, the panel state nor the write confirmation', async () => {
+        const { panel, daemon, posted } = setupPanel(false);
+        const { configs, first, second } = await pickTwice(panel, daemon);
+        configs[1].resolve({ resolvedColor: 'Blue' });
+        await second;
+        configs[0].resolve({ resolvedColor: 'Red', resolvedType: 'Development' });
+        await first;
+        expect(toolbar(posted())).toEqual([[null, 'Blue']]);
+        expect(panel.environmentType).toBeNull();
+        expect(panel.environmentColor).toBe('Blue');
+
+        daemon.querySql.mockRejectedValueOnce(confirmationRequired());
+        host.warning.mockResolvedValue(undefined);
+        await panel.handleMessage({ command: 'executeQuery', sql: DML, language: 'sql' });
+        const modals = host.warning.mock.calls.filter(call => call[1]?.modal === true);
+        expect(modals).toHaveLength(1);
+        expect(modals[0][1].detail).toContain('Environment: Target Env (type unknown)');
+    });
+
+    it('a late rejection of the first pick does not clear the second pick\'s colour or type', async () => {
+        const { panel, daemon, posted } = setupPanel(false);
+        const { configs, first, second } = await pickTwice(panel, daemon);
+        configs[1].resolve({ resolvedColor: 'Blue', resolvedType: 'Production' });
+        await second;
+        configs[0].reject(new Error('late failure'));
+        await first;
+        expect(toolbar(posted())).toEqual([['Production', 'Blue']]);
+        expect(panel.environmentType).toBe('Production');
+        expect(panel.environmentColor).toBe('Blue');
+    });
+
+    it('a rejection of the second pick still updates the toolbar without a colour, and the first pick\'s late success does not replace it', async () => {
+        const { panel, daemon, posted } = setupPanel(false);
+        panel.environmentColor = 'Green';
+        const { configs, first, second } = await pickTwice(panel, daemon);
+        configs[1].reject(new Error('current failure'));
+        await second;
+        expect(toolbar(posted())).toEqual([[null, null]]);
+        configs[0].resolve({ resolvedColor: 'Red', resolvedType: 'Development' });
+        await first;
+        expect(toolbar(posted())).toEqual([[null, null]]);
+        expect(panel.environmentType).toBeNull();
+        expect(panel.environmentColor).toBeNull();
+    });
+
+    it('the result on screen is kept and Load More still pages it', async () => {
+        const { panel, daemon, posted } = setupPanel(false);
+        daemon.querySql.mockResolvedValueOnce(response({ records: [{ name: 'Page 1' }], moreRecords: true, pagingCookie: 'cookie' }));
+        await panel.handleMessage({ command: 'executeQuery', sql: FIRST, language: 'sql' });
+        const { configs, first, second } = await pickTwice(panel, daemon);
+        configs[1].resolve({ resolvedColor: 'Blue' });
+        await second;
+        configs[0].resolve({ resolvedColor: 'Red' });
+        await first;
+        expect(commands(posted())).not.toContain('resultsCleared');
+        expect(panel.allRecords).toEqual([{ name: 'Page 1' }]);
+        daemon.querySql.mockResolvedValueOnce(response({ records: [{ name: 'Page 2' }] }));
+        await panel.handleMessage({ command: 'loadMore', pagingCookie: 'cookie', page: 2 });
+        expect(posted().at(-1)).toMatchObject({ command: 'appendResults' });
+        expect(panel.allRecords).toEqual([{ name: 'Page 1' }, { name: 'Page 2' }]);
+    });
+
+    it('a query that was running during both picks still shows its result', async () => {
+        const { panel, daemon, posted } = setupPanel(false);
+        const held = holdAnswer(daemon, FIRST);
+        const query = panel.handleMessage({ command: 'executeQuery', sql: FIRST, language: 'sql' });
+        await vi.waitFor(() => expect(held.sent()).toBe(true));
+        const { configs, first, second } = await pickTwice(panel, daemon);
+        configs[1].resolve({ resolvedColor: 'Blue' });
+        await second;
+        configs[0].resolve({ resolvedColor: 'Red' });
+        await first;
+        held.answer().resolve(response());
+        await query;
+        expect(posted().at(-1)).toMatchObject({ command: 'queryResult', data: { records: [{ name: 'Contoso' }] } });
+        expect(panel.lastSql).toBe(FIRST);
+    });
+});
+
 describe('Data Explorer: an answer that arrives after the panel was closed', () => {
     it('the late success of a confirmed DML statement still says it completed', async () => {
         const { panel, daemon } = setupPanel();
