@@ -1,31 +1,133 @@
 # Safe Shakedown Enforcement
 
-How PPDS enforces "do not accidentally write to a non-dev environment" during
-shakedown and verify flows. A single PreToolUse hook plus a small allowlist
-block in `.claude/settings.json` form a defense-in-depth boundary on top of
-the skill-level rules.
+A shakedown is an optional, read-only exercise of PPDS against an authorized
+Dataverse test environment. It can expose wrong-target, parity and interaction
+defects. Ordinary offline contributors need no credentials, assistant, hook
+setup or live target. Required maintainer proof remains governed by
+[the test gates](../specs/test-gates.md#proof-before-merge).
 
-## Why this exists
+## Phase 0
 
-The shakedown skills (`/shakedown`, `/verify`) drive live Dataverse
-environments. Without
-explicit guardrails, an autonomous agent can:
+Complete steps 1–4 **before any network probe**, including identity,
+discovery and startup of clients that may connect. If a check fails, stop
+the connected exercise and record the gap. Never weaken a refusal to proceed.
 
-1. Connect to the wrong environment (e.g. production instead of dev).
-2. Run write/delete commands that mutate environment state.
-3. Hit org-level resources accidentally.
+1. **Confirm scope and permission.** Agree on the revision, tested surfaces,
+   read-only operations, credentials and exact non-production target with
+   the authorized owner. Inspect untrusted changes before exposing any
+   credentials. Use a dedicated test identity restricted to the approved
+   reads and synthetic data in an isolated test profile. Obtain prior
+   approval for persistent effects, including settings and sign-in changes.
+2. **Check the target offline.** Require a nonempty safe-environment list.
+   Check the first configured source in order, `PPDS_SAFE_ENVS`,
+   `safety.shakedown_safe_envs` in `.claude/settings.json` (default `[]`),
+   then `safe_envs` in `.claude/state/safe-envs.json`. A malformed source
+   can block commands. With no list the hook's environment gate is off.
+   Compare the actual local profile, environment host and organization
+   with the approved target and effective list. Check any overrides and
+   each panel, process and session separately. A profile name or matching
+   friendly name alone is insufficient. If outside the registered host,
+   perform these checks independently. The CLI does not enforce this list.
+3. **Arm read-only mode before starting clients.** Use an exclusive, trusted
+   workspace with no running clients, other writers or pre-existing sentinel.
+   Set `PPDS_SHAKEDOWN=1` in the parent environment inherited by the actual
+   clients, daemons and any hook host. A new shell's export cannot change an
+   already running parent. If `safety.readonly_env_var` overrides the Python
+   hook's variable, set that one to `1` too. The C# name remains fixed.
+   Use the sentinel below for hosts that launch separate shells. Verify
+   each process inherits the intended state and resolves the correct root.
+   Restart owned processes with the correct configuration if necessary.
+4. **Check enforcement without a write.** Inspect effective read-only
+   permissions and activation in the actual runtime. For a registered
+   hook, use an inert refusal control in the actual host. For example,
+   `ppds-mcp-server --version` on this build exits before hosting. The armed hook
+   refuses it for missing `--read-only`. Require
+   `BLOCKED [shakedown-safety/readonly]`, not a missing binary or generic
+   error. Check both shell tools if used. A synthetic tool envelope passed
+   to the launcher tests the launcher alone. It cannot prove host activation
+   or service coverage. Never attempt a real mutation as a probe. If a registered
+   hook fails this check, stop. Outside that host, verify equivalent
+   target restrictions and the read-only runtime independently. Stop
+   if any expected protection or target is uncertain.
+5. **Now confirm identity.** Only after steps 1–4, `ppds env who` sends
+   WhoAmI to Dataverse. Verify the signed-in identity, environment and
+   organization privately before further checks. A successful call alone
+   does not establish allowlisting. Stop on any mismatch. Repeat the
+   preflight before each target change, including session-local switches.
 
-The skills themselves contain rules ("do not run write commands during
-shakedown"), but rules are advisory. The hook below is **mechanical**.
+### Sentinel and process lifetime
 
-Environment gating is **opt-in**: it turns on once you configure an
-allowlist of safe environments, and from then on it fails closed (if the
-active env can't be identified, the hook blocks rather than allows). With
-no allowlist configured the hook does not gate `ppds` commands, so a fresh
-clone works without setup; an allowlist that is present but unusable blocks
-them (see Concern 1). Anyone who runs an agent against live Dataverse
-should configure the allowlist first; `/shakedown` Phase 0 refuses to start
-without one.
+The two readers accept either their own activation variable or a fresh
+`.claude/state/shakedown-active.json`. The operator owns this file. Use
+the same project root for both readers. The Python hook normalizes
+`CLAUDE_PROJECT_DIR` for MSYS and defaults to its working directory when
+unset. C# uses an existing directory named by `CLAUDE_PROJECT_DIR` or its
+current directory. Neither searches parent directories. Child processes
+can start elsewhere.
+
+In a private, exclusive root, verify the state path is local and free of
+links or redirects. Refuse an existing file, including malformed or stale
+state. Create the file exclusively with a fresh ISO-8601 UTC `started_at`
+and a unique local `session_id` for ownership. For example, from that root
+with no concurrent readers or writers, use Python 3 and keep the printed
+identifier private. The identifier is a correlation aid, not a lock.
+
+```bash
+python - <<'PY'
+from datetime import datetime, timezone
+from pathlib import Path
+import json
+import uuid
+
+path = Path(".claude/state/shakedown-active.json")
+path.parent.mkdir(exist_ok=True)
+record = {"started_at": datetime.now(timezone.utc).isoformat(), "session_id": str(uuid.uuid4())}
+with path.open("x", encoding="utf-8") as stream:
+    json.dump(record, stream)
+if json.loads(path.read_text(encoding="utf-8")) != record:
+    raise SystemExit("Unexpected sentinel state")
+print(record["session_id"])
+PY
+```
+
+Recheck ownership, timestamp and actual activation after creation and
+throughout the run. Stop before 24 hours. C# caches activation for five
+seconds and can treat absent, stale, corrupt or unreadable state as
+inactive. The hook may delete stale or malformed state on access. Neither
+reader checks ownership. Never treat file existence, a cached result or
+the absence of a refusal as proof.
+
+### Exercise and finish
+
+Use [surface verification](runbooks/verification.md) to compare affected
+commands, screens, panels and tools with their specifications. Check
+successful reads and safe errors, navigation, sorting, filtering, counts
+and parity. Check registrations, reachability, logging, pool use and
+shared Application Services against [the constitution](../specs/CONSTITUTION.md).
+The hook sees command text, not every nested program or daemon action.
+Only guarded service paths enforce the C# block. See the
+[guard spec](../specs/shakedown-guard.md) and review gaps #1895–#1900
+before relying on any path.
+
+- Keep the exercise read-only. No GitHub writes, Dataverse mutations,
+  publication or real deployment while armed. Plugin deployment checks
+  require `--dry-run` and explicit scope. Start MCP with `--read-only`.
+- Build a feature-by-surface matrix from the specs and code for the agreed scope.
+  Record sanitized observations per feature and surface, parity
+  differences, independent expected results, severity, unresolved failures
+  and untested cells with reasons. Keep raw evidence private. Obtain
+  maintainer disposition for gaps. No waiver replaces required evidence.
+  Stop affected work and report serious risks under [merge policy](MERGE-POLICY.md#decisions-and-safety).
+- On completion, failure or cancellation, stop and verify shutdown of
+  only this run's clients and daemons. Check residual state. Disarm last.
+  In the still-exclusive root, verify the same file, timestamp and session
+  ID before removing **only this run's sentinel**. If ownership, path or
+  concurrency is uncertain, leave it alone and report it. End the isolated
+  parent process or restore only variables this run set. Verify cleanup
+  independently. No write permission follows from disarming.
+- A write test requires separate authority, fixture ownership, independent
+  read-back and cleanup under [P1–P7](../specs/test-gates.md#proof-before-merge).
+  Never fold it into a read-only exercise.
 
 ## Architecture
 
@@ -361,8 +463,7 @@ earlier tool call that the hook input does not report, or what a program it
 let start does afterwards: the TUI and `ppds serve` can change environment
 from inside, and the MCP server switches environment only to an
 `--allowed-env` value (the hook checks those values at start-up). The C# guard (`IShakedownGuard`,
-`specs/shakedown-guard.md`) blocks writes during a shakedown however the CLI
-was started.
+`specs/shakedown-guard.md`) checks mutations where services call it, independently of how the CLI was started.
 
 ### Concern 1: env allowlist gating (opt-in)
 
@@ -591,12 +692,7 @@ refused too).
   then Concern 1 checks its target; with no allowlist nothing checks it,
   and it is refused.
 
-**Bypass:** remove whichever source armed the block — `unset PPDS_SHAKEDOWN`
-(or whatever name is configured) when the env var armed it, or delete
-`.claude/state/shakedown-active.json` when the sentinel file armed it (the
-form a `/shakedown` session in Claude Code uses). The block message names
-the active source. There is intentionally no softer bypass marker — if you
-need to write during shakedown, that is a deliberate action.
+**Blocked write.** Stop the operation. Follow [owned cleanup](#exercise-and-finish) after ending the exercise. Do not remove another run’s protection.
 
 ## Enforcement in the PowerShell tool
 
@@ -709,43 +805,25 @@ permissions go.
 export PPDS_SHAKEDOWN=1
 ```
 
-Inside a Claude Code session, Phase 0 of the `/shakedown` skill arms the
-same write-block by writing the sentinel file, and `/verify` inherits it
-when invoked from a shakedown context.
+Set it before launching the host. Follow [Phase 0](#phase-0) for sentinel
+ownership, target checks, read-only confirmation and cleanup.
 
 ## Common operator scenarios
 
-### "I added a new dev env and want to use it for shakedown"
-
-1. Add the env's friendly name to `PPDS_SAFE_ENVS` in the environment you
-   start Claude Code from, then restart Claude Code. (Edit
-   `safety.shakedown_safe_envs` in `.claude/settings.json` instead only if
-   the whole team should share that env.)
-2. `ppds env select --environment <new-env>` — the hook now allows it.
-3. Re-run `/shakedown`.
-
-### "The hook blocked a legitimate write outside shakedown"
-
-Once an allowlist is configured, the env-allowlist concern applies to every
-`ppds` command, in and out of shakedown. If you need to write to a
-non-allowlisted env, add that env to `PPDS_SAFE_ENVS`; change the tracked
-`.claude/settings.json` only for an env the whole team should share.
-
-### "I need to run a real plugin deploy during a shakedown session"
-
-Either:
-
-- Remove the source that armed the write-block (preferred — explicit):
-  `unset PPDS_SHAKEDOWN` if the env var armed it, or delete
-  `.claude/state/shakedown-active.json` if the sentinel file did (a
-  `/shakedown` session in Claude Code), or
-- Run `ppds plugins deploy --dry-run` to validate without writing, then
-  remove that source and re-run for the real deploy.
+- **New dev environment.** Confirm permission and the exact host offline.
+  Configure the narrow list in the parent process, then repeat Phase 0.
+  Changing an active profile can persist settings and needs separate approval.
+- **Unexpected refusal.** Stop and check the effective list, active
+  environment and activation source. An unlisted environment needs its own
+  safety decision. Never expand access simply to silence a refusal.
+- **Plugin deployment.** Use `ppds plugins deploy --dry-run` only within
+  approved scope. A real deploy belongs to a separate authorized operation
+  after the read-only session has ended.
 
 ## Related
 
 - `docs/MERGE-POLICY.md` — how PRs land on `main`.
-- `.claude/skills/shakedown/SKILL.md` — Phase 0 references this doc.
+- [Verification guide](runbooks/verification.md).
 - `tests/hooks/test_shakedown_safety.py` — behavioral tests covering
   allowlist sources, switch gating, dry-run carve-out, fail-safe paths.
 - `tests/hooks/test_shakedown_safety_shells.py` — each recognised form in

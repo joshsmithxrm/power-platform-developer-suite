@@ -230,6 +230,13 @@ pip install pytest pyyaml
 python -m pytest tests/ -q
 ```
 
+### Checking a running surface
+
+The [verification guide](docs/runbooks/verification.md) covers the CLI,
+TUI, extension and MCP server. The tools can use your active profile.
+Use the isolated offline setup and leave connected checks to an authorized
+maintainer. See [Phase 0](docs/SAFE-SHAKEDOWN.md#phase-0) before any live read.
+
 ### Live and integration tests
 
 Leave tests marked `[Trait("Category", "Integration")]` to maintainers. Many
@@ -365,7 +372,7 @@ phantom API-drift conflicts.
 Not for a bug fix or a small change. Specs in `specs/` describe larger features;
 if your change affects one, say so in the PR and a maintainer will update the spec.
 If you are proposing a substantial new feature, the issue is the place to discuss
-whether it needs one.
+whether it needs one. Maintainers can use the [spec maintenance guide](specs/spec-governance.md#maintaining-specs).
 
 If your bug fix changes behaviour that an existing test or a spec's acceptance
 criterion asserts, even one described as deliberate, change the test in the same

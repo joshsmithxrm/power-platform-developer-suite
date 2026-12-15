@@ -1,7 +1,7 @@
 # Parallel Environment Snapshot Loading
 
 **Status:** Draft
-**Last Updated:** 2026-05-16
+**Last Updated:** 2026-12-14
 **Code:** [src/PPDS.Cli/Services/Schema/Snapshots/](../src/PPDS.Cli/Services/Schema/Snapshots/)
 **Surfaces:** CLI
 
@@ -93,7 +93,7 @@ Progress messages on stderr continue to fire once per entity. When `parallelism 
 
 ### Constraints
 
-- **NEVER rule (CLAUDE.md D2)**: No single pooled client is held across multiple parallel calls. Each parallel task calls `IMetadataQueryService.GetEntityAsync` independently; the service acquires/releases its own client internally.
+- [Connection pooling (D2)](CONSTITUTION.md) applies. No single pooled client is held across multiple parallel calls. Each parallel task calls `IMetadataQueryService.GetEntityAsync` independently; the service acquires/releases its own client internally.
 - `parallelism` is clamped to `Math.Max(1, parallelism)` in the constructor to guard against misconfigured pools returning 0.
 - Result array index access is safe: each task writes to a unique index; no locking needed.
 
@@ -250,3 +250,4 @@ var loader = new EnvironmentSnapshotLoader(
 | Date | Change |
 |------|--------|
 | 2026-05-16 | Initial spec (issue #1082) |
+| 2026-12-14 | Cite the shared connection pooling rule directly. |
