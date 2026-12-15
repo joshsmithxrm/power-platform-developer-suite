@@ -121,7 +121,7 @@ public class ImportCommandTests : IDisposable
         if (summaryFailed)
         {
             Assert.Contains("Reported imported record count so far: 4", context);
-            Assert.Contains("Failed unresolved lookups: 1", context);
+            Assert.Contains("Records that failed due to unresolved lookups: 1", context);
             Assert.Contains("Skipped unresolved lookups: 2", context);
             Assert.Contains("incomplete", context);
         }

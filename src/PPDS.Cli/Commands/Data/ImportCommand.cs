@@ -300,7 +300,7 @@ public static class ImportCommand
             if (Result is { RelationshipsFailed: > 0 })
                 failures += $"Failed relationships: {Result.RelationshipsFailed}. ";
             if (Result is { UnresolvedLookupFailures: > 0 })
-                failures += $"Failed unresolved lookups: {Result.UnresolvedLookupFailures}. ";
+                failures += $"Records that failed due to unresolved lookups: {Result.UnresolvedLookupFailures}. ";
             if (Result is { UnresolvedLookupsSkipped: > 0 })
                 failures += $"Skipped unresolved lookups: {Result.UnresolvedLookupsSkipped}. ";
             var error = _failure ?? new IOException("Could not finish writing import reports.", exception);
