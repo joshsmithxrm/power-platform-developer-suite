@@ -150,6 +150,7 @@ Describe 'Local dashboard' -Tag 'LocalDashboard' {
         foreach ($dir in @($script:state, (Join-Path $script:trees 'feature-api' '.workflow'), (Join-Path $script:trees 'case-sibling'), (Join-Path $script:trees 'pr'))) {
             New-Item -ItemType Directory -Path $dir -Force | Out-Null
         }
+        New-Item -ItemType Directory -Path (Join-Path $script:trees 'ordinary') -Force | Out-Null
         $script:json = '{"pr":{"url":"https://example.invalid/team/project/pull/42"}}'
         Set-Content (Join-Path $script:state 'state.json') $script:json
         Set-Content (Join-Path $script:state 'pipeline.lock') 'stale'
@@ -169,10 +170,21 @@ Describe 'Local dashboard' -Tag 'LocalDashboard' {
                     if ($tree -ne 'pr') { return "feat/$tree" }
                 }
                 'rev-parse' {
-                    if ($args[4] -eq $availableRef) { return 'base' }
+                    if ($args[3] -eq '--show-toplevel') {
+                        if ($tree -eq 'ordinary') { return (Split-Path (Split-Path $args[1])), 'refs/heads/develop' }
+                        if ($tree -eq 'pr') { return $args[1], 'HEAD' }
+                        if ($tree -eq 'case-sibling') { return $args[1], 'refs/heads/feat/Feature-api' }
+                        return $args[1], "refs/heads/feat/$tree"
+                    }
+                    if ($args[4] -eq 'origin/main') { return 'local-branch' }
+                    if ($availableRef -and $args[4] -eq "refs/remotes/$availableRef^{commit}") { return 'base' }
                     return
                 }
-                'rev-list' { if ($args[4] -eq "HEAD..$availableRef") { return '2' }; return '3' }
+                'rev-list' {
+                    if ($args[4] -eq 'HEAD..base') { return '2' }
+                    if ($args[4] -eq 'base..HEAD') { return '3' }
+                    throw "Unexpected comparison $args"
+                }
                 'status' { if ($tree -eq 'feature') { return ' M file.txt' } }
                 default { throw "Unexpected Git call $args" }
             }
@@ -231,6 +243,15 @@ Describe 'Local dashboard' -Tag 'LocalDashboard' {
         $text | Should -Match '\+3 ahead, -2 behind origin/master'
     }
 
+    It 'excludes ordinary folders from the dashboard, status, navigation and completion' {
+        $list = (& $script:DevScript -RepoRoot $script:repo 6>&1) -join ' '
+        $list | Should -Not -Match 'ordinary|develop'
+        $list | Should -Match '4 worktrees'
+        (& $script:DevScript -RepoRoot $script:repo -Completions) | Should -Not -Contain 'ordinary'
+        (& $script:DevScript -RepoRoot $script:repo status ordinary 6>&1) -join ' ' | Should -Match 'No worktree matching'
+        (& $script:DevScript -RepoRoot $script:repo ordinary 6>&1) -join ' ' | Should -Match 'No worktree matching'
+    }
+
     It 'offers local names through the optional PowerShell profile' {
         # Isolate the completer registration from the caller's session.
         $profilePath = Join-Path (Split-Path $script:DevScript) 'dev-profile.ps1'
@@ -241,6 +262,7 @@ Describe 'Local dashboard' -Tag 'LocalDashboard' {
                 Set-Location -LiteralPath $Root
                 $global:completionRoot = $Root
                 function git {
+                    if ($args[-1] -eq 'HEAD') { return $args[1], 'refs/heads/feature' }
                     if ($args[-1] -eq '--show-toplevel') { return $global:completionRoot }
                     if ($args[-1] -eq '--git-common-dir') { return (Join-Path $global:completionRoot '.git') }
                     throw "Unexpected Git call $args"

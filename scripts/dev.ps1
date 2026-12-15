@@ -51,14 +51,33 @@ function Resolve-RepoRoot {
 
 # --- Worktree Discovery ---
 
-function Get-MainBranch {
+function Get-ComparisonRef {
     param([string]$Root)
-    # Check for origin/main first, fall back to origin/master
-    $ref = git -C $Root rev-parse --verify origin/main 2>$null
-    if ($ref) { return 'origin/main' }
-    $ref = git -C $Root rev-parse --verify origin/master 2>$null
-    if ($ref) { return 'origin/master' }
-    return $null
+    foreach ($name in 'origin/main', 'origin/master') {
+        # Resolve the remote-tracking ref once. A local branch or tag can have the same short name.
+        $commit = git -C $Root rev-parse --verify "refs/remotes/$name^{commit}" 2>$null
+        if ($commit) { return [PSCustomObject]@{ Name = $name; Commit = $commit } }
+    }
+}
+
+function Get-DashboardCheckouts {
+    param([string]$Root)
+    $wtDir = Join-Path $Root '.worktrees'
+    if (-not (Test-Path -LiteralPath $wtDir -PathType Container)) { return }
+
+    foreach ($dir in Get-ChildItem -LiteralPath $wtDir -Directory) {
+        # A plain folder inherits the parent checkout. Confirm the root and read the branch together.
+        $info = @(git -C $dir.FullName rev-parse --show-toplevel --symbolic-full-name HEAD 2>$null)
+        if (-not $info.Count -or [IO.Path]::GetFullPath($info[0]) -cne $dir.FullName) { continue }
+        $branch = if ($info.Count -eq 2 -and $info[1].StartsWith('refs/heads/')) {
+            $info[1].Substring('refs/heads/'.Length)
+        } else {
+            # Unborn branches have a name but no HEAD commit.
+            git -C $dir.FullName branch --show-current 2>$null
+        }
+        if (-not $branch) { $branch = '(detached)' }
+        [PSCustomObject]@{ Name = $dir.Name; FullName = $dir.FullName; Branch = $branch }
+    }
 }
 
 function Get-Worktrees {
@@ -67,17 +86,13 @@ function Get-Worktrees {
     $wtDir = Join-Path $Root '.worktrees'
     if (-not (Test-Path $wtDir)) { return @() }
 
-    $mainRef = Get-MainBranch -Root $Root
+    $mainRef = Get-ComparisonRef -Root $Root
     $worktrees = @()
-    foreach ($dir in (Get-ChildItem -Directory $wtDir)) {
+    foreach ($dir in Get-DashboardCheckouts -Root $Root) {
         $path = $dir.FullName
         $name = $dir.Name
-
-        # Git state
-        $branch = git -C $path branch --show-current 2>$null
-        if (-not $branch) { $branch = '(detached)' }
-
-        $ahead = if ($mainRef) { git -C $path rev-list --count "$mainRef..HEAD" 2>$null }
+        $branch = $dir.Branch
+        $ahead = if ($mainRef) { git -C $path rev-list --count "$($mainRef.Commit)..HEAD" 2>$null }
 
         $dirtyCount = 0
         $dirtyLines = git -C $path status --porcelain 2>$null
@@ -155,13 +170,13 @@ function Show-Dashboard {
         # Fallback: no worktrees, show basic branch info
         $branch = git -C $Root branch --show-current 2>$null
         if (-not $branch) { $branch = '(detached)' }
-        $mainRef = Get-MainBranch -Root $Root
-        $ahead = if ($mainRef) { git -C $Root rev-list --count "$mainRef..HEAD" 2>$null }
+        $mainRef = Get-ComparisonRef -Root $Root
+        $ahead = if ($mainRef) { git -C $Root rev-list --count "$($mainRef.Commit)..HEAD" 2>$null }
         $dirty = @(git -C $Root status --porcelain 2>$null).Count
 
         Write-Host ""
         Write-Host "  $repoName ($branch)" -ForegroundColor White
-        if ($ahead -and [int]$ahead -gt 0) { Write-Host "  +$ahead ahead of $mainRef" -ForegroundColor DarkGray }
+        if ($ahead -and [int]$ahead -gt 0) { Write-Host "  +$ahead ahead of $($mainRef.Name)" -ForegroundColor DarkGray }
         if ($dirty -gt 0) { Write-Host "  $dirty dirty files" -ForegroundColor Red }
         Write-Host ""
         return
@@ -267,9 +282,10 @@ function Show-WorktreeStatus {
 
     $name = Split-Path $wtPath -Leaf
     $branch = git -C $wtPath branch --show-current 2>$null
-    $mainRef = Get-MainBranch -Root $Root
-    $ahead = if ($mainRef) { git -C $wtPath rev-list --count "$mainRef..HEAD" 2>$null }
-    $behind = if ($mainRef) { git -C $wtPath rev-list --count "HEAD..$mainRef" 2>$null }
+    if (-not $branch) { $branch = '(detached)' }
+    $mainRef = Get-ComparisonRef -Root $Root
+    $ahead = if ($mainRef) { git -C $wtPath rev-list --count "$($mainRef.Commit)..HEAD" 2>$null }
+    $behind = if ($mainRef) { git -C $wtPath rev-list --count "HEAD..$($mainRef.Commit)" 2>$null }
     $dirtyLines = git -C $wtPath status --porcelain 2>$null
     $dirtyCount = if ($dirtyLines) { @($dirtyLines).Count } else { 0 }
 
@@ -280,7 +296,7 @@ function Show-WorktreeStatus {
     Write-Host "  Branch:    " -NoNewline -ForegroundColor DarkGray
     Write-Host "$branch" -ForegroundColor White
     if ($null -ne $ahead -and $null -ne $behind) {
-        Write-Host "             +$ahead ahead, -$behind behind $mainRef" -ForegroundColor DarkGray
+        Write-Host "             +$ahead ahead, -$behind behind $($mainRef.Name)" -ForegroundColor DarkGray
     } else {
         Write-Host "             Ahead/behind unavailable" -ForegroundColor DarkGray
     }
@@ -308,17 +324,14 @@ function Resolve-WorktreePath {
     }
 
     # An exact name takes priority over longer names with the same prefix.
-    $exact = Join-Path $wtDir $Prefix
-    if (Test-Path $exact -PathType Container) {
-        return $exact
-    }
-
-    $dirs = @(Get-ChildItem -Directory $wtDir | Where-Object { $_.Name -like "$Prefix*" })
+    $all = @(Get-DashboardCheckouts -Root $Root)
+    $exact = @($all | Where-Object { $_.Name -ceq $Prefix })
+    if ($exact.Count -eq 1) { return $exact[0].FullName }
+    $dirs = @($all | Where-Object { $_.Name.StartsWith($Prefix, [StringComparison]::OrdinalIgnoreCase) })
 
     if ($dirs.Count -eq 0) {
-        $all = @(Get-ChildItem -Directory $wtDir | ForEach-Object { $_.Name })
         Write-Host "  No worktree matching '$Prefix'. Available:" -ForegroundColor Red
-        foreach ($n in $all) { Write-Host "    $n" -ForegroundColor DarkGray }
+        foreach ($n in $all) { Write-Host "    $($n.Name)" -ForegroundColor DarkGray }
         return $null
     }
 
@@ -421,10 +434,7 @@ function Get-Completions {
     $ReservedSubcommands | ForEach-Object { $_ }
 
     # Worktree names
-    $wtDir = Join-Path $Root '.worktrees'
-    if (Test-Path $wtDir) {
-        Get-ChildItem -Directory $wtDir | Where-Object { $_.Name -ne 'pr' } | ForEach-Object { $_.Name }
-    }
+    Get-DashboardCheckouts -Root $Root | Where-Object { $_.Name -ne 'pr' } | ForEach-Object { $_.Name }
 }
 
 # --- Help ---
