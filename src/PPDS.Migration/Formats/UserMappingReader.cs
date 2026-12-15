@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Xml.Linq;
@@ -76,9 +77,50 @@ namespace PPDS.Migration.Formats
             return collection;
         }
 
+        // A misplaced decision must not turn a conflicted source into an ordinary
+        // unmapped user. Leave legacy documents without conflict metadata alone.
+        private static void ValidateConflictStructure(XElement root)
+        {
+            static bool IsMetadata(XName name) =>
+                name.LocalName.StartsWith("identityConflict", StringComparison.OrdinalIgnoreCase);
+
+            if (!root.DescendantsAndSelf().Any(element =>
+                    IsMetadata(element.Name) || element.Attributes().Any(attribute => IsMetadata(attribute.Name))))
+                return;
+
+            // A misspelled or misplaced decision can otherwise be silently ignored.
+            static bool Allowed(XElement element, XAttribute attribute)
+            {
+                if (attribute.IsNamespaceDeclaration) return true;
+                if (attribute.Name.Namespace != XNamespace.None) return false;
+                var name = attribute.Name.LocalName;
+                return element.Name.LocalName switch
+                {
+                    "mappings" or "userMappings" => name is "defaultUserId" or "useCurrentUserAsDefault"
+                        or "identityConflictCount" or "identityConflictSources",
+                    "identityConflict" => name is "sourceId" or "sourceName" or "useCurrentUser",
+                    "mapping" => name is "sourceId" or "sourceName" or "targetId" or "targetName",
+                    _ => false
+                };
+            }
+
+            if ((root.Name != "mappings" && root.Name != "userMappings") ||
+                root.Nodes().OfType<XText>().Any(text => !string.IsNullOrWhiteSpace(text.Value)) ||
+                root.Attributes().Any(attribute => !Allowed(root, attribute)) ||
+                root.Elements().Any(entry =>
+                    (entry.Name != "identityConflict" && entry.Name != "mapping") ||
+                    entry.HasElements || !string.IsNullOrWhiteSpace(entry.Value) ||
+                    entry.Attributes().Any(attribute => !Allowed(entry, attribute))))
+            {
+                throw new InvalidDataException(
+                    "Invalid mapping structure. Place mapping and identityConflict directly under the root. Use targetId on mapping and useCurrentUser on identityConflict.");
+            }
+        }
+
         private UserMappingCollection ParseMappings(XDocument doc)
         {
             var root = doc.Root ?? throw new InvalidOperationException("User mapping XML has no root element");
+            ValidateConflictStructure(root);
             var collection = new UserMappingCollection();
 
             // Parse default settings
@@ -96,20 +138,55 @@ namespace PPDS.Migration.Formats
                     useCurrentAttr == "1";
             }
 
+            // A generated conflict file must survive manual editing without losing a marker
+            // or accepting two different decisions for the same source.
+            var expected = root.Attribute("identityConflictCount");
+            foreach (var entry in root.Elements("identityConflict"))
+            {
+                var choice = entry.Attribute("useCurrentUser");
+                var acknowledged = false;
+                if (!Guid.TryParse(entry.Attribute("sourceId")?.Value, out var id) || id == Guid.Empty ||
+                    collection.IdentityConflicts.ContainsKey(id) ||
+                    (choice != null && !bool.TryParse(choice.Value, out acknowledged)))
+                {
+                    throw new InvalidDataException("Invalid or duplicate identityConflict. Regenerate the user mapping file.");
+                }
+
+                collection.IdentityConflicts.Add(id, acknowledged);
+            }
+
+            var guarded = collection.IdentityConflicts.Count != 0;
+            // The generated index catches pasted or replaced entries even when the count is unchanged.
+            var sources = root.Attribute("identityConflictSources");
+            if (expected != null || sources != null || guarded)
+            {
+                if (!int.TryParse(expected?.Value, out var count) || count != collection.IdentityConflicts.Count || count <= 0 ||
+                    sources?.Value != string.Join(" ", collection.IdentityConflicts.Keys.OrderBy(id => id)))
+                {
+                    throw new InvalidDataException("Missing or inconsistent identityConflict entries. Regenerate the user mapping file.");
+                }
+            }
+
             // Parse mappings
             foreach (var mappingElement in root.Elements("mapping"))
             {
                 var sourceIdAttr = mappingElement.Attribute("sourceId")?.Value;
                 var targetIdAttr = mappingElement.Attribute("targetId")?.Value;
 
-                if (string.IsNullOrEmpty(sourceIdAttr) || !Guid.TryParse(sourceIdAttr, out var sourceId))
+                if (!Guid.TryParse(sourceIdAttr, out var sourceId) || !Guid.TryParse(targetIdAttr, out var targetId))
                 {
+                    if (guarded)
+                    {
+                        throw new InvalidDataException("Invalid sourceId or targetId in a user mapping with identity conflicts.");
+                    }
+
                     continue;
                 }
 
-                if (string.IsNullOrEmpty(targetIdAttr) || !Guid.TryParse(targetIdAttr, out var targetId))
+                if (guarded && (sourceId == Guid.Empty || targetId == Guid.Empty || collection.Mappings.ContainsKey(sourceId) ||
+                    (collection.IdentityConflicts.TryGetValue(sourceId, out var acknowledged) && acknowledged)))
                 {
-                    continue;
+                    throw new InvalidDataException($"Invalid or contradictory user mapping for {sourceId}. Choose a single nonempty target or acknowledge the importing user.");
                 }
 
                 collection.Mappings[sourceId] = new Models.UserMapping
