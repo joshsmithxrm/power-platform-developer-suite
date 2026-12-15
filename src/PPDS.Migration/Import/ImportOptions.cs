@@ -124,6 +124,8 @@ namespace PPDS.Migration.Import
         /// <para>
         /// This should be set to the WhoAmI user ID of the importing service principal or user.
         /// If not set and UseCurrentUserAsDefault is true, unmapped user references will be left unchanged.
+        /// A per-source identity conflict acknowledgement requires verification against the target.
+        /// Any supplied ID must agree with the verified caller for that operation.
         /// </para>
         /// </remarks>
         public Guid? CurrentUserId { get; set; }

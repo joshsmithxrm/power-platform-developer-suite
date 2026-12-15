@@ -77,9 +77,37 @@ namespace PPDS.Migration.Formats
             return collection;
         }
 
+        // A misplaced decision must not turn a conflicted source into an ordinary
+        // unmapped user. Leave legacy documents without conflict metadata alone.
+        private static void ValidateConflictStructure(XElement root)
+        {
+            static bool IsMetadata(XName name) =>
+                name.LocalName.StartsWith("identityConflict", StringComparison.OrdinalIgnoreCase);
+
+            if (!root.DescendantsAndSelf().Any(element =>
+                    IsMetadata(element.Name) || element.Attributes().Any(attribute => IsMetadata(attribute.Name))))
+                return;
+
+            static bool InvalidAttribute(XAttribute attribute) =>
+                !attribute.IsNamespaceDeclaration && (attribute.Name.Namespace != XNamespace.None ||
+                    (IsMetadata(attribute.Name) && attribute.Name.LocalName is not ("identityConflictCount" or "identityConflictSources")));
+
+            if ((root.Name != "mappings" && root.Name != "userMappings") ||
+                root.Attributes().Any(InvalidAttribute) ||
+                root.Elements().Any(entry =>
+                    (entry.Name != "identityConflict" && entry.Name != "mapping") ||
+                    entry.HasElements || !string.IsNullOrWhiteSpace(entry.Value) ||
+                    entry.Attributes().Any(attribute => IsMetadata(attribute.Name) || InvalidAttribute(attribute))))
+            {
+                throw new InvalidDataException(
+                    "Misplaced identity conflict data. Keep mappings and identityConflict entries directly under the document root.");
+            }
+        }
+
         private UserMappingCollection ParseMappings(XDocument doc)
         {
             var root = doc.Root ?? throw new InvalidOperationException("User mapping XML has no root element");
+            ValidateConflictStructure(root);
             var collection = new UserMappingCollection();
 
             // Parse default settings

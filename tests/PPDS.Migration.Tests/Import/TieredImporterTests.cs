@@ -948,6 +948,10 @@ public class TieredImporterTests
             marker.SetAttributeValue("useCurrentUser", true);
             file.Save(path);
             options.UserMappings = await reader.ReadAsync(path);
+            var verified = new Microsoft.Crm.Sdk.Messages.WhoAmIResponse();
+            verified.Results["UserId"] = options.CurrentUserId!.Value;
+            _connectionPool.Setup(p => p.ExecuteAsync(It.IsAny<Microsoft.Crm.Sdk.Messages.WhoAmIRequest>(),
+                It.IsAny<CancellationToken>())).ReturnsAsync(verified);
             var imported = await _sut.ImportAsync(data, plan, options);
             Assert.Equal(1, imported.RecordsImported);
         }
@@ -1080,7 +1084,7 @@ public class TieredImporterTests
         Assert.Equal(choice switch { "explicit" => target, "team" => source, _ => current }, actual.Id);
         Assert.Equal(choice == "copy" ? other : current, ((EntityReference)captured["new_user"]).Id);
         _connectionPool.Verify(p => p.ExecuteAsync(It.IsAny<Microsoft.Crm.Sdk.Messages.WhoAmIRequest>(),
-            It.IsAny<CancellationToken>()), choice == "copy" ? Times.Once() : Times.Never());
+            It.IsAny<CancellationToken>()), choice is "copy" or "acknowledged" ? Times.Once() : Times.Never());
         if (choice == "copy")
         {
             Assert.Null(options.CurrentUserId);
@@ -1091,6 +1095,9 @@ public class TieredImporterTests
     [Theory]
     [InlineData("metadata")]
     [InlineData("stripped")]
+    [InlineData("stripAck")]
+    [InlineData("metadataAck")]
+    [InlineData("staleCaller")]
     [InlineData("deferred")]
     [InlineData("multiple")]
     [InlineData("unknown")]
@@ -1130,7 +1137,7 @@ public class TieredImporterTests
             record["ownerid"] = owner;
         }
 
-        if (scenario == "metadata")
+        if (scenario is "metadata" or "metadataAck")
         {
             _schemaValidator.Setup(v => v.ShouldIncludeField("ownerid", ImportMode.Upsert,
                 It.IsAny<IReadOnlyDictionary<string, FieldValidity>?>(), out It.Ref<string?>.IsAny)).Returns(false);
@@ -1141,14 +1148,18 @@ public class TieredImporterTests
         }
 
         _connectionPool.SetupGet(p => p.SourceCount).Returns(scenario == "multiple" ? 2 : 1);
-        var entries = scenario is "multiple" or "unknown"
+        var verified = new Microsoft.Crm.Sdk.Messages.WhoAmIResponse();
+        verified.Results["UserId"] = Guid.NewGuid();
+        _connectionPool.Setup(p => p.ExecuteAsync(It.IsAny<Microsoft.Crm.Sdk.Messages.WhoAmIRequest>(),
+            It.IsAny<CancellationToken>())).ReturnsAsync(verified);
+        var entries = scenario is "multiple" or "unknown" or "stripAck" or "metadataAck" or "staleCaller"
             ? $"<identityConflict sourceId='{id}' useCurrentUser='true'/>"
             : $"<identityConflict sourceId='{id}'/><mapping sourceId='{id}' targetId='{Guid.NewGuid()}'/>";
         var options = new ImportOptions
         {
             UserMappings = await ReadConflictFile(entries),
-            CurrentUserId = scenario == "unknown" ? Guid.Empty : Guid.NewGuid(),
-            StripOwnerFields = scenario == "stripped",
+            CurrentUserId = scenario switch { "unknown" => Guid.Empty, "staleCaller" => Guid.NewGuid(), _ => verified.UserId },
+            StripOwnerFields = scenario is "stripped" or "stripAck",
             SkipMissingColumns = true
         };
 

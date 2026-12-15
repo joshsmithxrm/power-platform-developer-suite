@@ -75,7 +75,7 @@ namespace PPDS.Migration.Import
                         // These paths bypass reference mapping. Never silently drop
                         // an explicitly chosen owner and let the server select one.
                         if (deferred?.Contains(field.Key, StringComparer.OrdinalIgnoreCase) == true ||
-                            (mapped && field.Key.Equals("ownerid", StringComparison.OrdinalIgnoreCase) &&
+                            (field.Key.Equals("ownerid", StringComparison.OrdinalIgnoreCase) &&
                                 (options.StripOwnerFields || !validator.ShouldIncludeField(field.Key, mode, fields, out _))))
                         {
                             throw new InvalidOperationException(
@@ -97,20 +97,18 @@ namespace PPDS.Migration.Import
                 throw new InvalidOperationException("Use an explicit identity mapping or a single target profile to acknowledge the importing user.");
             }
 
-            var current = options.CurrentUserId;
-            if (!current.HasValue)
+            // An SDK caller may have cached the identity of an earlier connection.
+            // Acknowledgement applies only to the verified user for this single target.
+            var reply = await pool.ExecuteAsync(new Microsoft.Crm.Sdk.Messages.WhoAmIRequest(),
+                cancellationToken).ConfigureAwait(false);
+            if (reply is not Microsoft.Crm.Sdk.Messages.WhoAmIResponse response ||
+                !response.Results.TryGetValue("UserId", out var value) || value is not Guid current ||
+                current == Guid.Empty || (options.CurrentUserId.HasValue && options.CurrentUserId != current))
             {
-                var response = (Microsoft.Crm.Sdk.Messages.WhoAmIResponse)await pool.ExecuteAsync(
-                    new Microsoft.Crm.Sdk.Messages.WhoAmIRequest(), cancellationToken).ConfigureAwait(false);
-                current = response.UserId;
+                throw new InvalidOperationException("The importing user could not be verified. Provide an explicit user mapping.");
             }
 
-            if (current.Value == Guid.Empty)
-            {
-                throw new InvalidOperationException("The importing user could not be identified. Provide an explicit user mapping.");
-            }
-
-            return options.WithAcknowledgedUser(current.Value);
+            return options.WithAcknowledgedUser(current);
         }
 
         // The relationship processor uses record IDs, not the user reference mapping.
