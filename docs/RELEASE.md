@@ -24,7 +24,7 @@ workflow; there is no single `v`-prefix-for-everything scheme.
 |---|---|---|---|
 | `Auth-v*`, `Dataverse-v*`, `Migration-v*`, `Query-v*`, `Mcp-v*`, `Plugins-v*` | That NuGet package, via MinVer | `publish-nuget.yml` | nuget.org package |
 | `Cli-v*` | PPDS.Cli, via MinVer | `publish-nuget.yml` and `release-cli.yml` | NuGet tool package; five native binaries (win-x64, win-arm64, osx-x64, osx-arm64, linux-x64) plus `checksums.sha256` on a workflow-owned GitHub release |
-| `Extension-v*` | Nothing; the version is in `src/PPDS.Extension/package.json` | `extension-publish.yml` (runs on tag push; manual dispatch for overrides) | VS Code Marketplace, four targets (win32-x64, linux-x64, darwin-x64, darwin-arm64) |
+| `Extension-v*` | Nothing; the version is in `src/PPDS.Extension/package.json` | `extension-publish.yml` (tag push or manual dispatch with a matching channel) | VS Code Marketplace, four targets (win32-x64, linux-x64, darwin-x64, darwin-arm64) |
 | `v<X.Y.Z>` (unified) | Nothing | `docs-release.yml` | Regenerated reference docs PR in ppds-docs and an API-baseline rollover PR |
 
 - **Per-package tags are the source of truth for versions.** The seven NuGet
@@ -46,7 +46,8 @@ Channels:
 - **Extension channel** is chosen by the **odd/even minor** rule, not a suffix:
   an odd minor (0.7, 1.1) publishes to the Marketplace pre-release channel and an
   even minor (0.6, 1.2) to stable. `extension-publish.yml` infers it from the tag
-  version; a manual dispatch can override it. The rule applies to the extension
+  version. A manual dispatch must select the same channel, even for a dry run.
+  The rule applies to the extension
   only ([VERSIONING.md](VERSIONING.md#1-packages-and-versions), rule 1.5).
 
 Lineage:

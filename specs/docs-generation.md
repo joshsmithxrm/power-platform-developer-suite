@@ -1,7 +1,7 @@
 # Docs Generation
 
 **Status:** Draft
-**Last Updated:** 2026-11-19
+**Last Updated:** 2026-12-14
 **Code:** [scripts/docs-gen/](../scripts/docs-gen/), [src/PPDS.Analyzers/Rules/](../src/PPDS.Analyzers/Rules/), [.github/workflows/docs-smoke.yml](../.github/workflows/docs-smoke.yml), [.github/workflows/docs-release.yml](../.github/workflows/docs-release.yml)
 **Surfaces:** CLI | Libraries | MCP | Extension
 
@@ -14,7 +14,7 @@ Generates reference documentation for CLI command groups, five PPDS libraries (A
 ### Goals
 
 - **Zero factual drift** between product source and reference docs on every tagged release
-- **Build-time enforcement** — missing public-API annotations fail the build locally, in pre-commit, and in CI
+- **Build-time enforcement** — local and CI builds enforce required annotations through .NET compilation and extension lint
 - **Curated public surface** — library reference covers types that consumers actually call; implementation-detail types are hidden via `[EditorBrowsable(Never)]`
 - **Compile-verified code samples** — every fenced C# block in guides compiles against the current product build
 - **Self-serve contributions** — generator source lives next to product source; contributors change product and docs in one commit
@@ -73,7 +73,7 @@ ppds monorepo                                                      ppds-docs rep
 | `scripts/docs-gen/mcp-reflect` | C# console tool: enumerates `[McpServerTool]` methods → markdown per tool |
 | `scripts/docs-gen/ext-reflect` | Node script: reads `src/PPDS.Extension/package.json` `contributes` → `extension/commands.md` table |
 | `scripts/docs-gen/smoke` | C# console tool: extracts fenced `csharp` blocks from a ppds-docs checkout and `dotnet build`s them against current assemblies |
-| `scripts/docs-gen/lint-extension-contributions.js` | Node script: pre-commit hook check — every `contributes.commands[]` entry has `title` and `category` |
+| `scripts/docs-gen/lint-extension-contributions.js` | Extension lint checks each `contributes.commands[]` entry for `command`, `title` and `category` |
 | `.github/workflows/docs-smoke.yml` | Runs `smoke` on ppds-docs PRs and on this repo's release tags |
 | `.github/workflows/docs-release.yml` | On `v*` tag: runs all four generators, opens cross-repo PR via GitHub App installation token |
 
@@ -101,7 +101,7 @@ this coverage change does not expand or claim completion of that rollout.
 2. **Public-surface baseline.** Each of the four libraries has committed `PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt` files. Any change to the public surface requires a corresponding baseline update or the build fails.
 3. **CLI command annotation.** Every `System.CommandLine.Command`, `Option<T>`, and `Argument<T>` creation site in the CLI factory code must supply a non-empty Description — for `Command`, via the 2-arg constructor `Command(name, description)` or via an object initializer `Description = "..."`; for `Option<T>` / `Argument<T>`, only via object initializer since their constructors take only name/aliases. Enforced at build time by PPDS015.
 4. **MCP tool annotation.** Every method annotated `[McpServerTool]` must supply `Name` and `Description`. Enforced at build time.
-5. **Extension contribution annotation.** Every entry in `src/PPDS.Extension/package.json` `contributes.commands` must supply `title` and `category`. Enforced by pre-commit lint script.
+5. **Extension contribution annotation.** Each `contributes.commands` entry in `src/PPDS.Extension/package.json` must supply nonempty `command`, `title` and `category` strings. The extension's `npm run lint` checks the manifest before ESLint, including in the CI extension build.
 6. **Reference generation.** Four generators emit markdown into a well-defined output tree matching the ppds-docs layout under `docs/reference/`.
 7. **Code-sample smoke test.** A CI job compiles every fenced `csharp` code block in ppds-docs against current product assemblies. A failure fails the ppds-docs PR and fails this repo's release pipeline.
 8. **Cross-repo release PR.** On each `v*` tag in this repo, a GitHub Actions workflow runs all four generators, commits the output to a branch in ppds-docs, and opens a pull request. Authentication uses a GitHub App installation token. No auto-merge; human approval gates the merge.
@@ -394,7 +394,7 @@ foreach (var file in result.Files) File.WriteAllText(Path.Combine(input.OutputRo
 
 ### Recovery Strategies
 
-- **Build-time rule violation:** blocks commit via pre-commit hook, blocks PR via CI. No silent skip — the error message points at the exact fix.
+- **Build or lint failure.** Correct the reported violation and rerun the affected checks. CI requires the selected build jobs to pass.
 - **Release workflow failure:** PR is not created; maintainer re-runs the workflow manually after fixing the underlying issue. No partial output is pushed to ppds-docs.
 - **Smoke test failure:** PR in ppds-docs cannot merge; contributor fixes the sample. If the product changed in a breaking way, a paired PR in this repo fixes both simultaneously.
 
@@ -643,6 +643,7 @@ AC-28 and AC-29 stay ungated until all four libraries reach pass state. The phas
 
 | Date | Change |
 |------|--------|
+| 2026-12-14 | Run command metadata validation in extension lint independently of local Git hooks. |
 | 2026-11-19 | Retire the dormant PPDS014 analyzer (it reported only in the four libraries, which never loaded the analyzers); enforce XML documentation with the compiler's CS1591 as an error in the four libraries via `.editorconfig`, keeping `Generated/` exempt. Rewrite AC-01 and AC-06 against `tests/ci/test_xml_doc_enforcement.py` (configuration checks); reopen AC-04 against the CI build; retire AC-02, AC-03 and AC-05; correct AC-28, AC-29 and the Configuration block to what the project files contain and drop references to a workflow test class that was never written. `[EditorBrowsable(Never)]` no longer substitutes for a summary, and positional record parameters are no longer machine-checked. |
 | 2026-11-12 | Align library reflection with MetadataLoadContext and explicit missing-summary fallback; add five-library/thirteen-framework opt-in manifest, inventory and variant contract; update AC-16 to its passing renamed test and add fixture-backed AC-34 through AC-39 and the banner regression contract AC-40. Preserve separate product-capture/publication evidence and historical analyzer rollout scope. |
 | 2026-04-18 | Initial spec |

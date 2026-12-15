@@ -2,6 +2,8 @@ import * as path from 'path';
 import * as os from 'os';
 import * as fs from 'fs';
 import { spawn, ChildProcess } from 'child_process';
+import { randomUUID } from 'crypto';
+import { PassThrough, type Readable } from 'stream';
 
 import * as vscode from 'vscode';
 import {
@@ -66,10 +68,13 @@ import type {
 import {
     ALLOW_PATH_FALLBACK_SETTING,
     DAEMON_PROTOCOL_VERSION,
-    DaemonIncompatibleError,
+    DaemonDisposedError,
     DaemonStartupRefusedError,
+    FrameSplitter,
     checkDaemonHello,
+    claimStartFailureReport,
     classifyDaemonHelloError,
+    encodeFrame,
     findOnPath,
     type DaemonBinary,
     type DaemonHello,
@@ -197,10 +202,17 @@ export class RpcTimeoutError extends Error {
     }
 }
 
-export function withRpcTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+/** `onTimer` receives the timer, so its owner can clear it early and leave only `promise` to settle the result. */
+export function withRpcTimeout<T>(
+    promise: Promise<T>,
+    timeoutMs: number,
+    label: string,
+    onTimer?: (timer: ReturnType<typeof setTimeout>) => void
+): Promise<T> {
     let timer: ReturnType<typeof setTimeout>;
     const timeoutPromise = new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new RpcTimeoutError(label, timeoutMs)), timeoutMs);
+        onTimer?.(timer);
     });
     return Promise.race([promise, timeoutPromise]).finally(() => clearTimeout(timer!));
 }
@@ -247,6 +259,9 @@ const RPC_QUERY_EXPLAIN = new RequestType<Record<string, unknown>, QueryExplainR
 /** File name of the ppds CLI binary on this platform. */
 const PPDS_BINARY_NAME = `ppds${process.platform === 'win32' ? '.exe' : ''}`;
 
+/** File name of the CLI's managed assembly, which sits beside the ppds executable (apphost) in a build. */
+const PPDS_ASSEMBLY_NAME = 'ppds.dll';
+
 function isExecutableFile(candidate: string): boolean {
     try {
         fs.accessSync(candidate, fs.constants.X_OK);
@@ -256,6 +271,22 @@ function isExecutableFile(candidate: string): boolean {
     }
 }
 
+/**
+ * The path, size and modification time of a ppds executable and of the `ppds.dll` beside it, also when one of them
+ * is missing. A debug build can change only the DLL and leave the apphost untouched (#2099).
+ */
+function binaryState(executable: string): string {
+    const files = [executable, path.join(path.dirname(executable), PPDS_ASSEMBLY_NAME)];
+    return JSON.stringify(files.map(file => {
+        try {
+            const stat = fs.statSync(file);
+            return [file, stat.size, stat.mtimeMs];
+        } catch {
+            return [file, null];
+        }
+    }));
+}
+
 /** The `ppds.daemon.allowPathFallback` setting (application scope: user settings only). */
 function isPathFallbackAllowed(): boolean {
     return vscode.workspace.getConfiguration('ppds').get<boolean>(ALLOW_PATH_FALLBACK_SETTING, false);
@@ -263,9 +294,103 @@ function isPathFallbackAllowed(): boolean {
 
 /** The start-up log line: names the source and full path, or says no ppds was found on PATH. */
 function describeStart(binary: DaemonBinary): string {
-    return path.isAbsolute(binary.path)
-        ? `Starting ppds serve daemon from the ${binary.source} binary: ${binary.path}`
-        : `Starting ppds serve daemon from PATH: no ppds was found in any PATH directory, so the name "${binary.path}" is left to the operating system`;
+    // A relative PATH entry gives a relative match, which spawn() starts against this process's working directory.
+    return binary.notFound
+        ? `Starting ppds serve daemon from PATH: no ppds was found in any PATH directory, so the name "${binary.path}" is left to the operating system`
+        : `Starting ppds serve daemon from the ${binary.source} binary: ${path.resolve(binary.path)}`;
+}
+
+/**
+ * Relays the whole frames of a daemon's stdout and, once stdout has closed, adds a last notification named
+ * `endMethod`. JSON-RPC decodes and dispatches messages in order, each some time after its bytes arrived, so that
+ * notification is handled only after every reply the daemon wrote (#2099).
+ */
+function relayUntilClosed(stdout: Readable, endMethod: string): PassThrough {
+    const relay = new PassThrough();
+    const splitter = new FrameSplitter();
+    stdout.on('data', (chunk: Buffer) => {
+        for (const bytes of splitter.push(chunk)) relay.write(bytes);
+    });
+    // A read error is followed by 'close', which ends the relay.
+    stdout.on('error', () => undefined);
+    stdout.on('close', () => { relay.end(encodeFrame({ jsonrpc: '2.0', method: endMethod })); });
+    return relay;
+}
+
+/** A temp directory this client created for one start-up of a debug build. */
+interface ShadowCopy {
+    readonly dir: string;
+    /** True from the spawn of the process that runs from this directory until that process has exited. */
+    inUse: boolean;
+}
+
+/**
+ * One start-up of the daemon, a new object for each generation, with the process and connection it owns. Its
+ * first result closes it, and whatever its process or handshake reports after that is ignored. A start-up that
+ * {@link DaemonClient.restart} replaced is closed at once and its callers get the replacement's outcome (#2099).
+ */
+class StartupAttempt {
+    /** The one promise that every caller of this start-up waits for. */
+    readonly outcome: Promise<void>;
+    process?: ChildProcess;
+    connection?: MessageConnection;
+    timeout?: ReturnType<typeof setTimeout>;
+    /** What this start-up selected (see {@link DaemonClient.binaryFingerprint}), remembered when it is refused. */
+    fingerprint = '';
+    /** The state of a debug build that could not be copied, so the start-up went on without it. */
+    skippedDebug?: string;
+    /** The copy of the debug build made for this start-up, also when copying failed part way. */
+    shadowCopy?: ShadowCopy;
+    /** True once the process closed its standard output, after which no further reply can arrive. */
+    outputEnded = false;
+    /** True once an error of the accepted process has been shown, so one process is reported once. */
+    processErrorReported = false;
+    private resolveOutcome!: (replacement: Promise<void> | undefined) => void;
+    private rejectOutcome!: (err: unknown) => void;
+    private _open = true;
+    private _superseded = false;
+    /** The timers of the callers in {@link waitFor}. Clearing one that already fired or was cleared does nothing. */
+    private readonly waitTimers: Array<ReturnType<typeof setTimeout>> = [];
+
+    constructor() {
+        this.outcome = new Promise<void>((resolve, reject) => {
+            this.resolveOutcome = resolve;
+            this.rejectOutcome = reject;
+        });
+    }
+
+    /** True until the start-up is accepted, has failed, is replaced or is ended by disposal. */
+    isOpen(): boolean { return this._open; }
+
+    /** Claims the start-up's single result and stops its timer. Returns false when it was already claimed. */
+    close(): boolean {
+        if (!this._open) return false;
+        this._open = false;
+        clearTimeout(this.timeout);
+        return true;
+    }
+
+    succeed(): void { this.resolveOutcome(undefined); }
+
+    fail(err: unknown): void { this.rejectOutcome(err); }
+
+    /**
+     * Waits for the outcome, at most `timeoutMs` while this start-up is the current one. Once it is superseded
+     * that limit no longer applies, and the start-up timeout of the replacement bounds the wait (#2099).
+     */
+    waitFor(timeoutMs: number, label: string): Promise<void> {
+        if (this._superseded) return this.outcome;
+        return withRpcTimeout(this.outcome, timeoutMs, label, timer => { this.waitTimers.push(timer); });
+    }
+
+    /** Marks the start-up as replaced and lifts the time limit of every caller still in {@link waitFor}. */
+    supersede(): void {
+        this._superseded = true;
+        for (const timer of this.waitTimers) clearTimeout(timer);
+    }
+
+    /** Hands the callers on to the start-up that replaced this one. */
+    follow(replacement: Promise<void>): void { this.resolveOutcome(replacement); }
 }
 
 export class DaemonClient implements vscode.Disposable {
@@ -274,7 +399,10 @@ export class DaemonClient implements vscode.Disposable {
 
     private process: ChildProcess | null = null;
     private connection: MessageConnection | null = null;
-    private connectingPromise: Promise<void> | null = null;
+    /** The start-up in flight, if any (see {@link StartupAttempt}). */
+    private startup: StartupAttempt | null = null;
+    /** Connections of daemons that died, kept only to deliver the replies already written (see {@link retireConnection}). */
+    private readonly draining = new Set<MessageConnection>();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     private pendingNotificationHandlers: Array<{ method: string; handler: (...args: any[]) => void }> = [];
     private _disposed = false;
@@ -291,10 +419,10 @@ export class DaemonClient implements vscode.Disposable {
     readonly onDidReconnect = this._onDidReconnect.event;
 
     private extensionPath: string;
-    /** Temp directory holding shadow-copied daemon binaries (debug mode only). */
-    private shadowCopyDir: string | null = null;
-    /** The last refused start-up and the binary fingerprint it applies to (see {@link refuseStartup}). */
-    private _refusal: { fingerprint: string; error: Error } | undefined;
+    /** Every shadow copy of a debug build not yet removed (debug mode only). Nothing else is ever removed. */
+    private readonly shadowCopies = new Set<ShadowCopy>();
+    /** The last refused start-up and the selection it applies to (see {@link refuseStartup}). */
+    private _refusal: { fingerprint: string; skippedDebug: string | undefined; error: Error } | undefined;
 
     constructor(extensionPath: string, private readonly log: vscode.LogOutputChannel) {
         this.extensionPath = extensionPath;
@@ -314,9 +442,10 @@ export class DaemonClient implements vscode.Disposable {
      *   1. Bundled binary in extension/bin/ (marketplace install)
      *   2. Debug build output from src/PPDS.Cli/ (F5 development)
      *   3. `ppds` on PATH, only when `ppds.daemon.allowPathFallback` is on
-     * Throws when none applies, naming the setting.
+     * Throws when none applies, naming the setting. A debug build that cannot be copied is passed over, and
+     * `attempt` then records its state, so a refusal of what comes after it is not retried for the same build.
      */
-    private resolvePpdsPath(): DaemonBinary {
+    private resolvePpdsPath(attempt: StartupAttempt): DaemonBinary {
         // 1. Bundled binary (marketplace / bundle-cli.js output)
         const bundledPath = this.bundledBinaryPath();
         if (isExecutableFile(bundledPath)) {
@@ -327,13 +456,19 @@ export class DaemonClient implements vscode.Disposable {
         //    Shadow-copy to a temp directory so dotnet build can overwrite the originals
         //    while the daemon holds locks on the copies.
         const debugDir = this.debugBuildDir();
-        try {
-            fs.accessSync(path.join(debugDir, PPDS_BINARY_NAME), fs.constants.X_OK);
-            const shadowDir = this.shadowCopyDebugBuild(debugDir);
-            const shadowBinary = path.join(shadowDir, PPDS_BINARY_NAME);
-            this.log.info(`Using shadow-copied debug build: ${shadowBinary} (source: ${debugDir})`);
-            return { path: shadowBinary, source: 'debug build' };
-        } catch { /* no debug build */ }
+        const debugBinary = path.join(debugDir, PPDS_BINARY_NAME);
+        if (isExecutableFile(debugBinary)) {
+            const debugState = binaryState(debugBinary); // read before the copy, so a later change is noticed
+            try {
+                const shadowDir = this.shadowCopyDebugBuild(attempt, debugDir);
+                const shadowBinary = path.join(shadowDir, PPDS_BINARY_NAME);
+                this.log.info(`Using shadow-copied debug build: ${shadowBinary} (source: ${debugDir})`);
+                return { path: shadowBinary, source: 'debug build' };
+            } catch {
+                attempt.skippedDebug = debugState;
+                attempt.fingerprint = this.fallbackFingerprint();
+            }
+        }
 
         // 3. PATH fallback, only when the user turned it on
         if (!isPathFallbackAllowed()) {
@@ -345,7 +480,7 @@ export class DaemonClient implements vscode.Disposable {
         if (!onPath) {
             this.log.warn(`ppds.${ALLOW_PATH_FALLBACK_SETTING} is on but no ${PPDS_BINARY_NAME} was found in any PATH directory; leaving the name "ppds" to the operating system`);
         }
-        return { path: onPath ?? 'ppds', source: 'PATH' };
+        return { path: onPath ?? 'ppds', source: 'PATH', notFound: !onPath };
     }
 
     private bundledBinaryPath(): string {
@@ -357,36 +492,46 @@ export class DaemonClient implements vscode.Disposable {
     }
 
     /**
-     * Identifies, without side effects, what {@link resolvePpdsPath} would start: the PATH fallback setting and
-     * the path, size and modification time of each candidate binary. A remembered refusal applies only while
-     * this value is unchanged.
+     * Identifies, without side effects, what {@link resolvePpdsPath} would start, which is the PATH fallback
+     * setting and the source and {@link binaryState} of the one binary it would select. A remembered refusal
+     * applies only while this value is unchanged. A candidate that becomes available before the selected one
+     * changes the value, and files that are not selected do not count (#2099). A debug build is identified by its
+     * source files, and one still in the state `skippedDebug` is passed over, because copying it failed. That
+     * state is not part of the value, so a refusal also stands while the skipped debug build is gone.
      */
-    private binaryFingerprint(): string {
-        const allow = isPathFallbackAllowed();
-        const candidates = [this.bundledBinaryPath(), path.join(this.debugBuildDir(), PPDS_BINARY_NAME)];
-        if (allow) candidates.push(findOnPath(PPDS_BINARY_NAME, process.env.PATH, isExecutableFile) ?? 'ppds');
-        return JSON.stringify([allow, ...candidates.map(candidate => {
-            try {
-                const stat = fs.statSync(candidate);
-                return [candidate, stat.size, stat.mtimeMs];
-            } catch {
-                return [candidate, null];
-            }
-        })]);
+    private binaryFingerprint(skippedDebug?: string): string {
+        const bundled = this.bundledBinaryPath();
+        if (isExecutableFile(bundled)) {
+            return JSON.stringify([isPathFallbackAllowed(), 'bundled', binaryState(bundled)]);
+        }
+        const debugBinary = path.join(this.debugBuildDir(), PPDS_BINARY_NAME);
+        if (!isExecutableFile(debugBinary)) return this.fallbackFingerprint();
+        const debugState = binaryState(debugBinary);
+        return debugState === skippedDebug
+            ? this.fallbackFingerprint()
+            : JSON.stringify([isPathFallbackAllowed(), 'debug build', debugState]);
+    }
+
+    /** The {@link binaryFingerprint} when neither the bundled binary nor a debug build can be started. */
+    private fallbackFingerprint(): string {
+        if (!isPathFallbackAllowed()) return JSON.stringify([false, 'none']);
+        // A relative PATH entry gives a relative match. spawn() is given no cwd, so the operating system
+        // starts that match against this process's working directory, the base path.resolve() uses.
+        const onPath = findOnPath(PPDS_BINARY_NAME, process.env.PATH, isExecutableFile);
+        return JSON.stringify([true, 'PATH', onPath ? binaryState(path.resolve(onPath)) : null]);
     }
 
     /**
-     * Copies the debug build output to a temp directory so the daemon runs from
-     * copies while dotnet build can freely overwrite the originals.
+     * Copies the debug build output to a new temp directory so the daemon runs from
+     * copies while dotnet build can freely overwrite the originals. The directory of an earlier
+     * daemon is left alone here, because Windows locks it until that process has exited (#2099).
      */
-    private shadowCopyDebugBuild(sourceDir: string): string {
-        // Reuse existing shadow copy if it still exists
-        if (this.shadowCopyDir && fs.existsSync(this.shadowCopyDir)) {
-            fs.rmSync(this.shadowCopyDir, { recursive: true, force: true });
-        }
-
-        const tempDir = path.join(os.tmpdir(), `ppds-daemon-${Date.now()}`);
-        fs.mkdirSync(tempDir, { recursive: true });
+    private shadowCopyDebugBuild(attempt: StartupAttempt, sourceDir: string): string {
+        const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ppds-daemon-'));
+        // Tracked before anything is copied, so a partial copy is removed later too.
+        const copy: ShadowCopy = { dir: tempDir, inUse: false };
+        this.shadowCopies.add(copy);
+        attempt.shadowCopy = copy;
 
         // Copy all files from the build output (shallow — no subdirectories needed)
         for (const entry of fs.readdirSync(sourceDir, { withFileTypes: true })) {
@@ -398,191 +543,273 @@ export class DaemonClient implements vscode.Disposable {
             }
         }
 
-        this.shadowCopyDir = tempDir;
         return tempDir;
     }
 
     /**
-     * Removes the shadow-copy temp directory if it exists.
+     * Removes a shadow copy that is still tracked. One that cannot be removed stays tracked, and the next
+     * start-up or {@link dispose} tries again. Never throws, so it cannot change what a start-up selects.
      */
-    private cleanupShadowCopy(): void {
-        if (this.shadowCopyDir) {
-            try {
-                fs.rmSync(this.shadowCopyDir, { recursive: true, force: true });
-            } catch {
-                // Best-effort cleanup — temp dir will be reclaimed by OS eventually
-            }
-            this.shadowCopyDir = null;
+    private removeShadowCopy(copy: ShadowCopy): void {
+        if (!this.shadowCopies.has(copy)) return;
+        try {
+            fs.rmSync(copy.dir, { recursive: true, force: true });
+            this.shadowCopies.delete(copy);
+        } catch {
+            // Best-effort cleanup — still tracked
+        }
+    }
+
+    /** Removes the shadow copy of a process that has exited or never started. */
+    private releaseShadowCopy(copy: ShadowCopy | undefined): void {
+        if (!copy) return;
+        copy.inUse = false;
+        this.removeShadowCopy(copy);
+    }
+
+    /**
+     * Removes the shadow copies that no process runs from, at the end of the synchronous part of `attempt`. A copy
+     * that failed during `attempt` itself is left for the next start-up or {@link dispose}.
+     */
+    private removeUnusedShadowCopies(attempt: StartupAttempt): void {
+        const failedCopy = attempt.skippedDebug === undefined ? undefined : attempt.shadowCopy;
+        for (const copy of this.shadowCopies) {
+            if (!copy.inUse && copy !== failedCopy) this.removeShadowCopy(copy);
         }
     }
 
     /**
      * Starts the daemon process and establishes the JSON-RPC connection. Concurrent callers (and
      * {@link ensureConnected}) share one start-up: none of them returns before the daemon/hello handshake has
-     * accepted the daemon, and no request is sent to a daemon before that.
+     * accepted the daemon, and no request is sent to a daemon before that. The callers of a start-up dropped by
+     * {@link restart} get the outcome of the start-up that replaced it, and {@link dispose} ends a start-up in
+     * flight with {@link DaemonDisposedError}.
      */
     start(): Promise<void> {
+        if (this._disposed) return Promise.reject(new DaemonDisposedError());
         if (this.connection) {
             return Promise.resolve(); // Already running and accepted
         }
-        this.connectingPromise ??= this.startCore().finally(() => {
-            this.connectingPromise = null;
-        });
-        return this.connectingPromise;
+        return this.joinStartup().outcome;
     }
 
-    private async startCore(): Promise<void> {
-        this.setState('starting');
-
-        // A refused start-up is remembered while the binary and the setting are unchanged (S4 of #1729):
-        // later calls fail at once with the same message instead of starting the same daemon again.
-        const fingerprint = this.binaryFingerprint();
-        this.throwIfRefusalRemembered(fingerprint);
-
-        let binary: DaemonBinary;
-        try {
-            binary = this.resolvePpdsPath();
-        } catch (err) {
-            this.refuseStartup(err, fingerprint);
-            throw err;
-        }
-        this.log.info(describeStart(binary));
-
-        // Spawn the daemon process
-        this.process = spawn(binary.path, ['serve'], {
-            stdio: ['pipe', 'pipe', 'pipe']
-        });
-
-        if (!this.process.stdout || !this.process.stdin) {
-            throw new Error('Failed to create daemon process streams');
-        }
-
-        // Log stderr with parsed log levels
-        this.process.stderr?.on('data', (data: Buffer) => {
-            const text = data.toString().trimEnd();
-            for (const line of text.split('\n')) {
-                const trimmed = line.trimEnd();
-                if (!trimmed) continue;
-                const level = parseDaemonLogLevel(trimmed);
-                this.log[level](`[daemon] ${trimmed}`);
-            }
-        });
-
-        this.process.on('error', (err) => {
-            this.log.error(`Daemon error: ${err.message}`);
-            vscode.window.showErrorMessage(`PPDS daemon error: ${err.message}`);
-        });
-
-        // Startup exit detection: rejects if the process exits before the
-        // handshake completes. Removed after handshake to avoid unhandled rejections.
-        let startupExitReject: ((err: Error) => void) | null = null;
-        const exitPromise = new Promise<never>((_, reject) => {
-            startupExitReject = reject;
-        });
-        // Prevent unhandled rejection if daemon exits in the narrow window
-        // between handshake success and startupExitReject being nulled.
-        exitPromise.catch(() => {});
-
-        const onStartupExit = (code: number | null): void => {
-            this.log.error(`Daemon exited during startup with code ${code}`);
-            this.connection = null;
-            this.process = null;
-            if (startupExitReject) {
-                startupExitReject(new Error(`Daemon exited during startup with code ${code}`));
-            }
-        };
-        this.process.on('exit', onStartupExit);
-
-        // Create JSON-RPC connection over stdio
-        const reader = new StreamMessageReader(this.process.stdout);
-        const writer = new StreamMessageWriter(this.process.stdin);
-        const connection = createMessageConnection(reader, writer);
-
-        // Guard: if dispose() was called while we were setting up, clean up and abort
-        if (this._disposed) {
-            connection.dispose();
-            this.process?.kill();
-            this.process = null;
-            throw new Error('DaemonClient is disposed');
-        }
-
-        // The connection stays local until daemon/hello has accepted the daemon: this.connection is what
-        // every request goes through, so nothing but the handshake can reach a daemon not yet accepted.
-        connection.listen();
-
-        let hello: DaemonHello;
-        try {
-            hello = await this.handshake(connection, binary, exitPromise);
-            if (this._disposed) throw new Error('DaemonClient is disposed');
-            if (!this.process) throw new Error('Daemon exited during startup');
-        } catch (err) {
-            connection.dispose();
-            this.process?.kill();
-            this.process = null;
-            if (err instanceof DaemonIncompatibleError) {
-                this.refuseStartup(err, fingerprint);
-            } else {
-                this.setState('error');
-            }
-            throw err;
-        }
-
-        this.connection = connection;
-
-        // Flush any notification handlers that were registered before the daemon was accepted
-        for (const pending of this.pendingNotificationHandlers) {
-            this.connection.onNotification(pending.method, pending.handler);
-        }
-        this.pendingNotificationHandlers = [];
-
-        // Handshake succeeded — remove the startup exit listener to prevent
-        // unhandled rejections, then install a post-startup exit listener for
-        // auto-reconnect cleanup.
-        // Guard: if the process exited in the narrow window between the handshake
-        // resolving and this line, onStartupExit has already set this.process to null.
-        // In that case we skip listener cleanup (nothing to remove) and skip the
-        // post-startup exit listener (process is already gone).
-        startupExitReject = null;
-        if (this.process) {
-            this.process.removeListener('exit', onStartupExit);
-
-            this.process.on('exit', (code: number | null) => {
-                this.log.warn(`Daemon exited with code ${code}`);
-                this.connection = null;
-                this.process = null;
-                this.stopHeartbeat();
-                this.setState('error');
-            });
-        }
-
-        this.log.info(`Daemon connection established (${hello.daemonVersion}, protocol ${hello.protocolVersion})`);
-        this.setState('ready');
-        this.startHeartbeat();
+    /** Returns the start-up in flight, or begins one. Throws {@link DaemonDisposedError} once the client is disposed. */
+    private joinStartup(): StartupAttempt {
+        if (this._disposed) throw new DaemonDisposedError();
+        if (this.startup) return this.startup;
+        const attempt = new StartupAttempt();
+        this.startup = attempt;
+        this.runStartup(attempt);
+        return attempt;
     }
 
     /**
-     * Startup handshake: daemon/hello states this extension's protocol version and checks the daemon's, raced
-     * against the process exit event and a startup timeout to detect immediate failures or hangs. A daemon on
-     * another (or no) protocol version is refused as a whole with {@link DaemonIncompatibleError} (#1729).
+     * Starts the process and sends daemon/hello. Every way a start-up can end badly (no usable binary, a process
+     * error, an early exit, a refused or failed handshake, the timeout) goes to {@link failStartup}, where the
+     * first one wins.
      */
-    private async handshake(connection: MessageConnection, binary: DaemonBinary, exitPromise: Promise<never>): Promise<DaemonHello> {
-        let timeoutId: ReturnType<typeof setTimeout> | undefined;
-        const timeoutPromise = new Promise<never>((_, reject) => {
-            timeoutId = setTimeout(
-                () => reject(new Error(`Daemon startup timed out after ${DaemonClient.STARTUP_TIMEOUT_MS / 1000}s`)),
+    private runStartup(attempt: StartupAttempt): void {
+        this.setState('starting');
+        if (!attempt.isOpen()) return; // a state listener restarted the daemon or disposed the client
+
+        const fail = (err: unknown): void => { this.failStartup(attempt, err); };
+        try {
+            // A daemon that closed its output without exiting is still held here, and this one takes its place.
+            // It is stopped before the selection, so it does not stay when no binary can be started.
+            const leftover = this.process;
+            this.process = null;
+            leftover?.kill();
+
+            // A refused start-up is remembered while the binary and the setting are unchanged (S4 of #1729):
+            // later calls fail at once with the same message instead of starting the same daemon again.
+            this.throwIfRefusalRemembered();
+
+            attempt.fingerprint = this.binaryFingerprint();
+            const binary = this.resolvePpdsPath(attempt);
+            this.log.info(describeStart(binary));
+            const shadowCopy = binary.source === 'debug build' ? attempt.shadowCopy : undefined;
+
+            // Spawn the daemon process
+            const proc = spawn(binary.path, ['serve'], {
+                stdio: ['pipe', 'pipe', 'pipe']
+            });
+            if (shadowCopy) shadowCopy.inUse = true;
+            attempt.process = proc;
+            this.process = proc;
+
+            // A process whose start-up is over and that is no longer the client's was refused, replaced or
+            // killed, so its late events are ignored and the start-up that replaced it is left alone. Only its own
+            // shadow copy is removed then.
+            proc.on('error', (err) => {
+                // Without a pid the process never started, and no 'exit' follows.
+                if (proc.pid === undefined) this.releaseShadowCopy(shadowCopy);
+                if (!attempt.isOpen() && this.process !== proc) return;
+                this.log.error(`Daemon error: ${err.message}`);
+                if (attempt.isOpen()) {
+                    fail(err);
+                    return;
+                }
+                // The daemon was accepted, so no caller of the start-up is left to report this error.
+                if (attempt.processErrorReported) return;
+                attempt.processErrorReported = true;
+                void vscode.window.showErrorMessage(`PPDS daemon error: ${err.message}`);
+            });
+            proc.on('exit', (code: number | null) => {
+                this.releaseShadowCopy(shadowCopy);
+                if (attempt.isOpen()) {
+                    this.log.error(`Daemon exited during startup with code ${code}`);
+                    fail(new Error(`Daemon exited during startup with code ${code}`));
+                    return;
+                }
+                if (this.process !== proc) return;
+                // The accepted daemon died, and the next request starts another (auto-reconnect). Its last replies
+                // can still be on their way, so its connection is left to endConnection().
+                this.log.warn(`Daemon exited with code ${code}`);
+                this.process = null;
+                this.retireConnection();
+            });
+
+            if (!proc.stdout || !proc.stdin) {
+                throw new Error('Failed to create daemon process streams');
+            }
+
+            // Log stderr with parsed log levels
+            proc.stderr?.on('data', (data: Buffer) => {
+                const text = data.toString().trimEnd();
+                for (const line of text.split('\n')) {
+                    const trimmed = line.trimEnd();
+                    if (!trimmed) continue;
+                    const level = parseDaemonLogLevel(trimmed);
+                    this.log[level](`[daemon] ${trimmed}`);
+                }
+            });
+
+            // 'end' can come well before 'close', and replies are dispatched in between.
+            proc.stdout.on('end', () => { this.endOutput(attempt); });
+            proc.stdout.on('close', () => { this.endOutput(attempt); });
+
+            // Create JSON-RPC connection over stdio
+            // The method name is unique, so no daemon can send it.
+            const endMethod = `ppds/outputClosed/${randomUUID()}`;
+            const reader = new StreamMessageReader(relayUntilClosed(proc.stdout, endMethod));
+            const writer = new StreamMessageWriter(proc.stdin);
+            const connection = createMessageConnection(reader, writer);
+            attempt.connection = connection;
+            connection.onNotification(endMethod, () => { this.endConnection(attempt, connection); });
+
+            // Guard: if dispose() was called while we were setting up, clean up and abort
+            if (this._disposed) throw new DaemonDisposedError();
+
+            // The connection stays with the attempt until daemon/hello has accepted the daemon. Every request goes
+            // through this.connection, so nothing but the handshake can reach a daemon not yet accepted.
+            connection.listen();
+
+            attempt.timeout = setTimeout(
+                () => { fail(new Error(`Daemon startup timed out after ${DaemonClient.STARTUP_TIMEOUT_MS / 1000}s`)); },
                 DaemonClient.STARTUP_TIMEOUT_MS
             );
-        });
-        try {
-            const hello = connection
+
+            // daemon/hello states this extension's protocol version and checks the daemon's. A daemon on another
+            // (or no) protocol version is refused as a whole with DaemonIncompatibleError (#1729).
+            connection
                 .sendRequest('daemon/hello', { protocolVersion: DAEMON_PROTOCOL_VERSION })
                 .then(
-                    (result: unknown) => checkDaemonHello(result, binary),
-                    (err: unknown) => { throw classifyDaemonHelloError(err, binary); });
-            return await Promise.race([hello, exitPromise, timeoutPromise]);
+                    (result: unknown) => { this.acceptDaemon(attempt, connection, checkDaemonHello(result, binary)); },
+                    (err: unknown) => { fail(classifyDaemonHelloError(err, binary)); })
+                .catch(fail);
+        } catch (err) {
+            fail(err);
         } finally {
-            clearTimeout(timeoutId);
+            this.removeUnusedShadowCopies(attempt);
         }
+    }
+
+    /**
+     * Ends a start-up whose daemon passed the handshake, unless it already failed or was replaced. A daemon that
+     * closed its output in the meantime can answer nothing more, so it is not accepted, and the exit of its
+     * process or the start-up timeout ends the start-up.
+     */
+    private acceptDaemon(attempt: StartupAttempt, connection: MessageConnection, hello: DaemonHello): void {
+        if (!attempt.isOpen() || attempt.outputEnded) return;
+        if (this._disposed) throw new DaemonDisposedError();
+
+        // Flush any notification handlers that were registered before the daemon was accepted
+        for (const pending of this.pendingNotificationHandlers) {
+            connection.onNotification(pending.method, pending.handler);
+        }
+        this.pendingNotificationHandlers = [];
+
+        attempt.close();
+        this.connection = connection;
+        this.startup = null;
+
+        this.log.info(`Daemon connection established (${hello.daemonVersion}, protocol ${hello.protocolVersion})`);
+        this.setState('ready');
+        // A listener of the 'ready' state may have restarted the daemon or disposed the client.
+        if (this.connection === connection) this.startHeartbeat(connection);
+        attempt.succeed();
+    }
+
+    /**
+     * Notes that a daemon closed its output. The current daemon is taken out of use before any reply still on its
+     * way is delivered, so a request made because of such a reply goes to the next daemon (#2099).
+     */
+    private endOutput(attempt: StartupAttempt): void {
+        if (attempt.outputEnded) return;
+        attempt.outputEnded = true;
+        // Not accepted, already retired when its process exited, or replaced by another daemon.
+        if (this.connection === null || this.connection !== attempt.connection) return;
+        this.log.warn('Daemon closed its output');
+        this.retireConnection();
+    }
+
+    /**
+     * Takes the connection of an accepted daemon that died out of use, so no request or heartbeat goes to it. It
+     * stays open for the replies already written until {@link endConnection}, or until the client is disposed.
+     */
+    private retireConnection(): void {
+        if (this.connection) this.draining.add(this.connection);
+        this.connection = null;
+        this.stopHeartbeat();
+        this.setState('error');
+    }
+
+    /**
+     * Disposes the connection of an accepted daemon after its output closed and every reply in it was delivered.
+     * That rejects the requests left without a reply, and none of them is sent again (#2099). A start-up still
+     * open is ended by the exit of its process or by its timeout instead.
+     */
+    private endConnection(attempt: StartupAttempt, connection: MessageConnection): void {
+        if (attempt.isOpen()) return;
+        this.draining.delete(connection);
+        connection.dispose();
+    }
+
+    /**
+     * Ends a start-up with its first failure and ignores any later one. A new refusal is shown here, once, by
+     * {@link refuseStartup}. Any other failure is only passed to the callers, and activation or the restart
+     * command shows it once ({@link claimStartFailureReport}).
+     */
+    private failStartup(attempt: StartupAttempt, err: unknown): void {
+        if (!this.abandonStartup(attempt)) return;
+        if (err instanceof DaemonStartupRefusedError && err !== this._refusal?.error) {
+            this.refuseStartup(err, attempt);
+        } else {
+            this.setState('error');
+        }
+        // Cleared only now, so a listener of the 'error' state joins this start-up instead of starting another.
+        if (this.startup === attempt) this.startup = null;
+        attempt.fail(err);
+    }
+
+    /** Closes a start-up that is still open and releases its connection and process. Returns false when it was over. */
+    private abandonStartup(attempt: StartupAttempt): boolean {
+        if (!attempt.close()) return false;
+        attempt.connection?.dispose();
+        // Let go of the process first, because kill() can emit 'error' synchronously and that error is stale.
+        if (this.process === attempt.process) this.process = null;
+        attempt.process?.kill();
+        return true;
     }
 
     /**
@@ -590,20 +817,20 @@ export class DaemonClient implements vscode.Disposable {
      * logs it, sets the error state, shows the message in one notification, and remembers the refusal for this
      * binary and setting ({@link binaryFingerprint}) until they change or the daemon is restarted by command.
      */
-    private throwIfRefusalRemembered(fingerprint: string): void {
-        if (this._refusal && this._refusal.fingerprint === fingerprint) {
+    private throwIfRefusalRemembered(): void {
+        if (this._refusal && this._refusal.fingerprint === this.binaryFingerprint(this._refusal.skippedDebug)) {
             this.setState('error');
             throw this._refusal.error;
         }
         this._refusal = undefined;
     }
 
-    private refuseStartup(err: unknown, fingerprint: string): void {
+    private refuseStartup(err: unknown, attempt: StartupAttempt): void {
         const error = err instanceof Error ? err : new Error(String(err));
-        this._refusal = { fingerprint, error };
+        this._refusal = { fingerprint: attempt.fingerprint, skippedDebug: attempt.skippedDebug, error };
         this.log.error(error.message);
         this.setState('error');
-        void vscode.window.showErrorMessage(error.message);
+        if (claimStartFailureReport(error)) void vscode.window.showErrorMessage(error.message);
     }
 
     // ── Auth methods ────────────────────────────────────────────────────────
@@ -1862,46 +2089,53 @@ export class DaemonClient implements vscode.Disposable {
     /**
      * Ensures the daemon is connected, starting it if necessary.
      * This provides auto-reconnect: if the daemon process dies, the next
-     * RPC call will restart it since the exit handler sets connection to null.
+     * RPC call will restart it since its exit or the end of its output sets connection to null.
+     * The wait is limited to CONNECT_TIMEOUT_MS unless {@link restart} replaces the awaited start-up before
+     * that. The call then gets the replacement's outcome and begins no start-up of its own (#2099).
      */
     private async ensureConnected(): Promise<void> {
-        if (this._disposed) throw new Error('DaemonClient is disposed');
+        if (this._disposed) throw new DaemonDisposedError();
         if (this.connection) return;
         // Joins a start-up already in flight (from activation's start(), restart() or another call), so a
         // request made during the daemon/hello handshake waits for it and is never sent to a refused daemon.
-        let starting = this.connectingPromise;
-        if (!starting) {
-            const wasConnectedBefore = this._state === 'error';
-            this.setState('reconnecting');
-            starting = this.start();
-            if (wasConnectedBefore) {
-                starting.then(() => this._onDidReconnect.fire(), () => undefined);
-            }
+        if (this.startup) {
+            await this.startup.waitFor(DaemonClient.CONNECT_TIMEOUT_MS, 'ensureConnected');
+            return;
         }
-        await withRpcTimeout(starting, DaemonClient.CONNECT_TIMEOUT_MS, 'ensureConnected');
+        const wasConnectedBefore = this._state === 'error';
+        this.setState('reconnecting');
+        const starting = this.joinStartup();
+        if (wasConnectedBefore) {
+            starting.outcome.then(() => this._onDidReconnect.fire(), () => undefined);
+        }
+        await starting.waitFor(DaemonClient.CONNECT_TIMEOUT_MS, 'ensureConnected');
     }
 
-    private startHeartbeat(): void {
+    /**
+     * Pings the accepted daemon. Each start-up has its own connection, so an answer that arrives when `connection`
+     * is no longer the client's belongs to an earlier daemon and is ignored (#2099).
+     */
+    private startHeartbeat(connection: MessageConnection): void {
         this.stopHeartbeat();
+        // Being async, it also turns the error a closed connection throws at once into a failed heartbeat.
+        const ping = async (): Promise<void> => { await connection.sendRequest('auth/list'); };
         this._heartbeatTimer = setInterval(() => {
-            if (!this.connection || this._disposed) {
+            if (this.connection !== connection || this._disposed) {
                 this.stopHeartbeat();
                 return;
             }
             // Use auth/list as heartbeat ping
             // TODO: Consider a lightweight health/ping endpoint
-            this.connection.sendRequest('auth/list').then(() => {
-                this._heartbeatFailures = 0;
+            ping().then(() => {
+                if (this.connection === connection) this._heartbeatFailures = 0;
             }).catch((err: unknown) => {
+                if (this.connection !== connection) return;
                 this._heartbeatFailures++;
                 this.log.debug(`Heartbeat error: ${err instanceof Error ? err.message : String(err)}`);
                 this.log.warn(`Heartbeat failed (${this._heartbeatFailures}/${DaemonClient.HEARTBEAT_MAX_FAILURES}) — daemon may be unresponsive`);
                 if (this._heartbeatFailures >= DaemonClient.HEARTBEAT_MAX_FAILURES) {
                     this.log.warn('Max consecutive heartbeat failures reached — killing daemon');
-                    this.connection?.dispose();
-                    this.connection = null;
-                    this.process?.kill();
-                    this.process = null;
+                    this.releaseDaemon();
                     this.stopHeartbeat();
                     this.setState('error');
                 }
@@ -1917,20 +2151,34 @@ export class DaemonClient implements vscode.Disposable {
         this._heartbeatFailures = 0;
     }
 
-    async restart(): Promise<void> {
-        if (this._disposed) throw new Error('DaemonClient is disposed');
+    /**
+     * Disposes the accepted connection and kills its process. Both are let go first, because kill() can emit
+     * 'error' synchronously and whatever a released daemon reports is ignored.
+     */
+    private releaseDaemon(): void {
+        const { connection, process: proc } = this;
+        this.connection = null;
+        this.process = null;
+        connection?.dispose();
+        proc?.kill();
+    }
+
+    restart(): Promise<void> {
+        if (this._disposed) return Promise.reject(new DaemonDisposedError());
         this.stopHeartbeat();
         // A restart by command tries again even after a refused start-up.
         this._refusal = undefined;
-        if (this.connection) {
-            this.connection.dispose();
-            this.connection = null;
-        }
-        if (this.process) {
-            this.process.kill();
-            this.process = null;
-        }
-        await this.start();
+        // Drop a start-up still waiting for daemon/hello before the new one begins. Its connection and process
+        // go now, not when its timeout or exit comes, and its callers get the outcome of the new one (#2099).
+        // It is marked first, so the time limit its callers had on it cannot end their wait for the new one.
+        const dropped = this.startup;
+        this.startup = null;
+        dropped?.supersede();
+        if (dropped) this.abandonStartup(dropped);
+        this.releaseDaemon();
+        const replacement = this.start();
+        dropped?.follow(replacement);
+        return replacement;
     }
 
     /**
@@ -1939,20 +2187,22 @@ export class DaemonClient implements vscode.Disposable {
     dispose(): void {
         this.log.info('Disposing daemon client...');
         this._disposed = true;
-        this.connectingPromise = null;
         this.stopHeartbeat();
 
-        if (this.connection) {
-            this.connection.dispose();
-            this.connection = null;
+        // End a start-up still in flight, with its timeout, connection and process, so its callers do not wait on.
+        const pending = this.startup;
+        this.startup = null;
+        if (pending) {
+            this.abandonStartup(pending);
+            pending.fail(new DaemonDisposedError());
         }
+        this.releaseDaemon();
+        // Requests still waiting for a daemon that died end now too.
+        for (const connection of this.draining) connection.dispose();
+        this.draining.clear();
 
-        if (this.process) {
-            this.process.kill();
-            this.process = null;
-        }
-
-        this.cleanupShadowCopy();
+        // Best effort, because a process just stopped can still lock its copy. Its exit then tries again.
+        for (const copy of this.shadowCopies) this.removeShadowCopy(copy);
 
         // Dispose EventEmitters LAST
         this.setState('stopped');

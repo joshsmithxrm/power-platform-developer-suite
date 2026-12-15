@@ -15,7 +15,7 @@ import {
 
 import { getNonce } from './webviewUtils.js';
 import { WebviewPanelBase } from './WebviewPanelBase.js';
-import { getEnvironmentPickerHtml, showContextPicker } from './environmentPicker.js';
+import { getEnvironmentPickerHtml } from './environmentPicker.js';
 import type { QueryPanelWebviewToHost, QueryPanelHostToWebview } from './webview/shared/message-types.js';
 import { assertNever } from './webview/shared/assert-never.js';
 
@@ -289,7 +289,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
                 }
                 break;
             case 'requestEnvironmentList': {
-                const env = await showContextPicker(this.daemon, this.profileName, this.environmentUrl);
+                const env = await this.pickContext(this.daemon);
                 if (env) {
                     const before = this.captureTarget();
                     this.profileName = env.profileName;
@@ -304,16 +304,21 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
                         this.clearLastResult();
                         this.postMessage({ command: 'resultsCleared', message: `The environment or profile changed. Run a query to see results for ${env.displayName}.` });
                     }
+                    // Any later pick, also of the same target, makes this one stale: its config answer must
+                    // not set the colour or type, nor update the toolbar (#2076). The scope orders picks
+                    // only; queries and results of an unchanged target stay current.
+                    const pickCurrent = this.beginRequest('environmentPick');
+                    let config: Awaited<ReturnType<DaemonClient['envConfigGet']>> | undefined;
                     try {
-                        const config = await this.daemon.envConfigGet(env.url);
-                        this.environmentColor = config.resolvedColor ?? null;
-                        if (!this.environmentType && config.resolvedType) {
-                            this.environmentType = config.resolvedType;
-                        }
+                        config = await this.daemon.envConfigGet(env.url);
                     } catch (err) {
                         // eslint-disable-next-line no-console -- non-critical: color accent unavailable
                         console.warn(`[PPDS] Failed to fetch environment color: ${err instanceof Error ? err.message : String(err)}`);
-                        this.environmentColor = null;
+                    }
+                    if (!pickCurrent()) break;
+                    this.environmentColor = config?.resolvedColor ?? null;
+                    if (!this.environmentType && config?.resolvedType) {
+                        this.environmentType = config.resolvedType;
                     }
                     this.postMessage({ command: 'updateEnvironment', name: env.displayName, url: env.url, profileName: this.profileName, envType: this.environmentType, envColor: this.environmentColor });
                     this.updatePanelTitle(this.panelId, QueryPanel.instances.length > 1);

@@ -41,6 +41,24 @@ def test_pr_template_is_contributor_facing():
     assert template.count("## Testing\n") == 1
     assert "## Contributor provenance" not in template
     assert "CONTRIBUTOR-LIFECYCLE" not in template
+    assert "## Live run" not in template
+    assert "## Review record" not in template
+
+
+@pytest.mark.parametrize(("source", "target", "heading"), [
+    ("CONTRIBUTING.md", "specs/test-gates.md", "Proof before merge"),
+    ("CONTRIBUTING.md", "docs/MERGE-POLICY.md", "Who merges"),
+    ("CONTRIBUTING.md", "docs/MERGE-POLICY.md", "Maintainer merge checklist"),
+    ("docs/MERGE-POLICY.md", "specs/test-gates.md", "Proof before merge"),
+    ("specs/test-gates.md", "docs/MERGE-POLICY.md", "Maintainer merge checklist"),
+    ("specs/test-gates.md", "docs/MERGE-POLICY.md", "Decisions and safety"),
+])
+def test_maintainer_evidence_links_resolve(source, target, heading):
+    path = ROOT / source
+    anchor = heading.lower().replace(" ", "-")
+    links = re.findall(r"\]\(([^)#]+)#" + re.escape(anchor) + r"\)", path.read_text(encoding="utf-8"))
+    assert (ROOT / target).resolve(strict=True) in {(path.parent / link).resolve(strict=True) for link in links}
+    assert (ROOT / target).read_text(encoding="utf-8").splitlines().count("## " + heading) == 1
 
 
 def test_documented_no_contribution_example_runs_without_other_evidence(tmp_path):

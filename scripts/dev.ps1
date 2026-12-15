@@ -30,8 +30,8 @@ $ErrorActionPreference = 'Stop'
 
 # --- Constants ---
 
-$ReservedSubcommands = @('status', 'pr', 'clean', 'help', 'up', 'shell', 'claude', 'down', 'sync', 'reset', 'push')
-$DevcontainerCommands = @('up', 'shell', 'claude', 'down', 'sync', 'reset', 'push')
+$ReservedSubcommands = @('status', 'pr', 'clean', 'help', 'up', 'shell', 'down', 'sync')
+$DevcontainerCommands = @('up', 'shell', 'down', 'sync')
 
 # --- Repo Root Resolution ---
 
@@ -880,7 +880,7 @@ function Show-Help {
     Write-Host "    dev clean [--dry-run]   Remove merged worktrees" -ForegroundColor DarkGray
     Write-Host ""
     Write-Host "  Container (requires scripts/devcontainer.ps1):" -ForegroundColor Yellow
-    Write-Host "    dev up/down/shell/claude/sync/reset/push" -ForegroundColor DarkGray
+    Write-Host "    dev up/down/shell/sync" -ForegroundColor DarkGray
     Write-Host ""
 }
 
@@ -916,6 +916,8 @@ if ($command -eq '--help' -or $command -eq '-h') {
 
 # Reserved subcommands
 switch ($command) {
+    'reset'  { throw 'The container reset shortcut was retired. Back up your work before rebuilding.' }
+    'push'   { throw 'The container push shortcut was retired. Review your branch and remote in Git.' }
     'help'   { Show-Help; return }
     'status' {
         $target = if ($restArgs.Count -gt 0) { $restArgs[0] } else { $null }
@@ -935,12 +937,19 @@ switch ($command) {
 
 # Devcontainer delegation
 if ($DevcontainerCommands -contains $command) {
-    $dcScript = Join-Path $root 'scripts' 'devcontainer.ps1'
-    if (Test-Path $dcScript) {
-        & $dcScript @Args_
-    } else {
-        Write-Host "  No devcontainer script found in this repo." -ForegroundColor Red
+    # The dashboard can inspect the main worktree, but it must never launch
+    # that checkout's container helper on behalf of a linked checkout.
+    $here = git rev-parse --show-toplevel 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not $here -or
+        [IO.Path]::GetFullPath((Join-Path $here 'scripts')) -cne $PSScriptRoot -or
+        ($RepoRoot -and [IO.Path]::GetFullPath($RepoRoot) -cne [IO.Path]::GetFullPath($here))) {
+        throw 'Use ./scripts/devcontainer.ps1 directly from the intended updated checkout.'
     }
+    $dcScript = Join-Path $PSScriptRoot 'devcontainer.ps1'
+    if (-not (Test-Path -LiteralPath $dcScript -PathType Leaf)) {
+        throw 'No container launcher in this checkout.'
+    }
+    & $dcScript @Args_
     return
 }
 

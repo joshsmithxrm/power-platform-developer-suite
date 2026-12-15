@@ -124,9 +124,22 @@ namespace PPDS.Migration.Import
         /// <para>
         /// This should be set to the WhoAmI user ID of the importing service principal or user.
         /// If not set and UseCurrentUserAsDefault is true, unmapped user references will be left unchanged.
+        /// A per-source identity conflict acknowledgement requires verification against the target.
+        /// Any supplied ID must agree with the verified caller for that operation.
         /// </para>
         /// </remarks>
         public Guid? CurrentUserId { get; set; }
+
+        // A copy without a general fallback still needs the target identity for
+        // individually acknowledged conflicts. Keep it scoped to this invocation.
+        internal Guid? AcknowledgedUserId { get; private set; }
+
+        internal ImportOptions WithAcknowledgedUser(Guid id)
+        {
+            var scoped = (ImportOptions)MemberwiseClone();
+            scoped.AcknowledgedUserId = id;
+            return scoped;
+        }
 
         /// <summary>
         /// Gets or sets the callback for streaming errors as they occur.
@@ -154,10 +167,16 @@ namespace PPDS.Migration.Import
         public ImportOutputManager? OutputManager { get; set; }
 
         /// <summary>
-        /// Gets or sets whether to resolve lookups to entities not in the migration schema
-        /// by querying the target environment.
+        /// Gets or sets whether to resolve lookups to records outside the imported data by querying the
+        /// target environment. This setting is accepted but currently has no effect.
         /// Default: false
         /// </summary>
+        /// <remarks>
+        /// When true, the import adds one <see cref="Progress.ImportWarningCodes.ResolveExternalLookupsNotSupported"/>
+        /// warning to <see cref="ImportResult.Warnings"/> and reports it once as progress. Lookups to records
+        /// outside the imported data are not resolved by name and are handled by the other import rules
+        /// (such as filtering, mapping and deferral) exactly as when this is false.
+        /// </remarks>
         public bool ResolveExternalLookups { get; set; } = false;
 
         /// <summary>

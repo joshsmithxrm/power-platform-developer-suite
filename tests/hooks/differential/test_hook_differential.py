@@ -12,6 +12,7 @@ is reported as xfail instead (a failure in any other group still fails). See REA
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -44,13 +45,25 @@ def _missing(reason: str):
     pytest.skip(reason)
 
 
+def _past_capture(config):
+    """A ``notify`` that writes to the run's real stderr at once. Pytest would otherwise hold the
+    message until the end of the run (and drop it when the test passes)."""
+    capture = config.pluginmanager.getplugin("capturemanager")
+
+    def notify(message: str) -> None:
+        with capture.global_and_fixture_disabled() if capture else contextlib.nullcontext():
+            print("\n" + message, file=sys.stderr, flush=True)
+    return notify
+
+
 @pytest.fixture(scope="module")
-def args_report():
+def args_report(pytestconfig):
     try:
         build_oracle()
     except OracleUnavailable as exc:
         _missing(f"argument oracle unavailable: {exc}")
-    return differential.run_argument_oracle(SIZE_ARGS, 1814 if SEED is None else SEED, CASES, STRICT)
+    return differential.run_argument_oracle(SIZE_ARGS, 1814 if SEED is None else SEED, CASES, STRICT,
+                                            notify=_past_capture(pytestconfig))
 
 
 @pytest.fixture(scope="module")
