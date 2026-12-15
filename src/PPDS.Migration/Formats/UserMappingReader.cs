@@ -88,19 +88,32 @@ namespace PPDS.Migration.Formats
                     IsMetadata(element.Name) || element.Attributes().Any(attribute => IsMetadata(attribute.Name))))
                 return;
 
-            static bool InvalidAttribute(XAttribute attribute) =>
-                !attribute.IsNamespaceDeclaration && (attribute.Name.Namespace != XNamespace.None ||
-                    (IsMetadata(attribute.Name) && attribute.Name.LocalName is not ("identityConflictCount" or "identityConflictSources")));
+            // A misspelled or misplaced decision can otherwise be silently ignored.
+            static bool Allowed(XElement element, XAttribute attribute)
+            {
+                if (attribute.IsNamespaceDeclaration) return true;
+                if (attribute.Name.Namespace != XNamespace.None) return false;
+                var name = attribute.Name.LocalName;
+                return element.Name.LocalName switch
+                {
+                    "mappings" or "userMappings" => name is "defaultUserId" or "useCurrentUserAsDefault"
+                        or "identityConflictCount" or "identityConflictSources",
+                    "identityConflict" => name is "sourceId" or "sourceName" or "useCurrentUser",
+                    "mapping" => name is "sourceId" or "sourceName" or "targetId" or "targetName",
+                    _ => false
+                };
+            }
 
             if ((root.Name != "mappings" && root.Name != "userMappings") ||
-                root.Attributes().Any(InvalidAttribute) ||
+                root.Nodes().OfType<XText>().Any(text => !string.IsNullOrWhiteSpace(text.Value)) ||
+                root.Attributes().Any(attribute => !Allowed(root, attribute)) ||
                 root.Elements().Any(entry =>
                     (entry.Name != "identityConflict" && entry.Name != "mapping") ||
                     entry.HasElements || !string.IsNullOrWhiteSpace(entry.Value) ||
-                    entry.Attributes().Any(attribute => IsMetadata(attribute.Name) || InvalidAttribute(attribute))))
+                    entry.Attributes().Any(attribute => !Allowed(entry, attribute))))
             {
                 throw new InvalidDataException(
-                    "Misplaced identity conflict data. Keep mappings and identityConflict entries directly under the document root.");
+                    "Invalid mapping structure. Place mapping and identityConflict directly under the root. Use targetId on mapping and useCurrentUser on identityConflict.");
             }
         }
 

@@ -948,6 +948,7 @@ public class TieredImporterTests
             marker.SetAttributeValue("useCurrentUser", true);
             file.Save(path);
             options.UserMappings = await reader.ReadAsync(path);
+            _connectionPool.SetupGet(p => p.SourceCount).Returns(1);
             var verified = new Microsoft.Crm.Sdk.Messages.WhoAmIResponse();
             verified.Results["UserId"] = options.CurrentUserId!.Value;
             _connectionPool.Setup(p => p.ExecuteAsync(It.IsAny<Microsoft.Crm.Sdk.Messages.WhoAmIRequest>(),
@@ -1063,6 +1064,7 @@ public class TieredImporterTests
             RespectDisablePluginsSetting = false
         };
 
+        _connectionPool.SetupGet(p => p.SourceCount).Returns(1);
         var response = new Microsoft.Crm.Sdk.Messages.WhoAmIResponse();
         response.Results["UserId"] = current;
         _connectionPool.Setup(p => p.ExecuteAsync(It.IsAny<Microsoft.Crm.Sdk.Messages.WhoAmIRequest>(),
@@ -1098,6 +1100,7 @@ public class TieredImporterTests
     [InlineData("stripAck")]
     [InlineData("metadataAck")]
     [InlineData("staleCaller")]
+    [InlineData("zeroSources")]
     [InlineData("deferred")]
     [InlineData("multiple")]
     [InlineData("unknown")]
@@ -1147,12 +1150,12 @@ public class TieredImporterTests
             plan.DeferredFields = new Dictionary<string, IReadOnlyList<string>> { ["account"] = new[] { "ownerid" } };
         }
 
-        _connectionPool.SetupGet(p => p.SourceCount).Returns(scenario == "multiple" ? 2 : 1);
+        _connectionPool.SetupGet(p => p.SourceCount).Returns(scenario switch { "multiple" => 2, "zeroSources" => 0, _ => 1 });
         var verified = new Microsoft.Crm.Sdk.Messages.WhoAmIResponse();
         verified.Results["UserId"] = Guid.NewGuid();
         _connectionPool.Setup(p => p.ExecuteAsync(It.IsAny<Microsoft.Crm.Sdk.Messages.WhoAmIRequest>(),
             It.IsAny<CancellationToken>())).ReturnsAsync(verified);
-        var entries = scenario is "multiple" or "unknown" or "stripAck" or "metadataAck" or "staleCaller"
+        var entries = scenario is "multiple" or "unknown" or "stripAck" or "metadataAck" or "staleCaller" or "zeroSources"
             ? $"<identityConflict sourceId='{id}' useCurrentUser='true'/>"
             : $"<identityConflict sourceId='{id}'/><mapping sourceId='{id}' targetId='{Guid.NewGuid()}'/>";
         var options = new ImportOptions

@@ -16,6 +16,11 @@ public class UserMappingReaderTests
     [InlineData("<mappings {1}>{2}<wrapped>{4}</wrapped></mappings>")]
     [InlineData("<mappings {1}>{2}<nested identityConflictCount='0'/></mappings>")]
     [InlineData("<mappings {1}>{2}<mapping xmlns='urn:ignored' sourceId='{3}' targetId='{5}'/></mappings>")]
+    [InlineData("<mappings {1}><identityConflict sourceId='{3}' useCurrentUser='true' targetId='{5}'/></mappings>")]
+    [InlineData("<mappings {1}><identityConflict sourceId='{3}'/><mapping sourceId='{3}' targetId='{5}' useCurrentUser='true'/></mappings>")]
+    [InlineData("<mappings {1} targetId='{5}'>{2}</mappings>")]
+    [InlineData("<mappings {1}>{2}useCurrentUser=false</mappings>")]
+    [InlineData("<mappings {1}><identityConflict sourceId='{3}' useCurrentUser='true' TargetId='{5}'/></mappings>")]
     public async Task ReadAsync_RejectsMisplacedConflictDecisions(string template)
     {
         var source = Guid.NewGuid();

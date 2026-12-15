@@ -92,7 +92,7 @@ namespace PPDS.Migration.Import
                 return options;
             }
 
-            if (pool.SourceCount > 1)
+            if (pool.SourceCount != 1)
             {
                 throw new InvalidOperationException("Use an explicit identity mapping or a single target profile to acknowledge the importing user.");
             }

@@ -311,7 +311,7 @@ An ambiguous match or conflicting known IDs returns exit code `1`. The file stil
 - Add a sibling `<mapping sourceId="…" targetId="…" />` using the source and intended target Dataverse system user IDs. Verify that the target account is enabled.
 - To accept the importing user for that source, add `useCurrentUser="true"` to its `identityConflict` entry. Use a single target profile. This applies to that source only.
 
-Keep all decisions directly under the root. Import checks the signed-in user on the target when you acknowledge a conflict. If owner stripping or field metadata would prevent applying a chosen owner, resolve that conflict before importing.
+Keep all decisions directly under the root. Put `targetId` on `mapping` and `useCurrentUser` on `identityConflict`. Files containing conflicts accept only the documented elements and attributes. Import checks the signed-in user on the target when you acknowledge a conflict. If owner stripping or field metadata would prevent applying a chosen owner, resolve that conflict before importing.
 
 For example, to assign one source to a verified target, keep both rows under `mappings` and substitute the actual system user IDs.
 
