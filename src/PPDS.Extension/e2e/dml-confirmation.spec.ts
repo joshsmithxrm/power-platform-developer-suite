@@ -511,7 +511,11 @@ const dataExplorer: Surface = {
                 await expect(quickInput(page).locator('input'), 'the history picker must hold keyboard focus before Enter is sent').toBeFocused();
                 await page.keyboard.press('Enter');
                 await expect(quickInput(page)).toBeHidden();
-                await expect(explorer.locator('#sql-editor')).toContainText('UPDATE account');
+                // Dismissal can precede loadQuery. Match this selection through its short label,
+                // or up to the first line separator for the long and special statements.
+                const marker = sql.split(/ WHERE |[\r\n\p{Zl}\p{Zp}]/u, 1)[0];
+                await expect(explorer.locator('#sql-editor .view-lines:visible'),
+                    'Monaco must render the selected History statement before Execute').toContainText(marker);
                 await activateExplorer('Execute');
                 await explorer.locator('#execute-btn').click();
                 const cancelButton = explorer.locator('#cancel-btn');
