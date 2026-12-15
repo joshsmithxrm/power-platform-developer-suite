@@ -90,6 +90,21 @@ public sealed class ImportOutputManagerTests : IDisposable
     }
 
     [Fact]
+    public void LateProgressCollision_ClosesTheFirstWriterAndPreservesTheCompetingFile()
+    {
+        using var output = new ImportOutputManager(Report);
+        File.WriteAllText(output.ProgressPath, "competing report");
+
+        // Simulate a competing creator between the initial path check and exclusive opens.
+        Assert.Throws<IOException>(() => output.CreateStreams());
+
+        Assert.Equal("competing report", File.ReadAllText(output.ProgressPath));
+        using var reopened = File.Open(output.ErrorsPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        Assert.Equal(0, reopened.Length);
+        Assert.False(File.Exists(output.SummaryPath));
+    }
+
+    [Fact]
     public async Task CompetingReport_IsNeverReplaced()
     {
         await using var first = new ImportOutputManager(Report);

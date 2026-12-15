@@ -107,6 +107,13 @@ namespace PPDS.Migration.Progress
                     ".errors.jsonl, .progress.log and .summary.json.");
             }
 
+            return CreateStreams();
+        }
+
+        // A competing file can appear after the preflight. Transfer ownership to
+        // the caller only when both writers are ready.
+        internal (StreamWriter Errors, StreamWriter Progress) CreateStreams()
+        {
             StreamWriter? errors = null;
             StreamWriter? progress = null;
             try
@@ -119,11 +126,15 @@ namespace PPDS.Migration.Progress
                 progress.WriteLine($"[{DateTime.Now:HH:mm:ss}] Import started");
                 return (errors, progress);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            catch (Exception ex)
             {
-                try { errors?.Dispose(); }
-                finally { progress?.Dispose(); }
-                throw new IOException("Could not create import reports. Choose a writable, unused base path.", ex);
+                using (errors)
+                using (progress)
+                {
+                    if (ex is IOException or UnauthorizedAccessException)
+                        throw new IOException("Could not create import reports. Choose a writable, unused base path.", ex);
+                    throw;
+                }
             }
         }
 

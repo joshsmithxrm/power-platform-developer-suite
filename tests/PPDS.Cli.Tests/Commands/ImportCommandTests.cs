@@ -127,8 +127,12 @@ public class ImportCommandTests : IDisposable
         Assert.DoesNotContain("private-output-path", log.ToString());
     }
 
-    [Fact]
-    public async Task ReportCompletion_LateSummaryCollision_DoesNotClaimAllWritesSucceeded()
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task ReportCompletion_LateSummaryCollision_PreservesKnownFailures(bool json, bool failed)
     {
         var root = Directory.CreateTempSubdirectory("ppds-report-collision-");
         using var log = new StringWriter();
@@ -141,14 +145,33 @@ public class ImportCommandTests : IDisposable
             output.LogError(new MigrationError { Message = "File upload failed" });
             File.WriteAllText(output.SummaryPath, "existing summary");
 
-            var reporting = new ImportCommand.ReportCompletion(new ConsoleProgressReporter());
-            reporting.Complete(new MigrationResult { Success = true, SuccessCount = 2, FailureCount = 0 });
-            var result = new PPDS.Migration.Import.ImportResult { RecordsImported = 1, RecordsUpdated = 1 };
+            var reporting = new ImportCommand.ReportCompletion(
+                json ? new JsonProgressReporter(log) : new ConsoleProgressReporter());
+            reporting.Complete(new MigrationResult { Success = !failed, SuccessCount = 2, FailureCount = failed ? 3 : 0 });
+            var result = new PPDS.Migration.Import.ImportResult
+            {
+                Success = !failed,
+                RecordsImported = 1,
+                RecordsUpdated = 1,
+                RelationshipsFailed = failed ? 2 : 0,
+                EntityResults = [new PPDS.Migration.Import.EntityImportResult { SuccessCount = 1, FailureCount = failed ? 1 : 0 }]
+            };
             reporting.Result = result;
             var collision = await Assert.ThrowsAsync<IOException>(() => output.WriteSummaryAsync(result, null, null));
             reporting.ReportFailure(collision);
             reporting.Publish();
 
+            if (json)
+            {
+                using var terminal = JsonDocument.Parse(log.ToString());
+                Assert.Equal("error", terminal.RootElement.GetProperty("phase").GetString());
+            }
+            if (failed)
+            {
+                Assert.Contains("Import reported errors", log.ToString());
+                Assert.Contains("Failed entity writes: 1", log.ToString());
+                Assert.Contains("Failed relationships: 2", log.ToString());
+            }
             Assert.Equal("existing summary", File.ReadAllText(output.SummaryPath));
             Assert.Contains("Reported imported record count so far: 1", log.ToString());
             Assert.DoesNotContain("0 failed", log.ToString());

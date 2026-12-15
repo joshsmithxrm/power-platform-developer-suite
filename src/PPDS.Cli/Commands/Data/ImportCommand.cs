@@ -294,9 +294,17 @@ public static class ImportCommand
                 : "The number of imported records is unknown. ";
             var lookups = Result == null ? "" :
                 $"Unresolved lookups failed: {Result.UnresolvedLookupFailures}, skipped: {Result.UnresolvedLookupsSkipped}. ";
+            var failures = _failure != null || _completion is { Success: false } || Result is { Success: false }
+                ? "Import reported errors. " : "";
+            var entityFailures = Result?.EntityResults.Sum(entity => (long)entity.FailureCount);
+            if (entityFailures > 0)
+                failures += $"Failed entity writes: {entityFailures}. ";
+            if (Result is { RelationshipsFailed: > 0 })
+                failures += $"Failed relationships: {Result.RelationshipsFailed}. ";
             var error = _failure ?? new IOException("Could not finish writing import reports.", exception);
             Clear();
-            progress.Error(error, counts + lookups + "Report output is incomplete. Check the target before retrying.");
+            progress.Error(error, failures + counts + lookups +
+                "Report output is incomplete. Check the target before retrying with a fresh report name.");
         }
     }
 
