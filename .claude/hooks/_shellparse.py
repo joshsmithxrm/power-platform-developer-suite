@@ -229,7 +229,7 @@ class _Ctx:
             self.cap("command text larger than the work cap")
             self.stopped = True
             return False
-        if (self.work & 0x3FF) == 0 and time.monotonic() > self.deadline:
+        if (self.work & 0x3FF) == 0 and time.monotonic() >= self.deadline:
             self.cap("reading the command took longer than the time cap")
             self.stopped = True
             return False
