@@ -1,7 +1,7 @@
 # Extension Verify Tool
 
 **Status:** Draft
-**Last Updated:** 2026-03-15
+**Last Updated:** 2026-12-14
 **Code:** [src/PPDS.Extension/tools/](../src/PPDS.Extension/tools/) | None
 **Surfaces:** Extension
 
@@ -9,7 +9,9 @@
 
 ## Overview
 
-A CLI tool that launches and controls VS Code via Playwright's Electron integration, providing AI agents with full visual and interactive access to extension webview panels. Enables screenshots, DOM interaction, command palette execution, keyboard shortcuts, console log capture, and output channel reading — closing the feedback loop between implementation and visual verification.
+A CLI tool that launches and controls VS Code via Playwright's Electron integration, allowing interactive verification of extension webview panels. Enables screenshots, DOM interaction, command palette execution, keyboard shortcuts, console log capture, and output channel reading — closing the feedback loop between implementation and visual verification.
+
+Review the [safe verification setup](../docs/runbooks/verification.md#before-launching) before running any example. Use a dedicated session and inspect the entire window for sensitive content.
 
 ### Version History
 
@@ -18,7 +20,7 @@ A CLI tool that launches and controls VS Code via Playwright's Electron integrat
 
 ### Goals
 
-- **Visual feedback**: AI agents can take screenshots of webview panels and full VS Code window
+- **Visual feedback**: Capture screenshots of webview panels and full VS Code window
 - **DOM interaction**: Click elements, type text, send keyboard shortcuts, right-click context menus, interact with dropdowns and checkboxes — in both webview content and VS Code's native UI
 - **Command execution**: Open panels, run VS Code commands, interact with the command palette
 - **Telemetry**: Capture console output, page errors, and extension output channel logs
@@ -37,7 +39,7 @@ A CLI tool that launches and controls VS Code via Playwright's Electron integrat
 ## Architecture
 
 ```
-Claude Code
+Shell or test harness
     │
     │  Bash: node webview-cdp.mjs <command> [args]
     ▼
@@ -124,7 +126,7 @@ const innerFrame = await innerIframe.contentFrame();
 | Frame resolver | `contentFrame()` chain to reach webview inner frames |
 | Command palette helper | Open palette, type command, select result — adapted from archived `CommandPaletteHelper.ts` pattern |
 | Console capture | `page.on('console')` + `page.on('pageerror')` running in daemon, writing JSONL to `.webview-cdp-console.log` |
-| Skill file | `.claude/skills/verify/SKILL.md` and `.claude/skills/verify/REFERENCE.md` ("§ext — Extension Mode") — teach AI agents when/how to use the tool. They document the v2 commands, including `command`, `wait`, `logs` and `key`, and save screenshots under `$TEMP`. |
+| [Verification guide](../docs/runbooks/verification.md#extension) | Documents targeting, `command`, `wait`, `logs`, `key` and private screenshots outside the checkout. |
 
 ### Dependencies
 
@@ -157,7 +159,7 @@ const innerFrame = await innerIframe.contentFrame();
 | `connect` | `connect` | List available webview frames |
 | `command` | `command "<vs-code-command>"` | Execute a VS Code command via command palette |
 | `wait` | `wait [timeout] [--ext "<id>"]` | Wait until a webview frame appears (optionally matching extension ID) |
-| `screenshot` | `screenshot <file> [--page] [--target N]` | Capture webview content (default) or full window (`--page`) as PNG |
+| `screenshot` | `screenshot <file>` | Capture the entire VS Code window including the visible webview. Target flags do not crop the image. |
 | `eval` | `eval "<js>" [--page] [--target N]` | Run JavaScript in webview or page context |
 | `click` | `click "<selector>" [--right] [--page] [--target N]` | Click element in webview or VS Code UI |
 | `type` | `type "<selector>" "<text>" [--page] [--target N]` | Type text into an input element |
@@ -220,7 +222,7 @@ const innerFrame = await innerIframe.contentFrame();
 1. **Read session**: Load `logFile` and `userDataDir` paths from session file
 2. **If `--channel`**: Read extension logs from `userDataDir/logs/` directory, filter by channel name
 3. **If no flag**: Read the companion console log file (`.webview-cdp-console.log`). The daemon writes to this file continuously via `page.on('console')`, so it always contains the full session's console output up to the current moment.
-4. **If `--level`**: During `launch`, VS Code was started with `--log=<level>` (default: `trace`). The `logs` command reports what level is active. To change it, the agent would need to relaunch.
+4. **If `--level`**: During `launch`, VS Code was started with `--log=<level>` (default: `trace`). The `logs` command reports what level is active. To change it, relaunch the owned session.
 5. **Print**: Output log content to stdout
 
 ### Validation Rules
@@ -258,7 +260,7 @@ const innerFrame = await innerIframe.contentFrame();
 
 - **Local development only**: Connects exclusively to locally-launched VS Code instances.
 - **Process spawn (CONSTITUTION S2)**: The `launch` command forks a daemon via `child_process.fork()` (no shell needed). The daemon delegates to `@vscode/test-electron` and Playwright's `_electron.launch()`. No `shell: true` anywhere — Playwright handles Electron process management directly.
-- **Eval output and secrets (CONSTITUTION S3)**: The `eval` command returns whatever the JavaScript expression produces. The skill file instructs agents to avoid evaluating expressions that read sensitive data.
+- **Eval output and secrets (CONSTITUTION S3)**: The `eval` command returns whatever the JavaScript expression produces. Never evaluate expressions that read sensitive data.
 - **No innerHTML (CONSTITUTION S1)**: The tool does not render any HTML. All output is plain text or binary PNG files.
 - **Native dialog interception**: The `launch` command hooks `dialog.showMessageBox`, `dialog.showOpenDialog`, and `dialog.showSaveDialog` to auto-dismiss native OS dialogs. This prevents dialogs from blocking automated interaction. The hooks auto-cancel file dialogs and auto-accept message dialogs. This needs empirical verification during integration testing — if `electronApp.evaluate()` cannot access the `dialog` module, the tool will document native dialogs as a limitation and skip the hooks.
 
@@ -393,7 +395,7 @@ node src/PPDS.Extension/tools/webview-cdp.mjs close
 ### Recovery Strategies
 
 - **Connection errors**: Run `close` (cleans up stale session file) then `launch` again.
-- **Orphaned sessions**: If VS Code died but session file remains, `close` will fail to connect and clean up the session file. The agent can then `launch` fresh.
+- **Orphaned sessions**: If VS Code died but session file remains, `close` will fail to connect and clean up the session file. Then `launch` a fresh owned session.
 
 ---
 
@@ -440,7 +442,7 @@ node src/PPDS.Extension/tools/webview-cdp.mjs close
 
 **Alternatives considered:**
 - Stateless CDP reconnect (Option B): Save wsEndpoint, reconnect via `chromium.connectOverCDP()` per command. Rejected for two reasons: (1) the wsEndpoint dies when the launch process exits, and (2) even if kept alive, `connectOverCDP` creates a CDP-mode Page where `page.keyboard.press()` uses `Input.dispatchKeyEvent` — the same mechanism proven not to trigger VS Code keybindings. Only the Electron-mode Page from `_electron.launch()` has working keyboard shortcuts.
-- Script-per-session: Accept a script file with multiple commands. Rejected because it breaks the CLI-per-command model agents use.
+- Script-per-session: Accept a script file with multiple commands. Rejected because it breaks the CLI-per-command model of the harness.
 
 **Consequences:**
 - Positive: VS Code stays alive. Console capture runs continuously. Clean shutdown via signal handling.
@@ -468,15 +470,12 @@ node src/PPDS.Extension/tools/webview-cdp.mjs close
 2. **Add argument parsing** in `parseArgs`
 3. **Implement handler** function that receives the Playwright `page` and/or webview `frame`
 4. **Wire into dispatch** switch statement
-5. **Update skill file** with command documentation
+5. Update the [verification guide](../docs/runbooks/verification.md#extension).
 
-### Gap Protocol (Skill-Driven Evolution)
+### Missing interactions
 
-The skill file instructs AI agents: if an interaction cannot be accomplished with existing commands, the agent MUST:
-
-1. Stop and describe the gap
-2. Propose a concrete enhancement
-3. Ask the user whether to implement now or defer
+Stop the affected check, record the interaction as untested and describe
+the command or flag needed for a reproducible test.
 
 ---
 
@@ -503,6 +502,7 @@ All configuration is via CLI arguments. No config files beyond the session file.
 | Date | Change |
 |------|--------|
 | 2026-03-18 | Renamed from vscode-webview-cdp-tool.md per SL1 |
+| 2026-12-14 | Refer to the public extension verification guide and retain the interaction gap procedure. |
 
 ---
 
