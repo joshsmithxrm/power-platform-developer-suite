@@ -46,8 +46,10 @@ REFUSAL_SCRIPT = (
 # No trigger, secret reference, concurrency or product job changed.
 # 2026-12-14: only the workflow concurrency keys and cancellation conditions changed.
 # Each push or manual run has its own group. Only runs of the same PR share one.
+# 2026-12-14: Build drops the retired Audit Capture manifest check only.
+# Integration remains a tokenless refusal. Permissions and triggers are unchanged.
 REVIEWED_WORKFLOW_HASHES = {
-    "build.yml": "e660910ed6cfb861eb3d371f5251c3c27623b11fc7bdfcba5a48c110a798d94b",
+    "build.yml": "222c4aac68c2d4c593d42d884642e0a9ba13874129bc28e3cbb35fe52d6f57ad",
     "test.yml": "412ab226f34daf6029f3449e9a163fbacb71bd0b4b376ec7544c93465c42787f",
 }
 
