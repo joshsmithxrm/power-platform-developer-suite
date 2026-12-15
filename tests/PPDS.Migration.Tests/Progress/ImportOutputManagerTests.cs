@@ -413,8 +413,25 @@ public sealed class ImportOutputManagerTests : IDisposable
     [InlineData(true)]
     public async Task MalformedProgress_FailsBeforeBufferingAndDisposesCleanly(bool asyncDispose)
     {
-        var output = new ImportOutputManager(Report);
-        try
+        (string Progress, string Summary) paths;
+        if (asyncDispose)
+        {
+            await using var output = new ImportOutputManager(Report);
+            paths = await ExerciseAsync(output);
+        }
+        else
+        {
+            using var output = new ImportOutputManager(Report);
+            paths = await ExerciseAsync(output);
+        }
+
+        var progress = File.ReadAllText(paths.Progress);
+        Assert.Contains("valid \ud83d\ude80", progress);
+        Assert.DoesNotContain("malformed", progress);
+        Assert.DoesNotContain("completed successfully", progress);
+        Assert.False(File.Exists(paths.Summary));
+
+        async Task<(string, string)> ExerciseAsync(ImportOutputManager output)
         {
             output.LogProgress("valid \ud83d\ude80");
             var malformed = asyncDispose ? "malformed\ud800UTF16" : "malformed\udc00";
@@ -424,17 +441,8 @@ public sealed class ImportOutputManagerTests : IDisposable
             Assert.ThrowsAny<IOException>(() => output.LogProgress("retry"));
             await Assert.ThrowsAnyAsync<IOException>(() =>
                 output.WriteSummaryAsync(new ImportResult { Success = true }, null, null));
+            return (output.ProgressPath, output.SummaryPath);
         }
-        finally
-        {
-            if (asyncDispose) await output.DisposeAsync();
-            else output.Dispose();
-        }
-        var progress = File.ReadAllText(output.ProgressPath);
-        Assert.Contains("valid \ud83d\ude80", progress);
-        Assert.DoesNotContain("malformed", progress);
-        Assert.DoesNotContain("completed successfully", progress);
-        Assert.False(File.Exists(output.SummaryPath));
     }
 
     [Fact]
