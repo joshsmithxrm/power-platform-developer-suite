@@ -40,11 +40,15 @@ interface ProfileEnvironmentBucket {
  *
  * Falls back to each profile's saved environment when discovery fails (for SPN profiles
  * where Global Discovery may not be reachable).
+ *
+ * `onAccepted` runs once, when the user has made the final choice and before a manual URL is
+ * saved, so callers can order choices by acceptance. It does not run for a cancelled picker.
  */
 export async function showContextPicker(
     daemon: DaemonClient,
     currentProfileName?: string,
     currentUrl?: string,
+    onAccepted?: () => void,
 ): Promise<ContextPickerResult | undefined> {
     const vscode = await import('vscode');
 
@@ -120,10 +124,11 @@ export async function showContextPicker(
     if (!selected) return undefined;
 
     if (selected.manual) {
-        return promptManualUrl(daemon, vscode, auth.profiles);
+        return promptManualUrl(daemon, vscode, auth.profiles, onAccepted);
     }
 
     if (!selected.url || !selected.profileName) return undefined;
+    onAccepted?.();
 
     return {
         profileName: selected.profileName,
@@ -170,6 +175,7 @@ async function promptManualUrl(
     daemon: DaemonClient,
     vscode: typeof import('vscode'),
     profiles: ProfileInfo[],
+    onAccepted?: () => void,
 ): Promise<ContextPickerResult | undefined> {
     const url = await vscode.window.showInputBox({
         title: 'Dataverse Environment URL',
@@ -196,6 +202,7 @@ async function promptManualUrl(
         ignoreFocusOut: true,
     });
     if (!chosen) return undefined;
+    onAccepted?.();
 
     try { await daemon.envConfigSet({ environmentUrl: trimmed, profileName: chosen.profileName }); } catch { /* best-effort */ }
     return { profileName: chosen.profileName, url: trimmed, displayName: trimmed, type: null };

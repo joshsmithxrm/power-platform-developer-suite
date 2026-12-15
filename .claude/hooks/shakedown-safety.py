@@ -612,7 +612,7 @@ class _Deadline(Exception):
 
 
 def _tick(deadline) -> None:
-    if deadline is not None and time.monotonic() > deadline:
+    if deadline is not None and time.monotonic() >= deadline:
         raise _Deadline()
 
 
@@ -2135,7 +2135,7 @@ deployment-settings: generate=r sync=w validate=r
 env: config=list list=r select=switch type=list who=r
 environment-variables: export=r get=r list=r set=w url=r
 flows: disable=w enable=w get=r list=r url=r
-forms: add-field=w add-section=w add-subgrid=w add-tab=w find-section=r find-tab=r get=r list=r move-field=w remove-field=w remove-section=w remove-subgrid=w remove-tab=w reorder-fields=w reorder-fields-strict=w repair-bindings=w set-xml=w update-section=w update-tab=w
+forms: add-field=w add-section=w add-subgrid=w add-tab=w find-section=r find-tab=r get=r list=r move-field=w remove-field=w remove-section=w remove-subgrid=w remove-tab=w reorder-fields-strict=w repair-bindings=w set-xml=w update-section=w update-tab=w
 import-jobs: data=r get=r list=r url=r wait=r
 logs: dump=r tail=r
 metadata: attribute=g attributes=r choice=g column=g entities=r entity=r key=g keys=r optionset=r optionsets=r publish=w relationship=g relationships=r table=g

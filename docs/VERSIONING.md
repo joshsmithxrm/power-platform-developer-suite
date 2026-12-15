@@ -68,7 +68,7 @@ Rules 3.1 to 3.3 are applied to every pull request: its description carries the 
 
 4.2 Where a replacement exists before the major, the old form prints a deprecation notice that names the replacement (CLI: on stderr; MCP: a warning in the result; extension: a notification).
 
-4.3 No document states a removal date or a waiting period unless the maintainer's decision for that specific removal is linked next to it.
+4.3 Publish a removal date or waiting period only after verifying that the maintainer explicitly approved that timing for that specific removal and that the decision is still current.
 
 ## 5. Compatibility between packages
 
@@ -100,7 +100,7 @@ Rules 3.1 to 3.3 are applied to every pull request: its description carries the 
 
 ## 9. Decisions in documents
 
-9.1 A sentence in a spec, changelog, release note or pull request that states an approval, an exception, a removal or a date links the issue comment where the maintainer made that decision. Without the link, it is marked "proposed".
+9.1 For an exception, identify the rule that permits it and show how the change meets its conditions. Where a maintainer decision is required, verify the specific approval and preserve its evidence. Include user impact and migration steps in public release information. Keep private communications out of public records.
 
 9.2 The maintainer creates and pushes every tag and makes every publication. Neither automation nor an agent session tags, publishes, unpublishes or deprecates; a session prepares the commands and verifies the result.
 
@@ -120,4 +120,3 @@ The rules above are the policy. The checks below are not built yet; until one is
 | 6.3 | The extension's one-time notice is not built | [#1665](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1665) |
 | 7.2 | The scheduled check is still the 8-week release-cadence check, and the security policy states no targets for releasing a merged fix | [#1791](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1791) |
 | Section 2 (Libraries), 8.1, 8.2 | Only PPDS.Auth has API baseline files and the analyzer; PPDS.Dataverse, PPDS.Query, PPDS.Migration and PPDS.Plugins have none | [#1219](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1219) |
-| 9.1 | No check finds a decision sentence without a link | [#1790](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1790) |

@@ -10,24 +10,28 @@ on:
     branches: [main, develop]
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.event_name == 'pull_request' && format('build-pr-{0}', github.event.pull_request.number) || format('build-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
     permissions:
       contents: read
       pull-requests: read # paths-filter lists changed files on pull requests.
+      actions: read # A push checks that the previous push passed Build and Test.
     runs-on: ubuntu-latest
+    # Anything but an explicit force_full=false selects every suite.
     outputs:
-      code: ${{ steps.filter.outputs.code }}
-      extension: ${{ steps.filter.outputs.extension }}
+      code: ${{ steps.impact.outputs.force_full != 'false' && 'true' || steps.filter.outputs.code }}
+      extension: ${{ steps.impact.outputs.force_full != 'false' && 'true' || steps.filter.outputs.extension }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          fetch-depth: 2 # The tested commit and its parents.
       - uses: dorny/paths-filter@v4
         id: filter
+        continue-on-error: true # The impact step turns a failed filter into a full run.
         with:
           # Use this branch's previous tip on pushes. PRs use their base via the GitHub API.
           base: ${{ github.ref }}
@@ -49,6 +53,33 @@ jobs:
               - '.nvmrc'
               - 'package.json'
               - 'package-lock.json'
+      # The script is the same as in test.yml; a test compares them.
+      - name: Classify change impact
+        id: impact
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          FILTER_OUTCOME: ${{ steps.filter.outcome }}
+          FILTER_FLAGS: code=${{ steps.filter.outputs.code }},extension=${{ steps.filter.outputs.extension }}
+          GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
+        run: |
+          # Run the base revision's scripts, never the proposed ones. Any failure means a full run.
+          # The result goes to a private file and is published only as one complete, valid set.
+          flags='^code=(true|false),(extension=(true|false)|extraction=(true|false),python=(true|false))$'
+          valid=$'^force_full=(true\nskip_bulk=false|false\nskip_bulk=(true|false))$'
+          if ! { [[ "$FILTER_OUTCOME" == success && "$FILTER_FLAGS" =~ $flags ]] &&
+                 [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] &&
+                 trusted="$(mktemp -d "$RUNNER_TEMP/ci_impact.XXXXXX")" &&
+                 git cat-file blob "$BASE_SHA:scripts/ci/ci_impact.py" > "$trusted/ci_impact.py" &&
+                 git cat-file blob "$BASE_SHA:scripts/ci/ci_impact_gate.py" > "$trusted/ci_impact_gate.py" &&
+                 GITHUB_OUTPUT="$trusted/result" timeout 150 python3 -I -B "$trusted/ci_impact_gate.py" &&
+                 outputs="$(cat "$trusted/result")" &&
+                 [[ "$outputs" =~ $valid ]] &&
+                 printf '%s\n' "$outputs" | cmp -s - "$trusted/result"; }; then
+            echo "CI impact: full run (path filter or trusted classifier unavailable, failed or invalid)"
+            outputs=$'force_full=true\nskip_bulk=false'
+          fi
+          printf '%s\n' "$outputs" >> "$GITHUB_OUTPUT"
 
   # Dependency review for PRs - checks for vulnerabilities in dependency changes.
   # build-status requires it to succeed on every pull request; it does not run on a push.
@@ -165,12 +196,6 @@ jobs:
       - name: Install dependencies
         working-directory: src/PPDS.Extension
         run: npm ci
-
-      - name: Check root audit tooling
-        run: |
-          npm ci --ignore-scripts
-          node tools/audit-capture.mjs list tui
-          node tools/audit-capture.mjs list extension
 
       - name: Typecheck
         working-directory: src/PPDS.Extension

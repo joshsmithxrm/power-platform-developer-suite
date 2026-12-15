@@ -6,8 +6,9 @@ import type { QueryResultResponse } from '../types.js';
 import { isAuthError } from '../utils/errorUtils.js';
 import { showErrorWithReport } from '../utils/errorNotify.js';
 import {
-    UNCONFIRMED_DML_SAFETY, confirmDmlExecution, describeCancelledConfirmedError, describeDmlFailure, dmlMayHaveApplied, dmlRefusalMessage, dmlServerMessage,
-    dmlWriteTargets, isDmlConfirmationRequired, CANCEL_PENDING, CANCEL_PENDING_CONFIRMED,
+    UNCONFIRMED_DML_SAFETY, confirmDmlExecution, describeBoundConnection, describeCancelledConfirmedError, describeDmlFailure, describePossibleWriteTargets, describeUnshownConfirmedResult,
+    dmlMayHaveApplied, dmlRefusalMessage, dmlServerMessage, dmlWriteTargets, dmlWriteTargetsForDisplay, isDmlConfirmationRequired, unambiguousText, visibleLine, withoutLinkSyntax,
+    CANCEL_PENDING, CANCEL_PENDING_CONFIRMED,
     DML_SUBMITTED_MAY_HAVE_APPLIED as SUBMITTED_MAY_HAVE_APPLIED, DML_SUBMITTED_THEN_CANCELLED as SUBMITTED_THEN_CANCELLED,
 } from '../utils/dmlSafety.js';
 
@@ -76,6 +77,44 @@ function bindingUrl(notebook: vscode.NotebookDocument): string | undefined {
     return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }
 
+/** The notebook's file name, as a notification names it. */
+function notebookLabel(notebook: vscode.NotebookDocument): string {
+    const path = notebook.uri.path;
+    return path.slice(path.lastIndexOf('/') + 1) || notebook.uri.toString();
+}
+
+/** What the daemon answered to a confirmed request; `cancelled` says whether it had been cancelled by then. */
+type ConfirmedAnswer = { readonly result: QueryResultResponse } | { readonly error: unknown; readonly cancelled: boolean };
+
+/** A confirmed request that the daemon has not answered yet, or whose answer is still being written to its cell. */
+interface WaitingConfirmedRequest {
+    /** Set as soon as the daemon answers; a later failure to display the answer never changes it. */
+    answer?: ConfirmedAnswer;
+    /** Set once the answer was reported outside the cell, so it is reported at most once. */
+    answerReported?: boolean;
+    readonly notebook: vscode.NotebookDocument;
+    readonly context: NotebookExecutionContext;
+    /** What the daemon reported in the confirmation request the user confirmed, untrimmed, for display only. */
+    readonly writeTargets: ReturnType<typeof dmlWriteTargets>;
+    /** Resolves once the request has settled and its outcome has been reported. Never rejects. */
+    readonly reported: Promise<void>;
+    readonly markReported: () => void;
+}
+
+function trackConfirmedRequest(
+    notebook: vscode.NotebookDocument, context: NotebookExecutionContext, writeTargets: WaitingConfirmedRequest['writeTargets'],
+): WaitingConfirmedRequest {
+    let markReported!: () => void;
+    const reported = new Promise<void>(resolve => { markReported = resolve; });
+    return { notebook, context, writeTargets, reported, markReported };
+}
+
+/**
+ * Parts of a message about a confirmed request: `where` is the environment of its connection, `targets`
+ * says which environments it could write to, and `show` prepares daemon text for display.
+ */
+type ConfirmedRequestText = (where: string, targets: string, show: (text: string) => string) => string;
+
 export class DataverseNotebookController implements vscode.Disposable {
     private readonly controller: vscode.NotebookController;
     private readonly disposables: vscode.Disposable[] = [];
@@ -84,12 +123,17 @@ export class DataverseNotebookController implements vscode.Disposable {
     private readonly cellResults = new Map<string, CachedCellResult>();
     private readonly activeExecutions = new Map<string, CellExecutionState>();
     private readonly environmentTypes = new Map<string, string>();
+    private readonly waitingConfirmed = new Set<WaitingConfirmedRequest>();
     private sessionDefault: { url: string; name: string } | undefined;
     private executionOrder = 0;
     private runSequence = 0;
     private disposed = false;
+    /** Set as soon as the extension starts to shut down, which is before VS Code disposes this controller. */
+    private shuttingDown = false;
+    private shutdownReports: Promise<void> | undefined;
 
-    constructor(private readonly daemon: DaemonClient) {
+    /** `log` is the PPDS log channel; the answer to a confirmed request whose cell is gone is written there. */
+    constructor(private readonly daemon: DaemonClient, private readonly log?: vscode.LogOutputChannel) {
         this.controller = vscode.notebooks.createNotebookController('ppdsnb-controller', 'ppdsnb', 'Power Platform Developer Suite');
         this.controller.supportedLanguages = ['sql', 'fetchxml'];
         this.controller.supportsExecutionOrder = true;
@@ -237,7 +281,7 @@ export class DataverseNotebookController implements vscode.Disposable {
     }
 
     private ownsRun(state: NotebookState, run: NotebookRun): boolean {
-        return !this.disposed && this.states.get(state.notebook.uri.toString()) === state && state.active === run;
+        return !this.shuttingDown && this.states.get(state.notebook.uri.toString()) === state && state.active === run;
     }
 
     private async processQueue(state: NotebookState): Promise<void> {
@@ -313,6 +357,81 @@ export class DataverseNotebookController implements vscode.Disposable {
         }
     }
 
+    /**
+     * Message about a confirmed request whose cell is gone, the same for the PPDS log and the
+     * notification, always on one line. Hidden characters and line breaks in names (AC-DML-13) and daemon
+     * text, and link syntax anywhere in the message, are shown as <U+XXXX>; a note says so when any were.
+     */
+    private confirmedRequestMessage({ notebook, context, writeTargets }: WaitingConfirmedRequest, text: ConfirmedRequestText): string {
+        const changed = { value: false };
+        const line = (value: string): string => visibleLine(unambiguousText(value, changed), changed);
+        const where = describeBoundConnection(context.environmentName, context.environmentUrl, line);
+        const targets = describePossibleWriteTargets(context.environmentName, writeTargets, line);
+        // Line breaks in names and daemon text are already visible: those left only separate the message's own parts.
+        const body = text(where, targets, line).replace(/\n/g, ' ');
+        const message = withoutLinkSyntax(visibleLine(`PPDS notebook ${line(notebookLabel(notebook))}: ${body}`, changed), changed);
+        return changed.value ? `${message} Some characters, such as those that are invisible, reorder text or form links, are shown as <U+XXXX>.` : message;
+    }
+
+    /** Why a cell can no longer show its answer. */
+    private goneReason(): string {
+        return this.shuttingDown ? 'the extension shut down' : 'the notebook was closed';
+    }
+
+    /**
+     * States the daemon's answer to a confirmed request whose cell is gone, because the notebook was
+     * closed or the extension is shutting down. It is always written to the PPDS log, and shown as a
+     * notification unless the extension is shutting down: a notification cannot be relied on then.
+     * Does nothing when there is no answer yet or it was already reported. `displaying` says that the
+     * answer is being written to the cell right now, so whether it was shown is not known.
+     */
+    private reportUnshownConfirmedAnswer(request: WaitingConfirmedRequest, displaying = false): void {
+        const { answer } = request;
+        if (!answer || request.answerReported) return;
+        request.answerReported = true;
+        const gone = displaying ? `${this.goneReason()} while its answer was being displayed` : this.goneReason();
+        // The daemon's error is read by the same rules as for an open notebook.
+        const message = this.confirmedRequestMessage(request, (where, targets, show) => 'result' in answer
+            ? describeUnshownConfirmedResult(answer.result, `It was sent to ${where}; ${gone}${displaying ? '' : ', so its result is not shown'}. ${targets}`, show)
+            : describeCancelledConfirmedError(answer.error, `It was sent to ${where}; ${gone}. ${targets}`, show, answer.cancelled));
+        try {
+            this.log?.warn(message);
+        } catch {
+            // The log channel may already be closed during shutdown.
+        }
+        if (!this.shuttingDown) void vscode.window.showWarningMessage(message);
+    }
+
+    /**
+     * Marks the extension as shutting down and writes one PPDS log line for each confirmed request the
+     * daemon has not answered yet, both synchronously. Called when the extension deactivates, before the
+     * daemon client stops the daemon: if no answer arrives before the process ends, this line is the only
+     * record. The result resolves once each of those requests has settled and its outcome is logged, so
+     * the caller must keep the log open until then. Later calls log nothing and return the same result.
+     *
+     * A request the daemon has answered, but whose answer is still being written to its cell, gets its
+     * answer logged here instead. It is not waited for: that write may never finish during shutdown.
+     */
+    logWaitingConfirmedRequests(): Promise<void> {
+        this.shuttingDown = true;
+        if (this.shutdownReports) return this.shutdownReports;
+        const unsettled = [...this.waitingConfirmed];
+        const waitingNow = unsettled.filter(request => !request.answer);
+        this.shutdownReports = Promise.all(waitingNow.map(waiting => waiting.reported)).then(() => undefined);
+        for (const request of unsettled) this.reportUnshownConfirmedAnswer(request, true);
+        for (const waiting of waitingNow) {
+            const message = this.confirmedRequestMessage(waiting, (where, targets) => `a confirmed statement sent to ${where} `
+                + 'was still waiting for the daemon when the extension shut down. The daemon stops with the extension, so the statement '
+                + `may have run fully, partly or not at all. ${targets} Check the data before running it again.`);
+            try {
+                this.log?.warn(message);
+            } catch {
+                // The log channel may already be closed.
+            }
+        }
+        return this.shutdownReports;
+    }
+
     private contextOutputs(context: NotebookExecutionContext, executedAt: string): vscode.NotebookCellOutput[] {
         return [new vscode.NotebookCellOutput([vscode.NotebookCellOutputItem.text(
             `${context.environmentName} · ${context.environmentType}\n${context.environmentUrl}\nExecuted ${executedAt}`, 'text/plain',
@@ -338,8 +457,17 @@ export class DataverseNotebookController implements vscode.Disposable {
             entry.cts.cancel();
         });
         const ownsExecution = (): boolean => this.ownsRun(state, run) && this.activeExecutions.get(cellUri) === entry;
+        let waiting: WaitingConfirmedRequest | undefined;
         const writeOutputs = async (outputs: vscode.NotebookCellOutput[]): Promise<void> => {
-            if (ownsExecution()) await execution.replaceOutput([...this.contextOutputs(context, executedAt), ...outputs]);
+            if (!ownsExecution()) return;
+            const answered = waiting?.answer ? waiting : undefined;
+            try {
+                await execution.replaceOutput([...this.contextOutputs(context, executedAt), ...outputs]);
+            } catch (error) {
+                // A cell that went away while the daemon's answer was written to it says nothing about the statement.
+                if (!answered || ownsExecution()) throw error;
+                this.reportUnshownConfirmedAnswer(answered);
+            }
         };
         const writeOutput = (output: vscode.NotebookCellOutput): Promise<void> => writeOutputs([output]);
         const textOutput = (text: string): vscode.NotebookCellOutput =>
@@ -392,14 +520,26 @@ export class DataverseNotebookController implements vscode.Disposable {
                     // One confirmed request for this text and target. A second confirmation-required
                     // answer is not re-prompted; it surfaces as an error below.
                     confirmedDml = true;
-                    result = await ask(() => this.daemon.querySql({ sql: content, ...target, dmlSafety: { isConfirmed: true } }, entry.cts.token));
+                    waiting = trackConfirmedRequest(state.notebook, context, dmlWriteTargetsForDisplay(error));
+                    this.waitingConfirmed.add(waiting);
+                    try {
+                        result = await ask(() => this.daemon.querySql({ sql: content, ...target, dmlSafety: { isConfirmed: true } }, entry.cts.token));
+                        waiting.answer = { result };
+                    } catch (answer) {
+                        waiting.answer = { error: answer, cancelled: cancelled() || !ownsExecution() };
+                        throw answer;
+                    }
                 }
             }
             if (cancelled() && !confirmedDml) {
                 await writeOutput(textOutput('Query cancelled'));
                 return stopIfDml('an earlier DML cell was cancelled');
             }
-            if (!ownsExecution()) return completed;
+            if (!ownsExecution()) {
+                // The notebook was closed or the extension is shutting down: the cell is gone, the outcome is still stated.
+                if (waiting) this.reportUnshownConfirmedAnswer(waiting);
+                return completed;
+            }
             this.cellResults.set(cellUri, { result, context, executedAt });
             const table = new vscode.NotebookCellOutput([
                 vscode.NotebookCellOutputItem.text(renderResultsHtml(result, context.environmentUrl), 'text/html'),
@@ -416,6 +556,12 @@ export class DataverseNotebookController implements vscode.Disposable {
             if (dmlFailure) return { stop: 'rows failed in an earlier DML cell' };
             if (!success) return stopIfDml('an earlier DML cell did not succeed');
         } catch (error) {
+            if (waiting && !ownsExecution()) {
+                // The notebook was closed or the extension is shutting down (both cancel the request). What is
+                // reported is the daemon's answer, not `error`, which can also come from the cell.
+                this.reportUnshownConfirmedAnswer(waiting);
+                return stopIfDml('an earlier DML cell was cancelled');
+            }
             if (entry.abort.signal.aborted || run.cancelled) {
                 // The daemon's answer is read: it can show the confirmed request was rejected before execution.
                 await writeOutput(textOutput(confirmedDml ? describeCancelledConfirmedError(error) : 'Query cancelled'));
@@ -440,6 +586,11 @@ export class DataverseNotebookController implements vscode.Disposable {
             await writeOutputs([this.errorOutput(error), ...(confirmedDml && dmlMayHaveApplied(error) ? [textOutput(SUBMITTED_MAY_HAVE_APPLIED)] : [])]);
             return stopIfDml('an earlier DML cell failed');
         } finally {
+            // Any report of the confirmed answer has been written by now: shutdown may close the log.
+            if (waiting) {
+                this.waitingConfirmed.delete(waiting);
+                waiting.markReported();
+            }
             entry.abort.signal.removeEventListener('abort', onAbort);
             if (this.activeExecutions.get(cellUri) === entry) this.activeExecutions.delete(cellUri);
             tokenDisposable.dispose();
@@ -578,6 +729,7 @@ export class DataverseNotebookController implements vscode.Disposable {
 
     dispose(): void {
         this.disposed = true;
+        this.shuttingDown = true;
         for (const state of this.states.values()) this.interruptHandler(state.notebook);
         this.states.clear();
         this.environmentTypes.clear();

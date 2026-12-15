@@ -300,6 +300,16 @@ The schema `<entity>` element supports an optional `importMode` attribute:
 
 When not specified, falls back to `ImportOptions.Mode`. The `skip` mode is a PPDS extension not present in CMT (CMT uses `skipupdate` and `forcecreate` boolean attributes; we normalize to a single enum).
 
+### Conflicting user identities
+
+`ppds data users` includes disabled sources and excludes disabled targets. A matching Entra object ID takes priority. An absent or all-zero ID permits a unique domain fallback. With no exact ID match, a domain candidate with a different known ID from the source is a conflict. A source can be ambiguous and conflicted at once. Return partial success (exit 1) for either, count each source once in `notMappedCount`, and retain valid mappings.
+
+Generated XML records the count and a sorted index of conflicted source IDs to detect accidental edits. Keep both attributes on the root. Place each `identityConflict` and `mapping` directly under the root. Reject nested decisions or misplaced markers. Keep one `identityConflict` per conflicted source. Keep the element when adding a sibling `mapping` with a nonempty target system user ID. Alternatively, set `useCurrentUser="true"` on that element to accept the importing identity for this source. This choice takes precedence over general defaults. Regenerate older files and use an importer that understands these markers.
+
+After reading target metadata and before changing plugin steps or writing data, validate source references in the planned entities. Skip entities marked for exclusion in the loaded schema. This depends on the archive preserving that setting. Reject unresolved or contradictory choices. Both an explicit mapping and an acknowledgement require a writable owner field when deciding ownership. Refuse either choice if owner stripping would discard it. For an acknowledgement, verify the current user against the single target connection and refuse a mismatch with any supplied importer ID. Scope that verified identity to this operation alone. Preserve ordinary fallback behavior for unrelated references.
+
+The reference mapping cannot apply a decision to a deferred lookup, a nested activity party or a many-to-many membership. Reject those conflicted references when present in the loaded data. An archive that has already lost a recipient list cannot be repaired from the mapping file. A team reference with the same ID as a conflicted user remains a team.
+
 ### Owner Impersonation
 
 When `ImportOptions.ImpersonateOwners = true` and `UserMappings` is provided:
@@ -313,7 +323,7 @@ When `ImportOptions.ImpersonateOwners = true` and `UserMappings` is provided:
 3. Records whose owner cannot be mapped fall back to the import service principal
 4. A record owned by a team is not impersonated: it is written as the import identity, with `ownerid` still the team
 
-**User and team references.** Only a `systemuser` reference goes through `UserMappings`: an explicit mapping, then `DefaultUserId`, then the current user when `UseCurrentUserAsDefault` is true and `CurrentUserId` is set, otherwise unchanged. A `team` reference, in `ownerid` or any other lookup, is mapped like a reference to any other record: through the ID mapping when the team is imported in the same run, otherwise with the source ID. It never takes a mapped, default or current user's ID and its type never changes. Each entity whose records reference a team the import does not write gets one `TEAM_REFERENCE_NOT_IMPORTED` warning (record count, team names from the data, no IDs), also reported through the progress reporter; if the target has no team with that ID, Dataverse rejects the record. `ppds data import --strip-owner-fields` without `--user-mapping` passes no `UserMappings`: the owner fields are removed and every other lookup is sent as it is in the data.
+**User and team references.** For sources without an identity conflict, only a `systemuser` reference goes through `UserMappings`: an explicit mapping, then `DefaultUserId`, then the current user when `UseCurrentUserAsDefault` is true and `CurrentUserId` is set, otherwise unchanged. A `team` reference, in `ownerid` or any other lookup, is mapped like a reference to any other record: through the ID mapping when the team is imported in the same run, otherwise with the source ID. It never takes a mapped, default or current user's ID and its type never changes. Each entity whose records reference a team the import does not write (not in the data, or not written by the entity phase by the rule deferred lookups use: skipped by a filter, its write failed, or its outcome unknown) gets one `TEAM_REFERENCE_NOT_IMPORTED` warning (record count, team names from the data, no IDs), also reported through the progress reporter; if the target has no team with that ID, Dataverse rejects the record. `ppds data import --strip-owner-fields` without `--user-mapping` passes no `UserMappings`: the owner fields are removed and every other lookup is sent as it is in the data.
 
 **Limitation:** Within a single `CreateMultiple`/`UpdateMultiple` batch, all records execute under the same impersonation context. Records are grouped by owner before batching.
 
@@ -493,6 +503,9 @@ The `MigrationScreen` provides an interactive Terminal.Gui interface for configu
 | AC-53 | An opt-in positive per-entity export row cap skips count/partition reads, bounds each sequential request by remaining rows, requires a nonempty cookie before continuation, fails closed on row/paging overflow or any entity failure before artifact writing, and rejects declared relationship/binary expansion and fragment-based projection/join expansion before any pool access; CLI parsing preserves the unlimited default and rejects nonpositive caps. | `ParallelExporterBoundedTests.BoundedPagingHonorsRemainingBudget`, `BoundedContinuationWithoutCookieIsRefusedBeforeNextQuery`, `BoundedFilterExpansionRejectedBeforePoolAccess`, `BoundedFailureNeverWritesArtifact`, `OneBoundedEntityFailurePreventsAllWriting`, `BoundedFailureDoesNotInvokeJsonWriter`, `RowBudgetIsPerEntity`, `ExpansionRejectedBeforePoolAccess`; `ExportCommandTests.Parse_MaxRecordsPerEntity_ValidatesPositiveNullableCap` | ✅ |
 | AC-54 | An unresolved deferred lookup fails its record by default (no deferred update sent for it, error in the result, `Success=false`, CLI exit 2; a lookup to a record that a filter skipped or whose first write failed is unresolved too; a record the import did not write gets no deferred update, and one whose write could not be attributed has each deferred lookup listed as a warning; with `ContinueOnError=false` no deferred lookup is written); with `SkipUnresolvedLookups=true` only that lookup is left unset and each one is listed and counted; entity-phase lookups are sent with the source ID whatever the option; `data import` and `data copy` default `--skip-unresolved-lookups` to off | `UnresolvedLookupTests`, `UnresolvedLookupReportingTests`, `ImportCommandTests.SkipUnresolvedLookups_IsOffByDefault_AndCanBeTurnedOn`, `CopyCommandTests.SkipUnresolvedLookups_IsOffByDefault_AndCanBeTurnedOn`, `ImportCommandTests.ExitCode_FailedImportIsTwo` | ✅ |
 | AC-55 | `ResolveExternalLookups` is accepted and has no effect on filtering, mapping, deferral or the import outcome. When set, each import adds one result warning and reports one progress message. When not set, neither appears. The CLI help and TUI label say it has no effect | `ResolveExternalLookupsTests`, `ImportCommandTests.ResolveLookups_HelpSaysItHasNoEffect_AndNoLongerPromisesResolution`, `ImportCommandTests.ResolveLookups_TuiCheckBoxLabel_SaysItHasNoEffect` | ✅ |
+| AC-56 | Read and report disabled source users separately. Only enabled targets are eligible. Prefer exact Entra ID matches. Treat all-zero IDs as missing. A domain match between different known IDs is a conflict. | `UserMappingGeneratorTests.GenerateAsync_ReadsDisabledSourceUsers_ButOnlyEnabledTargetUsers`, `UserMappingGeneratorTests.DisabledSource_ExactEntraMatchWinsOverDifferentIdentityWithReusedDomain`, `UserMappingGeneratorTests.ReusedDomain_OneMissingEntraId_MatchesUniqueDomain`, `UserMappingGeneratorTests.ReusedDomain_DifferentNonemptyEntraIds_NoWrongAssignment` | ✅ |
+| AC-57 | Return exit 1 for ambiguity or conflict and keep valid mappings. Count each source once in `notMappedCount`. For `data import --user-mapping`, report how many would default to the importer in text and JSON (`defaultToImporterCount`), excluding all conflicts. | `UsersCommandDisabledUsersTests.MixedOutcomes_CountOnce_KeepAmbiguityAndMarkDomainOnlyPairs`, `UsersCommandDisabledUsersTests.MixedOutcomes_AmbiguousConflictIsExcludedFromDefaultCountOnce`, `UserMappingGeneratorTests.MixedSources_WriteOneMarkerPerConflictedSource_AndKeepOrdinaryDefaults` | ✅ |
+| AC-58 | Refuse unresolved references before any write. For each affected source require an explicit target or acknowledgement of the verified importer. Reject misplaced decisions, stale callers and choices that cannot be applied. | `UserMappingReaderTests.ReadAsync_RejectsMisplacedConflictDecisions`, `TieredImporterTests.IdentityConflict_StopsBeforeAnyWrites`, `TieredImporterTests.IdentityConflict_OnlyAffectedUsersRequireResolution`, `TieredImporterTests.IdentityConflict_RefusesWhenTheChoiceCannotBeHonored`, `TieredImporterTests.IdentityConflict_SavedMappingBlocksImportUntilAcknowledged` | ✅ |
 
 ### Edge Cases
 
@@ -1076,7 +1089,33 @@ private static readonly Dictionary<string, string> MatchFields = new()
 | Time-zone independent | Date and time without a zone `yyyy-MM-ddTHH:mm:ss`, fractional seconds allowed |
 | Missing or unknown | No value; `IS [NOT] NULL` only |
 
-`LIKE` on a date and time column is refused. Values compared with every other column type are stored as typed.
+`LIKE` on a date and time column is refused. A value compared with a number column must be a number whose meaning does not depend on the number format of the user who runs the export (#2029), whatever the regional settings of the machine that runs `data schema`:
+
+| Column type | Accepted form |
+|-------------|---------------|
+| Whole number (Integer), big whole number (BigInt) | An optional `-`, then ASCII digits: `1500`, `-3`, `'1500'` |
+| Decimal, floating point (Double), currency (Money) | The same, optionally followed by `.` and digits: `1500`, `-3`, `1.5`, `'-0.25'` |
+
+The only sign is `-`: a leading plus is refused, quoted or not. Every value of an `IN` list and both ends of a `BETWEEN` must have the accepted form, also under `NOT`. `IS [NOT] NULL` is accepted on every number column. An accepted value is stored as typed, without its quotes.
+
+| Refused on a number column | Why |
+|----------------------------|-----|
+| `'+5'`, `'5-'`, `'−5'` (U+2212) | A sign other than a leading `-` |
+| `'1,5'`, `'1,000.5'`, `'1 000'`, `'1_000'` | A decimal comma, separator or space. `IN (1,5)` is accepted: it is a list of two values |
+| `.5`, `'5.'` | No digits before or after the `.` |
+| `1.5`, `1.0`, `'1.000'` on a whole-number column | A decimal point |
+| `'1e5'`, `'$5'`, `'0x10'`, `'١٥'`, `'NaN'` | Anything other than ASCII digits |
+| `LIKE '15%'`, `NOT LIKE '15%'` | A text pattern |
+
+Unquoted `= 1,5` and `= 1 000` do not parse, and unquoted `+5`, `1e5` and `$5` are not supported literals on any column; these are refused before connecting. Values compared with any column that is neither a number nor a date and time column are stored as typed, so `'+5'`, `'1,5'` and `LIKE '15%'` remain accepted on a text column.
+
+**Limits.** The check looks only at how the value is written. It does not check the column's range or precision, so Dataverse can still refuse an accepted value, and it does not interpret a value by any locale. It does not promise the same rules as #1912; parity with it is left to future work.
+
+**Refusal.** The number check needs the column types, so it runs after the metadata read and before the schema generator starts, generation progress is reported or the schema file is written. The command exits 3 with `Validation.InvalidValue` for `--filter`. The message names the table, the column, its type in words (such as "currency") and the accepted form with an example. It repeats a refused value, but for `LIKE` or `NOT LIKE` it names the `LIKE` operator and not the pattern. One refused filter stops the command, even when the filters of earlier tables pass; no file is created and an existing one is left unchanged. If a table's columns cannot be read, the filter is not accepted either: the command fails with `Query.ExecutionFailed` (exit 2).
+
+**Recovery.** Rewrite the value in the accepted form and run the command again: `'1,5'` as `1.5` if a decimal was meant, `'1 000'` as `1000`, `'+5'` as `5`. Replace `LIKE` on a number column with a comparison, `IN` or `BETWEEN`.
+
+**Compatibility.** Before #2029, values on number columns were stored as typed and `LIKE` was accepted on them. The quoted forms in the table above, unquoted `.5` and `5.`, unquoted `1.5` and `1.0` on a whole-number column, and `LIKE` and `NOT LIKE` are therefore refused where they used to be accepted. The check does not change the XML stored for a filter that is still accepted.
 
 ---
 

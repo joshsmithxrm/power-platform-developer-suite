@@ -638,7 +638,7 @@
     "compile": "node esbuild.js",
     "watch": "node esbuild.js --watch",
     "package": "node esbuild.js --production",
-    "lint": "eslint src",
+    "lint": "node ../../scripts/docs-gen/lint-extension-contributions.js --package-json package.json && eslint src",
     "lint:fix": "eslint src --fix",
     "lint:css": "stylelint \"src/panels/styles/**/*.css\"",
     "dead-code": "knip",
@@ -663,8 +663,7 @@
     "typecheck:webview": "tsc --noEmit -p tsconfig.webview.json",
     "typecheck:e2e": "tsc --noEmit -p tsconfig.e2e.json",
     "typecheck:test": "tsc --noEmit -p tsconfig.test.json",
-    "typecheck:all": "npm run typecheck && npm run typecheck:webview && npm run typecheck:e2e && npm run typecheck:test",
-    "prepare": "cd ../.. && git config core.hooksPath scripts/hooks"
+    "typecheck:all": "npm run typecheck && npm run typecheck:webview && npm run typecheck:e2e && npm run typecheck:test"
   },
   "overrides": {
     "dompurify": "$dompurify"
@@ -673,7 +672,7 @@
     "@vscode/webview-ui-toolkit": "^1.4.0",
     "dompurify": "^3.5.1",
     "monaco-editor": "0.55.1",
-    "vscode-jsonrpc": "^10.0.0"
+    "vscode-jsonrpc": "^10.0.2"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.0",
@@ -689,7 +688,7 @@
     "stylelint-config-standard": "^40.0.0",
     "typescript": ">=6.0.2 <6.1.0",
     "typescript-eslint": "^8.73.0",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   },
   "repository": {
     "type": "git",

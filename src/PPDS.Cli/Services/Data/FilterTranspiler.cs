@@ -25,8 +25,9 @@ namespace PPDS.Cli.Services.Data;
 /// operators also match a row whose column is NULL, which SQL's never do.
 /// What a value means can depend on the type of its column, which only the table's metadata tells: after connecting
 /// and before the schema is generated or written, <see cref="CheckColumnsAsync"/> refuses a column the table does not
-/// have and a date and time value in any form other than the one its column's behaviour fixes. Values compared with
-/// every other column type are stored as typed.
+/// have, a date and time value in any form other than the one its column's behaviour fixes, and a value on a number
+/// column that is not a plain number in the invariant form (#2029). Values compared with every other column type are
+/// stored as typed.
 /// </remarks>
 public static class FilterTranspiler
 {
@@ -101,7 +102,7 @@ public static class FilterTranspiler
     /// <param name="entityFilters">The stored FetchXML filter of each table, from <see cref="TranspileToFetchXmlFilter"/>.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <exception cref="PpdsException">
-    /// A filter names a column the table does not have, or a value does not suit its date and time column
+    /// A filter names a column the table does not have, or a value does not suit its date and time or number column
     /// (<see cref="ErrorCodes.Validation.InvalidValue"/>); or the table's columns could not be read
     /// (<see cref="ErrorCodes.Query.ExecutionFailed"/>).
     /// </exception>
@@ -146,14 +147,17 @@ public static class FilterTranspiler
     /// seconds, without a zone.</item>
     /// <item>A behaviour that is missing or unknown: no value is admitted (null tests still are).</item>
     /// </list>
-    /// <c>LIKE</c> on a date and time column is refused. Values compared with every other column type are stored as
-    /// typed, with no date check.
+    /// <c>LIKE</c> on a date and time column is refused. A value compared with a whole-number (Integer, BigInt) column
+    /// must be ASCII digits with an optional minus sign; with a decimal, floating-point (Double) or currency (Money)
+    /// column, the same with an optional <c>.</c> and digits (#2029). <c>LIKE</c> on a number column is refused. Values
+    /// compared with every other column type are stored as typed.
     /// </summary>
     /// <param name="entityName">The table's logical name.</param>
     /// <param name="fetchXmlFilter">The stored FetchXML filter.</param>
     /// <param name="attributes">The table's columns.</param>
     /// <exception cref="PpdsException">
-    /// A column does not exist or a value does not suit its date and time column (<see cref="ErrorCodes.Validation.InvalidValue"/>).
+    /// A column does not exist or a value does not suit its date and time or number column
+    /// (<see cref="ErrorCodes.Validation.InvalidValue"/>).
     /// </exception>
     public static void CheckColumns(string entityName, string fetchXmlFilter, IEnumerable<AttributeMetadataDto> attributes)
     {
@@ -178,11 +182,17 @@ public static class FilterTranspiler
                     $"Use the column's logical name (ppds metadata attributes {entityName} lists them). {notWritten}");
             }
 
-            if (!attribute.AttributeType.Equals("DateTime", StringComparison.OrdinalIgnoreCase)
-                || op is "null" or "not-null")
+            if (op is "null" or "not-null")
+                continue;
+
+            if (NumberColumns.TryGetValue(attribute.AttributeType, out var number))
             {
+                CheckNumber(entityName, column, op, number, ValuesOf(condition), notWritten);
                 continue;
             }
+
+            if (!attribute.AttributeType.Equals("DateTime", StringComparison.OrdinalIgnoreCase))
+                continue;
 
             var (behaviour, form, example, pattern) = attribute.DateTimeBehavior switch
             {
@@ -214,11 +224,7 @@ public static class FilterTranspiler
                     $"Compare it with {form} instead, for example {column} >= {example}. {notWritten}");
             }
 
-            var values = condition.Attribute("value") is { } single
-                ? new[] { single.Value }
-                : condition.Elements("value").Select(v => v.Value).ToArray();
-
-            foreach (var value in values)
+            foreach (var value in ValuesOf(condition))
             {
                 var core = pattern == UtcDateTimePattern ? value.TrimEnd('Z') : value;
                 if (pattern.IsMatch(value)
@@ -233,6 +239,68 @@ public static class FilterTranspiler
                     $"'{value}', which is not {form}: Dataverse could read it in the time zone or culture of the user who " +
                     $"runs the export. Write {form}, for example {column} >= {example}. {notWritten}");
             }
+        }
+    }
+
+    /// <summary>A whole number: digits with an optional minus sign, ASCII digits only.</summary>
+    private static readonly Regex WholeNumberPattern = new(
+        @"^-?[0-9]+\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    /// <summary>A number in the invariant form: digits with an optional minus sign and an optional <c>.</c> and digits.</summary>
+    private static readonly Regex InvariantNumberPattern = new(
+        @"^-?[0-9]+(\.[0-9]+)?\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private sealed record NumberColumn(string Kind, Regex Pattern, string Form, string Example);
+
+    private const string WholeNumberForm =
+        "a whole number in digits, with an optional minus sign and no decimal point, space or separator";
+
+    private const string InvariantNumberForm =
+        "a number in digits, with an optional minus sign and an optional decimal point written as '.', " +
+        "and no space, thousands separator, exponent or currency symbol";
+
+    /// <summary>The number column types (#2029), by the attribute type name the metadata reports.</summary>
+    private static readonly Dictionary<string, NumberColumn> NumberColumns = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Integer"] = new("whole number", WholeNumberPattern, WholeNumberForm, "1500"),
+        ["BigInt"] = new("big whole number", WholeNumberPattern, WholeNumberForm, "1500"),
+        ["Decimal"] = new("decimal", InvariantNumberPattern, InvariantNumberForm, "1500.25"),
+        ["Double"] = new("floating point", InvariantNumberPattern, InvariantNumberForm, "1500.25"),
+        ["Money"] = new("currency", InvariantNumberPattern, InvariantNumberForm, "1500.25"),
+    };
+
+    private static string[] ValuesOf(XElement condition) =>
+        condition.Attribute("value") is { } single
+            ? new[] { single.Value }
+            : condition.Elements("value").Select(v => v.Value).ToArray();
+
+    /// <summary>
+    /// A value compared with a number column must be a number whose meaning does not depend on the number format of the
+    /// user who runs the export (#2029): ASCII digits with an optional minus sign, and for a decimal, floating-point or
+    /// currency column an optional <c>.</c> and digits. A whole-number column takes no decimal point. <c>LIKE</c> is
+    /// refused.
+    /// </summary>
+    private static void CheckNumber(
+        string entityName, string column, string op, NumberColumn number, string[] values, string notWritten)
+    {
+        if (op is "like" or "not-like")
+        {
+            throw new PpdsException(
+                ErrorCodes.Validation.InvalidValue,
+                $"The filter for '{entityName}' uses LIKE on the {number.Kind} column '{column}'. Compare it with " +
+                $"{number.Form} instead, for example {column} >= {number.Example}. {notWritten}");
+        }
+
+        foreach (var value in values)
+        {
+            if (number.Pattern.IsMatch(value))
+                continue;
+
+            throw new PpdsException(
+                ErrorCodes.Validation.InvalidValue,
+                $"The filter for '{entityName}' compares the {number.Kind} column '{column}' with '{value}', which is " +
+                $"not {number.Form}: Dataverse could read it in the number format of the user who runs the export, or " +
+                $"refuse it. Write {number.Form}, for example {column} = {number.Example}. {notWritten}");
         }
     }
 
