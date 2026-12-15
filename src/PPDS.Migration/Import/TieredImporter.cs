@@ -200,7 +200,7 @@ namespace PPDS.Migration.Import
             var disabledPluginSteps = await DisablePluginsForImportAsync(
                 data, options, progress, cancellationToken).ConfigureAwait(false);
 
-            // A completion callback may throw after cleanup. All three paths must
+            // A completion callback may throw after cleanup. All exit paths must
             // observe the same restoration attempt, including its warnings.
             Task? restoration = null;
             Task RestoreOnceAsync() => restoration ??=
@@ -210,6 +210,27 @@ namespace PPDS.Migration.Import
             var completedTiers = 0;
             PhaseResult? deferredResult = null;
             PhaseResult? relationshipResult = null;
+            var fileErrors = new List<MigrationError>();
+
+            ImportResult InterruptedResult(Exception exception, bool streamFailed)
+            {
+                // Recover the file errors when cancellation or a broken stream
+                // prevents the normal callback and phase result from reaching the caller.
+                if (fileErrors.Count > 0 && (streamFailed || exception is OperationCanceledException))
+                {
+                    foreach (var error in fileErrors)
+                        errors.Add(error);
+                    warnings.AddWarning(new ImportWarning
+                    {
+                        Code = "FILE_UPLOAD_FAILED",
+                        Message = $"File upload failed for {fileErrors.Count} file(s). Verify the target before retrying."
+                    });
+                }
+                return BuildFailureResult(
+                    completedTiers, entityResults, errors, warnings,
+                    entityResults.Sum(r => r.SuccessCount), data.TotalRecordCount, stopwatch.Elapsed,
+                    deferredResult, relationshipResult, exception, streamFailed, options, progress);
+            }
 
             try
             {
@@ -256,7 +277,7 @@ namespace PPDS.Migration.Import
                 if (_fileColumnProcessor != null && data.FileData.Count > 0)
                 {
                     context.OutputManager?.LogProgress("Starting file column upload phase");
-                    fileColumnResult = await _fileColumnProcessor.ProcessAsync(context, cancellationToken)
+                    fileColumnResult = await _fileColumnProcessor.ProcessAsync(context, fileErrors, cancellationToken)
                         .ConfigureAwait(false);
                 }
                 else
@@ -321,7 +342,16 @@ namespace PPDS.Migration.Import
                     stopwatch.Elapsed, phase1Duration, phase2Duration, phase4Duration,
                     options, progress);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (OperationCanceledException cancellation)
+            {
+                stopwatch.Stop();
+                await RestoreOnceAsync().ConfigureAwait(false);
+                // Do not write an error row for cancellation or replace the original exception.
+                if (progress is IProgress<ImportResult> receiver)
+                    TryNotify(() => receiver.Report(InterruptedResult(cancellation, streamFailed: false)));
+                throw;
+            }
+            catch (Exception ex)
             {
                 stopwatch.Stop();
                 _logger?.LogError(ex, "Import failed");
@@ -339,10 +369,7 @@ namespace PPDS.Migration.Import
                 // ProcessTiersAsync can fail after completed entities have reported success.
                 // Only those entity results are available when the tier total never returned.
                 var writeFailure = options.OutputManager?.IdentifyWriteFailure(ex);
-                var result = BuildFailureResult(
-                    completedTiers, entityResults, errors, warnings,
-                    entityResults.Sum(r => r.SuccessCount), data.TotalRecordCount, stopwatch.Elapsed,
-                    deferredResult, relationshipResult, ex, writeFailure != null, options, progress);
+                var result = InterruptedResult(ex, writeFailure != null);
                 if (writeFailure is { ErrorStream: true })
                 {
                     // Preserve the SDK callback exception and let the CLI retain the completed work.
@@ -353,7 +380,7 @@ namespace PPDS.Migration.Import
             }
             finally
             {
-                // Cancellation can skip both inline calls.
+                // Also restore if failure handling itself was interrupted.
                 await RestoreOnceAsync().ConfigureAwait(false);
             }
         }
@@ -848,7 +875,8 @@ namespace PPDS.Migration.Import
                 UnresolvedLookupsSkipped = CountUnresolvedLookupsSkipped(warnings),
                 Duration = duration,
                 EntityResults = entityResults.ToArray(),
-                Errors = streamFailed ? errors.ToArray() : errors.Append(exceptionError).ToArray(),
+                Errors = streamFailed || ex is OperationCanceledException
+                    ? errors.ToArray() : errors.Append(exceptionError).ToArray(),
                 PoolStatistics = TryGetPoolStatistics(),
                 Warnings = warnings.GetWarnings()
             };
@@ -868,6 +896,8 @@ namespace PPDS.Migration.Import
             }
 
             CaptureReportFailure();
+            if (ex is OperationCanceledException)
+                return result;
 
             // Keep the import failure separate from any failure delivering the report.
             // A throwing ErrorCallback still propagates to the SDK caller.

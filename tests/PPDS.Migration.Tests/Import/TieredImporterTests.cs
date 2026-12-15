@@ -52,6 +52,99 @@ public class TieredImporterTests
         Assert.Equal(finished, result.TiersProcessed);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CancellationAfterTier_ReportsSettledWorkAfterRestoration(bool brokenObserver)
+    {
+        SetupSchemaValidatorNoMismatches();
+        SetupBulkUpsertSuccess("account", 1);
+        var data = CreateMultiEntityMigrationData(new[] { "account", "contact" }.ToDictionary(
+            name => name, name => new List<Entity> { new(name, Guid.NewGuid()) }));
+        var schema = data.Schema.Entities.First(e => e.LogicalName == "account");
+        schema.DisablePlugins = true;
+        schema.ObjectTypeCode = 1;
+        var steps = new[] { Guid.NewGuid() };
+        _pluginStepManager.Setup(p => p.GetActivePluginStepsAsync(It.IsAny<IEnumerable<int>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(steps);
+        _pluginStepManager.Setup(p => p.EnablePluginStepsAsync(steps, CancellationToken.None))
+            .ThrowsAsync(new IOException("synthetic restoration failure"));
+        var progress = new Mock<IProgressReporter>();
+        using var cts = new CancellationTokenSource();
+        var cancellation = new OperationCanceledException(cts.Token);
+        progress.Setup(p => p.Report(It.Is<ProgressEventArgs>(e => e.Message != null && e.Message.StartsWith("Processing tier 1"))))
+            .Callback(() => cts.Cancel()).Throws(cancellation);
+        ImportResult? captured = null;
+        var receiver = progress.As<IProgress<ImportResult>>();
+        receiver.Setup(p => p.Report(It.IsAny<ImportResult>())).Callback<ImportResult>(receipt =>
+        {
+            captured = receipt;
+            if (brokenObserver) throw new IOException("observer unavailable");
+        });
+
+        var thrown = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _sut.ImportAsync(
+            data, CreateMultiTierPlan(["account"], ["contact"]), new ImportOptions(), progress.Object, cts.Token));
+
+        Assert.Same(cancellation, thrown);
+        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(steps, CancellationToken.None), Times.Once);
+        progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Never);
+        receiver.Verify(p => p.Report(It.IsAny<ImportResult>()), Times.Once);
+        Assert.NotNull(captured);
+        Assert.False(captured.Success);
+        Assert.Equal(1, captured.TiersProcessed);
+        Assert.Equal(1, captured.RecordsImported);
+        Assert.Empty(captured.Errors);
+        Assert.Contains(captured.Warnings, w => w.Code == ImportWarningCodes.PluginReenableFailed);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FailedErrorStream_RetainsFileUploadFailure(bool continueOnError)
+    {
+        SetupSchemaValidatorNoMismatches();
+        SetupBulkUpsertSuccess("account", 1);
+        var id = Guid.NewGuid();
+        var data = CreateMigrationData("account", [new Entity("account", id)]);
+        data.FileData = new Dictionary<string, IReadOnlyList<FileColumnData>>
+        {
+            ["account"] = [new FileColumnData { RecordId = id, FieldName = "attachment", FileName = "note.txt", Data = [42] }]
+        };
+        var client = new Mock<IPooledClient>();
+        client.Setup(c => c.ExecuteAsync(It.Is<OrganizationRequest>(q => q.RequestName == "InitializeFileBlocksUpload"),
+            It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("rejected file"));
+        _connectionPool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(),
+            It.IsAny<CancellationToken>())).ReturnsAsync(client.Object);
+        var importer = new TieredImporter(_connectionPool.Object, _bulkExecutor.Object, _dataReader.Object,
+            _graphBuilder.Object, _planBuilder.Object, _schemaValidator.Object, _deferredFieldProcessor,
+            _relationshipProcessor, _prober,
+            fileColumnProcessor: new FileColumnProcessor(new FileColumnTransferHelper(_connectionPool.Object)));
+        using var root = new TemporaryReportDirectory();
+        using var output = new ImportOutputManager(Path.Combine(root.Path, "run"), (writer, line) =>
+        {
+            if (line.StartsWith('{')) throw new IOException("private-output-path");
+            writer.WriteLine(line);
+        });
+        var options = new ImportOptions
+        {
+            OutputManager = output, ErrorCallback = output.LogError, ContinueOnError = continueOnError
+        };
+
+        var receipt = await ObserveReportFailureAsync(importer, data, CreateSingleTierPlan("account"),
+            options, true, new StringWriter());
+
+        client.Verify(c => c.ExecuteAsync(It.Is<OrganizationRequest>(q => q.RequestName == "InitializeFileBlocksUpload"),
+            It.IsAny<CancellationToken>()), Times.Once);
+        Assert.False(receipt.Success);
+        Assert.Equal(1, receipt.RecordsImported);
+        Assert.Contains(receipt.Warnings, w => w.Code == "REPORT_INCOMPLETE");
+        Assert.Contains(receipt.Warnings, w => w.Code == "FILE_UPLOAD_FAILED");
+        var failure = Assert.Single(receipt.Errors);
+        Assert.Equal(id, failure.RecordId);
+        Assert.Contains("rejected file", failure.Message);
+        Assert.False(File.Exists(output.SummaryPath));
+    }
+
     private sealed class TemporaryReportDirectory : IDisposable
     {
         private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("ppds-tiers-");

@@ -44,8 +44,16 @@ namespace PPDS.Migration.Import
         public string PhaseName => "File Column Upload";
 
         /// <inheritdoc />
-        public async Task<PhaseResult> ProcessAsync(
+        public Task<PhaseResult> ProcessAsync(
             ImportContext context,
+            CancellationToken cancellationToken) =>
+            ProcessAsync(context, new List<MigrationError>(), cancellationToken);
+
+        // The importer needs the settled errors even if a reporting callback
+        // interrupts this phase before it can return its PhaseResult.
+        internal async Task<PhaseResult> ProcessAsync(
+            ImportContext context,
+            List<MigrationError> errors,
             CancellationToken cancellationToken)
         {
             if (context.Data.FileData.Count == 0)
@@ -57,7 +65,6 @@ namespace PPDS.Migration.Import
             var stopwatch = Stopwatch.StartNew();
             var successCount = 0;
             var failureCount = 0;
-            var errors = new List<MigrationError>();
 
             context.Progress?.Report(new ProgressEventArgs
             {

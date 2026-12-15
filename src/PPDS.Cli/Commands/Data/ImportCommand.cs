@@ -248,7 +248,7 @@ public static class ImportCommand
 
         public ImportResult? Result { get; set; }
 
-        // A failed error stream can prevent ImportAsync from returning its result.
+        // Cancellation or a failed error stream can prevent ImportAsync from returning its result.
         void IProgress<ImportResult>.Report(ImportResult result) => Result = result;
 
         public bool HasOutcome => Result != null || _failure != null || _completion != null;
@@ -294,7 +294,7 @@ public static class ImportCommand
                 progress.Complete(completion);
         }
 
-        private string DescribeOutcome()
+        internal string DescribeOutcome(bool cancelled = false)
         {
             // Completion combines different phases. It cannot establish a total for all writes.
             var counts = Result is { RecordsImported: > 0 }
@@ -304,7 +304,8 @@ public static class ImportCommand
                 counts += $"Successful deferred updates: {Result.RecordsUpdated}. ";
             if (Result is { RelationshipsProcessed: > 0 })
                 counts += $"Association targets reported successful: {Result.RelationshipsProcessed}. ";
-            var failures = _failure != null || _completion is { Success: false } || Result is { Success: false }
+            var failures = _failure != null || _completion is { Success: false } ||
+                Result is { Errors.Count: > 0 } || (!cancelled && Result is { Success: false })
                 ? "Import reported errors. " : "";
             var entityFailures = Result?.EntityResults.Sum(entity => (long)entity.FailureCount);
             if (entityFailures > 0)
@@ -319,9 +320,12 @@ public static class ImportCommand
                 failures += $"Skipped unresolved lookups: {Result.UnresolvedLookupsSkipped}. ";
             if (Result?.Warnings.Any(w => w.Code == ImportWarningCodes.PluginReenableFailed) == true)
                 failures += "Some plugin steps may still be disabled. Check their state before retrying. ";
+            var fileFailure = Result?.Warnings.Any(w => w.Code == "FILE_UPLOAD_FAILED") == true;
+            if (fileFailure)
+                failures += "File upload failed. ";
             // Row rejections arrive in Complete, without a primary Error callback.
             // Preserve a representative reason if cleanup replaces the final event.
-            if (_failure == null && Result?.Errors.FirstOrDefault(e => !string.IsNullOrWhiteSpace(e.Message)) is { } error)
+            if (!fileFailure && _failure == null && Result?.Errors.FirstOrDefault(e => !string.IsNullOrWhiteSpace(e.Message)) is { } error)
             {
                 var sample = ConnectionStringRedactor.RedactExceptionMessage(error.Message)
                     .Replace('\r', ' ').Replace('\n', ' ');
@@ -351,13 +355,14 @@ public static class ImportCommand
         }
     }
 
-    internal static void ReportCancellation(IProgressReporter progress, bool reportsRequested, string cleanup = "")
+    internal static void ReportCancellation(IProgressReporter progress, bool reportsRequested, string cleanup = "",
+        string outcome = "")
     {
         var context = reportsRequested
             ? "Import cancelled by user. Reports may be incomplete and writes may have committed. " +
               "Check the target before retrying with a fresh report name."
             : "Import cancelled by user. Some writes may have committed. Check the target before retrying.";
-        progress.Error(new OperationCanceledException(), context + cleanup);
+        progress.Error(new OperationCanceledException(), outcome + context + cleanup);
     }
 
     private static async Task<int> ExecuteAsync(
@@ -389,6 +394,7 @@ public static class ImportCommand
         ServiceProvider? serviceProvider = null;
         ImportOutputManager? outputManager = null;
         Exception? failure = null;
+        var importReturned = false;
         Exception? reportCloseFailure;
         bool cleanupFailed;
 
@@ -472,6 +478,7 @@ public static class ImportCommand
                 reports,
                 cancellationToken);
 
+            importReturned = true;
             reports.Result = result;
             if (outputManager != null)
             {
@@ -511,7 +518,11 @@ public static class ImportCommand
         if (outputFormat != OutputFormat.Json && reports.Result is { } settled)
             WriteUnresolvedLookupWarnings(settled);
 
-        if (outputManager != null && reports.HasOutcome && (failure ?? reportCloseFailure) is { } reportFailure)
+        // A partial receipt from a cancelled import is distinct from cancellation
+        // while writing the summary after ImportAsync returned.
+        var cancelledDuringImport = failure is OperationCanceledException && !importReturned;
+        if (!cancelledDuringImport && outputManager != null && reports.HasOutcome &&
+            (failure ?? reportCloseFailure) is { } reportFailure)
         {
             reports.ReportFailure(reportFailure, cleanupFailed);
             return ExitCodes.Failure;
@@ -525,7 +536,8 @@ public static class ImportCommand
 
             if (failure is OperationCanceledException)
             {
-                ReportCancellation(progressReporter, errorReport != null, cleanup);
+                ReportCancellation(progressReporter, errorReport != null, cleanup,
+                    reports.Result == null ? "" : reports.DescribeOutcome(cancelled: true));
             }
             else if (failure is SchemaMismatchException && outputFormat != OutputFormat.Json)
             {

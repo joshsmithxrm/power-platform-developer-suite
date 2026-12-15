@@ -23,8 +23,8 @@ public sealed class ImportCommandOutcomeTests : IDisposable
 
     public enum Scenario
     {
-        Success, Rejected, Partial, Invalid, SchemaMismatch, Cancelled, CancelledAfterWrite,
-        OccupiedReport, LateSummaryConflict, RejectedWithConflict, StreamFailure, CancelledSummary
+        Success, Rejected, Partial, Invalid, SchemaMismatch, Cancelled, CancelledAfterWrite, CancelledWithReceipt,
+        FileReportFailure, OccupiedReport, LateSummaryConflict, RejectedWithConflict, StreamFailure, CancelledSummary
     }
 
     public static IEnumerable<object[]> Outcomes()
@@ -34,7 +34,7 @@ public sealed class ImportCommandOutcomeTests : IDisposable
         foreach (var json in new[] { false, true })
         foreach (var cleanupFails in new[] { false, true })
         {
-            if (!report && scenario is Scenario.OccupiedReport or Scenario.LateSummaryConflict
+            if (!report && scenario is Scenario.FileReportFailure or Scenario.OccupiedReport or Scenario.LateSummaryConflict
                 or Scenario.RejectedWithConflict or Scenario.StreamFailure or Scenario.CancelledSummary)
                 continue;
 
@@ -86,6 +86,26 @@ public sealed class ImportCommandOutcomeTests : IDisposable
                 if (scenario == Scenario.CancelledAfterWrite)
                     throw new OperationCanceledException();
 
+                if (scenario == Scenario.CancelledWithReceipt)
+                {
+                    ((IProgress<ImportResult>)progress).Report(new ImportResult
+                    {
+                        Success = false, RecordsImported = 1, TiersProcessed = 1,
+                        Warnings = [new ImportWarning { Code = ImportWarningCodes.PluginReenableFailed }]
+                    });
+                    throw new OperationCanceledException();
+                }
+                if (scenario == Scenario.FileReportFailure)
+                {
+                    progress.Error(new IOException("failed report"), "Import failed");
+                    ((IProgress<ImportResult>)progress).Report(new ImportResult
+                    {
+                        Success = false, RecordsImported = 1,
+                        Errors = [new MigrationError { Message = "private upload details" }],
+                        Warnings = [new ImportWarning { Code = "FILE_UPLOAD_FAILED" }]
+                    });
+                    throw new IOException("failed report");
+                }
                 var result = FinishImport(progress, scenario, paths.SummaryPath);
                 foreach (var error in result.Errors)
                     options.ErrorCallback?.Invoke(error);
@@ -165,11 +185,22 @@ public sealed class ImportCommandOutcomeTests : IDisposable
             Assert.Contains(nameof(ImportCommandOutcomeTests), text);
         }
         if (scenario == Scenario.SchemaMismatch) Assert.Contains("account.address", text);
-        if (scenario is Scenario.Cancelled or Scenario.CancelledAfterWrite)
+        if (scenario is Scenario.Cancelled or Scenario.CancelledAfterWrite or Scenario.CancelledWithReceipt)
         {
             Assert.Contains("cancelled by user", text);
             Assert.Contains("writes may have committed", text);
             Assert.Contains("Check the target before retrying", text);
+        }
+        if (scenario == Scenario.CancelledWithReceipt)
+        {
+            Assert.Contains("plugin steps may still be disabled", text);
+            Assert.DoesNotContain("report finalization was cancelled", text);
+            Assert.DoesNotContain("Import reported errors", text);
+        }
+        if (scenario == Scenario.FileReportFailure)
+        {
+            Assert.Contains("File upload failed", text);
+            Assert.DoesNotContain("private upload details", text);
         }
         if (scenario == Scenario.CancelledSummary) Assert.Contains("report finalization was cancelled", text);
         if (scenario is Scenario.Partial or Scenario.StreamFailure)
@@ -183,7 +214,7 @@ public sealed class ImportCommandOutcomeTests : IDisposable
         {
             Assert.Contains("Reported imported record count so far: 1", text);
             Assert.Contains("Check the target before retrying", text);
-            Assert.Equal(scenario is Scenario.StreamFailure or Scenario.LateSummaryConflict
+            Assert.Equal(scenario is Scenario.StreamFailure or Scenario.FileReportFailure or Scenario.LateSummaryConflict
                 or Scenario.RejectedWithConflict or Scenario.CancelledSummary,
                 text.Contains("Report output is incomplete"));
             if (scenario is Scenario.Rejected or Scenario.RejectedWithConflict)
@@ -242,7 +273,7 @@ public sealed class ImportCommandOutcomeTests : IDisposable
         var streams = report && scenario is not (Scenario.Invalid or Scenario.SchemaMismatch or Scenario.Cancelled or Scenario.OccupiedReport);
         Assert.Equal(streams, File.Exists(paths.ProgressPath));
         Assert.Equal(streams, File.Exists(paths.ErrorsPath));
-        Assert.Equal(report && scenario is not (Scenario.Invalid or Scenario.SchemaMismatch or Scenario.Cancelled or Scenario.CancelledAfterWrite or Scenario.StreamFailure or Scenario.CancelledSummary),
+        Assert.Equal(report && scenario is not (Scenario.Invalid or Scenario.SchemaMismatch or Scenario.Cancelled or Scenario.CancelledAfterWrite or Scenario.CancelledWithReceipt or Scenario.FileReportFailure or Scenario.StreamFailure or Scenario.CancelledSummary),
             File.Exists(paths.SummaryPath));
         if (scenario == Scenario.OccupiedReport) Assert.Equal("original", File.ReadAllText(paths.SummaryPath));
         if (scenario is Scenario.LateSummaryConflict or Scenario.RejectedWithConflict)
