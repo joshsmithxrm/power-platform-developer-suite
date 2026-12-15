@@ -7,6 +7,25 @@ namespace PPDS.Migration.Tests.Formats;
 
 public class UserMappingReaderTests
 {
+    [Theory]
+    [InlineData("")]
+    [InlineData("<identityConflict/>")]
+    [InlineData("<identityConflict sourceId='bad'/>")]
+    [InlineData("<identityConflict sourceId='00000000-0000-0000-0000-000000000000'/>")]
+    [InlineData("<identityConflict sourceId='{0}' useCurrentUser='yes'/>")]
+    [InlineData("<identityConflict sourceId='{0}'/><identityConflict sourceId='{0}'/>")]
+    [InlineData("<identityConflict sourceId='{0}'/><mapping sourceId='{0}' targetId='00000000-0000-0000-0000-000000000000'/>")]
+    [InlineData("<identityConflict sourceId='{0}' useCurrentUser='true'/><mapping sourceId='{0}' targetId='{1}'/>")]
+    [InlineData("<identityConflict sourceId='{0}'/><mapping sourceId='{0}' targetId='{1}'/><mapping sourceId='{0}' targetId='{2}'/>")]
+    public async Task IdentityConflict_RejectsMissingOrContradictoryDecisions(string elements)
+    {
+        var sourceId = Guid.NewGuid();
+        var xml = $"<mappings identityConflictCount='1' identityConflictSources='{sourceId}'>" +
+            string.Format(elements, sourceId, Guid.NewGuid(), Guid.NewGuid()) + "</mappings>";
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(xml));
+        await Assert.ThrowsAsync<InvalidDataException>(() => new UserMappingReader().ReadAsync(stream));
+    }
+
     [Fact]
     public async Task ReadAsync_ParsesUserMappings()
     {

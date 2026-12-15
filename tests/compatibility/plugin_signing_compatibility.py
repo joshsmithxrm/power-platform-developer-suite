@@ -366,7 +366,9 @@ def environment(plan, temporary, *, build=False, nuget=False, native=False):
                       NUGET_PACKAGES=str(temporary / "packages"),
                       DOTNET_CLI_TELEMETRY_OPTOUT="1", DOTNET_NOLOGO="1",
                       DOTNET_SKIP_FIRST_TIME_EXPERIENCE="1",
-                      DOTNET_GENERATE_ASPNET_CERTIFICATE="false")
+                      DOTNET_GENERATE_ASPNET_CERTIFICATE="false",
+                      # First use otherwise adds the temporary home's tools folder to the real user PATH.
+                      DOTNET_ADD_GLOBAL_TOOLS_TO_PATH="0")
         result["PATH"] = ";".join(dict.fromkeys(str(PureWindowsPath(tool["path"]).parent)
                                                 for tool in plan["tools"].values()))
     if nuget:

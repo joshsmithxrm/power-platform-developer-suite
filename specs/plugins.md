@@ -901,7 +901,7 @@ ppds plugins register assembly <path.dll> [--solution <name>]
 ppds plugins register package <path.nupkg> [--solution <name>]
 ppds plugins register type <assembly-id> <type-name> [--solution <name>]
 ppds plugins register step <event-handler-id> <message> <entity> <stage> [--event-handler-type pluginType|serviceEndpoint] [--mode] [--rank] [--filtering] [--config] [--secure-config]
-ppds plugins register image <step-id> <name> <image-type> [--attributes] [--entity-alias]
+ppds plugins register image <step-name-or-id> <name> <image-type> [--attributes] [--entity-alias]
 ```
 
 ### ppds plugins get
@@ -983,6 +983,27 @@ Toggles step enabled state.
 ppds plugins enable <step-name-or-id>
 ppds plugins disable <step-name-or-id>
 ```
+
+### Step and image names
+
+Every command that takes a step or an image by name (`get step`, `get image`, `update step`, `update image`,
+`unregister step`, `unregister image`, `enable`, `disable`, and the step of `register image`) also takes its id,
+and resolves a name through `IPluginRegistrationService`. A name is matched by Dataverse with an `Equal`
+condition on `name`; PPDS compares nothing itself, so case, accents and trailing spaces follow the
+environment's comparison rules (usually all ignored), and there is no partial match. One page of matches is
+read. A name that matches exactly one record selects it; a name that matches none is not found (exit 6).
+A name that matches more than one record is never resolved to the first: the command selects none, changes
+nothing and fails with `Validation.InvalidValue` (exit 3). The message lists up to 20 candidate ids, sorted,
+with each step's message, table and plugin type, or each image's parent step name and id, then how many
+others there are ("more than" when Dataverse reports more matches than the page read), so the user can retry
+with an id. The exception's `Context` carries `candidateIds` (the listed ids), `matchCount` and `moreMatches`;
+the MCP error result exposes it as `context`, while the CLI's JSON error envelope has no context field. An
+argument shaped like an id is always taken as an id. `ppds_plugins_get` applies the same rule. The daemon's step and image methods, the extension's Plugins panel and the TUI select
+by id only.
+
+| ID | Criterion | Test | Status |
+|----|-----------|------|--------|
+| AC-141 | A step or image name that matches more than one record is refused with `Validation.InvalidValue` (exit 3) and up to 20 candidate ids (and parent step for images; the rest counted, "more than" past one page; ids also in `Context`) by `get`, `update`, `unregister`, `enable`, `disable` and `register image`, before any write; one match acts on that record, none is not found (exit 6); the name lookup sends one `Equal` condition with no row limit; the daemon methods take ids only; `ppds_plugins_get` refuses the same way (#1714). | `StepImageNameResolutionTests` (each command with two, one and no matches, and `register image` with a step id); `PluginRegistrationServiceTests.GetStepByNameOrIdAsync_NameMatchingTwoSteps_IsRefusedWithEveryCandidateId`, `GetStepByNameOrIdAsync_NameLookup_SendsOneExactNameConditionWithoutRowLimit`, `GetStepByNameAsync_NameMatchingTwoSteps_IsRefusedWithEveryCandidateId`, `GetImageByNameOrIdAsync_NameMatchingImagesOnTwoSteps_IsRefusedWithIdsAndParentSteps`, `GetImageByNameOrIdAsync_NamesDifferingOnlyByCase_AreBothCandidates`, `GetImageByNameOrIdAsync_ById_IsNotSubjectToTheNameRule`, `GetImageByNameOrIdAsync_ManyMatches_ListsTwentyAndCountsTheRest`, `GetImageByNameOrIdAsync_FullPageWithMoreRecords_DoesNotStateATotal`; `PluginReconciliationWriteTests.Rpc_StepOrImageName_IsRejectedBeforeAnyLookupOrWrite`; `PluginsGetToolTests` (step and image by name with two, one and no matches; through the tool, the structured error with `context.candidateIds`) | Passed offline; live behaviour unobserved |
 
 ---
 

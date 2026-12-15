@@ -26,10 +26,10 @@ public static class CsvMappingSchema
     public const string CurrentVersion = "1.0";
 
     /// <summary>
-    /// URL to the published JSON Schema for validation.
+    /// URL to the published JSON Schema for validation, for the major of <see cref="CurrentVersion"/>
+    /// (see <see cref="PPDS.Cli.Infrastructure.PublishedSchemas"/>).
     /// </summary>
-    public const string SchemaUrl =
-        "https://raw.githubusercontent.com/joshsmithxrm/power-platform-developer-suite/main/schemas/csv-mapping.schema.json";
+    public const string SchemaUrl = PPDS.Cli.Infrastructure.PublishedSchemas.CsvMappingV1Url;
 
     /// <summary>
     /// Checks if a mapping file version is compatible with this CLI version.

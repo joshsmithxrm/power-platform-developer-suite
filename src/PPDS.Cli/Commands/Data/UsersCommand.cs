@@ -182,8 +182,8 @@ public static class UsersCommand
 
     /// <summary>
     /// Prints the result, writes the mapping file (unless <c>--analyze</c>) and returns the exit code:
-    /// <see cref="ExitCodes.PartialSuccess"/> when any source user matched more than one target user (#2019), the
-    /// mapping file still holding the users that matched exactly once; otherwise <see cref="ExitCodes.Success"/>.
+    /// <see cref="ExitCodes.PartialSuccess"/> for ambiguous matches or conflicting identities,
+    /// otherwise <see cref="ExitCodes.Success"/>. The file contains only accepted matches.
     /// </summary>
     internal static async Task<int> ReportResultAsync(
         IUserMappingGenerator generator,
@@ -194,7 +194,7 @@ public static class UsersCommand
         IOutputWriter writer,
         CancellationToken cancellationToken)
     {
-        var ambiguity = CreateAmbiguityError(result);
+        var error = CreateMappingError(result);
 
         if (outputFormat == OutputFormat.Json)
         {
@@ -203,7 +203,7 @@ public static class UsersCommand
             {
                 await generator.WriteAsync(result, outputPath, cancellationToken);
             }
-            OutputJson(result, analyzeOnly, outputPath, ambiguity);
+            OutputJson(result, analyzeOnly, outputPath, error);
         }
         else
         {
@@ -214,7 +214,7 @@ public static class UsersCommand
                 Console.Error.WriteLine($"  Writing mapping file: {outputPath}");
                 await generator.WriteAsync(result, outputPath, cancellationToken);
                 Console.Error.WriteLine();
-                if (ambiguity == null)
+                if (error == null)
                 {
                     Console.ForegroundColor = ConsoleColor.Green;
                     Console.Error.WriteLine($"  Success: Generated {result.Mappings.Count} user mappings");
@@ -223,13 +223,15 @@ public static class UsersCommand
                 {
                     Console.ForegroundColor = ConsoleColor.Yellow;
                     Console.Error.WriteLine(
-                        $"  Generated {result.Mappings.Count} user mappings; {result.AmbiguousUsers.Count} ambiguous user(s) not mapped");
+                        $"  Generated {result.Mappings.Count} user mappings. {result.NotMappedCount} source user(s) have no mapping.");
                 }
                 Console.ResetColor();
                 Console.Error.WriteLine();
-                Console.Error.WriteLine(ambiguity == null
-                    ? "  Usage:"
-                    : "  Usage, once the ambiguous users are mapped in the file (until then their records go to the user who runs the import):");
+                Console.Error.WriteLine(result.IdentityConflicts.Count > 0
+                    ? "  Usage after resolving the identity conflicts and reviewing any other missing mappings:"
+                    : error == null
+                        ? "  Usage:"
+                        : "  Usage, once the ambiguous users are mapped in the file (until then their records go to the user who runs the import):");
                 Console.Error.WriteLine($"    ppds data import --data <file> --user-mapping \"{outputPath}\"");
             }
             else
@@ -240,14 +242,33 @@ public static class UsersCommand
                 Console.ResetColor();
             }
 
-            if (ambiguity != null)
+            if (error != null)
             {
                 Console.Error.WriteLine();
-                writer.WriteError(ExceptionMapper.Map(ambiguity));
+                writer.WriteError(ExceptionMapper.Map(error));
             }
         }
 
-        return ambiguity == null ? ExitCodes.Success : ExitCodes.PartialSuccess;
+        return error == null ? ExitCodes.Success : ExitCodes.PartialSuccess;
+    }
+
+    private static PpdsException? CreateMappingError(UserMappingResult result)
+    {
+        var ambiguity = CreateAmbiguityError(result);
+        if (result.IdentityConflicts.Count == 0)
+        {
+            return ambiguity;
+        }
+
+        var message = $"Identity conflicts: {result.IdentityConflicts.Count} ({result.AmbiguousIdentityConflictCount} also ambiguous, counted once in the total without mappings). " +
+            "The domain names match but the users have different Entra object IDs. " +
+            "For each conflict, add an explicit mapping <mapping sourceId=\"…\" targetId=\"…\" /> for the intended target " +
+            "or set useCurrentUser=\"true\" on that source's <identityConflict> entry to acknowledge fallback to the importing user. " +
+            "Older importers ignore conflict markers. Use this version or later. Regenerate older mapping files.";
+        // Preserve the duplicate code and candidate context when both conditions occur.
+        return ambiguity == null
+            ? new PpdsException(ErrorCodes.Operation.PartialFailure, message)
+            : new PpdsException(ambiguity.ErrorCode, $"{ambiguity.UserMessage} {message}", ambiguity.Context!);
     }
 
     /// <summary>
@@ -268,11 +289,15 @@ public static class UsersCommand
             ? $" and {result.AmbiguousUsers.Count - maxNamed} more"
             : "";
 
+        var guidance = result.IdentityConflicts.Count == 0
+            ? "If you import with this mapping file as it is, their records are assigned to the user who runs the import. " +
+              "Add a mapping for each to the mapping file by hand, or leave only one matching target user enabled and run the command again."
+            : result.AmbiguousIdentityConflictCount == result.AmbiguousUsers.Count
+                ? "Each of these sources also has an identity conflict. Resolve it before importing."
+                : "After identity conflicts are resolved, ambiguous users without a conflict default to the importing user unless explicitly mapped.";
         var message =
             $"{result.AmbiguousUsers.Count} source user(s) match more than one enabled target user and were left unmapped: " +
-            $"{named}{more}. If you import with this mapping file as it is, their records are assigned to the user " +
-            "who runs the import. Add a mapping for each to the mapping file by hand, or leave only one matching " +
-            "target user enabled and run the command again.";
+            $"{named}{more}. {guidance}";
 
         var context = new Dictionary<string, object>
         {
@@ -289,33 +314,43 @@ public static class UsersCommand
         return new PpdsException(ErrorCodes.Operation.Duplicate, message, context);
     }
 
+    private static string DescribeDomain(UserInfo user)
+        => string.IsNullOrWhiteSpace(user.DomainName) ? "no domain" : user.DomainName;
+
     private static string DescribeUser(UserInfo user)
-        => $"{user.FullName} ({user.DomainName ?? "no domain"})";
+        => $"{user.FullName} ({DescribeDomain(user)})";
 
     private static string DescribeCandidate(UserInfo user)
-        => $"{user.FullName} ({user.DomainName ?? "no domain"}, business unit: {user.BusinessUnitName ?? "unknown"})";
+        => $"{user.FullName} ({DescribeDomain(user)}, business unit: {user.BusinessUnitName ?? "unknown"})";
 
     private static string DescribeMatchedBy(string matchedBy)
         => matchedBy == "AadObjectId" ? "Entra object id" : "domain name";
 
     /// <summary>
-    /// What became of each disabled source user (#2035): <c>mapped</c> (with its target user), <c>ambiguous</c> or
-    /// <c>unmapped</c>, in the order of <see cref="UserMappingResult.DisabledSourceUsers"/>.
+    /// Reports the outcome of each disabled source user. Only a mapped user has a target.
     /// </summary>
     private static List<(UserInfo Source, string Status, UserInfo? Target)> DisabledOutcomes(UserMappingResult result)
     {
-        var targets = new Dictionary<Guid, UserInfo>();
-        foreach (var m in result.Mappings)
+        var outcomes = new Dictionary<Guid, (string Status, UserInfo? Target)>();
+        foreach (var match in result.Mappings)
         {
-            targets[m.Source.SystemUserId] = m.Target;
+            outcomes[match.Source.SystemUserId] = ("mapped", match.Target);
         }
-        var ambiguous = new HashSet<Guid>(result.AmbiguousUsers.Select(a => a.Source.SystemUserId));
+        foreach (var ambiguity in result.AmbiguousUsers)
+        {
+            outcomes[ambiguity.Source.SystemUserId] = ("ambiguous", null);
+        }
+        foreach (var conflict in result.IdentityConflicts)
+        {
+            // Keep the ambiguous status when both apply. Report the conflict separately.
+            outcomes.TryAdd(conflict.Source.SystemUserId, ("identityConflict", null));
+        }
 
-        return result.DisabledSourceUsers
-            .Select<UserInfo, (UserInfo Source, string Status, UserInfo? Target)>(u => targets.TryGetValue(u.SystemUserId, out var target)
-                ? (u, "mapped", target)
-                : (u, ambiguous.Contains(u.SystemUserId) ? "ambiguous" : "unmapped", null))
-            .ToList();
+        return result.DisabledSourceUsers.Select(user =>
+        {
+            var (status, target) = outcomes.GetValueOrDefault(user.SystemUserId, ("unmapped", null));
+            return (user, status, target);
+        }).ToList();
     }
 
     private static int CountDisabled(IEnumerable<UserInfo> users) => users.Count(u => u.IsDisabled);
@@ -355,18 +390,48 @@ public static class UsersCommand
         }
         Console.Error.WriteLine();
 
-        // Say what data import does with the users this mapping leaves out (#2035).
-        var notMapped = result.UnmappedUsers.Count + result.AmbiguousUsers.Count;
-        if (notMapped > 0)
+        if (result.IdentityConflicts.Count > 0)
         {
+            Console.Error.WriteLine($"    Identity conflicts (not mapped): {result.IdentityConflicts.Count}");
+            Console.Error.WriteLine($"      Disabled in source: {CountDisabled(result.IdentityConflicts.Select(c => c.Source))}");
+            Console.Error.WriteLine("  These users share a domain name but have different Entra object IDs:");
+            foreach (var conflict in result.IdentityConflicts)
+            {
+                Console.Error.WriteLine($"    Source: {DescribeUser(conflict.Source)}");
+                foreach (var candidate in conflict.ConflictingCandidates)
+                {
+                    Console.Error.WriteLine($"    Conflicting candidate: {DescribeUser(candidate)}");
+                }
+            }
+            Console.Error.WriteLine();
+        }
+
+        if (result.NotMappedCount > 0)
+        {
+            var conflicts = result.IdentityConflicts.Count == 0
+                ? ""
+                : $", {result.IdentityConflicts.Count} identity conflicts, {result.AmbiguousIdentityConflictCount} also ambiguous";
             Console.ForegroundColor = ConsoleColor.Yellow;
             Console.Error.WriteLine(
-                $"  {notMapped} source user(s) have no mapping ({result.UnmappedUsers.Count} unmapped, {result.AmbiguousUsers.Count} ambiguous).");
+                $"  {result.NotMappedCount} source user(s) have no mapping ({result.UnmappedUsers.Count} unmapped, {result.AmbiguousUsers.Count} ambiguous{conflicts}).");
             Console.ResetColor();
-            Console.Error.WriteLine(
-                "  The mapping file sets useCurrentUserAsDefault=\"true\", so data import --user-mapping assigns their");
-            Console.Error.WriteLine(
-                "  references in imported records (owner and other user lookups) to the user who runs the import.");
+            if (result.NotMappedCount > result.IdentityConflicts.Count)
+            {
+                Console.Error.WriteLine(
+                    "  For unmapped users with no identity conflict, the file sets useCurrentUserAsDefault=\"true\", so data import --user-mapping assigns their");
+                Console.Error.WriteLine(
+                    "  references in imported records (owner and other user lookups) to the user who runs the import.");
+            }
+            Console.Error.WriteLine();
+        }
+
+        if (result.MatchedByDomain > 0)
+        {
+            Console.Error.WriteLine("  Domain-only matches (an Entra object ID is missing on one or both sides). Verify these identities before import:");
+            foreach (var match in result.Mappings.Where(m => m.MatchedBy == "DomainName"))
+            {
+                Console.Error.WriteLine($"    {DescribeUser(match.Source)} -> {DescribeUser(match.Target)}");
+            }
             Console.Error.WriteLine();
         }
 
@@ -406,6 +471,7 @@ public static class UsersCommand
                 {
                     "mapped" => $"mapped to {DescribeUser(target!)}",
                     "ambiguous" => "not mapped (matches more than one target user)",
+                    "identityConflict" => "not mapped (different Entra object IDs)",
                     _ => "not mapped (no enabled target user matches)"
                 };
                 Console.Error.WriteLine($"    {DescribeUser(user)}: {outcome}");
@@ -432,8 +498,12 @@ public static class UsersCommand
         }
     }
 
-    private static void OutputJson(UserMappingResult result, bool analyzeOnly, string outputPath, PpdsException? ambiguity)
+    private static void OutputJson(UserMappingResult result, bool analyzeOnly, string outputPath, PpdsException? error)
     {
+        var ambiguousIds = result.AmbiguousUsers.Select(a => a.Source.SystemUserId).ToHashSet();
+        var conflictIds = result.IdentityConflicts.Select(c => c.Source.SystemUserId).ToHashSet();
+        static object Candidate(UserInfo user) => new { id = user.SystemUserId, name = user.FullName, domain = user.DomainName };
+
         var output = new
         {
             sourceUserCount = result.SourceUserCount,
@@ -442,9 +512,23 @@ public static class UsersCommand
             matchedByAadId = result.MatchedByAadId,
             matchedByDomain = result.MatchedByDomain,
             unmappedCount = result.UnmappedUsers.Count,
-            // #2035: source users with no mapping (unmapped plus ambiguous); data import --user-mapping with the
-            // generated file assigns their references to the user who runs the import.
-            notMappedCount = result.UnmappedUsers.Count + result.AmbiguousUsers.Count,
+            notMappedCount = result.NotMappedCount,
+            identityConflictCount = result.IdentityConflicts.Count,
+            ambiguousIdentityConflictCount = result.AmbiguousIdentityConflictCount,
+            identityConflicts = result.IdentityConflicts.Select(c => new
+            {
+                id = c.Source.SystemUserId,
+                name = c.Source.FullName,
+                domain = c.Source.DomainName,
+                isDisabled = c.Source.IsDisabled,
+                isAmbiguous = ambiguousIds.Contains(c.Source.SystemUserId),
+                candidate = !ambiguousIds.Contains(c.Source.SystemUserId) && c.ConflictingCandidates.Count == 1
+                    ? Candidate(c.ConflictingCandidates[0])
+                    : null,
+                conflictingCandidates = c.ConflictingCandidates.Select(Candidate)
+            }),
+            useCurrentUserAsDefault = true,
+            identityConflictsRequireAcknowledgementForFallback = result.IdentityConflicts.Count > 0,
             disabledSourceUserCount = result.DisabledSourceUsers.Count,
             disabledSourceUsers = DisabledOutcomes(result).Select(o => new
             {
@@ -452,6 +536,7 @@ public static class UsersCommand
                 name = o.Source.FullName,
                 domain = o.Source.DomainName,
                 status = o.Status,
+                identityConflict = conflictIds.Contains(o.Source.SystemUserId),
                 targetId = o.Target?.SystemUserId,
                 targetName = o.Target?.FullName
             }),
@@ -463,7 +548,8 @@ public static class UsersCommand
                 sourceName = m.Source.FullName,
                 targetId = m.Target.SystemUserId,
                 targetName = m.Target.FullName,
-                matchedBy = m.MatchedBy
+                matchedBy = m.MatchedBy,
+                domainOnly = m.MatchedBy == "DomainName"
             }),
             unmappedUsers = result.UnmappedUsers.Select(u => new
             {
@@ -479,6 +565,7 @@ public static class UsersCommand
                 name = a.Source.FullName,
                 domain = a.Source.DomainName,
                 matchedBy = a.MatchedBy,
+                identityConflict = conflictIds.Contains(a.Source.SystemUserId),
                 candidates = a.Candidates.Select(c => new
                 {
                     id = c.SystemUserId,
@@ -488,9 +575,9 @@ public static class UsersCommand
                     businessUnit = c.BusinessUnitName
                 })
             }),
-            error = ambiguity == null
+            error = error == null
                 ? null
-                : new { code = ambiguity.ErrorCode, message = ambiguity.UserMessage }
+                : new { code = error.ErrorCode, message = error.UserMessage }
         };
 
         var jsonOutput = System.Text.Json.JsonSerializer.Serialize(output, new System.Text.Json.JsonSerializerOptions

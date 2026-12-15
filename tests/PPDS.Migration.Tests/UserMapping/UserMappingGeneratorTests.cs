@@ -18,6 +18,234 @@ namespace PPDS.Migration.Tests.UserMapping;
 [Trait("Category", "Unit")]
 public class UserMappingGeneratorTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReusedDomain_DifferentNonemptyEntraIds_NoWrongAssignment(bool disabled)
+    {
+        var a = Guid.NewGuid();
+        var b = Guid.NewGuid();
+        var source = NewUser(Guid.NewGuid(), " reused@example.test ", "First person", a, isDisabled: disabled);
+        var former = NewUser(Guid.NewGuid(), "reused@example.test", "Former holder", a, isDisabled: true);
+        var next = NewUser(Guid.NewGuid(), "REUSED@example.test", "Different person", b);
+        var generator = new UserMappingGenerator();
+        var result = await generator.GenerateAsync(
+            UserDirectory(new List<QueryExpression>(), source).Object,
+            UserDirectory(new List<QueryExpression>(), former, next).Object);
+        result.SourceUserCount.Should().Be(1);
+        result.TargetUserCount.Should().Be(1);
+        var conflict = Assert.Single(result.IdentityConflicts);
+        Assert.Equal(source.Id, conflict.Source.SystemUserId);
+        Assert.Equal(disabled, conflict.Source.IsDisabled);
+        Assert.Equal(next.Id, Assert.Single(conflict.ConflictingCandidates).SystemUserId);
+        Assert.Equal(1, result.NotMappedCount);
+        Assert.Empty(result.UnmappedUsers);
+        Assert.Empty(result.AmbiguousUsers);
+        Assert.Empty(result.Mappings);
+
+        var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"ppds-usermap-{Guid.NewGuid():N}.xml");
+        try
+        {
+            await generator.WriteAsync(result, path);
+            var xml = System.Xml.Linq.XDocument.Load(path);
+            Assert.Empty(xml.Root!.Elements("mapping"));
+            Assert.Equal("1", (string?)xml.Root.Attribute("identityConflictCount"));
+            var marker = Assert.Single(xml.Root.Elements("identityConflict"));
+            Assert.Equal(source.Id.ToString(), (string?)marker.Attribute("sourceId"));
+            var reloaded = await new PPDS.Migration.Formats.UserMappingReader().ReadAsync(path);
+            reloaded.DefaultUserId = Guid.NewGuid();
+            Assert.False(reloaded.TryGetMappedUserId(source.Id, out _));
+            Assert.Contains("Not mapped: 1", xml.ToString());
+        }
+        finally
+        {
+            System.IO.File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, false)]
+    [InlineData(true, true, true)]
+    [InlineData(false, false, true)]
+    public async Task ReusedDomain_OneMissingEntraId_MatchesUniqueDomain(bool disabled, bool sourceMissing, bool zero)
+    {
+        Guid? missing = zero ? Guid.Empty : null;
+        var source = NewUser(Guid.NewGuid(), " reused@example.test ", aadObjectId: sourceMissing ? missing : Guid.NewGuid(), isDisabled: disabled);
+        var target = NewUser(Guid.NewGuid(), "REUSED@example.test", aadObjectId: sourceMissing ? Guid.NewGuid() : missing);
+        var result = await new UserMappingGenerator().GenerateAsync(
+            UserDirectory(new List<QueryExpression>(), source).Object,
+            UserDirectory(new List<QueryExpression>(), target).Object);
+        var match = Assert.Single(result.Mappings);
+        Assert.Equal("DomainName", match.MatchedBy);
+        Assert.Equal(target.Id, match.Target.SystemUserId);
+    }
+
+    [Fact]
+    public async Task EmptyEntraId_DifferentDomains_MustNotMatch()
+    {
+        var source = NewUser(Guid.NewGuid(), "one@example.test", aadObjectId: Guid.Empty, isDisabled: true);
+        var target = NewUser(Guid.NewGuid(), "two@example.test", aadObjectId: Guid.Empty);
+        var result = await new UserMappingGenerator().GenerateAsync(
+            UserDirectory(new List<QueryExpression>(), source).Object,
+            UserDirectory(new List<QueryExpression>(), target).Object);
+        Assert.Empty(result.Mappings);
+        Assert.Empty(result.IdentityConflicts);
+        Assert.Single(result.UnmappedUsers);
+    }
+
+    [Fact]
+    public async Task DisabledSource_DuplicateDomain_ReportsOnlyEnabledCandidates()
+    {
+        var source = NewUser(Guid.NewGuid(), "one@example.test", aadObjectId: Guid.NewGuid(), isDisabled: true);
+        var first = NewUser(Guid.NewGuid(), "One@example.test", "A", Guid.NewGuid());
+        var second = NewUser(Guid.NewGuid(), "one@example.test ", "B", Guid.NewGuid());
+        var ignored = NewUser(Guid.NewGuid(), "one@example.test", "C", isDisabled: true);
+        var result = await new UserMappingGenerator().GenerateAsync(
+            UserDirectory(new List<QueryExpression>(), source).Object,
+            UserDirectory(new List<QueryExpression>(), second, ignored, first).Object);
+        Assert.Empty(result.Mappings);
+        Assert.Empty(result.UnmappedUsers);
+        Assert.Equal(source.Id, Assert.Single(result.DisabledSourceUsers).SystemUserId);
+        var ambiguity = Assert.Single(result.AmbiguousUsers);
+        Assert.Equal(source.Id, ambiguity.Source.SystemUserId);
+        Assert.Equal(new[] { first.Id, second.Id }, ambiguity.Candidates.Select(c => c.SystemUserId));
+        var conflict = Assert.Single(result.IdentityConflicts);
+        Assert.Equal(source.Id, conflict.Source.SystemUserId);
+        Assert.Equal(new[] { first.Id, second.Id }, conflict.ConflictingCandidates.Select(c => c.SystemUserId));
+        Assert.Equal(1, result.AmbiguousIdentityConflictCount);
+        Assert.Equal(1, result.NotMappedCount);
+    }
+
+    [Theory]
+    [InlineData(true, true, true)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, false, false)]
+    public async Task AmbiguousDomain_GuardsOnlyKnownMismatches_OncePerSource(bool disabled, bool sourceKnown, bool bothTargetsKnown)
+    {
+        var source = NewUser(Guid.NewGuid(), "shared@example.test", aadObjectId: sourceKnown ? Guid.NewGuid() : null, isDisabled: disabled);
+        var first = NewUser(Guid.NewGuid(), "shared@example.test", "A", bothTargetsKnown ? Guid.NewGuid() : Guid.Empty);
+        var second = NewUser(Guid.NewGuid(), " SHARED@example.test ", "B", Guid.NewGuid());
+        var generator = new UserMappingGenerator();
+        var result = await generator.GenerateAsync(
+            UserDirectory(new List<QueryExpression>(), source).Object,
+            UserDirectory(new List<QueryExpression>(), second, first).Object);
+        var ambiguous = Assert.Single(result.AmbiguousUsers);
+        Assert.Equal(new[] { first.Id, second.Id }, ambiguous.Candidates.Select(c => c.SystemUserId));
+        Assert.Equal(1, result.NotMappedCount);
+        Assert.Empty(result.Mappings);
+
+        var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"ppds-usermap-{Guid.NewGuid():N}.xml");
+        try
+        {
+            await generator.WriteAsync(result, path);
+            var xml = System.Xml.Linq.XDocument.Load(path);
+            var reloaded = await new PPDS.Migration.Formats.UserMappingReader().ReadAsync(path);
+            reloaded.DefaultUserId = Guid.NewGuid();
+            Assert.Equal(!sourceKnown, reloaded.TryGetMappedUserId(source.Id, out _));
+            if (sourceKnown)
+            {
+                Assert.Equal("1", (string?)xml.Root!.Attribute("identityConflictCount"));
+                var marker = Assert.Single(xml.Root.Elements("identityConflict"));
+                Assert.Equal(source.Id.ToString(), (string?)marker.Attribute("sourceId"));
+                Assert.False(reloaded.IdentityConflicts[source.Id]);
+                var conflict = Assert.Single(result.IdentityConflicts);
+                var expected = bothTargetsKnown ? new[] { first.Id, second.Id } : new[] { second.Id };
+                Assert.Equal(expected, conflict.ConflictingCandidates.Select(c => c.SystemUserId));
+                Assert.Contains("1 also ambiguous", xml.ToString());
+                Assert.Contains("Older importers ignore", xml.ToString());
+            }
+            else
+            {
+                Assert.Null(xml.Root!.Attribute("identityConflictCount"));
+                Assert.Empty(xml.Root.Elements("identityConflict"));
+                Assert.Empty(result.IdentityConflicts);
+            }
+        }
+        finally
+        {
+            System.IO.File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task MixedSources_WriteOneMarkerPerConflictedSource_AndKeepOrdinaryDefaults()
+    {
+        var reused = NewUser(Guid.NewGuid(), "shared@example.test", aadObjectId: Guid.NewGuid(), isDisabled: true);
+        var unknown = NewUser(Guid.NewGuid(), "shared@example.test");
+        var single = NewUser(Guid.NewGuid(), "single@example.test", aadObjectId: Guid.NewGuid());
+        var absent = NewUser(Guid.NewGuid(), "absent@example.test");
+        var exactId = Guid.NewGuid();
+        var exact = NewUser(Guid.NewGuid(), "shared@example.test", aadObjectId: exactId);
+        var target = NewUser(Guid.NewGuid(), "shared@example.test", aadObjectId: exactId);
+        var generator = new UserMappingGenerator();
+        var result = await generator.GenerateAsync(
+            UserDirectory(new List<QueryExpression>(), reused, unknown, single, absent, exact).Object,
+            UserDirectory(new List<QueryExpression>(), target,
+                NewUser(Guid.NewGuid(), "shared@example.test", aadObjectId: Guid.NewGuid()),
+                NewUser(Guid.NewGuid(), "single@example.test", aadObjectId: Guid.NewGuid())).Object);
+
+        Assert.Equal(2, result.AmbiguousUsers.Count);
+        Assert.Equal(2, result.IdentityConflicts.Count);
+        Assert.Equal(1, result.AmbiguousIdentityConflictCount);
+        Assert.Equal(4, result.NotMappedCount);
+        Assert.Equal(absent.Id, Assert.Single(result.UnmappedUsers).SystemUserId);
+        var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"ppds-usermap-{Guid.NewGuid():N}.xml");
+        try
+        {
+            await generator.WriteAsync(result, path);
+            var loaded = await new PPDS.Migration.Formats.UserMappingReader().ReadAsync(path);
+            Assert.Equal(2, loaded.IdentityConflicts.Count);
+            Assert.False(loaded.IdentityConflicts[reused.Id]);
+            Assert.False(loaded.IdentityConflicts[single.Id]);
+            Assert.Equal(target.Id, Assert.Single(loaded.Mappings).Value.TargetUserId);
+            Assert.Equal(exact.Id, Assert.Single(loaded.Mappings).Key);
+            loaded.DefaultUserId = Guid.NewGuid();
+            Assert.True(loaded.TryGetMappedUserId(unknown.Id, out var fallback));
+            Assert.Equal(loaded.DefaultUserId, fallback);
+            Assert.False(loaded.TryGetMappedUserId(reused.Id, out _));
+        }
+        finally
+        {
+            System.IO.File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task AmbiguousDomain_NoEnabledCandidateWithKnownId_DoesNotRequireAcknowledgement()
+    {
+        var source = NewUser(Guid.NewGuid(), "a@example.test", aadObjectId: Guid.NewGuid());
+        var first = NewUser(Guid.NewGuid(), "a@example.test");
+        var second = NewUser(Guid.NewGuid(), "a@example.test", aadObjectId: Guid.Empty);
+        var disabled = NewUser(Guid.NewGuid(), "a@example.test", aadObjectId: Guid.NewGuid(), isDisabled: true);
+        var result = await new UserMappingGenerator().GenerateAsync(
+            UserDirectory(new List<QueryExpression>(), source).Object,
+            UserDirectory(new List<QueryExpression>(), first, second, disabled).Object);
+        Assert.Equal(2, Assert.Single(result.AmbiguousUsers).Candidates.Count);
+        Assert.Empty(result.IdentityConflicts);
+        Assert.Equal(1, result.NotMappedCount);
+    }
+
+    [Fact]
+    public async Task DisabledSource_ExactEntraMatchWinsOverDifferentIdentityWithReusedDomain()
+    {
+        var id = Guid.NewGuid();
+        var source = NewUser(Guid.NewGuid(), "old@example.test", aadObjectId: id, isDisabled: true);
+        var current = NewUser(Guid.NewGuid(), "new@example.test", aadObjectId: id);
+        var other = NewUser(Guid.NewGuid(), "old@example.test", aadObjectId: Guid.NewGuid());
+        var result = await new UserMappingGenerator().GenerateAsync(
+            UserDirectory(new List<QueryExpression>(), source).Object,
+            UserDirectory(new List<QueryExpression>(), other, current).Object);
+        var match = Assert.Single(result.Mappings);
+        Assert.Equal("AadObjectId", match.MatchedBy);
+        Assert.Equal(current.Id, match.Target.SystemUserId);
+        Assert.Empty(result.IdentityConflicts);
+        Assert.Equal(0, result.NotMappedCount);
+    }
+
     [Fact]
     public async Task GenerateAsync_FetchesAllPages_WhenMoreRecordsTrue()
     {
@@ -166,6 +394,8 @@ public class UserMappingGeneratorTests
         result.UnmappedUsers.Should().BeEmpty();
         var ambiguous = result.AmbiguousUsers.Should().ContainSingle().Subject;
         ambiguous.MatchedBy.Should().Be("AadObjectId");
+        Assert.Empty(result.IdentityConflicts);
+        Assert.Equal(1, result.NotMappedCount);
         ambiguous.Candidates.Select(c => c.SystemUserId).Should().Equal(targetA.Id, targetB.Id);
     }
 

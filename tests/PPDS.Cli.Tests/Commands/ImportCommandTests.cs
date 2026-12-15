@@ -113,6 +113,62 @@ public class ImportCommandTests : IDisposable
         Assert.False(option.Required);
     }
 
+    [Fact]
+    public void ExitCode_FailedImportIsTwo()
+    {
+        // #1709: a record that fails on an unresolved lookup makes the import unsuccessful, and
+        // data import and data copy both map that to exit code 2 (the changelog says so).
+        Assert.Equal(2, ImportCommand.ToExitCode(new PPDS.Migration.Import.ImportResult { Success = false, UnresolvedLookupFailures = 1 }));
+        Assert.Equal(0, ImportCommand.ToExitCode(new PPDS.Migration.Import.ImportResult { Success = true, UnresolvedLookupsSkipped = 1 }));
+    }
+
+    [Fact]
+    public void SkipUnresolvedLookups_IsOffByDefault_AndCanBeTurnedOn()
+    {
+        // #1709: an unresolved lookup fails the record unless --skip-unresolved-lookups is passed.
+        var option = Assert.IsType<Option<bool>>(
+            _command.Options.FirstOrDefault(o => o.Name == "--skip-unresolved-lookups"));
+        Assert.DoesNotContain("requires --resolve-lookups", option.Description);
+
+        var withoutFlag = _command.Parse($"-d \"{_tempDataFile}\"");
+        Assert.Empty(withoutFlag.Errors);
+        Assert.False(withoutFlag.GetValue(option));
+
+        var withFlag = _command.Parse($"-d \"{_tempDataFile}\" --skip-unresolved-lookups");
+        Assert.Empty(withFlag.Errors);
+        Assert.True(withFlag.GetValue(option));
+    }
+
+    [Fact]
+    public void ResolveLookups_HelpSaysItHasNoEffect_AndNoLongerPromisesResolution()
+    {
+        // #2060: the importer never resolves a lookup through the target, so the help must not promise it.
+        var option = Assert.IsType<Option<bool>>(
+            _command.Options.FirstOrDefault(o => o.Name == "--resolve-lookups"));
+        Assert.Contains("Currently has no effect", option.Description);
+        Assert.Contains("not resolved by name", option.Description);
+        Assert.Contains("handled by the other import rules exactly as if this option were not set", option.Description);
+        Assert.Contains("reports a warning", option.Description);
+        // Filtering, mapping or deferral can change what is sent, so the help must not promise the source ID.
+        Assert.DoesNotContain("source ID", option.Description);
+        Assert.DoesNotContain("name-based query", option.Description);
+        Assert.DoesNotContain("Enable external lookup resolution", option.Description);
+
+        // Still accepted, so existing scripts keep parsing.
+        var withFlag = _command.Parse($"-d \"{_tempDataFile}\" --resolve-lookups");
+        Assert.Empty(withFlag.Errors);
+        Assert.True(withFlag.GetValue(option));
+    }
+
+    [Fact]
+    public void ResolveLookups_TuiCheckBoxLabel_SaysItHasNoEffect()
+    {
+        // #2060: the TUI box sets the same unsupported option.
+        Assert.Equal(
+            "Resolve external lookups (not implemented, no effect)",
+            PPDS.Cli.Tui.Screens.MigrationScreen.ResolveLookupsCheckBoxLabel);
+    }
+
     #endregion
 
     #region Argument Parsing Tests

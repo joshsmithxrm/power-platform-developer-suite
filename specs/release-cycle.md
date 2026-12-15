@@ -1,15 +1,17 @@
 # Release Cycle
 
 **Status:** Draft
-**Last Updated:** 2026-11-19
-**Code:** [docs/runbooks/release.md](../docs/runbooks/release.md), [.claude/skills/release/](../.claude/skills/release/), [.github/workflows/](../.github/workflows/), [scripts/ci/](../scripts/ci/), [tests/ci/](../tests/ci/), [tests/compatibility/](../tests/compatibility/), [tests/test_release_runbook_content.py](../tests/test_release_runbook_content.py), [tests/ci/test_extension_publish_workflow.py](../tests/ci/test_extension_publish_workflow.py)
+**Last Updated:** 2026-12-14
+**Code:** [docs/runbooks/release.md](../docs/runbooks/release.md), [.github/workflows/](../.github/workflows/), [scripts/ci/](../scripts/ci/), [tests/ci/](../tests/ci/), [tests/compatibility/](../tests/compatibility/), [tests/test_release_runbook_content.py](../tests/test_release_runbook_content.py), [tests/ci/test_extension_publish_workflow.py](../tests/ci/test_extension_publish_workflow.py)
 **Surfaces:** All
 
 ---
 
 ## Overview
 
-Policy layer governing *when* PPDS releases happen, *how* work is grouped into milestones, and *what* automation surfaces release readiness. The [release runbook](../docs/runbooks/release.md) owns the ceremony (CHANGELOGs, version bumps, tag pushes, CI monitoring), and the optional `/release` skill directs an agent to follow it; this spec owns the decisions above it — triggering, targeting, branching, and enforcement.
+This specification defines release triggers, milestones, branching and enforcement.
+The [release runbook](../docs/runbooks/release.md) describes how to review scope,
+prepare CHANGELOGs and versions, obtain each approval and verify publication.
 
 ### Goals
 
@@ -67,7 +69,6 @@ All three paths lead to:
 | `milestone-release-check.yml` | Detects milestone completion, opens minor release readiness issue |
 | `release-cadence-check.yml` | Weekly cron, checks days since last release tag, opens check-in issue |
 | [docs/runbooks/release.md](../docs/runbooks/release.md) | Release ceremony — CHANGELOGs, version bumps, tag push, CI monitoring |
-| `/release` skill (optional) | Directs an AI agent to follow the runbook, lists the actions it must confirm with the maintainer, and lists the actions it never takes (tags, releases, publish workflows) |
 | `verify_public_release.py` | Read-only post-publish verification through nuget.org, GitHub Releases, and the VS Code Marketplace |
 | `verify_release_inputs.py`, `inspect_release_assemblies.ps1` | Read-only pre-upload identity, dependency, signing, channel, vacancy and workflow-owned draft checks |
 | GitHub Milestones | Group PRs into minor release targets (v1.1.0, v1.2.0, ...) |
@@ -121,7 +122,7 @@ Releases are **event-driven with a cadence floor**:
 **Trunk-based development with optional stabilization branches:**
 
 1. **Default path** (used for all patch releases and most minor releases):
-   - Feature/fix branches → squash-merge to main → tag from main → CI publishes
+   - Ordinary contributions target `develop` under [CONTRIBUTING](../CONTRIBUTING.md). The maintainer reviews the release scope before promotion to `main`. Use the verified landed release commit for publication.
    - No release branch needed. This is the current model and it works.
 
 2. **Stabilization branch** (rare, manual procedure — documented in the release runbook per AC-07):
@@ -132,7 +133,7 @@ Releases are **event-driven with a cadence floor**:
    - **When to use**: only if active development for X.(Y+1) has started on main before X.Y is verified and shipped. For a solo maintainer, this should be the exception.
 
 3. **Patch releases from main**:
-   - Bug fix merges to main as a normal PR
+   - The reviewed fix reaches `main` through the approved release PR process
    - Tag reviewed release targets and MinVer prerequisites from the merge commit on main
    - No branch or full release PR is needed for a focused patch
    - Multi-package patches (rare) follow the standard release runbook ceremony
@@ -141,7 +142,7 @@ Releases are **event-driven with a cadence floor**:
 
 For focused patches (the common case):
 
-1. Fix merges to main via normal PR process
+1. Confirm the reviewed fix has reached `main` through the approved PR process
 2. Maintainer runs the read-only scope advisory and reviews its three categories:
    - Direct product changes
    - Downstream deliverables that consume those changes
@@ -271,9 +272,9 @@ Auth-v1.1.0-beta.3  Cli-v1.1.0-beta.3  ...  (optionally: v1.1.0-beta.3)
 - Untrusted event text is rendered by tested Python helpers and issue bodies are passed to GitHub through files, never interpolated into shell commands
 - Merged fork PRs use a least-privilege `pull_request_target` path: strict merged/base/action/label gates apply, executable repository automation comes only from `github.workflow_sha`, checkout credentials are not persisted, and the historical merge checkout (including its delivery manifest) is data-only; when that manifest is absent, a trusted current fallback maps missing project references conservatively
 - Latest tag selection must use strict SemVer 2.0 precedence with ASCII digits only, never git refname sorting
-- Extension publish auto-dispatches on `Extension-v*` tag push (channel inferred from odd/even minor convention); manual dispatch remains available for override
+- Extension publish auto-dispatches on `Extension-v*` tag push (channel inferred from odd/even minor convention). Manual dispatch requires the matching channel, even for a dry run.
 - All release types must produce CHANGELOG entries before tagging
-- Stable releases (`vX.Y.0`) require a completed `/security-review` artifact before tagging — enforced in the release runbook's pre-merge verification step
+- Stable releases (`vX.Y.0`) require a completed `docs/qa/security-review-*.md` artifact covering the changes since the last stable release before tagging — enforced in the release runbook's pre-merge verification step
 - Publish workflows poll public availability every two minutes, with a bounded 30-attempt limit, then validate installability, versions, target coverage, and checksums as applicable
 - A public verification failure stops and escalates; automation never unpublishes, deletes, deprecates, replaces, or rolls back published artifacts
 - Downloaded public executables run only in fresh follow-on jobs with read-only repository permissions, non-persisted checkout credentials, and no publishing secrets
@@ -666,6 +667,7 @@ claim. This change does not certify every installed component against all adviso
 
 | Date | Change |
 |------|--------|
+| 2026-12-14 | Move the remaining release authority and handoff requirements into the public runbook. Retire the optional release skill. |
 | 2026-11-20 | The versioning rules (what a patch, minor and major may change, per-package majors, odd and even minors for the extension only) now live in `docs/VERSIONING.md`; the release table, version progression and cadence floor point there |
 | 2026-11-19 | Version progression no longer states the Plugins package version; it points at the newest `Plugins-v*` tag. No release policy change |
 | 2026-11-19 | Move the release procedure from the `/release` skill into `docs/runbooks/release.md`; the skill now only directs an agent to the runbook. AC-06, AC-07, AC-13 and AC-16 are verified against the runbook by `tests/test_release_runbook_content.py`. No release policy change |

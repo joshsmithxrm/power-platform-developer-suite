@@ -171,6 +171,9 @@ public interface IPluginRegistrationService
     /// </summary>
     /// <param name="nameOrId">The step name or ID.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
+    /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
+    /// <c>Validation.InvalidValue</c> when a name matches more than one step; the message lists the candidate ids.
+    /// </exception>
     Task<PluginStepInfo?> GetStepByNameOrIdAsync(
         string nameOrId,
         CancellationToken cancellationToken = default);
@@ -180,6 +183,10 @@ public interface IPluginRegistrationService
     /// </summary>
     /// <param name="nameOrId">The image name or ID.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
+    /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
+    /// <c>Validation.InvalidValue</c> when a name matches more than one image; the message lists the candidate ids
+    /// and the parent step of each.
+    /// </exception>
     Task<PluginImageInfo?> GetImageByNameOrIdAsync(
         string nameOrId,
         CancellationToken cancellationToken = default);
@@ -231,6 +238,9 @@ public interface IPluginRegistrationService
     /// </summary>
     /// <param name="stepName">The step display name.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
+    /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
+    /// <c>Validation.InvalidValue</c> when the name matches more than one step; the message lists the candidate ids.
+    /// </exception>
     Task<PluginStepInfo?> GetStepByNameAsync(
         string stepName,
         CancellationToken cancellationToken = default);

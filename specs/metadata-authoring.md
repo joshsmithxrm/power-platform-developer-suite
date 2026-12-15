@@ -1,7 +1,7 @@
 # Metadata Authoring
 
 **Status:** Implemented (extending — #1159/#1160/#1161 ratified, in implementation; AC-37–AC-60 reach ✅ as their tests land; #1208 positional `<entity>` shipped, AC-61/AC-62)
-**Last Updated:** 2026-11-17
+**Last Updated:** 2026-12-14
 **Code:** [src/PPDS.Dataverse/Metadata/](../src/PPDS.Dataverse/Metadata/) | [src/PPDS.Cli/Commands/Metadata/](../src/PPDS.Cli/Commands/Metadata/) | [src/PPDS.Cli/Services/Metadata/](../src/PPDS.Cli/Services/Metadata/) | [src/PPDS.Mcp/Tools/](../src/PPDS.Mcp/Tools/) | [src/PPDS.Cli/Tui/Screens/](../src/PPDS.Cli/Tui/Screens/) | [src/PPDS.Extension/src/panels/](../src/PPDS.Extension/src/panels/)
 **Surfaces:** CLI, TUI, Extension, MCP
 
@@ -443,7 +443,7 @@ ppds metadata optionset remove-option --solution <s> --name <name> (--value <int
 ppds metadata optionset reorder --solution <s> --name <name> --order "1,3,2,4"
 ```
 
-Every `optionset` write verb names its target with `--name`. A name typed before the verb (`optionset <name> <verb>`) binds to the read lookup's positional, which no verb reads; every verb refuses it at parse time, before connecting, with an error naming the supported form (`optionset <verb> --name <name>`) and exit code 1 (#2000). The deprecated `choice` group has no positional, so it already rejects a name before the verb as an unrecognized argument. `entity` and `optionset` are the only commands in the CLI that take a positional and also have subcommands; a unit test walks the command tree to keep it so.
+Every `optionset` write verb names its target with `--name`. A name typed before the verb (`optionset <name> <verb>`) binds to the read lookup's positional, which no verb reads; every verb refuses it at parse time, before connecting, with an error naming the supported form (`optionset <verb> --name <name>`) and exit code 1 (#2000). The deprecated `choice` group has no positional, so it already rejects a name before the verb as an unrecognized argument. `entity` and `optionset` are the only commands in the CLI that take a positional and also have subcommands; a unit test walks the command tree to keep it so. Because of this, a verb's help leaves out its parent's lookup argument: the usage line reads `optionset update [options]` and `entity update [<entity>] [options]`, not `optionset [<name>] update` or `entity <entity> update [<entity>]`, and the argument list shows only the verb's own arguments. The parent's own help still shows the lookup form (#2027).
 
 **Key commands (unchanged):**
 ```bash
@@ -574,7 +574,7 @@ This lifetime correction preserves existing SDK payloads, read modes, validation
 | AC-41 | Deprecated `table`/`column`/`choice` subcommands still execute and write a deprecation warning to **stderr** naming the exact canonical replacement command | Partial: `DeprecationWarningTests.Write_OutputsToStderr_NotStdout`, `Write_MentionsDeprecatedAndCanonicalCommand` (the warning helper); not covered: a deprecated command executing and emitting it | ❌ |
 | AC-42 | Deprecation warnings never appear on stdout, including in `--json` mode (stdout stays valid JSON) | Partial: `DeprecationWarningTests.Write_OutputsToStderr_NotStdout`; not covered: JSON mode | ❌ |
 | AC-43 | Deprecated and canonical commands delegate to one shared execute path (no logic duplication; A1/A2) | Not covered: no test checks a shared execute path; the deprecation tests compare options and subcommands only | ❌ |
-| AC-44 | All internal consumers (skills, scripts, tests, docs) reference canonical nouns; no non-deprecation reference to `metadata table/column/choice` remains in-repo | `tests/test_metadata_canonical_nouns.py` | ❌ |
+| AC-44 | All internal consumers (including tools, scripts, tests and docs) use canonical nouns. No non-deprecation reference to `metadata table/column/choice` remains in-repo | `tests/test_metadata_canonical_nouns.py` | ❌ |
 | AC-45 | `AddStatusReasonAsync` inserts a `statuscode` value via `InsertStatusValueRequest` with the given `StateCode`, returning the assigned value | Partial: `MetadataStatusReasonServiceTests.AddStatusReasonAsync_WithExplicitValue_CallsInsertStatusValue`; not covered: the state code on the request | ❌ |
 | AC-46 | `add-statusreason` wires the value choice through `OptionValueDeriver` (explicit `--value` used as-is; `--solution`-only derives; neither → `MISSING_REQUIRED_FIELD`) — gap-fill/advance-past-collision semantics are the unit-level responsibility of AC-57 | Partial: `MetadataStatusReasonServiceTests.AddStatusReasonAsync_WithExplicitValue_CallsInsertStatusValue`, `AddStatusReasonAsync_WithSolutionPrefix_DerivesValue`; not covered: neither value nor solution | ❌ |
 | AC-47 | `add-statusreason` with an explicit `--value` already present on `statuscode` fails `DUPLICATE_OPTION_VALUE` | `MetadataStatusReasonServiceTests.AddStatusReasonAsync_ExplicitValueCollision_Throws`; status not re-checked here | ❌ |
@@ -1140,6 +1140,7 @@ All `ErrorCode`s above are carried on `MetadataValidationException`, which deriv
 
 | Date | Change |
 |------|--------|
+| 2026-12-14 | Reflect the public tools and documentation in AC-44. |
 | 2026-11-17 | Schema-delete dependency preview with an incomplete check exits 12 (`ExitCodes.Incomplete`) instead of 2, for a dry run and for a refused real delete. The service-recheck refusal (a dependency found between preview and delete) changed with it: blocked 2 → 10 and incomplete 2 → 12, so the command preflight and the recheck now agree; read failures keep their own mapped codes (AC-66, AC-120) |
 | 2026-11-09 | Prepare the approved finite State/Status/GUID column-label transition, strict identity/minimal-payload/editability policy and lifecycle/privacy safeguards; preserve the common224 BEFORE proof and hold fixed validation (AC-123 through AC-130). |
 | 2026-11-09 | Add strict dependency preview/recheck, safe read recovery classification and truthful wider scope with AC-114–AC-122; 277 focused cases and both corrected combined-workflow regressions passed, with composed ordinary unit validation. |

@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Xml.Linq;
@@ -96,20 +97,55 @@ namespace PPDS.Migration.Formats
                     useCurrentAttr == "1";
             }
 
+            // A generated conflict file must survive manual editing without losing a marker
+            // or accepting two different decisions for the same source.
+            var expected = root.Attribute("identityConflictCount");
+            foreach (var entry in root.Elements("identityConflict"))
+            {
+                var choice = entry.Attribute("useCurrentUser");
+                var acknowledged = false;
+                if (!Guid.TryParse(entry.Attribute("sourceId")?.Value, out var id) || id == Guid.Empty ||
+                    collection.IdentityConflicts.ContainsKey(id) ||
+                    (choice != null && !bool.TryParse(choice.Value, out acknowledged)))
+                {
+                    throw new InvalidDataException("Invalid or duplicate identityConflict. Regenerate the user mapping file.");
+                }
+
+                collection.IdentityConflicts.Add(id, acknowledged);
+            }
+
+            var guarded = collection.IdentityConflicts.Count != 0;
+            // The generated index catches pasted or replaced entries even when the count is unchanged.
+            var sources = root.Attribute("identityConflictSources");
+            if (expected != null || sources != null || guarded)
+            {
+                if (!int.TryParse(expected?.Value, out var count) || count != collection.IdentityConflicts.Count || count <= 0 ||
+                    sources?.Value != string.Join(" ", collection.IdentityConflicts.Keys.OrderBy(id => id)))
+                {
+                    throw new InvalidDataException("Missing or inconsistent identityConflict entries. Regenerate the user mapping file.");
+                }
+            }
+
             // Parse mappings
             foreach (var mappingElement in root.Elements("mapping"))
             {
                 var sourceIdAttr = mappingElement.Attribute("sourceId")?.Value;
                 var targetIdAttr = mappingElement.Attribute("targetId")?.Value;
 
-                if (string.IsNullOrEmpty(sourceIdAttr) || !Guid.TryParse(sourceIdAttr, out var sourceId))
+                if (!Guid.TryParse(sourceIdAttr, out var sourceId) || !Guid.TryParse(targetIdAttr, out var targetId))
                 {
+                    if (guarded)
+                    {
+                        throw new InvalidDataException("Invalid sourceId or targetId in a user mapping with identity conflicts.");
+                    }
+
                     continue;
                 }
 
-                if (string.IsNullOrEmpty(targetIdAttr) || !Guid.TryParse(targetIdAttr, out var targetId))
+                if (guarded && (sourceId == Guid.Empty || targetId == Guid.Empty || collection.Mappings.ContainsKey(sourceId) ||
+                    (collection.IdentityConflicts.TryGetValue(sourceId, out var acknowledged) && acknowledged)))
                 {
-                    continue;
+                    throw new InvalidDataException($"Invalid or contradictory user mapping for {sourceId}. Choose a single nonempty target or acknowledge the importing user.");
                 }
 
                 collection.Mappings[sourceId] = new Models.UserMapping
