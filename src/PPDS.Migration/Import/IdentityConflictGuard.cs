@@ -119,9 +119,16 @@ namespace PPDS.Migration.Import
             {
                 foreach (var link in group.Value)
                 {
-                    if (link.TargetIds.Count != 0 &&
-                        ((IsSystemUserReference(group.Key) && users.IdentityConflicts.ContainsKey(link.SourceId)) ||
-                         (IsSystemUserReference(link.TargetEntityName) && link.TargetIds.Any(users.IdentityConflicts.ContainsKey))))
+                    if (link.TargetIds.Count == 0)
+                    {
+                        continue;
+                    }
+
+                    var sourceConflict = IsSystemUserReference(group.Key) &&
+                        users.IdentityConflicts.ContainsKey(link.SourceId);
+                    var targetConflict = IsSystemUserReference(link.TargetEntityName) &&
+                        link.TargetIds.Any(users.IdentityConflicts.ContainsKey);
+                    if (sourceConflict || targetConflict)
                     {
                         throw new InvalidOperationException(
                             "Cannot use an identity conflict decision for many-to-many user relationships. Review and migrate these associations separately.");
