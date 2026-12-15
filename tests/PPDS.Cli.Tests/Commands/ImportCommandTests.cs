@@ -133,6 +133,68 @@ public class ImportCommandTests : IDisposable
     [InlineData(true, false)]
     [InlineData(false, true)]
     [InlineData(true, true)]
+    public void ReportCompletion_BrokenErrorWriter_PreservesLookupStop(bool json, bool continueOnError)
+    {
+        var calls = 0;
+        var diskError = new IOException("private-output-path");
+        var write = ImportCommand.GuardErrorWriter(_ =>
+        {
+            if (++calls == 1)
+                throw diskError;
+        });
+        var failure = Assert.Throws<IOException>(() => write(new MigrationError()));
+        Assert.Equal(diskError.HResult, failure.HResult);
+        Assert.DoesNotContain("private-output-path", failure.ToString());
+
+        using var log = new StringWriter();
+        var previous = Console.Error;
+        try
+        {
+            Console.SetError(log);
+            var reporting = new ImportCommand.ReportCompletion(
+                json ? new JsonProgressReporter(log) : new ConsoleProgressReporter());
+            reporting.Error(continueOnError ? failure :
+                new InvalidOperationException("Import stopped after the records were written"), "Import failed");
+            if (continueOnError)
+                Assert.Throws<IOException>(() => write(new MigrationError()));
+            Assert.Equal(1, calls);
+            var partial = Assert.IsAssignableFrom<IProgress<PPDS.Migration.Import.ImportResult>>(reporting);
+            partial.Report(new PPDS.Migration.Import.ImportResult { RecordsImported = 3, UnresolvedLookupFailures = 2 });
+            Assert.True(reporting.HasOutcome);
+            Assert.Empty(log.ToString());
+            reporting.ReportFailure(new IOException("private-output-path"));
+            reporting.Publish();
+
+            var output = log.ToString();
+            if (json)
+            {
+                using var terminal = JsonDocument.Parse(output);
+                Assert.Equal("error", terminal.RootElement.GetProperty("phase").GetString());
+            }
+            else
+            {
+                Assert.Single(output.Split(Environment.NewLine), line => line.StartsWith("ERROR:", StringComparison.Ordinal));
+            }
+            Assert.Contains(continueOnError ? "Could not write the import error report" :
+                "Import stopped after the records were written", output);
+            Assert.Contains("Reported imported record count so far: 3", output);
+            Assert.Contains("Records that failed due to unresolved lookups: 2", output);
+            Assert.Contains("Report output is incomplete", output);
+            Assert.Contains("Check the target before retrying with a fresh report name", output);
+            Assert.DoesNotContain("private-output-path", output);
+            Assert.False(reporting.HasOutcome);
+        }
+        finally
+        {
+            Console.SetError(previous);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
     public async Task ReportCompletion_LateSummaryCollision_PreservesKnownFailures(bool json, bool failed)
     {
         var root = Directory.CreateTempSubdirectory("ppds-report-collision-");

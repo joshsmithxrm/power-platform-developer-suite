@@ -324,10 +324,7 @@ namespace PPDS.Migration.Import
                 if (ex is UnresolvedLookupException unresolved)
                 {
                     foreach (var error in unresolved.Errors)
-                    {
                         errors.Add(error);
-                        options.ErrorCallback?.Invoke(error);
-                    }
                 }
 
                 // Same as happy path: re-enable before building the failure result
@@ -795,8 +792,6 @@ namespace PPDS.Migration.Import
             IProgressReporter progress)
         {
             var safeMessage = ConnectionStringRedactor.RedactExceptionMessage(ex.Message);
-            progress.Error(ex, "Import failed");
-
             var exceptionError = new MigrationError
             {
                 Phase = MigrationPhase.Importing,
@@ -806,9 +801,7 @@ namespace PPDS.Migration.Import
                 Pattern = ex is UnresolvedLookupException ? UnresolvedLookupException.ErrorPattern : null
             };
 
-            options.ErrorCallback?.Invoke(exceptionError);
-
-            return new ImportResult
+            var result = new ImportResult
             {
                 Success = false,
                 TiersProcessed = plan.TierCount,
@@ -823,6 +816,29 @@ namespace PPDS.Migration.Import
                 PoolStatistics = _connectionPool.Statistics,
                 Warnings = warnings.GetWarnings()
             };
+
+            // Keep the import failure separate from any failure delivering the report.
+            // A throwing callback still propagates to the SDK caller.
+            progress.Error(ex, "Import failed");
+            try
+            {
+                if (options.ErrorCallback is { } reportError)
+                {
+                    if (ex is UnresolvedLookupException stop)
+                    {
+                        foreach (var error in stop.Errors)
+                            reportError(error);
+                    }
+                    reportError(exceptionError);
+                }
+            }
+            catch
+            {
+                (progress as IProgress<ImportResult>)?.Report(result);
+                throw;
+            }
+
+            return result;
         }
 
         private static int CountUnresolvedLookupsSkipped(IWarningCollector warnings)

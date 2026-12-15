@@ -235,15 +235,46 @@ public static class ImportCommand
         return new ImportOutputManager(path[..^extension.Length]);
     }
 
+    // An interrupted line makes the report incomplete even if a later write would succeed.
+    // Protect concurrent callbacks and keep file details out of importer logs.
+    internal static Action<MigrationError> GuardErrorWriter(Action<MigrationError> write)
+    {
+        var gate = new object();
+        int? failureCode = null;
+        return error =>
+        {
+            lock (gate)
+            {
+                if (failureCode == null)
+                {
+                    try
+                    {
+                        write(error);
+                        return;
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        failureCode = ex.HResult;
+                    }
+                }
+                throw new IOException("Could not write the import error report.", failureCode.Value);
+            }
+        };
+    }
+
     // The importer finishes before the summary and streams are flushed. Hold its terminal
     // event so observers cannot treat a failed report as a successful command.
-    internal sealed class ReportCompletion(IProgressReporter progress) : IProgressReporter
+    internal sealed class ReportCompletion(IProgressReporter progress) : IProgressReporter, IProgress<ImportResult>
     {
         private MigrationResult? _completion;
         private Exception? _failure;
         private string? _context;
 
         public ImportResult? Result { get; set; }
+
+        // A failed error stream can prevent ImportAsync from returning its result.
+        void IProgress<ImportResult>.Report(ImportResult result) => Result = result;
+
         public bool HasOutcome => Result != null || _failure != null || _completion != null;
         public string OperationName { get => progress.OperationName; set => progress.OperationName = value; }
         public void Report(ProgressEventArgs args)
@@ -413,7 +444,7 @@ public static class ImportCommand
                     ImpersonateOwners = impersonateOwners,
                     CurrentUserId = currentUserId,
                     // Wire up error streaming callback
-                    ErrorCallback = outputManager != null ? outputManager.LogError : null,
+                    ErrorCallback = outputManager != null ? GuardErrorWriter(outputManager.LogError) : null,
                     // Wire up output manager for checkpoint logging
                     OutputManager = outputManager
                 };

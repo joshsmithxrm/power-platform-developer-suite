@@ -30,6 +30,7 @@ public class UnresolvedLookupTests
     private readonly Mock<ISchemaValidator> _schemaValidator = new();
     private readonly List<Entity> _phase1Writes = new();
     private readonly List<Entity> _deferredWrites = new();
+    private readonly Mock<IPluginStepManager> _plugins = new();
     private readonly TieredImporter _sut;
 
     // Source data: A -> B (B is in the file), B -> X (X is not in the file), C has no parent.
@@ -88,7 +89,7 @@ public class UnresolvedLookupTests
             _schemaValidator.Object,
             new DeferredFieldProcessor(_pool.Object, prober),
             new RelationshipProcessor(_pool.Object),
-            prober);
+            prober, pluginStepManager: _plugins.Object);
     }
 
     [Fact]
@@ -126,6 +127,55 @@ public class UnresolvedLookupTests
         Assert.Equal(expected.Length, result.UnresolvedLookupFailures);
         Assert.Equal(expected.Length, actual.Count);
         Assert.All(expected, id => Assert.Contains(id, actual));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task BrokenErrorWriter_RetainsOriginalFailureAndResult(
+        bool continueOnError, bool failOnlyOnTerminalError)
+    {
+        var data = CreateSelfReferencingData();
+        data.EntityData["account"].Single(record => record.Id == _c)["parentaccountid"] =
+            new EntityReference("account", _missing);
+        var account = data.Schema.Entities.Single();
+        account.DisablePlugins = true;
+        account.ObjectTypeCode = 1;
+        var steps = new[] { Guid.NewGuid() };
+        _plugins.Setup(p => p.GetActivePluginStepsAsync(It.IsAny<IEnumerable<int>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(steps);
+
+        var progress = new Mock<IProgressReporter>();
+        ImportResult? captured = null;
+        progress.As<IProgress<ImportResult>>().Setup(p => p.Report(It.IsAny<ImportResult>()))
+            .Callback<ImportResult>(result => captured = result);
+        var writerFailure = new IOException("Error stream unavailable");
+        var options = new ImportOptions
+        {
+            ContinueOnError = continueOnError,
+            ErrorCallback = error =>
+            {
+                if (!failOnlyOnTerminalError || error.Phase == MigrationPhase.Importing)
+                    throw writerFailure;
+            }
+        };
+
+        var thrown = await Assert.ThrowsAsync<IOException>(() =>
+            _sut.ImportAsync(data, CreatePlan(), options, progress.Object));
+
+        Assert.Same(writerFailure, thrown);
+        _plugins.Verify(p => p.EnablePluginStepsAsync(steps, CancellationToken.None), Times.Once);
+        Assert.Equal(continueOnError ? 1 : 0, _deferredWrites.Count);
+        Assert.NotNull(captured);
+        Assert.False(captured.Success);
+        Assert.Equal(3, captured.RecordsImported);
+        Assert.Equal(2, captured.UnresolvedLookupFailures);
+        captured.Errors.Where(e => e.Phase == MigrationPhase.ProcessingDeferredFields)
+            .Select(e => e.RecordId).Should().BeEquivalentTo(new[] { _b, _c });
+        var stop = Assert.Single(captured.Errors, e => e.Phase == MigrationPhase.Importing);
+        Assert.Contains(continueOnError ? writerFailure.Message : "Import stopped", stop.Message);
+        progress.Verify(p => p.Error(It.Is<Exception>(ex => ex.Message == stop.Message), "Import failed"), Times.Once);
     }
 
     [Fact]
