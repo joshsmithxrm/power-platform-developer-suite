@@ -306,7 +306,7 @@ Validators use this exact pair list.
 
 ## Acceptance Criteria
 
-All ACs are verified by deterministic scripts under `tests/extension_listing/`. README content is normalized before matching: collapse runs of whitespace to a single space, strip leading/trailing whitespace per line, case-preserving unless noted. Exact-equality ACs operate on the canonical-normalized string.
+Scripts under `tests/extension_listing/` verify AC-01 through AC-29. AC-30 requires manual screenshot review before tagging. README content is normalized before matching: collapse runs of whitespace to a single space, strip leading/trailing whitespace per line, case-preserving unless noted. Exact-equality ACs operate on the canonical-normalized string.
 
 | ID | Criterion | Test | Status |
 |----|-----------|------|--------|
