@@ -595,6 +595,54 @@ public class TieredImporterTests
 
     #region ImportAsync_PluginDisable_DisablesBeforeImportEnablesAfter
 
+    [Theory]
+    [InlineData("cleanup")]
+    [InlineData("completion")]
+    [InlineData("cancellation")]
+    public async Task ReportInterruptionCannotPreventOrRepeatRestoration(string scenario)
+    {
+        var data = CreateMigrationData("account", [new Entity("account", Guid.NewGuid())]);
+        var schema = data.Schema.Entities.Single();
+        schema.DisablePlugins = true;
+        schema.ObjectTypeCode = 1;
+        var steps = new[] { Guid.NewGuid() };
+        _pluginStepManager.Setup(p => p.GetActivePluginStepsAsync(It.IsAny<IEnumerable<int>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(steps);
+        SetupSchemaValidatorNoMismatches();
+        SetupBulkUpsertSuccess("account", 1);
+        using var stop = new CancellationTokenSource();
+        var reporter = new Mock<IProgressReporter>();
+        if (scenario == "completion")
+            reporter.Setup(p => p.Complete(It.IsAny<MigrationResult>())).Throws(new IOException("Completion interrupted"));
+        else
+            reporter.Setup(p => p.Report(It.Is<ProgressEventArgs>(e => e.Phase == MigrationPhase.Complete)))
+                .Throws(new InvalidOperationException("Cleanup observer failed"));
+        if (scenario == "cancellation")
+            reporter.Setup(p => p.Report(It.Is<ProgressEventArgs>(e => e.Phase == MigrationPhase.Importing)))
+                .Callback(() =>
+                {
+                    stop.Cancel();
+                    stop.Token.ThrowIfCancellationRequested();
+                });
+
+        Task<ImportResult> Run() => _sut.ImportAsync(data, CreateSingleTierPlan("account"),
+            new ImportOptions(), reporter.Object, stop.Token);
+        if (scenario == "cancellation")
+        {
+            var cancellation = await Assert.ThrowsAnyAsync<OperationCanceledException>(Run);
+            Assert.Equal(stop.Token, cancellation.CancellationToken);
+        }
+        else
+        {
+            var result = await Run();
+            Assert.Equal(1, result.RecordsImported);
+            Assert.Equal(scenario == "cleanup", result.Success);
+            reporter.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Once);
+        }
+        _pluginStepManager.Verify(p => p.DisablePluginStepsAsync(steps, It.IsAny<CancellationToken>()), Times.Once);
+        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(steps, CancellationToken.None), Times.Once);
+    }
+
     [Fact]
     public async Task ImportAsync_PluginDisable_DisablesBeforeImportEnablesAfter()
     {
@@ -1491,6 +1539,7 @@ public class TieredImporterTests
     [Theory]
     [InlineData("error")]
     [InlineData("receipt")]
+    [InlineData("cleanup")]
     public Task SecondaryObserverFailureDoesNotReplaceTheInterruptedReport(string observer) =>
         VerifyInterruptedReport("Failed second row", true, 1, observer);
 
@@ -1643,6 +1692,9 @@ public class TieredImporterTests
             return await importer.ImportAsync(data, plan, options, reporter);
 
         var progress = new Mock<IProgressReporter>();
+        if (observer == "cleanup")
+            progress.Setup(p => p.Report(It.Is<ProgressEventArgs>(e => e.Phase == MigrationPhase.Complete)))
+                .Throws(new InvalidOperationException("Synthetic cleanup observer failure"));
         ImportResult? captured = null;
         progress.As<IProgress<ImportResult>>().Setup(p => p.Report(It.IsAny<ImportResult>()))
             .Callback<ImportResult>(result =>

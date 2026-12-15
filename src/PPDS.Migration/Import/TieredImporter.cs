@@ -200,9 +200,12 @@ namespace PPDS.Migration.Import
             var disabledPluginSteps = await DisablePluginsForImportAsync(
                 data, options, progress, cancellationToken).ConfigureAwait(false);
 
-            // Track whether we've re-enabled plugins so the finally-block fallback
-            // doesn't double-run after the inline call on the happy/failure paths.
-            var pluginsReenabled = false;
+            // A completion callback may throw after cleanup. All three paths must
+            // observe the same restoration attempt, including its warnings.
+            Task? restoration = null;
+            Task RestoreOnceAsync() => restoration ??=
+                EnablePluginsAfterImportAsync(disabledPluginSteps, progress, warnings);
+
             // Retain completed phase outcomes if a later callback or checkpoint fails.
             var completedTiers = 0;
             PhaseResult? deferredResult = null;
@@ -310,8 +313,7 @@ namespace PPDS.Migration.Import
                 // D5: re-enable plugins before building the result so any re-enable
                 // warnings (PluginStepReenableException → per-step warnings) are
                 // captured in ImportResult.Warnings.
-                await EnablePluginsAfterImportAsync(disabledPluginSteps, progress, warnings).ConfigureAwait(false);
-                pluginsReenabled = true;
+                await RestoreOnceAsync().ConfigureAwait(false);
 
                 return BuildImportResult(
                     plan, entityResults, errors, warnings,
@@ -332,8 +334,7 @@ namespace PPDS.Migration.Import
 
                 // Same as happy path: re-enable before building the failure result
                 // so post-import plugin state is visible in the surfaced warnings.
-                await EnablePluginsAfterImportAsync(disabledPluginSteps, progress, warnings).ConfigureAwait(false);
-                pluginsReenabled = true;
+                await RestoreOnceAsync().ConfigureAwait(false);
 
                 // ProcessTiersAsync can fail after completed entities have reported success.
                 // Only those entity results are available when the tier total never returned.
@@ -345,20 +346,15 @@ namespace PPDS.Migration.Import
                 if (writeFailure is { ErrorStream: true })
                 {
                     // Preserve the SDK callback exception and let the CLI retain the completed work.
-                    TryNotifyFailure(() => (progress as IProgress<ImportResult>)?.Report(result));
+                    TryNotify(() => (progress as IProgress<ImportResult>)?.Report(result));
                     throw;
                 }
                 return result;
             }
             finally
             {
-                // Fallback: only fires if the try/catch above didn't reach the inline
-                // re-enable (e.g. OperationCanceledException). Plugins must not stay
-                // silently disabled if import is cancelled mid-flight.
-                if (!pluginsReenabled)
-                {
-                    await EnablePluginsAfterImportAsync(disabledPluginSteps, progress, warnings).ConfigureAwait(false);
-                }
+                // Cancellation can skip both inline calls.
+                await RestoreOnceAsync().ConfigureAwait(false);
             }
         }
 
@@ -515,11 +511,13 @@ namespace PPDS.Migration.Import
                 return;
             }
 
-            progress.Report(new ProgressEventArgs
+            // A broken progress sink must not prevent restoration or hide the
+            // original cancellation or report failure.
+            TryNotify(() => progress.Report(new ProgressEventArgs
             {
                 Phase = MigrationPhase.Complete,
                 Message = $"Re-enabling {disabledPluginSteps.Count} plugin steps..."
-            });
+            }));
 
             try
             {
@@ -713,12 +711,12 @@ namespace PPDS.Migration.Import
             catch (Exception) { return null; }
         }
 
-        // A secondary notification must not replace the original import or report error.
+        // A secondary notification must not interrupt cleanup or replace an import or report error.
         // ErrorCallback itself still propagates to the SDK caller.
-        private static void TryNotifyFailure(Action notify)
+        private static void TryNotify(Action notify)
         {
             try { notify(); }
-            catch (Exception) { /* Preserve the primary failure. */ }
+            catch (Exception) { /* Preserve the primary outcome. */ }
         }
 
         /// <summary>
@@ -873,7 +871,7 @@ namespace PPDS.Migration.Import
 
             // Keep the import failure separate from any failure delivering the report.
             // A throwing ErrorCallback still propagates to the SDK caller.
-            TryNotifyFailure(() => progress.Error(ex, "Import failed"));
+            TryNotify(() => progress.Error(ex, "Import failed"));
             if (streamFailed)
                 return result;
 
@@ -893,7 +891,7 @@ namespace PPDS.Migration.Import
             {
                 // A strict stop can encounter its first stream failure while reporting the stop.
                 CaptureReportFailure();
-                TryNotifyFailure(() => (progress as IProgress<ImportResult>)?.Report(result));
+                TryNotify(() => (progress as IProgress<ImportResult>)?.Report(result));
                 throw;
             }
 
