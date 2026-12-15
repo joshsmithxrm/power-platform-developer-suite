@@ -118,7 +118,7 @@ Same reason as webview-cdp: the `@microsoft/tui-test` `Terminal` object owns the
 
 **Launch flow (caller process):**
 
-1. **Check for stale session**: If session file exists, ping daemon HTTP server. If ping succeeds, warn "TUI already running" and exit. If fails, kill stale PID, delete session file.
+1. **Check for stale session**. A failed daemon probe can cause the harness to signal a stored process ID. The operating system can reuse IDs. Follow the [ownership checks](../docs/runbooks/verification.md#before-launching) before launch. Leave unknown or stale sessions untouched.
 2. **Optional build**: If `--build` flag, run `execFileSync('dotnet', ['build', 'src/PPDS.Cli/PPDS.Cli.csproj', '-f', 'net10.0'])` — uses `execFileSync` (not `execSync`) to avoid shell invocation per CONSTITUTION S2.
 3. **Fork daemon**: Spawn `node tui-verify.mjs --daemon` as a detached background process. Redirect daemon stderr to `.tui-verify-daemon.log` via `openSync` file descriptor — provides diagnostics if the daemon fails to start.
 4. **Wait for session**: Poll for session file (daemon writes it when PTY is ready), up to 30 seconds. On timeout, read the last 20 lines of `.tui-verify-daemon.log` and include them in the error message.
@@ -166,7 +166,7 @@ Same reason as webview-cdp: the `@microsoft/tui-test` `Terminal` object owns the
 1. **Read session**: Load `daemonPort` and `daemonPid`.
 2. **Request shutdown**: POST to `/shutdown`. Daemon calls `terminal.kill()`, deletes session file, exits.
 3. **Wait for cleanup**: Poll until session file disappears (up to 10 seconds).
-4. **Force kill if needed**: If session file persists, force-kill daemon PID, delete manually.
+4. **Timeout**. The harness may signal the stored process ID. Only close a verified session you own. Never rely on a session file alone to identify a process.
 5. **Print confirmation**: "TUI closed" to stderr.
 
 ### Keystroke Mapping
@@ -239,7 +239,7 @@ Terminal.Gui uses ANSI/VT escape sequences. The key mapper must handle:
 | AC-12 | `type "<text>"` writes characters into the focused input field | Manual: focus a text field, run `type "SELECT"`, verify text appears | 🔲 |
 | AC-13 | `screenshot <file>` writes a JSON file containing `serialize()` output | Manual: run `screenshot $TEMP/debug.json`, verify file contains `view` and `shifts` keys | 🔲 |
 | AC-14 | `rows` returns `120x30` | Manual: run `rows`, verify output is `120x30` | 🔲 |
-| AC-15 | Stale session detection: `launch` when a prior daemon died cleans up and starts fresh | Manual: kill daemon PID manually, run `launch`, verify clean restart | 🔲 |
+| AC-15 | Stale session detection: `launch` when a prior daemon died cleans up and starts fresh | Use an isolated test double for a dead daemon. Confirm a fresh launch never signals an unrelated process. | 🔲 |
 | AC-16 | No orphaned processes after `close` | Manual: run `close`, check task manager for stale `dotnet` or `ppds` processes | 🔲 |
 | AC-17 | Tool works on Windows (primary dev platform) | Manual: all above criteria pass on Windows 11 | 🔲 |
 | AC-18 | The documented interactive procedure uses `tui-verify.mjs` | Manual on Windows: inspect the PTY, exercise the changed interaction and confirm owned shutdown | 🔲 |
@@ -297,35 +297,7 @@ The `view` field contains the rendered terminal text with line breaks. The `shif
 
 ### Usage Pattern
 
-```bash
-# Build and launch
-node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs launch --build
-
-# Read the title bar
-node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs text 0
-
-# Navigate with Tab, verify focus moved
-node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs key "tab"
-node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs text 1
-
-# Wait for a specific screen
-node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs wait "SQL Query" 5000
-
-# Type into a focused input
-node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs type "SELECT TOP 10 * FROM account"
-
-# Execute with Enter
-node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs key "enter"
-
-# Dump terminal state for debugging
-node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs screenshot $TEMP/tui-debug.json
-
-# Check dimensions
-node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs rows
-
-# Shut down
-node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs close
-```
+Follow the [TUI worked example](../docs/runbooks/verification.md#tui) for the current preflight, targeting, readback and evidence procedure. Check [session ownership](../docs/runbooks/verification.md#before-launching) before launch or cleanup. Use only an isolated workspace with synthetic data.
 
 ---
 
@@ -419,7 +391,7 @@ node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs close
 ### Recovery Strategies
 
 - **Connection errors**: Run `close` then `launch` again.
-- **Orphaned sessions**: `close` detects unreachable daemon, cleans up session file. Then `launch` fresh.
+- **Orphaned sessions**. Leave stale state untouched and use a fresh isolated workspace. See [session ownership](../docs/runbooks/verification.md#before-launching).
 - **TUI crash**: Daemon detects PTY exit via `terminal.onExit`. Next command gets "TUI process exited" error. Run `close` to clean up, then `launch`.
 
 ---
@@ -503,4 +475,4 @@ private. Report missing interactions as untested.
 | Date | Change |
 |------|--------|
 | 2026-11-18 | Removed the `/qa tui` criterion (AC-20) and section along with the deleted qa skill; TUI reference material lives in the verify skill |
-| 2026-12-14 | Point AC-18 and AC-19 to the public PTY procedure. |
+| 2026-12-14 | Point AC-18 and AC-19 to the public PTY procedure. Clarify session ownership and link the worked example. |

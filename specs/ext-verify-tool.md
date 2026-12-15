@@ -172,7 +172,7 @@ const innerFrame = await innerIframe.contentFrame();
 
 **Launch flow (caller process):**
 
-1. **Check for stale session**: If session file exists, try pinging daemon HTTP server. If ping succeeds, warn "VS Code already running" and exit. If fails, kill stale daemon PID, delete session file.
+1. **Check for stale session**. A failed daemon probe can cause the harness to signal a stored process ID. The operating system can reuse IDs. Follow the [ownership checks](../docs/runbooks/verification.md#before-launching) before launch. Leave unknown or stale sessions untouched.
 2. **Fork daemon**: Spawn `node webview-cdp.mjs --daemon [workspace]` as a detached background process with stdio piped to `/dev/null`.
 3. **Wait for session**: Poll for session file to appear (daemon writes it when VS Code is ready), up to 60 seconds.
 4. **Print confirmation**: Read session file, output "VS Code launched on port X (daemon PID Y)" to stdout, exit.
@@ -214,7 +214,7 @@ const innerFrame = await innerIframe.contentFrame();
 1. **Read session**: Load `daemonPort` and `daemonPid` from session file
 2. **Request shutdown**: POST to `http://localhost:<daemonPort>/shutdown`. The daemon receives this, calls `electronApp.close()`, deletes session file and console log, then exits.
 3. **Wait for cleanup**: Poll until the session file disappears (up to 10 seconds).
-4. **Force kill if needed**: If session file still exists after timeout, force-kill the daemon PID and clean up manually.
+4. **Timeout**. The harness may signal the stored process ID. Only close a verified session you own. Never rely on a session file alone to identify a process.
 5. **Print confirmation**: Output to stdout
 
 **Logs flow:**
@@ -222,7 +222,7 @@ const innerFrame = await innerIframe.contentFrame();
 1. **Read session**: Load `logFile` and `userDataDir` paths from session file
 2. **If `--channel`**: Read extension logs from `userDataDir/logs/` directory, filter by channel name
 3. **If no flag**: Read the companion console log file (`.webview-cdp-console.log`). The daemon writes to this file continuously via `page.on('console')`, so it always contains the full session's console output up to the current moment.
-4. **If `--level`**: During `launch`, VS Code was started with `--log=<level>` (default: `trace`). The `logs` command reports what level is active. To change it, relaunch the owned session.
+4. **Log level**. Launch always passes `--log=trace`. The parser accepts `logs --level`, but the option has no effect. The command prints log content.
 5. **Print**: Output log content to stdout
 
 ### Validation Rules
@@ -344,36 +344,7 @@ Captured by `page.on('console')` and `page.on('pageerror')`. Written to `.webvie
 
 ### Usage Pattern
 
-```bash
-# Start VS Code with the extension
-node src/PPDS.Extension/tools/webview-cdp.mjs launch
-
-# Open a Data Explorer panel via command palette
-node src/PPDS.Extension/tools/webview-cdp.mjs command "PPDS: Open Data Explorer"
-
-# Wait for the webview to appear
-node src/PPDS.Extension/tools/webview-cdp.mjs wait
-
-# Take a screenshot to see what's there
-node src/PPDS.Extension/tools/webview-cdp.mjs screenshot current-state.png
-
-# Interact with the webview
-node src/PPDS.Extension/tools/webview-cdp.mjs type "#sql-editor" "SELECT TOP 10 * FROM account"
-node src/PPDS.Extension/tools/webview-cdp.mjs click "#execute-btn"
-node src/PPDS.Extension/tools/webview-cdp.mjs screenshot after-execute.png
-
-# Test keyboard shortcut
-node src/PPDS.Extension/tools/webview-cdp.mjs key "ctrl+shift+p"
-node src/PPDS.Extension/tools/webview-cdp.mjs screenshot command-palette.png
-node src/PPDS.Extension/tools/webview-cdp.mjs key "Escape"
-
-# Check for errors
-node src/PPDS.Extension/tools/webview-cdp.mjs logs
-node src/PPDS.Extension/tools/webview-cdp.mjs logs --channel "PPDS"
-
-# Done
-node src/PPDS.Extension/tools/webview-cdp.mjs close
-```
+Follow the [Extension worked example](../docs/runbooks/verification.md#extension) for the current preflight, targeting, readback and evidence procedure. Check [session ownership](../docs/runbooks/verification.md#before-launching) before launch or cleanup. Use only an isolated workspace with synthetic data.
 
 ---
 
@@ -394,8 +365,8 @@ node src/PPDS.Extension/tools/webview-cdp.mjs close
 
 ### Recovery Strategies
 
-- **Connection errors**: Run `close` (cleans up stale session file) then `launch` again.
-- **Orphaned sessions**: If VS Code died but session file remains, `close` will fail to connect and clean up the session file. Then `launch` a fresh owned session.
+- **Connection errors**. Verify ownership and daemon health before using `close`.
+- **Orphaned sessions**. Leave stale state untouched and use a fresh isolated workspace. See [session ownership](../docs/runbooks/verification.md#before-launching).
 
 ---
 
@@ -485,7 +456,7 @@ the command or flag needed for a reproducible test.
 |---------|------|----------|---------|-------------|
 | Workspace | string | No | cwd | VS Code workspace to open |
 | Target | number | No | 0 | Webview frame index when multiple panels are open |
-| Log level | string | No | trace | VS Code log level (`--log` flag). Set at launch time. |
+| Log level | string | No | trace | Fixed at launch with `--log=trace`. |
 
 All configuration is via CLI arguments. No config files beyond the session file.
 
@@ -502,7 +473,7 @@ All configuration is via CLI arguments. No config files beyond the session file.
 | Date | Change |
 |------|--------|
 | 2026-03-18 | Renamed from vscode-webview-cdp-tool.md per SL1 |
-| 2026-12-14 | Refer to the public extension verification guide and retain the interaction gap procedure. |
+| 2026-12-14 | Refer to the public extension verification guide and retain the interaction gap procedure. Clarify session ownership and link the worked example. |
 
 ---
 

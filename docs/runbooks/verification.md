@@ -26,7 +26,10 @@ absolute `TEMP` directory outside the checkout for exported evidence. The
 harnesses also create session state beside the tools. Use a disposable
 workspace you control, with no existing sessions or stale process files.
 Do not launch into, close or reuse a session whose ownership is unclear.
-The extension harness can terminate a process named by a stale session file.
+Both harnesses can signal a process named by a stale session file during
+`launch` or `close`. The operating system may have reused that identifier.
+If a daemon exits unexpectedly, leave its session untouched and start from
+a fresh isolated workspace. Check ownership again before any cleanup.
 
 Use the [.NET and Node prerequisites](../../CONTRIBUTING.md#prerequisites).
 For offline checks, prevent external access and use prepared SDKs and
@@ -254,7 +257,7 @@ items, dialogs, error messages. Service and data changes need the checks for the
 - **`wait` times out:** `text 0` (an error means the TUI died: `close`, then
   `launch --build`); read several rows to see which screen you are on; read
   the daemon log; retry with a longer timeout (`wait "text" 30000`).
-- **TUI crashed mid-session:** `close`, then `launch --build`.
+- **TUI crashed mid-session:** leave stale state untouched and start in a fresh isolated workspace.
 
 ---
 
@@ -284,21 +287,26 @@ daemon.
 ### Worked example
 
 This example is **connected**. Complete Phase 0 first. Use an exclusive
-test workspace, a single PPDS webview and synthetic data. Inspect the
-palette match, frame, target, editor and query before executing. Use
-`connect` to identify the frame. If ambiguous, stop.
+test workspace, a single PPDS webview and synthetic data.
+
+```bash
+node src/PPDS.Extension/tools/webview-cdp.mjs launch --build
+```
+
+In the isolated VS Code window, open the command palette manually. Find
+`PPDS: Open Data Explorer`. Confirm the exact command and its context before
+pressing Enter. Stop if the choice is ambiguous. The harness's `command`
+helper runs the first fuzzy match automatically, so this step stays manual.
 
 ```bash
 # Phase A: inspect the active panel before editing
-node src/PPDS.Extension/tools/webview-cdp.mjs launch --build
-node src/PPDS.Extension/tools/webview-cdp.mjs command "PPDS: Open Data Explorer"
 node src/PPDS.Extension/tools/webview-cdp.mjs wait --ext "power-platform-developer-suite"
 node src/PPDS.Extension/tools/webview-cdp.mjs connect
 node src/PPDS.Extension/tools/webview-cdp.mjs screenshot "$TEMP/data-explorer.png"
 node src/PPDS.Extension/tools/webview-cdp.mjs logs --channel "PPDS"
 ```
 
-Check the target and current editor before replacing its text.
+Verify the frame, target and current editor before replacing its text. Stop if any is ambiguous.
 
 ```bash
 # Phase B: prepare an approved synthetic read
@@ -365,11 +373,10 @@ The palette shows each command as `PPDS: <title>` (category `PPDS` in
 `PPDS: Open Web Resources`. Other useful ones: `PPDS: Show Logs`,
 `PPDS: Restart Daemon`, `PPDS: Select Profile`, and the
 `PPDS Debug: Daemon Status` / `Extension State` / `Tree View State` /
-`Panel State` diagnostics. Check package.json for anything else; a wrong
-title fails with "Command not found" only if nothing matches, otherwise the
-first fuzzy match runs. Each panel title is shared with a tree-context
-`...ForEnv` command, and the palette shows both, so confirm from the
-screenshot which one opened.
+`Panel State` diagnostics. Check `package.json` for other commands.
+The helper presses Enter on the first fuzzy match. Panel titles can also
+belong to tree-context commands ending in `ForEnv`. Use the manual palette
+procedure above when more than one command could match.
 
 ### Patterns
 
@@ -423,7 +430,7 @@ wiring (postMessage/onMessage), HTML templates, DOM structure. Also exercise cha
 ### Error recovery (Extension)
 
 - **`launch` fails or hangs:** run `logs` (while the session still exists),
-  then `close` and relaunch. Common causes: a session from an earlier run is
+  verify the session is still yours before closing it. Common causes: a session from an earlier run is
   still alive (`close` only for owned sessions); a build failure under `--build`
   (run `npm run ext:compile` on its own to see it); the daemon did not start
   (check `logs --channel "PPDS"`).
