@@ -46,3 +46,18 @@ def test_live_proof_precedes_formal_review_but_allows_safety_inspection():
     assert "neither authorizes access nor counts as formal review" in rule
     assert "Repeat live verification before reviewing a change that affects the evidence" in rule
     assert "leaves review and merge blocked" in rule
+
+
+def test_fixture_isolation_distinguishes_schema_changes_from_row_only_tests():
+    proof = section(GATES, "Proof before merge")
+    assert proof.count("| P6 |") == 1
+    rule = proof.split("| P6 |")[1].split("|", 1)[0]
+    assert "one schema writer per environment at a time" in rule
+    assert "dedicated disposable solution with owned fixtures for each run" in rule
+    assert "Row-only tests may reuse a verified, approved test table" in rule
+    assert "unique records owned by the run for all row writes" in rule
+    assert "recheck the target and ownership" in rule
+    assert "only if their verified versions still match" in rule
+    assert "only verified owned resources within permission" in rule
+    assert "scan for leftovers even on failure" in rule
+    assert "escalate any leftovers or uncertain cleanup" in rule
