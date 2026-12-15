@@ -119,13 +119,10 @@ public class ImportCommandTests : IDisposable
         Assert.Equal("Initial import failure", terminal.GetProperty("message").GetString());
         var context = terminal.GetProperty("context").GetString();
         Assert.Contains("Check the target before retrying", context);
-        if (summaryFailed)
-        {
-            Assert.Contains("Reported imported record count so far: 4", context);
-            Assert.Contains("Records that failed due to unresolved lookups: 1", context);
-            Assert.Contains("Skipped unresolved lookups: 2", context);
-            Assert.Contains("incomplete", context);
-        }
+        Assert.Contains("Reported imported record count so far: 4", context);
+        Assert.Contains("Records that failed due to unresolved lookups: 1", context);
+        Assert.Contains("Skipped unresolved lookups: 2", context);
+        if (summaryFailed) Assert.Contains("incomplete", context);
         Assert.DoesNotContain("private-output-path", log.ToString());
     }
 

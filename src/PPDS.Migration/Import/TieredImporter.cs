@@ -345,7 +345,7 @@ namespace PPDS.Migration.Import
                 if (writeFailure is { ErrorStream: true })
                 {
                     // Preserve the SDK callback exception and let the CLI retain the completed work.
-                    (progress as IProgress<ImportResult>)?.Report(result);
+                    TryNotifyFailure(() => (progress as IProgress<ImportResult>)?.Report(result));
                     throw;
                 }
                 return result;
@@ -706,6 +706,21 @@ namespace PPDS.Migration.Import
             return new TierProcessingResult { TotalImported = totalImported };
         }
 
+        // Statistics are optional. Sampling them must not replace a settled import result.
+        private PoolStatistics? TryGetPoolStatistics()
+        {
+            try { return _connectionPool.Statistics; }
+            catch (Exception) { return null; }
+        }
+
+        // A secondary notification must not replace the original import or report error.
+        // ErrorCallback itself still propagates to the SDK caller.
+        private static void TryNotifyFailure(Action notify)
+        {
+            try { notify(); }
+            catch (Exception) { /* Preserve the primary failure. */ }
+        }
+
         /// <summary>
         /// Builds the successful import result.
         /// </summary>
@@ -742,7 +757,7 @@ namespace PPDS.Migration.Import
                 Phase3Duration = phase3Duration,
                 EntityResults = entityResults.ToArray(),
                 Errors = errors.ToArray(),
-                PoolStatistics = _connectionPool.Statistics,
+                PoolStatistics = TryGetPoolStatistics(),
                 Warnings = warnings.GetWarnings()
             };
 
@@ -785,7 +800,7 @@ namespace PPDS.Migration.Import
                 RelationshipsFailed = relationshipResult.FailureCount > 0 ? relationshipResult.FailureCount : null,
                 UnresolvedLookupFailures = result.UnresolvedLookupFailures > 0 ? result.UnresolvedLookupFailures : null,
                 UnresolvedLookupsSkipped = result.UnresolvedLookupsSkipped > 0 ? result.UnresolvedLookupsSkipped : null,
-                PoolStatistics = _connectionPool.Statistics,
+                PoolStatistics = result.PoolStatistics,
                 Duration = result.Duration,
                 Errors = errors.ToArray()
             });
@@ -836,7 +851,7 @@ namespace PPDS.Migration.Import
                 Duration = duration,
                 EntityResults = entityResults.ToArray(),
                 Errors = streamFailed ? errors.ToArray() : errors.Append(exceptionError).ToArray(),
-                PoolStatistics = _connectionPool.Statistics,
+                PoolStatistics = TryGetPoolStatistics(),
                 Warnings = warnings.GetWarnings()
             };
 
@@ -857,8 +872,8 @@ namespace PPDS.Migration.Import
             CaptureReportFailure();
 
             // Keep the import failure separate from any failure delivering the report.
-            // A throwing callback still propagates to the SDK caller.
-            progress.Error(ex, "Import failed");
+            // A throwing ErrorCallback still propagates to the SDK caller.
+            TryNotifyFailure(() => progress.Error(ex, "Import failed"));
             if (streamFailed)
                 return result;
 
@@ -878,7 +893,7 @@ namespace PPDS.Migration.Import
             {
                 // A strict stop can encounter its first stream failure while reporting the stop.
                 CaptureReportFailure();
-                (progress as IProgress<ImportResult>)?.Report(result);
+                TryNotifyFailure(() => (progress as IProgress<ImportResult>)?.Report(result));
                 throw;
             }
 

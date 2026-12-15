@@ -283,14 +283,15 @@ public static class ImportCommand
         public void Publish()
         {
             var (failure, context, completion) = (_failure, _context, _completion);
+            var details = failure != null && Result != null ? DescribeOutcome() : "";
             Clear();
             if (failure != null)
-                progress.Error(failure, $"{context} Check the target before retrying.");
+                progress.Error(failure, $"{context} {details}Check the target before retrying.");
             else if (completion != null)
                 progress.Complete(completion);
         }
 
-        public void ReportFailure(Exception exception)
+        private string DescribeOutcome()
         {
             // Completion combines different phases. It cannot establish a total for all writes.
             var counts = Result is { RecordsImported: > 0 }
@@ -315,9 +316,15 @@ public static class ImportCommand
                 failures += $"Skipped unresolved lookups: {Result.UnresolvedLookupsSkipped}. ";
             if (Result?.Warnings.Any(w => w.Code == ImportWarningCodes.PluginReenableFailed) == true)
                 failures += "Some plugin steps may still be disabled. Check their state before retrying. ";
+            return failures + counts;
+        }
+
+        public void ReportFailure(Exception exception)
+        {
+            var details = DescribeOutcome();
             var error = _failure ?? new IOException("Could not finish writing import reports.", exception);
             Clear();
-            progress.Error(error, failures + counts +
+            progress.Error(error, details +
                 "Report output is incomplete. Check the target before retrying with a fresh report name.");
         }
     }

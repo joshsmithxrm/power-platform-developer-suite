@@ -1484,8 +1484,18 @@ public class TieredImporterTests
     [InlineData("Starting state transitions", true, 1)]
     [InlineData("Starting M2M", true, 1)]
     [InlineData("Failed second row", true, 1)]
-    public async Task InterruptedReport_PreservesOnlyActualRecordFailures(
-        string checkpoint, bool mixed, int imported)
+    public Task InterruptedReport_PreservesOnlyActualRecordFailures(
+        string checkpoint, bool mixed, int imported) =>
+        VerifyInterruptedReport(checkpoint, mixed, imported);
+
+    [Theory]
+    [InlineData("error")]
+    [InlineData("receipt")]
+    public Task SecondaryObserverFailureDoesNotReplaceTheInterruptedReport(string observer) =>
+        VerifyInterruptedReport("Failed second row", true, 1, observer);
+
+    private async Task VerifyInterruptedReport(
+        string checkpoint, bool mixed, int imported, string? observer = null)
     {
         var rows = new List<Entity> { new("account", Guid.NewGuid()), new("account", Guid.NewGuid()) };
         if (mixed) rows.Add(new Entity("account", Guid.NewGuid()));
@@ -1537,7 +1547,7 @@ public class TieredImporterTests
                 stateTransitionProcessor: new StateTransitionProcessor(_connectionPool.Object),
                 fileColumnProcessor: new FileColumnProcessor(new FileColumnTransferHelper(_connectionPool.Object)));
             var result = await ObserveReportFailureAsync(importer, data, CreateSingleTierPlan("account"), options,
-                checkpoint == "Failed second row", log);
+                checkpoint == "Failed second row", log, observer);
 
             Assert.True(failed);
             Assert.False(result.Success);
@@ -1625,7 +1635,8 @@ public class TieredImporterTests
     }
 
     private static async Task<ImportResult> ObserveReportFailureAsync(
-        TieredImporter importer, MigrationData data, ExecutionPlan plan, ImportOptions options, bool errorStream, StringWriter log)
+        TieredImporter importer, MigrationData data, ExecutionPlan plan, ImportOptions options, bool errorStream, StringWriter log,
+        string? observer = null)
     {
         var reporter = new JsonProgressReporter(log);
         if (!errorStream)
@@ -1634,9 +1645,17 @@ public class TieredImporterTests
         var progress = new Mock<IProgressReporter>();
         ImportResult? captured = null;
         progress.As<IProgress<ImportResult>>().Setup(p => p.Report(It.IsAny<ImportResult>()))
-            .Callback<ImportResult>(result => captured = result);
+            .Callback<ImportResult>(result =>
+            {
+                captured = result;
+                if (observer == "receipt") throw new InvalidOperationException("Synthetic receipt failure");
+            });
         progress.Setup(p => p.Error(It.IsAny<Exception>(), It.IsAny<string?>()))
-            .Callback<Exception, string?>(reporter.Error);
+            .Callback<Exception, string?>((ex, context) =>
+            {
+                reporter.Error(ex, context);
+                if (observer == "error") throw new InvalidOperationException("Synthetic observer failure");
+            });
         var thrown = await Assert.ThrowsAnyAsync<IOException>(() => importer.ImportAsync(data, plan, options, progress.Object));
         Assert.DoesNotContain("private-output-path", thrown.ToString());
         progress.Verify(p => p.Error(thrown, "Import failed"), Times.Once);
@@ -1810,6 +1829,47 @@ public class TieredImporterTests
         {
             root.Delete(recursive: true);
         }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task OptionalStatisticsDoNotReplaceCompletedWrites(bool failProgress, bool failStatistics)
+    {
+        var data = CreateMigrationData("account", new List<Entity>
+        {
+            new Entity("account", Guid.NewGuid()), new Entity("account", Guid.NewGuid())
+        });
+        SetupSchemaValidatorNoMismatches();
+        SetupBulkUpsertSuccess("account", 2);
+        var snapshot = new PoolStatistics();
+        var reads = 0;
+        _connectionPool.Setup(p => p.Statistics).Returns(() =>
+        {
+            reads++;
+            if (failStatistics) throw new InvalidOperationException("Statistics unavailable");
+            return snapshot;
+        });
+        var progress = new Mock<IProgressReporter>();
+        if (failProgress)
+            progress.Setup(p => p.Report(It.Is<ProgressEventArgs>(args =>
+                args.Message != null && args.Message.StartsWith("Tier 0 completed"))))
+                .Throws(new IOException("Progress interrupted"));
+
+        var result = await _sut.ImportAsync(data, CreateSingleTierPlan("account"),
+            new ImportOptions { RespectDisablePluginsSetting = false }, progress.Object);
+
+        Assert.Equal(!failProgress, result.Success);
+        Assert.Equal(2, Assert.Single(result.EntityResults).SuccessCount);
+        Assert.Equal(2, result.RecordsImported);
+        Assert.Same(failStatistics ? null : snapshot, result.PoolStatistics);
+        Assert.Equal(1, reads);
+        if (failProgress)
+            progress.Verify(p => p.Error(It.Is<IOException>(e => e.Message == "Progress interrupted"), "Import failed"), Times.Once);
+        else
+            progress.Verify(p => p.Complete(It.Is<MigrationResult>(m => m.Success && m.SuccessCount == 2 &&
+                m.PoolStatistics == result.PoolStatistics)), Times.Once);
     }
 
     [Fact]
