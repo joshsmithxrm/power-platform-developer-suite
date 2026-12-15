@@ -105,7 +105,7 @@ public static class ImportCommand
 
         var errorReportOption = new Option<FileInfo?>("--error-report")
         {
-            Description = "Base path for output files (creates .errors.jsonl, .progress.log, .summary.json). Errors are streamed in real-time."
+            Description = "Use a new base path per import. The last extension is removed. After validation, errors stream to .errors.jsonl and progress to .progress.log. Completion writes .summary.json. Existing files are never overwritten."
         };
 
         var command = new Command("import", "Import data from a ZIP file into Dataverse")
@@ -128,6 +128,18 @@ public static class ImportCommand
             debugOption,
             errorReportOption
         };
+
+        command.Validators.Add(result =>
+        {
+            if (result.GetValue(errorReportOption) is not { } report) return;
+
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (report.FullName.Equals(result.GetValue(dataOption)?.FullName, comparison) ||
+                report.FullName.Equals(result.GetValue(userMappingOption)?.FullName, comparison))
+            {
+                result.AddError("--error-report must be different from --data and --user-mapping.");
+            }
+        });
 
         command.SetAction(async (parseResult, cancellationToken) =>
         {
@@ -210,7 +222,67 @@ public static class ImportCommand
 
         if (skipped.Count > maxShown)
         {
-            Console.Error.WriteLine($"  ... and {skipped.Count - maxShown:N0} more (all are listed in the --error-report summary)");
+            Console.Error.WriteLine($"  ... and {skipped.Count - maxShown:N0} more");
+        }
+    }
+
+    // The importer finishes before the summary and streams are flushed. Hold its terminal
+    // event so observers cannot treat a failed report as a successful command.
+    internal sealed class ReportCompletion(IProgressReporter progress) : IProgressReporter
+    {
+        private MigrationResult? _completion;
+        private Exception? _failure;
+        private string? _context;
+
+        public ImportResult? Result { get; set; }
+        public bool HasOutcome => Result != null || _failure != null || _completion != null;
+        public string OperationName { get => progress.OperationName; set => progress.OperationName = value; }
+        public void Report(ProgressEventArgs args) => progress.Report(args);
+
+        public void Complete(MigrationResult result) => _completion = result;
+
+        public void Error(Exception exception, string? context = null)
+        {
+            _failure = exception;
+            _context = context;
+        }
+
+        public void Reset()
+        {
+            Clear();
+            progress.Reset();
+        }
+
+        private void Clear()
+        {
+            _completion = null;
+            _failure = null;
+            _context = null;
+            Result = null;
+        }
+
+        public void Publish()
+        {
+            var (failure, context, completion) = (_failure, _context, _completion);
+            Clear();
+            if (failure != null)
+                progress.Error(failure, $"{context} Check the target before retrying.");
+            else if (completion != null)
+                progress.Complete(completion);
+        }
+
+        public void ReportFailure(Exception exception)
+        {
+            var counts = _completion != null
+                ? $"Import finished with {_completion.SuccessCount} successful and {_completion.FailureCount} failed operations. "
+                : Result != null
+                    ? $"Import reported {Result.RecordsImported} imported records. "
+                    : "Import stopped before counts were available. ";
+            var lookups = Result == null ? "" :
+                $"Unresolved lookups failed: {Result.UnresolvedLookupFailures}, skipped: {Result.UnresolvedLookupsSkipped}. ";
+            var error = _failure ?? new IOException("Could not finish writing import reports.", exception);
+            Clear();
+            progress.Error(error, counts + lookups + "Report output is incomplete. Check the target before retrying.");
         }
     }
 
@@ -238,6 +310,7 @@ public static class ImportCommand
         OperationClock.Start();
 
         var progressReporter = ServiceFactory.CreateProgressReporter(outputFormat, "Import");
+        var reports = errorReport is null ? null : new ReportCompletion(progressReporter);
 
         try
         {
@@ -295,7 +368,7 @@ public static class ImportCommand
                 progressReporter.Report(new ProgressEventArgs
                 {
                     Phase = MigrationPhase.Analyzing,
-                    Message = $"Streaming output to: {outputManager.ErrorsPath}"
+                    Message = $"After validation, errors will stream to: {outputManager.ErrorsPath}"
                 });
             }
 
@@ -323,12 +396,13 @@ public static class ImportCommand
                 var result = await importer.ImportAsync(
                     data.FullName,
                     importOptions,
-                    progressReporter,
+                    reports ?? progressReporter,
                     cancellationToken);
 
                 // Write summary if output manager is active
                 if (outputManager != null)
                 {
+                    reports!.Result = result;
                     var connectionInfo = serviceProvider.GetRequiredService<ResolvedConnectionInfo>();
                     var executionContext = new ImportExecutionContext
                     {
@@ -349,10 +423,14 @@ public static class ImportCommand
                         executionContext,
                         cancellationToken);
 
-                    Console.Error.WriteLine($"Output written to:");
-                    Console.Error.WriteLine($"  Errors: {outputManager.ErrorsPath}");
-                    Console.Error.WriteLine($"  Progress: {outputManager.ProgressPath}");
-                    Console.Error.WriteLine($"  Summary: {outputManager.SummaryPath}");
+                    var completedOutput = outputManager;
+                    outputManager = null;
+                    await completedOutput.DisposeAsync();
+                    reports.Publish();
+                    Console.Error.WriteLine("Output written to:");
+                    Console.Error.WriteLine($"  Errors: {completedOutput.ErrorsPath}");
+                    Console.Error.WriteLine($"  Progress: {completedOutput.ProgressPath}");
+                    Console.Error.WriteLine($"  Summary: {completedOutput.SummaryPath}");
                 }
 
                 if (outputFormat != OutputFormat.Json)
@@ -371,6 +449,15 @@ public static class ImportCommand
                 }
             }
         }
+        catch (Exception ex) when (reports?.HasOutcome == true)
+        {
+            if (outputFormat != OutputFormat.Json && reports.Result is { } result)
+            {
+                WriteUnresolvedLookupWarnings(result);
+            }
+            reports.ReportFailure(ex);
+            return ExitCodes.Failure;
+        }
         catch (OperationCanceledException)
         {
             progressReporter.Error(new OperationCanceledException(), "Import cancelled by user.");
@@ -385,7 +472,10 @@ public static class ImportCommand
         }
         catch (Exception ex)
         {
-            progressReporter.Error(ex, "Import failed");
+            var context = reports != null && ex is IOException or UnauthorizedAccessException
+                ? "Import interrupted. If writes started, check the target before retrying."
+                : "Import failed";
+            progressReporter.Error(ex, context);
             if (debug)
             {
                 Console.Error.WriteLine(ex.StackTrace);

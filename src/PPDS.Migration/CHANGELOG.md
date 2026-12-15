@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** `ImportOutputManager` creates its streams on first use and refuses to overwrite existing outputs. Use a new base path for each import. The importer opens reports after validation and before changing the target. A later failure to write the summary can occur after records have been written. Reconcile the target before retrying.
 - User mappings now include disabled sources in the source total and report them separately. All-zero Entra IDs count as missing. Exact Entra ID matches take precedence. When matching falls back to a domain name, different known IDs cause an identity conflict. `TieredImporter` refuses unresolved conflicts before writing. Regenerate old files. Explicitly map affected sources or acknowledge the importing user per source. Older readers ignore the new XML markers (#2035, #2108).
 
 - Aligned with PPDS.Dataverse 1.5.0 in the coordinated release and refreshed direct Microsoft.Extensions dependencies to 10.0.14 (#1501, #1502). Refreshed the MSAL cache extension from 4.90.1 to 4.92.0 (#1513).

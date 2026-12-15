@@ -33,8 +33,11 @@ namespace PPDS.Migration.Progress
     public sealed class ImportOutputManager : IAsyncDisposable, IDisposable
     {
         private readonly string _basePath;
-        private readonly StreamWriter _errorWriter;
-        private readonly StreamWriter _progressWriter;
+        private readonly string _absoluteBasePath;
+        private string ErrorFile => _absoluteBasePath + ".errors.jsonl";
+        private string ProgressFile => _absoluteBasePath + ".progress.log";
+        private string SummaryFile => _absoluteBasePath + ".summary.json";
+        private readonly Lazy<(StreamWriter Errors, StreamWriter Progress)> _streams;
         private readonly object _errorLock = new();
         private readonly object _progressLock = new();
         private readonly DateTime _startTime;
@@ -63,32 +66,57 @@ namespace PPDS.Migration.Progress
         /// Base path for output files. Files will be created as:
         /// {basePath}.errors.jsonl, {basePath}.progress.log, {basePath}.summary.json
         /// </param>
+        /// <remarks>Use a fresh base path per import. Files are created on first use, never overwritten.</remarks>
+        /// <exception cref="IOException">An alternate data stream was requested.</exception>
         /// <exception cref="ArgumentNullException">Thrown when basePath is null.</exception>
         public ImportOutputManager(string basePath)
         {
-            _basePath = basePath ?? throw new ArgumentNullException(nameof(basePath));
-            _startTime = DateTime.UtcNow;
-
-            // Create directory if needed
-            var directory = Path.GetDirectoryName(basePath);
-            if (!string.IsNullOrEmpty(directory))
+            ArgumentNullException.ThrowIfNull(basePath);
+            // Keep the public spelling, but resolve the destination before deferred creation.
+            _basePath = basePath;
+            _absoluteBasePath = Path.GetFullPath(basePath);
+            if (OperatingSystem.IsWindows() && _absoluteBasePath[Path.GetPathRoot(_absoluteBasePath)!.Length..].Contains(':'))
             {
-                Directory.CreateDirectory(directory);
+                throw new IOException("Choose a report base path without an alternate data stream.");
             }
 
-            // Open streams with immediate flush (AutoFlush = true)
-            _errorWriter = new StreamWriter($"{basePath}.errors.jsonl", append: false)
-            {
-                AutoFlush = true
-            };
+            _startTime = DateTime.UtcNow;
+            // The importer validates the source before its first report call. Disposal must also
+            // be a no-op if a duplicate, schema mismatch or other refusal prevented that call.
+            _streams = new Lazy<(StreamWriter, StreamWriter)>(OpenStreams);
+        }
 
-            _progressWriter = new StreamWriter($"{basePath}.progress.log", append: false)
-            {
-                AutoFlush = true
-            };
+        // Checking the set first avoids partial output in the ordinary occupied-path case.
+        // Exclusive creation protects each actual destination, including aliases and late arrivals.
+        private static StreamWriter CreateOutput(string path) =>
+            new(path, new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.Read });
 
-            // Write header to progress log
-            _progressWriter.WriteLine($"[{DateTime.Now:HH:mm:ss}] Import started");
+        private (StreamWriter Errors, StreamWriter Progress) OpenStreams()
+        {
+            if (Path.Exists(ErrorFile) || Path.Exists(ProgressFile) || Path.Exists(SummaryFile))
+            {
+                throw new IOException("Import output already exists. Choose an unused base path for " +
+                    ".errors.jsonl, .progress.log and .summary.json.");
+            }
+
+            StreamWriter? errors = null;
+            StreamWriter? progress = null;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(ErrorFile)!);
+                errors = CreateOutput(ErrorFile);
+                progress = CreateOutput(ProgressFile);
+                errors.AutoFlush = true;
+                progress.AutoFlush = true;
+                progress.WriteLine($"[{DateTime.Now:HH:mm:ss}] Import started");
+                return (errors, progress);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                try { errors?.Dispose(); }
+                finally { progress?.Dispose(); }
+                throw new IOException("Could not create import reports. Choose a writable, unused base path.", ex);
+            }
         }
 
         /// <summary>
@@ -143,7 +171,7 @@ namespace PPDS.Migration.Progress
 
             lock (_errorLock)
             {
-                _errorWriter.WriteLine(json);
+                _streams.Value.Errors.WriteLine(json);
                 Interlocked.Increment(ref _errorCount);
             }
         }
@@ -160,7 +188,7 @@ namespace PPDS.Migration.Progress
 
             lock (_progressLock)
             {
-                _progressWriter.WriteLine($"[{DateTime.Now:HH:mm:ss}] {message}");
+                _streams.Value.Progress.WriteLine($"[{DateTime.Now:HH:mm:ss}] {message}");
             }
         }
 
@@ -181,7 +209,7 @@ namespace PPDS.Migration.Progress
 
             lock (_progressLock)
             {
-                _progressWriter.WriteLine($"[{DateTime.Now:HH:mm:ss}] {message}");
+                _streams.Value.Progress.WriteLine($"[{DateTime.Now:HH:mm:ss}] {message}");
             }
         }
 
@@ -200,7 +228,7 @@ namespace PPDS.Migration.Progress
 
             lock (_progressLock)
             {
-                _progressWriter.WriteLine($"[{DateTime.Now:HH:mm:ss}] {message}");
+                _streams.Value.Progress.WriteLine($"[{DateTime.Now:HH:mm:ss}] {message}");
             }
         }
 
@@ -219,7 +247,7 @@ namespace PPDS.Migration.Progress
 
             lock (_progressLock)
             {
-                _progressWriter.WriteLine($"[{DateTime.Now:HH:mm:ss}] {message}");
+                _streams.Value.Progress.WriteLine($"[{DateTime.Now:HH:mm:ss}] {message}");
             }
         }
 
@@ -306,7 +334,18 @@ namespace PPDS.Migration.Progress
             };
 
             var json = JsonSerializer.Serialize(summary, SummaryJsonOptions);
-            await File.WriteAllTextAsync($"{_basePath}.summary.json", json, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            _ = _streams.Value;
+            try
+            {
+                await using var writer = CreateOutput(SummaryFile);
+                await writer.WriteAsync(json.AsMemory(), cancellationToken);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                throw new IOException("Import summary could not be written. Existing files are never overwritten. " +
+                    "Check the target before retrying the import.", ex);
+            }
 
             // Log completion to progress log
             var status = result.Success ? "completed successfully" : "completed with errors";
@@ -342,20 +381,20 @@ namespace PPDS.Migration.Progress
         /// <inheritdoc />
         public void Dispose()
         {
-            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            if (Interlocked.Exchange(ref _disposed, 1) == 0 && _streams.IsValueCreated)
             {
-                _errorWriter.Dispose();
-                _progressWriter.Dispose();
+                try { _streams.Value.Errors.Dispose(); }
+                finally { _streams.Value.Progress.Dispose(); }
             }
         }
 
         /// <inheritdoc />
         public async ValueTask DisposeAsync()
         {
-            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            if (Interlocked.Exchange(ref _disposed, 1) == 0 && _streams.IsValueCreated)
             {
-                await _errorWriter.DisposeAsync();
-                await _progressWriter.DisposeAsync();
+                try { await _streams.Value.Errors.DisposeAsync(); }
+                finally { await _streams.Value.Progress.DisposeAsync(); }
             }
         }
 

@@ -1,3 +1,5 @@
+using System.Text.Json;
+using PPDS.Migration.Progress;
 using System.CommandLine;
 using System.CommandLine.Parsing;
 using PPDS.Cli.Commands.Data;
@@ -23,6 +25,96 @@ public class ImportCommandTests : IDisposable
     {
         if (File.Exists(_tempDataFile))
             File.Delete(_tempDataFile);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReportBaseMustNotBeAnInput(bool mapping)
+    {
+        var other = Path.GetTempFileName();
+        try
+        {
+            var report = mapping ? other : _tempDataFile;
+            var result = _command.Parse(new[] { "--data", _tempDataFile, "--user-mapping", other, "--error-report", report });
+            Assert.Contains(result.Errors, error => error.Message.Contains("--error-report"));
+        }
+        finally
+        {
+            File.Delete(other);
+        }
+    }
+
+    [Fact]
+    public void ReportOption_ParsingDoesNotCreateOutput()
+    {
+        var report = Path.ChangeExtension(_tempDataFile, ".json");
+        var result = _command.Parse(new[] { "--data", _tempDataFile, "--error-report", report });
+        Assert.Empty(result.Errors);
+        Assert.False(File.Exists(Path.ChangeExtension(report, ".errors.jsonl")));
+        Assert.False(File.Exists(Path.ChangeExtension(report, ".progress.log")));
+        Assert.False(File.Exists(Path.ChangeExtension(report, ".summary.json")));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ReportCompletion_PublishesOneTerminalEventAfterFileOutcome(bool written)
+    {
+        using var log = new StringWriter();
+        var reporting = new ImportCommand.ReportCompletion(new JsonProgressReporter(log));
+        reporting.Complete(new MigrationResult { Success = true, SuccessCount = 7 });
+        Assert.Empty(log.ToString());
+        if (!written) reporting.ReportFailure(new IOException("private-output-path"));
+        reporting.Publish();
+        reporting.Publish();
+
+        using var result = JsonDocument.Parse(log.ToString());
+        var terminal = result.RootElement;
+        Assert.Equal(written ? "complete" : "error", terminal.GetProperty("phase").GetString());
+        if (written)
+        {
+            Assert.Equal(7, terminal.GetProperty("successCount").GetInt32());
+        }
+        else
+        {
+            var context = terminal.GetProperty("context").GetString();
+            Assert.Contains("7 successful", context);
+            Assert.Contains("Check the target before retrying", context);
+            Assert.DoesNotContain("private-output-path", log.ToString());
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ReportCompletion_ImportFailureIsPreservedWhenSummaryFails(bool summaryFailed)
+    {
+        using var log = new StringWriter();
+        var reporting = new ImportCommand.ReportCompletion(new JsonProgressReporter(log));
+        reporting.Error(new InvalidOperationException("Initial import failure"), "Import failed");
+        reporting.Result = new PPDS.Migration.Import.ImportResult
+        {
+            RecordsImported = 4, UnresolvedLookupFailures = 1, UnresolvedLookupsSkipped = 2
+        };
+        Assert.Empty(log.ToString());
+        if (summaryFailed) reporting.ReportFailure(new IOException("private-output-path"));
+        reporting.Publish();
+        Assert.False(reporting.HasOutcome);
+
+        using var result = JsonDocument.Parse(log.ToString());
+        var terminal = result.RootElement;
+        Assert.Equal("error", terminal.GetProperty("phase").GetString());
+        Assert.Equal("Initial import failure", terminal.GetProperty("message").GetString());
+        var context = terminal.GetProperty("context").GetString();
+        Assert.Contains("Check the target before retrying", context);
+        if (summaryFailed)
+        {
+            Assert.Contains("4 imported records", context);
+            Assert.Contains("failed: 1, skipped: 2", context);
+            Assert.Contains("incomplete", context);
+        }
+        Assert.DoesNotContain("private-output-path", log.ToString());
     }
 
     #region Command Structure Tests
