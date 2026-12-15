@@ -59,7 +59,6 @@ public static class FormsCommandGroup
         command.Subcommands.Add(FindSectionCommand.Create());
         command.Subcommands.Add(AddFieldCommand.Create());
         command.Subcommands.Add(RemoveFieldCommand.Create());
-        command.Subcommands.Add(ReorderFieldsCommand.Create());
         command.Subcommands.Add(ReorderFieldsStrictCommand.Create());
         command.Subcommands.Add(MoveFieldCommand.Create());
         command.Subcommands.Add(RepairBindingsCommand.Create());

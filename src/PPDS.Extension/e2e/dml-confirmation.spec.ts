@@ -9,12 +9,13 @@ import {
     isConfirmedSql, readControl, readPeerLog, requestDto, writePeerControl, type PeerControl, type PeerLogEntry,
 } from './dml-confirmation-host.js';
 import { expect, test as base } from './fixtures.js';
+import { resetWorkbench } from './workbench-reset.js';
 
 /**
  * DML confirmation in a real VS Code development host (issue #1657).
  *
- * The production extension is loaded unchanged. Its DaemonClient spawns `ppds` from PATH, which
- * here is a shim that starts the deterministic peer in dml-confirmation-host.ts, so every request,
+ * The production extension is loaded unchanged. Its DaemonClient spawns `ppds` from PATH (the
+ * worker turns on `ppds.daemon.allowPathFallback`), which here is a shim that starts the deterministic peer in dml-confirmation-host.ts, so every request,
  * `$/cancelRequest` and error response crosses the real vscode-jsonrpc stdio transport. The peer
  * logs each message; dispatch counts and the positive control are read from that log.
  *
@@ -147,7 +148,8 @@ const test = base.extend<{}, { dmlPeer: DmlPeer }>({
 
     vscodeLaunchOptions: [async ({ dmlPeer }, use) => {
         await use({
-            settings: { 'window.dialogStyle': 'custom' },
+            // The peer is reached through the PATH fallback, which is off unless this setting is on.
+            settings: { 'window.dialogStyle': 'custom', 'ppds.daemon.allowPathFallback': true },
             env: {
                 PATH: `${dmlPeer.binDir}${path.delimiter}${process.env.PATH ?? ''}`,
                 // Launched as if from the CLI so VS Code does not replace PATH with a login-shell PATH.
@@ -391,24 +393,6 @@ async function expectEscapeDeclines(page: Page, run: SurfaceRun, peer: DmlPeer, 
     expect(counts, 'Escape must decline and dispatch nothing confirmed').toEqual({ unconfirmed: 1, confirmed: 0, cancelRequests: 0 });
 }
 
-async function resetWorkbench(page: Page): Promise<void> {
-    for (let attempt = 0; attempt < 4 && await dialogBox(page).isVisible(); attempt += 1) {
-        const dismiss = dialogBox(page).locator('.dialog-buttons .monaco-button').filter({ hasText: /^\s*(Cancel|Don't Save|OK)\s*$/ });
-        if (await dismiss.count() > 0) await dismiss.first().click();
-        else await page.keyboard.press('Escape');
-        await page.waitForTimeout(200);
-    }
-    await page.keyboard.press('Escape');
-    await runCommand(page, 'View: Close All Editors');
-    for (let attempt = 0; attempt < 4; attempt += 1) {
-        await page.waitForTimeout(300);
-        if (!await dialogBox(page).isVisible()) break;
-        const discard = dialogBox(page).locator('.dialog-buttons .monaco-button').filter({ hasText: /Don't Save/ });
-        if (await discard.count() > 0) await discard.first().click();
-        else await page.keyboard.press('Escape');
-    }
-}
-
 async function frameWith(page: Page, selector: string, timeout = 30_000): Promise<Frame | undefined> {
     const deadline = Date.now() + timeout;
     while (Date.now() < deadline) {
@@ -631,7 +615,7 @@ async function expectSettlesOnlyAfterDeliveredError(
 
 test.beforeEach(async ({ page, dmlPeer }) => {
     writePeerControl(dmlPeer.stateDir, {});
-    await resetWorkbench(page);
+    await resetWorkbench(page, (observe, message) => expect.poll(observe, { message }).toBe(true));
 });
 
 test('case 5: VS Code version displayed by Help: About matches the running host', async ({ page, vscodeApp }, testInfo) => {

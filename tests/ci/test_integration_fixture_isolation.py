@@ -39,9 +39,18 @@ REFUSAL_SCRIPT = (
 # 2026-12-01: main and develop share CI. Push paths use the previous branch tip;
 # the Codecov upload stays scoped to main and PRs targeting main.
 # The Build aggregate also rejects missing classification and skipped selected jobs.
+# 2026-12-13: both changes jobs run the base revision's impact classifier after the
+# path filter and gain actions: read, to check that the previous push passed. Every
+# suite is selected unless it reports force_full=false. Test passes skip_bulk to the
+# Python suite, which every run selects (a literal 'true'; the filters are unchanged).
+# No trigger, secret reference, concurrency or product job changed.
+# 2026-12-14: only the workflow concurrency keys and cancellation conditions changed.
+# Each push or manual run has its own group. Only runs of the same PR share one.
+# 2026-12-14: Build drops the retired Audit Capture manifest check only.
+# Integration remains a tokenless refusal. Permissions and triggers are unchanged.
 REVIEWED_WORKFLOW_HASHES = {
-    "build.yml": "1ea5a418baa8b53661949060137734492f9978c0b3d4e77e45af2773063c73e6",
-    "test.yml": "9e5f15c7cd1c1a9854e433a687128063494b1d8f7536b892e15ee97583976d07",
+    "build.yml": "222c4aac68c2d4c593d42d884642e0a9ba13874129bc28e3cbb35fe52d6f57ad",
+    "test.yml": "412ab226f34daf6029f3449e9a163fbacb71bd0b4b376ec7544c93465c42787f",
 }
 
 
@@ -191,6 +200,18 @@ def test_path_scoped_checks_cover_both_branches(name, events):
         assert triggers[event]["paths"], "preserve the existing scope for this specialized lane"
     if name == "marketplace-listing-gate.yml":
         assert set(triggers["pull_request"]) == {"paths"}, "listing PRs already run on all bases"
+
+
+@pytest.mark.parametrize("name", ["build", "test", "tui-e2e", "credential-store-interop"])
+def test_only_runs_of_the_same_workflow_on_the_same_pr_can_supersede_each_other(name):
+    workflow = load_workflow(f"{name}.yml")
+    # A shared branch group can replace a pending push even with cancellation disabled.
+    assert workflow["concurrency"] == {
+        "group": "${{ github.event_name == 'pull_request' && format('" + name + "-pr-{0}', github.event.pull_request.number)"
+                 " || format('" + name + "-run-{0}', github.run_id) }}",
+        "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+    }
+    assert all("concurrency" not in job for job in workflow["jobs"].values())
 
 
 def test_coverage_token_upload_stays_on_its_original_routes():

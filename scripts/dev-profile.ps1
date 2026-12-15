@@ -1,43 +1,21 @@
 <#
 .SYNOPSIS
-    Profile integration for dev command. Source this file or copy to your PowerShell profile.
+    Optional PowerShell shortcut for the dashboard in this checkout.
 .DESCRIPTION
-    Provides the dev() function and tab completion. The function resolves the git repo root,
-    calls scripts/dev.ps1 (from dotfiles or repo fallback), and handles Set-Location for
-    worktree navigation.
+    Dot-source this file from a trusted checkout. Keep it beside dev.ps1.
+    Use the direct container launcher when working in a different checkout.
 .EXAMPLE
-    # Add to $PROFILE:
-    . C:\VS\ppdsw\ppds\scripts\dev-profile.ps1
+    . ./scripts/dev-profile.ps1
 #>
 
 #region dev (Worktree Dashboard + Workflow Tool)
 function _Resolve-DevScriptContext {
-    $root = git rev-parse --show-toplevel 2>$null
-    if ($root) {
-        # Resolve to main repo root when inside a worktree
-        $commonDir = git -C $root rev-parse --path-format=absolute --git-common-dir 2>$null
-        if ($commonDir -and (Split-Path $commonDir -Leaf) -eq '.git') {
-            $root = Split-Path $commonDir
-        }
+    # Never search a personal directory or switch to another checkout's script.
+    $devScript = Join-Path $PSScriptRoot 'dev.ps1'
+    if (-not (Test-Path -LiteralPath $devScript -PathType Leaf)) {
+        return @{ Error = 'Keep the profile helper beside dev.ps1 in a trusted checkout.' }
     }
-
-    if (-not $root) {
-        return @{ Error = "Not in a git repository." }
-    }
-
-    # Find dev.ps1: dotfiles first, then repo fallback
-    $devScript = $null
-    $dotfilesPath = Join-Path $env:USERPROFILE 'dotfiles\scripts\dev.ps1'
-    $repoPath = Join-Path $root 'scripts\dev.ps1'
-
-    if (Test-Path $dotfilesPath) { $devScript = $dotfilesPath }
-    elseif (Test-Path $repoPath) { $devScript = $repoPath }
-
-    if (-not $devScript) {
-        return @{ Error = "dev.ps1 not found (checked dotfiles and repo)" }
-    }
-
-    return @{ Root = $root; DevScript = $devScript }
+    return @{ DevScript = $devScript }
 }
 
 function dev {
@@ -47,8 +25,13 @@ function dev {
         return
     }
 
-    # Call dev.ps1 — capture pipeline output for navigation (Set-Location)
-    $result = & $context.DevScript -RepoRoot $context.Root @args
+    # Keep interactive input and output connected to the terminal.
+    if ($args.Count -and $args[0] -in @('up', 'shell', 'sync', 'down')) {
+        & $context.DevScript @args
+        return
+    }
+    # Capture only the dashboard's navigation result.
+    $result = & $context.DevScript @args
     if ($result -and (Test-Path $result -ErrorAction SilentlyContinue)) {
         Set-Location $result
     }
@@ -60,7 +43,7 @@ Register-ArgumentCompleter -CommandName dev -ScriptBlock {
     $context = _Resolve-DevScriptContext
     if ($context.Error) { return }
 
-    & $context.DevScript -RepoRoot $context.Root -Completions 2>$null |
+    & $context.DevScript -Completions 2>$null |
         Where-Object { $_ -like "$wordToComplete*" } |
         ForEach-Object {
             [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)

@@ -34,7 +34,7 @@ public class FormsCommandGroupTests
     public void EveryMutation_ExposesExactEnvironmentAcknowledgement_SeparateFromPublication()
     {
         string[] writers = ["set-xml", "add-tab", "update-tab", "remove-tab", "add-section", "update-section", "remove-section",
-            "add-field", "remove-field", "reorder-fields", "reorder-fields-strict", "move-field", "repair-bindings", "add-subgrid", "remove-subgrid"];
+            "add-field", "remove-field", "reorder-fields-strict", "move-field", "repair-bindings", "add-subgrid", "remove-subgrid"];
         foreach (var name in writers)
         {
             var command = _command.Subcommands.Single(c => c.Name == name);
@@ -63,13 +63,24 @@ public class FormsCommandGroupTests
         subcommandNames.Should().Contain("find-section");
         subcommandNames.Should().Contain("add-field");
         subcommandNames.Should().Contain("remove-field");
-        subcommandNames.Should().Contain("reorder-fields");
+        subcommandNames.Should().NotContain("reorder-fields");
         subcommandNames.Should().Contain("reorder-fields-strict");
         subcommandNames.Should().Contain("move-field");
         subcommandNames.Should().Contain("repair-bindings");
         subcommandNames.Should().Contain("add-subgrid");
         subcommandNames.Should().Contain("remove-subgrid");
-        subcommandNames.Should().HaveCount(19);
+        subcommandNames.Should().HaveCount(18);
+    }
+
+    /// <summary>#1656: the legacy authoritative-list reorder is removed in 2.0 and no longer parses.</summary>
+    [Fact]
+    [Trait("Category", "Unit")]
+    public void LegacyReorderFields_IsRemoved_AndDoesNotParse()
+    {
+        var result = _command.Parse("reorder-fields --entity account --form Main --section General --fields name");
+
+        result.Errors.Should().NotBeEmpty();
+        _command.Subcommands.Should().NotContain(c => c.Name == "reorder-fields" || c.Aliases.Contains("reorder-fields"));
     }
 
     /// <summary>AC-29: Every subcommand has a non-empty description.</summary>

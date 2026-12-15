@@ -45,6 +45,12 @@ public sealed class QueryPlanStatistics
     /// <summary>Total record count from the last fetched page, if requested.</summary>
     public int? LastTotalCount { get; set; }
 
+    /// <summary>
+    /// The continuation of the last fetched page when the scan withheld it because its rows reached the query's top;
+    /// null otherwise. <see cref="Execution.PlanExecutor"/> reports it when a client-side filter left fewer rows than the top.
+    /// </summary>
+    internal (int Top, bool MoreRecords, string? PagingCookie)? TopContinuation { get; set; }
+
     /// <summary>When true, paging metadata writes are suppressed (parallel execution).</summary>
     public bool SuppressPagingMetadata { get; set; }
 

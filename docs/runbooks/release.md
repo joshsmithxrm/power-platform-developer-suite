@@ -21,15 +21,47 @@ Every tag push, GitHub release and publish is an irreversible action that the
 maintainer performs deliberately. Nothing in this procedure is automatic
 approval for the next step.
 
+## Release authority
+
 **The maintainer creates and pushes every tag and makes every publication**
-([VERSIONING.md](../VERSIONING.md#9-decisions-in-documents), rule 9.2). A
-session prepares the release (scope, CHANGELOGs, version checks, the exact
-commands) and verifies it afterwards with read-only checks. A session never
-runs `git tag`, a tag push, `gh release create`, `edit`, `upload` or `delete`,
-`gh workflow run` of a publish or docs workflow, or `gh run rerun` of one. Where
-this runbook shows such a command, the block is headed **Maintainer runs**: the
-session writes the command with the real versions filled in, hands it to the
-maintainer, and waits for the maintainer to say it has run.
+([VERSIONING.md](../VERSIONING.md#9-decisions-in-documents), rule 9.2).
+The release preparer checks scope, CHANGELOGs, cited PR numbers and versions,
+prepares the exact commands and verifies the results with read-only checks.
+The preparer can be the maintainer, another contributor or an automated tool.
+Preparing a release confers no authority to publish it.
+
+Only the maintainer may perform the following operations. Automation may
+prepare the commands for review but must never execute them, even on request.
+
+- Create or push a release tag, including a unified tag.
+- Create, edit, upload to or delete a GitHub release, including a draft.
+- Dispatch or rerun a signing, publication or documentation release workflow.
+- Delete, unlist, deprecate, move or replace a published tag, release or package.
+  The recovery restrictions below still apply.
+
+For every restricted action, verify the account, repository, intended ref,
+approved commit and scope immediately before handoff. For an existing tag,
+verify its recorded object ID and peeled commit. Check for pending or partial
+publication, including drafts, assets and package versions. Identify the
+workflow, event, exact run ID and attempt when applicable. An uncertain result
+or partial upload stops the handoff pending a reviewed recovery decision.
+
+Hand over one action at a time. Wait for the maintainer to confirm completion,
+verify its result independently with read-only checks and report the outcome
+before proceeding. This applies within a wave and to dispatches, reruns, edits,
+release creation and cleanup as well as tags. Do not infer consent from an
+earlier action.
+
+Use a **Maintainer runs** block with the actual versions and full commit hash.
+Each tag command must name that hash. Wait for confirmation that the maintainer
+completed each wave. Verify and report its public results before preparing the next wave.
+
+Get explicit maintainer approval separately for each release branch or main
+push, remote branch deletion, PR creation, transition to ready or merge.
+The same applies to issue creation, comments, contributor replies, issue or
+PR closure and changes to the maintainer's installed CLI or extension.
+Preserve the co-release issue as the durable opt-out record. Obtain any
+required contributor consent under the [merge policy](../MERGE-POLICY.md).
 
 ## When to Use
 
@@ -87,7 +119,14 @@ after the release PR merges.
 
 ### 2. Generate and Review the Release Scope Advisory
 
-Run the read-only release model against the exact release range:
+Reconcile every included `develop` PR and its breaking declaration with the
+reviewed promotion PR, its actual diff and its landed commit. A squash can
+remove the original commit IDs from the release range. Carry required
+breaking labels, changelogs, migration instructions and contributor credit
+through promotion. Stop if the mapping is incomplete or a declaration is
+missing. A list of PRs into `main` alone cannot prove completeness.
+
+Run the read-only release model against the exact release range.
 
 ```bash
 gh pr list --state merged --base main --label breaking-change --limit 1000 \
@@ -240,22 +279,12 @@ strong-name key change forces a major. Both rules are in the
 
 ### 6. Pre-Merge Verification
 
-Run every gate below locally; do not skip any. `build.yml` and `test.yml` start
-only on pull requests to `main` and pushes to `main`, so pushing the release
-branch by itself starts no CI. On the release PR (Step 7), CI selects jobs by
-changed paths, and a typical release PR (CHANGELOGs plus the Extension
-`package.json`/`package-lock.json`) gets only part of it:
-
-- **Runs:** `build.yml` `build` (.NET restore, vulnerable-package check, Release
-  build) and `extension` (typecheck, lint, audit, compile, tests), both because
-  `src/PPDS.Extension/**` changed; `test.yml` Python tests and the native/VSIX
-  artifact jobs, because `src/**` changed.
-- **Does not run:** the `test.yml` .NET `test` job, which needs a `.cs`,
-  `.csproj`, `.sln`, props/targets, `global.json`, `NuGet.config` or `test.yml`
-  change; and `tui-e2e.yml`, which needs a `src/PPDS.Cli/Tui/**` change.
-
-The local `dotnet test` and `npm run tui:test` below are then the only runs of
-the .NET unit tests and TUI snapshots for the release commit.
+Run every gate below locally. Build and Test check PRs and pushes on both
+`develop` and `main`. A push of a short-lived release branch alone does not
+exercise those gates. For a PR to `main` the [test gates](../../specs/test-gates.md)
+require the full Build and Test suites, including .NET tests. Verify every
+affected job on the exact commit. Additional workflows such as TUI E2E have
+their own triggers. Local verification remains required.
 
 ```bash
 # Restore and build (the repository NuGet.config pins nuget.org)
@@ -306,8 +335,7 @@ Spot-check:
 Open it as a **draft**, wait for its CI to finish, and mark it ready only when
 every check is green. This is where build or configuration problems surface
 (see [Build or configuration fixes needed mid-release](#build-or-configuration-fixes-needed-mid-release)).
-The PR's CI is path-selected and usually skips the .NET unit tests (Step 6), so
-green checks here do not replace the local Step 6 gates.
+Green hosted checks do not replace the local Step 6 gates.
 
 ```bash
 gh pr create --draft \
@@ -322,7 +350,7 @@ The PR body contains:
 - **Summary** of the release window (dates, commit range)
 - **Versions table**: previous to new for each package
 - **Highlights**: one line per package of user-facing changes
-- **Release flow after merge**: the exact tag commands from Step 8, for the maintainer to run
+- **Release plan** listing the proposed versions, prerequisites and waves. Wait for the verified landed commit in Step 8 to prepare tag commands.
 - **Test plan**: what to verify before and after merge
 
 PR #785 is a worked reference (`gh pr view 785 --json body`).
@@ -344,64 +372,94 @@ from that exact tag. The rule, how the advisory issue reconciles, and how to opt
 out with a durable record are in
 [CLI/Extension Co-release Reconciliation](../RELEASE.md#cli-extension-co-release-reconciliation).
 
-After the PR merges, the session finds the full hash of the merged release
-commit (read-only; this is the `<release-commit-full-sha>` in every block below):
+After merge, verify the intended repository, merged PR, base branch, reviewed
+head and full landed commit ID against the approved release record. Compare
+the landed tree to the verified tree. For a stabilization branch use its
+separately reviewed and verified release commit. Record that commit as
+`<release-commit-full-sha>`. A branch tip by itself cannot identify the
+approved release. Run the following read-only checks with the actual PR number
+and intended release ref (`main` or `release/X.Y`).
 
 ```bash
-git fetch origin
-git rev-parse origin/main
+gh pr view <pr-number> --json state,baseRefName,headRefOid,mergeCommit
+git ls-remote origin "refs/heads/<intended-release-ref>"
 ```
 
-Prepare one tag per released package. Versions are per package; do not assume one
-shared version.
+Require a single matching ref with exactly the recorded commit ID. Recheck
+the ref and the tag names before each wave. If anything differs, stop and
+reconcile the release with the maintainer. Never substitute a newer tip.
+Prepare only the current wave's commands, using the reviewed version and
+commit for each package. The example below shows the first Auth tag.
 
-**Maintainer runs** (a session writes this block with the real versions and the
-full hash filled in and hands it over; it does not run it):
+Before preparing any handoff, check the tag prefixes against the
+[release model](../RELEASE.md#release-model-tags-channels-and-lineage) and each
+project's `<MinVerTagPrefix>`. Check every planned tag for local and remote
+vacancy before the first wave, including the unified tag. Before each later
+wave, separate the recorded results from the pending work.
+
+- For a verified tag, confirm its remote object ID, peeled release commit and
+  public artifacts still match the release record. Never create it again.
+- For a pending tag, require both local and remote vacancy. A local-only tag,
+  unexpected remote tag or uncertain previous upload requires reconciliation.
+  Stop on any missing prerequisite or inconclusive check.
+
+Give the maintainer the following block separately for each approved pending
+tag, with all four values filled in. Confirm the intended PPDS repository and
+account on the maintainer's machine. Use the exact reviewed fetch and push URL
+for `joshsmithxrm/power-platform-developer-suite`. A checkout with different
+fetch and push destinations or multiple push URLs needs separate reconciliation.
+In the maintainer's checkout, fetch the reviewed branch, check its tip and
+repeat the vacancy checks. If any step fails, stop. If the local tag was
+created but the push failed, keep it for investigation. Never force an update
+or rerun the block blindly.
+
+**Maintainer runs** one complete block for a single tag.
 
 ```bash
-git fetch origin
-git rev-parse origin/main      # must print <release-commit-full-sha>; stop if it does not
-git tag Auth-v<auth-version> <release-commit-full-sha>
-git tag Cli-v<cli-version> <release-commit-full-sha>
-git tag Dataverse-v<dataverse-version> <release-commit-full-sha>
-git tag Mcp-v<mcp-version> <release-commit-full-sha>
-git tag Migration-v<migration-version> <release-commit-full-sha>
-git tag Query-v<query-version> <release-commit-full-sha>
-git tag Plugins-v<plugins-version> <release-commit-full-sha>
-git tag Extension-v<extension-version> <release-commit-full-sha>   # same commit as the Cli tag
+(
+  approved_url='<verified-PPDS-origin-url>'
+  branch='<intended-release-ref>'
+  commit='<release-commit-full-sha>'
+  tag='<approved-tag-name>'
+  [[ $commit =~ ^[0-9a-f]{40}$ && $tag =~ ^[A-Za-z0-9][A-Za-z0-9.+-]*$ ]] || exit 1
+  [[ $branch == main || $branch =~ ^release/[0-9]+[.][0-9]+$ ]] || exit 1
+  fetch_url=$(git remote get-url --all origin) || exit 1
+  push_url=$(git remote get-url --push --all origin) || exit 1
+  [[ -n $approved_url && $fetch_url == "$approved_url" && $push_url == "$approved_url" ]] || exit 1
+  git fetch --no-tags origin "refs/heads/$branch" || exit 1
+  landed=$(git rev-parse --verify 'FETCH_HEAD^{commit}') || exit 1
+  [[ $landed == "$commit" ]] || exit 1
+  ref="refs/tags/$tag"
+  local_tag=$(git tag --list "$tag") || exit 1
+  remote_tag=$(git ls-remote --refs origin "$ref") || exit 1
+  [[ -z $local_tag && -z $remote_tag ]] || exit 1
+  git tag "$tag" "$commit" || exit 1
+  object=$(git rev-parse --verify "$ref") || exit 1
+  target=$(git rev-parse --verify "$object^{commit}") || exit 1
+  [[ $target == "$commit" ]] || exit 1
+  git push --no-follow-tags origin "$object:$ref" || exit 1
+  published=$(git ls-remote --refs origin "$ref") || exit 1
+  [[ $published == "$object"$'\t'"$ref" ]] || exit 1
+)
 ```
 
-Before handing the commands over, the session checks the prefixes against the
-[Release model](../RELEASE.md#release-model-tags-channels-and-lineage) (they must
-match each csproj's `<MinVerTagPrefix>`) and checks, with read-only commands, that
-no tag with a planned name already exists locally or on `origin` (a tagged version
-number is never reused). Each of these prints nothing when the name is free; any
-output means stop and tell the maintainer:
-
-```bash
-git tag -l "Auth-v<auth-version>"
-git ls-remote --tags origin "refs/tags/Auth-v<auth-version>"
-# ...the same two commands for every planned tag name, including the unified tag
-```
+Record the tag name, object ID, release commit, workflow results and public
+verification. A successful push alone does not complete a wave.
 
 The maintainer pushes **one tag at a time** (see
 [Large tag batches suppress GitHub Actions events](#large-tag-batches-suppress-github-actions-events)),
 in dependency waves, and waits for each wave's public verification (Step 10)
-before starting the next. Hand over one wave per message and verify it before
-handing over the next:
+before starting the next. Verify and report each action in a wave before
+handing over another. Follow this dependency order.
 
-1. Auth, Dataverse, Plugins (independent roots; may run concurrently)
+1. Auth, Dataverse, Plugins (independent roots)
 2. Query, Migration
 3. CLI (NuGet package and GitHub binaries)
 4. MCP
 5. Extension (same reviewed commit as CLI)
 
-**Maintainer runs:**
-
-```bash
-git push origin "refs/tags/Auth-v<auth-version>"
-# Continue through the reviewed version map only after the preceding wave verifies.
-```
+For example, the first wave can start with `Auth-v<auth-version>` using the
+single-tag block above. Report verification before handing over a later wave.
 
 The Extension tag push publishes to its inferred channel by itself. The
 maintainer does not also dispatch `extension-publish.yml` for the same version.
@@ -418,7 +476,7 @@ trusted-publishing release. `publish-nuget.yml` has used
 NuGet trusted publishing (OIDC login, no stored key) since #1564 (2026-11-09), and
 no package tag has been published through it yet; the newest package tags
 (2026-11-02) predate it. On the first wave of the next release, the maintainer
-pushes a single tag and the session watches its `publish` job (read-only) before
+pushes a single tag and the preparer watches its `publish` job (read-only) before
 handing over any other:
 
 - `Validate trusted publishing identity` and `NuGet login` must succeed. A
@@ -427,43 +485,24 @@ handing over any other:
 - `Push packages to NuGet` and `Push symbols to NuGet` must succeed, and the
   `verify-public-artifact` job must find the version on nuget.org.
 
-If login or upload fails, the session stops and reports to the maintainer. See
+If login or upload fails, the preparer stops and reports to the maintainer. See
 [NuGet trusted publishing](../RELEASE.md#nuget-trusted-publishing) for what is
 unverified about the policy; nothing is changed or rerun until the maintainer decides.
 
-**Worked example** from PR #785 (2026-04-17 prerelease), as the maintainer ran
-it (commands the maintainer runs, shown for reference):
-
-```bash
-git tag Auth-v1.0.0-beta.8
-git tag Cli-v1.0.0-beta.14
-git tag Dataverse-v1.0.0-beta.7
-git tag Mcp-v1.0.0-beta.2
-git tag Migration-v1.0.0-beta.8
-git tag Query-v1.0.0-beta.2
-git tag Plugins-v2.1.0-beta.1
-git tag Extension-v0.7.0
-```
-
-That release pushed the tags in a loop with a three-second pause. A pause is not
-a substitute for the dependency waves above; the maintainer pushes each wave only
-after the previous one verifies.
+The historical release in PR #785 predates these checks. Preserve the
+reviewed version map and wait for verification between waves.
 
 #### Unified v* Tag (minor/stable releases only)
 
 After the per-package tags, a coordinated minor or stable release has one
-unified tag, which triggers `docs-release.yml`. **Maintainer runs:**
-
-```bash
-git tag v<version> <release-commit-full-sha>   # e.g. v1.1.0
-git push origin "refs/tags/v<version>"
-```
+unified tag, which triggers `docs-release.yml`. Use the same single-tag block
+for `v<version>` after verifying and reporting all preceding waves.
 
 | Release type | Unified tag? | Example | Effect |
 |---|---|---|---|
 | Minor (coordinated) | **Yes**, `vX.Y.0` | `v1.1.0` | `docs-release.yml` regenerates reference docs and opens the ppds-docs PR |
 | Stable (coordinated) | **Yes**, `vX.Y.0` | `v1.0.0` | Same as minor |
-| Prerelease (coordinated) | **Skip**, or the maintainer dispatches a dry run | none | Pushing `v*-beta.N` runs the **real** `docs-release.yml` and opens a ppds-docs PR. For a preview the maintainer runs `gh workflow run docs-release.yml -f dry_run=true`. |
+| Prerelease (coordinated) | **Skip**, or the maintainer dispatches a dry run | none | Pushing `v*-beta.N` runs the **real** `docs-release.yml` and opens a ppds-docs PR. For a preview the maintainer runs `gh workflow run docs-release.yml --ref <reviewed-ref> -f dry_run=true`. |
 | Patch | **No** | none | Per-package tags only; see below for a coordinated patch |
 
 How the unified tag relates to the per-package tags is in the
@@ -475,7 +514,7 @@ review and merge its ppds-docs PR and its API-baseline rollover PR, is in
 **Docs for a coordinated patch.** Per-product tags such as `Cli-v*` and
 `Extension-v*` do not trigger `docs-release.yml`, which listens only for `v*`
 tags and manual dispatch. Do not invent a unified version tag to trigger docs.
-After the release/docs approval, the session picks a co-located product tag whose
+After the release/docs approval, the preparer picks a co-located product tag whose
 peeled commit equals the reviewed release commit and prepares a dry-run dispatch
 against it. **Maintainer runs:**
 
@@ -483,7 +522,7 @@ against it. **Maintainer runs:**
 gh workflow run docs-release.yml --ref <reviewed-product-release-tag> -f dry_run=true
 ```
 
-The session reviews the generated artifacts; the maintainer then separately runs
+The preparer reviews the generated artifacts. The maintainer then separately runs
 the `dry_run=false` dispatch that opens the paired docs and API-rollover PRs. Check the existing
 rollover-PR gate and review both outputs as in Step 9 item 4. Recapture companion skills against the
 same final CLI/MCP versions. A successful product publish does not by itself mean
@@ -595,7 +634,7 @@ Only the CLI gets a GitHub release automatically. Every other released surface
 (NuGet libraries and the Extension) needs one created by the maintainer from its
 CHANGELOG section. For each released `<Prefix>-vX.Y.Z` **except `Cli`**:
 
-1. The session copies the `## [X.Y.Z]` section of
+1. The preparer copies the `## [X.Y.Z]` section of
    `src/PPDS.<Surface>/CHANGELOG.md` (from the version heading to the next
    `## [` heading) into a notes file.
 2. The maintainer creates the release from that file. **Maintainer runs:**
@@ -612,12 +651,13 @@ keeps library and Extension releases from taking the repository's "Latest" badge
 from the CLI. Pass the notes with `--notes-file`, not inline: CHANGELOG bodies
 contain backticks and command examples that a shell would interpret.
 
-Then the session checks, read-only, that every pushed tag has a release:
+Check every published package tag against the release record. A failed read
+leaves publication unverified. Stop on any failure, mismatched name, unexpected
+draft, repository or assets. Check the CLI workflow-owned release separately.
+A unified docs tag alone does not imply a GitHub package release.
 
 ```bash
-for t in <every tag the maintainer pushed>; do
-  gh release view "$t" >/dev/null 2>&1 && echo "$t OK" || echo "$t MISSING"
-done
+gh release view "<published-package-tag>" --json tagName,isDraft,url || exit 1
 ```
 
 Finally, complete the post-publication contributor check from Step 3 against the
@@ -649,22 +689,22 @@ to the co-release rule in Step 8.
    say "No user-facing changes; version consistency for stable dependencies."
 3. Open a focused CHANGELOG PR, merge it, then rerun the advisory on the final
    commit.
-4. Prepare the commands for the reviewed target and prerequisite tags and hand
-   them to the maintainer, who pushes them individually. For example, a stable
-   Query patch can need both a Dataverse prerequisite tag and a Query tag.
-   **Maintainer runs:**
-   ```bash
-   git fetch origin
-   git rev-parse origin/main      # must print <release-commit-full-sha>; stop if it does not
-   git tag Dataverse-v<X.Y.Z> <release-commit-full-sha>
-   git push origin "refs/tags/Dataverse-v<X.Y.Z>"
-   git tag Query-v<X.Y.Z> <release-commit-full-sha>
-   git push origin "refs/tags/Query-v<X.Y.Z>"
-   ```
-5. Monitor every workflow run those tags start. **A `Cli-v*` tag also starts
-   `release-cli.yml`**; watch both.
-6. Verify the publish (Step 10) and prepare the GitHub release command for each
-   non-CLI target (Step 11) for the maintainer to run.
+4. Verify the exact release commit as in Step 8. Prepare only the next wave.
+   For example, a stable Query patch can require a Dataverse prerequisite.
+   Prepare its handoff only when that prerequisite is required.
+
+   Use the Step 8 single-tag block for `Dataverse-v<X.Y.Z>`.
+
+5. Monitor every workflow for the prerequisite, verify its public results
+   under Step 10 and report them. Stop if verification is incomplete.
+   Only then recheck Step 8 and hand over the dependent tag.
+
+   Use the Step 8 single-tag block for `Query-v<X.Y.Z>`.
+
+6. Monitor every workflow for the target. A `Cli-v*` tag also starts
+   `release-cli.yml`. Watch both workflows. Verify and report publication
+   under Step 10 and prepare the Step 11 GitHub release command for each
+   non-CLI target for the maintainer to run.
 
 **No full release PR is required for a focused patch**: the original fix PR and
 the focused CHANGELOG PR are the audit trail.
@@ -687,62 +727,49 @@ default is to tag from `main`.
 - The common case: tag directly from `main`, with no branch and no merge-back
 - Patches: use the [Patch Release Procedure](#patch-release-procedure)
 
-**Create it** at the commit where the milestone is feature-complete, typically the
-merge commit of the milestone's last PR:
+**Create it** at the exact reviewed commit where the milestone is
+feature-complete on `main`. Verify the repository and the full source ID
+against the remote. Use a dedicated clean checkout. Require that
+`release/X.Y` is absent locally and remotely. Obtain the maintainer's
+decision before creating the branch. Push only the reviewed commit to that
+new branch, and confirm the remote tip before continuing.
 
-```bash
-git checkout main && git pull
-git checkout -b release/X.Y <feature-complete-commit>
-git push -u origin release/X.Y
-```
+**Apply bug fixes only.** Verify that the release branch is checked out,
+clean and still at the expected commit. Apply each approved fix from
+`main` with `git cherry-pick -x <commit-sha-from-main>` so its provenance
+is visible during merge-back. Review and test the result before requesting
+the next push. Verify the destination, the existing remote tip and the
+approved new commit each time. Stop on a conflict, failure or unexpected
+ref. Never force an update.
 
-**What goes on it:** bug-fix cherry-picks only; no features, no refactors. Use
-`-x` so each commit records the original `main` commit, which the merge-back
-relies on:
+A push to `release/X.Y` does not trigger the Build and Test workflows
+for `main` and `develop`. Run Step 6 on the actual branch commit before
+tagging. A draft PR to `main` can also exercise the full comparison gates.
+Check which tree those jobs verified. Keep the PR unmerged until the
+post-release comparison below.
 
-```bash
-git checkout release/X.Y
-git cherry-pick -x <commit-sha-from-main>
-git push origin release/X.Y
-```
+**Tag from the verified stabilization commit.** Use Step 8 for each pending
+tag, with the approved `release/X.Y` branch and its full reviewed commit.
+Verify and report each wave before moving on.
 
-Pushing to `release/X.Y` starts no CI: `build.yml` and `test.yml` run only for
-pushes to `main` and pull requests whose base is `main`. Run the Step 6 gates
-locally on the branch before tagging. To get CI as well, open a draft PR from
-`release/X.Y` to `main` and do not merge it until the merge-back below; its
-checks are path-selected as described in Step 6.
+**Compare with main after publication.** Verify each cherry-pick against
+its source commit and check for differences. If every fix is already on
+`main`, there is no merge to perform. Otherwise reconcile each difference
+through the [protected PR process](../MERGE-POLICY.md). Require the
+maintainer's explicit decision, independent review, checks and a squash
+pinned to the reviewed head. Verify the result before cleanup.
 
-**Tag from it**, not from `main`. The publish workflows run from the tag
-regardless of branch. **Maintainer runs:**
+**Cleanup is optional.** Keep the branch until every fix is on `main`.
+Check for uncommitted or unpublished work and inspect `git worktree list`.
+Switch away from the release branch in each affected checkout only after
+saving the work. Verify the exact local and remote tips against the reviewed
+stabilization commit. Stop if a tip changed or another worktree is using
+the branch. A squash or cherry-pick may preserve a fix without preserving
+ancestry. If safe local deletion fails, retain the branch and investigate.
 
-```bash
-git fetch origin
-git rev-parse origin/release/X.Y      # must print <release-commit-full-sha>; stop if it does not
-git tag <Prefix>-v<X.Y.Z> <release-commit-full-sha>
-git push origin "refs/tags/<Prefix>-v<X.Y.Z>"
-```
-
-**Merge back to main** after the release publishes, so cherry-picked fixes do not
-drift:
-
-```bash
-git checkout main && git pull
-git merge --no-ff release/X.Y -m "merge: release/X.Y back into main after vX.Y.Z"
-# Resolve conflicts by hand; favor main's version where files diverged
-git push origin main
-```
-
-If every commit on `release/X.Y` was cherry-picked from `main`, the merge is empty
-and you can delete the branch. Divergence (usually a fix made on the branch first
-and never on `main`) is resolved case by case.
-
-**Clean up** once `main` has every fix; these branches are deliberately
-short-lived:
-
-```bash
-git branch -d release/X.Y
-git push origin :release/X.Y
-```
+Remote deletion needs a separate maintainer decision for the exact branch
+and commit. Require a server-side match on the verified tip. If the tip
+cannot be pinned, leave the branch in place. Stop on any earlier failure.
 
 Afterwards, when working out what shipped, trust the tag rather than the branch
 ([Tags, not release branches, record what shipped](../RELEASE.md#tags-not-release-branches-record-what-shipped)).
@@ -765,23 +792,27 @@ not proof that no release exists.
 
 **Recovery:** preserve the existing tags, assets and failed run. The maintainer
 may resume a known owned draft, and only when the guard verifies it; otherwise the
-session stops and obtains a deliberate recovery decision from the maintainer. No
+preparer stops and obtains a deliberate recovery decision from the maintainer. No
 one deletes a draft, moves or re-pushes a tag, or replaces assets as a routine
 fix. Let the workflow own the release lifecycle.
 
 ### Extension publish: manual dispatch needs `--ref`
 
 `extension-publish.yml` runs on every `Extension-v*` tag push and infers the
-channel from the minor version. To override the channel or do a dry run, dispatch
-it against the tag. **Maintainer runs:**
+channel from the minor version. For a preview, recheck the exact release tag
+and prior run as described under [release authority](#release-authority).
+**The maintainer runs the preview only.** Set `<channel>` to `pre-release`
+for an odd minor version or `stable` for an even minor version.
 
 ```bash
-gh workflow run extension-publish.yml --ref Extension-v<version> -f dry_run=false -f channel=stable
-# Pre-release channel: -f channel=pre-release
+gh workflow run extension-publish.yml --ref 'Extension-v<version>' -f dry_run=true -f 'channel=<channel>'
 ```
 
-A manual dispatch defaults to `dry_run=true`. Without `--ref` it runs on `main`
-and fails the job's `refs/tags/Extension-v*` ref check.
+Verify the preview run, attempt, ref, channel and artifacts. The VSIX check
+rejects a channel mismatch even for a dry run. There is no channel override.
+An actual publication requires a separate decision on the verified ref and
+matching channel. Do not duplicate an automatic publication. Without
+`--ref` the workflow runs on the default branch and fails its tag check.
 
 ### MinVer produces the wrong version if the tag prefix is off
 
@@ -803,7 +834,7 @@ set `NuGetAuditMode=direct` in `Directory.Build.props` to unblock CI.
 
 **Prevention:** run all the Step 6 gates locally, then open the release PR as a
 draft and let its CI finish before marking it ready (Step 7), so these surface
-before the merge. That CI is path-selected and is not a full run (Step 6).
+before the merge. PRs to `main` require the full Build and Test suites (Step 6).
 
 ### Large tag batches suppress GitHub Actions events
 
@@ -840,7 +871,7 @@ recovery needs a separate, explicit decision; it is never a routine release step
 
 ### A publish or signing job failed
 
-Do not retag. The session investigates the failure with read-only checks; the
+Do not retag. The preparer investigates the failure with read-only checks. The
 maintainer fixes the credential where it lives:
 
 - **NuGet, tag on a commit that includes #1564:** there is no NuGet secret. A
@@ -855,7 +886,9 @@ maintainer fixes the credential where it lives:
 
 Each credential is listed in
 [Signing and credentials](../RELEASE.md#signing-and-credentials). Then the
-maintainer reruns the workflow on the existing tag. **Maintainer runs:**
+maintainer may authorize recovery only after reconciling every prior attempt
+and checking for partial uploads under [release authority](#release-authority).
+Recheck the existing tag and use the verified run ID. **Maintainer runs:**
 
 ```bash
 gh run rerun <run-id>
@@ -875,7 +908,7 @@ affected package.
 ### Never
 
 - Create or push a tag, create or edit a GitHub release, or dispatch or rerun a
-  publish or docs workflow from a session. The maintainer runs those commands.
+  publish or docs workflow on behalf of the maintainer. The maintainer runs those commands.
 - Force-push, move or rewrite a published tag. Consumers have already pulled it,
   and package indexes and caches break.
 - Reuse a version number for different content. SemVer consumers treat the tag
@@ -890,18 +923,13 @@ affected package.
 
 After every publish verifies:
 
-1. **Announce**: GitHub releases (Step 11), optionally social or blog.
-2. **Remove the release worktree and branch** (match the names from Step 1):
-   ```bash
-   # Prerelease: .worktrees/release-YYYY-MM-DD + release/prerelease-YYYY-MM-DD
-   # Stable:     .worktrees/release-vX.Y.Z     + release/vX.Y.Z
-   git worktree remove .worktrees/release-YYYY-MM-DD
-   git branch -d release/prerelease-YYYY-MM-DD
-   ```
-3. **File follow-up issues** found during verification (for example
-   "marketplace listing missing icon") against the `v<next>` milestone.
-4. **Update any local release plan** (for example `.plans/v*-release-plan.md`,
-   which is git-ignored) with actual versus planned dates and learnings.
+1. Confirm what was published in Step 11. Announcements need explicit approval.
+2. Before any separately authorized cleanup, check the worktree and branch
+   from Step 1 for local changes, ignored files, unpublished commits and use
+   by other checkouts. Preserve anything uncertain. Stop on any failure.
+3. Record follow-up findings privately. Obtain permission before filing
+   public issues and keep sensitive evidence private.
+4. Update the release plan with the observed results and remaining actions.
 5. **Fix this runbook** if any step was wrong, missing or ambiguous.
 
 ## References
