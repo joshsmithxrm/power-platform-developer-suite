@@ -24,7 +24,7 @@ public sealed class ImportCommandOutcomeTests : IDisposable
     public enum Scenario
     {
         Success, Rejected, Partial, Invalid, SchemaMismatch, Cancelled, CancelledAfterWrite,
-        OccupiedReport, LateSummaryConflict, StreamFailure, CancelledSummary
+        OccupiedReport, LateSummaryConflict, RejectedWithConflict, StreamFailure, CancelledSummary
     }
 
     public static IEnumerable<object[]> Outcomes()
@@ -35,7 +35,7 @@ public sealed class ImportCommandOutcomeTests : IDisposable
         foreach (var cleanupFails in new[] { false, true })
         {
             if (!report && scenario is Scenario.OccupiedReport or Scenario.LateSummaryConflict
-                or Scenario.StreamFailure or Scenario.CancelledSummary)
+                or Scenario.RejectedWithConflict or Scenario.StreamFailure or Scenario.CancelledSummary)
                 continue;
 
             yield return new object[] { scenario, report, json, cleanupFails };
@@ -87,6 +87,8 @@ public sealed class ImportCommandOutcomeTests : IDisposable
                     throw new OperationCanceledException();
 
                 var result = FinishImport(progress, scenario, paths.SummaryPath);
+                foreach (var error in result.Errors)
+                    options.ErrorCallback?.Invoke(error);
                 if (scenario == Scenario.CancelledSummary)
                     cancellation.Cancel();
                 return Task.FromResult(result);
@@ -181,9 +183,15 @@ public sealed class ImportCommandOutcomeTests : IDisposable
         {
             Assert.Contains("Reported imported record count so far: 1", text);
             Assert.Contains("Check the target before retrying", text);
-            Assert.Equal(scenario is Scenario.StreamFailure or Scenario.LateSummaryConflict or Scenario.CancelledSummary,
+            Assert.Equal(scenario is Scenario.StreamFailure or Scenario.LateSummaryConflict
+                or Scenario.RejectedWithConflict or Scenario.CancelledSummary,
                 text.Contains("Report output is incomplete"));
-            if (scenario == Scenario.Rejected) Assert.Contains("Import reported errors", text);
+            if (scenario is Scenario.Rejected or Scenario.RejectedWithConflict)
+            {
+                Assert.Contains("Import reported errors", text);
+                Assert.Contains("Failed entity writes: 1", text);
+                Assert.Contains("Sample import error: Region is required", text);
+            }
         }
     }
 
@@ -205,12 +213,28 @@ public sealed class ImportCommandOutcomeTests : IDisposable
             return partial;
         }
 
-        var success = scenario != Scenario.Rejected;
-        progress.Complete(new MigrationResult { Success = success, SuccessCount = 1, FailureCount = success ? 0 : 1 });
-        if (scenario == Scenario.LateSummaryConflict)
+        var success = scenario is not (Scenario.Rejected or Scenario.RejectedWithConflict);
+        var result = new ImportResult
+        {
+            Success = success, RecordsImported = 1, SourceRecordCount = success ? 1 : 2
+        };
+        if (!success)
+        {
+            result.Errors = [new MigrationError { EntityLogicalName = "account", Message = "Region is required" }];
+            result.EntityResults = [new EntityImportResult
+            {
+                EntityLogicalName = "account", RecordCount = 2, SuccessCount = 1, FailureCount = 1,
+                Errors = result.Errors
+            }];
+        }
+        progress.Complete(new MigrationResult
+        {
+            Success = success, SuccessCount = 1, FailureCount = success ? 0 : 1, Errors = result.Errors
+        });
+        if (scenario is Scenario.LateSummaryConflict or Scenario.RejectedWithConflict)
             File.WriteAllText(summary, "late");
 
-        return new ImportResult { Success = success, RecordsImported = 1, SourceRecordCount = success ? 1 : 2 };
+        return result;
     }
 
     private static void AssertFiles(ImportOutputManager paths, Scenario scenario, bool report)
@@ -221,7 +245,8 @@ public sealed class ImportCommandOutcomeTests : IDisposable
         Assert.Equal(report && scenario is not (Scenario.Invalid or Scenario.SchemaMismatch or Scenario.Cancelled or Scenario.CancelledAfterWrite or Scenario.StreamFailure or Scenario.CancelledSummary),
             File.Exists(paths.SummaryPath));
         if (scenario == Scenario.OccupiedReport) Assert.Equal("original", File.ReadAllText(paths.SummaryPath));
-        if (scenario == Scenario.LateSummaryConflict) Assert.Equal("late", File.ReadAllText(paths.SummaryPath));
+        if (scenario is Scenario.LateSummaryConflict or Scenario.RejectedWithConflict)
+            Assert.Equal("late", File.ReadAllText(paths.SummaryPath));
     }
 
     public void Dispose() => _directory.Delete(recursive: true);

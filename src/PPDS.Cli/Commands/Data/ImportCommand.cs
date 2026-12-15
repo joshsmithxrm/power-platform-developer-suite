@@ -6,6 +6,7 @@ using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Pooling;
+using PPDS.Dataverse.Security;
 using PPDS.Migration.Formats;
 using PPDS.Migration.Import;
 using PPDS.Migration.Models;
@@ -318,6 +319,14 @@ public static class ImportCommand
                 failures += $"Skipped unresolved lookups: {Result.UnresolvedLookupsSkipped}. ";
             if (Result?.Warnings.Any(w => w.Code == ImportWarningCodes.PluginReenableFailed) == true)
                 failures += "Some plugin steps may still be disabled. Check their state before retrying. ";
+            // Row rejections arrive in Complete, without a primary Error callback.
+            // Preserve a representative reason if cleanup replaces the final event.
+            if (_failure == null && Result?.Errors.FirstOrDefault(e => !string.IsNullOrWhiteSpace(e.Message)) is { } error)
+            {
+                var sample = ConnectionStringRedactor.RedactExceptionMessage(error.Message)
+                    .Replace('\r', ' ').Replace('\n', ' ');
+                failures += $"Sample import error: {sample}. ";
+            }
             return failures + counts;
         }
 
