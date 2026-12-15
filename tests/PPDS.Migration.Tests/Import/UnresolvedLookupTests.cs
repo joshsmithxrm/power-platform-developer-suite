@@ -97,10 +97,16 @@ public class UnresolvedLookupTests
         new ImportOptions().SkipUnresolvedLookups.Should().BeFalse();
     }
 
-    [Fact]
-    public async Task InterruptedReport_PreservesKnownUnresolvedLookups()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task InterruptedReport_PreservesKnownUnresolvedLookups(bool secondFailure)
     {
-        var result = await _sut.ImportAsync(CreateSelfReferencingData(), CreatePlan(),
+        var data = CreateSelfReferencingData();
+        if (secondFailure)
+            data.EntityData["account"].Single(record => record.Id == _c)["parentaccountid"] =
+                new EntityReference("account", _missing);
+        var result = await _sut.ImportAsync(data, CreatePlan(),
             new ImportOptions
             {
                 RespectDisablePluginsSetting = false,
@@ -114,8 +120,12 @@ public class UnresolvedLookupTests
 
         Assert.False(result.Success);
         Assert.Equal(3, result.RecordsImported);
-        Assert.Contains(result.Errors, e => e.RecordId == _b && e.Phase == MigrationPhase.ProcessingDeferredFields);
-        Assert.Equal(1, result.UnresolvedLookupFailures);
+        var expected = secondFailure ? new[] { _b, _c } : new[] { _b };
+        var actual = result.Errors.Where(e => e.Phase == MigrationPhase.ProcessingDeferredFields)
+            .Select(e => e.RecordId).ToList();
+        Assert.Equal(expected.Length, result.UnresolvedLookupFailures);
+        Assert.Equal(expected.Length, actual.Count);
+        Assert.All(expected, id => Assert.Contains(id, actual));
     }
 
     [Fact]

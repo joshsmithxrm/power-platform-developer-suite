@@ -236,9 +236,12 @@ namespace PPDS.Migration.Import
                 // Capture the phase outcome before any progress or error sink can fail.
                 unresolvedLookupFailures = deferredResult.Errors.Count;
                 foreach (var error in deferredResult.Errors)
-                {
                     errors.Add(error);
-                    options.ErrorCallback?.Invoke(error);
+
+                if (options.ErrorCallback is { } reportError)
+                {
+                    foreach (var error in deferredResult.Errors)
+                        reportError(error);
                 }
 
                 // Phase 2.5: Upload file column data (before state transitions —
