@@ -722,7 +722,7 @@ claude -p "<one tool call, verbatim command>" --tools Bash,PowerShell --model ha
 
 **How a refusal is attributed.** Without `--allowedTools`, an unlisted harmless command (`git rebase -h`) is refused with the same "requires approval" text that an ask rule gives. In the configuration used, the controls `git rebase -h`, `git merge -h`, `gh label list --help` and `git --version` ran in both tools. So in that configuration a "requires approval" refusal can only come from an ask rule, a "has been denied" refusal from a deny rule, and a `BLOCKED [...]` refusal from a hook.
 
-**When.** The rule rows were observed at `a93cefb`; `.claude/settings.json` is unchanged since (`git diff a93cefb -- .claude/settings.json` is empty at the current head). The environment-hook rows were observed again at `f91f3af`; the later commits change one test (`c59a8cf`) and the write-block's treatment of command paths and argument orders (`49f795b`, `3164e85`), which those rows do not exercise.
+**When.** These are historical observations. The rule rows were observed at `a93cefb` with both shell tools explicitly allowed for that session. The shared settings have since changed. The project now leaves tool grants to individual contributors. These probes do not establish current host behavior. The environment-hook rows were observed again at `f91f3af`. The later commits change one test (`c59a8cf`) and the write-block's treatment of command paths and argument orders (`49f795b`, `3164e85`), which those rows do not exercise.
 
 **Not re-observed since.** The commits after `f91f3af` that make up the later
 review rounds of #1814 rewrite the environment gate that the `ppds --version`
