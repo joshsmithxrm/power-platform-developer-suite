@@ -28,7 +28,8 @@ namespace PPDS.Migration.Progress
     /// <see cref="ObjectDisposedException"/>. Await summary writing before disposing.
     /// </para>
     /// <para>
-    /// Errors and progress are flushed after each entry. An interrupted import may have no summary.
+    /// Errors and progress are flushed after each entry. After a stream write fails,
+    /// further writes to that stream and summary creation are refused.
     /// </para>
     /// </remarks>
     public sealed class ImportOutputManager : IAsyncDisposable, IDisposable
@@ -41,6 +42,10 @@ namespace PPDS.Migration.Progress
         private readonly object _errorLock = new();
         private readonly object _progressLock = new();
         private readonly DateTime _startTime;
+        private readonly Action<StreamWriter, string> _writeLine = static (writer, line) => writer.WriteLine(line);
+        private readonly object _writerIdentity = new();
+        private volatile bool _errorWriteFailed;
+        private volatile bool _progressWriteFailed;
         private int _errorCount;
         private int _disposed;
 
@@ -93,6 +98,11 @@ namespace PPDS.Migration.Progress
             // The importer validates the source before its first report call. Disposal must also
             // be a no-op if a duplicate, schema mismatch or other refusal prevented that call.
             _streams = new Lazy<(StreamWriter, StreamWriter)>(OpenStreams);
+        }
+
+        internal ImportOutputManager(string basePath, Action<StreamWriter, string> writeLine) : this(basePath)
+        {
+            _writeLine = writeLine;
         }
 
         // Checking the set first avoids partial output in the ordinary occupied-path case.
@@ -159,6 +169,50 @@ namespace PPDS.Migration.Progress
         /// </summary>
         public int ErrorCount => _errorCount;
 
+        internal const string IncompleteMessage =
+            "Report output is incomplete. Check the target before retrying with a fresh report name.";
+
+        internal bool HasStreamFailure => _errorWriteFailed || _progressWriteFailed;
+
+        // A parallel task can throw an unrelated IOException after a stream has failed.
+        // Identify only this manager's writes without retaining the manager or its paths.
+        internal sealed class WriteFailure : IOException
+        {
+            internal object Identity { get; }
+            internal bool ErrorStream { get; }
+
+            internal WriteFailure(object identity, bool errorStream, int? code = null)
+                : base(errorStream ? "Could not write the import error report." : "Could not write the import progress log.")
+            {
+                Identity = identity;
+                ErrorStream = errorStream;
+                if (code.HasValue) HResult = code.Value;
+            }
+        }
+
+        internal WriteFailure? IdentifyWriteFailure(Exception ex) =>
+            ex is WriteFailure failure && failure.Identity == _writerIdentity ? failure : null;
+
+        // Keep the other stream available for completed entities still reporting their errors.
+        // A later successful write cannot repair a missing or partially written line.
+        private void WriteLine(StreamWriter writer, string line, bool errorStream)
+        {
+            if (errorStream ? _errorWriteFailed : _progressWriteFailed)
+                throw new WriteFailure(_writerIdentity, errorStream);
+
+            try
+            {
+                _writeLine(writer, line);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (errorStream) _errorWriteFailed = true;
+                else _progressWriteFailed = true;
+                // File exceptions can include local paths, including in inner exceptions.
+                throw new WriteFailure(_writerIdentity, errorStream, ex.HResult);
+            }
+        }
+
         /// <summary>
         /// Logs an error immediately to the errors file.
         /// Thread-safe.
@@ -187,12 +241,22 @@ namespace PPDS.Migration.Progress
                 line.Pattern = null;
             }
 
-            var json = JsonSerializer.Serialize(line, JsonLineOptions);
+            string json;
+            try
+            {
+                json = JsonSerializer.Serialize(line, JsonLineOptions);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Enumerating caller-provided diagnostics can itself perform I/O.
+                _errorWriteFailed = true;
+                throw new WriteFailure(_writerIdentity, errorStream: true, ex.HResult);
+            }
 
             lock (_errorLock)
             {
                 ThrowIfDisposed();
-                _streams.Value.Errors.WriteLine(json);
+                WriteLine(_streams.Value.Errors, json, errorStream: true);
                 Interlocked.Increment(ref _errorCount);
             }
         }
@@ -208,7 +272,7 @@ namespace PPDS.Migration.Progress
             lock (_progressLock)
             {
                 ThrowIfDisposed();
-                _streams.Value.Progress.WriteLine($"[{DateTime.Now:HH:mm:ss}] {message}");
+                WriteLine(_streams.Value.Progress, $"[{DateTime.Now:HH:mm:ss}] {message}", errorStream: false);
             }
         }
 
@@ -279,6 +343,9 @@ namespace PPDS.Migration.Progress
             CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
+
+            if (HasStreamFailure)
+                throw new IOException(IncompleteMessage);
 
             var summary = new ImportSummary
             {

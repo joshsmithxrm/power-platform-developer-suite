@@ -334,10 +334,18 @@ namespace PPDS.Migration.Import
 
                 // ProcessTiersAsync can fail after completed entities have reported success.
                 // Only those entity results are available when the tier total never returned.
-                return BuildFailureResult(
+                var writeFailure = options.OutputManager?.IdentifyWriteFailure(ex);
+                var result = BuildFailureResult(
                     plan, entityResults, errors, warnings,
                     entityResults.Sum(r => r.SuccessCount), data.TotalRecordCount, stopwatch.Elapsed,
-                    unresolvedLookupFailures, ex, options, progress);
+                    unresolvedLookupFailures, ex, writeFailure != null, options, progress);
+                if (writeFailure is { ErrorStream: true })
+                {
+                    // Preserve the SDK callback exception and let the CLI retain the completed work.
+                    (progress as IProgress<ImportResult>)?.Report(result);
+                    throw;
+                }
+                return result;
             }
             finally
             {
@@ -642,6 +650,16 @@ namespace PPDS.Migration.Import
 
                         Interlocked.Add(ref overallProcessed, result.RecordCount);
 
+                        // A failed callback must not hide the rest of the batch. Stream real
+                        // row errors before the independent progress checkpoint can fail.
+                        foreach (var error in result.Errors)
+                            errors.Add(error);
+                        if (context.Options.ErrorCallback is { } reportError)
+                        {
+                            foreach (var error in result.Errors)
+                                reportError(error);
+                        }
+
                         if (result.Duration.TotalSeconds > 0)
                         {
                             var rps = result.SuccessCount / result.Duration.TotalSeconds;
@@ -652,12 +670,6 @@ namespace PPDS.Migration.Import
                         {
                             var errorSummary = result.Errors.FirstOrDefault()?.Message ?? "Multiple errors";
                             context.OutputManager?.LogEntityError(entityName, result.FailureCount, errorSummary);
-                        }
-
-                        foreach (var error in result.Errors)
-                        {
-                            errors.Add(error);
-                            context.Options.ErrorCallback?.Invoke(error);
                         }
                     }).ConfigureAwait(false);
 
@@ -788,9 +800,20 @@ namespace PPDS.Migration.Import
             TimeSpan duration,
             int unresolvedLookupFailures,
             Exception ex,
+            bool streamFailed,
             ImportOptions options,
             IProgressReporter progress)
         {
+            // Warn about any report gap, even if another operation caused the import to stop.
+            if (options.OutputManager?.HasStreamFailure == true)
+            {
+                warnings.AddWarning(new ImportWarning
+                {
+                    Code = "REPORT_INCOMPLETE",
+                    Message = ImportOutputManager.IncompleteMessage
+                });
+            }
+
             var safeMessage = ConnectionStringRedactor.RedactExceptionMessage(ex.Message);
             var exceptionError = new MigrationError
             {
@@ -812,7 +835,7 @@ namespace PPDS.Migration.Import
                 UnresolvedLookupsSkipped = CountUnresolvedLookupsSkipped(warnings),
                 Duration = duration,
                 EntityResults = entityResults.ToArray(),
-                Errors = errors.Append(exceptionError).ToArray(),
+                Errors = streamFailed ? errors.ToArray() : errors.Append(exceptionError).ToArray(),
                 PoolStatistics = _connectionPool.Statistics,
                 Warnings = warnings.GetWarnings()
             };
@@ -820,6 +843,9 @@ namespace PPDS.Migration.Import
             // Keep the import failure separate from any failure delivering the report.
             // A throwing callback still propagates to the SDK caller.
             progress.Error(ex, "Import failed");
+            if (streamFailed)
+                return result;
+
             try
             {
                 if (options.ErrorCallback is { } reportError)

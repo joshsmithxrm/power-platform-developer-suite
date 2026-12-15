@@ -67,7 +67,9 @@ Give `ImportOutputManager` a fresh base path for each run and dispose it after w
 
 Set both `OutputManager = output` and `ErrorCallback = output.LogError` on `ImportOptions`. The importer uses `OutputManager` to open the streams after validation and before changing the target. The callback writes individual errors. If you set only the callback, you may discover a file conflict after records have already changed.
 
-The summary file is created separately. Handle I/O failures during logging, summary writing and disposal. An incomplete report can accompany a completed write, so check the target before retrying.
+A failed progress-log write during import stops new work. Check `ImportResult.Success` and look for `REPORT_INCOMPLETE` in `Warnings`. Completed entities retain their counts and row errors. A failed error-stream callback can throw `IOException` from `ImportAsync` before a result is returned.
+
+After a stream write fails, the manager refuses further writes to that stream and `WriteSummaryAsync` refuses to create a summary. A summary may already exist if only the final progress line failed. Handle I/O failures during import, summary writing and disposal. Check the target before retrying with a fresh base path.
 
 ### CMT Compatibility
 - Reads CMT schema.xml format

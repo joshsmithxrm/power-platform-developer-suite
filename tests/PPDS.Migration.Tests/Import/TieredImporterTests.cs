@@ -1432,6 +1432,247 @@ public class TieredImporterTests
 
     #region ImportAsync_ProgressReporter_ReportsPerEntity
 
+    [Theory]
+    [InlineData("Processing tier 0", false, 0)]
+    [InlineData("[account]", false, 2)]
+    [InlineData("[account]", true, 1)]
+    [InlineData("ERROR:", true, 1)]
+    [InlineData("Tier 0 completed", true, 1)]
+    [InlineData("Starting deferred", true, 1)]
+    [InlineData("Starting file column", true, 1)]
+    [InlineData("Starting state transitions", true, 1)]
+    [InlineData("Starting M2M", true, 1)]
+    [InlineData("Failed second row", true, 1)]
+    public async Task InterruptedReport_PreservesOnlyActualRecordFailures(
+        string checkpoint, bool mixed, int imported)
+    {
+        var rows = new List<Entity> { new("account", Guid.NewGuid()), new("account", Guid.NewGuid()) };
+        if (mixed) rows.Add(new Entity("account", Guid.NewGuid()));
+        var data = CreateMigrationData("account", rows);
+        if (checkpoint == "Starting file column")
+            data.FileData = new Dictionary<string, IReadOnlyList<FileColumnData>>
+            {
+                ["account"] = [new FileColumnData { RecordId = rows[0].Id }]
+            };
+        var schema = data.Schema.Entities.Single();
+        schema.DisablePlugins = true;
+        schema.ObjectTypeCode = 1;
+        var steps = new[] { Guid.NewGuid() };
+        _pluginStepManager.Setup(p => p.GetActivePluginStepsAsync(It.IsAny<IEnumerable<int>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(steps);
+        SetupSchemaValidatorNoMismatches();
+        _bulkExecutor.SetupSequence(x => x.UpsertMultipleAsync(
+            "account", It.IsAny<IEnumerable<Entity>>(), It.IsAny<BulkOperationOptions>(),
+            It.IsAny<DataverseClientOptions>(), It.IsAny<IProgress<ProgressSnapshot>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BulkOperationResult { SuccessCount = 1 })
+            .ReturnsAsync(mixed ? new BulkOperationResult
+            {
+                FailureCount = 2,
+                Errors =
+                [
+                    new BulkOperationError { Index = 0, RecordId = rows[1].Id, Message = "Failed second row" },
+                    new BulkOperationError { Index = 1, RecordId = rows[2].Id, Message = "Failed third row" }
+                ]
+            } : new BulkOperationResult { SuccessCount = 1 });
+
+        var root = Directory.CreateTempSubdirectory("ppds-interrupted-");
+        try
+        {
+            var log = new StringWriter();
+            var failed = false;
+            using var output = new ImportOutputManager(Path.Combine(root.FullName, "run"), (writer, line) =>
+            {
+                if (!failed && line.Contains(checkpoint, StringComparison.Ordinal))
+                {
+                    failed = true;
+                    throw new IOException("private-output-path");
+                }
+                writer.WriteLine(line);
+            });
+            var options = new ImportOptions { OutputManager = output, ErrorCallback = output.LogError };
+            var importer = new TieredImporter(_connectionPool.Object, _bulkExecutor.Object, _dataReader.Object,
+                _graphBuilder.Object, _planBuilder.Object, _schemaValidator.Object, _deferredFieldProcessor,
+                _relationshipProcessor, _prober, pluginStepManager: _pluginStepManager.Object,
+                stateTransitionProcessor: new StateTransitionProcessor(_connectionPool.Object),
+                fileColumnProcessor: new FileColumnProcessor(new FileColumnTransferHelper(_connectionPool.Object)));
+            var result = await ObserveReportFailureAsync(importer, data, CreateSingleTierPlan("account"), options,
+                checkpoint == "Failed second row", log);
+
+            Assert.True(failed);
+            Assert.False(result.Success);
+            Assert.Equal(imported, result.RecordsImported);
+            var expected = mixed ? rows.Skip(1).Select(row => row.Id).ToArray() : Array.Empty<Guid>();
+            result.Errors.Select(e => e.RecordId).Should().BeEquivalentTo(expected);
+            Assert.DoesNotContain("private-output-path", log.ToString());
+            Assert.Contains(result.Warnings, warning => warning.Message.Contains("incomplete"));
+            _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(steps, CancellationToken.None), Times.Once);
+            if (imported == 0) _bulkExecutor.VerifyNoOtherCalls();
+
+            await Assert.ThrowsAnyAsync<IOException>(() => output.WriteSummaryAsync(result, null, null));
+            Assert.False(File.Exists(output.SummaryPath));
+            using var reader = new StreamReader(File.Open(output.ErrorsPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+            var lines = (await reader.ReadToEndAsync()).Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+            if (checkpoint == "Failed second row") Assert.Empty(lines);
+            else
+            {
+                Assert.Equal(expected.Length, lines.Length);
+                Assert.All(expected, id => Assert.Single(lines, line => line.Contains(id.ToString())));
+            }
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConcurrentReportFailure_PreservesBothEntitiesAndStopsBeforeNextTier(bool errorStream)
+    {
+        var data = CreateMultiEntityMigrationData(new Dictionary<string, List<Entity>>
+        {
+            ["account"] = [new Entity("account", Guid.NewGuid())],
+            ["contact"] = [new Entity("contact", Guid.NewGuid())],
+            ["lead"] = [new Entity("lead", Guid.NewGuid())]
+        });
+        SetupSchemaValidatorNoMismatches();
+        var bothStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int calls = 0;
+        _bulkExecutor.Setup(x => x.UpsertMultipleAsync(It.IsAny<string>(), It.IsAny<IEnumerable<Entity>>(),
+            It.IsAny<BulkOperationOptions>(), It.IsAny<DataverseClientOptions>(),
+            It.IsAny<IProgress<ProgressSnapshot>>(), It.IsAny<CancellationToken>()))
+            .Returns(async (string name, IEnumerable<Entity> rows, BulkOperationOptions _, DataverseClientOptions? _,
+                IProgress<ProgressSnapshot>? _, CancellationToken _) =>
+            {
+                if (Interlocked.Increment(ref calls) == 2) bothStarted.TrySetResult();
+                await bothStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                return new BulkOperationResult
+                {
+                    FailureCount = 1,
+                    Errors = [new BulkOperationError { RecordId = rows.Single().Id, Message = $"Rejected {name}" }]
+                };
+            });
+
+        var root = Directory.CreateTempSubdirectory("ppds-parallel-");
+        try
+        {
+            var interrupted = false;
+            using var output = new ImportOutputManager(Path.Combine(root.FullName, "run"), (writer, line) =>
+            {
+                if ((errorStream ? line.StartsWith('{') : line.Contains("ERROR:")) && !interrupted)
+                {
+                    interrupted = true;
+                    throw new UnauthorizedAccessException("private-output-path");
+                }
+                writer.WriteLine(line);
+            });
+            var result = await ObserveReportFailureAsync(_sut, data, CreateMultiTierPlan(["account", "contact"], ["lead"]),
+                new ImportOptions { OutputManager = output, ErrorCallback = output.LogError, MaxParallelEntities = 2 },
+                errorStream, new StringWriter());
+            Assert.True(interrupted);
+            Assert.Equal(2, calls);
+            Assert.Equal(2, result.EntityResults.Count);
+            result.Errors.Select(e => e.RecordId).Should().BeEquivalentTo(
+                new[] { data.EntityData["account"][0].Id, data.EntityData["contact"][0].Id });
+            Assert.Equal(errorStream ? 0 : 2, output.ErrorCount);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    private static async Task<ImportResult> ObserveReportFailureAsync(
+        TieredImporter importer, MigrationData data, ExecutionPlan plan, ImportOptions options, bool errorStream, StringWriter log)
+    {
+        var reporter = new JsonProgressReporter(log);
+        if (!errorStream)
+            return await importer.ImportAsync(data, plan, options, reporter);
+
+        var progress = new Mock<IProgressReporter>();
+        ImportResult? captured = null;
+        progress.As<IProgress<ImportResult>>().Setup(p => p.Report(It.IsAny<ImportResult>()))
+            .Callback<ImportResult>(result => captured = result);
+        progress.Setup(p => p.Error(It.IsAny<Exception>(), It.IsAny<string?>()))
+            .Callback<Exception, string?>(reporter.Error);
+        var thrown = await Assert.ThrowsAnyAsync<IOException>(() => importer.ImportAsync(data, plan, options, progress.Object));
+        Assert.DoesNotContain("private-output-path", thrown.ToString());
+        progress.Verify(p => p.Error(thrown, "Import failed"), Times.Once);
+        return Assert.IsType<ImportResult>(captured);
+    }
+
+    [Fact]
+    public void ErrorReport_DiagnosticEnumerationFailureDoesNotLeakPathOrAllowRetry()
+    {
+        var diagnostics = new Mock<IReadOnlyList<BatchFailureDiagnostic>>();
+        diagnostics.Setup(list => list.GetEnumerator()).Throws(new IOException("private-diagnostic-path"));
+        var root = Directory.CreateTempSubdirectory("ppds-diagnostics-");
+        try
+        {
+            using var output = new ImportOutputManager(Path.Combine(root.FullName, "run"));
+            output.LogProgress("ready");
+            var error = Assert.ThrowsAny<IOException>(() =>
+                output.LogError(new MigrationError { Diagnostics = diagnostics.Object }));
+            Assert.DoesNotContain("private-diagnostic-path", error.ToString());
+            Assert.ThrowsAny<IOException>(() => output.LogError(new MigrationError()));
+            Assert.Equal(0, output.ErrorCount);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task InterruptedReport_DoesNotReplaceAnIndependentIOException(bool otherReport)
+    {
+        SetupSchemaValidatorNoMismatches();
+        SetupBulkUpsertSuccess("account", 1);
+        var data = CreateMigrationData("account", [new Entity("account", Guid.NewGuid())]);
+        var root = Directory.CreateTempSubdirectory("ppds-independent-");
+        try
+        {
+            using var output = new ImportOutputManager(Path.Combine(root.FullName, "run"), (writer, line) =>
+            {
+                if (line.Contains("background checkpoint", StringComparison.Ordinal))
+                    throw new IOException("private-output-path");
+                writer.WriteLine(line);
+            });
+            using var other = new ImportOutputManager(Path.Combine(root.FullName, "other"),
+                (_, _) => throw new IOException("private-other-path"));
+            var primary = otherReport
+                ? Assert.ThrowsAny<IOException>(() => other.LogProgress("other report"))
+                : new IOException("Independent import interruption");
+            var progress = new Mock<IProgressReporter>();
+            progress.Setup(p => p.Report(It.Is<ProgressEventArgs>(e =>
+                e.Message != null && e.Message.StartsWith("Tier 0 completed")))).Callback(() =>
+            {
+                // A different producer already interrupted the progress stream before
+                // the importer caught this operation's independent exception.
+                Assert.ThrowsAny<IOException>(() => output.LogProgress("background checkpoint"));
+                throw primary;
+            });
+
+            var result = await _sut.ImportAsync(data, CreateSingleTierPlan("account"),
+                new ImportOptions { OutputManager = output, ErrorCallback = output.LogError }, progress.Object);
+
+            Assert.False(result.Success);
+            Assert.Equal(1, result.RecordsImported);
+            Assert.Equal(primary.Message, Assert.Single(result.Errors).Message);
+            Assert.Equal(1, output.ErrorCount);
+            progress.Verify(p => p.Error(primary, "Import failed"), Times.Once);
+            Assert.Contains(result.Warnings, w => w.Code == "REPORT_INCOMPLETE");
+            await Assert.ThrowsAnyAsync<IOException>(() => output.WriteSummaryAsync(result, null, null));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public async Task ImportAsync_TierReportingFails_PreservesCompletedEntityCounts()
     {

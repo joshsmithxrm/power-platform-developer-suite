@@ -135,28 +135,29 @@ public class ImportCommandTests : IDisposable
     [InlineData(true, true)]
     public void ReportCompletion_BrokenErrorWriter_PreservesLookupStop(bool json, bool continueOnError)
     {
-        var calls = 0;
-        var diskError = new IOException("private-output-path");
-        var write = ImportCommand.GuardErrorWriter(_ =>
-        {
-            if (++calls == 1)
-                throw diskError;
-        });
-        var failure = Assert.Throws<IOException>(() => write(new MigrationError()));
-        Assert.Equal(diskError.HResult, failure.HResult);
-        Assert.DoesNotContain("private-output-path", failure.ToString());
-
+        var root = Directory.CreateTempSubdirectory("ppds-error-stream-");
         using var log = new StringWriter();
         var previous = Console.Error;
         try
         {
+            var calls = 0;
+            var diskError = new IOException("private-output-path");
+            using var outputManager = new ImportOutputManager(Path.Combine(root.FullName, "run"), (_, _) =>
+            {
+                if (++calls == 1)
+                    throw diskError;
+            });
+            var failure = Assert.ThrowsAny<IOException>(() => outputManager.LogError(new MigrationError()));
+            Assert.Equal(diskError.HResult, failure.HResult);
+            Assert.DoesNotContain("private-output-path", failure.ToString());
+
             Console.SetError(log);
             var reporting = new ImportCommand.ReportCompletion(
                 json ? new JsonProgressReporter(log) : new ConsoleProgressReporter());
             reporting.Error(continueOnError ? failure :
                 new InvalidOperationException("Import stopped after the records were written"), "Import failed");
             if (continueOnError)
-                Assert.Throws<IOException>(() => write(new MigrationError()));
+                Assert.ThrowsAny<IOException>(() => outputManager.LogError(new MigrationError()));
             Assert.Equal(1, calls);
             var partial = Assert.IsAssignableFrom<IProgress<PPDS.Migration.Import.ImportResult>>(reporting);
             partial.Report(new PPDS.Migration.Import.ImportResult { RecordsImported = 3, UnresolvedLookupFailures = 2 });
@@ -187,6 +188,7 @@ public class ImportCommandTests : IDisposable
         finally
         {
             Console.SetError(previous);
+            root.Delete(recursive: true);
         }
     }
 
@@ -234,6 +236,10 @@ public class ImportCommandTests : IDisposable
                 Assert.Contains("Import reported errors", log.ToString());
                 Assert.Contains("Failed entity writes: 1", log.ToString());
                 Assert.Contains("Failed relationships: 2", log.ToString());
+            }
+            else
+            {
+                Assert.Contains("Failed entity writes: 0 among completed entities", log.ToString());
             }
             Assert.Equal("existing summary", File.ReadAllText(output.SummaryPath));
             Assert.Contains("Reported imported record count so far: 1", log.ToString());
@@ -305,6 +311,7 @@ public class ImportCommandTests : IDisposable
         using var result = JsonDocument.Parse(log.ToString());
         var context = result.RootElement.GetProperty("context").GetString();
         Assert.DoesNotContain("lookups", context);
+        Assert.DoesNotContain("Failed entity writes", context);
         Assert.Contains(reported == 0 ? "unknown" : "Reported imported record count so far: 2", context);
         Assert.Contains("Check the target before retrying", context);
     }
