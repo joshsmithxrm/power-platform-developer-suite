@@ -58,9 +58,9 @@ Uniform grid of every v1.0 panel — each opens directly on an environment from 
 
 ### Profile and environment management
 
-Sidebar tree groups every authentication profile and its discovered environments. Clicking an environment only selects it; to change the active profile's default environment, right-click it and choose **Set as Default**, then confirm. This always changes the active profile's default, also when the row is under another profile. The status-bar indicator shows the active profile and offers a quick-pick switcher. Environment color theming applies a 3-pixel top border by type — Dev, Test, Prod — so a stray production query is hard to miss.
+The sidebar groups environments by profile. Clicking selects a row. Right-click an environment, choose **Set as Default** and confirm to change the **active profile’s** default, even for a row under another profile. Switch profiles from the status bar. A colored top border marks Dev, Test or Prod.
 
-In the panel environment picker, `[2]` identifies the unnamed profile at index 2. A profile actually named `Profile 2` keeps that name. Numeric names show the index first, so `[5] 2` means the profile named `2` at index 5.
+The panel picker shows an unnamed profile as `[2]`, a literal name as `Profile 2`, and the numeric name `2` at index 5 as `[5] 2`.
 
 ## The `ppds` CLI daemon
 
