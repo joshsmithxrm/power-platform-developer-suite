@@ -4,12 +4,9 @@ BeforeAll {
     function New-TestRepo {
         <#
         .SYNOPSIS
-            Creates a temp git repo with optional worktrees and workflow state for testing.
+            Creates a temporary Git repository with optional worktrees.
         #>
-        param(
-            [string[]]$Worktrees,
-            [hashtable]$WorkflowStates  # key = worktree name, value = state hashtable
-        )
+        param([string[]]$Worktrees)
 
         $tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) "dev-test-$(Get-Random)"
         New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
@@ -28,13 +25,6 @@ BeforeAll {
             foreach ($name in $Worktrees) {
                 $wtPath = Join-Path $wtDir $name
                 git -C $tmpDir worktree add $wtPath -b "feat/$name" 2>$null | Out-Null
-
-                # Add workflow state if provided
-                if ($WorkflowStates -and $WorkflowStates.ContainsKey($name)) {
-                    $wfDir = Join-Path $wtPath '.workflow'
-                    New-Item -ItemType Directory -Path $wfDir -Force | Out-Null
-                    $WorkflowStates[$name] | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $wfDir 'state.json') -Encoding UTF8
-                }
             }
         }
 
@@ -77,10 +67,8 @@ BeforeAll {
 
 Describe "dashboard" {
     BeforeAll {
-        $script:repo = New-TestRepo -Worktrees @('alpha', 'beta', 'gamma') -WorkflowStates @{
-            'alpha' = @{ branch = 'feat/alpha'; spec = 'specs/alpha.md' }
-            'beta'  = @{ branch = 'feat/beta'; gates = @{ passed = '2026-01-01T00:00:00Z'; commit_ref = 'abc1234' }; verify = @{ cli = '2026-01-01T00:00:00Z' }; qa = @{ cli = '2026-01-01T00:00:00Z' }; review = @{ passed = '2026-01-01T00:00:00Z'; findings = 0 }; pr = @{ url = 'https://github.com/test/test/pull/1'; created = '2026-01-01T00:00:00Z' } }
-        }
+        $script:repo = New-TestRepo -Worktrees @('alpha', 'beta', 'gamma')
+        Set-Content -LiteralPath (Join-Path $script:repo '.worktrees' 'alpha' 'dirty.txt') -Value 'change'
     }
 
     AfterAll {
@@ -91,9 +79,7 @@ Describe "dashboard" {
         $output = Invoke-Dev -Root $script:repo
         $text = $output -join "`n"
 
-        # Dirty worktrees go to "attention" even if they have PRs (attention takes priority)
-        $text | Should -Match 'Needs attention'
-        $text | Should -Match 'alpha'
+        $text | Should -Match '(?s)Needs attention.*alpha\s+\+?\d+\s+1 dirty'
         $text | Should -Match 'beta'
     }
 
@@ -118,10 +104,7 @@ Describe "dashboard" {
         $output = Invoke-Dev -Root $script:repo
         $text = $output -join "`n"
 
-        # "In progress" should not appear (no running pipelines)
-        $text | Should -Not -Match 'In progress'
-        # "Ready to clean" should not appear (no merged branches)
-        $text | Should -Not -Match 'Ready to clean'
+        $text | Should -Not -Match 'PRs open|In progress|Design'
     }
 }
 
@@ -159,52 +142,103 @@ Describe "navigation" {
     }
 }
 
-Describe "status" {
+Describe 'Local dashboard' -Tag 'LocalDashboard' {
     BeforeAll {
-        $script:repo = New-TestRepo -Worktrees @('my-feature') -WorkflowStates @{
-            'my-feature' = @{
-                branch  = 'feat/my-feature'
-                started = '2026-03-26T00:00:00Z'
-                spec    = 'specs/my-feature.md'
-                gates   = @{ passed = '2026-03-26T01:00:00Z'; commit_ref = 'abc1234' }
-                verify  = @{ cli = '2026-03-26T01:10:00Z'; tui = '2026-03-26T01:15:00Z' }
+        $script:repo = Join-Path $TestDrive 'dashboard'
+        $script:trees = Join-Path $script:repo '.worktrees'
+        $script:state = Join-Path $script:trees 'feature' '.workflow'
+        foreach ($dir in @($script:state, (Join-Path $script:trees 'feature-api' '.workflow'), (Join-Path $script:trees 'pr'))) {
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        }
+        $script:json = '{"pr":{"url":"https://example.invalid/team/project/pull/42"}}'
+        Set-Content (Join-Path $script:state 'state.json') $script:json
+        Set-Content (Join-Path $script:state 'pipeline.lock') 'stale'
+        Set-Content (Join-Path $script:trees 'feature-api' '.workflow' 'state.json') '{'
+
+        function git {
+            $tree = Split-Path $args[1] -Leaf
+            switch ($args[2]) {
+                'branch' {
+                    if ($args[3] -eq '--merged') {
+                        if ($args[4] -ne 'main' -or $args[5] -ne '--format=%(refname:lstrip=2)') {
+                            throw 'Expected raw branch names for local main'
+                        }
+                        return 'feat/feature-api'
+                    }
+                    if ($tree -ne 'pr') { return "feat/$tree" }
+                }
+                'rev-parse' { return 'base' }
+                'rev-list' { if ($args[4] -eq 'HEAD..origin/main') { return '2' }; return '3' }
+                'status' { if ($tree -eq 'feature') { return ' M file.txt' } }
+                default { throw "Unexpected Git call $args" }
             }
+        }
+        function gh { $dashboardCalls.Add('gh') }
+        function Start-Process { $dashboardCalls.Add('launch') }
+    }
+
+    BeforeEach {
+        $dashboardCalls = [Collections.Generic.List[string]]::new()
+    }
+
+    It 'renders branches and dirty status without fetching PRs or writing a cache' {
+        $text = (& $script:DevScript -RepoRoot $script:repo 6>&1) -join "`n"
+        $text | Should -Match '(?s)Needs attention.*1 dirty.*feat/feature'
+        $text | Should -Match '(?s)Merged into local main.*feat/feature-api'
+        $text | Should -Match '\(detached\)'
+        $text | Should -Not -Match 'pipeline|PRs open|workflow|Ready to clean'
+        $dashboardCalls.Count | Should -Be 0
+        (Join-Path $script:repo '.workflow') | Should -Not -Exist
+        Get-Content (Join-Path $script:state 'state.json') | Should -BeExactly $script:json
+        Get-Content (Join-Path $script:state 'pipeline.lock') | Should -BeExactly 'stale'
+    }
+
+    It 'shows Git detail for an exact name even with a longer prefix match' {
+        $text = (& $script:DevScript -RepoRoot $script:repo status feature 6>&1) -join "`n"
+        $text | Should -Match 'feat/feature\b'
+        $text | Should -Match '\+3 ahead, -2 behind'
+        $text | Should -Match '(?s)Dirty:\s+1 file'
+        $text | Should -Not -Match 'pipeline|workflow|example\.invalid'
+        $dashboardCalls.Count | Should -Be 0
+    }
+
+    It 'ignores malformed personal state' {
+        $text = (& $script:DevScript -RepoRoot $script:repo status feature-api 6>&1) -join "`n"
+        $text | Should -Match 'clean'
+        $text | Should -Not -Match 'Warning|workflow|pipeline'
+        Get-Content (Join-Path $script:trees 'feature-api' '.workflow' 'state.json') | Should -BeExactly '{'
+    }
+
+    It 'retires pr without launching a URL or navigating to a directory named pr' {
+        { & $script:DevScript -RepoRoot $script:repo pr feature } | Should -Throw '*gh pr view --web*'
+        $dashboardCalls.Count | Should -Be 0
+    }
+
+    It 'omits the retired command from help and completion' {
+        $text = (& $script:DevScript -RepoRoot $script:repo help 6>&1) -join "`n"
+        $text | Should -Not -Match 'dev pr\b|workflow|pipeline'
+        & $script:DevScript -RepoRoot $script:repo -Completions | Should -Not -Contain 'pr'
+    }
+    It 'keeps prefix navigation, ambiguity diagnostics and completion' {
+        (& $script:DevScript -RepoRoot $script:repo feature-a) | Should -Be (Join-Path $script:trees 'feature-api')
+        $text = (& $script:DevScript -RepoRoot $script:repo feat 6>&1) -join "`n"
+        $text | Should -Match 'Ambiguous'
+        $commands = & $script:DevScript -RepoRoot $script:repo -Completions
+        foreach ($entry in 'feature', 'feature-api', 'status', 'clean', 'help', 'up', 'down', 'shell', 'sync') {
+            $commands | Should -Contain $entry
         }
     }
 
-    AfterAll {
-        Remove-TestRepo -Path $script:repo
+    It 'retains the Git fallback without worktrees' {
+        $text = (& $script:DevScript -RepoRoot $TestDrive 6>&1) -join "`n"
+        $text | Should -Match '\+3 ahead of main'
+        $dashboardCalls.Count | Should -Be 0
     }
 
-    It "shows full workflow detail" {
-        $output = Invoke-Dev -Root $script:repo -Arguments @('status', 'my-feature')
-        $text = $output -join "`n"
-
-        $text | Should -Match 'my-feature'
-        $text | Should -Match 'gates'
-        $text | Should -Match 'verify'
-        $text | Should -Match 'qa.*not completed'
-        $text | Should -Match 'review.*not completed'
-        $text | Should -Match 'Pipeline.*not running'
-    }
-}
-
-Describe "pipeline" {
-    It "detects dead pipeline" {
-        $repo = New-TestRepo -Worktrees @('stuck')
-
-        # Create a lock file with a dead PID
-        $wfDir = Join-Path $repo '.worktrees' 'stuck' '.workflow'
-        New-Item -ItemType Directory -Path $wfDir -Force | Out-Null
-        '99999' | Set-Content (Join-Path $wfDir 'pipeline.lock') -Encoding UTF8
-
-        $output = Invoke-Dev -Root $repo
-        $text = $output -join "`n"
-
-        $text | Should -Match 'Needs attention'
-        $text | Should -Match 'stuck'
-
-        Remove-TestRepo -Path $repo
+    It 'preserves rejection of retired container commands' {
+        foreach ($command in 'reset', 'push') {
+            { & $script:DevScript -RepoRoot $script:repo $command } | Should -Throw '*shortcut was retired*'
+        }
     }
 }
 

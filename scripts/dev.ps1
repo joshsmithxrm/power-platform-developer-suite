@@ -1,16 +1,14 @@
 <#
 .SYNOPSIS
-    Worktree dashboard and workflow tool.
+    Git worktree dashboard.
 .DESCRIPTION
-    Shows the state of all worktrees in a git repo, organized by attention priority.
-    Works in any git repo. Discovers repo-specific conventions (.workflow/state.json,
-    scripts/devcontainer.ps1) and adapts.
+    Shows branch and working directory status for checkouts under .worktrees.
+    Container commands require scripts/devcontainer.ps1 in this checkout.
 .EXAMPLE
     dev                     # Dashboard
     dev cmt                 # cd to worktree matching prefix "cmt"
     dev cmt -tab            # Open in new terminal tab
     dev status cmt-parity   # Detailed status
-    dev pr cmt-parity       # Open PR in browser
     dev clean               # Remove merged worktrees
     dev up                  # Devcontainer: start
 #>
@@ -30,7 +28,7 @@ $ErrorActionPreference = 'Stop'
 
 # --- Constants ---
 
-$ReservedSubcommands = @('status', 'pr', 'clean', 'help', 'up', 'shell', 'down', 'sync')
+$ReservedSubcommands = @('status', 'clean', 'help', 'up', 'shell', 'down', 'sync')
 $DevcontainerCommands = @('up', 'shell', 'down', 'sync')
 
 # --- Repo Root Resolution ---
@@ -89,116 +87,16 @@ function Get-Worktrees {
             $dirtyCount = @($dirtyLines).Count
         }
 
-        # Workflow state
-        $workflow = $null
-        $statePath = Join-Path $path '.workflow' 'state.json'
-        if (Test-Path $statePath) {
-            try {
-                $workflow = Get-Content $statePath -Raw | ConvertFrom-Json
-            } catch {
-                $workflow = $null
-            }
-        }
-
-        # Pipeline state
-        $pipeline = Get-PipelineState -WorktreePath $path
-
         $worktrees += [PSCustomObject]@{
             Name      = $name
             Path      = $path
             Branch    = $branch
             Ahead     = $ahead
             Dirty     = $dirtyCount
-            Workflow  = $workflow
-            Pipeline  = $pipeline
         }
     }
 
     return $worktrees
-}
-
-# --- Pipeline State ---
-
-function Get-PipelineState {
-    param([string]$WorktreePath)
-
-    $lockPath = Join-Path $WorktreePath '.workflow' 'pipeline.lock'
-    if (-not (Test-Path $lockPath)) {
-        return @{ Running = $false }
-    }
-
-    $pidStr = (Get-Content $lockPath -Raw).Trim()
-    $pid_ = 0
-    if (-not [int]::TryParse($pidStr, [ref]$pid_)) {
-        return @{ Running = $false; StaleLock = $true }
-    }
-
-    $proc = Get-Process -Id $pid_ -ErrorAction SilentlyContinue
-    if (-not $proc) {
-        return @{ Running = $false; StaleLock = $true; DeadPid = $pid_ }
-    }
-
-    # Parse last heartbeat from pipeline.log
-    $logPath = Join-Path $WorktreePath '.workflow' 'pipeline.log'
-    $stage = 'unknown'
-    $elapsed = ''
-    $activity = 'active'
-
-    if (Test-Path $logPath) {
-        $lines = Get-Content $logPath -Tail 50
-        # Find last HEARTBEAT or START line
-        for ($i = $lines.Count - 1; $i -ge 0; $i--) {
-            if ($lines[$i] -match '\[(\S+)\] HEARTBEAT.*elapsed=(\S+).*activity=(\S+)') {
-                $stage = $Matches[1]
-                $elapsed = $Matches[2]
-                $activity = $Matches[3]
-                break
-            }
-            if ($lines[$i] -match '\[(\S+)\] START') {
-                $stage = $Matches[1]
-                break
-            }
-        }
-    }
-
-    return @{
-        Running  = $true
-        Pid      = $pid_
-        Stage    = $stage
-        Elapsed  = $elapsed
-        Activity = $activity
-    }
-}
-
-# --- Workflow Stage Derivation ---
-
-function Get-WorkflowStage {
-    param($Workflow)
-
-    if (-not $Workflow) { return $null }
-
-    if ($Workflow.pr -and $Workflow.pr.url) { return 'pr' }
-    if ($Workflow.review -and $Workflow.review.passed) { return 'review' }
-    if ($Workflow.qa -and ($Workflow.qa.PSObject.Properties.Count -gt 0)) { return 'qa' }
-    if ($Workflow.verify -and ($Workflow.verify.PSObject.Properties.Count -gt 0)) { return 'verify' }
-    if ($Workflow.gates -and $Workflow.gates.passed) { return 'gates' }
-    if ($Workflow.implemented) { return 'implement' }
-    if ($Workflow.spec) { return 'design' }
-
-    return 'started'
-}
-
-function Get-MissingSteps {
-    param($Workflow)
-
-    if (-not $Workflow) { return @() }
-
-    $missing = @()
-    if (-not $Workflow.gates -or -not $Workflow.gates.passed) { $missing += 'gates' }
-    if (-not $Workflow.verify -or $Workflow.verify.PSObject.Properties.Count -eq 0) { $missing += 'verify' }
-    if (-not $Workflow.qa -or $Workflow.qa.PSObject.Properties.Count -eq 0) { $missing += 'qa' }
-    if (-not $Workflow.review -or -not $Workflow.review.passed) { $missing += 'review' }
-    return $missing
 }
 
 # --- Grouping ---
@@ -206,145 +104,21 @@ function Get-MissingSteps {
 function Get-WorktreeGroup {
     param($Wt, [string[]]$MergedBranches)
 
-    # In priority order per spec
-
-    # 1. Needs attention: dirty + no pipeline, dead pipeline, incomplete + no pipeline
-    if ($Wt.Pipeline.Running) {
-        return 'in-progress'
-    }
-
-    if ($Wt.Pipeline.StaleLock -or $Wt.Pipeline.DeadPid) {
-        return 'attention'
-    }
-
     if ($Wt.Dirty -gt 0) {
         return 'attention'
     }
 
-    # 3. PR open
-    if ($Wt.Workflow -and $Wt.Workflow.pr -and $Wt.Workflow.pr.url) {
-        return 'pr'
-    }
-
-    # 4. Ready to clean — branch merged into main
     if ($MergedBranches -contains $Wt.Branch) {
         return 'clean'
-    }
-
-    # 5. Design — spec but no gates/implemented
-    if ($Wt.Workflow -and $Wt.Workflow.spec) {
-        if ((-not $Wt.Workflow.gates -or -not $Wt.Workflow.gates.passed) -and -not $Wt.Workflow.implemented) {
-            return 'design'
-        }
-    }
-
-    # Incomplete workflow, no pipeline
-    if ($Wt.Workflow) {
-        $missing = Get-MissingSteps -Workflow $Wt.Workflow
-        $stage = Get-WorkflowStage -Workflow $Wt.Workflow
-        if ($missing.Count -gt 0 -and $stage -ne 'design') {
-            return 'attention'
-        }
     }
 
     return 'other'
 }
 
-# --- PR Status ---
-
-function Get-PrStatus {
-    param([string]$Root, $Worktrees)
-
-    $prWorktrees = $Worktrees | Where-Object { $_.Workflow -and $_.Workflow.pr -and $_.Workflow.pr.url }
-    if (-not $prWorktrees) { return @{} }
-
-    # Check gh availability
-    $ghAvailable = [bool](Get-Command gh -ErrorAction SilentlyContinue)
-
-    # Read cache
-    $cachePath = Join-Path $Root '.workflow' 'pr-cache.json'
-    $cache = @{}
-    $cacheAge = [int]::MaxValue
-
-    if (Test-Path $cachePath) {
-        try {
-            $cacheData = Get-Content $cachePath -Raw | ConvertFrom-Json
-            $cacheTime = [datetime]::ParseExact($cacheData._timestamp, 'o', [cultureinfo]::InvariantCulture)
-            $cacheAge = ([datetime]::UtcNow - $cacheTime).TotalSeconds
-            foreach ($prop in $cacheData.PSObject.Properties) {
-                if ($prop.Name -ne '_timestamp') {
-                    $cache[$prop.Name] = $prop.Value
-                }
-            }
-        } catch {
-            $cache = @{}
-            $cacheAge = [int]::MaxValue
-        }
-    }
-
-    # If cache is fresh (< 60s), return it
-    if ($cacheAge -lt 60) { return $cache }
-
-    # Fetch fresh if gh available
-    if (-not $ghAvailable) {
-        # Return basic info
-        $result = @{}
-        foreach ($wt in $prWorktrees) {
-            $url = $wt.Workflow.pr.url
-            if ($url -match '/pull/(\d+)$') {
-                $result[$wt.Name] = @{ Number = [int]$Matches[1] }
-            }
-        }
-        return $result
-    }
-
-    $result = @{}
-    foreach ($wt in $prWorktrees) {
-        $url = $wt.Workflow.pr.url
-        if ($url -match '/pull/(\d+)$') {
-            $prNum = [int]$Matches[1]
-            try {
-                $json = gh pr view $prNum --json number,state,reviewDecision,comments,statusCheckRollup 2>$null
-                if ($json) {
-                    $pr = $json | ConvertFrom-Json
-                    $commentCount = 0
-                    if ($pr.comments) { $commentCount = @($pr.comments).Count }
-
-                    $checks = ''
-                    if ($pr.statusCheckRollup) {
-                        $total = @($pr.statusCheckRollup).Count
-                        $passed = @($pr.statusCheckRollup | Where-Object { $_.conclusion -eq 'SUCCESS' }).Count
-                        $checks = "$passed/$total passed"
-                    }
-
-                    $result[$wt.Name] = @{
-                        Number   = $prNum
-                        State    = $pr.state
-                        Review   = $pr.reviewDecision
-                        Comments = $commentCount
-                        Checks   = $checks
-                    }
-                }
-            } catch {
-                $result[$wt.Name] = @{ Number = $prNum }
-            }
-        }
-    }
-
-    # Write cache
-    $cacheDir = Join-Path $Root '.workflow'
-    if (-not (Test-Path $cacheDir)) { New-Item -ItemType Directory -Path $cacheDir -Force | Out-Null }
-    $cacheObj = @{ _timestamp = [datetime]::UtcNow.ToString('o') }
-    foreach ($key in $result.Keys) { $cacheObj[$key] = $result[$key] }
-    $cacheObj | ConvertTo-Json -Depth 5 | Set-Content $cachePath -Encoding UTF8
-
-    return $result
-}
-
 # --- Dashboard Rendering ---
 
 function Format-WorktreeLine {
-    param($Wt, [bool]$IsCurrent, $PrStatuses)
+    param($Wt, [bool]$IsCurrent)
 
     $marker = if ($IsCurrent) { '→' } else { ' ' }
 
@@ -361,52 +135,12 @@ function Format-WorktreeLine {
     }
     $dirty = $dirty.PadRight(10)
 
-    $detail = ''
-
-    # Pipeline in progress
-    if ($Wt.Pipeline.Running) {
-        $detail = "pipeline -> $($Wt.Pipeline.Stage)"
-        if ($Wt.Pipeline.Elapsed) { $detail += " ($($Wt.Pipeline.Elapsed), $($Wt.Pipeline.Activity))" }
-    }
-    # Dead pipeline
-    elseif ($Wt.Pipeline.StaleLock) {
-        $detail = 'pipeline stalled'
-    }
-    # PR status
-    elseif ($Wt.Workflow -and $Wt.Workflow.pr -and $Wt.Workflow.pr.url) {
-        $url = $Wt.Workflow.pr.url
-        $prNum = ''
-        if ($url -match '/pull/(\d+)$') { $prNum = "#$($Matches[1])" }
-
-        $prDetail = ''
-        if ($PrStatuses -and $PrStatuses[$Wt.Name]) {
-            $ps = $PrStatuses[$Wt.Name]
-            if ($ps.Review -eq 'APPROVED') { $prDetail = 'approved' }
-            elseif ($ps.Review -eq 'CHANGES_REQUESTED') { $prDetail = 'changes requested' }
-            elseif ($ps.Comments -gt 0) { $prDetail = "$($ps.Comments) comments" }
-            elseif ($ps.Checks) { $prDetail = "waiting on CI" }
-            else { $prDetail = 'open' }
-        }
-
-        $detail = "$prNum  $prDetail"
-    }
-    # Workflow stage
-    elseif ($Wt.Workflow) {
-        $missing = Get-MissingSteps -Workflow $Wt.Workflow
-        $stage = Get-WorkflowStage -Workflow $Wt.Workflow
-        if ($missing.Count -gt 0 -and $stage -ne 'pr') {
-            $detail = "needs $($missing -join ', ')"
-        } elseif ($stage) {
-            $detail = $stage
-        }
-    }
-
     return @{
         Marker = $marker
         Name   = $name
         Ahead  = $ahead
         Dirty  = $dirty
-        Detail = $detail
+        Branch = $Wt.Branch
         IsCurrent = $IsCurrent
         Group  = $null  # Computed in Show-Dashboard with real merged branches
         Raw    = $Wt
@@ -435,15 +169,9 @@ function Show-Dashboard {
         return
     }
 
-    # Get merged branches for "ready to clean" detection
-    $mergedRaw = git -C $Root branch --merged main 2>$null
-    $mergedBranches = @()
-    if ($mergedRaw) {
-        $mergedBranches = @($mergedRaw | ForEach-Object { ($_ -replace '^\s*\*?\s*', '') } | Where-Object { $_ -ne 'main' -and $_ -ne 'master' -and $_ -ne '' })
-    }
-
-    # PR statuses
-    $prStatuses = Get-PrStatus -Root $Root -Worktrees $worktrees
+    # Show local ancestry only. A branch can be in use even after a merge.
+    $mergedBranches = @(git -C $Root branch --merged main '--format=%(refname:lstrip=2)' 2>$null |
+        Where-Object { $_ -and $_ -notin @('main', 'master') })
 
     # Detect current worktree
     $currentPath = $PWD.Path -replace '\\', '/'
@@ -459,7 +187,7 @@ function Show-Dashboard {
     $lines = @()
     foreach ($wt in $worktrees) {
         $isCurrent = ($wt.Name -eq $currentWt)
-        $line = Format-WorktreeLine -Wt $wt -IsCurrent $isCurrent -PrStatuses $prStatuses
+        $line = Format-WorktreeLine -Wt $wt -IsCurrent $isCurrent
         $line.Group = Get-WorktreeGroup -Wt $wt -MergedBranches $mergedBranches
         $lines += $line
     }
@@ -467,10 +195,7 @@ function Show-Dashboard {
     # Group display order
     $groupOrder = @(
         @{ Key = 'attention';   Label = 'Needs attention' }
-        @{ Key = 'in-progress'; Label = 'In progress' }
-        @{ Key = 'pr';          Label = 'PRs open' }
-        @{ Key = 'clean';       Label = 'Ready to clean' }
-        @{ Key = 'design';      Label = 'Design' }
+        @{ Key = 'clean';       Label = 'Merged into local main' }
         @{ Key = 'other';       Label = 'Other' }
     )
 
@@ -510,19 +235,7 @@ function Show-Dashboard {
                 Write-Host $line.Dirty -NoNewline
             }
 
-            # Detail color depends on group
-            $detailColor = switch ($line.Group) {
-                'attention'   { 'DarkYellow' }
-                'in-progress' { 'Cyan' }
-                'pr'          {
-                    if ($line.Detail -match 'approved') { 'Green' }
-                    elseif ($line.Detail -match 'changes requested') { 'Red' }
-                    else { 'DarkGray' }
-                }
-                default { 'DarkGray' }
-            }
-
-            Write-Host "  $($line.Detail)" -ForegroundColor $detailColor
+            Write-Host "  $($line.Branch)" -ForegroundColor DarkGray
         }
     }
 
@@ -562,15 +275,6 @@ function Show-WorktreeStatus {
     $dirtyLines = git -C $wtPath status --porcelain 2>$null
     $dirtyCount = if ($dirtyLines) { @($dirtyLines).Count } else { 0 }
 
-    $workflow = $null
-    $statePath = Join-Path $wtPath '.workflow' 'state.json'
-    if (Test-Path $statePath) {
-        try { $workflow = Get-Content $statePath -Raw | ConvertFrom-Json }
-        catch { Write-Host "  Warning: failed to read $statePath`: $_" -ForegroundColor DarkYellow }
-    }
-
-    $pipeline = Get-PipelineState -WorktreePath $wtPath
-
     Write-Host ""
     Write-Host "  $name ($branch)" -ForegroundColor White
     Write-Host "  $('─' * 45)" -ForegroundColor DarkGray
@@ -580,125 +284,11 @@ function Show-WorktreeStatus {
     $behindStr = if ($behind) { $behind } else { '0' }
     Write-Host "             +$ahead ahead, -$behindStr behind main" -ForegroundColor DarkGray
 
-    if ($workflow -and $workflow.started) {
-        Write-Host "  Started:   $($workflow.started)" -ForegroundColor DarkGray
-    }
-    if ($workflow -and $workflow.spec) {
-        Write-Host "  Spec:      $($workflow.spec)" -ForegroundColor DarkGray
-    }
-    if ($workflow -and $workflow.issues) {
-        Write-Host "  Issues:    $($workflow.issues -join ', ')" -ForegroundColor DarkGray
-    }
-
     Write-Host "  Dirty:     " -NoNewline -ForegroundColor DarkGray
     if ($dirtyCount -gt 0) {
         Write-Host "$dirtyCount files" -ForegroundColor Red
     } else {
         Write-Host "clean" -ForegroundColor Green
-    }
-
-    # Workflow checklist
-    if ($workflow) {
-        Write-Host ""
-        Write-Host "  Workflow:" -ForegroundColor Yellow
-
-        # Gates
-        if ($workflow.gates -and $workflow.gates.passed) {
-            $ref = if ($workflow.gates.commit_ref) { $workflow.gates.commit_ref.Substring(0, 7) } else { '?' }
-            $head = git -C $wtPath rev-parse --short HEAD 2>$null
-            if (-not $head) { $head = '?' }
-            $stale = if ($ref -ne $head) { ', STALE' } else { ', current' }
-            Write-Host "    ✓ gates      passed (commit $ref$stale)" -ForegroundColor Green
-        } else {
-            Write-Host "    ✗ gates      not run" -ForegroundColor Red
-        }
-
-        # Verify
-        if ($workflow.verify -and $workflow.verify.PSObject.Properties.Count -gt 0) {
-            $surfaces = ($workflow.verify.PSObject.Properties | ForEach-Object { $_.Name }) -join ' · '
-            Write-Host "    ✓ verify     $surfaces" -ForegroundColor Green
-        } else {
-            Write-Host "    ✗ verify     not completed" -ForegroundColor Red
-        }
-
-        # QA
-        if ($workflow.qa -and $workflow.qa.PSObject.Properties.Count -gt 0) {
-            $surfaces = ($workflow.qa.PSObject.Properties | ForEach-Object { $_.Name }) -join ' · '
-            Write-Host "    ✓ qa         $surfaces" -ForegroundColor Green
-        } else {
-            Write-Host "    ✗ qa         not completed" -ForegroundColor Red
-        }
-
-        # Review
-        if ($workflow.review -and $workflow.review.passed) {
-            $findings = if ($workflow.review.findings) { "$($workflow.review.findings) findings" } else { '0 findings' }
-            Write-Host "    ✓ review     passed ($findings)" -ForegroundColor Green
-        } else {
-            Write-Host "    ✗ review     not completed" -ForegroundColor Red
-        }
-
-        # PR
-        if ($workflow.pr -and $workflow.pr.url) {
-            $prNum = ''
-            if ($workflow.pr.url -match '/pull/(\d+)$') { $prNum = "#$($Matches[1])" }
-            Write-Host "    ✓ PR         $prNum" -ForegroundColor Green
-        } else {
-            Write-Host "    ✗ PR         not created" -ForegroundColor Red
-        }
-
-        # Next steps
-        $missing = Get-MissingSteps -Workflow $workflow
-        if ($missing.Count -gt 0 -and -not ($workflow.pr -and $workflow.pr.url)) {
-            Write-Host "    Next: build, test, open a PR" -ForegroundColor DarkYellow
-        }
-    } else {
-        Write-Host ""
-        Write-Host "  No workflow state tracked." -ForegroundColor DarkGray
-    }
-
-    # Pipeline
-    Write-Host ""
-    Write-Host "  Pipeline:  " -NoNewline -ForegroundColor DarkGray
-    if ($pipeline.Running) {
-        Write-Host "ACTIVE (PID $($pipeline.Pid))" -ForegroundColor Cyan
-        Write-Host "    Stage:     $($pipeline.Stage) (elapsed: $($pipeline.Elapsed))" -ForegroundColor Cyan
-        Write-Host "    Activity:  $($pipeline.Activity)" -ForegroundColor Cyan
-    } elseif ($pipeline.StaleLock) {
-        Write-Host "STALLED (PID $($pipeline.DeadPid) dead)" -ForegroundColor Red
-    } else {
-        Write-Host "not running" -ForegroundColor DarkGray
-    }
-
-    # PR detail
-    if ($workflow -and $workflow.pr -and $workflow.pr.url) {
-        $url = $workflow.pr.url
-        $prNum = ''
-        if ($url -match '/pull/(\d+)$') { $prNum = "#$($Matches[1])" }
-
-        Write-Host "  PR:        $prNum" -ForegroundColor DarkGray
-        Write-Host "    URL:     $url" -ForegroundColor DarkGray
-
-        $ghAvailable = [bool](Get-Command gh -ErrorAction SilentlyContinue)
-        if ($ghAvailable -and $prNum) {
-            $num = $prNum.TrimStart('#')
-            try {
-                $json = gh pr view $num --json state,reviewDecision,comments,statusCheckRollup 2>$null
-                if ($json) {
-                    $pr = $json | ConvertFrom-Json
-                    if ($pr.reviewDecision) { Write-Host "    Reviews: $($pr.reviewDecision.ToLower())" -ForegroundColor DarkGray }
-                    if ($pr.statusCheckRollup) {
-                        $total = @($pr.statusCheckRollup).Count
-                        $passed = @($pr.statusCheckRollup | Where-Object { $_.conclusion -eq 'SUCCESS' }).Count
-                        Write-Host "    Checks:  $passed/$total passed" -ForegroundColor DarkGray
-                    }
-                    if ($pr.comments) {
-                        Write-Host "    Comments: $(@($pr.comments).Count)" -ForegroundColor DarkGray
-                    }
-                }
-            } catch {
-                Write-Host "    Warning: failed to fetch PR: $_" -ForegroundColor DarkYellow
-            }
-        }
     }
 
     Write-Host ""
@@ -715,7 +305,7 @@ function Resolve-WorktreePath {
         return $null
     }
 
-    # Exact match first — "workflow-overhaul" should not be ambiguous with "workflow-update"
+    # An exact name takes priority over longer names with the same prefix.
     $exact = Join-Path $wtDir $Prefix
     if (Test-Path $exact -PathType Container) {
         return $exact
@@ -761,36 +351,6 @@ function Invoke-WorktreeJump {
 }
 
 # --- Action Commands ---
-
-function Open-PullRequest {
-    param([string]$Root, [string]$Name)
-
-    if (-not $Name) {
-        Write-Host "  Usage: dev pr <worktree-name>" -ForegroundColor Red
-        return
-    }
-
-    $wtPath = Resolve-WorktreePath -Root $Root -Prefix $Name
-    if (-not $wtPath) { return }
-
-    $statePath = Join-Path $wtPath '.workflow' 'state.json'
-    if (-not (Test-Path $statePath)) {
-        Write-Host "  No PR found. Run the workflow to completion first." -ForegroundColor Red
-        return
-    }
-
-    try {
-        $state = Get-Content $statePath -Raw | ConvertFrom-Json
-        if ($state.pr -and $state.pr.url) {
-            Start-Process $state.pr.url
-            Write-Host "  Opened $($state.pr.url)" -ForegroundColor Green
-        } else {
-            Write-Host "  No PR found. Run the workflow to completion first." -ForegroundColor Red
-        }
-    } catch {
-        Write-Host "  Failed to read workflow state." -ForegroundColor Red
-    }
-}
 
 function Invoke-Clean {
     param([string]$Root, [switch]$DryRun_)
@@ -861,7 +421,7 @@ function Get-Completions {
     # Worktree names
     $wtDir = Join-Path $Root '.worktrees'
     if (Test-Path $wtDir) {
-        Get-ChildItem -Directory $wtDir | ForEach-Object { $_.Name }
+        Get-ChildItem -Directory $wtDir | Where-Object { $_.Name -ne 'pr' } | ForEach-Object { $_.Name }
     }
 }
 
@@ -869,14 +429,13 @@ function Get-Completions {
 
 function Show-Help {
     Write-Host ""
-    Write-Host "  dev — worktree dashboard and workflow tool" -ForegroundColor White
+    Write-Host "  dev — Git worktree dashboard" -ForegroundColor White
     Write-Host ""
     Write-Host "  Usage:" -ForegroundColor Yellow
     Write-Host "    dev                     Dashboard (all worktrees)" -ForegroundColor DarkGray
     Write-Host "    dev <name>              cd to worktree (prefix match)" -ForegroundColor DarkGray
     Write-Host "    dev <name> -tab         Open in new terminal tab" -ForegroundColor DarkGray
     Write-Host "    dev status [name]       Detailed status" -ForegroundColor DarkGray
-    Write-Host "    dev pr <name>           Open PR in browser" -ForegroundColor DarkGray
     Write-Host "    dev clean [--dry-run]   Remove merged worktrees" -ForegroundColor DarkGray
     Write-Host ""
     Write-Host "  Container (requires scripts/devcontainer.ps1):" -ForegroundColor Yellow
@@ -924,11 +483,7 @@ switch ($command) {
         Show-WorktreeStatus -Root $root -Name $target
         return
     }
-    'pr' {
-        $target = if ($restArgs.Count -gt 0) { $restArgs[0] } else { $null }
-        Open-PullRequest -Root $root -Name $target
-        return
-    }
+    'pr'     { throw 'The PR shortcut was retired. Use gh pr view --web from the intended worktree.' }
     'clean' {
         Invoke-Clean -Root $root -DryRun_:$DryRun
         return

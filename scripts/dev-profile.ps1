@@ -8,7 +8,7 @@
     . ./scripts/dev-profile.ps1
 #>
 
-#region dev (Worktree Dashboard + Workflow Tool)
+#region dev (Git worktree dashboard)
 function _Resolve-DevScriptContext {
     # Never search a personal directory or switch to another checkout's script.
     $devScript = Join-Path $PSScriptRoot 'dev.ps1'
