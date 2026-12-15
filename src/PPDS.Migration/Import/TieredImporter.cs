@@ -245,7 +245,7 @@ namespace PPDS.Migration.Import
                         reportError(error);
                 }
 
-                // Phase 2.5: Upload file column data (before state transitions â€”
+                // Phase 2.5: Upload file column data (before state transitions —
                 // records must still be mutable; closed/inactive records reject file uploads)
                 PhaseResult fileColumnResult;
                 if (_fileColumnProcessor != null && data.FileData.Count > 0)
@@ -306,7 +306,7 @@ namespace PPDS.Migration.Import
                     totalImported, deferredResult.SuccessCount, stateTransitionResult.SuccessCount, relationshipResult.SuccessCount, fileColumnResult.SuccessCount, stopwatch.Elapsed);
 
                 // D5: re-enable plugins before building the result so any re-enable
-                // warnings (PluginStepReenableException â†’ per-step warnings) are
+                // warnings (PluginStepReenableException → per-step warnings) are
                 // captured in ImportResult.Warnings.
                 await EnablePluginsAfterImportAsync(disabledPluginSteps, progress, warnings).ConfigureAwait(false);
                 pluginsReenabled = true;
@@ -531,7 +531,7 @@ namespace PPDS.Migration.Import
                 // D5: per-step failures are surfaced explicitly so callers can detect
                 // that some plugin steps remain disabled post-import.
                 _logger?.LogError(ex,
-                    "Failed to re-enable {FailedCount}/{TotalCount} plugin steps â€” they remain disabled",
+                    "Failed to re-enable {FailedCount}/{TotalCount} plugin steps — they remain disabled",
                     ex.Failures.Count, disabledPluginSteps.Count);
 
                 foreach (var (stepId, error) in ex.Failures)
@@ -554,9 +554,9 @@ namespace PPDS.Migration.Import
             }
             catch (Exception ex)
             {
-                // Bulk/pool/token failure â€” no per-step detail available. Surface everything.
+                // Bulk/pool/token failure — no per-step detail available. Surface everything.
                 _logger?.LogError(ex,
-                    "Failed to re-enable plugin steps â€” {Count} step(s) may remain disabled",
+                    "Failed to re-enable plugin steps — {Count} step(s) may remain disabled",
                     disabledPluginSteps.Count);
                 warnings.AddWarning(new ImportWarning
                 {
@@ -955,7 +955,7 @@ namespace PPDS.Migration.Import
                 if (shouldSkip) continue;
 
                 // Step 2: Collect state transitions (before stripping statecode/statuscode)
-                // Use first matching handler only â€” each entity has at most one handler by design.
+                // Use first matching handler only — each entity has at most one handler by design.
                 var stateHandler = _stateTransitionHandlers.FirstOrDefault(h => h.CanHandle(entityName));
                 if (stateHandler != null)
                 {
