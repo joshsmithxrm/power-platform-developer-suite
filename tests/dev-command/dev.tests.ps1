@@ -171,16 +171,23 @@ Describe 'Local dashboard' -Tag 'LocalDashboard' {
                 }
                 'rev-parse' {
                     if ($args[3] -eq '--show-toplevel') {
+                        $common = if ($separateRepo -eq $tree) { 'separate' } else { 'shared' }
                         if ($tree -eq 'ordinary') { return (Split-Path (Split-Path $args[1])), 'refs/heads/develop' }
-                        if ($tree -eq 'pr') { return $args[1], 'HEAD' }
-                        if ($tree -eq 'case-sibling') { return $args[1], 'refs/heads/feat/Feature-api' }
-                        return $args[1], "refs/heads/feat/$tree"
+                        if ($tree -eq 'pr') { return $args[1], $common, 'HEAD' }
+                        if ($tree -eq 'case-sibling') { return $args[1], $common, 'refs/heads/feat/Feature-api' }
+                        return $args[1], $common, "refs/heads/feat/$tree"
                     }
-                    if ($args[4] -eq 'origin/main') { return 'local-branch' }
-                    if ($availableRef -and $args[4] -eq "refs/remotes/$availableRef^{commit}") { return 'base' }
-                    return
+                    throw "Unexpected rev-parse $args"
+                }
+                'for-each-ref' {
+                    if ($separateRepo -eq $tree) { return 'refs/remotes/origin/main other' }
+                    'refs/heads/main local'
+                    'refs/heads/origin/main shadow'
+                    'refs/tags/origin/main tag'
+                    if ($availableRef) { "refs/remotes/$availableRef base" }
                 }
                 'rev-list' {
+                    if ($args[4] -in 'HEAD..other', 'other..HEAD') { return '0' }
                     if ($args[4] -eq 'HEAD..base') { return '2' }
                     if ($args[4] -eq 'base..HEAD') { return '3' }
                     throw "Unexpected comparison $args"
@@ -194,6 +201,7 @@ Describe 'Local dashboard' -Tag 'LocalDashboard' {
     }
 
     BeforeEach {
+        $separateRepo = $null
         $availableRef = 'origin/main'
         $dashboardCalls = [Collections.Generic.List[string]]::new()
     }
@@ -228,6 +236,15 @@ Describe 'Local dashboard' -Tag 'LocalDashboard' {
         $dashboardCalls.Count | Should -Be 0
     }
 
+    It 'compares an independent checkout only with its own refs' {
+        $separateRepo = 'feature-api'
+        $text = (& $script:DevScript -RepoRoot $script:repo status feature-api 6>&1) -join ' '
+        $text | Should -Match '\+0 ahead, -0 behind origin/main'
+        $list = (& $script:DevScript -RepoRoot $script:repo 6>&1) -join ' '
+        $list | Should -Not -Match 'Merged into local main'
+        $list | Should -Match 'feature-api\s+0\s+feat/feature-api'
+    }
+
     It 'does not invent a distance when the comparison ref is missing' {
         $availableRef = $null
         $text = (& $script:DevScript -RepoRoot $script:repo status feature 6>&1) -join ' '
@@ -255,6 +272,10 @@ Describe 'Local dashboard' -Tag 'LocalDashboard' {
     It 'offers local names through the optional PowerShell profile' {
         # Isolate the completer registration from the caller's session.
         $profilePath = Join-Path (Split-Path $script:DevScript) 'dev-profile.ps1'
+        $profileRoot = Join-Path $TestDrive 'profile-completion'
+        foreach ($name in 'feature', 'feature-api') {
+            $null = [IO.Directory]::CreateDirectory((Join-Path $profileRoot '.worktrees' $name))
+        }
         $session = [powershell]::Create()
         try {
             $null = $session.AddScript({
@@ -262,24 +283,34 @@ Describe 'Local dashboard' -Tag 'LocalDashboard' {
                 Set-Location -LiteralPath $Root
                 $global:completionRoot = $Root
                 function git {
-                    if ($args[-1] -eq 'HEAD') { return $args[1], 'refs/heads/feature' }
+                    if ($args[-1] -eq 'HEAD') { return $args[1], 'common', 'refs/heads/feature' }
                     if ($args[-1] -eq '--show-toplevel') { return $global:completionRoot }
                     if ($args[-1] -eq '--git-common-dir') { return (Join-Path $global:completionRoot '.git') }
                     throw "Unexpected Git call $args"
                 }
                 . $ProfilePath
+                $trees = Join-Path $Root '.worktrees'
+                $null = [IO.Directory]::CreateDirectory((Join-Path $trees 'team[1]'))
+                $null = [IO.Directory]::CreateDirectory((Join-Path $trees 'team1'))
                 foreach ($inputLine in 'dev feat', 'dev status feat', 'dev sta', 'dev pr') {
                     $matches = (TabExpansion2 $inputLine $inputLine.Length).CompletionMatches
                     ($matches | ForEach-Object CompletionText | Sort-Object) -join ','
                 }
-            }).AddArgument($profilePath).AddArgument($script:repo)
+                try {
+                    dev 'team[1]'
+                    Split-Path -Leaf $PWD.Path
+                } finally {
+                    Set-Location -LiteralPath $Root
+                }
+            }).AddArgument($profilePath).AddArgument($profileRoot)
             $result = @($session.Invoke())
             $session.HadErrors | Should -BeFalse
-            $result.Count | Should -Be 4
+            $result.Count | Should -Be 5
             $result[0] | Should -BeExactly 'feature,feature-api'
             $result[1] | Should -BeExactly 'feature,feature-api'
             $result[2] | Should -BeExactly 'status'
             $result[3] | Should -BeNullOrEmpty
+            $result[4] | Should -BeExactly 'team[1]'
         } finally {
             $session.Dispose()
         }

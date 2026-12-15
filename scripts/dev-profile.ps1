@@ -32,8 +32,8 @@ function dev {
     }
     # Capture only the dashboard's navigation result.
     $result = & $context.DevScript @args
-    if ($result -and (Test-Path $result -ErrorAction SilentlyContinue)) {
-        Set-Location $result
+    if ($result -and (Test-Path -LiteralPath $result -ErrorAction SilentlyContinue)) {
+        Set-Location -LiteralPath $result
     }
 }
 

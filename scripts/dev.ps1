@@ -51,13 +51,30 @@ function Resolve-RepoRoot {
 
 # --- Worktree Discovery ---
 
-function Get-ComparisonRef {
-    param([string]$Root)
-    foreach ($name in 'origin/main', 'origin/master') {
-        # Resolve the remote-tracking ref once. A local branch or tag can have the same short name.
-        $commit = git -C $Root rev-parse --verify "refs/remotes/$name^{commit}" 2>$null
-        if ($commit) { return [PSCustomObject]@{ Name = $name; Commit = $commit } }
+function Get-CheckoutRefs {
+    param([string]$Root, [switch]$IncludeMerged)
+
+    # Read exact refs from this checkout. A local branch or tag can share a tracking ref's short name.
+    $refs = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+    $rows = git -C $Root for-each-ref '--format=%(refname) %(objectname)' refs/remotes/origin/main refs/remotes/origin/master refs/heads/main 2>$null
+    foreach ($row in $rows) {
+        $name, $commit = $row -split ' ', 2
+        $refs[$name] = $commit
     }
+
+    $comparison = foreach ($name in 'origin/main', 'origin/master') {
+        if ($refs.ContainsKey("refs/remotes/$name")) {
+            [PSCustomObject]@{ Name = $name; Commit = $refs["refs/remotes/$name"] }
+            break
+        }
+    }
+
+    $merged = @()
+    if ($IncludeMerged -and $refs.ContainsKey('refs/heads/main')) {
+        $merged = @(git -C $Root branch --merged refs/heads/main '--format=%(refname:lstrip=2)' 2>$null |
+            Where-Object { $_ -and $_ -cnotin @('main', 'master') })
+    }
+    return [PSCustomObject]@{ Comparison = $comparison; Merged = $merged }
 }
 
 function Get-DashboardCheckouts {
@@ -67,16 +84,16 @@ function Get-DashboardCheckouts {
 
     foreach ($dir in Get-ChildItem -LiteralPath $wtDir -Directory) {
         # A plain folder inherits the parent checkout. Confirm the root and read the branch together.
-        $info = @(git -C $dir.FullName rev-parse --show-toplevel --symbolic-full-name HEAD 2>$null)
-        if (-not $info.Count -or [IO.Path]::GetFullPath($info[0]) -cne $dir.FullName) { continue }
-        $branch = if ($info.Count -eq 2 -and $info[1].StartsWith('refs/heads/')) {
-            $info[1].Substring('refs/heads/'.Length)
+        $info = @(git -C $dir.FullName rev-parse --show-toplevel --path-format=absolute --git-common-dir --symbolic-full-name HEAD 2>$null)
+        if ($info.Count -lt 2 -or [IO.Path]::GetFullPath($info[0]) -cne $dir.FullName) { continue }
+        $branch = if ($info.Count -eq 3 -and $info[2].StartsWith('refs/heads/')) {
+            $info[2].Substring('refs/heads/'.Length)
         } else {
             # Unborn branches have a name but no HEAD commit.
             git -C $dir.FullName branch --show-current 2>$null
         }
         if (-not $branch) { $branch = '(detached)' }
-        [PSCustomObject]@{ Name = $dir.Name; FullName = $dir.FullName; Branch = $branch }
+        [PSCustomObject]@{ Name = $dir.Name; FullName = $dir.FullName; Branch = $branch; CommonDir = $info[1] }
     }
 }
 
@@ -86,12 +103,18 @@ function Get-Worktrees {
     $wtDir = Join-Path $Root '.worktrees'
     if (-not (Test-Path $wtDir)) { return @() }
 
-    $mainRef = Get-ComparisonRef -Root $Root
+    # Linked worktrees share refs. An independent checkout under .worktrees does not.
+    $byCommonDir = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
     $worktrees = @()
     foreach ($dir in Get-DashboardCheckouts -Root $Root) {
         $path = $dir.FullName
         $name = $dir.Name
         $branch = $dir.Branch
+        if (-not $byCommonDir.ContainsKey($dir.CommonDir)) {
+            $byCommonDir[$dir.CommonDir] = Get-CheckoutRefs -Root $path -IncludeMerged
+        }
+        $refs = $byCommonDir[$dir.CommonDir]
+        $mainRef = $refs.Comparison
         $ahead = if ($mainRef) { git -C $path rev-list --count "$($mainRef.Commit)..HEAD" 2>$null }
 
         $dirtyCount = 0
@@ -104,6 +127,7 @@ function Get-Worktrees {
             Name      = $name
             Path      = $path
             Branch    = $branch
+            Merged    = $refs.Merged
             Ahead     = $ahead
             Dirty     = $dirtyCount
         }
@@ -170,7 +194,7 @@ function Show-Dashboard {
         # Fallback: no worktrees, show basic branch info
         $branch = git -C $Root branch --show-current 2>$null
         if (-not $branch) { $branch = '(detached)' }
-        $mainRef = Get-ComparisonRef -Root $Root
+        $mainRef = (Get-CheckoutRefs -Root $Root).Comparison
         $ahead = if ($mainRef) { git -C $Root rev-list --count "$($mainRef.Commit)..HEAD" 2>$null }
         $dirty = @(git -C $Root status --porcelain 2>$null).Count
 
@@ -181,10 +205,6 @@ function Show-Dashboard {
         Write-Host ""
         return
     }
-
-    # Show local ancestry only. A branch can be in use even after a merge.
-    $mergedBranches = @(git -C $Root branch --merged refs/heads/main '--format=%(refname:lstrip=2)' 2>$null |
-        Where-Object { $_ -and $_ -cnotin @('main', 'master') })
 
     # Detect current worktree
     $currentPath = $PWD.Path -replace '\\', '/'
@@ -201,7 +221,7 @@ function Show-Dashboard {
     foreach ($wt in $worktrees) {
         $isCurrent = ($wt.Name -eq $currentWt)
         $line = Format-WorktreeLine -Wt $wt -IsCurrent $isCurrent
-        $line.Group = Get-WorktreeGroup -Wt $wt -MergedBranches $mergedBranches
+        $line.Group = Get-WorktreeGroup -Wt $wt -MergedBranches $wt.Merged
         $lines += $line
     }
 
@@ -283,7 +303,7 @@ function Show-WorktreeStatus {
     $name = Split-Path $wtPath -Leaf
     $branch = git -C $wtPath branch --show-current 2>$null
     if (-not $branch) { $branch = '(detached)' }
-    $mainRef = Get-ComparisonRef -Root $Root
+    $mainRef = (Get-CheckoutRefs -Root $wtPath).Comparison
     $ahead = if ($mainRef) { git -C $wtPath rev-list --count "$($mainRef.Commit)..HEAD" 2>$null }
     $behind = if ($mainRef) { git -C $wtPath rev-list --count "HEAD..$($mainRef.Commit)" 2>$null }
     $dirtyLines = git -C $wtPath status --porcelain 2>$null
