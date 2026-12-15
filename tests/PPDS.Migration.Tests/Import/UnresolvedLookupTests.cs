@@ -92,6 +92,84 @@ public class UnresolvedLookupTests
             prober, pluginStepManager: _plugins.Object);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReportInterruption_PreservesSettledDeferredUpdates(bool interrupt)
+    {
+        var dir = Directory.CreateTempSubdirectory("ppds-deferred-report-");
+        try
+        {
+            using var output = new ImportOutputManager(Path.Combine(dir.FullName, "run"), (writer, line) =>
+            {
+                if (interrupt && line.Contains("Starting M2M", StringComparison.Ordinal))
+                    throw new IOException("interrupted");
+                writer.WriteLine(line);
+            });
+            var result = await _sut.ImportAsync(CreateSelfReferencingData(), CreatePlan(), new ImportOptions
+            {
+                ContinueOnError = true,
+                SkipUnresolvedLookups = true,
+                OutputManager = output,
+                ErrorCallback = output.LogError
+            });
+
+            Assert.Equal(!interrupt, result.Success);
+            Assert.Equal(3, result.RecordsImported);
+            Assert.Equal(_a, Assert.Single(_deferredWrites).Id);
+            Assert.Equal(1, result.RecordsUpdated);
+            Assert.Equal(1, result.UnresolvedLookupsSkipped);
+            Assert.Equal(interrupt, result.Warnings.Any(w => w.Code == "REPORT_INCOMPLETE"));
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 1)]
+    public async Task ReportInterruption_FailedLookupLogDeliversPartialOutcome(bool continueOnError, int updated)
+    {
+        var dir = Directory.CreateTempSubdirectory("ppds-lookup-error-");
+        try
+        {
+            using var output = new ImportOutputManager(Path.Combine(dir.FullName, "run"), (writer, line) =>
+            {
+                if (line.StartsWith("{", StringComparison.Ordinal))
+                    throw new IOException("interrupted");
+                writer.WriteLine(line);
+            });
+            var captured = new List<ImportResult>();
+            var progress = new Mock<IProgressReporter>();
+            progress.As<IProgress<ImportResult>>().Setup(p => p.Report(It.IsAny<ImportResult>()))
+                .Callback<ImportResult>(captured.Add);
+            var options = new ImportOptions
+            {
+                ContinueOnError = continueOnError,
+                OutputManager = output,
+                ErrorCallback = output.LogError
+            };
+
+            await Assert.ThrowsAnyAsync<IOException>(() =>
+                _sut.ImportAsync(CreateSelfReferencingData(), CreatePlan(), options, progress.Object));
+
+            var result = Assert.Single(captured);
+            Assert.False(result.Success);
+            Assert.Equal(3, result.RecordsImported);
+            Assert.Equal(updated, _deferredWrites.Count);
+            Assert.Equal(updated, result.RecordsUpdated);
+            Assert.Equal(1, result.UnresolvedLookupFailures);
+            Assert.Single(result.Warnings, w => w.Code == "REPORT_INCOMPLETE");
+            Assert.False(File.Exists(output.SummaryPath));
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public void SkipUnresolvedLookups_DefaultsToFalse()
     {

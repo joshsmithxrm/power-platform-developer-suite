@@ -88,6 +88,7 @@ public class ImportCommandTests : IDisposable
         {
             var context = terminal.GetProperty("context").GetString();
             Assert.Contains("Reported imported record count so far: 5", context);
+            Assert.Contains("Successful deferred updates: 2", context);
             Assert.DoesNotContain("7 successful", context);
             Assert.DoesNotContain("0 failed", context);
             Assert.Contains("Check the target before retrying", context);
@@ -218,6 +219,7 @@ public class ImportCommandTests : IDisposable
                 Success = !failed,
                 RecordsImported = 1,
                 RecordsUpdated = 1,
+                RelationshipsProcessed = 3,
                 RelationshipsFailed = failed ? 2 : 0,
                 EntityResults = [new PPDS.Migration.Import.EntityImportResult { SuccessCount = 1, FailureCount = failed ? 1 : 0 }]
             };
@@ -241,6 +243,8 @@ public class ImportCommandTests : IDisposable
             {
                 Assert.Contains("Failed entity writes: 0 among completed entities", log.ToString());
             }
+            Assert.Contains("Successful deferred updates: 1", log.ToString());
+            Assert.Contains("Successful relationships: 3", log.ToString());
             Assert.Equal("existing summary", File.ReadAllText(output.SummaryPath));
             Assert.Contains("Reported imported record count so far: 1", log.ToString());
             Assert.DoesNotContain("0 failed", log.ToString());

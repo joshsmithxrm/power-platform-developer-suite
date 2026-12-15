@@ -296,6 +296,10 @@ public static class ImportCommand
             var counts = Result is { RecordsImported: > 0 }
                 ? $"Reported imported record count so far: {Result.RecordsImported}. "
                 : "The number of imported records is unknown. ";
+            if (Result is { RecordsUpdated: > 0 })
+                counts += $"Successful deferred updates: {Result.RecordsUpdated}. ";
+            if (Result is { RelationshipsProcessed: > 0 })
+                counts += $"Successful relationships: {Result.RelationshipsProcessed}. ";
             var failures = _failure != null || _completion is { Success: false } || Result is { Success: false }
                 ? "Import reported errors. " : "";
             var entityFailures = Result?.EntityResults.Sum(entity => (long)entity.FailureCount);

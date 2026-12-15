@@ -203,7 +203,9 @@ namespace PPDS.Migration.Import
             // Track whether we've re-enabled plugins so the finally-block fallback
             // doesn't double-run after the inline call on the happy/failure paths.
             var pluginsReenabled = false;
-            var unresolvedLookupFailures = 0;
+            // Retain completed phase outcomes if a later callback or checkpoint fails.
+            PhaseResult? deferredResult = null;
+            PhaseResult? relationshipResult = null;
 
             try
             {
@@ -228,13 +230,12 @@ namespace PPDS.Migration.Import
 
                 // Phase 2: Process deferred fields
                 context.OutputManager?.LogProgress("Starting deferred fields phase");
-                var deferredResult = await _deferredFieldProcessor.ProcessAsync(context, cancellationToken)
+                deferredResult = await _deferredFieldProcessor.ProcessAsync(context, cancellationToken)
                     .ConfigureAwait(false);
                 var phase2Duration = deferredResult.Duration;
 
                 // Records that failed because a deferred lookup could not be resolved
                 // Capture the phase outcome before any progress or error sink can fail.
-                unresolvedLookupFailures = deferredResult.Errors.Count;
                 foreach (var error in deferredResult.Errors)
                     errors.Add(error);
 
@@ -244,7 +245,7 @@ namespace PPDS.Migration.Import
                         reportError(error);
                 }
 
-                // Phase 2.5: Upload file column data (before state transitions —
+                // Phase 2.5: Upload file column data (before state transitions â€”
                 // records must still be mutable; closed/inactive records reject file uploads)
                 PhaseResult fileColumnResult;
                 if (_fileColumnProcessor != null && data.FileData.Count > 0)
@@ -295,7 +296,7 @@ namespace PPDS.Migration.Import
 
                 // Phase 4: Process M2M relationships
                 context.OutputManager?.LogProgress("Starting M2M relationships phase");
-                var relationshipResult = await _relationshipProcessor.ProcessAsync(context, cancellationToken)
+                relationshipResult = await _relationshipProcessor.ProcessAsync(context, cancellationToken)
                     .ConfigureAwait(false);
                 var phase4Duration = relationshipResult.Duration;
 
@@ -305,7 +306,7 @@ namespace PPDS.Migration.Import
                     totalImported, deferredResult.SuccessCount, stateTransitionResult.SuccessCount, relationshipResult.SuccessCount, fileColumnResult.SuccessCount, stopwatch.Elapsed);
 
                 // D5: re-enable plugins before building the result so any re-enable
-                // warnings (PluginStepReenableException → per-step warnings) are
+                // warnings (PluginStepReenableException â†’ per-step warnings) are
                 // captured in ImportResult.Warnings.
                 await EnablePluginsAfterImportAsync(disabledPluginSteps, progress, warnings).ConfigureAwait(false);
                 pluginsReenabled = true;
@@ -338,7 +339,7 @@ namespace PPDS.Migration.Import
                 var result = BuildFailureResult(
                     plan, entityResults, errors, warnings,
                     entityResults.Sum(r => r.SuccessCount), data.TotalRecordCount, stopwatch.Elapsed,
-                    unresolvedLookupFailures, ex, writeFailure != null, options, progress);
+                    deferredResult, relationshipResult, ex, writeFailure != null, options, progress);
                 if (writeFailure is { ErrorStream: true })
                 {
                     // Preserve the SDK callback exception and let the CLI retain the completed work.
@@ -530,7 +531,7 @@ namespace PPDS.Migration.Import
                 // D5: per-step failures are surfaced explicitly so callers can detect
                 // that some plugin steps remain disabled post-import.
                 _logger?.LogError(ex,
-                    "Failed to re-enable {FailedCount}/{TotalCount} plugin steps — they remain disabled",
+                    "Failed to re-enable {FailedCount}/{TotalCount} plugin steps â€” they remain disabled",
                     ex.Failures.Count, disabledPluginSteps.Count);
 
                 foreach (var (stepId, error) in ex.Failures)
@@ -553,9 +554,9 @@ namespace PPDS.Migration.Import
             }
             catch (Exception ex)
             {
-                // Bulk/pool/token failure — no per-step detail available. Surface everything.
+                // Bulk/pool/token failure â€” no per-step detail available. Surface everything.
                 _logger?.LogError(ex,
-                    "Failed to re-enable plugin steps — {Count} step(s) may remain disabled",
+                    "Failed to re-enable plugin steps â€” {Count} step(s) may remain disabled",
                     disabledPluginSteps.Count);
                 warnings.AddWarning(new ImportWarning
                 {
@@ -798,22 +799,13 @@ namespace PPDS.Migration.Import
             int totalImported,
             int sourceRecordCount,
             TimeSpan duration,
-            int unresolvedLookupFailures,
+            PhaseResult? deferredResult,
+            PhaseResult? relationshipResult,
             Exception ex,
             bool streamFailed,
             ImportOptions options,
             IProgressReporter progress)
         {
-            // Warn about any report gap, even if another operation caused the import to stop.
-            if (options.OutputManager?.HasStreamFailure == true)
-            {
-                warnings.AddWarning(new ImportWarning
-                {
-                    Code = "REPORT_INCOMPLETE",
-                    Message = ImportOutputManager.IncompleteMessage
-                });
-            }
-
             var safeMessage = ConnectionStringRedactor.RedactExceptionMessage(ex.Message);
             var exceptionError = new MigrationError
             {
@@ -830,8 +822,11 @@ namespace PPDS.Migration.Import
                 TiersProcessed = plan.TierCount,
                 SourceRecordCount = sourceRecordCount,
                 RecordsImported = totalImported,
+                RecordsUpdated = deferredResult?.SuccessCount ?? 0,
+                RelationshipsProcessed = relationshipResult?.SuccessCount ?? 0,
+                RelationshipsFailed = relationshipResult?.FailureCount ?? 0,
                 UnresolvedLookupFailures = ex is UnresolvedLookupException unresolved
-                    ? unresolved.Errors.Count : unresolvedLookupFailures,
+                    ? unresolved.Errors.Count : deferredResult?.Errors.Count ?? 0,
                 UnresolvedLookupsSkipped = CountUnresolvedLookupsSkipped(warnings),
                 Duration = duration,
                 EntityResults = entityResults.ToArray(),
@@ -839,6 +834,22 @@ namespace PPDS.Migration.Import
                 PoolStatistics = _connectionPool.Statistics,
                 Warnings = warnings.GetWarnings()
             };
+
+            void CaptureReportFailure()
+            {
+                if (options.OutputManager?.HasStreamFailure == true &&
+                    !result.Warnings.Any(w => w.Code == "REPORT_INCOMPLETE"))
+                {
+                    warnings.AddWarning(new ImportWarning
+                    {
+                        Code = "REPORT_INCOMPLETE",
+                        Message = ImportOutputManager.IncompleteMessage
+                    });
+                    result.Warnings = warnings.GetWarnings();
+                }
+            }
+
+            CaptureReportFailure();
 
             // Keep the import failure separate from any failure delivering the report.
             // A throwing callback still propagates to the SDK caller.
@@ -860,6 +871,8 @@ namespace PPDS.Migration.Import
             }
             catch
             {
+                // A strict stop can encounter its first stream failure while reporting the stop.
+                CaptureReportFailure();
                 (progress as IProgress<ImportResult>)?.Report(result);
                 throw;
             }
@@ -942,7 +955,7 @@ namespace PPDS.Migration.Import
                 if (shouldSkip) continue;
 
                 // Step 2: Collect state transitions (before stripping statecode/statuscode)
-                // Use first matching handler only — each entity has at most one handler by design.
+                // Use first matching handler only â€” each entity has at most one handler by design.
                 var stateHandler = _stateTransitionHandlers.FirstOrDefault(h => h.CanHandle(entityName));
                 if (stateHandler != null)
                 {
