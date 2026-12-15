@@ -269,6 +269,28 @@ Describe 'Local dashboard' -Tag 'LocalDashboard' {
         (& $script:DevScript -RepoRoot $script:repo ordinary 6>&1) -join ' ' | Should -Match 'No worktree matching'
     }
 
+    It 'infers status only from a checkout that contains the current directory' {
+        $root = Join-Path $TestDrive 'implicit-status'
+        $trees = Join-Path $root '.worktrees'
+        $plain = Join-Path $trees 'ordinary'
+        $nested = Join-Path $trees 'ordinary-api' 'src'
+        $null = [IO.Directory]::CreateDirectory($plain)
+        $null = [IO.Directory]::CreateDirectory($nested)
+        Push-Location -LiteralPath $plain
+        try {
+            $text = (& $script:DevScript -RepoRoot $root status 6>&1) -join ' '
+            $text | Should -Match 'Not in a worktree'
+            $text | Should -Not -Match 'ordinary-api'
+            (& $script:DevScript -RepoRoot $root status ordinary-a 6>&1) -join ' ' | Should -Match 'feat/ordinary-api'
+            Set-Location -LiteralPath $trees
+            (& $script:DevScript -RepoRoot $root status 6>&1) -join ' ' | Should -Match 'Not in a worktree'
+            Set-Location -LiteralPath $nested
+            (& $script:DevScript -RepoRoot $root status 6>&1) -join ' ' | Should -Match 'feat/ordinary-api'
+        } finally {
+            Pop-Location
+        }
+    }
+
     It 'offers local names through the optional PowerShell profile' {
         # Isolate the completer registration from the caller's session.
         $profilePath = Join-Path (Split-Path $script:DevScript) 'dev-profile.ps1'

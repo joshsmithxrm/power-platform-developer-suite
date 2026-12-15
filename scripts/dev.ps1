@@ -283,22 +283,24 @@ function Show-Dashboard {
 function Show-WorktreeStatus {
     param([string]$Root, [string]$Name)
 
-    # Resolve worktree
-    if (-not $Name) {
-        $currentPath = $PWD.Path -replace '\\', '/'
-        $wtDir = (Join-Path $Root '.worktrees') -replace '\\', '/'
-        if ($currentPath.StartsWith($wtDir)) {
-            $rel = $currentPath.Substring($wtDir.Length + 1)
-            $Name = $rel.Split('/')[0]
+    if ($Name) {
+        $wtPath = Resolve-WorktreePath -Root $Root -Prefix $Name
+        if (-not $wtPath) { return }
+    } else {
+        # An inferred checkout must contain the current directory. Only explicit names allow prefixes.
+        $current = $PWD.Path -replace '\\', '/'
+        $wtPath = foreach ($checkout in Get-DashboardCheckouts -Root $Root) {
+            $path = $checkout.FullName -replace '\\', '/'
+            if ($current -ceq $path -or $current.StartsWith("$path/", [StringComparison]::Ordinal)) {
+                $checkout.FullName
+                break
+            }
         }
-        if (-not $Name) {
+        if (-not $wtPath) {
             Write-Host "  Not in a worktree. Specify a name: dev status <name>" -ForegroundColor Red
             return
         }
     }
-
-    $wtPath = Resolve-WorktreePath -Root $Root -Prefix $Name
-    if (-not $wtPath) { return }
 
     $name = Split-Path $wtPath -Leaf
     $branch = git -C $wtPath branch --show-current 2>$null
