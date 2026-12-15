@@ -4,18 +4,18 @@ using System.IO;
 
 public static class PathHelpers
 {
-    /// <summary>
-    /// Walks up from AppContext.BaseDirectory to find the repo root (folder containing .claude/).
-    /// </summary>
-    public static string RepoRoot()
+    /// <summary>Find the nearest PPDS checkout containing the solution and CLI test project.</summary>
+    public static string RepoRoot() => FindRepoRoot(new DirectoryInfo(AppContext.BaseDirectory));
+
+    internal static string FindRepoRoot(DirectoryInfo start)
     {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir != null && !Directory.Exists(Path.Combine(dir.FullName, ".claude")))
+        for (DirectoryInfo? dir = start; dir != null; dir = dir.Parent)
         {
-            dir = dir.Parent;
+            if (File.Exists(Path.Combine(dir.FullName, "PPDS.sln")) &&
+                File.Exists(Path.Combine(dir.FullName, "tests", "PPDS.Cli.Tests", "PPDS.Cli.Tests.csproj")))
+                return dir.FullName;
         }
-        if (dir == null)
-            throw new InvalidOperationException("Could not locate repo root (no .claude/ directory found).");
-        return dir.FullName;
+
+        throw new InvalidOperationException("Could not locate the PPDS solution and CLI test project.");
     }
 }
