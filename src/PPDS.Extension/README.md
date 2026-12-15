@@ -60,6 +60,8 @@ Uniform grid of every v1.0 panel — each opens directly on an environment from 
 
 Sidebar tree groups every authentication profile and its discovered environments. Clicking an environment only selects it; to change the active profile's default environment, right-click it and choose **Set as Default**, then confirm. This always changes the active profile's default, also when the row is under another profile. The status-bar indicator shows the active profile and offers a quick-pick switcher. Environment color theming applies a 3-pixel top border by type — Dev, Test, Prod — so a stray production query is hard to miss.
 
+In the panel environment picker, `[2]` identifies the unnamed profile at index 2. A profile actually named `Profile 2` keeps that name. Numeric names show the index first, so `[5] 2` means the profile named `2` at index 5.
+
 ## The `ppds` CLI daemon
 
 The extension is a thin UI over `ppds serve`, the same daemon you can run headlessly. Every capability surfaced in a panel is also reachable from the CLI — profile management, environment discovery, solution export, plugin deployment, schema extraction, bulk migration, query execution. When you want to promote a workflow out of the IDE, run `ppds` in a terminal or wire it into GitHub Actions; nothing about the extension locks you in. The daemon starts automatically on activation and stops when VS Code closes, so there is no background process to manage.

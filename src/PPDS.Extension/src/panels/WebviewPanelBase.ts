@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 
 import type { DaemonClient } from '../daemonClient.js';
+import { profileSelector } from '../utils/profileSelector.js';
 import { showErrorWithReport } from '../utils/errorNotify.js';
 
 import { type ContextPickerResult, showContextPicker } from './environmentPicker.js';
@@ -36,6 +37,17 @@ export abstract class WebviewPanelBase<
     protected environmentColor: string | null = null;
     protected environmentId: string | null = null;
     protected profileName: string | undefined;
+    private _profilePreset = false;
+
+    protected get isProfilePreset(): boolean {
+        return this._profilePreset;
+    }
+
+    /** Keep the user's explicit choice when the webview sends ready again. */
+    protected presetProfile(profileName: string): void {
+        this.profileName = profileName;
+        this._profilePreset = true;
+    }
 
     /** Human-readable panel label for the title bar (e.g., "Import Jobs"). */
     protected abstract readonly panelLabel: string;
@@ -190,34 +202,47 @@ export abstract class WebviewPanelBase<
         this.panel.title = ctx ? `${ctx} \u2014 ${this.panelLabel}${suffix}` : `${this.panelLabel}${suffix}`;
     }
 
+    private async resolveInitialTarget(daemon: DaemonClient, current: () => boolean): Promise<void> {
+        const list = await daemon.authList();
+        if (!current()) return;
+        const active = list.profiles.find(p => p.isActive);
+        this.profileName = active ? profileSelector(active) : list.activeProfile ?? undefined;
+        const env = active?.environment ?? null;
+        if (!this.environmentUrl && env?.url) {
+            this.environmentUrl = env.url;
+            this.environmentDisplayName = env.displayName || env.url;
+        }
+        this.environmentType = null;
+        if (env?.environmentId) {
+            this.environmentId = env.environmentId;
+        } else {
+            const id = await this.resolveEnvironmentId(daemon);
+            if (!current()) return;
+            this.environmentId = id;
+        }
+    }
+
     /**
      * Standard initialization flow: auth → env resolution → config → title → data load.
      * Called from subclass `handleMessage` when receiving the 'ready' message.
      */
     protected async initializePanel(daemon: DaemonClient, panelId: number, multipleInstances: boolean): Promise<void> {
+        const current = this.beginRequest('initialize');
         try {
-            const list = await daemon.authList();
-            const active = list.profiles.find(p => p.isActive);
-            this.profileName = active?.name ?? (active ? `Profile ${active.index}` : list.activeProfile ?? undefined);
-            const env = active?.environment ?? null;
-            if (!this.environmentUrl && env?.url) {
-                this.environmentUrl = env.url;
-                this.environmentDisplayName = env.displayName || env.url;
-            }
-            this.environmentType = null;
-            if (env?.environmentId) {
-                this.environmentId = env.environmentId;
-            } else {
-                this.environmentId = await this.resolveEnvironmentId(daemon);
+            if (!this.isProfilePreset) {
+                await this.resolveInitialTarget(daemon, current);
+                if (!current()) return;
             }
             if (this.environmentUrl) {
                 try {
                     const config = await daemon.envConfigGet(this.environmentUrl);
+                    if (!current()) return;
                     this.environmentColor = config.resolvedColor ?? null;
                     if (!this.environmentType) {
                         this.environmentType = config.resolvedType ?? null;
                     }
                 } catch (err) {
+                    if (!current()) return;
                     // eslint-disable-next-line no-console -- non-critical: color accent unavailable
                     console.warn(`[PPDS] Failed to fetch environment config: ${err instanceof Error ? err.message : String(err)}`);
                     this.environmentColor = null;
@@ -233,6 +258,7 @@ export abstract class WebviewPanelBase<
             } as unknown as TOutgoing);
             await this.onInitialized();
         } catch (error) {
+            if (!current()) return;
             const msg = error instanceof Error ? error.message : String(error);
             this.postMessage({ command: 'error', message: `Failed to initialize: ${msg}` } as unknown as TOutgoing);
         }
@@ -265,7 +291,7 @@ export abstract class WebviewPanelBase<
         // A later pick makes this one stale: after each await below, it stops before touching the
         // panel's state, title or toolbar, which belong to the later pick (#2076).
         const pickCurrent = this.captureEnvironment();
-        this.profileName = result.profileName;
+        this.presetProfile(result.profileName);
         this.environmentUrl = result.url;
         this.environmentDisplayName = result.displayName;
         this.environmentType = result.type;
