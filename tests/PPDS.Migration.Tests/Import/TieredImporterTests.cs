@@ -1433,6 +1433,29 @@ public class TieredImporterTests
     #region ImportAsync_ProgressReporter_ReportsPerEntity
 
     [Fact]
+    public async Task ImportAsync_TierReportingFails_PreservesCompletedEntityCounts()
+    {
+        var data = CreateMigrationData("account", new List<Entity>
+        {
+            new Entity("account") { Id = Guid.NewGuid(), ["name"] = "Contoso" },
+            new Entity("account") { Id = Guid.NewGuid(), ["name"] = "Fabrikam" }
+        });
+        SetupSchemaValidatorNoMismatches();
+        SetupBulkUpsertSuccess("account", 2);
+        var progress = new Mock<IProgressReporter>();
+        progress.Setup(p => p.Report(It.Is<ProgressEventArgs>(args =>
+            args.Message != null && args.Message.StartsWith("Tier 0 completed"))))
+            .Throws(new IOException("Progress interrupted"));
+
+        var result = await _sut.ImportAsync(data, CreateSingleTierPlan("account"),
+            new ImportOptions { RespectDisablePluginsSetting = false }, progress.Object);
+
+        Assert.False(result.Success);
+        Assert.Equal(2, Assert.Single(result.EntityResults).SuccessCount);
+        Assert.Equal(2, result.RecordsImported);
+    }
+
+    [Fact]
     public async Task ImportAsync_ProgressReporter_ReportsPerEntity()
     {
         // Arrange

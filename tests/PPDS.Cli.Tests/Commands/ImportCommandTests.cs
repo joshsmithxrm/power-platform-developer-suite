@@ -3,10 +3,12 @@ using PPDS.Migration.Progress;
 using System.CommandLine;
 using System.CommandLine.Parsing;
 using PPDS.Cli.Commands.Data;
+using PPDS.Cli.Tests.TestHelpers;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Commands;
 
+[Collection(nameof(ConsoleCaptureCollection))]
 public class ImportCommandTests : IDisposable
 {
     private readonly Command _command;
@@ -63,6 +65,10 @@ public class ImportCommandTests : IDisposable
     {
         using var log = new StringWriter();
         var reporting = new ImportCommand.ReportCompletion(new JsonProgressReporter(log));
+        reporting.Report(new ProgressEventArgs
+        {
+            Phase = MigrationPhase.Complete, Message = "Re-enabling 2 plugin steps..."
+        });
         reporting.Complete(new MigrationResult { Success = true, SuccessCount = 7 });
         Assert.Empty(log.ToString());
         if (!written) reporting.ReportFailure(new IOException("private-output-path"));
@@ -115,6 +121,54 @@ public class ImportCommandTests : IDisposable
             Assert.Contains("incomplete", context);
         }
         Assert.DoesNotContain("private-output-path", log.ToString());
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public void ReportCompletion_IncompleteImportNeverClaimsZeroWrites(int reported)
+    {
+        using var log = new StringWriter();
+        var reporting = new ImportCommand.ReportCompletion(new JsonProgressReporter(log));
+        reporting.Error(new IOException("Tier interrupted"), "Import failed");
+        reporting.Result = new PPDS.Migration.Import.ImportResult { RecordsImported = reported };
+        reporting.ReportFailure(new IOException("Summary unavailable"));
+
+        using var result = JsonDocument.Parse(log.ToString());
+        var context = result.RootElement.GetProperty("context").GetString();
+        Assert.Contains(reported == 0 ? "unknown" : "at least 2 imported records", context);
+        Assert.Contains("Check the target before retrying", context);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReportCancellation_BeforeResultWarnsOfPossibleWrites(bool json)
+    {
+        using var log = new StringWriter();
+        if (json)
+        {
+            ImportCommand.ReportCancellation(new JsonProgressReporter(log), true);
+            using var result = JsonDocument.Parse(log.ToString());
+            Assert.Equal("error", result.RootElement.GetProperty("phase").GetString());
+        }
+        else
+        {
+            var previous = Console.Error;
+            try
+            {
+                Console.SetError(log);
+                ImportCommand.ReportCancellation(new ConsoleProgressReporter(), true);
+            }
+            finally
+            {
+                Console.SetError(previous);
+            }
+        }
+        Assert.Contains("Import cancelled", log.ToString());
+        Assert.Contains("Reports may be incomplete", log.ToString());
+        Assert.Contains("writes may have committed", log.ToString());
+        Assert.Contains("Check the target before retrying with a fresh report name", log.ToString());
     }
 
     [Theory]

@@ -169,7 +169,6 @@ namespace PPDS.Migration.Import
             var entityResults = new ConcurrentBag<EntityImportResult>();
             var errors = new ConcurrentBag<MigrationError>();
             var warnings = new WarningCollector();
-            var totalImported = 0;
 
             _logger?.LogInformation("Starting tiered import: {Tiers} tiers, {Records} records",
                 plan.TierCount, data.TotalRecordCount);
@@ -221,7 +220,7 @@ namespace PPDS.Migration.Import
                     ReportUnwrittenTeamReferences(teamReferences, context, warnings);
                     throw;
                 }
-                totalImported = tierResult.TotalImported;
+                var totalImported = tierResult.TotalImported;
                 var phase1Duration = stopwatch.Elapsed;
 
                 ReportUnwrittenTeamReferences(teamReferences, context, warnings);
@@ -330,9 +329,11 @@ namespace PPDS.Migration.Import
                 await EnablePluginsAfterImportAsync(disabledPluginSteps, progress, warnings).ConfigureAwait(false);
                 pluginsReenabled = true;
 
+                // ProcessTiersAsync can fail after completed entities have reported success.
+                // Only those entity results are available when the tier total never returned.
                 return BuildFailureResult(
                     plan, entityResults, errors, warnings,
-                    totalImported, data.TotalRecordCount, stopwatch.Elapsed, ex, options, progress);
+                    entityResults.Sum(r => r.SuccessCount), data.TotalRecordCount, stopwatch.Elapsed, ex, options, progress);
             }
             finally
             {

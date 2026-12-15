@@ -246,7 +246,13 @@ public static class ImportCommand
         public ImportResult? Result { get; set; }
         public bool HasOutcome => Result != null || _failure != null || _completion != null;
         public string OperationName { get => progress.OperationName; set => progress.OperationName = value; }
-        public void Report(ProgressEventArgs args) => progress.Report(args);
+        public void Report(ProgressEventArgs args)
+        {
+            // Restoration can announce Complete before the importer has returned.
+            // Only the terminal callback after report disposal can finish the command.
+            if (args.Phase != MigrationPhase.Complete)
+                progress.Report(args);
+        }
 
         public void Complete(MigrationResult result) => _completion = result;
 
@@ -284,15 +290,24 @@ public static class ImportCommand
         {
             var counts = _completion != null
                 ? $"Import finished with {_completion.SuccessCount} successful and {_completion.FailureCount} failed operations. "
-                : Result != null
-                    ? $"Import reported {Result.RecordsImported} imported records. "
-                    : "Import stopped before counts were available. ";
+                : Result is { RecordsImported: > 0 }
+                    ? $"Import reported at least {Result.RecordsImported} imported records. "
+                    : "The number of imported records is unknown. ";
             var lookups = Result == null ? "" :
                 $"Unresolved lookups failed: {Result.UnresolvedLookupFailures}, skipped: {Result.UnresolvedLookupsSkipped}. ";
             var error = _failure ?? new IOException("Could not finish writing import reports.", exception);
             Clear();
             progress.Error(error, counts + lookups + "Report output is incomplete. Check the target before retrying.");
         }
+    }
+
+    internal static void ReportCancellation(IProgressReporter progress, bool reportsRequested)
+    {
+        var context = reportsRequested
+            ? "Import cancelled by user. Reports may be incomplete and writes may have committed. " +
+              "Check the target before retrying with a fresh report name."
+            : "Import cancelled by user.";
+        progress.Error(new OperationCanceledException(), context);
     }
 
     private static async Task<int> ExecuteAsync(
@@ -461,7 +476,7 @@ public static class ImportCommand
         }
         catch (OperationCanceledException)
         {
-            progressReporter.Error(new OperationCanceledException(), "Import cancelled by user.");
+            ReportCancellation(progressReporter, reports != null);
             return ExitCodes.Failure;
         }
         catch (SchemaMismatchException ex)
