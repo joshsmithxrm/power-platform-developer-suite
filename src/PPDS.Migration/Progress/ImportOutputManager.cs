@@ -24,7 +24,8 @@ namespace PPDS.Migration.Progress
     /// </para>
     /// <para>
     /// Thread Safety: All logging methods are thread-safe and can be called concurrently.
-    /// Uses lock-based synchronization for file writes.
+    /// Disposal waits for writes inside a stream lock. A pending write may throw
+    /// <see cref="ObjectDisposedException"/>. Await summary writing before disposing.
     /// </para>
     /// <para>
     /// Errors and progress are flushed after each entry. An interrupted import may have no summary.
@@ -190,6 +191,7 @@ namespace PPDS.Migration.Progress
 
             lock (_errorLock)
             {
+                ThrowIfDisposed();
                 _streams.Value.Errors.WriteLine(json);
                 Interlocked.Increment(ref _errorCount);
             }
@@ -203,10 +205,9 @@ namespace PPDS.Migration.Progress
         public void LogProgress(string message)
         {
             if (string.IsNullOrEmpty(message)) return;
-            ThrowIfDisposed();
-
             lock (_progressLock)
             {
+                ThrowIfDisposed();
                 _streams.Value.Progress.WriteLine($"[{DateTime.Now:HH:mm:ss}] {message}");
             }
         }
@@ -226,10 +227,7 @@ namespace PPDS.Migration.Progress
             var percent = total > 0 ? (processed * 100 / total) : 0;
             var message = $"[{entityLogicalName}] {processed:N0}/{total:N0} ({percent}%) @ {recordsPerSecond:F0} rec/s";
 
-            lock (_progressLock)
-            {
-                _streams.Value.Progress.WriteLine($"[{DateTime.Now:HH:mm:ss}] {message}");
-            }
+            LogProgress(message);
         }
 
         /// <summary>
@@ -245,10 +243,7 @@ namespace PPDS.Migration.Progress
 
             var message = $"[{entityLogicalName}] ERROR: {errorSummary} ({failedRecords} records)";
 
-            lock (_progressLock)
-            {
-                _streams.Value.Progress.WriteLine($"[{DateTime.Now:HH:mm:ss}] {message}");
-            }
+            LogProgress(message);
         }
 
         /// <summary>
@@ -264,10 +259,7 @@ namespace PPDS.Migration.Progress
             var entities = string.Join(", ", entityNames);
             var message = $"Processing tier {tierNumber}: {entities}";
 
-            lock (_progressLock)
-            {
-                _streams.Value.Progress.WriteLine($"[{DateTime.Now:HH:mm:ss}] {message}");
-            }
+            LogProgress(message);
         }
 
         /// <summary>
@@ -354,13 +346,19 @@ namespace PPDS.Migration.Progress
 
             var json = JsonSerializer.Serialize(summary, SummaryJsonOptions);
             cancellationToken.ThrowIfCancellationRequested();
-            _ = _streams.Value;
             try
             {
-                await using var writer = CreateOutput(SummaryFile);
+                StreamWriter summaryWriter;
+                lock (_progressLock)
+                {
+                    ThrowIfDisposed();
+                    _ = _streams.Value;
+                    summaryWriter = CreateOutput(SummaryFile);
+                }
+                await using var writer = summaryWriter;
                 await writer.WriteAsync(json.AsMemory(), cancellationToken);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (_streams.IsValueCreated && (ex is IOException or UnauthorizedAccessException))
             {
                 throw new IOException("Import summary could not be written. Existing files are never overwritten. " +
                     "Check the target before retrying the import.", ex);
@@ -393,14 +391,28 @@ namespace PPDS.Migration.Progress
 
         private void ThrowIfDisposed()
         {
-            if (_disposed != 0)
+            if (Volatile.Read(ref _disposed) != 0)
                 throw new ObjectDisposedException(nameof(ImportOutputManager));
+        }
+
+        private bool BeginDispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+                return false;
+
+            // Drain writers that already passed their in-lock check, including any
+            // first writer still opening the streams. Only shutdown needs both locks.
+            lock (_errorLock)
+            lock (_progressLock)
+            {
+                return _streams.IsValueCreated;
+            }
         }
 
         /// <inheritdoc />
         public void Dispose()
         {
-            if (Interlocked.Exchange(ref _disposed, 1) == 0 && _streams.IsValueCreated)
+            if (BeginDispose())
             {
                 try { _streams.Value.Errors.Dispose(); }
                 finally { _streams.Value.Progress.Dispose(); }
@@ -410,7 +422,7 @@ namespace PPDS.Migration.Progress
         /// <inheritdoc />
         public async ValueTask DisposeAsync()
         {
-            if (Interlocked.Exchange(ref _disposed, 1) == 0 && _streams.IsValueCreated)
+            if (BeginDispose())
             {
                 try { await _streams.Value.Errors.DisposeAsync(); }
                 finally { await _streams.Value.Progress.DisposeAsync(); }

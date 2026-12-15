@@ -248,6 +248,50 @@ public class ImportCommandTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void ReportFailure_PluginRecoveryAdviceUsesOnlyTheWarningCode(bool json, bool pluginFailure)
+    {
+        using var log = new StringWriter();
+        var previous = Console.Error;
+        try
+        {
+            Console.SetError(log);
+            var reporting = new ImportCommand.ReportCompletion(
+                json ? new JsonProgressReporter(log) : new ConsoleProgressReporter());
+            var stepId = Guid.NewGuid();
+            var warning = new ImportWarning
+            {
+                Code = pluginFailure ? ImportWarningCodes.PluginReenableFailed : ImportWarningCodes.ColumnSkipped,
+                Message = $"Plugin step {stepId} could not be re-enabled",
+                Impact = "private-step-path"
+            };
+            // A step-specific warning and a roll-up can refer to the same failure.
+            reporting.Result = new PPDS.Migration.Import.ImportResult { Success = true, Warnings = [warning, warning] };
+            reporting.ReportFailure(new IOException("private-output-path"));
+            reporting.Publish();
+
+            var output = log.ToString();
+            if (json)
+            {
+                using var terminal = JsonDocument.Parse(output);
+                Assert.Equal("error", terminal.RootElement.GetProperty("phase").GetString());
+            }
+            const string advice = "Some plugin steps may still be disabled. Check their state before retrying.";
+            Assert.Equal(pluginFailure ? 1 : 0, output.Split(advice).Length - 1);
+            Assert.Contains("Report output is incomplete", output);
+            Assert.DoesNotContain(stepId.ToString(), output);
+            Assert.DoesNotContain("private-", output);
+        }
+        finally
+        {
+            Console.SetError(previous);
+        }
+    }
+
+    [Theory]
     [InlineData(0)]
     [InlineData(2)]
     public void ReportCompletion_IncompleteImportNeverClaimsZeroWrites(int reported)

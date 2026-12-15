@@ -334,6 +334,8 @@ public static class ImportCommand
                 failures += $"Records that failed due to unresolved lookups: {Result.UnresolvedLookupFailures}. ";
             if (Result is { UnresolvedLookupsSkipped: > 0 })
                 failures += $"Skipped unresolved lookups: {Result.UnresolvedLookupsSkipped}. ";
+            if (Result?.Warnings.Any(w => w.Code == ImportWarningCodes.PluginReenableFailed) == true)
+                failures += "Some plugin steps may still be disabled. Check their state before retrying. ";
             var error = _failure ?? new IOException("Could not finish writing import reports.", exception);
             Clear();
             progress.Error(error, failures + counts +

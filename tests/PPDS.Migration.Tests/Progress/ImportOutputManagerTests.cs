@@ -258,6 +258,60 @@ public sealed class ImportOutputManagerTests : IDisposable
         Assert.Equal(new[] { path }, Directory.GetFiles(_directory));
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task DisposalDuringFirstWritePreparation_DoesNotOpenStreams(bool asyncDispose, bool summary)
+    {
+        using var output = new ImportOutputManager(Report);
+        var preparing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var resume = new ManualResetEventSlim();
+        var timeout = TimeSpan.FromSeconds(15);
+
+        // Pause after the entry check, before the first access to the lazy streams.
+        IReadOnlyList<T> PauseOnEnumeration<T>()
+        {
+            var items = new Mock<IReadOnlyList<T>>();
+            items.Setup(list => list.GetEnumerator()).Returns(() =>
+            {
+                preparing.TrySetResult();
+                if (!resume.Wait(timeout))
+                    throw new TimeoutException();
+                return Enumerable.Empty<T>().GetEnumerator();
+            });
+            return items.Object;
+        }
+
+        var write = Task.Run(async () =>
+        {
+            if (summary)
+            {
+                var result = new ImportResult { Errors = PauseOnEnumeration<MigrationError>() };
+                await output.WriteSummaryAsync(result, null, null);
+            }
+            else
+            {
+                output.LogError(new MigrationError { Diagnostics = PauseOnEnumeration<BatchFailureDiagnostic>() });
+            }
+        });
+        try
+        {
+            await preparing.Task.WaitAsync(timeout);
+            if (asyncDispose) await output.DisposeAsync();
+            else output.Dispose();
+        }
+        finally
+        {
+            resume.Set();
+        }
+
+        var error = await Record.ExceptionAsync(() => write);
+        Assert.Empty(Directory.GetFiles(_directory));
+        Assert.IsType<ObjectDisposedException>(error);
+    }
+
     [Fact]
     public async Task ConcurrentFirstWrites_EmitOneHeaderAndAllErrors()
     {
