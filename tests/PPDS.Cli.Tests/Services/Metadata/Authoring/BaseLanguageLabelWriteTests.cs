@@ -161,6 +161,11 @@ public sealed class BaseLanguageLabelWriteTests
         var error = await Assert.ThrowsAsync<PpdsException>(() => world.RunAsync(path));
         Assert.Equal(MetadataErrorCodes.WriteNotConfirmed, error.ErrorCode);
         Assert.Contains("could not be confirmed", error.Message);
+        if (failure == "cancelled")
+        {
+            Assert.NotEmpty(world.ReadBacks);
+            Assert.Contains("the read was cancelled", error.Message);
+        }
         for (Exception? inner = error.InnerException; ; inner = inner.InnerException)
         {
             Assert.NotNull(inner);
@@ -193,6 +198,39 @@ public sealed class BaseLanguageLabelWriteTests
         Assert.DoesNotContain(world.Requests, r => r is PublishXmlRequest);
     }
 
+    public static TheoryData<string, bool> ConfirmationLeases()
+    {
+        var cases = new TheoryData<string, bool>();
+        foreach (var path in AllPaths.Append("create-choice-no-id"))
+            foreach (var leaseReturned in new[] { false, true })
+                cases.Add(path, leaseReturned);
+        return cases;
+    }
+
+    [Theory]
+    [MemberData(nameof(ConfirmationLeases))]
+    [Trait("AC", "AC-148")]
+    public async Task CancellationAcquiringTheConfirmationLease_SendsNoRead(string path, bool leaseReturned)
+    {
+        var world = new World(French)
+        {
+            CancelAfterReads = 0,
+            ReturnCancelledLease = leaseReturned,
+            Publish = Publishing.Contains(path),
+            CreateReturnsNoChoiceId = path == "create-choice-no-id"
+        };
+        var error = await Assert.ThrowsAsync<PpdsException>(() =>
+            world.RunAsync(world.CreateReturnsNoChoiceId ? "create-choice" : path));
+
+        Assert.Equal(MetadataErrorCodes.WriteNotConfirmed, error.ErrorCode);
+        Assert.Equal(world.Token, Assert.IsAssignableFrom<OperationCanceledException>(error.InnerException).CancellationToken);
+        Assert.Same(Assert.Single(world.Writes), world.All.Last());
+        Assert.Equal(world.Leases, world.Releases);
+        Assert.Empty(world.ReadBacks);
+        Assert.Contains("cancelled before the confirmation read was sent, so the confirmation did not run", error.Message);
+        Assert.DoesNotContain("the read was cancelled", error.Message);
+    }
+
     [Theory]
     [MemberData(nameof(Paths))]
     [Trait("AC", "AC-148")]
@@ -209,6 +247,26 @@ public sealed class BaseLanguageLabelWriteTests
         Assert.Equal(world.Token, Assert.IsAssignableFrom<OperationCanceledException>(error.InnerException).CancellationToken);
         Assert.Empty(world.ReadBacks);
         Assert.DoesNotContain(world.Requests, r => r is PublishXmlRequest);
+    }
+
+    [Theory]
+    [MemberData(nameof(PublishingPaths))]
+    [Trait("AC", "AC-148")]
+    public async Task CancellationWhenThePublishLeaseArrives_SendsNoPublish(string path)
+    {
+        // Table creation also confirms the primary name column.
+        var reads = path == "create-table" ? 2 : 1;
+        var world = new World(French) { Publish = true, CancelAfterReads = reads, ReturnCancelledLease = true };
+        var error = await Assert.ThrowsAsync<PpdsException>(() => world.RunAsync(path));
+
+        Assert.Equal(MetadataErrorCodes.PublishNotCompleted, error.ErrorCode);
+        Assert.Contains("cancelled before the publish request was sent", error.Message);
+        Assert.DoesNotContain("unknown", error.Message);
+        Assert.Equal(world.Token, Assert.IsAssignableFrom<OperationCanceledException>(error.InnerException).CancellationToken);
+        Assert.Single(world.Writes);
+        Assert.Equal(reads, world.ReadBacks.Count);
+        Assert.DoesNotContain(world.All, r => r is PublishXmlRequest);
+        Assert.Equal(world.Leases, world.Releases);
     }
 
     [Theory]
@@ -654,10 +712,28 @@ public sealed class BaseLanguageLabelWriteTests
         public IEnumerable<OrganizationRequest> Writes => Requests.Where(r => r is not RetrieveEntityRequest and not RetrieveAttributeRequest
             and not RetrieveOptionSetRequest and not RetrieveAllOptionSetsRequest and not RetrieveEntityKeyRequest and not PublishXmlRequest);
 
+        // Cancel during checkout after the write and this many confirmation reads.
+        public int? CancelAfterReads { get; init; }
+        public bool ReturnCancelledLease { get; init; }
+        public int Leases { get; private set; }
+        public int Releases { get; private set; }
+
         private IPooledClient NewClient()
         {
+            if (CancelAfterReads == ReadBacks.Count && Writes.Any())
+            {
+                _cancellation.Cancel();
+                if (!ReturnCancelledLease)
+                    Token.ThrowIfCancellationRequested();
+            }
+
             var client = new Mock<IPooledClient>(MockBehavior.Strict);
-            client.Setup(c => c.DisposeAsync()).Returns(ValueTask.CompletedTask);
+            Leases++;
+            client.Setup(c => c.DisposeAsync()).Returns(() =>
+            {
+                Releases++;
+                return ValueTask.CompletedTask;
+            });
             client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
                 .Returns<QueryBase, CancellationToken>((query, _) =>
                 {

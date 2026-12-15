@@ -2,7 +2,6 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Crm.Sdk.Messages;
@@ -164,13 +163,13 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         var created = request.SchemaName.ToLowerInvariant();
         reporter?.ReportPhase("Confirming table labels", created);
         var tableConfirmed = await ConfirmLabelsAsync("table", $"Table '{created}' was created.", request.Publish, lcid,
-            token => ReadTableForConfirmationAsync(created, token), ct,
+            confirmation => ReadTableForConfirmationAsync(created, confirmation), ct,
             new LabelExpectation<EntityMetadata>("display name", request.DisplayName, t => t.DisplayName),
             new LabelExpectation<EntityMetadata>("plural name", request.PluralDisplayName, t => t.DisplayCollectionName),
             new LabelExpectation<EntityMetadata>("description", string.IsNullOrEmpty(request.Description) ? null : request.Description, t => t.Description)).ConfigureAwait(false);
         var primaryName = primaryAttrSchemaName.ToLowerInvariant();
         var primaryConfirmed = await ConfirmLabelsAsync("table", $"Table '{created}' was created.", request.Publish, lcid,
-            token => ReadColumnForConfirmationAsync(created, primaryName, token), ct,
+            confirmation => ReadColumnForConfirmationAsync(created, primaryName, confirmation), ct,
             new LabelExpectation<AttributeMetadata>("primary column display name", primaryAttrDisplayName, a => a.DisplayName)).ConfigureAwait(false);
 
         if (request.Publish)
@@ -285,7 +284,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         {
             reporter?.ReportPhase("Confirming table labels", request.EntityLogicalName);
             labelsConfirmed = await ConfirmLabelsAsync("table", $"Table '{request.EntityLogicalName}' was updated.", request.Publish, lcid,
-                token => ReadTableForConfirmationAsync(request.EntityLogicalName, token), ct,
+                confirmation => ReadTableForConfirmationAsync(request.EntityLogicalName, confirmation), ct,
                 new LabelExpectation<EntityMetadata>("display name", request.DisplayName, t => t.DisplayName),
                 new LabelExpectation<EntityMetadata>("plural name", request.PluralDisplayName, t => t.DisplayCollectionName),
                 new LabelExpectation<EntityMetadata>("description", request.Description, t => t.Description)).ConfigureAwait(false);
@@ -432,7 +431,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         var createdColumn = request.SchemaName.ToLowerInvariant();
         reporter?.ReportPhase("Confirming column labels", createdColumn);
         var columnConfirmed = await ConfirmLabelsAsync("column", $"Column '{createdColumn}' was created on '{request.EntityLogicalName}'.", request.Publish, lcid,
-            token => ReadColumnForConfirmationAsync(request.EntityLogicalName, createdColumn, token), ct,
+            confirmation => ReadColumnForConfirmationAsync(request.EntityLogicalName, createdColumn, confirmation), ct,
             CreatedColumnExpectations(attribute, request).ToArray()).ConfigureAwait(false);
 
         if (request.Publish)
@@ -664,7 +663,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
 
         var lookupColumn = request.LookupSchemaName.ToLowerInvariant();
         await ConfirmLabelsAsync("lookup column", $"1:N relationship '{request.SchemaName}' was created.", publishRequested: false, lcid,
-            token => ReadColumnForConfirmationAsync(request.ReferencingEntity, lookupColumn, token), ct,
+            confirmation => ReadColumnForConfirmationAsync(request.ReferencingEntity, lookupColumn, confirmation), ct,
             new LabelExpectation<AttributeMetadata>("lookup display name", request.LookupDisplayName, a => a.DisplayName)).ConfigureAwait(false);
 
         reporter?.ReportInfo($"1:N relationship '{request.SchemaName}' created.");
@@ -929,10 +928,10 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         // Read back by the id the create returned, not by the caller's spelling: the confirmation must not depend on how
         // Dataverse stores the case of the name (a name lookup is case-sensitive, AC-133).
         await ConfirmLabelsAsync("global choice", $"Global choice '{request.SchemaName}' was created.", publishRequested: false, lcid,
-            token => response.OptionSetId != Guid.Empty
+            confirmation => response.OptionSetId != Guid.Empty
                 ? ReadForConfirmationAsync(new RetrieveOptionSetRequest { MetadataId = response.OptionSetId, RetrieveAsIfPublished = true },
-                    r => (r as RetrieveOptionSetResponse)?.OptionSetMetadata, $"global choice '{request.SchemaName}'", token) // no GUID in user text
-                : ReadCreatedChoiceByNameForConfirmationAsync(request.SchemaName, token),
+                    r => (r as RetrieveOptionSetResponse)?.OptionSetMetadata, $"global choice '{request.SchemaName}'", confirmation) // no GUID in user text
+                : ReadCreatedChoiceByNameForConfirmationAsync(request.SchemaName, confirmation),
             ct, expectations.ToArray()).ConfigureAwait(false);
 
         reporter?.ReportInfo($"Global choice '{request.SchemaName}' created.");
@@ -1010,7 +1009,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         var storedName = existingOs.Name ?? request.Name;
         reporter?.ReportPhase("Confirming global choice labels", storedName);
         await ConfirmLabelsAsync("global choice", $"Global choice '{storedName}' was updated.", publishRequested: false, lcid,
-            token => ReadChoiceForConfirmationAsync(storedName, token), ct,
+            confirmation => ReadChoiceForConfirmationAsync(storedName, confirmation), ct,
             new LabelExpectation<OptionSetMetadataBase>("display name", request.DisplayName, c => c.DisplayName),
             new LabelExpectation<OptionSetMetadataBase>("description", request.Description, c => c.Description)).ConfigureAwait(false);
 
@@ -1450,8 +1449,8 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         _cacheProvider?.InvalidateEntity(request.EntityLogicalName);
         var keyName = request.SchemaName.ToLowerInvariant();
         await ConfirmLabelsAsync("alternate key", $"Alternate key '{request.SchemaName}' was created on '{request.EntityLogicalName}'.", publishRequested: false, lcid,
-            token => ReadForConfirmationAsync(new RetrieveEntityKeyRequest { EntityLogicalName = request.EntityLogicalName, LogicalName = keyName, RetrieveAsIfPublished = true },
-                r => (r as RetrieveEntityKeyResponse)?.EntityKeyMetadata, $"alternate key '{keyName}'", token), ct,
+            confirmation => ReadForConfirmationAsync(new RetrieveEntityKeyRequest { EntityLogicalName = request.EntityLogicalName, LogicalName = keyName, RetrieveAsIfPublished = true },
+                r => (r as RetrieveEntityKeyResponse)?.EntityKeyMetadata, $"alternate key '{keyName}'", confirmation), ct,
             new LabelExpectation<EntityKeyMetadata>("display name", request.DisplayName, k => k.DisplayName)).ConfigureAwait(false);
 
         reporter?.ReportInfo($"Alternate key '{request.SchemaName}' created on '{request.EntityLogicalName}'.");
@@ -2455,14 +2454,14 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
     /// </summary>
     private async Task PublishAfterWriteAsync(string entityLogicalName, string written, CancellationToken ct)
     {
-        var publishSent = new StrongBox<bool>();
+        var publication = new PostWriteRequest(ct);
         try
         {
-            await PublishEntityInternalAsync(entityLogicalName, ct, publishSent).ConfigureAwait(false);
+            await PublishEntityInternalAsync(entityLogicalName, ct, publication).ConfigureAwait(false);
         }
         catch (OperationCanceledException ex)
         {
-            throw PublishNotCompleted(entityLogicalName, written, ex, ct, publishSent.Value);
+            throw PublishNotCompleted(entityLogicalName, written, ex, ct, publication.Sent);
         }
         catch (Exception ex)
         {
@@ -2488,14 +2487,14 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
     /// </summary>
     private async Task PublishCommittedWriteAsync(string entityLogicalName, string written, bool labelsConfirmed, CancellationToken ct)
     {
-        var publishSent = new StrongBox<bool>();
+        var publication = new PostWriteRequest(ct);
         try
         {
-            await PublishEntityInternalAsync(entityLogicalName, ct, publishSent).ConfigureAwait(false);
+            await PublishEntityInternalAsync(entityLogicalName, ct, publication).ConfigureAwait(false);
         }
         catch (OperationCanceledException ex)
         {
-            throw PublishNotCompleted(entityLogicalName, WithConfirmedLabels(written, labelsConfirmed), ex, ct, publishSent.Value);
+            throw PublishNotCompleted(entityLogicalName, WithConfirmedLabels(written, labelsConfirmed), ex, ct, publication.Sent);
         }
     }
 
@@ -2547,15 +2546,15 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         string? entityLogicalName,
         string? attributeLogicalName,
         int value,
-        CancellationToken ct)
+        PostWriteRequest confirmation)
     {
         // Local (column option or status reason) takes precedence: the entity + attribute pair fully
         // identifies a column-scoped option set, even when an OptionSetName is also present.
         if (!string.IsNullOrEmpty(entityLogicalName) && !string.IsNullOrEmpty(attributeLogicalName))
-            return ReadLocalOptionAsync(entityLogicalName, attributeLogicalName, value, ct);
+            return ReadLocalOptionAsync(entityLogicalName, attributeLogicalName, value, confirmation);
 
         if (!string.IsNullOrEmpty(optionSetName))
-            return ReadGlobalOptionAsync(optionSetName, value, ct);
+            return ReadGlobalOptionAsync(optionSetName, value, confirmation);
 
         throw new MetadataValidationException(
             MetadataErrorCodes.MissingRequiredField,
@@ -2563,8 +2562,9 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             "OptionSetName");
     }
 
-    private async Task<OptionMetadata> ReadGlobalOptionAsync(string optionSetName, int value, CancellationToken ct)
+    private async Task<OptionMetadata> ReadGlobalOptionAsync(string optionSetName, int value, PostWriteRequest confirmation)
     {
+        var ct = confirmation.Token;
         OptionSetMetadata? optionSet;
         try
         {
@@ -2574,6 +2574,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             (optionSetName, read) = await WithGlobalChoiceNameAsync(optionSetName, "OptionSetName", async name =>
             {
                 await using var client = await GetMetadataClientAsync(ct).ConfigureAwait(false);
+                confirmation.BeforeSend();
                 var response = await client
                     .ExecuteAsync(new RetrieveOptionSetRequest { Name = name, RetrieveAsIfPublished = true }, ct).ConfigureAwait(false);
                 return (response as RetrieveOptionSetResponse)?.Results.TryGetValue("OptionSetMetadata", out var metadata) == true
@@ -2597,13 +2598,15 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
     }
 
     private async Task<OptionMetadata> ReadLocalOptionAsync(
-        string entityLogicalName, string attributeLogicalName, int value, CancellationToken ct)
+        string entityLogicalName, string attributeLogicalName, int value, PostWriteRequest confirmation)
     {
+        var ct = confirmation.Token;
         AttributeMetadata? attribute;
         await using (var client = await GetMetadataClientAsync(ct).ConfigureAwait(false))
         {
             try
             {
+                confirmation.BeforeSend();
                 var retrieveResponse = await client.ExecuteAsync(
                     new RetrieveAttributeRequest
                     {
@@ -2991,14 +2994,15 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
 
     /// <param name="entityLogicalName">The table to publish.</param>
     /// <param name="ct">Cancellation token.</param>
-    /// <param name="requestSent">Set to true once a connection is held and the publish request is handed to it (#1761).</param>
-    private async Task PublishEntityInternalAsync(string entityLogicalName, CancellationToken ct, StrongBox<bool>? requestSent = null)
+    /// <param name="publication">Tracks dispatch when publishing a committed write (#1761).</param>
+    private async Task PublishEntityInternalAsync(string entityLogicalName, CancellationToken ct, PostWriteRequest? publication = null)
     {
         var parameterXml = $"<importexportxml><entities><entity>{entityLogicalName}</entity></entities></importexportxml>";
         var publishRequest = new PublishXmlRequest { ParameterXml = parameterXml };
 
+        publication?.Token.ThrowIfCancellationRequested();
         await using var client = await GetMetadataClientAsync(ct).ConfigureAwait(false);
-        if (requestSent != null) requestSent.Value = true;
+        publication?.BeforeSend();
         await client.ExecuteAsync(publishRequest, ct).ConfigureAwait(false);
 
         _logger?.LogInformation("Published entity '{Entity}'", entityLogicalName);

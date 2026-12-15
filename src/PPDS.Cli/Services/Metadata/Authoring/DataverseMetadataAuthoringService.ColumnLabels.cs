@@ -1,5 +1,4 @@
 using System;
-using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -82,14 +81,14 @@ public partial class DataverseMetadataAuthoringService
         var labelsConfirmed = await ConfirmColumnLabelsAsync(request, lcid, ct).ConfigureAwait(false);
         if (request.Publish)
         {
-            var publishSent = new StrongBox<bool>();
+            var publication = new PostWriteRequest(ct);
             try
             {
-                await PublishEntityInternalAsync(source.EntityLogicalName, ct, publishSent).ConfigureAwait(false);
+                await PublishEntityInternalAsync(source.EntityLogicalName, ct, publication).ConfigureAwait(false);
             }
             catch (OperationCanceledException ex)
             {
-                throw PublishNotCompleted(source.EntityLogicalName, WithConfirmedLabels(ColumnUpdatedText(request), labelsConfirmed), ex, ct, publishSent.Value);
+                throw PublishNotCompleted(source.EntityLogicalName, WithConfirmedLabels(ColumnUpdatedText(request), labelsConfirmed), ex, ct, publication.Sent);
             }
             catch (Exception ex) when (ex is not PpdsException and not MetadataValidationException)
             {
@@ -109,7 +108,7 @@ public partial class DataverseMetadataAuthoringService
     /// </summary>
     private Task<bool> ConfirmColumnLabelsAsync(UpdateColumnRequest request, int lcid, CancellationToken ct)
         => ConfirmLabelsAsync("column", ColumnUpdatedText(request), request.Publish, lcid,
-            token => ReadColumnForConfirmationAsync(request.EntityLogicalName, request.ColumnLogicalName, token), ct,
+            confirmation => ReadColumnForConfirmationAsync(request.EntityLogicalName, request.ColumnLogicalName, confirmation), ct,
             new LabelExpectation<AttributeMetadata>("display name", request.DisplayName, a => a.DisplayName),
             new LabelExpectation<AttributeMetadata>("description", request.Description, a => a.Description));
 

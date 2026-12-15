@@ -327,12 +327,9 @@ public sealed class ColumnLabelOnlyTransitionTests(ITestOutputHelper output)
     {
         // #1761 case 1: the caller cancelled while the publish request was in flight. The label is written and confirmed;
         // whether it was published is unknown, and the message says so and names the publish command.
-        // The token is cancelled once the read-back has confirmed the label; the publish request that is then in flight
-        // ends with that cancellation.
         using var h = new ColumnLabelHarness(shape, output) { FaultOperation = "PublishXml" };
+        h.BeforeFault = h.Cancel;
         h.Fault = new OperationCanceledException(h.Token);
-        var reads = 0;
-        h.AfterAcknowledgement = name => { if (name == "RetrieveAttribute" && ++reads == 2) h.Cancel(); };
         var error = await Assert.ThrowsAsync<PpdsException>(() => h.UpdateAsync(Request("display", publish: true)));
         Assert.Equal(MetadataErrorCodes.PublishNotCompleted, error.ErrorCode);
         Assert.Contains($"Column '{ColumnLabelHarness.Column}' was updated on '{ColumnLabelHarness.Table}'. Its labels were confirmed.", error.Message);
@@ -341,6 +338,22 @@ public sealed class ColumnLabelOnlyTransitionTests(ITestOutputHelper output)
         Assert.Equal(h.Token, Assert.IsAssignableFrom<OperationCanceledException>(error.InnerException).CancellationToken);
         Assert.Single(h.Requests.OfType<PublishXmlRequest>());
         Assert.Equal(1, h.CacheInvalidations);
+    }
+
+    [Theory, MemberData(nameof(AllShapes)), Trait("AC", "AC-127")]
+    public async Task CancellationWithTheConfirmationReply_DoesNotStartPublish(string shape)
+    {
+        using var h = new ColumnLabelHarness(shape, output);
+        var reads = 0;
+        h.AfterAcknowledgement = name => { if (name == "RetrieveAttribute" && ++reads == 2) h.Cancel(); };
+
+        var error = await Assert.ThrowsAsync<PpdsException>(() => h.UpdateAsync(Request("display", publish: true)));
+
+        Assert.Equal(MetadataErrorCodes.PublishNotCompleted, error.ErrorCode);
+        Assert.Contains("Its labels were confirmed.", error.Message);
+        Assert.Contains("cancelled before the publish request was sent", error.Message);
+        Assert.Equal(h.Token, Assert.IsAssignableFrom<OperationCanceledException>(error.InnerException).CancellationToken);
+        h.AssertAcknowledged(publish: false, tableRead: shape == "guid-primary");
     }
 
     [Fact, Trait("AC", "AC-127")]
