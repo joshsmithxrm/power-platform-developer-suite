@@ -37,16 +37,20 @@ function dev {
     }
 }
 
-Register-ArgumentCompleter -CommandName dev -ScriptBlock {
-    param($commandName, $parameterName, $wordToComplete, $commandAst, $fakeBoundParameters)
+# dev forwards unbound arguments, so completion receives the native three arguments.
+Register-ArgumentCompleter -Native -CommandName dev -ScriptBlock {
+    param($wordToComplete, $commandAst, $cursorPosition)
 
     $context = _Resolve-DevScriptContext
     if ($context.Error) { return }
 
     & $context.DevScript -Completions 2>$null |
-        Where-Object { $_ -like "$wordToComplete*" } |
+        Where-Object { $_.StartsWith($wordToComplete, [StringComparison]::OrdinalIgnoreCase) } |
         ForEach-Object {
-            [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)
+            $value = if ($_ -match '^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$') { $_ } else {
+                "'" + [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($_) + "'"
+            }
+            [System.Management.Automation.CompletionResult]::new($value, $_, 'ParameterValue', $_)
         }
 }
 #endregion

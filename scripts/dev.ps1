@@ -58,7 +58,7 @@ function Get-MainBranch {
     if ($ref) { return 'origin/main' }
     $ref = git -C $Root rev-parse --verify origin/master 2>$null
     if ($ref) { return 'origin/master' }
-    return 'origin/main'  # default
+    return $null
 }
 
 function Get-Worktrees {
@@ -77,9 +77,7 @@ function Get-Worktrees {
         $branch = git -C $path branch --show-current 2>$null
         if (-not $branch) { $branch = '(detached)' }
 
-        $ahead = 0
-        $aheadStr = git -C $path rev-list --count "$mainRef..HEAD" 2>$null
-        if ($aheadStr) { $ahead = [int]$aheadStr }
+        $ahead = if ($mainRef) { git -C $path rev-list --count "$mainRef..HEAD" 2>$null }
 
         $dirtyCount = 0
         $dirtyLines = git -C $path status --porcelain 2>$null
@@ -126,7 +124,7 @@ function Format-WorktreeLine {
     if ($name.Length -gt 20) { $name = $name.Substring(0, 19) + '…' }
     $name = $name.PadRight(21)
 
-    $ahead = if ($Wt.Ahead -gt 0) { "+$($Wt.Ahead)" } else { ' 0' }
+    $ahead = if ($null -eq $Wt.Ahead) { ' ?' } elseif ([int]$Wt.Ahead -gt 0) { "+$($Wt.Ahead)" } else { ' 0' }
     $ahead = $ahead.PadRight(5)
 
     $dirty = ''
@@ -158,12 +156,12 @@ function Show-Dashboard {
         $branch = git -C $Root branch --show-current 2>$null
         if (-not $branch) { $branch = '(detached)' }
         $mainRef = Get-MainBranch -Root $Root
-        $ahead = git -C $Root rev-list --count "$mainRef..HEAD" 2>$null
+        $ahead = if ($mainRef) { git -C $Root rev-list --count "$mainRef..HEAD" 2>$null }
         $dirty = @(git -C $Root status --porcelain 2>$null).Count
 
         Write-Host ""
         Write-Host "  $repoName ($branch)" -ForegroundColor White
-        if ($ahead -and [int]$ahead -gt 0) { Write-Host "  +$ahead ahead of main" -ForegroundColor DarkGray }
+        if ($ahead -and [int]$ahead -gt 0) { Write-Host "  +$ahead ahead of $mainRef" -ForegroundColor DarkGray }
         if ($dirty -gt 0) { Write-Host "  $dirty dirty files" -ForegroundColor Red }
         Write-Host ""
         return
@@ -270,8 +268,8 @@ function Show-WorktreeStatus {
     $name = Split-Path $wtPath -Leaf
     $branch = git -C $wtPath branch --show-current 2>$null
     $mainRef = Get-MainBranch -Root $Root
-    $ahead = git -C $wtPath rev-list --count "$mainRef..HEAD" 2>$null
-    $behind = git -C $wtPath rev-list --count "HEAD..$mainRef" 2>$null
+    $ahead = if ($mainRef) { git -C $wtPath rev-list --count "$mainRef..HEAD" 2>$null }
+    $behind = if ($mainRef) { git -C $wtPath rev-list --count "HEAD..$mainRef" 2>$null }
     $dirtyLines = git -C $wtPath status --porcelain 2>$null
     $dirtyCount = if ($dirtyLines) { @($dirtyLines).Count } else { 0 }
 
@@ -281,12 +279,16 @@ function Show-WorktreeStatus {
 
     Write-Host "  Branch:    " -NoNewline -ForegroundColor DarkGray
     Write-Host "$branch" -ForegroundColor White
-    $behindStr = if ($behind) { $behind } else { '0' }
-    Write-Host "             +$ahead ahead, -$behindStr behind main" -ForegroundColor DarkGray
+    if ($null -ne $ahead -and $null -ne $behind) {
+        Write-Host "             +$ahead ahead, -$behind behind $mainRef" -ForegroundColor DarkGray
+    } else {
+        Write-Host "             Ahead/behind unavailable" -ForegroundColor DarkGray
+    }
 
     Write-Host "  Dirty:     " -NoNewline -ForegroundColor DarkGray
     if ($dirtyCount -gt 0) {
-        Write-Host "$dirtyCount files" -ForegroundColor Red
+        $unit = if ($dirtyCount -eq 1) { "file" } else { "files" }
+        Write-Host "$dirtyCount $unit" -ForegroundColor Red
     } else {
         Write-Host "clean" -ForegroundColor Green
     }

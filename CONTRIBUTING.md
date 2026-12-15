@@ -65,7 +65,10 @@ host checkout.
 ### Worktree dashboard
 
 The optional `dev` shortcut shows local Git status for checkouts under
-`.worktrees`. Use `dev status <name>` for details. The dashboard no longer
+`.worktrees`. Use Tab to complete a checkout name or `dev status <name>`
+for details. Ahead and behind counts compare with the local tracking ref
+for `origin/main` or, if absent, `origin/master`. A question mark means
+the comparison is unavailable. The dashboard no longer
 reads personal workflow files or reports pipeline and PR state. The
 `dev pr` shortcut and `scripts/workflow-state.py` have been retired.
 To inspect a pull request, run `gh pr view --web` in its worktree or use GitHub.

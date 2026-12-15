@@ -79,7 +79,7 @@ Describe "dashboard" {
         $output = Invoke-Dev -Root $script:repo
         $text = $output -join "`n"
 
-        $text | Should -Match '(?s)Needs attention.*alpha\s+\+?\d+\s+1 dirty'
+        $text | Should -Match '(?s)Needs attention.*alpha\s+\?\s+1 dirty'
         $text | Should -Match 'beta'
     }
 
@@ -168,8 +168,11 @@ Describe 'Local dashboard' -Tag 'LocalDashboard' {
                     if ($tree -eq 'case-sibling') { return 'feat/Feature-api' }
                     if ($tree -ne 'pr') { return "feat/$tree" }
                 }
-                'rev-parse' { return 'base' }
-                'rev-list' { if ($args[4] -eq 'HEAD..origin/main') { return '2' }; return '3' }
+                'rev-parse' {
+                    if ($args[4] -eq $availableRef) { return 'base' }
+                    return
+                }
+                'rev-list' { if ($args[4] -eq "HEAD..$availableRef") { return '2' }; return '3' }
                 'status' { if ($tree -eq 'feature') { return ' M file.txt' } }
                 default { throw "Unexpected Git call $args" }
             }
@@ -179,6 +182,7 @@ Describe 'Local dashboard' -Tag 'LocalDashboard' {
     }
 
     BeforeEach {
+        $availableRef = 'origin/main'
         $dashboardCalls = [Collections.Generic.List[string]]::new()
     }
 
@@ -212,6 +216,53 @@ Describe 'Local dashboard' -Tag 'LocalDashboard' {
         $dashboardCalls.Count | Should -Be 0
     }
 
+    It 'does not invent a distance when the comparison ref is missing' {
+        $availableRef = $null
+        $text = (& $script:DevScript -RepoRoot $script:repo status feature 6>&1) -join ' '
+        $text | Should -Match 'Ahead/behind unavailable'
+        $text | Should -Not -Match 'behind main|behind origin'
+        $list = (& $script:DevScript -RepoRoot $script:repo 6>&1) -join ' '
+        $list | Should -Match 'feature\s+\?\s+1 dirty'
+    }
+
+    It 'names the actual fallback comparison ref' {
+        $availableRef = 'origin/master'
+        $text = (& $script:DevScript -RepoRoot $script:repo status feature 6>&1) -join ' '
+        $text | Should -Match '\+3 ahead, -2 behind origin/master'
+    }
+
+    It 'offers local names through the optional PowerShell profile' {
+        # Isolate the completer registration from the caller's session.
+        $profilePath = Join-Path (Split-Path $script:DevScript) 'dev-profile.ps1'
+        $session = [powershell]::Create()
+        try {
+            $null = $session.AddScript({
+                param($ProfilePath, $Root)
+                Set-Location -LiteralPath $Root
+                $global:completionRoot = $Root
+                function git {
+                    if ($args[-1] -eq '--show-toplevel') { return $global:completionRoot }
+                    if ($args[-1] -eq '--git-common-dir') { return (Join-Path $global:completionRoot '.git') }
+                    throw "Unexpected Git call $args"
+                }
+                . $ProfilePath
+                foreach ($inputLine in 'dev feat', 'dev status feat', 'dev sta', 'dev pr') {
+                    $matches = (TabExpansion2 $inputLine $inputLine.Length).CompletionMatches
+                    ($matches | ForEach-Object CompletionText | Sort-Object) -join ','
+                }
+            }).AddArgument($profilePath).AddArgument($script:repo)
+            $result = @($session.Invoke())
+            $session.HadErrors | Should -BeFalse
+            $result.Count | Should -Be 4
+            $result[0] | Should -BeExactly 'feature,feature-api'
+            $result[1] | Should -BeExactly 'feature,feature-api'
+            $result[2] | Should -BeExactly 'status'
+            $result[3] | Should -BeNullOrEmpty
+        } finally {
+            $session.Dispose()
+        }
+    }
+
     It 'ignores malformed personal state' {
         $text = (& $script:DevScript -RepoRoot $script:repo status feature-api 6>&1) -join "`n"
         $text | Should -Match 'clean'
@@ -241,7 +292,7 @@ Describe 'Local dashboard' -Tag 'LocalDashboard' {
 
     It 'retains the Git fallback without worktrees' {
         $text = (& $script:DevScript -RepoRoot $TestDrive 6>&1) -join "`n"
-        $text | Should -Match '\+3 ahead of main'
+        $text | Should -Match '\+3 ahead of origin/main'
         $dashboardCalls.Count | Should -Be 0
     }
 
