@@ -338,7 +338,8 @@ public class UsersCommandDisabledUsersTests
         var (exit, stdout, _) = await Run(Result(), OutputFormat.Json);
 
         Assert.Equal(ExitCodes.PartialSuccess, exit);
-        var root = JsonDocument.Parse(stdout).RootElement;
+        using var document = JsonDocument.Parse(stdout);
+        var root = document.RootElement;
         Assert.Equal(4, root.GetProperty("sourceUserCount").GetInt32());
         Assert.Equal(3, root.GetProperty("disabledSourceUserCount").GetInt32());
         Assert.Equal(3, root.GetProperty("notMappedCount").GetInt32());
@@ -373,6 +374,8 @@ public class UsersCommandDisabledUsersTests
         Assert.Contains("Source users: 1 (1 disabled)", stderr);
         Assert.DoesNotContain("have no mapping", stderr);
         Assert.DoesNotContain("who runs the import", stderr);
-        Assert.Equal(0, JsonDocument.Parse(jsonOut).RootElement.GetProperty("notMappedCount").GetInt32());
+        using var document = JsonDocument.Parse(jsonOut);
+        Assert.Equal(0, document.RootElement.GetProperty("notMappedCount").GetInt32());
+        Assert.Equal(0, document.RootElement.GetProperty("defaultToImporterCount").GetInt32());
     }
 }

@@ -420,7 +420,7 @@ public static class UsersCommand
                 $"  {result.NotMappedCount} source user(s) have no mapping ({result.UnmappedUsers.Count} unmapped, {result.AmbiguousUsers.Count} ambiguous{conflicts}).");
             Console.ResetColor();
             var defaultCount = DefaultToImporterCount(result);
-            Console.Error.WriteLine($"  With these settings, references to {defaultCount} source user(s) default to the importing user.");
+            Console.Error.WriteLine($"  With data import --user-mapping and the generated defaults, references to {defaultCount} source user(s) default to the importing user.");
             if (defaultCount > 0)
             {
                 Console.Error.WriteLine(
