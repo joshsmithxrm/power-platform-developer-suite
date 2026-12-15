@@ -248,6 +248,53 @@ public class UnresolvedLookupTests
         errorCallbacks.Should().Contain(e => e.RecordId == _b);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Summary_CountsAffectedRowsButKeepsTheStopDiagnostic(bool continueOnError, bool earlierFailure)
+    {
+        if (earlierFailure) FailEntityPhaseWriteOf(_c);
+        var failedRows = earlierFailure ? 2 : 1;
+        var loggedLines = failedRows + (continueOnError ? 0 : 1);
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(dir.FullName, "run");
+            using (var output = new ImportOutputManager(path))
+            {
+                var result = await _sut.ImportAsync(CreateSelfReferencingData(), CreatePlan(),
+                    new ImportOptions
+                    {
+                        RespectDisablePluginsSetting = false,
+                        ContinueOnError = continueOnError,
+                        OutputManager = output,
+                        ErrorCallback = output.LogError
+                    });
+
+                Assert.Equal(1, result.UnresolvedLookupFailures);
+                Assert.Equal(earlierFailure ? 2 : 3, result.RecordsImported);
+                await output.WriteSummaryAsync(result, null, null);
+                Assert.Equal(loggedLines, output.ErrorCount);
+            }
+
+            var lines = File.ReadAllLines(path + ".errors.jsonl");
+            Assert.Equal(loggedLines, lines.Length);
+            Assert.Contains(lines, line => line.Contains(_b.ToString()));
+            if (earlierFailure) Assert.Contains(lines, line => line.Contains(_c.ToString()));
+            Assert.Equal(continueOnError ? 0 : 1, lines.Count(line => line.Contains(UnresolvedLookupException.ErrorPattern)));
+
+            using var summary = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path + ".summary.json"));
+            Assert.Equal(failedRows, summary.RootElement.GetProperty("recordsFailed").GetInt32());
+            Assert.EndsWith($"Failed: {failedRows}", File.ReadLines(path + ".progress.log").Last());
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public async Task Default_WithoutContinueOnError_StopErrorIsNotClassifiedAsDuplicate()
     {

@@ -194,7 +194,7 @@ namespace PPDS.Migration.Import
             };
 
             // Opening the report set can fail. Do it after validation and before changing the target.
-            options.OutputManager?.LogProgress("Import preflight complete");
+            options.OutputManager?.BeginImport();
 
             // Disable plugins on entities with disableplugins=true
             var disabledPluginSteps = await DisablePluginsForImportAsync(

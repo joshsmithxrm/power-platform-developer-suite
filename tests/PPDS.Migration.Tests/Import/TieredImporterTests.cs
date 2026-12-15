@@ -1674,6 +1674,104 @@ public class TieredImporterTests
     }
 
     [Fact]
+    public async Task ImportAsync_InvalidProgressTextRetainsTheRealRejection()
+    {
+        SetupSchemaValidatorNoMismatches();
+        var id = Guid.NewGuid();
+        var data = CreateMigrationData("account", [new Entity("account", id)]);
+        _bulkExecutor.Setup(x => x.UpsertMultipleAsync("account", It.IsAny<IEnumerable<Entity>>(),
+            It.IsAny<BulkOperationOptions>(), It.IsAny<DataverseClientOptions>(),
+            It.IsAny<IProgress<ProgressSnapshot>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BulkOperationResult
+            {
+                FailureCount = 1,
+                Errors = [new BulkOperationError { RecordId = id, Message = "rejected\ud800" }]
+            });
+
+        var root = Directory.CreateTempSubdirectory("ppds-report-encoding-");
+        try
+        {
+            await using var output = new ImportOutputManager(Path.Combine(root.FullName, "run"));
+            var result = await _sut.ImportAsync(data, CreateSingleTierPlan("account"),
+                new ImportOptions { OutputManager = output, ErrorCallback = output.LogError });
+            Assert.False(result.Success);
+            Assert.Equal(id, Assert.Single(result.Errors).RecordId);
+            Assert.Equal(1, output.ErrorCount);
+            Assert.Contains(result.Warnings, w => w.Code == "REPORT_INCOMPLETE");
+            await Assert.ThrowsAnyAsync<IOException>(() => output.WriteSummaryAsync(result, null, null));
+            Assert.False(File.Exists(output.SummaryPath));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ImportAsync_RefusesReusedManagerBeforePluginOrEntityWrites(bool overlap)
+    {
+        SetupSchemaValidatorNoMismatches();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var timeout = TimeSpan.FromSeconds(15);
+        var calls = 0;
+        _bulkExecutor.Setup(x => x.UpsertMultipleAsync("account", It.IsAny<IEnumerable<Entity>>(),
+            It.IsAny<BulkOperationOptions>(), It.IsAny<DataverseClientOptions>(),
+            It.IsAny<IProgress<ProgressSnapshot>>(), It.IsAny<CancellationToken>()))
+            .Returns(async () =>
+            {
+                if (Interlocked.Increment(ref calls) == 1)
+                {
+                    started.TrySetResult();
+                    await resume.Task.WaitAsync(timeout);
+                }
+                return new BulkOperationResult { SuccessCount = 1 };
+            });
+        var steps = new[] { Guid.NewGuid() };
+        _pluginStepManager.Setup(p => p.GetActivePluginStepsAsync(It.IsAny<IEnumerable<int>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(steps);
+        var root = Directory.CreateTempSubdirectory("ppds-report-owner-");
+        try
+        {
+            using var output = new ImportOutputManager(Path.Combine(root.FullName, "run"));
+            output.LogProgress("configured");
+            var options = new ImportOptions { OutputManager = output, ErrorCallback = output.LogError };
+            Task<ImportResult> RunAsync() => _sut.ImportAsync(
+                CreateMigrationData("account", [new Entity("account", Guid.NewGuid())],
+                    new EntitySchema { LogicalName = "account", DisablePlugins = true, ObjectTypeCode = 1 }),
+                CreateSingleTierPlan("account"), options);
+
+            var first = RunAsync();
+            Exception? rejection;
+            try
+            {
+                await started.Task.WaitAsync(timeout);
+                if (!overlap)
+                {
+                    resume.SetResult();
+                    await output.WriteSummaryAsync(await first, null, null);
+                }
+                rejection = await Record.ExceptionAsync(RunAsync);
+            }
+            finally
+            {
+                resume.TrySetResult();
+            }
+            Assert.True((await first).Success);
+            Assert.Equal(1, calls);
+            Assert.IsAssignableFrom<IOException>(rejection);
+            _pluginStepManager.Verify(p => p.DisablePluginStepsAsync(steps, It.IsAny<CancellationToken>()), Times.Once);
+            _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(steps, CancellationToken.None), Times.Once);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task ImportAsync_TierReportingFails_PreservesCompletedEntityCounts()
     {
         var data = CreateMigrationData("account", new List<Entity>

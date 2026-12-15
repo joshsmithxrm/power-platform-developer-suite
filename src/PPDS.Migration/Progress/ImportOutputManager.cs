@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
@@ -29,7 +30,9 @@ namespace PPDS.Migration.Progress
     /// </para>
     /// <para>
     /// Errors and progress are flushed after each entry. After a stream write fails,
-    /// further writes to that stream and summary creation are refused.
+    /// further writes to that stream and summary creation are refused. Use one manager
+    /// per import. Finish logging before writing the summary. Once the summary opens,
+    /// public log writes are refused even if the summary later fails.
     /// </para>
     /// </remarks>
     public sealed class ImportOutputManager : IAsyncDisposable, IDisposable
@@ -46,7 +49,10 @@ namespace PPDS.Migration.Progress
         private readonly object _writerIdentity = new();
         private volatile bool _errorWriteFailed;
         private volatile bool _progressWriteFailed;
+        private bool _importClaimed;
+        private bool _summaryOpened;
         private int _errorCount;
+        private int _lookupStopCount;
         private int _disposed;
 
         private static readonly JsonSerializerOptions JsonLineOptions = new()
@@ -174,6 +180,18 @@ namespace PPDS.Migration.Progress
 
         internal bool HasStreamFailure => _errorWriteFailed || _progressWriteFailed;
 
+        internal void BeginImport()
+        {
+            lock (_progressLock)
+            {
+                ThrowIfDisposed();
+                if (_importClaimed || _summaryOpened || HasStreamFailure)
+                    throw new IOException("Use a new report manager and a fresh base path for each import.");
+                _importClaimed = true;
+            }
+            LogProgress("Import preflight complete");
+        }
+
         // A parallel task can throw an unrelated IOException after a stream has failed.
         // Identify only this manager's writes without retaining the manager or its paths.
         internal sealed class WriteFailure : IOException
@@ -202,9 +220,13 @@ namespace PPDS.Migration.Progress
 
             try
             {
+                // A malformed surrogate left in the writer can throw again on disposal.
+                // JSON lines have already been encoded safely by the serializer.
+                if (!errorStream)
+                    _ = writer.Encoding.GetByteCount(line);
                 _writeLine(writer, line);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or EncoderFallbackException)
             {
                 if (errorStream) _errorWriteFailed = true;
                 else _progressWriteFailed = true;
@@ -223,6 +245,12 @@ namespace PPDS.Migration.Progress
             if (error == null) return;
             ThrowIfDisposed();
 
+            // Strict lookup stops add a run-level diagnostic after the affected rows.
+            var lookupStop = error is
+            {
+                Phase: MigrationPhase.Importing, Pattern: UnresolvedLookupException.ErrorPattern,
+                RecordId: null, RecordIndex: null
+            };
             var line = new ErrorLine
             {
                 Entity = error.EntityLogicalName,
@@ -249,15 +277,21 @@ namespace PPDS.Migration.Progress
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 // Enumerating caller-provided diagnostics can itself perform I/O.
-                _errorWriteFailed = true;
+                lock (_errorLock)
+                {
+                    ThrowIfSummaryOpened();
+                    _errorWriteFailed = true;
+                }
                 throw new WriteFailure(_writerIdentity, errorStream: true, ex.HResult);
             }
 
             lock (_errorLock)
             {
                 ThrowIfDisposed();
+                ThrowIfSummaryOpened();
                 WriteLine(_streams.Value.Errors, json, errorStream: true);
                 Interlocked.Increment(ref _errorCount);
+                if (lookupStop) _lookupStopCount++;
             }
         }
 
@@ -266,12 +300,15 @@ namespace PPDS.Migration.Progress
         /// Thread-safe.
         /// </summary>
         /// <param name="message">The progress message.</param>
-        public void LogProgress(string message)
+        public void LogProgress(string message) => WriteProgress(message, completion: false);
+
+        private void WriteProgress(string message, bool completion)
         {
             if (string.IsNullOrEmpty(message)) return;
             lock (_progressLock)
             {
                 ThrowIfDisposed();
+                if (!completion) ThrowIfSummaryOpened();
                 WriteLine(_streams.Value.Progress, $"[{DateTime.Now:HH:mm:ss}] {message}", errorStream: false);
             }
         }
@@ -347,6 +384,13 @@ namespace PPDS.Migration.Progress
             if (HasStreamFailure)
                 throw new IOException(IncompleteMessage);
 
+            int loggedLines, failedRecords;
+            lock (_errorLock)
+            {
+                loggedLines = _errorCount;
+                failedRecords = loggedLines - _lookupStopCount;
+            }
+
             var summary = new ImportSummary
             {
                 GeneratedAt = DateTime.UtcNow,
@@ -359,7 +403,7 @@ namespace PPDS.Migration.Progress
                 SourceRecordCount = result.SourceRecordCount,
                 RecordsImported = result.RecordsImported,
                 RecordsUpdated = result.RecordsUpdated,
-                RecordsFailed = _errorCount,
+                RecordsFailed = failedRecords,
                 RelationshipsProcessed = result.RelationshipsProcessed > 0 ? result.RelationshipsProcessed : null,
                 RelationshipsFailed = result.RelationshipsFailed > 0 ? result.RelationshipsFailed : null,
                 RecordsPerSecond = result.RecordsPerSecond,
@@ -416,11 +460,18 @@ namespace PPDS.Migration.Progress
             try
             {
                 StreamWriter summaryWriter;
+                // Freeze both streams in disposal order after all caller-owned enumeration.
+                // A successful error write during preparation also invalidates this snapshot.
+                lock (_errorLock)
                 lock (_progressLock)
                 {
                     ThrowIfDisposed();
+                    ThrowIfSummaryOpened();
+                    if (HasStreamFailure || _errorCount != loggedLines)
+                        throw new IOException(IncompleteMessage);
                     _ = _streams.Value;
                     summaryWriter = CreateOutput(SummaryFile);
+                    _summaryOpened = true;
                 }
                 await using var writer = summaryWriter;
                 await writer.WriteAsync(json.AsMemory(), cancellationToken);
@@ -433,7 +484,7 @@ namespace PPDS.Migration.Progress
 
             // Log completion to progress log
             var status = result.Success ? "completed successfully" : "completed with errors";
-            LogProgress($"Import {status}. Duration: {result.Duration:hh\\:mm\\:ss}, Imported: {result.RecordsImported:N0}, Failed: {_errorCount:N0}");
+            WriteProgress($"Import {status}. Duration: {result.Duration:hh\\:mm\\:ss}, Imported: {result.RecordsImported:N0}, Failed: {summary.RecordsFailed:N0}", completion: true);
         }
 
         /// <summary>
@@ -456,6 +507,13 @@ namespace PPDS.Migration.Progress
             return patterns;
         }
 
+        // Called under either writer lock. Summary creation holds both.
+        private void ThrowIfSummaryOpened()
+        {
+            if (_summaryOpened)
+                throw new IOException("The report has been finalized. Use a new report manager and a fresh base path.");
+        }
+
         private void ThrowIfDisposed()
         {
             if (Volatile.Read(ref _disposed) != 0)
@@ -468,7 +526,7 @@ namespace PPDS.Migration.Progress
                 return false;
 
             // Drain writers that already passed their in-lock check, including any
-            // first writer still opening the streams. Only shutdown needs both locks.
+            // first writer still opening the streams. Use the summary lock order.
             lock (_errorLock)
             lock (_progressLock)
             {

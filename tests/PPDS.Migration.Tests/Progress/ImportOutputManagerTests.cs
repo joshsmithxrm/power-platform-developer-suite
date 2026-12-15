@@ -312,6 +312,121 @@ public sealed class ImportOutputManagerTests : IDisposable
         Assert.IsType<ObjectDisposedException>(error);
     }
 
+    [Theory]
+    [InlineData("error failure")]
+    [InlineData("progress failure")]
+    [InlineData("another error")]
+    [InlineData("lookup stop")]
+    [InlineData("ordinary progress")]
+    public async Task SummaryPreparation_RechecksBothStreamsAndCountBeforeOpening(string concurrentWrite)
+    {
+        var preparing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var resume = new ManualResetEventSlim();
+        var timeout = TimeSpan.FromSeconds(15);
+        var errors = new Mock<IReadOnlyList<MigrationError>>();
+        errors.Setup(list => list.GetEnumerator()).Returns(() =>
+        {
+            preparing.TrySetResult();
+            if (!resume.Wait(timeout))
+                throw new TimeoutException();
+            return Enumerable.Empty<MigrationError>().GetEnumerator();
+        });
+        await using var output = new ImportOutputManager(Report, (writer, line) =>
+        {
+            if (line.Contains("interrupted", StringComparison.Ordinal))
+                throw new IOException("private-path");
+            writer.WriteLine(line);
+        });
+        output.LogProgress("started");
+        var result = new ImportResult { Success = true, Errors = errors.Object };
+        var summary = Task.Run(() => output.WriteSummaryAsync(result, null, null));
+        try
+        {
+            await preparing.Task.WaitAsync(timeout);
+            switch (concurrentWrite)
+            {
+                case "error failure":
+                    Assert.ThrowsAny<IOException>(() => output.LogError(new MigrationError { Message = "interrupted" }));
+                    break;
+                case "progress failure":
+                    Assert.ThrowsAny<IOException>(() => output.LogProgress("interrupted"));
+                    break;
+                case "lookup stop":
+                    output.LogError(new MigrationError
+                    {
+                        Phase = MigrationPhase.Importing,
+                        Pattern = UnresolvedLookupException.ErrorPattern,
+                        Message = "stop"
+                    });
+                    break;
+                case "another error":
+                    output.LogError(new MigrationError { Message = "late rejection" });
+                    break;
+                default:
+                    output.LogProgress("unrelated progress");
+                    break;
+            }
+            Assert.False(File.Exists(output.SummaryPath));
+        }
+        finally
+        {
+            resume.Set();
+        }
+
+        var failure = await Record.ExceptionAsync(() => summary);
+        var healthy = concurrentWrite == "ordinary progress";
+        Assert.Equal(healthy, File.Exists(output.SummaryPath));
+        Assert.Equal(healthy, ReadStreaming(output.ProgressPath).Contains("completed successfully"));
+        if (healthy) Assert.Null(failure);
+        else Assert.IsAssignableFrom<IOException>(failure);
+    }
+
+    [Fact]
+    public async Task Summary_SealsBothStreamsAndAllowsOnlyItsCompletionLine()
+    {
+        await using var output = new ImportOutputManager(Report);
+        output.LogError(new MigrationError { Message = "rejected" });
+        await output.WriteSummaryAsync(new ImportResult { Success = false }, null, null);
+
+        Assert.ThrowsAny<IOException>(() => output.LogError(new MigrationError { Message = "late" }));
+        Assert.ThrowsAny<IOException>(() => output.LogProgress("late"));
+        Assert.Equal(1, output.ErrorCount);
+        Assert.DoesNotContain("late", ReadStreaming(output.ErrorsPath));
+        var progress = ReadStreaming(output.ProgressPath);
+        Assert.DoesNotContain("late", progress);
+        Assert.Contains("completed with errors", progress);
+        Assert.Contains("Failed: 1", progress);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MalformedProgress_FailsBeforeBufferingAndDisposesCleanly(bool asyncDispose)
+    {
+        var output = new ImportOutputManager(Report);
+        try
+        {
+            output.LogProgress("valid \ud83d\ude80");
+            var malformed = asyncDispose ? "malformed\ud800UTF16" : "malformed\udc00";
+            var error = Assert.ThrowsAny<IOException>(() => output.LogProgress(malformed));
+            Assert.DoesNotContain("malformed", error.ToString());
+            Assert.True(output.HasStreamFailure);
+            Assert.ThrowsAny<IOException>(() => output.LogProgress("retry"));
+            await Assert.ThrowsAnyAsync<IOException>(() =>
+                output.WriteSummaryAsync(new ImportResult { Success = true }, null, null));
+        }
+        finally
+        {
+            if (asyncDispose) await output.DisposeAsync();
+            else output.Dispose();
+        }
+        var progress = File.ReadAllText(output.ProgressPath);
+        Assert.Contains("valid \ud83d\ude80", progress);
+        Assert.DoesNotContain("malformed", progress);
+        Assert.DoesNotContain("completed successfully", progress);
+        Assert.False(File.Exists(output.SummaryPath));
+    }
+
     [Fact]
     public async Task ConcurrentFirstWrites_EmitOneHeaderAndAllErrors()
     {

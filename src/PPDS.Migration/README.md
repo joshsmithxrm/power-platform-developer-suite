@@ -63,13 +63,15 @@ var importResult = await importer.ImportAsync("data.zip");
 
 ### Import reports
 
-Give `ImportOutputManager` a fresh base path for each run and dispose it after writing the summary. The constructor resolves the output destinations. The first log or summary call creates the streams. Existing files are preserved.
+Create an `ImportOutputManager` with a fresh base path for each run. Await the summary before disposing the manager. The constructor resolves the output destinations. The first log or summary call creates the streams. Existing files are preserved.
 
 Set both `OutputManager = output` and `ErrorCallback = output.LogError` on `ImportOptions`. The importer uses `OutputManager` to open the streams after validation and before changing the target. The callback writes individual errors. If you set only the callback, you may discover a file conflict after records have already changed.
 
 A failed progress-log write during import stops new work. Check `ImportResult.Success` and look for `REPORT_INCOMPLETE` in `Warnings`. Completed entities retain their counts and row errors. A failed error-stream callback can throw `IOException` from `ImportAsync` before a result is returned.
 
-After a stream write fails, the manager refuses further writes to that stream and `WriteSummaryAsync` refuses to create a summary. A summary may already exist if only the final progress line failed. Handle I/O failures during import, summary writing and disposal. Check the target before retrying with a fresh base path.
+The importer claims the manager once after validation. Setup logging is allowed. A second import using the same manager, including a concurrent attempt, fails before the second import can change the target.
+
+Await all producers and the import before calling `WriteSummaryAsync`. If a stream fails or an error line is added during summary preparation, the manager refuses to open the summary. Once the summary opens, public log calls are refused. Pending calls still preparing their entries can lose this race and throw `IOException`. A summary may already exist if its own write or the final progress line fails. Handle I/O failures during import, summary writing and disposal. Check the target before retrying with a fresh base path.
 
 ### CMT Compatibility
 - Reads CMT schema.xml format
