@@ -20,6 +20,7 @@ using PPDS.Migration.Import;
 using PPDS.Migration.Models;
 using PPDS.Migration.Progress;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace PPDS.Migration.Tests.Export;
 
@@ -32,7 +33,13 @@ public sealed class ParallelExporterFailedTableTests : IDisposable
 
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "ppds-export-" + Guid.NewGuid().ToString("N"));
 
-    public ParallelExporterFailedTableTests() => Directory.CreateDirectory(_directory);
+    private readonly ITestOutputHelper _output;
+
+    public ParallelExporterFailedTableTests(ITestOutputHelper output)
+    {
+        _output = output;
+        Directory.CreateDirectory(_directory);
+    }
 
     public void Dispose()
     {
@@ -345,6 +352,19 @@ public sealed class ParallelExporterFailedTableTests : IDisposable
             before.SystemAcl, before.DiscretionaryAcl);
         var bytes = new byte[expected.BinaryLength];
         expected.GetBinaryForm(bytes, 0);
+        if (!bytes.AsSpan().SequenceEqual(actual))
+        {
+            // Report only structural differences. A repeated entry still fails the comparison.
+            var first = before.DiscretionaryAcl;
+            var last = after.DiscretionaryAcl;
+            var repeated = first is { Count: > 0 } && last != null && last.Count > first.Count &&
+                last.Count % first.Count == 0 &&
+                Enumerable.Range(0, last.Count).All(i => first[i % first.Count].Equals(last[i]));
+            _output.WriteLine($"Replacement comparison: ownerEqual={Equals(before.Owner, after.Owner)}, " +
+                $"groupEqual={Equals(before.Group, after.Group)}, flagsEqual={before.ControlFlags == after.ControlFlags}, " +
+                $"entries={first?.Count}->{last?.Count}, sizes={first?.BinaryLength}->{last?.BinaryLength}, " +
+                $"revisionEqual={first?.Revision == last?.Revision}, orderedRepetition={repeated}.");
+        }
         Assert.Equal(bytes, actual);
     }
 
