@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Security.AccessControl;
 using System.ServiceModel;
 using System.Threading;
 using System.Threading.Tasks;
@@ -310,12 +311,41 @@ public sealed class ParallelExporterFailedTableTests : IDisposable
         var result = await harness.Exporter.ExportAsync(Schema(Entity("account"), Entity("contact")), OutputPath);
 
         Assert.True(result.Success);
-        if (OperatingSystem.IsWindows())
-            Assert.Equal(originalPermissions, new FileInfo(OutputPath).GetAccessControl().GetSecurityDescriptorBinaryForm());
         Assert.Equal(OutputPath, result.OutputPath);
         Assert.Equal(new[] { OutputPath }, Directory.GetFiles(_directory));
+        if (OperatingSystem.IsWindows())
+            AssertWindowsReplacement(originalPermissions!);
         using var archive = ZipFile.OpenRead(OutputPath);
         Assert.Contains(archive.Entries, e => e.FullName == "data.xml");
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private void AssertWindowsReplacement(byte[] original)
+    {
+        // Windows can mark an existing DACL as auto-inherited during ReplaceFile.
+        // Require the same transition on a separate replacement in the same folder.
+        var control = Path.Combine(_directory, "control.zip");
+        var incoming = Path.Combine(_directory, "incoming.tmp");
+        File.WriteAllText(control, "before");
+        File.WriteAllText(incoming, "after");
+        Assert.Equal(original, new FileInfo(control).GetAccessControl().GetSecurityDescriptorBinaryForm());
+        File.Replace(incoming, control, null);
+        Assert.Equal("after", File.ReadAllText(control));
+        var reference = new FileInfo(control).GetAccessControl().GetSecurityDescriptorBinaryForm();
+        var actual = new FileInfo(OutputPath).GetAccessControl().GetSecurityDescriptorBinaryForm();
+        Assert.Equal(reference, actual);
+
+        // Even a matching native replacement must preserve the owner, group, ordered
+        // access entries and protection flags. Compare without changing either file.
+        var before = new RawSecurityDescriptor(original, 0);
+        var after = new RawSecurityDescriptor(actual, 0);
+        if (after.ControlFlags != before.ControlFlags)
+            Assert.Equal(before.ControlFlags | ControlFlags.DiscretionaryAclAutoInherited, after.ControlFlags);
+        var expected = new RawSecurityDescriptor(after.ControlFlags, before.Owner, before.Group,
+            before.SystemAcl, before.DiscretionaryAcl);
+        var bytes = new byte[expected.BinaryLength];
+        expected.GetBinaryForm(bytes, 0);
+        Assert.Equal(bytes, actual);
     }
 
     [Fact]
@@ -427,6 +457,44 @@ public sealed class ParallelExporterFailedTableTests : IDisposable
         terminal.Verify(p => p.Error(It.IsAny<Exception>(), It.IsAny<string?>()), Times.Once);
         terminal.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Never);
         Assert.Equal(throws ? 1 : 0, log.Visible.Count);
+    }
+
+    [Fact]
+    public async Task ProgressAfterFailedTableCannotReplaceTheReadError()
+    {
+        File.WriteAllText(OutputPath, "prior");
+        var harness = new Harness(_ => throw Refused());
+        var progress = new Mock<IProgressReporter>();
+        progress.Setup(p => p.Report(It.Is<ProgressEventArgs>(a => a.Message == "Exporting M2M relationships...")))
+            .Throws(new IOException("Progress unavailable"));
+
+        var result = await harness.Exporter.ExportAsync(Schema(Entity("account")), OutputPath, progress: progress.Object);
+
+        Assert.False(result.Success);
+        Assert.Null(result.OutputPath);
+        Assert.Equal("prior", File.ReadAllText(OutputPath));
+        var error = Assert.Single(result.Errors);
+        Assert.Equal("account", error.EntityLogicalName);
+        Assert.Equal(RefusedMessage, error.Message);
+        progress.Verify(p => p.Report(It.Is<ProgressEventArgs>(a => a.Message == "Exporting M2M relationships...")), Times.Once);
+        progress.Verify(p => p.Error(It.IsAny<Exception>(), It.IsAny<string?>()), Times.Once);
+        progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ValidLongDestinationNameCanBeReplaced()
+    {
+        var path = Path.Combine(_directory, new string('a', 220) + ".zip");
+        File.WriteAllText(path, "prior");
+        var harness = new Harness(entity => Rows(entity, 1));
+
+        var result = await harness.Exporter.ExportAsync(Schema(Entity("account")), path);
+
+        Assert.True(result.Success);
+        Assert.Equal(path, result.OutputPath);
+        Assert.Equal(path, Assert.Single(Directory.GetFiles(_directory)));
+        using var archive = System.IO.Compression.ZipFile.OpenRead(path);
+        Assert.NotNull(archive.GetEntry("data.xml"));
     }
 
     [Fact]

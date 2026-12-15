@@ -20,9 +20,10 @@ namespace PPDS.Migration.Export
         /// <param name="cancellationToken">Cancellation token.</param>
         /// <returns>The export result.</returns>
         /// <remarks>
-        /// The file is written only when every table, relationship and file in the schema was read. When anything
-        /// could not be read, or writing fails, no file is written, a file already at
-        /// <paramref name="outputPath"/> is left unchanged, and the result has <see cref="ExportResult.Success"/>
+        /// The archive is published only after the requested reads and the writer succeed.
+        /// File downloads are optional and require a file transfer helper. Only ZIP supports file data.
+        /// If a read or write fails, no archive is published. A file already at
+        /// <paramref name="outputPath"/> is left unchanged. The result has <see cref="ExportResult.Success"/>
         /// set to <see langword="false"/> and one error for each failure.
         /// Cancellation observed before publishing leaves the destination unchanged.
         /// After publication the result remains successful even if a terminal notification fails.
@@ -45,9 +46,10 @@ namespace PPDS.Migration.Export
         /// <param name="cancellationToken">Cancellation token.</param>
         /// <returns>The export result.</returns>
         /// <remarks>
-        /// The file is written only when every table, relationship and file in the schema was read. When anything
-        /// could not be read, or writing fails, no file is written, a file already at
-        /// <paramref name="outputPath"/> is left unchanged, and the result has <see cref="ExportResult.Success"/>
+        /// The archive is published only after the requested reads and the writer succeed.
+        /// File downloads are optional and require a file transfer helper. Only ZIP supports file data.
+        /// If a read or write fails, no archive is published. A file already at
+        /// <paramref name="outputPath"/> is left unchanged. The result has <see cref="ExportResult.Success"/>
         /// set to <see langword="false"/> and one error for each failure.
         /// Cancellation observed before publishing leaves the destination unchanged.
         /// After publication the result remains successful even if a terminal notification fails.

@@ -273,6 +273,11 @@ namespace PPDS.Migration.Export
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
+                // A later progress update can fail after a table, link or file read
+                // has failed. Retain those named failures for the SDK and the CLI.
+                if (!errors.IsEmpty)
+                    return CompleteWithoutArchive(stopwatch, entityResults, errors, warnings, progress);
+
                 stopwatch.Stop();
                 var safeMessage = ConnectionStringRedactor.RedactExceptionMessage(ex.Message);
                 ReportFailure(progress, new ExportFailedException(safeMessage));
@@ -437,7 +442,7 @@ namespace PPDS.Migration.Export
             {
                 targetPath = ResolveFinalTarget(fullOutputPath);
                 var directory = Path.GetDirectoryName(targetPath) ?? string.Empty;
-                tempPath = Path.Combine(directory, $"{Path.GetFileName(targetPath)}.{Guid.NewGuid():N}.tmp");
+                tempPath = Path.Combine(directory, $".ppds-{Guid.NewGuid():N}.tmp");
                 var targetExists = File.Exists(targetPath);
 
                 // Reserve the temporary name: CreateNew fails rather than reuse a file that is already there.

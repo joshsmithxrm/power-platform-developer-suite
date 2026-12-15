@@ -46,11 +46,14 @@ public sealed class ExportCommandFailureTests
     };
 
     [Theory]
-    [InlineData(OutputFormat.Json, false, false)]
-    [InlineData(OutputFormat.Json, true, true)]
-    [InlineData(OutputFormat.Text, false, true)]
-    [InlineData(OutputFormat.Text, true, false)]
-    public async Task FailedReadStopsPublicationAndReportsOnce(OutputFormat format, bool existing, bool bounded)
+    [InlineData(OutputFormat.Json, false, false, false)]
+    [InlineData(OutputFormat.Json, true, true, false)]
+    [InlineData(OutputFormat.Text, false, true, false)]
+    [InlineData(OutputFormat.Text, true, false, false)]
+    [InlineData(OutputFormat.Json, true, false, true)]
+    [InlineData(OutputFormat.Text, false, false, true)]
+    public async Task FailedReadStopsPublicationAndReportsOnce(
+        OutputFormat format, bool existing, bool bounded, bool failLaterProgress)
     {
         var directory = Directory.CreateTempSubdirectory("ppds-export-");
         var output = Path.Combine(directory.FullName, "export.zip");
@@ -58,7 +61,7 @@ public sealed class ExportCommandFailureTests
         try
         {
             if (existing) await File.WriteAllBytesAsync(output, prior);
-            var (code, stdout, stderr) = await ExportAsync(output, format, failAccount: true, bounded: bounded);
+            var (code, stdout, stderr) = await ExportAsync(output, format, failAccount: true, bounded, failLaterProgress);
 
             Assert.Equal(2, code);
             if (existing) Assert.Equal(prior, await File.ReadAllBytesAsync(output));
@@ -117,9 +120,29 @@ public sealed class ExportCommandFailureTests
         finally { directory.Delete(recursive: true); }
     }
 
+    private sealed class FailingProgress(IProgressReporter inner) : IProgressReporter
+    {
+        public bool Triggered { get; private set; }
+        public string OperationName { get => inner.OperationName; set => inner.OperationName = value; }
+
+        public void Report(ProgressEventArgs args)
+        {
+            if (args.Message == "Exporting M2M relationships...")
+            {
+                Triggered = true;
+                throw new IOException("Progress unavailable");
+            }
+            inner.Report(args);
+        }
+
+        public void Complete(MigrationResult result) => inner.Complete(result);
+        public void Error(Exception exception, string? context = null) => inner.Error(exception, context);
+        public void Reset() => inner.Reset();
+    }
+
     // Exercise the production stage, schema reader, reporter and archive writer without a profile.
     private static async Task<(int Code, string Stdout, string Stderr)> ExportAsync(
-        string output, OutputFormat format, bool failAccount, bool bounded)
+        string output, OutputFormat format, bool failAccount, bool bounded, bool failLaterProgress = false)
     {
         var schema = Path.ChangeExtension(output, ".xml");
         await File.WriteAllTextAsync(schema, """
@@ -160,8 +183,10 @@ public sealed class ExportCommandFailureTests
             Console.SetOut(stdout);
             Console.SetError(stderr);
             var reporter = ServiceFactory.CreateProgressReporter(format, "Export");
+            var failing = failLaterProgress ? new FailingProgress(reporter) : null;
             var code = await ExportCommand.RunExportStageAsync(exporter, schema, output, options,
-                reporter, format, CancellationToken.None);
+                failing ?? reporter, format, CancellationToken.None);
+            if (failing != null) Assert.True(failing.Triggered);
             Assert.Contains("contact", reads);
             Assert.Contains("account", reads);
             // The default profile also sends Warning and higher logs to stderr.
