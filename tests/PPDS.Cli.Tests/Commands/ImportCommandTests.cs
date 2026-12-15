@@ -69,7 +69,9 @@ public class ImportCommandTests : IDisposable
         {
             Phase = MigrationPhase.Complete, Message = "Re-enabling 2 plugin steps..."
         });
-        reporting.Complete(new MigrationResult { Success = true, SuccessCount = 7 });
+        // Operation counts can include deferred updates and omit a failed file upload.
+        reporting.Complete(new MigrationResult { Success = true, SuccessCount = 7, FailureCount = 0 });
+        reporting.Result = new PPDS.Migration.Import.ImportResult { RecordsImported = 5, RecordsUpdated = 2 };
         Assert.Empty(log.ToString());
         if (!written) reporting.ReportFailure(new IOException("private-output-path"));
         reporting.Publish();
@@ -85,7 +87,9 @@ public class ImportCommandTests : IDisposable
         else
         {
             var context = terminal.GetProperty("context").GetString();
-            Assert.Contains("7 successful", context);
+            Assert.Contains("Reported imported record count so far: 5", context);
+            Assert.DoesNotContain("7 successful", context);
+            Assert.DoesNotContain("0 failed", context);
             Assert.Contains("Check the target before retrying", context);
             Assert.DoesNotContain("private-output-path", log.ToString());
         }
@@ -116,11 +120,45 @@ public class ImportCommandTests : IDisposable
         Assert.Contains("Check the target before retrying", context);
         if (summaryFailed)
         {
-            Assert.Contains("4 imported records", context);
+            Assert.Contains("Reported imported record count so far: 4", context);
             Assert.Contains("failed: 1, skipped: 2", context);
             Assert.Contains("incomplete", context);
         }
         Assert.DoesNotContain("private-output-path", log.ToString());
+    }
+
+    [Fact]
+    public async Task ReportCompletion_LateSummaryCollision_DoesNotClaimAllWritesSucceeded()
+    {
+        var root = Directory.CreateTempSubdirectory("ppds-report-collision-");
+        using var log = new StringWriter();
+        var previous = Console.Error;
+        try
+        {
+            Console.SetError(log);
+            using var output = new ImportOutputManager(Path.Combine(root.FullName, "run"));
+            output.LogProgress("Starting import");
+            output.LogError(new MigrationError { Message = "File upload failed" });
+            File.WriteAllText(output.SummaryPath, "existing summary");
+
+            var reporting = new ImportCommand.ReportCompletion(new ConsoleProgressReporter());
+            reporting.Complete(new MigrationResult { Success = true, SuccessCount = 2, FailureCount = 0 });
+            var result = new PPDS.Migration.Import.ImportResult { RecordsImported = 1, RecordsUpdated = 1 };
+            reporting.Result = result;
+            var collision = await Assert.ThrowsAsync<IOException>(() => output.WriteSummaryAsync(result, null, null));
+            reporting.ReportFailure(collision);
+            reporting.Publish();
+
+            Assert.Equal("existing summary", File.ReadAllText(output.SummaryPath));
+            Assert.Contains("Reported imported record count so far: 1", log.ToString());
+            Assert.DoesNotContain("0 failed", log.ToString());
+            Assert.Contains("Check the target before retrying", log.ToString());
+        }
+        finally
+        {
+            Console.SetError(previous);
+            root.Delete(recursive: true);
+        }
     }
 
     [Theory]
@@ -136,7 +174,7 @@ public class ImportCommandTests : IDisposable
 
         using var result = JsonDocument.Parse(log.ToString());
         var context = result.RootElement.GetProperty("context").GetString();
-        Assert.Contains(reported == 0 ? "unknown" : "at least 2 imported records", context);
+        Assert.Contains(reported == 0 ? "unknown" : "Reported imported record count so far: 2", context);
         Assert.Contains("Check the target before retrying", context);
     }
 

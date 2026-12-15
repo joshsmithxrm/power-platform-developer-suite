@@ -288,11 +288,10 @@ public static class ImportCommand
 
         public void ReportFailure(Exception exception)
         {
-            var counts = _completion != null
-                ? $"Import finished with {_completion.SuccessCount} successful and {_completion.FailureCount} failed operations. "
-                : Result is { RecordsImported: > 0 }
-                    ? $"Import reported at least {Result.RecordsImported} imported records. "
-                    : "The number of imported records is unknown. ";
+            // Completion combines different phases. It cannot establish a total for all writes.
+            var counts = Result is { RecordsImported: > 0 }
+                ? $"Reported imported record count so far: {Result.RecordsImported}. "
+                : "The number of imported records is unknown. ";
             var lookups = Result == null ? "" :
                 $"Unresolved lookups failed: {Result.UnresolvedLookupFailures}, skipped: {Result.UnresolvedLookupsSkipped}. ";
             var error = _failure ?? new IOException("Could not finish writing import reports.", exception);

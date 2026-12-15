@@ -63,7 +63,11 @@ var importResult = await importer.ImportAsync("data.zip");
 
 ### Import reports
 
-Give `ImportOutputManager` a fresh base path for each run and dispose it after writing the summary. The constructor resolves the output destinations. The first log or summary call creates the streams. Existing files are preserved. Handle I/O failures during logging, summary writing and disposal. An incomplete report can accompany a completed write, so check the target before retrying.
+Give `ImportOutputManager` a fresh base path for each run and dispose it after writing the summary. The constructor resolves the output destinations. The first log or summary call creates the streams. Existing files are preserved.
+
+Set both `OutputManager = output` and `ErrorCallback = output.LogError` on `ImportOptions`. The importer uses `OutputManager` to open the streams after validation and before changing the target. The callback writes individual errors. If you set only the callback, you may discover a file conflict after records have already changed.
+
+The summary file is created separately. Handle I/O failures during logging, summary writing and disposal. An incomplete report can accompany a completed write, so check the target before retrying.
 
 ### CMT Compatibility
 - Reads CMT schema.xml format
