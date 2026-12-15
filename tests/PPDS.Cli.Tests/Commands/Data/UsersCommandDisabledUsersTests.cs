@@ -127,6 +127,7 @@ public class UsersCommandDisabledUsersTests
         var (exit, stdout, stderr) = await Run(result, OutputFormat.Text, analyzeOnly);
         Assert.Equal(ExitCodes.PartialSuccess, exit);
         Assert.Empty(stdout);
+        Assert.Contains("references to 0 source user(s) default to the importing user", stderr);
         Assert.Contains("1 source user(s) have no mapping", stderr);
         Assert.Contains("Original Holder (shared@example.test)", stderr);
         Assert.Contains("New Holder (SHARED@example.test)", stderr);
@@ -148,6 +149,7 @@ public class UsersCommandDisabledUsersTests
         Assert.Equal(0, root.GetProperty("unmappedCount").GetInt32());
         Assert.Equal(0, root.GetProperty("ambiguousCount").GetInt32());
         Assert.Equal(1, root.GetProperty("notMappedCount").GetInt32());
+        Assert.Equal(0, root.GetProperty("defaultToImporterCount").GetInt32());
         Assert.Equal(1, root.GetProperty("identityConflictCount").GetInt32());
         Assert.Equal(analyzeOnly, root.GetProperty("outputPath").ValueKind == JsonValueKind.Null);
         var pair = Assert.Single(root.GetProperty("identityConflicts").EnumerateArray());
@@ -192,6 +194,7 @@ public class UsersCommandDisabledUsersTests
         ];
         var (exit, _, stderr) = await Run(result, OutputFormat.Text);
         Assert.Equal(ExitCodes.PartialSuccess, exit);
+        Assert.Contains("references to 0 source user(s) default to the importing user", stderr);
         Assert.Contains("1 source user(s) have no mapping", stderr);
         Assert.Contains("1 also ambiguous", stderr);
         Assert.Contains("Other Holder", stderr);
@@ -205,6 +208,7 @@ public class UsersCommandDisabledUsersTests
         using var document = JsonDocument.Parse(json);
         var root = document.RootElement;
         Assert.Equal(1, root.GetProperty("notMappedCount").GetInt32());
+        Assert.Equal(0, root.GetProperty("defaultToImporterCount").GetInt32());
         Assert.Equal(1, root.GetProperty("ambiguousCount").GetInt32());
         Assert.Equal(1, root.GetProperty("identityConflictCount").GetInt32());
         Assert.Equal(1, root.GetProperty("ambiguousIdentityConflictCount").GetInt32());
@@ -224,11 +228,33 @@ public class UsersCommandDisabledUsersTests
     }
 
     [Fact]
+    public async Task MixedOutcomes_AmbiguousConflictIsExcludedFromDefaultCountOnce()
+    {
+        var result = WithConflict(disabled: true, mixed: true);
+        var conflict = Assert.Single(result.IdentityConflicts);
+        var ambiguous = Assert.Single(result.AmbiguousUsers);
+        result.IdentityConflicts =
+        [
+            conflict,
+            new UserMappingIdentityConflict { Source = ambiguous.Source, ConflictingCandidates = [ambiguous.Candidates.First()] }
+        ];
+
+        var (_, _, stderr) = await Run(result, OutputFormat.Text, analyzeOnly: true);
+        Assert.Contains("4 source user(s) have no mapping", stderr);
+        Assert.Contains("references to 2 source user(s) default to the importing user", stderr);
+
+        var (_, json, _) = await Run(result, OutputFormat.Json, analyzeOnly: true);
+        using var document = JsonDocument.Parse(json);
+        Assert.Equal(2, document.RootElement.GetProperty("defaultToImporterCount").GetInt32());
+    }
+
+    [Fact]
     public async Task MixedOutcomes_CountOnce_KeepAmbiguityAndMarkDomainOnlyPairs()
     {
         var result = WithConflict(disabled: true, mixed: true);
         var (exit, _, stderr) = await Run(result, OutputFormat.Text);
         Assert.Equal(ExitCodes.PartialSuccess, exit);
+        Assert.Contains("references to 3 source user(s) default to the importing user", stderr);
         Assert.Contains("4 source user(s) have no mapping", stderr);
         Assert.Contains("After identity conflicts are resolved", stderr);
         Assert.DoesNotContain("import with this mapping file as it is", stderr);
@@ -242,6 +268,7 @@ public class UsersCommandDisabledUsersTests
         using var document = JsonDocument.Parse(json);
         var root = document.RootElement;
         Assert.Equal(4, root.GetProperty("notMappedCount").GetInt32());
+        Assert.Equal(3, root.GetProperty("defaultToImporterCount").GetInt32());
         Assert.Equal(0, root.GetProperty("ambiguousIdentityConflictCount").GetInt32());
         Assert.Equal(2, root.GetProperty("unmappedCount").GetInt32());
         Assert.Equal(1, root.GetProperty("ambiguousCount").GetInt32());
@@ -283,6 +310,7 @@ public class UsersCommandDisabledUsersTests
         Assert.Contains("Cy Former (cy@contoso.com): not mapped (matches more than one target user)", stderr);
         Assert.Contains("Bob Former (bob@contoso.com) [disabled in source]", stderr);
         Assert.Contains("Dee Current (dee@contoso.com)\n", stderr.Replace("\r\n", "\n"));
+        Assert.Contains("references to 3 source user(s) default to the importing user", stderr);
         Assert.Contains("3 source user(s) have no mapping (2 unmapped, 1 ambiguous).", stderr);
         Assert.Contains("assigns their", stderr);
         Assert.Contains("to the user who runs the import.", stderr);
@@ -314,6 +342,7 @@ public class UsersCommandDisabledUsersTests
         Assert.Equal(4, root.GetProperty("sourceUserCount").GetInt32());
         Assert.Equal(3, root.GetProperty("disabledSourceUserCount").GetInt32());
         Assert.Equal(3, root.GetProperty("notMappedCount").GetInt32());
+        Assert.Equal(3, root.GetProperty("defaultToImporterCount").GetInt32());
 
         var disabled = root.GetProperty("disabledSourceUsers").EnumerateArray().ToList();
         Assert.Equal(new[] { "Ann Former", "Bob Former", "Cy Former" }, disabled.Select(d => d.GetProperty("name").GetString()));

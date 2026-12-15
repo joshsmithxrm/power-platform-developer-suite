@@ -355,6 +355,10 @@ public static class UsersCommand
 
     private static int CountDisabled(IEnumerable<UserInfo> users) => users.Count(u => u.IsDisabled);
 
+    // Conflicts need an explicit decision, even when they also appear among ambiguous matches.
+    private static int DefaultToImporterCount(UserMappingResult result)
+        => result.NotMappedCount - result.IdentityConflicts.Count;
+
     private static void OutputConsole(UserMappingResult result, bool analyzeOnly, string outputPath)
     {
         Console.Error.WriteLine();
@@ -415,7 +419,9 @@ public static class UsersCommand
             Console.Error.WriteLine(
                 $"  {result.NotMappedCount} source user(s) have no mapping ({result.UnmappedUsers.Count} unmapped, {result.AmbiguousUsers.Count} ambiguous{conflicts}).");
             Console.ResetColor();
-            if (result.NotMappedCount > result.IdentityConflicts.Count)
+            var defaultCount = DefaultToImporterCount(result);
+            Console.Error.WriteLine($"  With these settings, references to {defaultCount} source user(s) default to the importing user.");
+            if (defaultCount > 0)
             {
                 Console.Error.WriteLine(
                     "  For unmapped users with no identity conflict, the file sets useCurrentUserAsDefault=\"true\", so data import --user-mapping assigns their");
@@ -513,6 +519,7 @@ public static class UsersCommand
             matchedByDomain = result.MatchedByDomain,
             unmappedCount = result.UnmappedUsers.Count,
             notMappedCount = result.NotMappedCount,
+            defaultToImporterCount = DefaultToImporterCount(result),
             identityConflictCount = result.IdentityConflicts.Count,
             ambiguousIdentityConflictCount = result.AmbiguousIdentityConflictCount,
             identityConflicts = result.IdentityConflicts.Select(c => new
