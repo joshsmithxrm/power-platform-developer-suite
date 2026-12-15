@@ -355,7 +355,7 @@ Follow the [Extension worked example](../docs/runbooks/verification.md#extension
 | Error | Condition | Recovery |
 |-------|-----------|----------|
 | No session | Session file missing | "Run `webview-cdp launch` first" |
-| Connection failed | `connectOverCDP` fails | "VS Code may have closed. Run `launch` again" |
+| Connection failed | `connectOverCDP` fails | Leave stale state untouched and use a fresh isolated workspace. |
 | No webview frames | `contentFrame()` chain finds nothing | "Open a panel first" |
 | Selector not found | Playwright's `waitForSelector` times out | "Element not found: <selector>" |
 | Eval error | JavaScript threw an exception | Forward the error message |

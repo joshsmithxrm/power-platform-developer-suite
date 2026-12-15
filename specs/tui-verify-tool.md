@@ -381,7 +381,7 @@ node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs close
 | Error | Condition | Recovery |
 |-------|-----------|----------|
 | No session | Session file missing | "Run `tui-verify launch` first" |
-| TUI process exited | PTY process died | "Run `launch` again" |
+| TUI process exited | PTY process died | Leave stale state untouched and use a fresh isolated workspace. |
 | Row out of range | Row index >= 30 or < 0 | Report valid range |
 | Invalid key combo | Unrecognized modifier or empty combo | Report valid modifiers |
 | Wait timeout | Text not found within timeout | Report what was searched and timeout used |
@@ -390,9 +390,9 @@ node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs close
 
 ### Recovery Strategies
 
-- **Connection errors**: Run `close` then `launch` again.
+- Use `close` only with a verified, healthy daemon belonging to your session.
 - **Orphaned sessions**. Leave stale state untouched and use a fresh isolated workspace. See [session ownership](../docs/runbooks/verification.md#before-launching).
-- **TUI crash**: Daemon detects PTY exit via `terminal.onExit`. Next command gets "TUI process exited" error. Run `close` to clean up, then `launch`.
+- After a crash, inspect the private daemon log. Leave stale state untouched and use a fresh isolated workspace.
 
 ---
 

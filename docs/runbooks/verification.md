@@ -25,7 +25,8 @@ credential stores. Keep screenshots and logs private. Choose a fresh,
 absolute `TEMP` directory outside the checkout for exported evidence. The
 harnesses also create session state beside the tools. Use a disposable
 workspace you control, with no existing sessions or stale process files.
-Do not launch into, close or reuse a session whose ownership is unclear.
+Use `close` only after verifying that the daemon is healthy and belongs to
+your session. Never run it as a recovery step on stale or uncertain state.
 Both harnesses can signal a process named by a stale session file during
 `launch` or `close`. The operating system may have reused that identifier.
 If a daemon exits unexpectedly, leave its session untouched and start from
@@ -249,15 +250,17 @@ items, dialogs, error messages. Service and data changes need the checks for the
 
 ### Error recovery (TUI)
 
-- **`launch` fails or times out:** read
-  `tests/PPDS.Tui.E2eTests/tools/.tui-verify-daemon.log` first.
-  "Binary not found" means build (`--build`); "PTY exited: code=1" means a
-  wrong subcommand or missing dependency; no log file at all points at a
-  PTY dependency installation problem. Then `close` and `launch --build`.
-- **`wait` times out:** `text 0` (an error means the TUI died: `close`, then
-  `launch --build`); read several rows to see which screen you are on; read
-  the daemon log; retry with a longer timeout (`wait "text" 30000`).
-- **TUI crashed mid-session:** leave stale state untouched and start in a fresh isolated workspace.
+Only use `close` with a healthy daemon that you have verified belongs to
+your session. If the process exited, ownership is uncertain or health
+cannot be established, leave the session untouched. Use a fresh isolated
+workspace for the next launch.
+
+- After a failed launch, inspect the private daemon log in
+  `tests/PPDS.Tui.E2eTests/tools/.tui-verify-daemon.log`. Check the build,
+  subcommand and PTY dependencies before starting a new session.
+- If `wait` times out and the daemon is healthy, use `text 0` and nearby
+  rows to identify the current screen. If a read fails, stop and check
+  the log. Extend the timeout only if the expected screen is still loading.
 
 ---
 
@@ -429,11 +432,10 @@ wiring (postMessage/onMessage), HTML templates, DOM structure. Also exercise cha
 
 ### Error recovery (Extension)
 
-- **`launch` fails or hangs:** run `logs` (while the session still exists),
-  verify the session is still yours before closing it. Common causes: a session from an earlier run is
-  still alive (`close` only for owned sessions); a build failure under `--build`
-  (run `npm run ext:compile` on its own to see it); the daemon did not start
-  (check `logs --channel "PPDS"`).
+- If launch fails or hangs, inspect the build output and private log files.
+  Use `logs` or `close` only if you have verified the daemon is healthy and
+  belongs to your session. Otherwise, leave the session untouched and use
+  a fresh isolated workspace.
 
 ---
 
