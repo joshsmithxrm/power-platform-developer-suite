@@ -379,7 +379,7 @@ For dependency PRs (label `dependencies` OR author `app/dependabot` / `dependabo
 
 The gate matches both workflow and job name, so an unrelated generic `test` check cannot satisfy the rule. It evaluates only the newest matching GitHub Actions attempt, ordered by start time, workflow-run ID, run-attempt number, and job ID; an older success cannot mask a newer failure or in-progress rerun. It blocks when the required job is `SKIPPED`, failed, still pending, absent, or missing unambiguous ordering metadata. If the ecosystem cannot be determined from labels, Dependabot branch naming, or a single dependency-manifest/workflow surface, the gate also blocks rather than choosing an unrelated test.
 
-`.github/workflows/dependabot-label.yml` uses the same classifier to apply `status:needs-evaluation` to major or unclassifiable Dependabot PRs. Do not duplicate version heuristics in workflow YAML.
+`.github/workflows/dependabot-label.yml` is scheduled twice daily at 00:37 and 12:37 UTC from the default branch. It uses the same classifier to reconcile `status:needs-evaluation` on open, same-repository Dependabot PRs across base branches. Major or unclassifiable updates receive the label. Other updates lose it. Scheduling delays and missing labels have no effect on Rule 3. Do not duplicate version heuristics in workflow YAML.
 
 **No bypass marker.** A major update without relevant executable evidence is unverified — fix the cause or re-run the relevant workflow after it passes; don't wave it through.
 

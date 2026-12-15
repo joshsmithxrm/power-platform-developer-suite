@@ -4,12 +4,9 @@ BeforeAll {
     function New-TestRepo {
         <#
         .SYNOPSIS
-            Creates a temp git repo with optional worktrees and workflow state for testing.
+            Creates a temporary Git repository with optional worktrees.
         #>
-        param(
-            [string[]]$Worktrees,
-            [hashtable]$WorkflowStates  # key = worktree name, value = state hashtable
-        )
+        param([string[]]$Worktrees)
 
         $tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) "dev-test-$(Get-Random)"
         New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
@@ -28,13 +25,6 @@ BeforeAll {
             foreach ($name in $Worktrees) {
                 $wtPath = Join-Path $wtDir $name
                 git -C $tmpDir worktree add $wtPath -b "feat/$name" 2>$null | Out-Null
-
-                # Add workflow state if provided
-                if ($WorkflowStates -and $WorkflowStates.ContainsKey($name)) {
-                    $wfDir = Join-Path $wtPath '.workflow'
-                    New-Item -ItemType Directory -Path $wfDir -Force | Out-Null
-                    $WorkflowStates[$name] | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $wfDir 'state.json') -Encoding UTF8
-                }
             }
         }
 
@@ -77,10 +67,8 @@ BeforeAll {
 
 Describe "dashboard" {
     BeforeAll {
-        $script:repo = New-TestRepo -Worktrees @('alpha', 'beta', 'gamma') -WorkflowStates @{
-            'alpha' = @{ branch = 'feat/alpha'; spec = 'specs/alpha.md' }
-            'beta'  = @{ branch = 'feat/beta'; gates = @{ passed = '2026-01-01T00:00:00Z'; commit_ref = 'abc1234' }; verify = @{ cli = '2026-01-01T00:00:00Z' }; qa = @{ cli = '2026-01-01T00:00:00Z' }; review = @{ passed = '2026-01-01T00:00:00Z'; findings = 0 }; pr = @{ url = 'https://github.com/test/test/pull/1'; created = '2026-01-01T00:00:00Z' } }
-        }
+        $script:repo = New-TestRepo -Worktrees @('alpha', 'beta', 'gamma')
+        Set-Content -LiteralPath (Join-Path $script:repo '.worktrees' 'alpha' 'dirty.txt') -Value 'change'
     }
 
     AfterAll {
@@ -91,9 +79,7 @@ Describe "dashboard" {
         $output = Invoke-Dev -Root $script:repo
         $text = $output -join "`n"
 
-        # Dirty worktrees go to "attention" even if they have PRs (attention takes priority)
-        $text | Should -Match 'Needs attention'
-        $text | Should -Match 'alpha'
+        $text | Should -Match '(?s)Needs attention.*alpha\s+\?\s+1 dirty'
         $text | Should -Match 'beta'
     }
 
@@ -118,10 +104,7 @@ Describe "dashboard" {
         $output = Invoke-Dev -Root $script:repo
         $text = $output -join "`n"
 
-        # "In progress" should not appear (no running pipelines)
-        $text | Should -Not -Match 'In progress'
-        # "Ready to clean" should not appear (no merged branches)
-        $text | Should -Not -Match 'Ready to clean'
+        $text | Should -Not -Match 'PRs open|In progress|Design'
     }
 }
 
@@ -159,52 +142,239 @@ Describe "navigation" {
     }
 }
 
-Describe "status" {
+Describe 'Local dashboard' -Tag 'LocalDashboard' {
     BeforeAll {
-        $script:repo = New-TestRepo -Worktrees @('my-feature') -WorkflowStates @{
-            'my-feature' = @{
-                branch  = 'feat/my-feature'
-                started = '2026-03-26T00:00:00Z'
-                spec    = 'specs/my-feature.md'
-                gates   = @{ passed = '2026-03-26T01:00:00Z'; commit_ref = 'abc1234' }
-                verify  = @{ cli = '2026-03-26T01:10:00Z'; tui = '2026-03-26T01:15:00Z' }
+        $script:repo = Join-Path $TestDrive 'dashboard'
+        $script:trees = Join-Path $script:repo '.worktrees'
+        $script:state = Join-Path $script:trees 'feature' '.workflow'
+        foreach ($dir in @($script:state, (Join-Path $script:trees 'feature-api' '.workflow'), (Join-Path $script:trees 'case-sibling'), (Join-Path $script:trees 'pr'))) {
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        }
+        New-Item -ItemType Directory -Path (Join-Path $script:trees 'ordinary') -Force | Out-Null
+        $script:json = '{"pr":{"url":"https://example.invalid/team/project/pull/42"}}'
+        Set-Content (Join-Path $script:state 'state.json') $script:json
+        Set-Content (Join-Path $script:state 'pipeline.lock') 'stale'
+        Set-Content (Join-Path $script:trees 'feature-api' '.workflow' 'state.json') '{'
+
+        function git {
+            $tree = Split-Path $args[1] -Leaf
+            switch ($args[2]) {
+                'branch' {
+                    if ($args[3] -eq '--merged') {
+                        if ($args[4] -ne 'refs/heads/main' -or $args[5] -ne '--format=%(refname:lstrip=2)') {
+                            throw 'Expected raw branch names for local main'
+                        }
+                        return 'feat/feature-api', '(detached)'
+                    }
+                    if ($tree -eq 'case-sibling') { return 'feat/Feature-api' }
+                    if ($tree -ne 'pr') { return "feat/$tree" }
+                }
+                'rev-parse' {
+                    if ($args[3] -eq '--show-toplevel') {
+                        $common = if ($separateRepo -eq $tree) { 'separate' } else { 'shared' }
+                        if ($tree -eq 'ordinary') { return (Split-Path (Split-Path $args[1])), 'refs/heads/develop' }
+                        if ($tree -eq 'pr') { return $args[1], $common, 'HEAD' }
+                        if ($tree -eq 'case-sibling') { return $args[1], $common, 'refs/heads/feat/Feature-api' }
+                        return $args[1], $common, "refs/heads/feat/$tree"
+                    }
+                    throw "Unexpected rev-parse $args"
+                }
+                'for-each-ref' {
+                    if ($separateRepo -eq $tree) { return 'refs/remotes/origin/main other' }
+                    'refs/heads/main local'
+                    'refs/heads/origin/main shadow'
+                    'refs/tags/origin/main tag'
+                    if ($availableRef) { "refs/remotes/$availableRef base" }
+                }
+                'rev-list' {
+                    if ($args[4] -in 'HEAD..other', 'other..HEAD') { return '0' }
+                    if ($args[4] -eq 'HEAD..base') { return '2' }
+                    if ($args[4] -eq 'base..HEAD') { return '3' }
+                    throw "Unexpected comparison $args"
+                }
+                'status' { if ($tree -eq 'feature') { return ' M file.txt' } }
+                default { throw "Unexpected Git call $args" }
             }
+        }
+        function gh { $dashboardCalls.Add('gh') }
+        function Start-Process { $dashboardCalls.Add('launch') }
+    }
+
+    BeforeEach {
+        $separateRepo = $null
+        $availableRef = 'origin/main'
+        $dashboardCalls = [Collections.Generic.List[string]]::new()
+    }
+
+    It 'renders branches and dirty status without fetching PRs or writing a cache' {
+        $text = (& $script:DevScript -RepoRoot $script:repo 6>&1) -join "`n"
+        $text | Should -Match '(?s)Needs attention.*1 dirty.*feat/feature'
+        $text | Should -Match '(?s)Merged into local main.*feat/feature-api'
+        $text | Should -Match '\(detached\)'
+        $text | Should -Not -Match 'pipeline|PRs open|workflow|Ready to clean'
+        $dashboardCalls.Count | Should -Be 0
+        (Join-Path $script:repo '.workflow') | Should -Not -Exist
+        Get-Content (Join-Path $script:state 'state.json') | Should -BeExactly $script:json
+        Get-Content (Join-Path $script:state 'pipeline.lock') | Should -BeExactly 'stale'
+    }
+
+    It 'keeps distinct Git branch spellings and detached checkouts out of the merged group' {
+        $text = (& $script:DevScript -RepoRoot $script:repo 6>&1) -join "`n"
+        $groups = $text -csplit 'Other:'
+        $groups.Count | Should -Be 2
+        $groups[0] | Should -MatchExactly 'feat/feature-api'
+        $groups[1] | Should -MatchExactly 'feat/Feature-api'
+        $groups[1] | Should -MatchExactly '\(detached\)'
+    }
+
+    It 'shows Git detail for an exact name even with a longer prefix match' {
+        $text = (& $script:DevScript -RepoRoot $script:repo status feature 6>&1) -join "`n"
+        $text | Should -Match 'feat/feature\b'
+        $text | Should -Match '\+3 ahead, -2 behind'
+        $text | Should -Match '(?s)Dirty:\s+1 file'
+        $text | Should -Not -Match 'pipeline|workflow|example\.invalid'
+        $dashboardCalls.Count | Should -Be 0
+    }
+
+    It 'compares an independent checkout only with its own refs' {
+        $separateRepo = 'feature-api'
+        $text = (& $script:DevScript -RepoRoot $script:repo status feature-api 6>&1) -join ' '
+        $text | Should -Match '\+0 ahead, -0 behind origin/main'
+        $list = (& $script:DevScript -RepoRoot $script:repo 6>&1) -join ' '
+        $list | Should -Not -Match 'Merged into local main'
+        $list | Should -Match 'feature-api\s+0\s+feat/feature-api'
+    }
+
+    It 'does not invent a distance when the comparison ref is missing' {
+        $availableRef = $null
+        $text = (& $script:DevScript -RepoRoot $script:repo status feature 6>&1) -join ' '
+        $text | Should -Match 'Ahead/behind unavailable'
+        $text | Should -Not -Match 'behind main|behind origin'
+        $list = (& $script:DevScript -RepoRoot $script:repo 6>&1) -join ' '
+        $list | Should -Match 'feature\s+\?\s+1 dirty'
+    }
+
+    It 'names the actual fallback comparison ref' {
+        $availableRef = 'origin/master'
+        $text = (& $script:DevScript -RepoRoot $script:repo status feature 6>&1) -join ' '
+        $text | Should -Match '\+3 ahead, -2 behind origin/master'
+    }
+
+    It 'excludes ordinary folders from the dashboard, status, navigation and completion' {
+        $list = (& $script:DevScript -RepoRoot $script:repo 6>&1) -join ' '
+        $list | Should -Not -Match 'ordinary|develop'
+        $list | Should -Match '4 worktrees'
+        (& $script:DevScript -RepoRoot $script:repo -Completions) | Should -Not -Contain 'ordinary'
+        (& $script:DevScript -RepoRoot $script:repo status ordinary 6>&1) -join ' ' | Should -Match 'No worktree matching'
+        (& $script:DevScript -RepoRoot $script:repo ordinary 6>&1) -join ' ' | Should -Match 'No worktree matching'
+    }
+
+    It 'infers status only from a checkout that contains the current directory' {
+        $root = Join-Path $TestDrive 'implicit-status'
+        $trees = Join-Path $root '.worktrees'
+        $plain = Join-Path $trees 'ordinary'
+        $nested = Join-Path $trees 'ordinary-api' 'src'
+        $null = [IO.Directory]::CreateDirectory($plain)
+        $null = [IO.Directory]::CreateDirectory($nested)
+        Push-Location -LiteralPath $plain
+        try {
+            $text = (& $script:DevScript -RepoRoot $root status 6>&1) -join ' '
+            $text | Should -Match 'Not in a worktree'
+            $text | Should -Not -Match 'ordinary-api'
+            (& $script:DevScript -RepoRoot $root status ordinary-a 6>&1) -join ' ' | Should -Match 'feat/ordinary-api'
+            Set-Location -LiteralPath $trees
+            (& $script:DevScript -RepoRoot $root status 6>&1) -join ' ' | Should -Match 'Not in a worktree'
+            Set-Location -LiteralPath $nested
+            (& $script:DevScript -RepoRoot $root status 6>&1) -join ' ' | Should -Match 'feat/ordinary-api'
+        } finally {
+            Pop-Location
         }
     }
 
-    AfterAll {
-        Remove-TestRepo -Path $script:repo
+    It 'offers local names through the optional PowerShell profile' {
+        # Isolate the completer registration from the caller's session.
+        $profilePath = Join-Path (Split-Path $script:DevScript) 'dev-profile.ps1'
+        $profileRoot = Join-Path $TestDrive 'profile-completion'
+        foreach ($name in 'feature', 'feature-api') {
+            $null = [IO.Directory]::CreateDirectory((Join-Path $profileRoot '.worktrees' $name))
+        }
+        $session = [powershell]::Create()
+        try {
+            $null = $session.AddScript({
+                param($ProfilePath, $Root)
+                Set-Location -LiteralPath $Root
+                $global:completionRoot = $Root
+                function git {
+                    if ($args[-1] -eq 'HEAD') { return $args[1], 'common', 'refs/heads/feature' }
+                    if ($args[-1] -eq '--show-toplevel') { return $global:completionRoot }
+                    if ($args[-1] -eq '--git-common-dir') { return (Join-Path $global:completionRoot '.git') }
+                    throw "Unexpected Git call $args"
+                }
+                . $ProfilePath
+                $trees = Join-Path $Root '.worktrees'
+                $null = [IO.Directory]::CreateDirectory((Join-Path $trees 'team[1]'))
+                $null = [IO.Directory]::CreateDirectory((Join-Path $trees 'team1'))
+                foreach ($inputLine in 'dev feat', 'dev status feat', 'dev sta', 'dev pr') {
+                    $matches = (TabExpansion2 $inputLine $inputLine.Length).CompletionMatches
+                    ($matches | ForEach-Object CompletionText | Sort-Object) -join ','
+                }
+                try {
+                    dev 'team[1]'
+                    Split-Path -Leaf $PWD.Path
+                } finally {
+                    Set-Location -LiteralPath $Root
+                }
+            }).AddArgument($profilePath).AddArgument($profileRoot)
+            $result = @($session.Invoke())
+            $session.HadErrors | Should -BeFalse
+            $result.Count | Should -Be 5
+            $result[0] | Should -BeExactly 'feature,feature-api'
+            $result[1] | Should -BeExactly 'feature,feature-api'
+            $result[2] | Should -BeExactly 'status'
+            $result[3] | Should -BeNullOrEmpty
+            $result[4] | Should -BeExactly 'team[1]'
+        } finally {
+            $session.Dispose()
+        }
     }
 
-    It "shows full workflow detail" {
-        $output = Invoke-Dev -Root $script:repo -Arguments @('status', 'my-feature')
-        $text = $output -join "`n"
-
-        $text | Should -Match 'my-feature'
-        $text | Should -Match 'gates'
-        $text | Should -Match 'verify'
-        $text | Should -Match 'qa.*not completed'
-        $text | Should -Match 'review.*not completed'
-        $text | Should -Match 'Pipeline.*not running'
+    It 'ignores malformed personal state' {
+        $text = (& $script:DevScript -RepoRoot $script:repo status feature-api 6>&1) -join "`n"
+        $text | Should -Match 'clean'
+        $text | Should -Not -Match 'Warning|workflow|pipeline'
+        Get-Content (Join-Path $script:trees 'feature-api' '.workflow' 'state.json') | Should -BeExactly '{'
     }
-}
 
-Describe "pipeline" {
-    It "detects dead pipeline" {
-        $repo = New-TestRepo -Worktrees @('stuck')
+    It 'retires pr without launching a URL or navigating to a directory named pr' {
+        { & $script:DevScript -RepoRoot $script:repo pr feature } | Should -Throw '*gh pr view --web*'
+        $dashboardCalls.Count | Should -Be 0
+    }
 
-        # Create a lock file with a dead PID
-        $wfDir = Join-Path $repo '.worktrees' 'stuck' '.workflow'
-        New-Item -ItemType Directory -Path $wfDir -Force | Out-Null
-        '99999' | Set-Content (Join-Path $wfDir 'pipeline.lock') -Encoding UTF8
+    It 'omits the retired command from help and completion' {
+        $text = (& $script:DevScript -RepoRoot $script:repo help 6>&1) -join "`n"
+        $text | Should -Not -Match 'dev pr\b|workflow|pipeline'
+        & $script:DevScript -RepoRoot $script:repo -Completions | Should -Not -Contain 'pr'
+    }
+    It 'keeps prefix navigation, ambiguity diagnostics and completion' {
+        (& $script:DevScript -RepoRoot $script:repo feature-a) | Should -Be (Join-Path $script:trees 'feature-api')
+        $text = (& $script:DevScript -RepoRoot $script:repo feat 6>&1) -join "`n"
+        $text | Should -Match 'Ambiguous'
+        $commands = & $script:DevScript -RepoRoot $script:repo -Completions
+        foreach ($entry in 'feature', 'feature-api', 'status', 'clean', 'help', 'up', 'down', 'shell', 'sync') {
+            $commands | Should -Contain $entry
+        }
+    }
 
-        $output = Invoke-Dev -Root $repo
-        $text = $output -join "`n"
+    It 'retains the Git fallback without worktrees' {
+        $text = (& $script:DevScript -RepoRoot $TestDrive 6>&1) -join "`n"
+        $text | Should -Match '\+3 ahead of origin/main'
+        $dashboardCalls.Count | Should -Be 0
+    }
 
-        $text | Should -Match 'Needs attention'
-        $text | Should -Match 'stuck'
-
-        Remove-TestRepo -Path $repo
+    It 'preserves rejection of retired container commands' {
+        foreach ($command in 'reset', 'push') {
+            { & $script:DevScript -RepoRoot $script:repo $command } | Should -Throw '*shortcut was retired*'
+        }
     }
 }
 
