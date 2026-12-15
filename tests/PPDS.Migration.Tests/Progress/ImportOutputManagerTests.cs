@@ -26,6 +26,20 @@ public sealed class ImportOutputManagerTests : IDisposable
         return reader.ReadToEnd();
     }
 
+    [Theory]
+    [InlineData(".")]
+    [InlineData("..")]
+    public async Task DotSegmentBase_SuffixesBeforeResolvingEachDestination(string segment)
+    {
+        var parent = Directory.CreateDirectory(Path.Combine(_directory, "parent", "child")).FullName;
+        await using var output = new ImportOutputManager(Path.Combine(parent, segment));
+        output.LogProgress("in the selected directory");
+        await output.WriteSummaryAsync(new ImportResult { Success = true }, null, null);
+        var expected = new[] { output.ErrorsPath, output.ProgressPath, output.SummaryPath };
+        Assert.All(expected, path => Assert.Equal(parent, Path.GetDirectoryName(path)));
+        Assert.Equal(expected.Order(), Directory.GetFiles(_directory, "*", SearchOption.AllDirectories).Order());
+    }
+
     [Fact]
     public void RelativeBase_PreservesPublicPathsAndWritesToTheSelectedDirectory()
     {

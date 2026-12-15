@@ -61,6 +61,10 @@ var importResult = await importer.ImportAsync("data.zip");
 - Deferred field processing: import records first with null lookups, then update
 - No manual intervention required
 
+### Import reports
+
+Give `ImportOutputManager` a fresh base path for each run and dispose it after writing the summary. The constructor resolves the output destinations. The first log or summary call creates the streams. Existing files are preserved. Handle I/O failures during logging, summary writing and disposal. An incomplete report can accompany a completed write, so check the target before retrying.
+
 ### CMT Compatibility
 - Reads CMT schema.xml format
 - Produces CMT-compatible data.zip

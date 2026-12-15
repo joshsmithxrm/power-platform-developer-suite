@@ -27,16 +27,15 @@ namespace PPDS.Migration.Progress
     /// Uses lock-based synchronization for file writes.
     /// </para>
     /// <para>
-    /// Errors and progress are flushed immediately to disk, ensuring no data loss on cancellation.
+    /// Errors and progress are flushed after each entry. An interrupted import may have no summary.
     /// </para>
     /// </remarks>
     public sealed class ImportOutputManager : IAsyncDisposable, IDisposable
     {
         private readonly string _basePath;
-        private readonly string _absoluteBasePath;
-        private string ErrorFile => _absoluteBasePath + ".errors.jsonl";
-        private string ProgressFile => _absoluteBasePath + ".progress.log";
-        private string SummaryFile => _absoluteBasePath + ".summary.json";
+        private string ErrorFile { get; }
+        private string ProgressFile { get; }
+        private string SummaryFile { get; }
         private readonly Lazy<(StreamWriter Errors, StreamWriter Progress)> _streams;
         private readonly object _errorLock = new();
         private readonly object _progressLock = new();
@@ -74,10 +73,19 @@ namespace PPDS.Migration.Progress
             ArgumentNullException.ThrowIfNull(basePath);
             // Keep the public spelling, but resolve the destination before deferred creation.
             _basePath = basePath;
-            _absoluteBasePath = Path.GetFullPath(basePath);
-            if (OperatingSystem.IsWindows() && _absoluteBasePath[Path.GetPathRoot(_absoluteBasePath)!.Length..].Contains(':'))
+            var directory = Environment.CurrentDirectory;
+            ErrorFile = Resolve(ErrorsPath);
+            ProgressFile = Resolve(ProgressPath);
+            SummaryFile = Resolve(SummaryPath);
+
+            string Resolve(string path)
             {
-                throw new IOException("Choose a report base path without an alternate data stream.");
+                var full = Path.GetFullPath(path, directory);
+                if (OperatingSystem.IsWindows() && full[Path.GetPathRoot(full)!.Length..].Contains(':'))
+                {
+                    throw new IOException("Choose a report base path without an alternate data stream.");
+                }
+                return full;
             }
 
             _startTime = DateTime.UtcNow;

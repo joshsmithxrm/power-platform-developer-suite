@@ -226,6 +226,15 @@ public static class ImportCommand
         }
     }
 
+    internal static ImportOutputManager CreateReportOutput(FileInfo report)
+    {
+        // Remove only the final extension. Append the report suffixes before resolving
+        // the resulting file names, even when the base ends in a dot.
+        var path = report.FullName;
+        var extension = Path.GetExtension(path);
+        return new ImportOutputManager(path[..^extension.Length]);
+    }
+
     // The importer finishes before the summary and streams are flushed. Hold its terminal
     // event so observers cannot treat a failed report as a successful command.
     internal sealed class ReportCompletion(IProgressReporter progress) : IProgressReporter
@@ -353,17 +362,9 @@ public static class ImportCommand
 
             // Create streaming output manager if error report path specified
             ImportOutputManager? outputManager = null;
-            var basePath = errorReport?.FullName;
-            if (basePath != null)
+            if (errorReport != null)
             {
-                // Remove extension if provided (e.g., .json) to use as base path
-                var extension = Path.GetExtension(basePath);
-                if (!string.IsNullOrEmpty(extension))
-                {
-                    basePath = basePath[..^extension.Length];
-                }
-
-                outputManager = new ImportOutputManager(basePath);
+                outputManager = CreateReportOutput(errorReport);
 
                 progressReporter.Report(new ProgressEventArgs
                 {

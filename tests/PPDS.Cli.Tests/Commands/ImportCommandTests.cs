@@ -117,6 +117,33 @@ public class ImportCommandTests : IDisposable
         Assert.DoesNotContain("private-output-path", log.ToString());
     }
 
+    [Theory]
+    [InlineData("..json", ".")]
+    [InlineData("run..json", "run.")]
+    [InlineData("run.012.json", "run.012")]
+    [InlineData("run", "run")]
+    public void ReportNames_UseTheSelectedDirectoryAndRemoveOnlyOneExtension(string name, string expectedBase)
+    {
+        var root = Directory.CreateTempSubdirectory("ppds-report-test-");
+        try
+        {
+            var selected = root.CreateSubdirectory("reports");
+            using var output = ImportCommand.CreateReportOutput(new FileInfo(Path.Combine(selected.FullName, name)));
+            output.LogProgress("started");
+            var expected = Path.Combine(selected.FullName, expectedBase);
+            Assert.Equal(expected + ".errors.jsonl", output.ErrorsPath);
+            Assert.Equal(expected + ".progress.log", output.ProgressPath);
+            Assert.Equal(expected + ".summary.json", output.SummaryPath);
+            Assert.True(File.Exists(output.ErrorsPath));
+            Assert.True(File.Exists(output.ProgressPath));
+            Assert.Empty(root.GetFiles());
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
     #region Command Structure Tests
 
     [Fact]
