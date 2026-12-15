@@ -180,6 +180,12 @@ namespace PPDS.Migration.Import
             var targetFieldMetadata = await ValidateSchemaAndHandleMissingColumnsAsync(
                 data, options, progress, warnings, cancellationToken).ConfigureAwait(false);
 
+            if (options.UserMappings?.IdentityConflicts.Count > 0)
+            {
+                options = await IdentityConflictGuard.ResolveAsync(data, plan, options, targetFieldMetadata,
+                    _schemaValidator, _recordFilters, _connectionPool, cancellationToken).ConfigureAwait(false);
+            }
+
             // Create shared import context for phase processors
             var context = new ImportContext(data, plan, options, idMappings, targetFieldMetadata, progress)
             {
@@ -1380,6 +1386,16 @@ namespace PPDS.Migration.Import
                 if (options.UserMappings.TryGetMappedUserId(er.Id, out var mappedUserId))
                 {
                     return new EntityReference(er.LogicalName, mappedUserId);
+                }
+
+                if (options.UserMappings.IdentityConflicts.TryGetValue(er.Id, out var acknowledged))
+                {
+                    if (!acknowledged || !options.AcknowledgedUserId.HasValue)
+                    {
+                        throw new InvalidOperationException($"Unresolved identity conflict for source user {er.Id}.");
+                    }
+
+                    return new EntityReference(EntityNames.SystemUser, options.AcknowledgedUserId.Value);
                 }
 
                 // No explicit mapping found - check for current user fallback
