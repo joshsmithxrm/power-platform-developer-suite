@@ -56,7 +56,8 @@ public interface IWebResourceService
     /// <returns>
     /// The content, with <see cref="WebResourceContent.Content"/> null when the resource has none; null only when
     /// the web resource does not exist: no row on the published path; on the unpublished path Dataverse's "does not
-    /// exist" fault (also when wrapped as an inner exception), or a successful reply that carries no entity.
+    /// exist" fault on the requested read (including a neutral SDK wrapper), or a successful reply
+    /// that carries no entity. A failure acquiring or releasing the client does not establish absence.
     /// </returns>
     /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
     /// Thrown when the read fails with a Dataverse or connection failure, with <c>Connection.Throttled</c>,

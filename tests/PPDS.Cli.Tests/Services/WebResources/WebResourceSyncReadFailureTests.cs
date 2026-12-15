@@ -121,6 +121,24 @@ public sealed class WebResourceSyncReadFailureTests : IDisposable
     }
 
     [Fact]
+    public async Task Push_TimedOutConflictReadWithInnerFault_DoesNotWriteOrReportADeletion()
+    {
+        await PullThenEditAsync();
+        _modifiedOnReadFailure = new InvalidOperationException("Read failed",
+            new TimeoutException("Timed out", WebResourceContentReadFailureTests.DoesNotExist()));
+
+        var result = await _sync.PushAsync(PushOpts(overwriteConflicts: false), null);
+
+        var error = Assert.Single(result.Errors);
+        Assert.Equal(Name, error.Name);
+        Assert.Contains("timed out", error.Error);
+        Assert.Contains("the modified time of the web resource", error.Error);
+        Assert.Empty(result.Pushed);
+        Assert.Empty(result.Conflicts);
+        VerifyNoWrite();
+    }
+
+    [Fact]
     public async Task Push_ResourceGoneFromServer_IsAConflict_NotACreate()
     {
         await PullThenEditAsync();

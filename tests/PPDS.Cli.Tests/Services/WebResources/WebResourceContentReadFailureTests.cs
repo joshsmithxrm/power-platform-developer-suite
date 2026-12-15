@@ -152,6 +152,111 @@ public sealed class WebResourceContentReadFailureTests
         Assert.False(denied.RequiresReauthentication);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ClientAcquisitionCannotEstablishAResourceIsMissing(bool published)
+    {
+        _pool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(DoesNotExist());
+
+        var failure = await Assert.ThrowsAnyAsync<PpdsException>(() => CreateService().GetContentAsync(Id, published));
+
+        Assert.Equal(ErrorCodes.External.ServiceUnavailable, failure.ErrorCode);
+        Assert.Empty(_client.Invocations);
+    }
+
+    [Fact]
+    public async Task ClientDisposalCannotReplaceASuccessfulReadWithNotFound()
+    {
+        _client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection([new Entity("webresource", Id)]));
+        _client.Setup(c => c.DisposeAsync()).ThrowsAsync(DoesNotExist());
+
+        var failure = await Assert.ThrowsAnyAsync<PpdsException>(() => CreateService().GetContentAsync(Id, published: true));
+
+        Assert.Equal(ErrorCodes.External.ServiceUnavailable, failure.ErrorCode);
+        _client.Verify(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CancellationWithAnInnerFaultDoesNotMeanMissing(bool requested)
+    {
+        using var cts = new CancellationTokenSource();
+        _client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                if (requested) cts.Cancel();
+                var failure = new OperationCanceledException("Read cancelled", DoesNotExist(), cts.Token);
+                return Task.FromException<OrganizationResponse>(failure);
+            });
+
+        Task<WebResourceContent?> Read() => CreateService().GetContentAsync(Id, published: false, cts.Token);
+        if (requested)
+        {
+            var cancellation = await Assert.ThrowsAnyAsync<OperationCanceledException>(Read);
+            Assert.Equal(cts.Token, cancellation.CancellationToken);
+        }
+        else
+        {
+            var failure = await Assert.ThrowsAnyAsync<PpdsException>(Read);
+            Assert.Equal(ErrorCodes.Connection.Timeout, failure.ErrorCode);
+        }
+    }
+
+    [Fact]
+    public async Task AlreadyClassifiedReadFailureIsPreservedEvenWhenItsCauseIsMissing()
+    {
+        var expected = new PpdsException(ErrorCodes.Connection.Failed, "Connection unavailable", DoesNotExist());
+        _client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(expected);
+
+        var actual = await Assert.ThrowsAnyAsync<PpdsException>(() => CreateService().GetContentAsync(Id));
+
+        Assert.Same(expected, actual);
+    }
+
+    [Fact]
+    public async Task SeveralFailuresCannotBeReducedToAMissingResource()
+    {
+        var failures = new AggregateException(DoesNotExist(), new TimeoutException());
+        _client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(failures);
+
+        var actual = await Assert.ThrowsAsync<AggregateException>(() => CreateService().GetContentAsync(Id));
+
+        Assert.Same(failures, actual);
+    }
+
+    [Fact]
+    public async Task WrappedCallerCancellationPreservesTheOriginalToken()
+    {
+        using var cts = new CancellationTokenSource();
+        _client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                cts.Cancel();
+                return Task.FromException<OrganizationResponse>(
+                    new InvalidOperationException("Read cancelled", new OperationCanceledException(cts.Token)));
+            });
+
+        var failure = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => CreateService().GetContentAsync(Id, cancellationToken: cts.Token));
+
+        Assert.Equal(cts.Token, failure.CancellationToken);
+    }
+
+    [Fact]
+    public async Task SingleWrappedMissingFaultIsStillRecognized()
+    {
+        _client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new AggregateException(new System.Reflection.TargetInvocationException(DoesNotExist())));
+
+        Assert.Null(await CreateService().GetContentAsync(Id));
+    }
+
     [Fact]
     public async Task Unpublished_DoesNotExistFault_IsTheOnlyFailureReturnedAsNull()
     {

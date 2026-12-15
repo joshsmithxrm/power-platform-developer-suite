@@ -66,6 +66,36 @@ public sealed class GetCommandReadFailureTests
     }
 
     [Fact]
+    public async Task GetUnpublished_TimeoutWithInnerFault_ReportsTimeout()
+    {
+        var client = ClientWithOneResource();
+        client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("Read timed out", WebResourceContentReadFailureTests.DoesNotExist()));
+
+        var (exit, stdout, _) = await RunAsync(client, CommandLine(Name, unpublished: true));
+
+        Assert.Equal(ExitCodes.ConnectionError, exit);
+        Assert.Equal(ErrorCodes.Connection.Timeout, ErrorCode(stdout));
+    }
+
+    [Theory]
+    [InlineData("timeout", ErrorCodes.Connection.Timeout, ExitCodes.ConnectionError)]
+    [InlineData("throttled: number of requests", ErrorCodes.Connection.Throttled, ExitCodes.ConnectionError)]
+    [InlineData("other Dataverse fault", ErrorCodes.External.ServiceUnavailable, ExitCodes.Failure)]
+    public async Task Get_LookupFailureThroughAnSdkWrapper_ReportsTheCause(string kind, string code, int expected)
+    {
+        var cause = WebResourceContentReadFailureTests.Make(kind);
+        var client = ClientWithLookup(() => Task.FromException<EntityCollection>(
+            new InvalidOperationException("The request failed.", new Exception("wrapper", cause))));
+
+        var (exit, stdout, _) = await RunAsync(client, CommandLine(Name, unpublished: false));
+
+        Assert.Equal(expected, exit);
+        Assert.Equal(code, ErrorCode(stdout));
+        VerifyOnlyTheLookupRan(client);
+    }
+
+    [Fact]
     public async Task GetUnpublished_DoesNotExist_IsWebResourceNotFound()
     {
         var client = ClientWithOneResource();

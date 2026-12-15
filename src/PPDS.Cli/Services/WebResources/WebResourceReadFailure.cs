@@ -33,21 +33,23 @@ internal static class WebResourceReadFailure
     /// </summary>
     internal const int PrivilegeDeniedErrorCode = unchecked((int)0x80040220);
 
-    /// <summary>
-    /// True only when Dataverse answered that the record does not exist: the fault itself, or the fault wrapped as an
-    /// inner exception by the SDK.
-    /// </summary>
+    /// <summary>Only the resource request itself can establish absence.</summary>
     internal static bool IsDoesNotExist(Exception ex)
+        => ReadCause(ex) is FaultException<OrganizationServiceFault> { Detail.ErrorCode: ObjectDoesNotExistErrorCode };
+
+    // A neutral SDK wrapper may hide the actual response. A timeout, cancellation,
+    // connection failure or already classified error is itself an outcome, even if
+    // its exception history includes an older "does not exist" fault.
+    private static Exception ReadCause(Exception ex)
     {
-        for (var current = ex; current is not null; current = current.InnerException)
+        while (ex.InnerException is { } inner &&
+               (ex.GetType() == typeof(Exception) || ex.GetType() == typeof(InvalidOperationException) ||
+                ex is System.Reflection.TargetInvocationException or AggregateException { InnerExceptions.Count: 1 }))
         {
-            if (current is FaultException<OrganizationServiceFault> { Detail.ErrorCode: ObjectDoesNotExistErrorCode })
-            {
-                return true;
-            }
+            ex = inner;
         }
 
-        return false;
+        return ex;
     }
 
     private static bool IsTooManyRequests(Exception ex)
@@ -55,22 +57,19 @@ internal static class WebResourceReadFailure
            || ex.InnerException is HttpRequestException { StatusCode: System.Net.HttpStatusCode.TooManyRequests };
 
     /// <summary>
-    /// The <see cref="PpdsException"/> to throw for a failed read, or null when <paramref name="ex"/> should
-    /// propagate unchanged (a cancellation the caller asked for, an exception that already carries a PPDS code,
-    /// or a failure that is not a Dataverse or connection failure).
+    /// Returns the classified read failure or null to propagate the original exception unchanged.
     /// </summary>
     /// <param name="ex">The exception the read threw.</param>
     /// <param name="what">What was being read, for the message, for example "the unpublished content of the web resource".</param>
     /// <param name="cancellationToken">The caller's token: a cancellation it requested stays a cancellation.</param>
-    internal static PpdsException? Translate(Exception ex, string what, CancellationToken cancellationToken)
+    internal static Exception? Translate(Exception ex, string what, CancellationToken cancellationToken)
     {
-        switch (ex)
+        var cause = ReadCause(ex);
+        switch (cause)
         {
             case PpdsException:
-                return null;
-
             case OperationCanceledException when cancellationToken.IsCancellationRequested:
-                return null;
+                return ReferenceEquals(cause, ex) ? null : cause;
 
             // Cancelled without the caller asking: the HTTP request or the pool wait timed out.
             case OperationCanceledException:
@@ -81,7 +80,7 @@ internal static class WebResourceReadFailure
             case ServiceProtectionException:
             case FaultException<OrganizationServiceFault> throttled
                 when ServiceProtectionException.IsServiceProtectionError(throttled.Detail.ErrorCode):
-            case var _ when IsTooManyRequests(ex):
+            case var _ when IsTooManyRequests(cause):
                 return new PpdsException(ErrorCodes.Connection.Throttled,
                     $"Dataverse is limiting requests (service protection), so {what} could not be read. Wait and try again.", ex);
 
@@ -94,8 +93,8 @@ internal static class WebResourceReadFailure
             case DataverseAuthenticationException:
                 return Denied(what, ex);
 
-            case var _ when AuthenticationErrorDetector.IsAuthenticationFailure(ex):
-                return AuthenticationErrorDetector.RequiresReauthentication(ex) ? Expired(what, ex) : Denied(what, ex);
+            case var _ when AuthenticationErrorDetector.IsAuthenticationFailure(cause):
+                return AuthenticationErrorDetector.RequiresReauthentication(cause) ? Expired(what, ex) : Denied(what, ex);
 
             // Any other fault: Dataverse answered, but with an error this class does not classify.
             case FaultException:
@@ -106,7 +105,7 @@ internal static class WebResourceReadFailure
             case HttpRequestException:
             case SocketException:
             case CommunicationException:
-            case var _ when ex.InnerException is HttpRequestException or SocketException:
+            case var _ when cause.InnerException is HttpRequestException or SocketException:
                 return new PpdsException(ErrorCodes.Connection.Failed,
                     $"Could not reach Dataverse, so {what} could not be read. Check the connection and try again.", ex);
 

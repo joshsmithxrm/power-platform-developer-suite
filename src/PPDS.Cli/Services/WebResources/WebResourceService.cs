@@ -320,31 +320,35 @@ public class WebResourceService : IWebResourceService
         {
             await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
 
-            if (published)
+            // Only the resource request can tell us that this ID is absent. Acquiring or
+            // releasing the client can fail independently of the requested resource.
+            try
             {
-                // Standard retrieve returns published content; no row means the resource does not exist.
-                var query = new QueryExpression(WebResource.EntityLogicalName)
+                if (published)
                 {
-                    ColumnSet = contentColumns,
-                    TopCount = 1
-                };
-                query.Criteria.AddCondition(WebResource.Fields.WebResourceId, ConditionOperator.Equal, id);
+                    // Standard retrieve returns published content; no row means the resource does not exist.
+                    var query = new QueryExpression(WebResource.EntityLogicalName)
+                    {
+                        ColumnSet = contentColumns,
+                        TopCount = 1
+                    };
+                    query.Criteria.AddCondition(WebResource.Fields.WebResourceId, ConditionOperator.Equal, id);
 
-                var results = await client.RetrieveMultipleAsync(query, cancellationToken);
-                entity = results.Entities.FirstOrDefault();
+                    var results = await client.RetrieveMultipleAsync(query, cancellationToken);
+                    entity = results.Entities.FirstOrDefault();
+                }
+                else
+                {
+                    // RetrieveUnpublished returns latest saved (unpublished) content
+                    entity = await client.RetrieveUnpublishedAsync(
+                        WebResource.EntityLogicalName, id, contentColumns, cancellationToken);
+                }
             }
-            else
+            catch (Exception ex) when (WebResourceReadFailure.IsDoesNotExist(ex))
             {
-                // RetrieveUnpublished returns latest saved (unpublished) content
-                entity = await client.RetrieveUnpublishedAsync(
-                    WebResource.EntityLogicalName, id, contentColumns, cancellationToken);
+                _logger.LogDebug("Web resource {Id} does not exist", id);
+                return null;
             }
-        }
-        catch (Exception ex) when (WebResourceReadFailure.IsDoesNotExist(ex))
-        {
-            // Only Dataverse's "does not exist" answer means not found (#2010); every other failure is reported as itself.
-            _logger.LogDebug("Web resource {Id} does not exist", id);
-            return null;
         }
         catch (Exception ex) when (WebResourceReadFailure.Translate(ex, what, cancellationToken) is { } failure)
         {
