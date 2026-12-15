@@ -57,6 +57,8 @@ public sealed class WebResourceContentReadFailureTests
         { "throttled: concurrent requests", ErrorCodes.Connection.Throttled },
         { "throttled: pool gave up waiting", ErrorCodes.Connection.Throttled },
         { "throttled: HTTP 429", ErrorCodes.Connection.Throttled },
+        { "HTTP 401", ErrorCodes.Auth.Expired },
+        { "HTTP 403", ErrorCodes.Auth.InsufficientPermissions },
         { "missing privilege (PrivilegeDenied fault)", ErrorCodes.Auth.InsufficientPermissions },
         { "missing privilege (pooled client)", ErrorCodes.Auth.InsufficientPermissions },
         { "missing privilege (raw fault)", ErrorCodes.Auth.InsufficientPermissions },
@@ -79,6 +81,8 @@ public sealed class WebResourceContentReadFailureTests
         "throttled: pool gave up waiting" => new ServiceProtectionException("All connections throttled."),
         "throttled: HTTP 429" => new HttpRequestException("Response status code does not indicate success: 429 (Too Many Requests).",
             null, System.Net.HttpStatusCode.TooManyRequests),
+        "HTTP 401" => new HttpRequestException("Request failed.", null, System.Net.HttpStatusCode.Unauthorized),
+        "HTTP 403" => new HttpRequestException("Access denied", null, System.Net.HttpStatusCode.Forbidden),
         // Dataverse's PrivilegeDenied (0x80040220); the shared authentication detector does not list it.
         "missing privilege (PrivilegeDenied fault)" => Fault(unchecked((int)0x80040220),
             "Principal user (Id=00000000-0000-0000-0000-000000000000, type=8) is missing prvReadWebResource privilege"),
@@ -280,15 +284,28 @@ public sealed class WebResourceContentReadFailureTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Unpublished_SuccessfulReplyWithNoEntity_IsReadAsDoesNotExist(bool entityKeyPresent)
+    public async Task Unpublished_IncompleteReply_IsAServiceError(bool entityKeyPresent)
     {
-        // Documented on IWebResourceService.GetContentAsync: Dataverse is not expected to send this.
         var response = new RetrieveUnpublishedResponse();
         if (entityKeyPresent) response.Results["Entity"] = null;
         _client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(response);
 
-        Assert.Null(await CreateService().GetContentAsync(Id, published: false));
+        var error = await Assert.ThrowsAsync<PpdsException>(() => CreateService().GetContentAsync(Id, published: false));
+        Assert.Equal(ErrorCodes.External.ServiceUnavailable, error.ErrorCode);
+        Assert.DoesNotContain(Id.ToString(), error.Message);
+    }
+
+    [Theory]
+    [InlineData("HTTP 401", true)]
+    [InlineData("HTTP 403", false)]
+    public async Task Unpublished_WrappedHttpStatus_DeterminesWhetherToSignInAgain(string kind, bool signIn)
+    {
+        _client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("Read failed.", Make(kind)));
+
+        var error = await Assert.ThrowsAsync<PpdsAuthException>(() => CreateService().GetContentAsync(Id));
+        Assert.Equal(signIn, error.RequiresReauthentication);
     }
 
     [Fact]

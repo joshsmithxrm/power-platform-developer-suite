@@ -84,9 +84,11 @@ internal static class WebResourceReadFailure
                 return new PpdsException(ErrorCodes.Connection.Throttled,
                     $"Dataverse is limiting requests (service protection), so {what} could not be read. Wait and try again.", ex);
 
+            case HttpRequestException { StatusCode: System.Net.HttpStatusCode.Forbidden }:
             case FaultException<OrganizationServiceFault> { Detail.ErrorCode: PrivilegeDeniedErrorCode }:
                 return Denied(what, ex);
 
+            case HttpRequestException { StatusCode: System.Net.HttpStatusCode.Unauthorized }:
             case DataverseAuthenticationException { RequiresReauthentication: true }:
                 return Expired(what, ex);
 

@@ -341,7 +341,9 @@ public class WebResourceService : IWebResourceService
                 {
                     // RetrieveUnpublished returns latest saved (unpublished) content
                     entity = await client.RetrieveUnpublishedAsync(
-                        WebResource.EntityLogicalName, id, contentColumns, cancellationToken);
+                        WebResource.EntityLogicalName, id, contentColumns, cancellationToken)
+                        ?? throw new PpdsException(ErrorCodes.External.ServiceUnavailable,
+                            "Dataverse returned an incomplete reply for the unpublished web resource. Retry the read.");
                 }
             }
             catch (Exception ex) when (WebResourceReadFailure.IsDoesNotExist(ex))
@@ -356,8 +358,7 @@ public class WebResourceService : IWebResourceService
             throw failure;
         }
 
-        // No row on the published path; on the unpublished path a successful reply with no entity, which Dataverse is
-        // not expected to send, is also read as "does not exist" (documented on IWebResourceService.GetContentAsync).
+        // An empty published query establishes absence. An incomplete draft reply cannot.
         if (entity is null)
         {
             return null;

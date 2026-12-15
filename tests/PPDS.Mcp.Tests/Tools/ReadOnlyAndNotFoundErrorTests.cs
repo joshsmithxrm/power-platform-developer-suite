@@ -316,6 +316,8 @@ public sealed class ReadOnlyAndNotFoundErrorTests
         { "throttled", ErrorCodes.Connection.Throttled },
         { "privilege", ErrorCodes.Auth.InsufficientPermissions },
         { "privilege denied", ErrorCodes.Auth.InsufficientPermissions },
+        { "HTTP 401", ErrorCodes.Auth.Expired },
+        { "HTTP 403", ErrorCodes.Auth.InsufficientPermissions },
         { "expired", ErrorCodes.Auth.Expired },
         { "connection", ErrorCodes.Connection.Failed },
         { "other fault", ErrorCodes.External.ServiceUnavailable },
@@ -335,6 +337,8 @@ public sealed class ReadOnlyAndNotFoundErrorTests
             "privilege denied" => new FaultException<OrganizationServiceFault>(
                 new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040220), Message = "Principal user is missing prvReadWebResource privilege" }, "denied"),
             "expired" => new PPDS.Dataverse.Resilience.DataverseAuthenticationException("Your session has expired.", requiresReauthentication: true),
+            "HTTP 401" => new HttpRequestException("Request failed.", null, System.Net.HttpStatusCode.Unauthorized),
+            "HTTP 403" => new HttpRequestException("Access denied", null, System.Net.HttpStatusCode.Forbidden),
             "connection" => new HttpRequestException("No such host is known."),
             "other fault" => new FaultException<OrganizationServiceFault>(
                 new OrganizationServiceFault { ErrorCode = -2147220891, Message = "Generic SQL error." }, "sql"),
@@ -348,6 +352,20 @@ public sealed class ReadOnlyAndNotFoundErrorTests
             () => new WebResourcesGetTool(fixture.Context).ExecuteAsync(WebResourceId));
 
         Assert.Equal(expectedCode, Parse(ex).Code);
+    }
+
+    [Fact]
+    public async Task WebResourcesGet_Unpublished_IncompleteReply_ReportsAServiceError()
+    {
+        var client = new Mock<IPooledClient>(MockBehavior.Loose);
+        client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Microsoft.Crm.Sdk.Messages.RetrieveUnpublishedResponse());
+        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(RealWebResourceService(client)));
+
+        var ex = await Assert.ThrowsAsync<McpException>(
+            () => new WebResourcesGetTool(fixture.Context).ExecuteAsync(WebResourceId));
+
+        Assert.Equal(ErrorCodes.External.ServiceUnavailable, Parse(ex).Code);
     }
 
     [Fact]

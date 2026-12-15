@@ -95,6 +95,21 @@ public sealed class WebResourceSyncReadFailureTests : IDisposable
     }
 
     [Fact]
+    public async Task Pull_IncompleteDraftReply_IsAnError_AndCreatesNoLocalFile()
+    {
+        _client.Setup(c => c.ExecuteAsync(It.IsAny<RetrieveUnpublishedRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RetrieveUnpublishedResponse());
+
+        var result = await _sync.PullAsync(PullOpts(), null);
+
+        Assert.Equal(Name, Assert.Single(result.Errors).Name);
+        Assert.Empty(result.Skipped);
+        Assert.Empty(result.Pulled);
+        Assert.False(File.Exists(LocalFile));
+        VerifyNoWrite();
+    }
+
+    [Fact]
     public async Task Pull_ResourceDeletedBeforeItsRead_IsSkipped_NotAnError()
     {
         _contentReadFailure = WebResourceContentReadFailureTests.DoesNotExist();

@@ -39,6 +39,8 @@ public sealed class GetCommandReadFailureTests
         { "throttled: number of requests", ErrorCodes.Connection.Throttled, ExitCodes.ConnectionError },
         { "throttled: pool gave up waiting", ErrorCodes.Connection.Throttled, ExitCodes.ConnectionError },
         { "throttled: HTTP 429", ErrorCodes.Connection.Throttled, ExitCodes.ConnectionError },
+        { "HTTP 401", ErrorCodes.Auth.Expired, ExitCodes.AuthError },
+        { "HTTP 403", ErrorCodes.Auth.InsufficientPermissions, ExitCodes.AuthError },
         { "missing privilege (PrivilegeDenied fault)", ErrorCodes.Auth.InsufficientPermissions, ExitCodes.AuthError },
         { "missing privilege (pooled client)", ErrorCodes.Auth.InsufficientPermissions, ExitCodes.AuthError },
         { "missing privilege (raw fault)", ErrorCodes.Auth.InsufficientPermissions, ExitCodes.AuthError },
@@ -63,6 +65,19 @@ public sealed class GetCommandReadFailureTests
         Assert.Equal(expectedExit, exit);
         Assert.NotEqual(ExitCodes.NotFoundError, exit);
         Assert.Equal(expectedCode, ErrorCode(stdout));
+    }
+
+    [Fact]
+    public async Task GetUnpublished_IncompleteReply_ReportsAServiceError()
+    {
+        var client = ClientWithOneResource();
+        client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RetrieveUnpublishedResponse());
+
+        var (exit, stdout, _) = await RunAsync(client, CommandLine(Name, unpublished: true));
+
+        Assert.Equal(ExitCodes.Failure, exit);
+        Assert.Equal(ErrorCodes.External.ServiceUnavailable, ErrorCode(stdout));
     }
 
     [Fact]
