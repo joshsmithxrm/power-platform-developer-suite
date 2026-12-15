@@ -612,7 +612,7 @@ class _Deadline(Exception):
 
 
 def _tick(deadline) -> None:
-    if deadline is not None and time.monotonic() > deadline:
+    if deadline is not None and time.monotonic() >= deadline:
         raise _Deadline()
 
 
