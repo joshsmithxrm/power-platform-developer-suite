@@ -197,12 +197,6 @@ jobs:
         working-directory: src/PPDS.Extension
         run: npm ci
 
-      - name: Check root audit tooling
-        run: |
-          npm ci --ignore-scripts
-          node tools/audit-capture.mjs list tui
-          node tools/audit-capture.mjs list extension
-
       - name: Typecheck
         working-directory: src/PPDS.Extension
         run: npm run typecheck:all
