@@ -237,14 +237,14 @@ public class ImportCommandTests : IDisposable
             {
                 Assert.Contains("Import reported errors", log.ToString());
                 Assert.Contains("Failed entity writes: 1", log.ToString());
-                Assert.Contains("Failed relationships: 2", log.ToString());
+                Assert.Contains("Failed association operations: 2", log.ToString());
             }
             else
             {
                 Assert.Contains("Failed entity writes: 0 among completed entities", log.ToString());
             }
             Assert.Contains("Successful deferred updates: 1", log.ToString());
-            Assert.Contains("Successful relationships: 3", log.ToString());
+            Assert.Contains("Association targets reported successful: 3", log.ToString());
             Assert.Equal("existing summary", File.ReadAllText(output.SummaryPath));
             Assert.Contains("Reported imported record count so far: 1", log.ToString());
             Assert.DoesNotContain("0 failed", log.ToString());

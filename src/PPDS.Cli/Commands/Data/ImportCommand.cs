@@ -299,7 +299,7 @@ public static class ImportCommand
             if (Result is { RecordsUpdated: > 0 })
                 counts += $"Successful deferred updates: {Result.RecordsUpdated}. ";
             if (Result is { RelationshipsProcessed: > 0 })
-                counts += $"Successful relationships: {Result.RelationshipsProcessed}. ";
+                counts += $"Association targets reported successful: {Result.RelationshipsProcessed}. ";
             var failures = _failure != null || _completion is { Success: false } || Result is { Success: false }
                 ? "Import reported errors. " : "";
             var entityFailures = Result?.EntityResults.Sum(entity => (long)entity.FailureCount);
@@ -308,7 +308,7 @@ public static class ImportCommand
             else if (Result?.EntityResults.Count > 0)
                 failures += "Failed entity writes: 0 among completed entities. ";
             if (Result is { RelationshipsFailed: > 0 })
-                failures += $"Failed relationships: {Result.RelationshipsFailed}. ";
+                failures += $"Failed association operations: {Result.RelationshipsFailed}. ";
             if (Result is { UnresolvedLookupFailures: > 0 })
                 failures += $"Records that failed due to unresolved lookups: {Result.UnresolvedLookupFailures}. ";
             if (Result is { UnresolvedLookupsSkipped: > 0 })

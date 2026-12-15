@@ -18,6 +18,47 @@ namespace PPDS.Migration.Tests.Import;
 [Trait("Category", "Unit")]
 public class TieredImporterTests
 {
+    [Theory]
+    [InlineData("Processing tier 0:", 0)]
+    [InlineData("Processing tier 1:", 1)]
+    [InlineData("Tier 1 completed:", 2)]
+    [InlineData("Starting deferred", 3)]
+    public async Task ReportInterruption_RetainsOnlyFinishedTiers(string checkpoint, int finished)
+    {
+        var names = new[] { "account", "contact", "lead" };
+        SetupSchemaValidatorNoMismatches();
+        foreach (var name in names) SetupBulkUpsertSuccess(name, 1);
+        var data = CreateMultiEntityMigrationData(names.ToDictionary(name => name,
+            name => new List<Entity> { new(name, Guid.NewGuid()) }));
+        var plan = new ExecutionPlan
+        {
+            Tiers = names.Select((name, i) => new ImportTier { TierNumber = i, Entities = [name] }).ToArray()
+        };
+        using var root = new TemporaryReportDirectory();
+        using var output = new ImportOutputManager(Path.Combine(root.Path, "run"), (writer, line) =>
+        {
+            if (line.Contains(checkpoint, StringComparison.Ordinal))
+                throw new IOException("report interrupted");
+            writer.WriteLine(line);
+        });
+        var result = await _sut.ImportAsync(data, plan, new ImportOptions
+        {
+            OutputManager = output, ErrorCallback = output.LogError, RespectDisablePluginsSetting = false
+        });
+        Assert.False(result.Success);
+        Assert.Single(result.Warnings, warning => warning.Code == "REPORT_INCOMPLETE");
+        Assert.Equal(finished, result.EntityResults.Count);
+        Assert.Equal(finished, result.RecordsImported);
+        Assert.Equal(finished, result.TiersProcessed);
+    }
+
+    private sealed class TemporaryReportDirectory : IDisposable
+    {
+        private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("ppds-tiers-");
+        public string Path => _directory.FullName;
+        public void Dispose() => _directory.Delete(recursive: true);
+    }
+
     private readonly Mock<IDataverseConnectionPool> _connectionPool;
     private readonly Mock<IBulkOperationExecutor> _bulkExecutor;
     private readonly Mock<ICmtDataReader> _dataReader;

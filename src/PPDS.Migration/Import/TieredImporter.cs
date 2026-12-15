@@ -204,6 +204,7 @@ namespace PPDS.Migration.Import
             // doesn't double-run after the inline call on the happy/failure paths.
             var pluginsReenabled = false;
             // Retain completed phase outcomes if a later callback or checkpoint fails.
+            var completedTiers = 0;
             PhaseResult? deferredResult = null;
             PhaseResult? relationshipResult = null;
 
@@ -215,7 +216,8 @@ namespace PPDS.Migration.Import
                 try
                 {
                     tierResult = await ProcessTiersAsync(
-                        context, entityResults, errors, warnings, teamReferences, cancellationToken).ConfigureAwait(false);
+                        context, entityResults, errors, warnings, teamReferences,
+                        () => completedTiers++, cancellationToken).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -337,7 +339,7 @@ namespace PPDS.Migration.Import
                 // Only those entity results are available when the tier total never returned.
                 var writeFailure = options.OutputManager?.IdentifyWriteFailure(ex);
                 var result = BuildFailureResult(
-                    plan, entityResults, errors, warnings,
+                    completedTiers, entityResults, errors, warnings,
                     entityResults.Sum(r => r.SuccessCount), data.TotalRecordCount, stopwatch.Elapsed,
                     deferredResult, relationshipResult, ex, writeFailure != null, options, progress);
                 if (writeFailure is { ErrorStream: true })
@@ -576,6 +578,7 @@ namespace PPDS.Migration.Import
             ConcurrentBag<MigrationError> errors,
             IWarningCollector warnings,
             ConcurrentBag<TeamReferenceTally> teamReferences,
+            Action tierCompleted,
             CancellationToken cancellationToken)
         {
             var totalEntities = context.Data.EntityData.Count;
@@ -674,6 +677,8 @@ namespace PPDS.Migration.Import
                         }
                     }).ConfigureAwait(false);
 
+                // All workers finished. A failure writing the tier summary cannot undo this tier.
+                tierCompleted();
                 tierStopwatch.Stop();
                 var tierDuration = tierStopwatch.Elapsed;
                 var tierRps = tierDuration.TotalSeconds > 0
@@ -792,7 +797,7 @@ namespace PPDS.Migration.Import
         /// Builds the failure import result when an exception occurs.
         /// </summary>
         private ImportResult BuildFailureResult(
-            ExecutionPlan plan,
+            int completedTiers,
             ConcurrentBag<EntityImportResult> entityResults,
             ConcurrentBag<MigrationError> errors,
             IWarningCollector warnings,
@@ -819,7 +824,7 @@ namespace PPDS.Migration.Import
             var result = new ImportResult
             {
                 Success = false,
-                TiersProcessed = plan.TierCount,
+                TiersProcessed = completedTiers,
                 SourceRecordCount = sourceRecordCount,
                 RecordsImported = totalImported,
                 RecordsUpdated = deferredResult?.SuccessCount ?? 0,
