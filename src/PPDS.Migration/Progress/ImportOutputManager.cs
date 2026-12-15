@@ -116,13 +116,14 @@ namespace PPDS.Migration.Progress
         private static StreamWriter CreateOutput(string path) =>
             new(path, new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.Read });
 
+        private static IOException OccupiedDestination() =>
+            new("Import output already exists. Choose an unused base path for " +
+                ".errors.jsonl, .progress.log and .summary.json.");
+
         private (StreamWriter Errors, StreamWriter Progress) OpenStreams()
         {
             if (Path.Exists(ErrorFile) || Path.Exists(ProgressFile) || Path.Exists(SummaryFile))
-            {
-                throw new IOException("Import output already exists. Choose an unused base path for " +
-                    ".errors.jsonl, .progress.log and .summary.json.");
-            }
+                throw OccupiedDestination();
 
             return CreateStreams();
         }
@@ -187,6 +188,10 @@ namespace PPDS.Migration.Progress
                 ThrowIfDisposed();
                 if (_importClaimed || _summaryOpened || HasStreamFailure)
                     throw new IOException("Use a new report manager and a fresh base path for each import.");
+                // SDK callers can log setup before import, opening both streams.
+                // The summary destination must still be free when the import starts.
+                if (Path.Exists(SummaryFile))
+                    throw OccupiedDestination();
                 _importClaimed = true;
             }
             LogProgress("Import preflight complete");

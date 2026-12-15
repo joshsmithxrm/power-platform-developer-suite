@@ -201,8 +201,10 @@ public sealed class ImportOutputManagerTests : IDisposable
         validator.VerifyNoOtherCalls();
     }
 
-    [Fact]
-    public async Task OccupiedSummary_StopsBeforePluginOrDataChanges()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OccupiedSummary_StopsBeforePluginOrDataChanges(bool loggedSetup)
     {
         var plugins = new Mock<IPluginStepManager>(MockBehavior.Strict);
         var pool = new Mock<IDataverseConnectionPool>(MockBehavior.Strict);
@@ -226,13 +228,21 @@ public sealed class ImportOutputManagerTests : IDisposable
             }
         };
         await using var output = new ImportOutputManager(Report);
+        if (loggedSetup) output.LogProgress("configured");
+        var before = loggedSetup ? ReadStreaming(output.ProgressPath) : null;
         File.WriteAllText(output.SummaryPath, "existing");
         var error = await Assert.ThrowsAnyAsync<IOException>(() => importer.ImportAsync(
             data, new ExecutionPlan(), new ImportOptions { OutputManager = output, RespectDisablePluginsSetting = true }));
         Assert.Contains("base path", error.Message);
         Assert.Equal("existing", File.ReadAllText(output.SummaryPath));
-        Assert.False(File.Exists(output.ErrorsPath));
-        Assert.False(File.Exists(output.ProgressPath));
+        Assert.Equal(loggedSetup, File.Exists(output.ErrorsPath));
+        Assert.Equal(loggedSetup, File.Exists(output.ProgressPath));
+        if (loggedSetup)
+        {
+            Assert.Equal(before, ReadStreaming(output.ProgressPath));
+            Assert.Empty(ReadStreaming(output.ErrorsPath));
+        }
+        pool.VerifyNoOtherCalls();
         plugins.VerifyNoOtherCalls();
         bulk.VerifyNoOtherCalls();
     }
