@@ -20,7 +20,9 @@ namespace PPDS.Cli.Commands.Data;
 /// </summary>
 public static class ImportCommand
 {
-    public static Command Create()
+    public static Command Create() => Create(null);
+
+    internal static Command Create(Func<Task<ServiceProvider>>? providerFactory)
     {
         var dataOption = new Option<FileInfo>("--data", "-d")
         {
@@ -173,7 +175,7 @@ public static class ImportCommand
                 profile, environment, data, bypassPlugins, bypassFlows,
                 continueOnError, mode, userMappingFile, stripOwnerFields,
                 skipMissingColumns, resolveLookups, skipUnresolvedLookups,
-                impersonateOwners, outputFormat, verbose, debug, errorReport, cancellationToken);
+                impersonateOwners, outputFormat, verbose, debug, errorReport, providerFactory, cancellationToken);
         });
 
         return command;
@@ -235,8 +237,8 @@ public static class ImportCommand
         return new ImportOutputManager(path[..^extension.Length]);
     }
 
-    // The importer finishes before the summary and streams are flushed. Hold its terminal
-    // event so observers cannot treat a failed report as a successful command.
+    // The importer can finish before the report streams and connection pool close.
+    // Publish one terminal event only after both cleanup steps have finished.
     internal sealed class ReportCompletion(IProgressReporter progress) : IProgressReporter, IProgress<ImportResult>
     {
         private MigrationResult? _completion;
@@ -253,7 +255,7 @@ public static class ImportCommand
         public void Report(ProgressEventArgs args)
         {
             // Restoration can announce Complete before the importer has returned.
-            // Only the terminal callback after report disposal can finish the command.
+            // Only the terminal callback after cleanup can finish the command.
             if (args.Phase != MigrationPhase.Complete)
                 progress.Report(args);
         }
@@ -319,23 +321,34 @@ public static class ImportCommand
             return failures + counts;
         }
 
-        public void ReportFailure(Exception exception)
+        public void ReportCleanupFailure()
         {
             var details = DescribeOutcome();
+            var error = _failure ?? new IOException("Connection cleanup failed after import.");
+            var cleanup = _failure == null ? "" : "Connection cleanup failed. ";
+            Clear();
+            progress.Error(error, details + cleanup + "Check the target before retrying.");
+        }
+
+        public void ReportFailure(Exception exception, bool cleanupFailed = false)
+        {
+            var details = DescribeOutcome();
+            if (exception is OperationCanceledException)
+                details += "Import report finalization was cancelled. ";
             var error = _failure ?? new IOException("Could not finish writing import reports.", exception);
             Clear();
-            progress.Error(error, details +
+            progress.Error(error, details + (cleanupFailed ? "Connection cleanup failed. " : "") +
                 "Report output is incomplete. Check the target before retrying with a fresh report name.");
         }
     }
 
-    internal static void ReportCancellation(IProgressReporter progress, bool reportsRequested)
+    internal static void ReportCancellation(IProgressReporter progress, bool reportsRequested, string cleanup = "")
     {
         var context = reportsRequested
             ? "Import cancelled by user. Reports may be incomplete and writes may have committed. " +
               "Check the target before retrying with a fresh report name."
-            : "Import cancelled by user.";
-        progress.Error(new OperationCanceledException(), context);
+            : "Import cancelled by user. Some writes may have committed. Check the target before retrying.";
+        progress.Error(new OperationCanceledException(), context + cleanup);
     }
 
     private static async Task<int> ExecuteAsync(
@@ -356,24 +369,32 @@ public static class ImportCommand
         bool verbose,
         bool debug,
         FileInfo? errorReport,
+        Func<Task<ServiceProvider>>? providerFactory,
         CancellationToken cancellationToken)
     {
         // Start the operation clock for synchronized elapsed time
         OperationClock.Start();
 
         var progressReporter = ServiceFactory.CreateProgressReporter(outputFormat, "Import");
-        var reports = errorReport is null ? null : new ReportCompletion(progressReporter);
+        var reports = new ReportCompletion(progressReporter);
+        ServiceProvider? serviceProvider = null;
+        ImportOutputManager? outputManager = null;
+        Exception? failure = null;
+        Exception? reportCloseFailure;
+        bool cleanupFailed;
 
         try
         {
             // Factory handles environment resolution automatically
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
-                profileName,
-                environment,
-                verbose,
-                debug,
-                ProfileServiceFactory.DefaultDeviceCodeCallback,
-                cancellationToken);
+            serviceProvider = providerFactory != null
+                ? await providerFactory()
+                : await ProfileServiceFactory.CreateFromProfilesAsync(
+                    profileName,
+                    environment,
+                    verbose,
+                    debug,
+                    ProfileServiceFactory.DefaultDeviceCodeCallback,
+                    cancellationToken);
 
             if (outputFormat != OutputFormat.Json)
             {
@@ -404,7 +425,6 @@ public static class ImportCommand
                 userMappingFile, stripOwnerFields, progressReporter, cancellationToken);
 
             // Create streaming output manager if error report path specified
-            ImportOutputManager? outputManager = null;
             if (errorReport != null)
             {
                 outputManager = CreateReportOutput(errorReport);
@@ -412,119 +432,141 @@ public static class ImportCommand
                 progressReporter.Report(new ProgressEventArgs
                 {
                     Phase = MigrationPhase.Analyzing,
-                    Message = $"After validation, errors will stream to: {outputManager.ErrorsPath}"
+                    Message = outputFormat == OutputFormat.Json
+                        ? $"Report destinations after validation: {outputManager.ErrorsPath}, {outputManager.ProgressPath}, {outputManager.SummaryPath}"
+                        : $"After validation, errors will stream to: {outputManager.ErrorsPath}"
                 });
             }
 
-            try
+            var importOptions = new ImportOptions
             {
-                var importOptions = new ImportOptions
+                BypassCustomPlugins = bypassPlugins,
+                BypassPowerAutomateFlows = bypassFlows,
+                ContinueOnError = continueOnError,
+                Mode = mode,
+                UserMappings = userMappings,
+                StripOwnerFields = stripOwnerFields,
+                SkipMissingColumns = skipMissingColumns,
+                ResolveExternalLookups = resolveLookups,
+                SkipUnresolvedLookups = skipUnresolvedLookups,
+                ImpersonateOwners = impersonateOwners,
+                CurrentUserId = currentUserId,
+                // Wire up error streaming callback
+                ErrorCallback = outputManager != null ? outputManager.LogError : null,
+                // Wire up output manager for checkpoint logging
+                OutputManager = outputManager
+            };
+
+            var result = await importer.ImportAsync(
+                data.FullName,
+                importOptions,
+                reports,
+                cancellationToken);
+
+            reports.Result = result;
+            if (outputManager != null)
+            {
+                var connectionInfo = serviceProvider.GetRequiredService<ResolvedConnectionInfo>();
+                var executionContext = new ImportExecutionContext
                 {
-                    BypassCustomPlugins = bypassPlugins,
-                    BypassPowerAutomateFlows = bypassFlows,
-                    ContinueOnError = continueOnError,
-                    Mode = mode,
-                    UserMappings = userMappings,
-                    StripOwnerFields = stripOwnerFields,
-                    SkipMissingColumns = skipMissingColumns,
-                    ResolveExternalLookups = resolveLookups,
-                    SkipUnresolvedLookups = skipUnresolvedLookups,
-                    ImpersonateOwners = impersonateOwners,
-                    CurrentUserId = currentUserId,
-                    // Wire up error streaming callback
-                    ErrorCallback = outputManager != null ? outputManager.LogError : null,
-                    // Wire up output manager for checkpoint logging
-                    OutputManager = outputManager
+                    CliVersion = ErrorOutput.Version,
+                    SdkVersion = ErrorOutput.SdkVersion,
+                    RuntimeVersion = Environment.Version.ToString(),
+                    Platform = RuntimeInformation.OSDescription,
+                    ImportMode = importOptions.Mode.ToString(),
+                    StripOwnerFields = importOptions.StripOwnerFields,
+                    BypassPlugins = importOptions.BypassCustomPlugins != CustomLogicBypass.None,
+                    UserMappingProvided = userMappingFile != null
                 };
 
-                var result = await importer.ImportAsync(
+                await outputManager.WriteSummaryAsync(
+                    result,
                     data.FullName,
-                    importOptions,
-                    reports ?? progressReporter,
+                    connectionInfo.EnvironmentUrl,
+                    executionContext,
                     cancellationToken);
-
-                // Write summary if output manager is active
-                if (outputManager != null)
-                {
-                    reports!.Result = result;
-                    var connectionInfo = serviceProvider.GetRequiredService<ResolvedConnectionInfo>();
-                    var executionContext = new ImportExecutionContext
-                    {
-                        CliVersion = ErrorOutput.Version,
-                        SdkVersion = ErrorOutput.SdkVersion,
-                        RuntimeVersion = Environment.Version.ToString(),
-                        Platform = RuntimeInformation.OSDescription,
-                        ImportMode = importOptions.Mode.ToString(),
-                        StripOwnerFields = importOptions.StripOwnerFields,
-                        BypassPlugins = importOptions.BypassCustomPlugins != CustomLogicBypass.None,
-                        UserMappingProvided = userMappingFile != null
-                    };
-
-                    await outputManager.WriteSummaryAsync(
-                        result,
-                        data.FullName,
-                        connectionInfo.EnvironmentUrl,
-                        executionContext,
-                        cancellationToken);
-
-                    var completedOutput = outputManager;
-                    outputManager = null;
-                    await completedOutput.DisposeAsync();
-                    reports.Publish();
-                    Console.Error.WriteLine("Output written to:");
-                    Console.Error.WriteLine($"  Errors: {completedOutput.ErrorsPath}");
-                    Console.Error.WriteLine($"  Progress: {completedOutput.ProgressPath}");
-                    Console.Error.WriteLine($"  Summary: {completedOutput.SummaryPath}");
-                }
-
-                if (outputFormat != OutputFormat.Json)
-                {
-                    WriteUnresolvedLookupWarnings(result);
-                }
-
-                return ToExitCode(result);
             }
-            finally
-            {
-                // Always dispose the output manager to flush streams
-                if (outputManager != null)
-                {
-                    await outputManager.DisposeAsync();
-                }
-            }
-        }
-        catch (Exception ex) when (reports?.HasOutcome == true)
-        {
-            if (outputFormat != OutputFormat.Json && reports.Result is { } result)
-            {
-                WriteUnresolvedLookupWarnings(result);
-            }
-            reports.ReportFailure(ex);
-            return ExitCodes.Failure;
-        }
-        catch (OperationCanceledException)
-        {
-            ReportCancellation(progressReporter, reports != null);
-            return ExitCodes.Failure;
-        }
-        catch (SchemaMismatchException ex)
-        {
-            // Schema mismatch gets special handling - display the detailed message
-            Console.Error.WriteLine();
-            Console.Error.WriteLine(ex.Message);
-            return ExitCodes.Failure;
         }
         catch (Exception ex)
         {
-            var context = reports != null && ex is IOException or UnauthorizedAccessException
-                ? "Import interrupted. If writes started, check the target before retrying."
-                : "Import failed";
-            progressReporter.Error(ex, context);
-            if (debug)
+            failure = ex;
+        }
+        finally
+        {
+            // Never let a disposal exception hide an earlier failure or prevent
+            // the second cleanup. The counts below refer to the import itself.
+            reportCloseFailure = await CloseAsync(outputManager);
+            cleanupFailed = await CloseAsync(serviceProvider) != null;
+        }
+
+        if (outputFormat != OutputFormat.Json && reports.Result is { } settled)
+            WriteUnresolvedLookupWarnings(settled);
+
+        if (outputManager != null && reports.HasOutcome && (failure ?? reportCloseFailure) is { } reportFailure)
+        {
+            reports.ReportFailure(reportFailure, cleanupFailed);
+            return ExitCodes.Failure;
+        }
+
+        if (failure != null)
+        {
+            var cleanup = cleanupFailed ? " Connection cleanup failed." : "";
+            if (reportCloseFailure != null)
+                cleanup = " Report output is incomplete." + cleanup;
+
+            if (failure is OperationCanceledException)
             {
-                Console.Error.WriteLine(ex.StackTrace);
+                ReportCancellation(progressReporter, errorReport != null, cleanup);
+            }
+            else if (failure is SchemaMismatchException && outputFormat != OutputFormat.Json)
+            {
+                Console.Error.WriteLine();
+                Console.Error.WriteLine(failure.Message + cleanup);
+            }
+            else
+            {
+                var context = errorReport != null && failure is IOException or UnauthorizedAccessException
+                    ? "Import interrupted. If writes started, check the target before retrying."
+                    : "Import failed";
+                if (debug && outputFormat == OutputFormat.Json && failure.StackTrace is { } trace)
+                    context += Environment.NewLine + trace;
+                progressReporter.Error(failure, context + cleanup);
+                if (debug && outputFormat != OutputFormat.Json)
+                    Console.Error.WriteLine(failure.StackTrace);
             }
             return ExitCodes.Failure;
+        }
+
+        if (cleanupFailed)
+        {
+            reports.ReportCleanupFailure();
+            return ExitCodes.Failure;
+        }
+
+        // Publish clears the buffered result.
+        var exitCode = ToExitCode(reports.Result!);
+        reports.Publish();
+        if (outputManager != null && outputFormat != OutputFormat.Json)
+        {
+            Console.Error.WriteLine("Output written to:");
+            Console.Error.WriteLine($"  Errors: {outputManager.ErrorsPath}");
+            Console.Error.WriteLine($"  Progress: {outputManager.ProgressPath}");
+            Console.Error.WriteLine($"  Summary: {outputManager.SummaryPath}");
+        }
+        return exitCode;
+    }
+
+    private static async ValueTask<Exception?> CloseAsync(IAsyncDisposable? resource)
+    {
+        try
+        {
+            if (resource != null)
+                await resource.DisposeAsync();
+            return null;
+        }
+        catch (Exception ex)
+        {
+            return ex;
         }
     }
 
