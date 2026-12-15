@@ -615,7 +615,7 @@ public static class RegisterCommand
     {
         var stepArgument = new Argument<string>("step")
         {
-            Description = "Step name to attach the image to"
+            Description = "Step name or GUID to attach the image to"
         };
 
         var nameOption = new Option<string>("--name")
@@ -667,7 +667,7 @@ public static class RegisterCommand
         return command;
     }
 
-    private static async Task<int> ExecuteImageAsync(
+    internal static async Task<int> ExecuteImageAsync(
         string stepName,
         string imageName,
         string imageType,
@@ -677,9 +677,11 @@ public static class RegisterCommand
         string? solution,
         GlobalOptionValues globalOptions,
         string[]? resetFields,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<CancellationToken, Task<ServiceProvider>>? serviceProviderFactory = null,
+        IOutputWriter? outputWriter = null)
     {
-        var writer = ServiceFactory.CreateOutputWriter(globalOptions);
+        var writer = outputWriter ?? ServiceFactory.CreateOutputWriter(globalOptions);
 
         try
         {
@@ -692,7 +694,9 @@ public static class RegisterCommand
                 _ => imageType
             };
 
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
+            await using var serviceProvider = serviceProviderFactory is not null
+                ? await serviceProviderFactory(cancellationToken)
+                : await ProfileServiceFactory.CreateFromProfilesAsync(
                 profile,
                 environment,
                 globalOptions.Verbose,
@@ -710,8 +714,8 @@ public static class RegisterCommand
                 Console.Error.WriteLine($"Registering image: {imageName} on step: {stepName}");
             }
 
-            // Find the step
-            var step = await registrationService.GetStepByNameAsync(stepName, cancellationToken);
+            // Find the step by id, or by a name that matches exactly one step (GH #1714).
+            var step = await registrationService.GetStepByNameOrIdAsync(stepName, cancellationToken);
             if (step == null)
             {
                 writer.WriteError(new StructuredError(
@@ -740,7 +744,7 @@ public static class RegisterCommand
                 Id = imageId,
                 Name = imageName,
                 ImageType = normalizedImageType,
-                StepName = stepName,
+                StepName = step.Name,
                 Attributes = attributes
             };
 

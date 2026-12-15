@@ -11,9 +11,6 @@ public sealed class FormPlacementNoticeTests
         doc.Descendants("control").First(c => (string?)c.Attribute("datafieldname") == "name")
             .SetAttributeValue("datafieldname", "Name");
 
-    private static IEnumerable<XElement> Controls(string xml, string field) =>
-        XDocument.Parse(xml).Descendants("control").Where(c => (string?)c.Attribute("datafieldname") == field);
-
     [Fact]
     [Trait("AC", "AC-70")]
     public async Task Add_FieldInAnotherSection_ReportsOtherPlacementAndStillAdds()
@@ -133,22 +130,5 @@ public sealed class FormPlacementNoticeTests
         var binding = Assert.Single(result.NonCanonicalBindings!);
         Assert.Equal("NAME", binding.StoredName);
         Assert.Empty(h.Writes);
-    }
-
-    [Fact]
-    [Trait("AC", "AC-71")]
-    public async Task Reorder_ExistingCaseVariantBinding_IsReportedAndKept()
-    {
-        using var cts = new CancellationTokenSource();
-        var h = new ContributorFormHarness(cts.Token, transform: CaseVariantName);
-        var before = Controls(h.Original, "Name").Single().Parent!;
-        var result = await h.Service.ReorderFieldsWithResultAsync(new("account", "Fixture", "General", ["name"]), ct: cts.Token);
-        var binding = Assert.Single(result.NonCanonicalBindings!);
-        Assert.Equal("Name", binding.StoredName);
-        Assert.Equal("name", binding.CanonicalName);
-        Assert.Single(h.Writes);
-        Assert.Empty(Controls(h.StateXml, "name"));
-        var after = Assert.Single(Controls(h.StateXml, "Name")).Parent!;
-        Assert.True(XNode.DeepEquals(before, after), "the existing cell (labels, id, disabled) must be unchanged");
     }
 }

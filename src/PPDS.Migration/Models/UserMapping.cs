@@ -16,6 +16,8 @@ namespace PPDS.Migration.Models
     /// <para>Note: <see cref="UseCurrentUserAsDefault"/> is checked by the import logic,
     /// not by <see cref="TryGetMappedUserId"/>. When true, the importer substitutes the
     /// current user's ID before falling back to unchanged behavior.</para>
+    /// <para>The importer applies the mapping, <see cref="DefaultUserId"/> and the current-user fallback
+    /// to <c>systemuser</c> references only. A <c>team</c> reference never goes through it.</para>
     /// </remarks>
     public class UserMappingCollection
     {
@@ -25,6 +27,21 @@ namespace PPDS.Migration.Models
         /// </summary>
         public Dictionary<Guid, UserMapping> Mappings { get; set; } = new();
 
+        // Only a source-specific decision can resolve a conflict. True acknowledges
+        // the importer, false requires an explicit target if this source is used.
+        internal Dictionary<Guid, bool> IdentityConflicts { get; private set; } = new();
+
+        // Preserve guarded decisions across default System.Text.Json round trips.
+        // Keep the existing JSON shape for collections without conflicts.
+        [System.Text.Json.Serialization.JsonInclude]
+        [System.Text.Json.Serialization.JsonPropertyName("IdentityConflicts")]
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        internal Dictionary<Guid, bool>? SerializedIdentityConflicts
+        {
+            get => IdentityConflicts.Count == 0 ? null : IdentityConflicts;
+            init => IdentityConflicts = value ?? throw new System.Text.Json.JsonException("Invalid identity conflict data.");
+        }
+
         /// <summary>
         /// Gets or sets the default user ID to use when no mapping is found.
         /// If null, unmapped users are left as-is (unless <see cref="UseCurrentUserAsDefault"/> is true).
@@ -33,13 +50,15 @@ namespace PPDS.Migration.Models
 
         /// <summary>
         /// Gets or sets whether to use the current user as the default when no mapping is found.
-        /// Checked by import logic; takes precedence over <see cref="DefaultUserId"/>.
+        /// Checked by import logic after <see cref="DefaultUserId"/>: it applies only when the user has no
+        /// entry in <see cref="Mappings"/> and <see cref="DefaultUserId"/> is not set, and only when the
+        /// importer is given the current user's ID.
         /// </summary>
         public bool UseCurrentUserAsDefault { get; set; } = true;
 
         /// <summary>
         /// Tries to get the mapped user ID for a source user.
-        /// Checks <see cref="Mappings"/> first, then <see cref="DefaultUserId"/>.
+        /// Checks <see cref="Mappings"/> first, then <see cref="DefaultUserId"/> for sources without an identity conflict.
         /// </summary>
         /// <param name="sourceUserId">The source user ID.</param>
         /// <param name="targetUserId">The mapped target user ID, or <see cref="Guid.Empty"/> if not found.</param>
@@ -52,7 +71,7 @@ namespace PPDS.Migration.Models
                 return true;
             }
 
-            if (DefaultUserId.HasValue)
+            if (!IdentityConflicts.ContainsKey(sourceUserId) && DefaultUserId.HasValue)
             {
                 targetUserId = DefaultUserId.Value;
                 return true;

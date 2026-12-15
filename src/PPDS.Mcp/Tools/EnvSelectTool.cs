@@ -26,9 +26,9 @@ public sealed class EnvSelectTool : McpToolBase
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Details of the selected environment.</returns>
     [McpServerTool(Name = "ppds_env_select")]
-    [Description("Select a Dataverse environment for subsequent queries. You can specify the environment by URL (e.g., 'https://contoso.crm.dynamics.com'), display name (e.g., 'Contoso Production'), or unique name. All subsequent ppds tools will use this environment.")]
+    [Description("Select a Dataverse environment for subsequent queries. Name the environment exactly (any case) by URL (e.g., 'https://contoso.crm.dynamics.com'), host, display name (e.g., 'Contoso Production'), unique name, URL name or ID; part of a name or URL is refused, and so is a name more than one environment carries. All subsequent ppds tools will use this environment.")]
     public async Task<EnvSelectResult> ExecuteAsync(
-        [Description("Environment URL, display name, or unique name")]
+        [Description("Exact environment URL, host, display name, unique name, URL name or ID")]
         string environment,
         CancellationToken cancellationToken = default)
     {
@@ -44,6 +44,8 @@ public sealed class EnvSelectTool : McpToolBase
                 // Other resolution failures (for example a direct connection that failed) stay generic.
                 if (result.ErrorCode == AuthErrorCodes.EnvironmentNotFound)
                     throw new PpdsException(ErrorCodes.Connection.EnvironmentNotFound, result.ErrorMessage!);
+                if (result.ErrorCode == AuthErrorCodes.EnvironmentAmbiguous)
+                    throw new PpdsException(ErrorCodes.Connection.AmbiguousEnvironment, result.ErrorMessage!);
 
                 throw new InvalidOperationException(
                     result.ErrorMessage ?? $"Environment '{environment}' not found. Use ppds_env_list to see available environments.");
