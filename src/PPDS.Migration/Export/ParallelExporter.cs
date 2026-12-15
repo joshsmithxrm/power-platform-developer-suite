@@ -129,6 +129,7 @@ namespace PPDS.Migration.Export
             });
 
             var warnings = new WarningCollector();
+            ExportResult published;
 
             try
             {
@@ -257,45 +258,24 @@ namespace PPDS.Migration.Export
                         "Register PPDS.Migration via AddDataverseMigration() so the JSON writer is available.");
                 }
 
-                await WriteArchiveAsync(migrationData, outputPath, options.Format, progress, cancellationToken).ConfigureAwait(false);
-
-                stopwatch.Stop();
-
-                var totalRecords = entityResults.Sum(r => r.RecordCount);
-
-                _logger?.LogInformation("Export complete: {Entities} entities, {Records} records in {Duration}",
-                    entityResults.Count, totalRecords, stopwatch.Elapsed);
-
-                var result = new ExportResult
+                // Prepare the result before publication. Once the rename succeeds no
+                // callback or late cancellation can make the previous archive reappear.
+                published = new ExportResult
                 {
-                    Success = errors.Count == 0,
+                    Success = true,
                     EntitiesExported = entityResults.Count(r => r.Success),
-                    RecordsExported = totalRecords,
-                    Duration = stopwatch.Elapsed,
+                    RecordsExported = entityResults.Sum(r => r.RecordCount),
                     EntityResults = entityResults.ToArray(),
                     OutputPath = outputPath,
-                    Errors = errors.ToArray(),
                     Warnings = warnings.GetWarnings()
                 };
-
-                progress.Complete(new MigrationResult
-                {
-                    Success = result.Success,
-                    RecordsProcessed = result.RecordsExported,
-                    SuccessCount = result.RecordsExported,
-                    FailureCount = errors.Count,
-                    Duration = result.Duration
-                });
-
-                return result;
+                await WriteArchiveAsync(migrationData, outputPath, options.Format, progress, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 stopwatch.Stop();
-                _logger?.LogError(ex, "Export failed");
-
                 var safeMessage = ConnectionStringRedactor.RedactExceptionMessage(ex.Message);
-                progress.Error(ex, "Export failed");
+                ReportFailure(progress, new ExportFailedException(safeMessage));
 
                 return new ExportResult
                 {
@@ -313,6 +293,50 @@ namespace PPDS.Migration.Export
                     Warnings = warnings.GetWarnings()
                 };
             }
+
+            stopwatch.Stop();
+            published.Duration = stopwatch.Elapsed;
+            TryNotify(() => _logger?.LogInformation("Export complete: {Entities} entities, {Records} records in {Duration}",
+                published.EntitiesExported, published.RecordsExported, published.Duration));
+            if (!TryNotify(() => progress.Complete(new MigrationResult
+            {
+                Success = true,
+                RecordsProcessed = published.RecordsExported,
+                SuccessCount = published.RecordsExported,
+                FailureCount = 0,
+                Duration = published.Duration
+            })))
+            {
+                TryNotify(() => _logger?.LogWarning("Export wrote the archive but the completion notification failed."));
+            }
+            return published;
+        }
+
+        // A terminal notification is advisory. Do not replace the actual result
+        // with an exception from a reporter or logging sink, or issue it twice.
+        private static bool TryNotify(Action notify)
+        {
+            try { notify(); return true; }
+            catch (Exception) { return false; }
+        }
+
+        // These descriptions are shared by the SDK result, progress, CLI items and TUI.
+        // Keep the reason without carrying provider text or record values into them.
+        private static string DescribeReadFailure(Exception error) => error switch
+        {
+            System.ServiceModel.FaultException<OrganizationServiceFault> { Detail: { } fault } =>
+                $"Dataverse returned error 0x{fault.ErrorCode:X8}.",
+            TimeoutException => "The request timed out.",
+            UnauthorizedAccessException => "Access was denied.",
+            IOException => "An I/O error interrupted the read.",
+            _ => "The request did not complete."
+        };
+
+        private void ReportFailure(IProgressReporter progress, ExportFailedException failure)
+        {
+            if (ReferenceEquals(progress, IProgressReporter.Silent) ||
+                !TryNotify(() => progress.Error(failure, "Export failed")))
+                TryNotify(() => _logger?.LogError("Export failed: {Reason}", failure.Message));
         }
 
         /// <summary>
@@ -337,12 +361,7 @@ namespace PPDS.Migration.Export
                 .Where(name => !string.IsNullOrEmpty(name))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToArray();
-            _logger?.LogWarning("Export wrote no output file: {Count} error(s) in {Entities}",
-                errorList.Length, string.Join(", ", failedEntities));
-
-            // One report of the failure, through Error as for any other failed export (not Complete, whose summary
-            // would call the export "completed").
-            progress.Error(new ExportFailedException(DescribeFailure(errorList, failedEntities)), "Export failed");
+            ReportFailure(progress, new ExportFailedException(DescribeFailure(errorList, failedEntities)));
 
             var results = entityResults.ToArray();
             var result = new ExportResult
@@ -369,8 +388,8 @@ namespace PPDS.Migration.Export
             var lines = new List<string>
             {
                 failedEntities.Count > 0
-                    ? $"No output file was written: {failedEntities.Count} table(s) could not be read completely ({string.Join(", ", failedEntities)}). A file already at the output path was left unchanged."
-                    : "No output file was written: the export had errors. A file already at the output path was left unchanged."
+                    ? $"No output file was written: {failedEntities.Count} table(s) could not be read completely ({string.Join(", ", failedEntities)}). Any existing file at the output path was left unchanged."
+                    : "No output file was written: the export had errors. Any existing file at the output path was left unchanged."
             };
 
             foreach (var group in errors.GroupBy(e => string.IsNullOrEmpty(e.EntityLogicalName) ? "(export)" : e.EntityLogicalName!,
@@ -449,13 +468,13 @@ namespace PPDS.Migration.Export
                         "and then moves it into place, and that folder does not allow creating files.", ex);
                 }
 
-                // The creation mode is reduced by the umask; set the existing file's mode exactly.
-                if (!OperatingSystem.IsWindows() && targetMode.HasValue)
-                    File.SetUnixFileMode(tempPath, targetMode.Value);
-
                 var moved = false;
                 try
                 {
+                    // A mode-setting failure also needs cleanup of the file we reserved.
+                    if (!OperatingSystem.IsWindows() && targetMode.HasValue)
+                        File.SetUnixFileMode(tempPath, targetMode.Value);
+
                     if (format == ExportDataFormat.Json)
                     {
                         await _jsonDataWriter!.WriteAsync(migrationData, tempPath, progress, cancellationToken).ConfigureAwait(false);
@@ -465,6 +484,8 @@ namespace PPDS.Migration.Export
                         await _dataWriter.WriteAsync(migrationData, tempPath, progress, cancellationToken).ConfigureAwait(false);
                     }
 
+                    // A writer may return normally after cancellation was requested.
+                    cancellationToken.ThrowIfCancellationRequested();
                     if (OperatingSystem.IsWindows() && File.Exists(targetPath))
                         File.Replace(tempPath, targetPath, destinationBackupFileName: null);
                     else
@@ -481,7 +502,7 @@ namespace PPDS.Migration.Export
                         }
                         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                         {
-                            _logger?.LogWarning(ex, "Could not remove the temporary export file {Path}", tempPath);
+                            TryNotify(() => _logger?.LogWarning(ex, "Could not remove the temporary export file {Path}", tempPath));
                         }
                     }
                 }
@@ -664,7 +685,7 @@ namespace PPDS.Migration.Export
                 entityStopwatch.Stop();
 
                 var safeMessage = ConnectionStringRedactor.RedactExceptionMessage(ex.Message);
-                _logger?.LogError(ex, "Failed to export entity {Entity}", entitySchema.LogicalName);
+                TryNotify(() => _logger?.LogDebug(ex, "Failed to export entity {Entity}", entitySchema.LogicalName));
 
                 return new EntityExportResultWithData
                 {
@@ -757,7 +778,7 @@ namespace PPDS.Migration.Export
                 entityStopwatch.Stop();
 
                 var safeMessage = ConnectionStringRedactor.RedactExceptionMessage(ex.Message);
-                _logger?.LogError(ex, "Failed to export entity {Entity} (partitioned)", entitySchema.LogicalName);
+                TryNotify(() => _logger?.LogDebug(ex, "Failed to export entity {Entity} (partitioned)", entitySchema.LogicalName));
 
                 return new EntityExportResultWithData
                 {
@@ -859,13 +880,14 @@ namespace PPDS.Migration.Export
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
-                        _logger?.LogWarning(ex, "Failed to export M2M relationship {Relationship} for entity {Entity}",
-                            rel.Name, entitySchema.LogicalName);
+                        var reason = DescribeReadFailure(ex);
+                        TryNotify(() => _logger?.LogDebug("Could not read relationship {Relationship} for table {Entity}: {Reason}",
+                            rel.Name, entitySchema.LogicalName, reason));
                         errors.Add(new MigrationError
                         {
                             Phase = MigrationPhase.Exporting,
                             EntityLogicalName = entitySchema.LogicalName,
-                            Message = $"M2M relationship '{rel.Name}' export failed: {ex.Message}"
+                            Message = $"M2M relationship '{rel.Name}' export failed: {reason}"
                         });
                     }
                 }
@@ -1055,14 +1077,15 @@ namespace PPDS.Migration.Export
                             }
                             catch (Exception ex) when (ex is not OperationCanceledException)
                             {
-                                _logger?.LogWarning(ex, "Failed to download file column {Field} for {Entity}/{Record}",
-                                    fileColumn.LogicalName, entitySchema.LogicalName, record.Id);
+                                var reason = DescribeReadFailure(ex);
+                                TryNotify(() => _logger?.LogDebug("Could not download file column {Field} for table {Entity}: {Reason}",
+                                    fileColumn.LogicalName, entitySchema.LogicalName, reason));
                                 errors.Add(new MigrationError
                                 {
                                     Phase = MigrationPhase.Exporting,
                                     EntityLogicalName = entitySchema.LogicalName,
                                     RecordId = record.Id,
-                                    Message = $"File column '{fileColumn.LogicalName}' download failed: {ex.Message}"
+                                    Message = $"File column '{fileColumn.LogicalName}' download failed: {reason}"
                                 });
                             }
                         }

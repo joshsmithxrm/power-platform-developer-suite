@@ -7,6 +7,7 @@ using System.ServiceModel;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Xml.Linq;
+using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
@@ -126,6 +127,7 @@ public sealed class ParallelExporterFailedTableTests : IDisposable
     }
 
     [UnixFact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public async Task FolderThatAllowsNoNewFilesIsNamedInTheError()
     {
         File.WriteAllText(OutputPath, "previous archive");
@@ -153,6 +155,7 @@ public sealed class ParallelExporterFailedTableTests : IDisposable
     }
 
     [UnixFact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public async Task ReplacedArchiveKeepsTheExistingPermissions()
     {
         File.WriteAllText(OutputPath, "previous archive");
@@ -242,15 +245,73 @@ public sealed class ParallelExporterFailedTableTests : IDisposable
         Assert.Contains("accountleads", Assert.Single(result.Errors).Message);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FailedRelationship_NamesTheReadWithoutForwardingProviderText(bool withReporter)
+    {
+        var account = Entity("account");
+        account.Relationships = new[]
+        {
+            new RelationshipSchema { Name = "accountleads", IsManyToMany = true, Entity2 = "lead", IntersectEntity = "accountleads" }
+        };
+        var log = new ExportLog();
+        var harness = new Harness(entity => entity == "accountleads"
+            ? throw new TimeoutException("Synthetic provider detail") : Rows(entity, 1), logger: log);
+        var terminal = new RecordingProgress();
+        var result = await harness.Exporter.ExportAsync(Schema(account), OutputPath,
+            progress: withReporter ? terminal : null);
+
+        Assert.False(result.Success);
+        Assert.Empty(Directory.GetFiles(_directory));
+        var error = Assert.Single(result.Errors);
+        Assert.Equal("account", error.EntityLogicalName);
+        Assert.Contains("accountleads", error.Message);
+        Assert.DoesNotContain("Synthetic provider detail", error.Message);
+        Assert.Contains("timed out", error.Message);
+        var message = Assert.Single(terminal.Errors.Concat(log.Visible));
+        Assert.Contains("accountleads", message);
+        Assert.DoesNotContain("Synthetic provider detail", message);
+    }
+
+    [Fact]
+    public async Task ReplacementFailsAfterStaging_CleansUpAndPreservesOriginal()
+    {
+        File.WriteAllText(OutputPath, "previous archive");
+        var writer = new Mock<ICmtDataWriter>();
+        writer.Setup(w => w.WriteAsync(It.IsAny<MigrationData>(), It.IsAny<string>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()))
+            .Returns(async (MigrationData _, string path, IProgressReporter? _, CancellationToken _) =>
+            {
+                await File.WriteAllTextAsync(path, "staged archive");
+                File.Delete(path); // The staged file disappeared before the final rename.
+            });
+        var harness = new Harness(entity => Rows(entity, 1), writer.Object);
+        var progress = new RecordingProgress();
+        var result = await harness.Exporter.ExportAsync(Schema(Entity("account")), OutputPath, progress: progress);
+
+        Assert.False(result.Success);
+        Assert.Null(result.OutputPath);
+        Assert.Empty(progress.Completed);
+        Assert.Contains(OutputPath, Assert.Single(progress.Errors));
+        Assert.DoesNotContain(".tmp", Assert.Single(result.Errors).Message);
+        Assert.Equal("previous archive", File.ReadAllText(OutputPath));
+        Assert.Equal(new[] { OutputPath }, Directory.GetFiles(_directory));
+    }
+
     [Fact]
     public async Task CompleteExportReplacesTheFileAndLeavesNoTemporaryFile()
     {
         File.WriteAllText(OutputPath, "previous archive");
         var harness = new Harness(entity => Rows(entity, 2));
+        var originalPermissions = OperatingSystem.IsWindows()
+            ? new FileInfo(OutputPath).GetAccessControl().GetSecurityDescriptorBinaryForm()
+            : null;
 
         var result = await harness.Exporter.ExportAsync(Schema(Entity("account"), Entity("contact")), OutputPath);
 
         Assert.True(result.Success);
+        if (OperatingSystem.IsWindows())
+            Assert.Equal(originalPermissions, new FileInfo(OutputPath).GetAccessControl().GetSecurityDescriptorBinaryForm());
         Assert.Equal(OutputPath, result.OutputPath);
         Assert.Equal(new[] { OutputPath }, Directory.GetFiles(_directory));
         using var archive = ZipFile.OpenRead(OutputPath);
@@ -275,6 +336,155 @@ public sealed class ParallelExporterFailedTableTests : IDisposable
         Assert.False(result.Success);
         Assert.Equal("previous archive", File.ReadAllText(OutputPath));
         Assert.Single(Directory.GetFiles(_directory));
+    }
+
+    [Theory]
+    [InlineData(ExportDataFormat.Cmt, true)]
+    [InlineData(ExportDataFormat.Cmt, false)]
+    [InlineData(ExportDataFormat.Json, true)]
+    [InlineData(ExportDataFormat.Json, false)]
+    public async Task CancelledAfterWriterReturns_DoesNotPublish(ExportDataFormat format, bool replace)
+    {
+        using var stop = new CancellationTokenSource();
+        if (replace) File.WriteAllText(OutputPath, "prior");
+        async Task Finish(MigrationData data, string path, IProgressReporter? progress, CancellationToken token)
+        {
+            await File.WriteAllTextAsync(path, "new", token);
+            stop.Cancel();
+        }
+
+        var cmt = new Mock<ICmtDataWriter>();
+        cmt.Setup(w => w.WriteAsync(It.IsAny<MigrationData>(), It.IsAny<string>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()))
+            .Returns((MigrationData d, string p, IProgressReporter? observer, CancellationToken ct) => Finish(d, p, observer, ct));
+        var json = new Mock<IJsonDataWriter>();
+        json.Setup(w => w.WriteAsync(It.IsAny<MigrationData>(), It.IsAny<string>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()))
+            .Returns((MigrationData d, string p, IProgressReporter? observer, CancellationToken ct) => Finish(d, p, observer, ct));
+        var harness = new Harness(name => Rows(name, 1), cmt.Object, json: json.Object);
+        var terminal = new RecordingProgress();
+
+        var cancelled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => harness.Exporter.ExportAsync(
+            Schema(Entity("account")), OutputPath, new ExportOptions { Format = format }, terminal, stop.Token));
+        Assert.Equal(stop.Token, cancelled.CancellationToken);
+        Assert.Empty(terminal.Completed);
+        Assert.Empty(terminal.Errors);
+        Assert.Equal(replace ? 1 : 0, Directory.GetFiles(_directory).Length);
+        if (replace) Assert.Equal("prior", File.ReadAllText(OutputPath));
+    }
+
+    [Theory]
+    [InlineData("complete")]
+    [InlineData("cancel")]
+    [InlineData("logger")]
+    public async Task ObserverFailureAfterReplacement_CannotUndoPublishedResult(string observer)
+    {
+        File.WriteAllText(OutputPath, "prior");
+        using var stop = new CancellationTokenSource();
+        var logger = new ExportLog { ThrowOnCompletion = observer == "logger" };
+        var harness = new Harness(name => Rows(name, 1), logger: logger);
+        var terminal = new Mock<IProgressReporter>();
+        terminal.Setup(p => p.Complete(It.IsAny<MigrationResult>())).Callback(() =>
+        {
+            if (observer == "complete") throw new IOException("Unavailable");
+            if (observer == "cancel")
+            {
+                stop.Cancel();
+                stop.Token.ThrowIfCancellationRequested();
+            }
+        });
+
+        var result = await harness.Exporter.ExportAsync(Schema(Entity("account")), OutputPath,
+            progress: terminal.Object, cancellationToken: stop.Token);
+
+        Assert.True(result.Success);
+        Assert.Equal(OutputPath, result.OutputPath);
+        Assert.Equal(1, result.RecordsExported);
+        Assert.Empty(result.Errors);
+        Assert.Equal(new[] { OutputPath }, Directory.GetFiles(_directory));
+        using var archive = ZipFile.OpenRead(OutputPath);
+        Assert.NotNull(archive.GetEntry("data.xml"));
+        terminal.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Once);
+        terminal.Verify(p => p.Error(It.IsAny<Exception>(), It.IsAny<string?>()), Times.Never);
+        Assert.Equal(observer == "logger", logger.CompletionFailed);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ErrorObserverCannotReplaceFailedTableOrTriggerDuplicateDiagnostics(bool throws)
+    {
+        File.WriteAllText(OutputPath, "prior");
+        var log = new ExportLog();
+        var harness = new Harness(_ => throw Refused(), logger: log);
+        var terminal = new Mock<IProgressReporter>();
+        if (throws) terminal.Setup(p => p.Error(It.IsAny<Exception>(), It.IsAny<string?>())).Throws(new IOException());
+
+        var result = await harness.Exporter.ExportAsync(Schema(Entity("account")), OutputPath, progress: terminal.Object);
+
+        Assert.False(result.Success);
+        Assert.Null(result.OutputPath);
+        Assert.Equal("account", Assert.Single(result.Errors).EntityLogicalName);
+        Assert.Equal("prior", File.ReadAllText(OutputPath));
+        terminal.Verify(p => p.Error(It.IsAny<Exception>(), It.IsAny<string?>()), Times.Once);
+        terminal.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Never);
+        Assert.Equal(throws ? 1 : 0, log.Visible.Count);
+    }
+
+    [Fact]
+    public async Task NoReporter_LogsOneTerminalFailureNamingTheTable()
+    {
+        var log = new ExportLog();
+        var harness = new Harness(_ => throw Refused(), logger: log);
+        var result = await harness.Exporter.ExportAsync(Schema(Entity("account")), OutputPath);
+
+        Assert.False(result.Success);
+        Assert.Null(result.OutputPath);
+        Assert.Empty(Directory.GetFiles(_directory));
+        Assert.Contains("account", Assert.Single(log.Visible));
+    }
+
+    [Fact]
+    public async Task FileReadFailure_PreservesArchiveAndIdentifiesColumn()
+    {
+        File.WriteAllText(OutputPath, "prior");
+        var account = Entity("account");
+        account.Fields = account.Fields.Append(new FieldSchema { LogicalName = "document", Type = "file" }).ToArray();
+        var harness = new Harness(name => Rows(name, 1), withFileTransfer: true, failDownload: true);
+        var terminal = new RecordingProgress();
+        var result = await harness.Exporter.ExportAsync(Schema(account), OutputPath,
+            new ExportOptions { IncludeFileData = true }, terminal);
+
+        Assert.True(harness.FileRequests > 0);
+        Assert.False(result.Success);
+        Assert.Null(result.OutputPath);
+        var failure = Assert.Single(result.Errors);
+        Assert.Equal("account", failure.EntityLogicalName);
+        Assert.Contains("document", failure.Message);
+        Assert.DoesNotContain("Synthetic provider detail", failure.Message);
+        Assert.Contains("I/O", failure.Message);
+        Assert.Contains("account", Assert.Single(terminal.Errors));
+        Assert.DoesNotContain("Synthetic provider detail", Assert.Single(terminal.Errors));
+        Assert.Empty(terminal.Completed);
+        Assert.Equal("prior", File.ReadAllText(OutputPath));
+        Assert.Single(Directory.GetFiles(_directory));
+    }
+
+    private sealed class ExportLog : ILogger<ParallelExporter>
+    {
+        public bool ThrowOnCompletion { get; init; }
+        public bool CompletionFailed { get; private set; }
+        public List<string> Visible { get; } = new();
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel level) => true;
+        public void Log<TState>(LogLevel level, EventId id, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            var message = formatter(state, exception);
+            if (level >= LogLevel.Warning) lock (Visible) Visible.Add(message);
+            if (ThrowOnCompletion && message.StartsWith("Export complete", StringComparison.Ordinal))
+            {
+                CompletionFailed = true;
+                throw new IOException("No log");
+            }
+        }
     }
 
     [Fact]
@@ -353,7 +563,8 @@ public sealed class ParallelExporterFailedTableTests : IDisposable
         /// <summary>File-column download requests sent (InitializeFileBlocksDownload).</summary>
         public int FileRequests => _fileRequests;
 
-        public Harness(Func<string, EntityCollection> rows, ICmtDataWriter? writer = null, bool withFileTransfer = false)
+        public Harness(Func<string, EntityCollection> rows, ICmtDataWriter? writer = null, bool withFileTransfer = false,
+            IJsonDataWriter? json = null, ILogger<ParallelExporter>? logger = null, bool failDownload = false)
         {
             EntityCollection Answer(QueryBase query)
             {
@@ -373,6 +584,7 @@ public sealed class ParallelExporterFailedTableTests : IDisposable
                 .Returns((OrganizationRequest _, CancellationToken _) =>
                 {
                     Interlocked.Increment(ref _fileRequests);
+                    if (failDownload) throw new IOException("Synthetic provider detail");
                     var response = new OrganizationResponse();
                     response.Results["FileContinuationToken"] = "token";
                     response.Results["FileSizeInBytes"] = 0L;
@@ -383,8 +595,8 @@ public sealed class ParallelExporterFailedTableTests : IDisposable
             pool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(client.Object);
 
-            Exporter = new ParallelExporter(pool.Object, new CmtSchemaReader(), writer ?? new CmtDataWriter(), new JsonDataWriter(),
-                fileTransferHelper: withFileTransfer ? new FileColumnTransferHelper(pool.Object) : null);
+            Exporter = new ParallelExporter(pool.Object, new CmtSchemaReader(), writer ?? new CmtDataWriter(), json ?? new JsonDataWriter(),
+                fileTransferHelper: withFileTransfer ? new FileColumnTransferHelper(pool.Object) : null, logger: logger);
         }
     }
 }

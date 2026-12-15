@@ -1,9 +1,22 @@
+using System.IO.Compression;
 using System.Text.Json;
+using System.Xml.Linq;
+using Microsoft.Extensions.Logging;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
 using PPDS.Cli.Commands;
 using PPDS.Cli.Commands.Data;
+using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Tests.TestHelpers;
 using PPDS.Cli.Tui.Screens;
+using PPDS.Dataverse.Client;
+using PPDS.Dataverse.Pooling;
 using PPDS.Migration.Export;
+using PPDS.Migration.Formats;
+using PPDS.Migration.Import;
+using PPDS.Migration.Models;
 using PPDS.Migration.Progress;
 using Xunit;
 
@@ -12,6 +25,7 @@ namespace PPDS.Cli.Tests.Commands.Data;
 /// <summary>
 /// A failed <c>data export</c> says that no file was written and names each table that failed and why (#2087).
 /// </summary>
+[Collection(nameof(ConsoleCaptureCollection))]
 public sealed class ExportCommandFailureTests
 {
     private const string OutputPath = "/exports/n1.zip";
@@ -30,6 +44,205 @@ public sealed class ExportCommandFailureTests
             new MigrationError { Phase = MigrationPhase.Exporting, EntityLogicalName = "account", Message = "account.revenue refused" }
         }
     };
+
+    [Theory]
+    [InlineData(OutputFormat.Json, false, false)]
+    [InlineData(OutputFormat.Json, true, true)]
+    [InlineData(OutputFormat.Text, false, true)]
+    [InlineData(OutputFormat.Text, true, false)]
+    public async Task FailedReadStopsPublicationAndReportsOnce(OutputFormat format, bool existing, bool bounded)
+    {
+        var directory = Directory.CreateTempSubdirectory("ppds-export-");
+        var output = Path.Combine(directory.FullName, "export.zip");
+        byte[] prior = [0x50, 0x4b, 0x03, 0x04, 0x17];
+        try
+        {
+            if (existing) await File.WriteAllBytesAsync(output, prior);
+            var (code, stdout, stderr) = await ExportAsync(output, format, failAccount: true, bounded: bounded);
+
+            Assert.Equal(2, code);
+            if (existing) Assert.Equal(prior, await File.ReadAllBytesAsync(output));
+            else Assert.False(File.Exists(output));
+            Assert.Empty(directory.GetFiles("*.tmp"));
+            Assert.DoesNotContain("Writing output file", stderr);
+            Assert.DoesNotContain("Export completed", stderr);
+            Assert.Contains("No output file was written", stderr);
+            Assert.Contains("Any existing file", stderr);
+            Assert.Contains("left unchanged", stderr);
+            Assert.Equal(2, stderr.Split("account.revenue refused").Length);
+            if (format == OutputFormat.Json)
+            {
+                // Parse the whole stream. A preceding log line or a second document must fail.
+                using var document = JsonDocument.Parse(stdout);
+                var root = document.RootElement;
+                Assert.False(root.GetProperty("success").GetBoolean());
+                var error = root.GetProperty("error");
+                Assert.Equal("Data.ExportFailed", error.GetProperty("code").GetString());
+                Assert.Equal(output, error.GetProperty("target").GetString());
+                Assert.Contains("Any existing file", error.GetProperty("message").GetString());
+                var item = Assert.Single(root.GetProperty("results").EnumerateArray());
+                Assert.Equal("account", item.GetProperty("name").GetString());
+                Assert.Equal("account.revenue refused", item.GetProperty("error").GetProperty("message").GetString());
+
+                var events = stderr.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                    .Select(line => JsonSerializer.Deserialize<JsonElement>(line)).ToArray();
+                var terminal = Assert.Single(events, e => e.GetProperty("phase").GetString() is "complete" or "error");
+                Assert.Equal("error", terminal.GetProperty("phase").GetString());
+                Assert.Equal(events[^1], terminal);
+            }
+            else
+            {
+                Assert.Empty(stdout);
+                Assert.Equal(2, stderr.Split("ERROR:").Length);
+                Assert.Contains("account: account.revenue refused", stderr);
+            }
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task SuccessfulReadsPublishTheArchiveAndReturnSuccess()
+    {
+        var directory = Directory.CreateTempSubdirectory("ppds-export-");
+        var output = Path.Combine(directory.FullName, "export.zip");
+        try
+        {
+            var (code, _, stderr) = await ExportAsync(output, OutputFormat.Text, failAccount: false, bounded: false);
+
+            Assert.Equal(0, code);
+            Assert.DoesNotContain("ERROR:", stderr);
+            using var archive = ZipFile.OpenRead(output);
+            Assert.NotNull(archive.GetEntry("data.xml"));
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    // Exercise the production stage, schema reader, reporter and archive writer without a profile.
+    private static async Task<(int Code, string Stdout, string Stderr)> ExportAsync(
+        string output, OutputFormat format, bool failAccount, bool bounded)
+    {
+        var schema = Path.ChangeExtension(output, ".xml");
+        await File.WriteAllTextAsync(schema, """
+            <entities>
+              <entity name="contact"><fields><field name="contactid" type="uniqueidentifier" /></fields></entity>
+              <entity name="account"><fields><field name="accountid" type="uniqueidentifier" /></fields></entity>
+            </entities>
+            """);
+        var reads = new List<string>();
+        EntityCollection Read(QueryBase query)
+        {
+            var fetch = XElement.Parse(((FetchExpression)query).Query);
+            if (fetch.Attribute("aggregate") != null) return new EntityCollection();
+            var name = fetch.Element("entity")!.Attribute("name")!.Value;
+            reads.Add(name);
+            if (failAccount && name == "account") throw new InvalidOperationException("account.revenue refused");
+            return new EntityCollection(new List<Entity> { new(name, Guid.NewGuid()) });
+        }
+
+        var client = new Mock<IPooledClient>();
+        client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>()))
+            .Returns((QueryBase q) => Task.FromResult(Read(q)));
+        client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .Returns((QueryBase q, CancellationToken _) => Task.FromResult(Read(q)));
+        client.Setup(c => c.DisposeAsync()).Returns(ValueTask.CompletedTask);
+        var pool = new Mock<IDataverseConnectionPool>();
+        pool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(client.Object);
+        var logger = new Mock<ILogger<ParallelExporter>>();
+        logger.Setup(l => l.IsEnabled(It.IsAny<LogLevel>())).Returns((LogLevel level) => level >= LogLevel.Warning);
+        var exporter = new ParallelExporter(pool.Object, new CmtSchemaReader(), new CmtDataWriter(), logger: logger.Object);
+        var options = new ExportOptions { DegreeOfParallelism = 1, MaxRecordsPerEntity = bounded ? 5 : null };
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        var (previousOut, previousError) = (Console.Out, Console.Error);
+        try
+        {
+            Console.SetOut(stdout);
+            Console.SetError(stderr);
+            var reporter = ServiceFactory.CreateProgressReporter(format, "Export");
+            var code = await ExportCommand.RunExportStageAsync(exporter, schema, output, options,
+                reporter, format, CancellationToken.None);
+            Assert.Contains("contact", reads);
+            Assert.Contains("account", reads);
+            // The default profile also sends Warning and higher logs to stderr.
+            Assert.DoesNotContain(logger.Invocations, call => call.Method.Name == "Log" &&
+                call.Arguments[0] is LogLevel level && level >= LogLevel.Warning);
+            return (code, stdout.ToString(), stderr.ToString());
+        }
+        finally
+        {
+            Console.SetOut(previousOut);
+            Console.SetError(previousError);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, "accountleads", "timed out")]
+    [InlineData(true, "document", "I/O")]
+    public async Task FailedRelatedRead_PreservesContextAcrossOutputs(bool file, string name, string reason)
+    {
+        var directory = Directory.CreateTempSubdirectory("ppds-related-");
+        try
+        {
+            var table = new EntitySchema
+            {
+                LogicalName = "account",
+                PrimaryIdField = "accountid",
+                Fields = [new FieldSchema { LogicalName = "accountid", Type = "uniqueidentifier" }]
+            };
+            if (file)
+                table.Fields = table.Fields.Append(new FieldSchema { LogicalName = name, Type = "file" }).ToArray();
+            else
+                table.Relationships = [new RelationshipSchema
+                    { Name = name, IsManyToMany = true, Entity2 = "lead", IntersectEntity = name }];
+            var client = new Mock<IPooledClient>();
+            EntityCollection Read(QueryBase query)
+            {
+                var fetch = XElement.Parse(((FetchExpression)query).Query);
+                if (fetch.Attribute("aggregate") != null) return new EntityCollection();
+                if (fetch.Element("entity")!.Attribute("name")!.Value == name)
+                    throw new TimeoutException("Synthetic provider detail");
+                return new EntityCollection(new List<Entity> { new("account", Guid.NewGuid()) });
+            }
+            client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>()))
+                .Returns((QueryBase q) => Task.FromResult(Read(q)));
+            client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+                .Returns((QueryBase q, CancellationToken _) => Task.FromResult(Read(q)));
+            client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new IOException("Synthetic provider detail"));
+            client.Setup(c => c.DisposeAsync()).Returns(ValueTask.CompletedTask);
+            var pool = new Mock<IDataverseConnectionPool>();
+            pool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(client.Object);
+            var exporter = new ParallelExporter(pool.Object, new CmtSchemaReader(), new CmtDataWriter(),
+                fileTransferHelper: new FileColumnTransferHelper(pool.Object));
+            var path = Path.Combine(directory.FullName, "export.zip");
+            using var stderr = new StringWriter();
+            var original = Console.Error;
+            ExportResult result;
+            try
+            {
+                Console.SetError(stderr);
+                result = await exporter.ExportAsync(new MigrationSchema { Entities = [table] }, path,
+                    new ExportOptions { IncludeFileData = file }, ServiceFactory.CreateProgressReporter(OutputFormat.Text, "Export"));
+            }
+            finally { Console.SetError(original); }
+
+            Assert.False(result.Success);
+            Assert.Empty(directory.GetFiles());
+            using var stdout = new StringWriter();
+            ExportCommand.WriteFailure(ExportCommand.BuildFailure(result, path), OutputFormat.Json, stdout);
+            using var doc = JsonDocument.Parse(stdout.ToString());
+            Assert.False(doc.RootElement.GetProperty("success").GetBoolean());
+            foreach (var output in new[] { stderr.ToString(), stdout.ToString(), MigrationScreen.FormatExportResults(result) })
+            {
+                Assert.Contains(name, output);
+                Assert.Contains(reason, output);
+                Assert.DoesNotContain("Synthetic provider detail", output);
+            }
+        }
+        finally { directory.Delete(recursive: true); }
+    }
 
     [Fact]
     public void FailureIsCodedAndNamesEachFailedTable()

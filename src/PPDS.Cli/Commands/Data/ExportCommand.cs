@@ -203,18 +203,8 @@ public static class ExportCommand
                 Format = dataFormat
             };
 
-            var result = await exporter.ExportAsync(
-                schema.FullName,
-                output.FullName,
-                exportOptions,
-                progressReporter,
-                cancellationToken);
-
-            if (result.Success)
-                return ExitCodes.Success;
-
-            WriteFailure(BuildFailure(result, output.FullName), outputFormat, Console.Out);
-            return ExitCodes.Failure;
+            return await RunExportStageAsync(exporter, schema.FullName, output.FullName, exportOptions,
+                progressReporter, outputFormat, cancellationToken);
         }
         catch (OperationCanceledException)
         {
@@ -230,6 +220,18 @@ public static class ExportCommand
             }
             return ExitCodes.Failure;
         }
+    }
+
+    internal static async Task<int> RunExportStageAsync(
+        IExporter exporter, string schemaPath, string outputPath, ExportOptions options,
+        IProgressReporter progress, OutputFormat outputFormat, CancellationToken cancellationToken)
+    {
+        var result = await exporter.ExportAsync(schemaPath, outputPath, options, progress, cancellationToken);
+        if (result.Success)
+            return ExitCodes.Success;
+
+        WriteFailure(BuildFailure(result, outputPath), outputFormat, Console.Out);
+        return ExitCodes.Failure;
     }
 
     /// <summary>The item name for a failure that belongs to no table (for example, the file could not be written).</summary>
@@ -258,7 +260,7 @@ public static class ExportCommand
         var cause = tables.Count > 0
             ? $"{tables.Count} table(s) could not be read completely: {string.Join(", ", tables)}."
             : failures.Count > 0 ? failures[0].Error!.Message : "The export failed.";
-        var message = $"Export failed; no file was written to {outputPath} and a file already there was left unchanged. {cause}";
+        var message = $"Export failed; no file was written to {outputPath}. Any existing file at that path was left unchanged. {cause}";
 
         return new CommandResult<object?>
         {

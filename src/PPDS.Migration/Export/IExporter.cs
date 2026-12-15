@@ -24,6 +24,9 @@ namespace PPDS.Migration.Export
         /// could not be read, or writing fails, no file is written, a file already at
         /// <paramref name="outputPath"/> is left unchanged, and the result has <see cref="ExportResult.Success"/>
         /// set to <see langword="false"/> and one error for each failure.
+        /// Cancellation observed before publishing leaves the destination unchanged.
+        /// After publication the result remains successful even if a terminal notification fails.
+        /// A failed error notification cannot replace the original export errors.
         /// </remarks>
         Task<ExportResult> ExportAsync(
             string schemaPath,
@@ -46,6 +49,9 @@ namespace PPDS.Migration.Export
         /// could not be read, or writing fails, no file is written, a file already at
         /// <paramref name="outputPath"/> is left unchanged, and the result has <see cref="ExportResult.Success"/>
         /// set to <see langword="false"/> and one error for each failure.
+        /// Cancellation observed before publishing leaves the destination unchanged.
+        /// After publication the result remains successful even if a terminal notification fails.
+        /// A failed error notification cannot replace the original export errors.
         /// </remarks>
         Task<ExportResult> ExportAsync(
             MigrationSchema schema,
