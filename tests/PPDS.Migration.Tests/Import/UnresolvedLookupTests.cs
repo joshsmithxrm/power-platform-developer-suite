@@ -98,6 +98,27 @@ public class UnresolvedLookupTests
     }
 
     [Fact]
+    public async Task InterruptedReport_PreservesKnownUnresolvedLookups()
+    {
+        var result = await _sut.ImportAsync(CreateSelfReferencingData(), CreatePlan(),
+            new ImportOptions
+            {
+                RespectDisablePluginsSetting = false,
+                ContinueOnError = true,
+                ErrorCallback = error =>
+                {
+                    if (error.Phase == MigrationPhase.ProcessingDeferredFields)
+                        throw new IOException("Could not log the deferred lookup");
+                }
+            });
+
+        Assert.False(result.Success);
+        Assert.Equal(3, result.RecordsImported);
+        Assert.Contains(result.Errors, e => e.RecordId == _b && e.Phase == MigrationPhase.ProcessingDeferredFields);
+        Assert.Equal(1, result.UnresolvedLookupFailures);
+    }
+
+    [Fact]
     public async Task Default_UnresolvedDeferredLookup_FailsTheRecordAndTheRun()
     {
         var result = await _sut.ImportAsync(CreateSelfReferencingData(), CreatePlan(),

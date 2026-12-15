@@ -292,8 +292,6 @@ public static class ImportCommand
             var counts = Result is { RecordsImported: > 0 }
                 ? $"Reported imported record count so far: {Result.RecordsImported}. "
                 : "The number of imported records is unknown. ";
-            var lookups = Result == null ? "" :
-                $"Unresolved lookups failed: {Result.UnresolvedLookupFailures}, skipped: {Result.UnresolvedLookupsSkipped}. ";
             var failures = _failure != null || _completion is { Success: false } || Result is { Success: false }
                 ? "Import reported errors. " : "";
             var entityFailures = Result?.EntityResults.Sum(entity => (long)entity.FailureCount);
@@ -301,9 +299,13 @@ public static class ImportCommand
                 failures += $"Failed entity writes: {entityFailures}. ";
             if (Result is { RelationshipsFailed: > 0 })
                 failures += $"Failed relationships: {Result.RelationshipsFailed}. ";
+            if (Result is { UnresolvedLookupFailures: > 0 })
+                failures += $"Failed unresolved lookups: {Result.UnresolvedLookupFailures}. ";
+            if (Result is { UnresolvedLookupsSkipped: > 0 })
+                failures += $"Skipped unresolved lookups: {Result.UnresolvedLookupsSkipped}. ";
             var error = _failure ?? new IOException("Could not finish writing import reports.", exception);
             Clear();
-            progress.Error(error, failures + counts + lookups +
+            progress.Error(error, failures + counts +
                 "Report output is incomplete. Check the target before retrying with a fresh report name.");
         }
     }

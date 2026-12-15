@@ -203,6 +203,7 @@ namespace PPDS.Migration.Import
             // Track whether we've re-enabled plugins so the finally-block fallback
             // doesn't double-run after the inline call on the happy/failure paths.
             var pluginsReenabled = false;
+            var unresolvedLookupFailures = 0;
 
             try
             {
@@ -232,6 +233,8 @@ namespace PPDS.Migration.Import
                 var phase2Duration = deferredResult.Duration;
 
                 // Records that failed because a deferred lookup could not be resolved
+                // Capture the phase outcome before any progress or error sink can fail.
+                unresolvedLookupFailures = deferredResult.Errors.Count;
                 foreach (var error in deferredResult.Errors)
                 {
                     errors.Add(error);
@@ -333,7 +336,8 @@ namespace PPDS.Migration.Import
                 // Only those entity results are available when the tier total never returned.
                 return BuildFailureResult(
                     plan, entityResults, errors, warnings,
-                    entityResults.Sum(r => r.SuccessCount), data.TotalRecordCount, stopwatch.Elapsed, ex, options, progress);
+                    entityResults.Sum(r => r.SuccessCount), data.TotalRecordCount, stopwatch.Elapsed,
+                    unresolvedLookupFailures, ex, options, progress);
             }
             finally
             {
@@ -782,6 +786,7 @@ namespace PPDS.Migration.Import
             int totalImported,
             int sourceRecordCount,
             TimeSpan duration,
+            int unresolvedLookupFailures,
             Exception ex,
             ImportOptions options,
             IProgressReporter progress)
@@ -806,7 +811,8 @@ namespace PPDS.Migration.Import
                 TiersProcessed = plan.TierCount,
                 SourceRecordCount = sourceRecordCount,
                 RecordsImported = totalImported,
-                UnresolvedLookupFailures = ex is UnresolvedLookupException unresolved ? unresolved.Errors.Count : 0,
+                UnresolvedLookupFailures = ex is UnresolvedLookupException unresolved
+                    ? unresolved.Errors.Count : unresolvedLookupFailures,
                 UnresolvedLookupsSkipped = CountUnresolvedLookupsSkipped(warnings),
                 Duration = duration,
                 EntityResults = entityResults.ToArray(),

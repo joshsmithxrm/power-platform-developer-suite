@@ -121,7 +121,8 @@ public class ImportCommandTests : IDisposable
         if (summaryFailed)
         {
             Assert.Contains("Reported imported record count so far: 4", context);
-            Assert.Contains("failed: 1, skipped: 2", context);
+            Assert.Contains("Failed unresolved lookups: 1", context);
+            Assert.Contains("Skipped unresolved lookups: 2", context);
             Assert.Contains("incomplete", context);
         }
         Assert.DoesNotContain("private-output-path", log.ToString());
@@ -197,6 +198,7 @@ public class ImportCommandTests : IDisposable
 
         using var result = JsonDocument.Parse(log.ToString());
         var context = result.RootElement.GetProperty("context").GetString();
+        Assert.DoesNotContain("lookups", context);
         Assert.Contains(reported == 0 ? "unknown" : "Reported imported record count so far: 2", context);
         Assert.Contains("Check the target before retrying", context);
     }
