@@ -147,7 +147,7 @@ Describe 'Local dashboard' -Tag 'LocalDashboard' {
         $script:repo = Join-Path $TestDrive 'dashboard'
         $script:trees = Join-Path $script:repo '.worktrees'
         $script:state = Join-Path $script:trees 'feature' '.workflow'
-        foreach ($dir in @($script:state, (Join-Path $script:trees 'feature-api' '.workflow'), (Join-Path $script:trees 'pr'))) {
+        foreach ($dir in @($script:state, (Join-Path $script:trees 'feature-api' '.workflow'), (Join-Path $script:trees 'case-sibling'), (Join-Path $script:trees 'pr'))) {
             New-Item -ItemType Directory -Path $dir -Force | Out-Null
         }
         $script:json = '{"pr":{"url":"https://example.invalid/team/project/pull/42"}}'
@@ -160,11 +160,12 @@ Describe 'Local dashboard' -Tag 'LocalDashboard' {
             switch ($args[2]) {
                 'branch' {
                     if ($args[3] -eq '--merged') {
-                        if ($args[4] -ne 'main' -or $args[5] -ne '--format=%(refname:lstrip=2)') {
+                        if ($args[4] -ne 'refs/heads/main' -or $args[5] -ne '--format=%(refname:lstrip=2)') {
                             throw 'Expected raw branch names for local main'
                         }
-                        return 'feat/feature-api'
+                        return 'feat/feature-api', '(detached)'
                     }
+                    if ($tree -eq 'case-sibling') { return 'feat/Feature-api' }
                     if ($tree -ne 'pr') { return "feat/$tree" }
                 }
                 'rev-parse' { return 'base' }
@@ -191,6 +192,15 @@ Describe 'Local dashboard' -Tag 'LocalDashboard' {
         (Join-Path $script:repo '.workflow') | Should -Not -Exist
         Get-Content (Join-Path $script:state 'state.json') | Should -BeExactly $script:json
         Get-Content (Join-Path $script:state 'pipeline.lock') | Should -BeExactly 'stale'
+    }
+
+    It 'keeps distinct Git branch spellings and detached checkouts out of the merged group' {
+        $text = (& $script:DevScript -RepoRoot $script:repo 6>&1) -join "`n"
+        $groups = $text -csplit 'Other:'
+        $groups.Count | Should -Be 2
+        $groups[0] | Should -MatchExactly 'feat/feature-api'
+        $groups[1] | Should -MatchExactly 'feat/Feature-api'
+        $groups[1] | Should -MatchExactly '\(detached\)'
     }
 
     It 'shows Git detail for an exact name even with a longer prefix match' {

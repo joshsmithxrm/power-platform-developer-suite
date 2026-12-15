@@ -108,7 +108,7 @@ function Get-WorktreeGroup {
         return 'attention'
     }
 
-    if ($MergedBranches -contains $Wt.Branch) {
+    if ($Wt.Branch -cne '(detached)' -and [Array]::IndexOf($MergedBranches, [string]$Wt.Branch) -ge 0) {
         return 'clean'
     }
 
@@ -170,8 +170,8 @@ function Show-Dashboard {
     }
 
     # Show local ancestry only. A branch can be in use even after a merge.
-    $mergedBranches = @(git -C $Root branch --merged main '--format=%(refname:lstrip=2)' 2>$null |
-        Where-Object { $_ -and $_ -notin @('main', 'master') })
+    $mergedBranches = @(git -C $Root branch --merged refs/heads/main '--format=%(refname:lstrip=2)' 2>$null |
+        Where-Object { $_ -and $_ -cnotin @('main', 'master') })
 
     # Detect current worktree
     $currentPath = $PWD.Path -replace '\\', '/'
