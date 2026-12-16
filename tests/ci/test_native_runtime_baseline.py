@@ -106,7 +106,7 @@ def extraction_routes(workflow, changed_paths, event="pull_request"):
 
 def aggregate_needs(aggregate, flags):
     """The needs context of a green run with these selections; the Python suite is complete."""
-    outputs = {**{k: str(v).lower() for k, v in flags.items()}, "skip_bulk": "false"}
+    outputs = {**{k: str(v).lower() for k, v in flags.items()}, "skip_bulk": "false", "full_except_bulk": "false"}
     needs = {"changes": {"result": "success", "outputs": outputs}}
     for flag, job in aggregate.SUITES:
         needs[job] = {"result": "success" if flags[flag] else "skipped"}
