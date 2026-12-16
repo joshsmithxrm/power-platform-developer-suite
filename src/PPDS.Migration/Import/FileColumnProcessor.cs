@@ -47,13 +47,17 @@ namespace PPDS.Migration.Import
         public Task<PhaseResult> ProcessAsync(
             ImportContext context,
             CancellationToken cancellationToken) =>
-            ProcessAsync(context, new List<MigrationError>(), cancellationToken);
+            ProcessAsync(context, new List<MigrationError>(), null, cancellationToken);
 
         // The importer needs the settled errors even if a reporting callback
         // interrupts this phase before it can return its PhaseResult.
+        // settledNoticeFailed receives, by reference, an exception thrown by the progress observer
+        // for the completion notice after rejected files were already recorded and reported, so the
+        // importer can tell that origin apart without inspecting the exception's type or message.
         internal async Task<PhaseResult> ProcessAsync(
             ImportContext context,
             List<MigrationError> errors,
+            Action<Exception>? settledNoticeFailed,
             CancellationToken cancellationToken)
         {
             if (context.Data.FileData.Count == 0)
@@ -152,11 +156,21 @@ namespace PPDS.Migration.Import
                 "File column upload complete: {Success} succeeded, {Failed} failed in {Duration}",
                 successCount, failureCount, stopwatch.Elapsed);
 
-            context.Progress?.Report(new ProgressEventArgs
+            try
             {
-                Phase = MigrationPhase.Importing,
-                Message = $"File column upload: {successCount} succeeded, {failureCount} failed"
-            });
+                context.Progress?.Report(new ProgressEventArgs
+                {
+                    Phase = MigrationPhase.Importing,
+                    Message = $"File column upload: {successCount} succeeded, {failureCount} failed"
+                });
+            }
+            catch (Exception ex) when (failureCount > 0 && ex is not OperationCanceledException)
+            {
+                // Every rejection is already in errors and was passed to the error callback.
+                // Mark this exception at its source, then let the same object propagate.
+                settledNoticeFailed?.Invoke(ex);
+                throw;
+            }
 
             return new PhaseResult
             {
