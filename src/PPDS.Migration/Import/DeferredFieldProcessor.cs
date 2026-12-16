@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -134,7 +135,7 @@ namespace PPDS.Migration.Import
                         }
                         else
                         {
-                            unresolvedErrors.Add(new MigrationError
+                            var unresolvedError = new MigrationError
                             {
                                 Phase = MigrationPhase.ProcessingDeferredFields,
                                 EntityLogicalName = entityName,
@@ -145,7 +146,15 @@ namespace PPDS.Migration.Import
                                           "entity-phase write. " +
                                           "To leave unresolved lookups unset instead, enable SkipUnresolvedLookups " +
                                           "(--skip-unresolved-lookups)."
-                            });
+                            };
+                            unresolvedErrors.Add(unresolvedError);
+
+                            // Recorded once, where it is found, so an import interrupted later in this phase still
+                            // reports it. A strict run stops below and reports it through its exception instead.
+                            if (context.Options.ContinueOnError)
+                            {
+                                context.DeferredOutcomes?.AddUnresolved(unresolvedError);
+                            }
 
                             // The record fails: no deferred update is sent for it.
                             continue;
@@ -267,6 +276,8 @@ namespace PPDS.Migration.Import
                 Message = $"Updating deferred fields: {fieldList}"
             });
 
+            // A bulk call's outcomes are confirmed when it returns. The fallback counts each of its own
+            // updates as it settles, and its result is never passed here, so nothing is counted twice.
             var result = await _prober.ExecuteWithProbeAsync(
                 entityName,
                 updates,
@@ -275,6 +286,11 @@ namespace PPDS.Migration.Import
                 null, // clientOptions
                 async (_, recs) => await ExecuteIndividualUpdatesAsync(entityName, recs.ToList(), fieldList, context, cancellationToken).ConfigureAwait(false),
                 progressAdapter,
+                bulkResultReturned: returned =>
+                {
+                    context.DeferredOutcomes?.AddUpdated(returned.SuccessCount);
+                    context.DeferredOutcomes?.AddRejected(returned.FailureCount);
+                },
                 cancellationToken).ConfigureAwait(false);
 
             return (result.SuccessCount, result.FailureCount);
@@ -295,40 +311,79 @@ namespace PPDS.Migration.Import
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
+                // E5: Acquire a pooled client per update and release it before the next update.
+                // CLAUDE.md NEVER: "Hold single pooled client for multiple queries."
+                IPooledClient? client = null;
+                Exception? rejection = null;
+                ExceptionDispatchInfo? interruption = null;
                 try
                 {
-                    // E5: Acquire a pooled client per update and release before next iteration's await.
-                    // CLAUDE.md NEVER: "Hold single pooled client for multiple queries."
                     var updateRequest = new UpdateRequest { Target = updates[i] };
                     updateRequest.ApplyBypassOptions(context.Options);
 
-                    await using (var client = await _connectionPool
+                    client = await _connectionPool
                         .GetClientAsync(null, cancellationToken: cancellationToken)
-                        .ConfigureAwait(false))
-                    {
-                        await client.ExecuteAsync(updateRequest).ConfigureAwait(false);
-                    }
+                        .ConfigureAwait(false);
+                    await client.ExecuteAsync(updateRequest).ConfigureAwait(false);
 
+                    // Confirmed when ExecuteAsync returns, before the client is released, so neither a release
+                    // failure nor an interruption loses it, and an interrupted import still reports it.
                     successCount++;
+                    context.DeferredOutcomes?.AddUpdated(1);
                 }
                 catch (Exception ex)
                 {
-                    _logger?.LogDebug(ex, "Failed to update deferred fields for {Entity} record {RecordId}",
+                    if (IsInterruption(context, ex))
+                        interruption = ExceptionDispatchInfo.Capture(ex);
+                    else
+                        rejection = ex;
+                }
+
+                if (client != null)
+                {
+                    // Released exactly once. A release failure never replaces the row's outcome or an
+                    // interruption already caught. An interruption it throws itself stops the phase, and so
+                    // does an ordinary one after a confirmed update in a strict run: the update stays counted,
+                    // nothing is rejected, and no further client is acquired.
+                    try
+                    {
+                        await client.DisposeAsync().ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (interruption == null &&
+                        (IsInterruption(context, ex) || (rejection == null && !context.Options.ContinueOnError)))
+                    {
+                        interruption = ExceptionDispatchInfo.Capture(ex);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger?.LogDebug(ex, "Failed to release the client for {Entity} record {RecordId}",
+                            entityName, updates[i].Id);
+                    }
+                }
+
+                if (rejection != null)
+                {
+                    _logger?.LogDebug(rejection, "Failed to update deferred fields for {Entity} record {RecordId}",
                         entityName, updates[i].Id);
                     failureCount++;
+                    context.DeferredOutcomes?.AddRejected(1);
                     errors.Add(new BulkOperationError
                     {
                         Index = i,
                         RecordId = updates[i].Id != Guid.Empty ? updates[i].Id : null,
                         ErrorCode = -1,
-                        Message = ConnectionStringRedactor.RedactExceptionMessage(ex.Message)
+                        Message = ConnectionStringRedactor.RedactExceptionMessage(rejection.Message)
                     });
 
-                    if (!context.Options.ContinueOnError)
+                    if (interruption == null && !context.Options.ContinueOnError)
                     {
-                        throw;
+                        ExceptionDispatchInfo.Throw(rejection);
                     }
                 }
+
+                // Not a row outcome: the same exception stops the phase (an interruption whatever ContinueOnError
+                // says, a strict ordinary release failure as above), and no further client is acquired.
+                interruption?.Throw();
 
                 // Report progress periodically (every 100 records)
                 if ((i + 1) % 100 == 0 || i == updates.Count - 1)
@@ -354,5 +409,11 @@ namespace PPDS.Migration.Import
                 Errors = errors
             };
         }
+
+        // A cancellation (whatever its token) or this import's own report-write failure, matched by the
+        // manager's identity. Neither is an update outcome. Any other failure, including another manager's, is.
+        private static bool IsInterruption(ImportContext context, Exception ex) =>
+            ex is OperationCanceledException ||
+            context.Options.OutputManager?.IdentifyWriteFailure(ex) is not null;
     }
 }

@@ -61,6 +61,26 @@ var importResult = await importer.ImportAsync("data.zip");
 - Deferred field processing: import records first with null lookups, then update
 - No manual intervention required
 
+### Import reports
+
+Create an `ImportOutputManager` with a fresh base path for each run. Await the summary before disposing the manager. The constructor resolves the output destinations. The first log or summary call creates the streams. Existing files are preserved.
+
+Set both `OutputManager = output` and `ErrorCallback = output.LogError` on `ImportOptions`. The importer uses `OutputManager` to open the streams after validation and before changing the target. The callback writes individual errors. If you set only the callback, you may discover a file conflict after records have already changed.
+
+A failed progress-log write during import stops new work. Check `ImportResult.Success` and look for `REPORT_INCOMPLETE` in `Warnings`. Completed entities retain their counts and row errors. A failed error-stream callback can throw `IOException` from `ImportAsync` before a result is returned.
+
+To receive partial results on cancellation during import or a broken error stream, implement both `IProgressReporter` and `IProgress<ImportResult>` on the same reporter. Check the receipt for completed work and warnings such as `PLUGIN_REENABLE_FAILED` or `FILE_UPLOAD_FAILED`. After the file phase ends with rejected uploads, `ImportResult.Warnings` carries one `FILE_UPLOAD_FAILED` warning, without file details, whether the import completes or stops later. Cancellation still throws. A receipt can be absent or incomplete. Verify the target before retrying.
+
+After a file upload is rejected, a later failure of your progress reporter (`Report` or `Complete`) or of the progress log is not an import error. The import stops, `ImportAsync` returns a failed result that includes each rejected file once, `Error` receives the exception once, and no extra error row or `ErrorCallback` call is made. A failing association progress update is skipped instead, and the import continues. Cancellation still throws the same exception, and the receipt includes the rejected files. If your own `ErrorCallback` throws for a rejected file, the importer sends the receipt and then rethrows that exception, even when it is this import's own report-write failure.
+
+With or without a rejected file, a write failure of this import's own report is never skipped, swallowed or counted as an error row or failed association. This applies when your reporter, a post-import handler or the plugin re-enable notice hits it. Plugins are re-enabled once. Then a failed error report throws after the receipt, and a failed progress log returns a failed result with `REPORT_INCOMPLETE`. If a report failure, an observer failure or a cancellation stops the association phase, `RelationshipsProcessed` and `RelationshipsFailed` still count the associations already settled. It does not call the callback again. Before, the callback received an extra row, and a one-time callback failure returned a result. `ImportContext.Progress` is always your own reporter object, so handlers, filters and transformers can cast it to your reporter type.
+
+The returned `ImportResult` is authoritative. If this import's report fails inside `Complete` or the last `ErrorCallback` and that code swallows the failure, the result fails with one `REPORT_INCOMPLETE`. This applies even after `Complete` received a successful `MigrationResult`. If the plugin re-enable notice throws a cancellation or an `IOException`, plugins are still re-enabled once. Then, if nothing failed earlier, the same exception takes its usual path. A cancellation is rethrown after the receipt. Any other `IOException` is an import failure, or an observer failure after a rejected file. It never replaces an earlier cancellation or failure. Other notice failures are ignored, as before. If this import's report failure or a cancellation stops the deferred-field phase, `RecordsUpdated` counts only confirmed updates. A bulk call is confirmed when it returns, and an individual update when it succeeds. An interrupted bulk call is not counted. With `ContinueOnError`, unresolved lookups found earlier stay in `Errors` and `UnresolvedLookupFailures` once. They are not sent to `ErrorCallback`.
+
+The importer claims the manager once after validation. Setup logging is allowed. A second import using the same manager, including a concurrent attempt, fails before the second import can change the target.
+
+Await all producers and the import before calling `WriteSummaryAsync`. If a stream fails or an error line is added during summary preparation, the manager refuses to open the summary. Once the summary opens, public log calls are refused. Pending calls still preparing their entries can lose this race and throw `IOException`. A summary may already exist if its own write or the final progress line fails. Handle I/O failures during import, summary writing and disposal. Check the target before retrying with a fresh base path.
+
 ### CMT Compatibility
 - Reads CMT schema.xml format
 - Produces CMT-compatible data.zip

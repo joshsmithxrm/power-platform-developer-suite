@@ -72,7 +72,7 @@ namespace PPDS.Migration.Import
         /// <param name="progress">Optional progress reporter.</param>
         /// <param name="cancellationToken">Cancellation token.</param>
         /// <returns>The combined result from probe and remaining records.</returns>
-        public async Task<BulkOperationResult> ExecuteWithProbeAsync(
+        public Task<BulkOperationResult> ExecuteWithProbeAsync(
             string entityName,
             IReadOnlyList<Entity> records,
             BulkOperationType operationType,
@@ -80,6 +80,26 @@ namespace PPDS.Migration.Import
             DataverseClientOptions? clientOptions,
             Func<string, IReadOnlyList<Entity>, Task<BulkOperationResult>> fallbackExecutor,
             IProgress<ProgressSnapshot>? progress,
+            CancellationToken cancellationToken) =>
+            ExecuteWithProbeAsync(entityName, records, operationType, options, clientOptions, fallbackExecutor,
+                progress, bulkResultReturned: null, cancellationToken);
+
+        /// <summary>
+        /// Same as the public overload. <paramref name="bulkResultReturned"/> receives each bulk result as soon as
+        /// its call returns: the probe (unless it showed that bulk is not supported, in which case nothing is
+        /// passed and the fallback runs for every record) and then the remaining records. It is never passed the
+        /// fallback's result, so a caller that counts the fallback's own outcomes counts nothing twice. A bulk
+        /// call that throws passes nothing.
+        /// </summary>
+        internal async Task<BulkOperationResult> ExecuteWithProbeAsync(
+            string entityName,
+            IReadOnlyList<Entity> records,
+            BulkOperationType operationType,
+            BulkOperationOptions options,
+            DataverseClientOptions? clientOptions,
+            Func<string, IReadOnlyList<Entity>, Task<BulkOperationResult>> fallbackExecutor,
+            IProgress<ProgressSnapshot>? progress,
+            Action<BulkOperationResult>? bulkResultReturned,
             CancellationToken cancellationToken)
         {
             if (records == null || records.Count == 0)
@@ -114,12 +134,16 @@ namespace PPDS.Migration.Import
                 return await fallbackExecutor(entityName, records).ConfigureAwait(false);
             }
 
+            // The probe's outcome is settled and the fallback will not run for it.
+            bulkResultReturned?.Invoke(probeResult);
+
             // Probe succeeded - process remaining records in bulk
             if (records.Count > 1)
             {
                 var remainingRecords = records.Skip(1).ToList();
                 var remainingResult = await ExecuteBulkOperationAsync(
                     entityName, remainingRecords, operationType, options, clientOptions, progress, cancellationToken).ConfigureAwait(false);
+                bulkResultReturned?.Invoke(remainingResult);
 
                 // Merge probe result with remaining result
                 return MergeBulkResults(probeResult, remainingResult);

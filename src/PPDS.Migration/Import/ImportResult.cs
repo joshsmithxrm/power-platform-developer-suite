@@ -13,6 +13,12 @@ namespace PPDS.Migration.Import
         /// <summary>
         /// Gets or sets whether the import was successful.
         /// </summary>
+        /// <remarks>
+        /// The returned result is authoritative. If the import's own <see cref="ImportOptions.OutputManager"/>
+        /// fails during or after <see cref="Progress.IProgressReporter.Complete"/> or the last error callback, and
+        /// the failure is swallowed there, the returned result is <c>false</c> with one <c>REPORT_INCOMPLETE</c>
+        /// warning even though <c>Complete</c> already received <see cref="MigrationResult.Success"/> = <c>true</c>.
+        /// </remarks>
         public bool Success { get; set; }
 
         /// <summary>
