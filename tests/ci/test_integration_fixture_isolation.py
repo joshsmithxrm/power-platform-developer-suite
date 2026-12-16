@@ -48,9 +48,13 @@ REFUSAL_SCRIPT = (
 # Each push or manual run has its own group. Only runs of the same PR share one.
 # 2026-12-14: Build drops the retired Audit Capture manifest check only.
 # Integration remains a tokenless refusal. Permissions and triggers are unchanged.
+# 2026-12-16: the shared classification step requires all three lines, force_full, skip_bulk and
+# full_except_bulk, and accepts full_except_bulk=true only with force_full=true and skip_bulk=false.
+# A partial or legacy two-line result runs everything. Test passes full_except_bulk on. Build is
+# otherwise unchanged. No trigger, permission, secret reference, concurrency or suite job changed.
 REVIEWED_WORKFLOW_HASHES = {
-    "build.yml": "222c4aac68c2d4c593d42d884642e0a9ba13874129bc28e3cbb35fe52d6f57ad",
-    "test.yml": "412ab226f34daf6029f3449e9a163fbacb71bd0b4b376ec7544c93465c42787f",
+    "build.yml": "b5dab21776651420c3b4c507b3a804aab7acf3afd1e576fdb93c61e82a079034",
+    "test.yml": "713cdb11e25c30982fec21cb4092ea42ea8c37f13d3ce6858dbde0e7a6f52c0d",
 }
 
 

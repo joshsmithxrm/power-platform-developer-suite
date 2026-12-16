@@ -26,9 +26,10 @@ _spec.loader.exec_module(gate)
 
 WORKFLOWS = {name: yaml.safe_load((ROOT / f".github/workflows/{name}.yml").read_text(encoding="utf-8"))
              for name in ("build", "test")}
-FULL_RUN = {"force_full": "true", "skip_bulk": "false"}
-FILTERED = {"force_full": "false", "skip_bulk": "false"}  # The path filters decide; the bulk tests run.
-REDUCED = {"force_full": "false", "skip_bulk": "true"}
+FULL_RUN = {"force_full": "true", "skip_bulk": "false", "full_except_bulk": "false"}
+FILTERED = {"force_full": "false", "skip_bulk": "false", "full_except_bulk": "false"}  # The bulk tests run.
+REDUCED = {"force_full": "false", "skip_bulk": "true", "full_except_bulk": "false"}
+EXCEPT_BULK = {"force_full": "true", "skip_bulk": "false", "full_except_bulk": "true"}  # Every suite but bulk.
 
 DOC = "docs/guide.md"
 SOURCE = "src/PPDS.Cli/Program.cs"
@@ -118,6 +119,98 @@ def test_a_file_that_only_dotnet_tests_read_is_full(path):
 ])
 def test_every_other_path_is_full(path):
     assert_full(path, "unrecognized_path")
+
+
+NOT_BULK_INPUTS = ["tests/ci/test_merge_safeguards.py", "specs/test-gates.md", "src/PPDS.Extension/DEVELOPMENT.md",
+                   "scripts/dev.ps1", "scripts/dev-profile.ps1", "scripts/devcontainer.ps1",
+                   "src/PPDS.Dataverse/CHANGELOG.md", "src/PPDS.Extension/src/daemonProtocol.ts"]
+
+
+def test_the_files_that_only_other_checks_read_are_exactly_these():
+    assert gate.NOT_BULK_INPUTS == {path.encode() for path in NOT_BULK_INPUTS}
+
+
+@pytest.mark.parametrize("path", NOT_BULK_INPUTS)
+def test_a_file_that_no_bulk_test_reads_leaves_out_only_the_bulk_tests(path):
+    for others in ([], [DOC], ["src/PPDS.Extension/src/extension.ts", "tests/PPDS.Cli.Tests/NewTests.cs"],
+                   ["specs/test-gates.md", "scripts/dev.ps1"]):
+        assert gate.leaves_only_bulk_out([name.encode() for name in (*others, path)])
+    for other in (SOURCE, "mystery.bin", "AGENTS.md", "scripts/tool.py", "tests/ci/test_ci_shard.py"):
+        assert not gate.leaves_only_bulk_out([path.encode(), other.encode()])
+
+
+@pytest.mark.parametrize("path", [
+    DOC, SOURCE, "specs/ci.md", "Specs/test-gates.md", "specs/test-gates.md\n", "specs/sub/test-gates.md",
+    "scripts/Dev.ps1", "scripts/dev.py", "scripts/tool.ps1", "scripts/ppds-dev.ps1", "scripts/ci/dev.ps1",
+    "src/PPDS.Extension/development.md", "src/PPDS.Cli/DEVELOPMENT.md", "tests/ci/test_recovery_delegation.py",
+    "tests/ci/Test_Merge_Safeguards.py", "tests/test_merge_safeguards.py", "src/ppds.dataverse/changelog.md",
+    "src/PPDS.Extension/src/DaemonProtocol.ts",
+])
+def test_every_other_path_keeps_its_previous_selection(path):
+    assert not gate.leaves_only_bulk_out([path.encode()])
+
+
+# --- The documentation test module ---------------------------------------------------------------
+
+DOCS_TEST = "tests/ci/test_merge_safeguards.py"
+DOCS_TEST_TEXT = (ROOT / DOCS_TEST).read_text(encoding="utf-8")
+NEW_TEST = 'def test_new_rule():\n    assert "rule" in section(GATES, "Proof before merge")\n'
+
+
+def test_the_real_documentation_test_module_is_plain():
+    """Its changes leave out the bulk tests only while this holds; otherwise they run everything."""
+    assert gate.plain_docs_test((ROOT / DOCS_TEST).read_bytes())
+
+
+@pytest.mark.parametrize("text", [
+    "", '"""Docstring."""\n', "from pathlib import Path\nROOT = Path(__file__).resolve().parents[2]\n",
+    'NAME = "text"\nJOINED = ("a"\n          "b")\n', "X = (ROOT / 'docs/a-b/c_d.md').read_text(encoding='utf-8')\n",
+    "def helper(document, heading):\n    import os\n    os.system('x')\n", NEW_TEST,
+    "def test_body_is_not_run_on_import():\n    @decorator\n    def inner(value=call()):\n        pass\n",
+])
+def test_plain_forms(text):
+    assert gate.plain_docs_test(text.encode())
+
+
+@pytest.mark.parametrize("text", [
+    # Imports and other statements that run code on import
+    "import os\n", "import pytest\n", "from pathlib import PurePath\n", "from pathlib import Path as P\n",
+    "from pathlib import *\n", "from os import system\n", "print('x')\n", "call()\n", "if True:\n    pass\n",
+    "for x in []:\n    pass\n", "with open('x'):\n    pass\n", "try:\n    pass\nexcept Exception:\n    pass\n",
+    "class TestThing:\n    pass\n", "del ROOT\n", "global X\n", "assert True\n", "X += 'a'\n",
+    # Assignments other than constants, ROOT and Markdown reads
+    "ROOT = Path('/')\n", "ROOT = Path(__file__).resolve().parents[3]\n", "ROOT = 'docs'\n",
+    "X: str = 'a'\n", "X = Y = 'a'\n", "X, Y = 'a', 'b'\n", "X = b'a'\n", "X = 1\n", "X = f'{ROOT}'\n",
+    "X = 'a' + 'b'\n", "X = ['a']\n", "X = call()\n", "X = lambda: 0\n", "X = ROOT\n",
+    "pytestmark = 'a'\n", "pytest_plugins = 'a'\n", "collect_ignore = 'a'\n", "__getattr__ = 'a'\n", "lower = 'a'\n",
+    "X = (ROOT / 'tests/ci/conftest.py').read_text(encoding='utf-8')\n",
+    "X = (ROOT / '/etc/passwd.md').read_text(encoding='utf-8')\n",
+    "X = (ROOT / '../outside.md').read_text(encoding='utf-8')\n",
+    "X = (ROOT / 'docs/a.md').read_text(encoding='latin-1')\n", "X = (ROOT / 'docs/a.md').read_text()\n",
+    "X = (ROOT / 'docs/a.md').read_bytes()\n", "X = (Path('/') / 'docs/a.md').read_text(encoding='utf-8')\n",
+    "X = (ROOT / 'docs/a.md').read_text(encoding='utf-8').split()\n",
+    "X = (ROOT / 'docs/a.md').read_text(encoding='utf-8', errors='x')\n",
+    # Functions that run code on import, request a fixture or act as a pytest hook
+    "@decorator\ndef helper():\n    pass\n", "@pytest.mark.parametrize('a', ['b'])\ndef test_a(a):\n    pass\n",
+    "def test_a(tmp_path):\n    pass\n", "def test_a(args_report):\n    pass\n", "def test_a(request):\n    pass\n",
+    "def helper(a=call()):\n    pass\n", "def helper(*, a):\n    pass\n", "def helper(*a):\n    pass\n",
+    "def helper(**a):\n    pass\n", "def helper(a, /):\n    pass\n", "def helper(a: call()):\n    pass\n",
+    "def helper() -> call():\n    pass\n", "async def test_a():\n    pass\n",
+    "def pytest_generate_tests(metafunc):\n    pass\n", "def pytest_collection_modifyitems(items):\n    pass\n",
+    "def setup_module():\n    pass\n", "def teardown_module():\n    pass\n", "def setup_function():\n    pass\n",
+    "def __getattr__(name):\n    pass\n", "def _helper():\n    pass\n", "def Helper():\n    pass\n",
+    "def testHelper(a):\n    pass\n",
+    # What cannot be parsed
+    "def (:\n", "X = 'a'\0\n",
+])
+def test_every_other_form_is_rejected(text):
+    assert not gate.plain_docs_test(text.encode())
+    assert not gate.plain_docs_test((DOCS_TEST_TEXT + "\n" + text).encode())
+
+
+def test_undecodable_source_is_rejected():
+    assert not gate.plain_docs_test(b'X = "\xff"\n')
+    assert not gate.plain_docs_test(b'# -*- coding: unknown-codec -*-\nX = "a"\n')
 
 
 # --- Repositories and events ---------------------------------------------------------------------
@@ -247,8 +340,14 @@ def green(sha):
     ({"src/PPDS.Extension/src/extension.ts": "//\n"}, REDUCED),
     ({DOC: "edit\n", "mystery.bin": "x\n"}, FULL_RUN),
     ({SOURCE: "edit\n", "src/PPDS.Cli/PPDS.Cli.csproj": "<Project />\n"}, FULL_RUN),
-    ({"src/PPDS.Extension/src/daemonProtocol.ts": "//\n"}, FULL_RUN),
+    ({"src/PPDS.Extension/src/daemonProtocol.ts": "//\n"}, EXCEPT_BULK),
     ({SOURCE: "edit\n", "src/PPDS.Dataverse/CHANGELOG.md": "notes\n"}, FULL_RUN),
+    ({"specs/test-gates.md": "edit\n"}, EXCEPT_BULK),
+    ({DOC: "edit\n", "scripts/dev.ps1": "#\n", "src/PPDS.Extension/DEVELOPMENT.md": "notes\n"}, EXCEPT_BULK),
+    ({SOURCE: "edit\n", "specs/test-gates.md": "edit\n"}, FULL_RUN),
+    ({"specs/test-gates.md": "edit\n", "mystery.bin": "x\n"}, FULL_RUN),
+    ({"specs/test-gates.md": "edit\n", "tests/ci/test_new.py": "#\n"}, FULL_RUN),
+    ({"specs/test-gates.md": "edit\n", "scripts/dev.py": "#\n"}, FULL_RUN),
     ({DOC: None}, FULL_RUN),
     ({DOC: "edit\n", SOURCE: None}, FULL_RUN),
     ({DOC: None, "docs/renamed.md": "base\n"}, FULL_RUN),
@@ -259,7 +358,9 @@ def green(sha):
     ({CLASSIFIER: None}, FULL_RUN),
     ({}, FULL_RUN),
 ], ids=["docs", "several-unrelated", "source", "docs-and-source", "extension", "unknown", "source-and-build-file",
-        "daemon-protocol", "source-and-dataverse-changelog", "deletion", "deleted-source", "rename",
+        "daemon-protocol", "source-and-dataverse-changelog", "test-gates-spec", "docs-and-dev-files",
+        "source-and-test-gates-spec", "spec-and-unknown", "spec-and-ci-test", "spec-and-python-script",
+        "deletion", "deleted-source", "rename",
         "rename-across-boundaries", "ci-script", "ci-test", "workflow", "deleted-ci-script", "empty"])
 def test_pull_request_to_develop(monkeypatch, tmp_path, changes, expected):
     repo, env = pull_request(tmp_path, changes)
@@ -271,6 +372,40 @@ def test_pull_request_to_develop(monkeypatch, tmp_path, changes, expected):
 def test_pull_request_to_main_is_always_full(monkeypatch, tmp_path):
     repo, env = pull_request(tmp_path, {DOC: "edit\n"}, target="main")
     assert run_main(monkeypatch, tmp_path, repo, env) == FULL_RUN
+    (tmp_path / "spec").mkdir()
+    repo, env = pull_request(tmp_path / "spec", {"specs/test-gates.md": "edit\n"}, target="main")
+    assert run_main(monkeypatch, tmp_path, repo, env) == FULL_RUN
+
+
+DOCS_BASE = {**TRUSTED, DOCS_TEST: DOCS_TEST_TEXT}
+WITH_NEW_TEST = DOCS_TEST_TEXT + "\n\n" + NEW_TEST
+
+
+@pytest.mark.parametrize("changes, expected", [
+    ({DOCS_TEST: WITH_NEW_TEST}, EXCEPT_BULK),
+    ({DOCS_TEST: DOCS_TEST_TEXT.replace("Mitigation alone", "Mitigation only")}, EXCEPT_BULK),
+    ({DOCS_TEST: WITH_NEW_TEST, "specs/test-gates.md": "edit\n", DOC: "edit\n"}, EXCEPT_BULK),
+    ({DOCS_TEST: DOCS_TEST_TEXT + "\nimport os\n"}, FULL_RUN),
+    ({DOCS_TEST: DOCS_TEST_TEXT + "\nprint('x')\n"}, FULL_RUN),
+    ({DOCS_TEST: DOCS_TEST_TEXT + "\n@decorator\ndef test_x():\n    pass\n"}, FULL_RUN),
+    ({DOCS_TEST: DOCS_TEST_TEXT + "\ndef test_x(args_report):\n    pass\n"}, FULL_RUN),
+    ({DOCS_TEST: WITH_NEW_TEST, SOURCE: "edit\n"}, FULL_RUN),
+    ({DOCS_TEST: WITH_NEW_TEST, "tests/ci/test_other.py": "#\n"}, FULL_RUN),
+    ({DOCS_TEST: WITH_NEW_TEST, "tests/ci/conftest.py": "#\n"}, FULL_RUN),
+], ids=["new-test", "edited-test", "with-docs", "import", "module-call", "decorator", "bulk-fixture",
+        "with-source", "with-other-ci-test", "with-ci-conftest"])
+def test_a_change_to_the_documentation_test_module(monkeypatch, tmp_path, changes, expected):
+    repo, env = pull_request(tmp_path, changes, DOCS_BASE)
+    assert run_main(monkeypatch, tmp_path, repo, env) == expected
+
+
+@pytest.mark.parametrize("base_files, reason", [
+    (TRUSTED, "git_failed"), ({**DOCS_BASE, DOCS_TEST: DOCS_TEST_TEXT + "\nimport os\n"}, "docs_test_not_plain"),
+], ids=["added", "base-not-plain"])
+def test_the_documentation_test_module_needs_a_plain_base(monkeypatch, tmp_path, capsys, base_files, reason):
+    repo, env = pull_request(tmp_path, {DOCS_TEST: WITH_NEW_TEST}, base_files)
+    assert run_main(monkeypatch, tmp_path, repo, env) == FULL_RUN
+    assert f"reason={reason}" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("change", [
@@ -410,13 +545,32 @@ def test_the_adapter_expects_what_the_path_filters_select(workflow):
 
 # --- Pushes --------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("change, expected", [(DOC, REDUCED), (SOURCE, FILTERED), (GATE, FULL_RUN)])
+@pytest.mark.parametrize("change, expected", [
+    (DOC, REDUCED), (SOURCE, FILTERED), (GATE, FULL_RUN), ("specs/test-gates.md", EXCEPT_BULK),
+    ("scripts/devcontainer.ps1", EXCEPT_BULK),
+])
 def test_a_push_after_a_green_push_is_classified(monkeypatch, tmp_path, change, expected):
     repo, before = make_repo(tmp_path)
     after = commit(repo, {change: "edit\n"})
     queried = fake_api(monkeypatch, green(before))
     assert run_main(monkeypatch, tmp_path, repo, push_env(before, after)) == expected
     assert queried == ["build.yml", "test.yml"]
+
+
+@pytest.mark.parametrize("text, expected", [(WITH_NEW_TEST, EXCEPT_BULK), (DOCS_TEST_TEXT + "\nimport os\n", FULL_RUN)])
+def test_a_push_of_the_documentation_test_module(monkeypatch, tmp_path, text, expected):
+    repo, before = make_repo(tmp_path, DOCS_BASE)
+    after = commit(repo, {DOCS_TEST: text})
+    fake_api(monkeypatch, green(before))
+    assert run_main(monkeypatch, tmp_path, repo, push_env(before, after)) == expected
+
+
+@pytest.mark.parametrize("change", ["specs/test-gates.md", DOCS_TEST])
+def test_a_push_after_an_unverified_push_never_leaves_out_the_bulk_tests(monkeypatch, tmp_path, change):
+    repo, before = make_repo(tmp_path, DOCS_BASE)
+    after = commit(repo, {change: WITH_NEW_TEST})
+    fake_api(monkeypatch, {**green(before), "test.yml": [push_run("test.yml", before, conclusion="cancelled")]})
+    assert run_main(monkeypatch, tmp_path, repo, push_env(before, after)) == FULL_RUN
 
 
 @pytest.mark.parametrize("mode, name", [
@@ -499,7 +653,7 @@ def steps(workflow):
     return WORKFLOWS[workflow]["jobs"]["changes"]["steps"]
 
 
-def run_step(tmp_path, repo, env):
+def run_step(tmp_path, repo, env, raw=False):
     """Run the real workflow script, as Actions would on its Linux runner."""
     if not sys.platform.startswith("linux"):
         # Windows may resolve bash to WSL and timeout to an unrelated timeout.exe.
@@ -510,12 +664,23 @@ def run_step(tmp_path, repo, env):
         **isolation, "PATH": os.environ["PATH"], "RUNNER_TEMP": str(tmp_path), "GITHUB_OUTPUT": str(output),
         "FILTER_OUTCOME": "success", "FILTER_FLAGS": "code=false,extraction=false,python=true", **env})
     assert not (repo / "proposed-code-ran").exists()
-    return read_outputs(output)
+    return output.read_text(encoding="utf-8") if raw else read_outputs(output)
 
 
 def test_the_step_publishes_the_decision_of_the_base_scripts(tmp_path):
     repo, env = pull_request(tmp_path, {DOC: "edit\n"})
     assert run_step(tmp_path, repo, env) == REDUCED
+
+
+@pytest.mark.parametrize("changes, base_files, expected", [
+    ({"specs/test-gates.md": "edit\n"}, None, EXCEPT_BULK),
+    ({DOCS_TEST: WITH_NEW_TEST}, DOCS_BASE, EXCEPT_BULK),
+    ({DOCS_TEST: DOCS_TEST_TEXT + "\nimport os\n"}, DOCS_BASE, FULL_RUN),
+    ({"specs/test-gates.md": "edit\n", SOURCE: "edit\n"}, None, FULL_RUN),
+])
+def test_the_step_publishes_full_except_bulk_only_when_proven(tmp_path, changes, base_files, expected):
+    repo, env = pull_request(tmp_path, changes, base_files)
+    assert run_step(tmp_path, repo, env) == expected
 
 
 @pytest.mark.parametrize("paths, flags", CONTRADICTIONS.values(), ids=CONTRADICTIONS)
@@ -556,19 +721,60 @@ def test_an_unusable_base_or_path_filter_is_full(tmp_path, change):
     assert run_step(tmp_path, repo, {**env, **change}) == FULL_RUN
 
 
-VALID = "force_full=false\nskip_bulk=true\n"
+VALID = "force_full=false\nskip_bulk=true\nfull_except_bulk=false\n"
+EXCEPT = "force_full=true\nskip_bulk=false\nfull_except_bulk=true\n"
+# Each exact result that the step publishes. Every result has all three lines.
+ACCEPTED = {
+    "full": "force_full=true\nskip_bulk=false\nfull_except_bulk=false\n",
+    "filtered": "force_full=false\nskip_bulk=false\nfull_except_bulk=false\n",
+    "reduced": VALID, "except-bulk": EXCEPT,
+}
+# A base from before full_except_bulk writes only the first two lines, so its first run is full.
+LEGACY = {
+    "legacy-full": "force_full=true\nskip_bulk=false\n", "legacy-filtered": "force_full=false\nskip_bulk=false\n",
+    "legacy-reduced": "force_full=false\nskip_bulk=true\n",
+}
+
+
+def stand_in_gate(text, code):
+    return ("import os\nwith open(os.environ['GITHUB_OUTPUT'], 'a', newline='') as stream:\n"
+            f"    stream.write({text!r})\nraise SystemExit({code})\n")
+
+
+@pytest.mark.parametrize("text", ACCEPTED.values(), ids=ACCEPTED)
+def test_the_step_publishes_each_exact_result(tmp_path, text):
+    repo, env = pull_request(tmp_path, {DOC: "edit\n"}, {**TRUSTED, GATE: stand_in_gate(text, 0)})
+    assert run_step(tmp_path, repo, env, raw=True) == text
 
 
 @pytest.mark.parametrize("text, code", [
     ("", 0), ("skip_bulk=true\n", 0), ("force_full=false\n", 0), ("force_full=true\nskip_bulk=true\n", 0),
     (VALID.replace("true", "True"), 0), (VALID.replace("\n", "\r\n"), 0), (VALID.rstrip("\n"), 0),
     (VALID + "\n", 0), (VALID + "extra=1\n", 0), (VALID + VALID, 0), (VALID, 1),
+    # full_except_bulk=true only with force_full=true and skip_bulk=false, in this order, once
+    ("force_full=true\nskip_bulk=true\nfull_except_bulk=true\n", 0),
+    ("force_full=false\nskip_bulk=false\nfull_except_bulk=true\n", 0),
+    ("force_full=false\nskip_bulk=true\nfull_except_bulk=true\n", 0),
+    ("force_full=true\nskip_bulk=true\nfull_except_bulk=false\n", 0),
+    ("force_full=true\nfull_except_bulk=true\n", 0), ("full_except_bulk=true\n", 0),
+    ("force_full=true\nfull_except_bulk=true\nskip_bulk=false\n", 0),
+    ("full_except_bulk=true\nforce_full=true\nskip_bulk=false\n", 0),
+    (EXCEPT.replace("bulk=true", "bulk=True"), 0), (EXCEPT.replace("=true\n", "=1\n"), 0),
+    ("force_full=true\nskip_bulk=false\nfull_except_bulk=\n", 0),
+    (VALID + "full_except_bulk=false\n", 0), (ACCEPTED["reduced"] + "full_except_bulk=true\n", 0),
+    (LEGACY["legacy-reduced"] + "full_except_bulk=true\n", 0),
+    (EXCEPT.replace("\n", "\r\n"), 0), (EXCEPT.rstrip("\n"), 0), (EXCEPT + "\n", 0), (EXCEPT + "extra=1\n", 0),
+    (EXCEPT + EXCEPT, 0), (EXCEPT, 1),
 ])
 def test_a_partial_or_malformed_result_is_full(tmp_path, text, code):
-    stand_in = ("import os\nwith open(os.environ['GITHUB_OUTPUT'], 'a', newline='') as stream:\n"
-                f"    stream.write({text!r})\nraise SystemExit({code})\n")
-    repo, env = pull_request(tmp_path, {DOC: "edit\n"}, {**TRUSTED, GATE: stand_in})
+    repo, env = pull_request(tmp_path, {DOC: "edit\n"}, {**TRUSTED, GATE: stand_in_gate(text, code)})
     assert run_step(tmp_path, repo, env) == FULL_RUN
+
+
+@pytest.mark.parametrize("text", LEGACY.values(), ids=LEGACY)
+def test_a_legacy_two_line_result_is_full(tmp_path, text):
+    repo, env = pull_request(tmp_path, {DOC: "edit\n"}, {**TRUSTED, GATE: stand_in_gate(text, 0)})
+    assert run_step(tmp_path, repo, env, raw=True) == ACCEPTED["full"]
 
 
 # --- Workflow wiring -----------------------------------------------------------------------------
@@ -606,7 +812,11 @@ def test_only_an_explicit_result_can_leave_work_out():
         "code": "${{ " + manual + "'false' || " + forced + "steps.filter.outputs.code }}",
         "extraction": "${{ " + manual + "'true' || " + forced + "steps.filter.outputs.extraction }}",
         "python": "true",  # Every run needs the Python suite; only its bulk tests can be left out.
-        "skip_bulk": "${{ steps.impact.outputs.force_full == 'false' && steps.impact.outputs.skip_bulk == 'true' }}",
+        # full_except_bulk=true comes only with force_full=true, which selects every other suite.
+        "skip_bulk": "${{ steps.impact.outputs.force_full == 'false' && steps.impact.outputs.skip_bulk == 'true'"
+                     " || steps.impact.outputs.force_full == 'true' && steps.impact.outputs.full_except_bulk == 'true' }}",
+        "full_except_bulk":
+            "${{ steps.impact.outputs.force_full == 'true' && steps.impact.outputs.full_except_bulk == 'true' }}",
     }
     assert steps("test")[2]["if"] == steps("test")[1]["if"] == "github.event_name != 'workflow_dispatch'"
     assert "if" not in steps("build")[1] and "if" not in steps("build")[2]
@@ -622,3 +832,6 @@ def test_nothing_but_the_python_job_reads_the_bulk_selection():
         for name, job in workflow["jobs"].items():
             if name not in ("changes", "python-tests"):
                 assert "skip_bulk" not in json.dumps(job)
+            if name != "changes":
+                assert "full_except_bulk" not in json.dumps(job)  # test-status reads it only through needs.
+    assert "full_except_bulk" not in json.dumps(WORKFLOWS["build"]["jobs"]["changes"]["outputs"])

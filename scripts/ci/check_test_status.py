@@ -35,6 +35,12 @@ def python_errors(outputs: dict, python: dict) -> list[str]:
     skip_bulk = outputs.get("skip_bulk")
     if skip_bulk not in ("true", "false"):
         return [f"python-tests: missing or invalid bulk selection ({skip_bulk!r})"]
+    except_bulk = outputs.get("full_except_bulk")
+    if except_bulk not in ("true", "false"):
+        return [f"python-tests: missing or invalid full_except_bulk ({except_bulk!r})"]
+    # Leaving out only the bulk tests needs every other suite of a full run.
+    if except_bulk == "true" and (skip_bulk, outputs.get("code"), outputs.get("extraction")) != ("true",) * 3:
+        return ["python-tests: full_except_bulk without the bulk selection and every other suite"]
     expected = "reduced" if skip_bulk == "true" else "full"
     evidence = (python.get("outputs") or {}).get("evidence")
     return [] if evidence == expected else [

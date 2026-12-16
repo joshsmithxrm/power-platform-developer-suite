@@ -66,7 +66,7 @@ jobs:
           # Run the base revision's scripts, never the proposed ones. Any failure means a full run.
           # The result goes to a private file and is published only as one complete, valid set.
           flags='^code=(true|false),(extension=(true|false)|extraction=(true|false),python=(true|false))$'
-          valid=$'^force_full=(true\nskip_bulk=false|false\nskip_bulk=(true|false))$'
+          valid=$'^force_full=(true\nskip_bulk=false|false\nskip_bulk=(true|false))\nfull_except_bulk=false$|^force_full=true\nskip_bulk=false\nfull_except_bulk=true$'
           if ! { [[ "$FILTER_OUTCOME" == success && "$FILTER_FLAGS" =~ $flags ]] &&
                  [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] &&
                  trusted="$(mktemp -d "$RUNNER_TEMP/ci_impact.XXXXXX")" &&
@@ -77,7 +77,7 @@ jobs:
                  [[ "$outputs" =~ $valid ]] &&
                  printf '%s\n' "$outputs" | cmp -s - "$trusted/result"; }; then
             echo "CI impact: full run (path filter or trusted classifier unavailable, failed or invalid)"
-            outputs=$'force_full=true\nskip_bulk=false'
+            outputs=$'force_full=true\nskip_bulk=false\nfull_except_bulk=false'
           fi
           printf '%s\n' "$outputs" >> "$GITHUB_OUTPUT"
 
