@@ -283,16 +283,27 @@ public static class ImportCommand
             Result = null;
         }
 
+        internal const string PluginAdvice = "Some plugin steps may still be disabled. Check their state before retrying.";
+
         public void Publish()
         {
             var (failure, context, completion) = (_failure, _context, _completion);
             var details = failure != null && Result != null ? DescribeOutcome() : "";
+            var pluginsMayBeDisabled = HasPluginWarning();
             Clear();
             if (failure != null)
                 progress.Error(failure, $"{context} {details}Check the target before retrying.");
             else if (completion != null)
+            {
+                // The terminal event has no warning field. Name the code-only outcome, without step ids or messages.
+                if (pluginsMayBeDisabled)
+                    progress.Report(new ProgressEventArgs { Phase = MigrationPhase.Importing, Message = $"Warning: {PluginAdvice}" });
                 progress.Complete(completion);
+            }
         }
+
+        private bool HasPluginWarning() =>
+            Result?.Warnings.Any(w => w.Code == ImportWarningCodes.PluginReenableFailed) == true;
 
         internal string DescribeOutcome(bool cancelled = false)
         {
@@ -318,14 +329,16 @@ public static class ImportCommand
                 failures += $"Records that failed due to unresolved lookups: {Result.UnresolvedLookupFailures}. ";
             if (Result is { UnresolvedLookupsSkipped: > 0 })
                 failures += $"Skipped unresolved lookups: {Result.UnresolvedLookupsSkipped}. ";
-            if (Result?.Warnings.Any(w => w.Code == ImportWarningCodes.PluginReenableFailed) == true)
-                failures += "Some plugin steps may still be disabled. Check their state before retrying. ";
+            if (HasPluginWarning())
+                failures += PluginAdvice + " ";
             var fileFailure = Result?.Warnings.Any(w => w.Code == "FILE_UPLOAD_FAILED") == true;
             if (fileFailure)
                 failures += "File upload failed. ";
             // Row rejections arrive in Complete, without a primary Error callback.
             // Preserve a representative reason if cleanup replaces the final event.
-            if (!fileFailure && _failure == null && Result?.Errors.FirstOrDefault(e => !string.IsNullOrWhiteSpace(e.Message)) is { } error)
+            // File errors can carry upload details, so with a file failure sample only entity rejections.
+            var samples = fileFailure ? Result?.EntityResults.SelectMany(entity => entity.Errors) : Result?.Errors;
+            if (_failure == null && samples?.FirstOrDefault(e => !string.IsNullOrWhiteSpace(e.Message)) is { } error)
             {
                 var sample = ConnectionStringRedactor.RedactExceptionMessage(error.Message)
                     .Replace('\r', ' ').Replace('\n', ' ');

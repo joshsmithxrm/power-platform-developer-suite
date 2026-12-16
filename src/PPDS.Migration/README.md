@@ -69,7 +69,7 @@ Set both `OutputManager = output` and `ErrorCallback = output.LogError` on `Impo
 
 A failed progress-log write during import stops new work. Check `ImportResult.Success` and look for `REPORT_INCOMPLETE` in `Warnings`. Completed entities retain their counts and row errors. A failed error-stream callback can throw `IOException` from `ImportAsync` before a result is returned.
 
-To receive partial results on cancellation during import or a broken error stream, implement both `IProgressReporter` and `IProgress<ImportResult>` on the same reporter. Check the receipt for completed work and warnings such as `PLUGIN_REENABLE_FAILED` or `FILE_UPLOAD_FAILED`. Cancellation still throws. A receipt can be absent or incomplete. Verify the target before retrying.
+To receive partial results on cancellation during import or a broken error stream, implement both `IProgressReporter` and `IProgress<ImportResult>` on the same reporter. Check the receipt for completed work and warnings such as `PLUGIN_REENABLE_FAILED` or `FILE_UPLOAD_FAILED`. After the file phase ends with rejected uploads, `ImportResult.Warnings` carries one `FILE_UPLOAD_FAILED` warning, without file details, whether the import completes or stops later. Cancellation still throws. A receipt can be absent or incomplete. Verify the target before retrying.
 
 The importer claims the manager once after validation. Setup logging is allowed. A second import using the same manager, including a concurrent attempt, fails before the second import can change the target.
 

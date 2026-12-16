@@ -211,6 +211,21 @@ namespace PPDS.Migration.Import
             PhaseResult? deferredResult = null;
             PhaseResult? relationshipResult = null;
             var fileErrors = new List<MigrationError>();
+            var fileWarningAdded = false;
+
+            // One warning per import, without file names, ids or messages. It is recorded when the
+            // file phase ends so a later summary, cancellation or cleanup failure still carries it.
+            void AddFileUploadWarning()
+            {
+                if (fileWarningAdded || fileErrors.Count == 0)
+                    return;
+                fileWarningAdded = true;
+                warnings.AddWarning(new ImportWarning
+                {
+                    Code = "FILE_UPLOAD_FAILED",
+                    Message = $"File upload failed for {fileErrors.Count} file(s). Verify the target before retrying."
+                });
+            }
 
             ImportResult InterruptedResult(Exception exception, bool streamFailed)
             {
@@ -220,11 +235,7 @@ namespace PPDS.Migration.Import
                 {
                     foreach (var error in fileErrors)
                         errors.Add(error);
-                    warnings.AddWarning(new ImportWarning
-                    {
-                        Code = "FILE_UPLOAD_FAILED",
-                        Message = $"File upload failed for {fileErrors.Count} file(s). Verify the target before retrying."
-                    });
+                    AddFileUploadWarning();
                 }
                 return BuildFailureResult(
                     completedTiers, entityResults, errors, warnings,
@@ -245,8 +256,9 @@ namespace PPDS.Migration.Import
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    // The failure result carries the warning too.
-                    ReportUnwrittenTeamReferences(teamReferences, context, warnings);
+                    // The failure result carries the warning too. A progress observer failing
+                    // while this exception unwinds must not replace it.
+                    ReportUnwrittenTeamReferences(teamReferences, context, warnings, unwinding: true);
                     throw;
                 }
                 var totalImported = tierResult.TotalImported;
@@ -279,6 +291,7 @@ namespace PPDS.Migration.Import
                     context.OutputManager?.LogProgress("Starting file column upload phase");
                     fileColumnResult = await _fileColumnProcessor.ProcessAsync(context, fileErrors, cancellationToken)
                         .ConfigureAwait(false);
+                    AddFileUploadWarning();
                 }
                 else
                 {
@@ -1553,14 +1566,15 @@ namespace PPDS.Migration.Import
         private static void ReportUnwrittenTeamReferences(
             IEnumerable<TeamReferenceTally> teamReferences,
             ImportContext context,
-            IWarningCollector warnings)
+            IWarningCollector warnings,
+            bool unwinding = false)
         {
             foreach (var tally in teamReferences
                 .OrderBy(t => t.TierNumber)
                 .ThenBy(t => t.EntityName, StringComparer.Ordinal))
             {
                 tally.RemoveWrittenTeams(context);
-                ReportTeamsNotImported(tally.EntityName, tally, warnings, context.Progress);
+                ReportTeamsNotImported(tally.EntityName, tally, warnings, context.Progress, unwinding);
             }
         }
 
@@ -1573,7 +1587,8 @@ namespace PPDS.Migration.Import
             string entityName,
             TeamReferenceTally tally,
             IWarningCollector warnings,
-            IProgressReporter progress)
+            IProgressReporter progress,
+            bool unwinding)
         {
             if (tally.IsEmpty)
             {
@@ -1618,11 +1633,16 @@ namespace PPDS.Migration.Import
                 Impact = $"{recordCount} record(s) fail if the team does not exist in the target"
             });
 
-            progress.Report(new ProgressEventArgs
+            var notice = new ProgressEventArgs
             {
                 Phase = MigrationPhase.Importing,
                 Message = $"Warning: {entityName}: {message}"
-            });
+            };
+            // The warning is already recorded. While an import failure unwinds, the notice is secondary.
+            if (unwinding)
+                TryNotify(() => progress.Report(notice));
+            else
+                progress.Report(notice);
         }
 
         /// <summary>

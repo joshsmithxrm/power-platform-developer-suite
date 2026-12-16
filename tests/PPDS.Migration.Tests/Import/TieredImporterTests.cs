@@ -9,6 +9,7 @@ using PPDS.Dataverse.Progress;
 using PPDS.Migration.Analysis;
 using PPDS.Migration.Formats;
 using PPDS.Migration.Import;
+using PPDS.Migration.Import.Handlers;
 using PPDS.Migration.Models;
 using PPDS.Migration.Progress;
 using Xunit;
@@ -143,6 +144,161 @@ public class TieredImporterTests
         Assert.Equal(id, failure.RecordId);
         Assert.Contains("rejected file", failure.Message);
         Assert.False(File.Exists(output.SummaryPath));
+    }
+
+    [Fact]
+    public async Task TierSummaryInterruption_SurvivesFailingTeamWarningNotice()
+    {
+        SetupSchemaValidatorNoMismatches();
+        SetupBulkUpsertSuccess("account", 1);
+        var data = CreateMigrationData("account",
+        [
+            new Entity("account", Guid.NewGuid()) { ["ownerid"] = new EntityReference("team", Guid.NewGuid()) { Name = "Sales" } }
+        ]);
+        using var root = new TemporaryReportDirectory();
+        using var output = new ImportOutputManager(Path.Combine(root.Path, "run"), (writer, line) =>
+        {
+            if (line.Contains("Tier 0 completed", StringComparison.Ordinal))
+                throw new IOException("private-output-path");
+            writer.WriteLine(line);
+        });
+        var progress = new Mock<IProgressReporter>();
+        var notice = (ProgressEventArgs e) => e.Message != null && e.Message.StartsWith("Warning: account:", StringComparison.Ordinal);
+        progress.Setup(p => p.Report(It.Is<ProgressEventArgs>(e => notice(e))))
+            .Throws(new InvalidOperationException("Synthetic progress observer failure"));
+        var reported = new List<Exception>();
+        progress.Setup(p => p.Error(It.IsAny<Exception>(), It.IsAny<string?>()))
+            .Callback<Exception, string?>((ex, _) => reported.Add(ex));
+
+        var result = await _sut.ImportAsync(data, CreateSingleTierPlan("account"), new ImportOptions
+        {
+            OutputManager = output, ErrorCallback = output.LogError, RespectDisablePluginsSetting = false
+        }, progress.Object);
+
+        // The notice was attempted once while the progress-log interruption unwound, and did not replace it.
+        progress.Verify(p => p.Report(It.Is<ProgressEventArgs>(e => notice(e))), Times.Once);
+        var first = Assert.Single(reported);
+        Assert.NotNull(output.IdentifyWriteFailure(first));
+        Assert.False(result.Success);
+        Assert.Equal(1, result.TiersProcessed);
+        Assert.Equal(1, result.RecordsImported);
+        Assert.Empty(result.Errors);
+        Assert.Single(result.Warnings, w => w.Code == ImportWarningCodes.TeamReferenceNotImported && w.Entity == "account");
+        Assert.Single(result.Warnings, w => w.Code == "REPORT_INCOMPLETE");
+        Assert.DoesNotContain(result.Warnings, w => w.Message.Contains("Synthetic"));
+    }
+
+    public enum LaterFileOutcome { Completed, Cancelled, StreamFailure }
+
+    public static IEnumerable<object[]> ContinuedFileRejectionCases()
+    {
+        foreach (var later in Enum.GetValues<LaterFileOutcome>())
+        foreach (var row in new[] { false, true })
+        foreach (var report in new[] { false, true })
+        {
+            if (later == LaterFileOutcome.StreamFailure && !report)
+                continue;
+            yield return new object[] { later, row, report };
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(ContinuedFileRejectionCases))]
+    public async Task ContinuedFileRejection_CarriesOneSanitizedWarningPastLaterOutcome(
+        LaterFileOutcome later, bool row, bool report)
+    {
+        SetupSchemaValidatorNoMismatches();
+        var rows = new List<Entity> { new("account", Guid.NewGuid()) };
+        if (row) rows.Add(new Entity("account", Guid.NewGuid()));
+        var data = CreateMigrationData("account", rows);
+        data.FileData = new Dictionary<string, IReadOnlyList<FileColumnData>>
+        {
+            ["account"] = [new FileColumnData { RecordId = rows[0].Id, FieldName = "attachment", FileName = "note.txt", Data = [42] }]
+        };
+        _bulkExecutor.SetupSequence(x => x.UpsertMultipleAsync(
+            "account", It.IsAny<IEnumerable<Entity>>(), It.IsAny<BulkOperationOptions>(),
+            It.IsAny<DataverseClientOptions>(), It.IsAny<IProgress<ProgressSnapshot>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BulkOperationResult { SuccessCount = 1 })
+            .ReturnsAsync(row ? new BulkOperationResult
+            {
+                FailureCount = 1,
+                Errors = [new BulkOperationError { Index = 0, RecordId = rows[^1].Id, Message = "Region is required" }]
+            } : new BulkOperationResult());
+        var client = new Mock<IPooledClient>();
+        client.Setup(c => c.ExecuteAsync(It.Is<OrganizationRequest>(q => q.RequestName == "InitializeFileBlocksUpload"),
+            It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("private-file-details"));
+        _connectionPool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(),
+            It.IsAny<CancellationToken>())).ReturnsAsync(client.Object);
+
+        // Cancellation after the file phase has returned its result.
+        var handlers = new List<IPostImportHandler>();
+        if (later == LaterFileOutcome.Cancelled)
+        {
+            var handler = new Mock<IPostImportHandler>();
+            handler.Setup(h => h.CanHandle(It.IsAny<string>())).Throws(new OperationCanceledException());
+            handlers.Add(handler.Object);
+        }
+        var importer = new TieredImporter(_connectionPool.Object, _bulkExecutor.Object, _dataReader.Object,
+            _graphBuilder.Object, _planBuilder.Object, _schemaValidator.Object, _deferredFieldProcessor,
+            _relationshipProcessor, _prober, postImportHandlers: handlers,
+            fileColumnProcessor: new FileColumnProcessor(new FileColumnTransferHelper(_connectionPool.Object)));
+
+        using var root = new TemporaryReportDirectory();
+        using var output = report ? new ImportOutputManager(Path.Combine(root.Path, "run"), (writer, line) =>
+        {
+            if (later == LaterFileOutcome.StreamFailure && line.Contains("Starting M2M", StringComparison.Ordinal))
+                throw new IOException("private-output-path");
+            writer.WriteLine(line);
+        }) : null;
+        var logged = new List<MigrationError>();
+        var options = new ImportOptions
+        {
+            ContinueOnError = true,
+            RespectDisablePluginsSetting = false,
+            OutputManager = output,
+            ErrorCallback = error =>
+            {
+                logged.Add(error);
+                output?.LogError(error);
+            }
+        };
+        var progress = new Mock<IProgressReporter>();
+        ImportResult? receipt = null;
+        progress.As<IProgress<ImportResult>>().Setup(p => p.Report(It.IsAny<ImportResult>()))
+            .Callback<ImportResult>(r => receipt = r);
+
+        ImportResult result;
+        if (later == LaterFileOutcome.Cancelled)
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                importer.ImportAsync(data, CreateSingleTierPlan("account"), options, progress.Object));
+            result = Assert.IsType<ImportResult>(receipt);
+        }
+        else
+        {
+            result = await importer.ImportAsync(data, CreateSingleTierPlan("account"), options, progress.Object);
+            Assert.Null(receipt);
+        }
+
+        client.Verify(c => c.ExecuteAsync(It.Is<OrganizationRequest>(q => q.RequestName == "InitializeFileBlocksUpload"),
+            It.IsAny<CancellationToken>()), Times.Once);
+        progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()),
+            later == LaterFileOutcome.Completed ? Times.Once() : Times.Never());
+        // The rejected file was streamed by a healthy error callback before the later outcome.
+        Assert.Single(logged, e => e.RecordId == rows[0].Id);
+        var warning = Assert.Single(result.Warnings, w => w.Code == "FILE_UPLOAD_FAILED");
+        Assert.Equal("File upload failed for 1 file(s). Verify the target before retrying.", warning.Message);
+        Assert.DoesNotContain(result.Warnings, w => $"{w.Message} {w.Impact}" is var text &&
+            (text.Contains("private-file-details") || text.Contains("note.txt") || text.Contains("attachment")));
+        Assert.Equal(1, result.RecordsImported);
+        // A separate entity rejection is retained beside the file warning.
+        Assert.Equal(row ? 1 : 0, result.Errors.Count(e => e.Message == "Region is required"));
+        Assert.Equal(row, result.EntityResults.SelectMany(e => e.Errors).Any(e => e.Message == "Region is required"));
+        // Interrupted results recover the file error once. No synthetic error row is added.
+        var interrupted = later != LaterFileOutcome.Completed;
+        Assert.Equal(interrupted ? 1 : 0, result.Errors.Count(e => e.RecordId == rows[0].Id));
+        Assert.Equal((row ? 1 : 0) + (interrupted ? 1 : 0), result.Errors.Count);
+        Assert.Equal(later == LaterFileOutcome.StreamFailure, result.Warnings.Any(w => w.Code == "REPORT_INCOMPLETE"));
     }
 
     private sealed class TemporaryReportDirectory : IDisposable
