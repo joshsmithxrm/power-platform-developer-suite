@@ -389,6 +389,114 @@ public sealed class ReadOnlyAndNotFoundErrorTests
         Assert.Equal(WebResourceId, Context(ex, "id"));
     }
 
+    // ---- #2084: a text resource whose content does not come back is External.ServiceUnavailable ----
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WebResourcesGet_TextResourceWithoutContent_IsServiceUnavailable_NotAnEmptyResult(bool published)
+    {
+        var client = ClientReturning(WebResourceRow(type: 3, base64Content: null), published);
+        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(RealWebResourceService(client)));
+
+        var ex = await Assert.ThrowsAsync<McpException>(
+            () => new WebResourcesGetTool(fixture.Context).ExecuteAsync(WebResourceId, published));
+
+        Assert.Equal(ErrorCodes.External.ServiceUnavailable, Parse(ex).Code);
+    }
+
+    [Fact]
+    public async Task WebResourcesGet_Published_NullReply_IsServiceUnavailable_NotNotFound()
+    {
+        var client = new Mock<IPooledClient>(MockBehavior.Loose);
+        client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((EntityCollection)null!);
+        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(RealWebResourceService(client)));
+
+        var ex = await Assert.ThrowsAsync<McpException>(
+            () => new WebResourcesGetTool(fixture.Context).ExecuteAsync(WebResourceId, published: true));
+
+        Assert.Equal(ErrorCodes.External.ServiceUnavailable, Parse(ex).Code);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WebResourcesGet_EmptyText_ReturnsEmptyContent(bool published)
+    {
+        var client = ClientReturning(WebResourceRow(type: 3, base64Content: string.Empty), published);
+        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(RealWebResourceService(client)));
+
+        var result = await new WebResourcesGetTool(fixture.Context).ExecuteAsync(WebResourceId, published);
+
+        Assert.True(result.IsTextType);
+        Assert.Equal(string.Empty, result.Content);
+        Assert.Null(result.Note);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WebResourcesGet_BinaryWithoutContent_ReturnsMetadataOnly(bool published)
+    {
+        var client = ClientReturning(WebResourceRow(type: 5, base64Content: null), published);
+        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(RealWebResourceService(client)));
+
+        var result = await new WebResourcesGetTool(fixture.Context).ExecuteAsync(WebResourceId, published);
+
+        Assert.Equal(WebResourceId, result.Id);
+        Assert.Equal(5, result.Type);
+        Assert.False(result.IsTextType);
+        Assert.Null(result.Content);
+        Assert.NotNull(result.Note);
+    }
+
+    [Theory]
+    [InlineData(3, ErrorCodes.External.ServiceUnavailable)]
+    [InlineData(0, ErrorCodes.External.ServiceUnavailable)]
+    [InlineData(-1, ErrorCodes.WebResource.NotFound)] // the provider reports no resource
+    public async Task WebResourcesGet_AlternateProvider_DistinguishesAbsentFromNullContent(int type, string expectedCode)
+    {
+        var id = Guid.Parse(WebResourceId);
+        var service = new Mock<IWebResourceService>(MockBehavior.Strict);
+        service.Setup(s => s.GetContentAsync(id, It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(type < 0 ? null : new WebResourceContent(id, "new_/app.js", type, null, null));
+        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(service.Object));
+
+        var ex = await Assert.ThrowsAsync<McpException>(
+            () => new WebResourcesGetTool(fixture.Context).ExecuteAsync(WebResourceId));
+
+        Assert.Equal(expectedCode, Parse(ex).Code);
+    }
+
+    private static Entity WebResourceRow(int type, string? base64Content)
+    {
+        var row = new Entity("webresource", Guid.Parse(WebResourceId))
+        {
+            ["name"] = "new_/app.js",
+            ["webresourcetype"] = new Microsoft.Xrm.Sdk.OptionSetValue(type),
+        };
+        if (base64Content is not null) row["content"] = base64Content;
+        return row;
+    }
+
+    private static Mock<IPooledClient> ClientReturning(Entity row, bool published)
+    {
+        var client = new Mock<IPooledClient>(MockBehavior.Loose);
+        if (published)
+        {
+            client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new EntityCollection([row]));
+        }
+        else
+        {
+            var reply = new Microsoft.Crm.Sdk.Messages.RetrieveUnpublishedResponse();
+            reply.Results["Entity"] = row;
+            client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync(reply);
+        }
+        return client;
+    }
+
     private static IWebResourceService RealWebResourceService(Mock<IPooledClient> client)
     {
         var pool = new Mock<IDataverseConnectionPool>(MockBehavior.Strict);
