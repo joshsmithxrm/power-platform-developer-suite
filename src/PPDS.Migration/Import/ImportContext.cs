@@ -122,6 +122,10 @@ namespace PPDS.Migration.Import
         // Without ObserverFailures it is Progress itself.
         internal IProgressReporter TrackedProgress { get; private set; }
 
+        // Set by TieredImporter, one per import. The relationship phase adds each settled association
+        // outcome here before notifying, so an interrupted import still reports it. Null outside the importer.
+        internal RelationshipTally? RelationshipOutcomes { get; set; }
+
         /// <summary>
         /// Gets or sets the warning collector shared across the import pipeline.
         /// Phase processors write non-fatal warnings here (e.g., skipped role mappings)

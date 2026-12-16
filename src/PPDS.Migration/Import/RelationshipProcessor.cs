@@ -205,6 +205,8 @@ namespace PPDS.Migration.Import
                     {
                         await client.ExecuteAsync(request).ConfigureAwait(false);
                         var newSuccess = Interlocked.Add(ref successCount, mappedTargetIds.Count);
+                        // Settled before the notice, so an interrupted import still reports it.
+                        context.RelationshipOutcomes?.AddSucceeded(mappedTargetIds.Count);
                         var current = Interlocked.Add(ref processedAssociations, mappedTargetIds.Count);
 
                         // Report progress (throttled to reduce log verbosity)
@@ -222,9 +224,11 @@ namespace PPDS.Migration.Import
                             });
                         }
                     }
-                    // After a settled file rejection, a progress observer failure that reaches this catch
-                    // (cancellation: the tick lets it through) is not an association outcome. It escapes.
-                    catch (Exception ex) when (context.ObserverFailures?.IsSettledProgressFailure(ex) != true)
+                    // A failure to notify about a settled association is not an association outcome. It
+                    // escapes: this import's own report-write failure always, a cancellation the progress
+                    // observer threw always, and any other progress observer failure after a settled file
+                    // rejection (the tick lets through only what it does not drop).
+                    catch (Exception ex) when (!IsNotificationFailure(context, ex))
                     {
                         // Check if this is a "duplicate key" error - association already exists
                         // This is idempotent success: the desired state (association exists) is achieved
@@ -235,6 +239,7 @@ namespace PPDS.Migration.Import
 
                             // Count as success since the association exists (idempotent)
                             var newSuccess = Interlocked.Add(ref successCount, mappedTargetIds.Count);
+                            context.RelationshipOutcomes?.AddSucceeded(mappedTargetIds.Count);
                             var current = Interlocked.Add(ref processedAssociations, mappedTargetIds.Count);
                             Interlocked.Increment(ref skippedDuplicateCount);
 
@@ -259,6 +264,7 @@ namespace PPDS.Migration.Import
                             _logger?.LogDebug(ex, "Failed to associate {Source} with {TargetCount} targets via {Relationship}",
                                 sourceNewId, mappedTargetIds.Count, m2mData.RelationshipName);
                             Interlocked.Increment(ref failureCount);
+                            context.RelationshipOutcomes?.AddFailed();
 
                             if (!context.Options.ContinueOnError)
                             {
@@ -324,14 +330,18 @@ namespace PPDS.Migration.Import
 
         /// <summary>
         /// Reports a throttled association tick. Before any file rejection is settled, or without the
-        /// importer's tracker, this is a plain report and a failure keeps its existing handling.
+        /// importer's tracker, this is a plain report and a failure keeps its existing handling, except
+        /// for this import's own report-write failure and a cancellation (see <see cref="IsNotificationFailure"/>).
         /// </summary>
         /// <remarks>
         /// Once this import has settled a rejected file, a failure thrown by the progress observer for the
         /// tick is dropped: it is neither an association failure nor (through the duplicate-key text check)
-        /// an association success, and it does not stop the phase. Cancellation is not dropped. Anything the
-        /// observer did not throw keeps its existing handling. The tick goes through the internal
-        /// <see cref="ImportContext.TrackedProgress"/>, which records the observer's exception by reference.
+        /// an association success, and it does not stop the phase. Cancellation is not dropped, and neither
+        /// is this import's own report-write failure (<see cref="ImportOutputManager.IdentifyWriteFailure"/>,
+        /// matched by the manager's identity): it stops the import, which reports the incomplete report.
+        /// Anything the observer did not throw keeps its existing handling. The tick goes through the
+        /// internal <see cref="ImportContext.TrackedProgress"/>, which records the observer's exception by
+        /// reference.
         /// </remarks>
         private static void ReportAssociationProgress(ImportContext context, ProgressEventArgs args)
         {
@@ -340,10 +350,35 @@ namespace PPDS.Migration.Import
                 context.TrackedProgress.Report(args);
             }
             catch (Exception ex) when (ex is not OperationCanceledException &&
+                                       !IsOwnReportFailure(context, ex) &&
                                        context.ObserverFailures?.IsSettledProgressFailure(ex) == true)
             {
                 // The rejection is already recorded and reported; only this progress tick is lost.
             }
+        }
+
+        // This import's own report-write failure, by the manager's identity, not by type or message.
+        private static bool IsOwnReportFailure(ImportContext context, Exception ex) =>
+            context.Options.OutputManager?.IdentifyWriteFailure(ex) is not null;
+
+        /// <summary>
+        /// True when <paramref name="ex"/> stopped a notification about an association outcome that is already
+        /// counted, so it must not be counted again as a failed (or, by its text, an existing) association.
+        /// </summary>
+        /// <remarks>
+        /// This import's own report-write failure and a cancellation thrown by the progress observer qualify
+        /// with or without a file rejection. Any other progress observer failure qualifies only after a settled
+        /// file rejection; before one, it keeps its existing handling. Anything an observer did not throw
+        /// (an association failure, including a cancellation from the request) never qualifies.
+        /// </remarks>
+        private static bool IsNotificationFailure(ImportContext context, Exception ex)
+        {
+            if (IsOwnReportFailure(context, ex))
+                return true;
+            if (context.ObserverFailures is not { } observers)
+                return false;
+            return (ex is OperationCanceledException && observers.SourceOf(ex) == ObserverSource.Progress)
+                || observers.IsSettledProgressFailure(ex);
         }
 
         /// <summary>
