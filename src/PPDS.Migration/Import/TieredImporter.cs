@@ -185,12 +185,19 @@ namespace PPDS.Migration.Import
                     _schemaValidator, _recordFilters, _connectionPool, cancellationToken).ConfigureAwait(false);
             }
 
+            // context.Progress is the caller's reporter itself. Only the file, state-transition and
+            // relationship notifications and Complete go through context.TrackedProgress, which records, by
+            // reference, what the observer throws. Receipts, Error and plugin restoration use the caller's
+            // reporter directly.
+            var observers = new ObserverFailureTracker();
+
             // Create shared import context for phase processors
             var context = new ImportContext(data, plan, options, idMappings, targetFieldMetadata, progress)
             {
                 OutputManager = options.OutputManager,
                 Warnings = warnings,
-                WrittenRecords = new WrittenRecordSet()
+                WrittenRecords = new WrittenRecordSet(),
+                ObserverFailures = observers
             };
 
             // Opening the report set can fail. Do it after validation and before changing the target.
@@ -212,9 +219,6 @@ namespace PPDS.Migration.Import
             PhaseResult? relationshipResult = null;
             var fileErrors = new List<MigrationError>();
             var fileWarningAdded = false;
-            // Set by the file phase, for this import only, when the progress observer throws on the
-            // completion notice after rejected files were settled and reported. Matched by reference.
-            Exception? settledFileNoticeFailure = null;
 
             // One warning per import, without file names, ids or messages. It is recorded when the
             // file phase ends so a later summary, cancellation or cleanup failure still carries it.
@@ -230,12 +234,12 @@ namespace PPDS.Migration.Import
                 });
             }
 
-            ImportResult InterruptedResult(Exception exception, bool streamFailed, bool settledFileNoticeFailed = false)
+            ImportResult InterruptedResult(Exception exception, bool streamFailed, bool observerFailed = false)
             {
-                // Recover the file errors when cancellation, a broken stream or a failed notice after
-                // the settled file errors prevents the phase result from reaching the caller.
+                // Recover the file errors when cancellation, a broken stream or an observer failure after
+                // a file rejection prevents the phase result from reaching the caller.
                 if (fileErrors.Count > 0 &&
-                    (streamFailed || settledFileNoticeFailed || exception is OperationCanceledException))
+                    (streamFailed || observerFailed || exception is OperationCanceledException))
                 {
                     foreach (var error in fileErrors)
                         errors.Add(error);
@@ -245,7 +249,7 @@ namespace PPDS.Migration.Import
                     completedTiers, entityResults, errors, warnings,
                     entityResults.Sum(r => r.SuccessCount), data.TotalRecordCount, stopwatch.Elapsed,
                     deferredResult, relationshipResult, exception, streamFailed, options, progress,
-                    settledFileNoticeFailed);
+                    observerFailed);
             }
 
             try
@@ -294,10 +298,11 @@ namespace PPDS.Migration.Import
                 if (_fileColumnProcessor != null && data.FileData.Count > 0)
                 {
                     context.OutputManager?.LogProgress("Starting file column upload phase");
-                    fileColumnResult = await _fileColumnProcessor.ProcessAsync(context, fileErrors,
-                            failure => settledFileNoticeFailure = failure, cancellationToken)
+                    fileColumnResult = await _fileColumnProcessor.ProcessAsync(context, fileErrors, cancellationToken)
                         .ConfigureAwait(false);
                     AddFileUploadWarning();
+                    if (fileErrors.Count > 0)
+                        observers.MarkFileRejectionSettled();
                 }
                 else
                 {
@@ -308,7 +313,8 @@ namespace PPDS.Migration.Import
                 PhaseResult stateTransitionResult;
                 if (_stateTransitionProcessor != null)
                 {
-                    context.OutputManager?.LogProgress("Starting state transitions phase");
+                    observers.Observe(() => context.OutputManager?.LogProgress("Starting state transitions phase"),
+                        ObserverSource.Progress);
                     stateTransitionResult = await _stateTransitionProcessor.ProcessAsync(context, cancellationToken)
                         .ConfigureAwait(false);
                 }
@@ -340,7 +346,8 @@ namespace PPDS.Migration.Import
                 }
 
                 // Phase 4: Process M2M relationships
-                context.OutputManager?.LogProgress("Starting M2M relationships phase");
+                observers.Observe(() => context.OutputManager?.LogProgress("Starting M2M relationships phase"),
+                    ObserverSource.Progress);
                 relationshipResult = await _relationshipProcessor.ProcessAsync(context, cancellationToken)
                     .ConfigureAwait(false);
                 var phase4Duration = relationshipResult.Duration;
@@ -355,11 +362,13 @@ namespace PPDS.Migration.Import
                 // captured in ImportResult.Warnings.
                 await RestoreOnceAsync().ConfigureAwait(false);
 
+                // Complete goes through the internal tracked reporter, so a failure there is recognized
+                // like any other observer failure after a file rejection.
                 return BuildImportResult(
                     plan, entityResults, errors, warnings,
                     totalImported, data.TotalRecordCount, deferredResult, relationshipResult,
                     stopwatch.Elapsed, phase1Duration, phase2Duration, phase4Duration,
-                    options, progress);
+                    options, context.TrackedProgress);
             }
             catch (OperationCanceledException cancellation)
             {
@@ -388,13 +397,16 @@ namespace PPDS.Migration.Import
                 // ProcessTiersAsync can fail after completed entities have reported success.
                 // Only those entity results are available when the tier total never returned.
                 var writeFailure = options.OutputManager?.IdentifyWriteFailure(ex);
-                // Classified where it was thrown, not by its type or message. A report write
-                // failure keeps its own handling.
-                var settledFileNotice = writeFailure == null && ReferenceEquals(ex, settledFileNoticeFailure);
-                var result = InterruptedResult(ex, writeFailure != null, settledFileNotice);
-                if (writeFailure is { ErrorStream: true })
+                // Classified where it was thrown, by reference, not by its type or message. A report
+                // write failure keeps its own handling. Without a file rejection nothing changes.
+                var observerSource = writeFailure == null && fileErrors.Count > 0
+                    ? observers.SourceOf(ex)
+                    : null;
+                var result = InterruptedResult(ex, writeFailure != null, observerSource != null);
+                if (writeFailure is { ErrorStream: true } || observerSource == ObserverSource.ErrorCallback)
                 {
                     // Preserve the SDK callback exception and let the CLI retain the completed work.
+                    // A failed error callback is not called again; the same exception is rethrown once.
                     TryNotify(() => (progress as IProgress<ImportResult>)?.Report(result));
                     throw;
                 }
@@ -872,7 +884,7 @@ namespace PPDS.Migration.Import
             bool streamFailed,
             ImportOptions options,
             IProgressReporter progress,
-            bool settledFileNoticeFailed = false)
+            bool observerFailed = false)
         {
             var safeMessage = ConnectionStringRedactor.RedactExceptionMessage(ex.Message);
             var exceptionError = new MigrationError
@@ -898,9 +910,9 @@ namespace PPDS.Migration.Import
                 UnresolvedLookupsSkipped = CountUnresolvedLookupsSkipped(warnings),
                 Duration = duration,
                 EntityResults = entityResults.ToArray(),
-                // An observer failing on the file phase's completion notice is not a record failure:
-                // the settled file errors are already in errors and were already reported.
-                Errors = streamFailed || settledFileNoticeFailed || ex is OperationCanceledException
+                // An observer or error callback failing after a file rejection is not a record failure:
+                // the file errors are already in errors and were already reported.
+                Errors = streamFailed || observerFailed || ex is OperationCanceledException
                     ? errors.ToArray() : errors.Append(exceptionError).ToArray(),
                 PoolStatistics = TryGetPoolStatistics(),
                 Warnings = warnings.GetWarnings()
@@ -927,7 +939,7 @@ namespace PPDS.Migration.Import
             // Keep the import failure separate from any failure delivering the report.
             // A throwing ErrorCallback still propagates to the SDK caller.
             TryNotify(() => progress.Error(ex, "Import failed"));
-            if (streamFailed || settledFileNoticeFailed)
+            if (streamFailed || observerFailed)
                 return result;
 
             try

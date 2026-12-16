@@ -210,7 +210,7 @@ namespace PPDS.Migration.Import
                         // Report progress (throttled to reduce log verbosity)
                         if (ShouldReportProgress(current, totalTargetAssociations))
                         {
-                            context.Progress.Report(new ProgressEventArgs
+                            ReportAssociationProgress(context, new ProgressEventArgs
                             {
                                 Phase = MigrationPhase.ProcessingRelationships,
                                 Entity = entityName,
@@ -222,7 +222,9 @@ namespace PPDS.Migration.Import
                             });
                         }
                     }
-                    catch (Exception ex)
+                    // After a settled file rejection, a progress observer failure that reaches this catch
+                    // (cancellation: the tick lets it through) is not an association outcome. It escapes.
+                    catch (Exception ex) when (context.ObserverFailures?.IsSettledProgressFailure(ex) != true)
                     {
                         // Check if this is a "duplicate key" error - association already exists
                         // This is idempotent success: the desired state (association exists) is achieved
@@ -239,7 +241,7 @@ namespace PPDS.Migration.Import
                             // Report progress (throttled to reduce log verbosity)
                             if (ShouldReportProgress(current, totalTargetAssociations))
                             {
-                                context.Progress.Report(new ProgressEventArgs
+                                ReportAssociationProgress(context, new ProgressEventArgs
                                 {
                                     Phase = MigrationPhase.ProcessingRelationships,
                                     Entity = entityName,
@@ -279,7 +281,7 @@ namespace PPDS.Migration.Import
             // Report final completion (parallel counting may not hit exact total)
             if (totalTargetAssociations > 0)
             {
-                context.Progress.Report(new ProgressEventArgs
+                context.TrackedProgress.Report(new ProgressEventArgs
                 {
                     Phase = MigrationPhase.ProcessingRelationships,
                     Entity = "M2M",
@@ -318,6 +320,30 @@ namespace PPDS.Migration.Import
                 FailureCount = failureCount,
                 Duration = stopwatch.Elapsed
             };
+        }
+
+        /// <summary>
+        /// Reports a throttled association tick. Before any file rejection is settled, or without the
+        /// importer's tracker, this is a plain report and a failure keeps its existing handling.
+        /// </summary>
+        /// <remarks>
+        /// Once this import has settled a rejected file, a failure thrown by the progress observer for the
+        /// tick is dropped: it is neither an association failure nor (through the duplicate-key text check)
+        /// an association success, and it does not stop the phase. Cancellation is not dropped. Anything the
+        /// observer did not throw keeps its existing handling. The tick goes through the internal
+        /// <see cref="ImportContext.TrackedProgress"/>, which records the observer's exception by reference.
+        /// </remarks>
+        private static void ReportAssociationProgress(ImportContext context, ProgressEventArgs args)
+        {
+            try
+            {
+                context.TrackedProgress.Report(args);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException &&
+                                       context.ObserverFailures?.IsSettledProgressFailure(ex) == true)
+            {
+                // The rejection is already recorded and reported; only this progress tick is lost.
+            }
         }
 
         /// <summary>

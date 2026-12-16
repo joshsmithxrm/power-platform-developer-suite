@@ -521,6 +521,606 @@ public class TieredImporterTests
         Assert.Single(result.Warnings, w => w.Code == "FILE_UPLOAD_FAILED");
     }
 
+    // Where the progress observer fails after the file phase. DisposedReport: the caller disposes its
+    // report during the state phase, so the next progress-log line throws ObjectDisposedException.
+    public enum LaterObserverFailure
+    {
+        None, StateStart, FiftiethTransition, AssociationTick, AssociationsCompleted, Completion, DisposedReport
+    }
+
+    private const int LaterTransitions = 50;
+    private const string AssociationName = "account_parent_account";
+
+    private static string? LaterNotice(LaterObserverFailure point) => point switch
+    {
+        LaterObserverFailure.StateStart => $"Processing {LaterTransitions} state transitions across 1 entities...",
+        LaterObserverFailure.FiftiethTransition => $"State transitions: {LaterTransitions}/{LaterTransitions}",
+        LaterObserverFailure.AssociationTick => $"[M2M] {AssociationName}",
+        LaterObserverFailure.AssociationsCompleted => "[M2M] Completed",
+        _ => null
+    };
+
+    private sealed record LaterPhaseImport(
+        MigrationData Data, Guid FileRecord, Mock<IPooledClient> Client, TieredImporter Importer, Guid[] PluginSteps);
+
+    // One account carries the file and one association to itself, 50 more change state after the
+    // write, and optionally one more is rejected by the target. Plugins are disabled for the import.
+    // With unmappedFile the file names a record that is not in the data.
+    private LaterPhaseImport CreateLaterPhaseImport(bool precedingRow, bool rejectFile = true, bool unmappedFile = false)
+    {
+        SetupSchemaValidatorNoMismatches();
+        var account = new Entity("account", Guid.NewGuid());
+        var rows = new List<Entity> { account };
+        for (var i = 0; i < LaterTransitions; i++)
+            rows.Add(new Entity("account", Guid.NewGuid())
+            {
+                ["statecode"] = new OptionSetValue(1),
+                ["statuscode"] = new OptionSetValue(2)
+            });
+        if (precedingRow) rows.Add(new Entity("account", Guid.NewGuid()));
+        var data = CreateMigrationData("account", rows, new EntitySchema
+        {
+            LogicalName = "account", PrimaryIdField = "accountid", DisplayName = "account",
+            DisablePlugins = true, ObjectTypeCode = 1
+        });
+        var fileRecord = unmappedFile ? Guid.NewGuid() : account.Id;
+        data.FileData = new Dictionary<string, IReadOnlyList<FileColumnData>>
+        {
+            ["account"] = [new FileColumnData { RecordId = fileRecord, FieldName = "attachment", FileName = "note.txt", Data = [42] }]
+        };
+        data.RelationshipData = new Dictionary<string, IReadOnlyList<ManyToManyRelationshipData>>
+        {
+            ["account"] = new[]
+            {
+                new ManyToManyRelationshipData
+                {
+                    RelationshipName = AssociationName, SourceEntityName = "account", SourceId = account.Id,
+                    TargetEntityName = "account", TargetIds = new() { account.Id }
+                }
+            }
+        };
+        _bulkExecutor.SetupSequence(x => x.UpsertMultipleAsync(
+            "account", It.IsAny<IEnumerable<Entity>>(), It.IsAny<BulkOperationOptions>(),
+            It.IsAny<DataverseClientOptions>(), It.IsAny<IProgress<ProgressSnapshot>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BulkOperationResult { SuccessCount = 1 })
+            .ReturnsAsync(new BulkOperationResult
+            {
+                SuccessCount = LaterTransitions,
+                FailureCount = precedingRow ? 1 : 0,
+                Errors = precedingRow
+                    ? new[] { new BulkOperationError { Index = LaterTransitions, RecordId = rows[^1].Id, Message = "Region is required" } }
+                    : Array.Empty<BulkOperationError>()
+            });
+
+        // Unconfigured requests (state checks, SetState, metadata, Associate, upload blocks) return null.
+        var client = new Mock<IPooledClient>();
+        var upload = client.Setup(c => c.ExecuteAsync(
+            It.Is<OrganizationRequest>(q => q.RequestName == "InitializeFileBlocksUpload"), It.IsAny<CancellationToken>()));
+        if (rejectFile)
+        {
+            upload.ThrowsAsync(new InvalidOperationException("private-file-details"));
+        }
+        else
+        {
+            var started = new OrganizationResponse();
+            started.Results["FileContinuationToken"] = "token";
+            upload.ReturnsAsync(started);
+        }
+        _connectionPool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(),
+            It.IsAny<CancellationToken>())).ReturnsAsync(client.Object);
+        _connectionPool.Setup(p => p.GetTotalRecommendedParallelism()).Returns(1);
+
+        var steps = new[] { Guid.NewGuid() };
+        _pluginStepManager.Setup(p => p.GetActivePluginStepsAsync(It.IsAny<IEnumerable<int>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(steps);
+        var importer = new TieredImporter(_connectionPool.Object, _bulkExecutor.Object, _dataReader.Object,
+            _graphBuilder.Object, _planBuilder.Object, _schemaValidator.Object, _deferredFieldProcessor,
+            _relationshipProcessor, _prober,
+            stateTransitionProcessor: new StateTransitionProcessor(_connectionPool.Object),
+            fileColumnProcessor: new FileColumnProcessor(new FileColumnTransferHelper(_connectionPool.Object)),
+            pluginStepManager: _pluginStepManager.Object);
+        return new LaterPhaseImport(data, fileRecord, client, importer, steps);
+    }
+
+    private static Mock<IProgressReporter> FailingObserver(
+        LaterObserverFailure point, Exception failure, ImportOutputManager? output)
+    {
+        var progress = new Mock<IProgressReporter>();
+        if (point == LaterObserverFailure.Completion)
+        {
+            progress.Setup(p => p.Complete(It.IsAny<MigrationResult>())).Throws(failure);
+        }
+        else if (point == LaterObserverFailure.DisposedReport)
+        {
+            var fiftieth = LaterNotice(LaterObserverFailure.FiftiethTransition);
+            progress.Setup(p => p.Report(It.Is<ProgressEventArgs>(e => e.Message == fiftieth)))
+                .Callback(() => output!.Dispose());
+        }
+        else if (LaterNotice(point) is { } notice)
+        {
+            progress.Setup(p => p.Report(It.Is<ProgressEventArgs>(e => e.Message == notice))).Throws(failure);
+        }
+        return progress;
+    }
+
+    private sealed class ObservedOutcome
+    {
+        public List<Exception> Reported { get; } = new();
+        public ImportResult? Receipt { get; set; }
+    }
+
+    private static ObservedOutcome Observe(Mock<IProgressReporter> progress)
+    {
+        var outcome = new ObservedOutcome();
+        progress.Setup(p => p.Error(It.IsAny<Exception>(), It.IsAny<string?>()))
+            .Callback<Exception, string?>((ex, _) => outcome.Reported.Add(ex));
+        progress.As<IProgress<ImportResult>>().Setup(p => p.Report(It.IsAny<ImportResult>()))
+            .Callback<ImportResult>(r => outcome.Receipt = r);
+        return outcome;
+    }
+
+    private static void VerifyRequests(Mock<IPooledClient> client, string requestName, Times times) =>
+        client.Verify(c => c.ExecuteAsync(It.Is<OrganizationRequest>(q => q.RequestName == requestName),
+            It.IsAny<CancellationToken>()), times);
+
+    public static IEnumerable<object[]> LaterObserverFailureCases()
+    {
+        foreach (var point in Enum.GetValues<LaterObserverFailure>())
+        foreach (var precedingRow in new[] { false, true })
+        foreach (var report in new[] { false, true })
+        {
+            if (point == LaterObserverFailure.DisposedReport && !report)
+                continue;
+            yield return new object[] { point, precedingRow, report };
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(LaterObserverFailureCases))]
+    public async Task SettledFileRejection_LaterObserverFailure_KeepsOneRejectionWithoutSyntheticRow(
+        LaterObserverFailure point, bool precedingRow, bool report)
+    {
+        var import = CreateLaterPhaseImport(precedingRow);
+        using var root = new TemporaryReportDirectory();
+        using var output = report ? new ImportOutputManager(Path.Combine(root.Path, "run")) : null;
+        var logged = new List<MigrationError>();
+        var options = RejectedFileOptions(continueOnError: true, output, logged);
+        options.RespectDisablePluginsSetting = true;
+        var observerFailure = new IOException("observer unavailable");
+        var progress = FailingObserver(point, observerFailure, output);
+        var outcome = Observe(progress);
+
+        var result = await import.Importer.ImportAsync(import.Data, CreateSingleTierPlan("account"), options, progress.Object);
+
+        // A failed association tick is dropped and the import completes; every other failure stops it.
+        var interrupted = point is not (LaterObserverFailure.None or LaterObserverFailure.AssociationTick);
+        var completeAttempted = point is LaterObserverFailure.None or LaterObserverFailure.AssociationTick
+            or LaterObserverFailure.Completion;
+        var prior = precedingRow ? 1 : 0;
+
+        VerifyRequests(import.Client, "InitializeFileBlocksUpload", Times.Once());
+        // State transitions ran in full unless the observer stopped the state phase at its start.
+        VerifyRequests(import.Client, "SetState",
+            point == LaterObserverFailure.StateStart ? Times.Never() : Times.Exactly(LaterTransitions));
+        if (LaterNotice(point) is { } notice)
+            progress.Verify(p => p.Report(It.Is<ProgressEventArgs>(e => e.Message == notice)), Times.Once);
+        progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), completeAttempted ? Times.Once() : Times.Never());
+        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(import.PluginSteps, CancellationToken.None), Times.Once);
+        Assert.Null(outcome.Receipt);
+        if (!interrupted)
+            Assert.Empty(outcome.Reported);
+        else if (point == LaterObserverFailure.DisposedReport)
+            Assert.IsType<ObjectDisposedException>(Assert.Single(outcome.Reported));
+        else
+            Assert.Same(observerFailure, Assert.Single(outcome.Reported));
+
+        Assert.Equal(1, result.TiersProcessed);
+        Assert.Equal(1 + LaterTransitions, result.RecordsImported);
+        Assert.Equal(completeAttempted ? 1 : 0, result.RelationshipsProcessed);
+        Assert.Equal(0, result.RelationshipsFailed);
+        if (interrupted || precedingRow)
+            Assert.False(result.Success);
+
+        // One rejection: recovered into an interrupted result; on completion, as before, it is in the
+        // callback and the warning only. Never a synthetic row for the observer failure.
+        Assert.Equal(interrupted ? 1 : 0, result.Errors.Count(e => e.RecordId == import.FileRecord));
+        Assert.Equal(prior, result.Errors.Count(e => e.Message == "Region is required"));
+        Assert.Equal(prior + (interrupted ? 1 : 0), result.Errors.Count);
+        Assert.Single(logged, e => e.RecordId == import.FileRecord);
+        Assert.Equal(prior + 1, logged.Count);
+        Assert.DoesNotContain(logged, e => e.Message.Contains("observer") || e.Message.Contains("disposed"));
+
+        var warning = Assert.Single(result.Warnings, w => w.Code == "FILE_UPLOAD_FAILED");
+        Assert.Equal("File upload failed for 1 file(s). Verify the target before retrying.", warning.Message);
+        Assert.DoesNotContain(result.Warnings, w => w.Code == "REPORT_INCOMPLETE");
+
+        if (output != null)
+        {
+            // An interrupted result matches the error report exactly. A completed result does not
+            // carry the rejection (unchanged), so the report has one more line.
+            var expectedLines = result.Errors.Count + (interrupted ? 0 : 1);
+            Assert.Equal(expectedLines, output.ErrorCount);
+            if (point != LaterObserverFailure.DisposedReport)
+            {
+                await output.WriteSummaryAsync(result, null, null);
+                using var summary = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(output.SummaryPath));
+                Assert.Equal(expectedLines, summary.RootElement.GetProperty("recordsFailed").GetInt32());
+                Assert.Equal(result.Success, summary.RootElement.GetProperty("success").GetBoolean());
+            }
+        }
+    }
+
+    public static IEnumerable<object[]> ObserverFailuresWithoutFileRejection()
+    {
+        foreach (var point in new[]
+                 {
+                     LaterObserverFailure.StateStart, LaterObserverFailure.FiftiethTransition,
+                     LaterObserverFailure.AssociationTick, LaterObserverFailure.AssociationsCompleted,
+                     LaterObserverFailure.Completion
+                 })
+        foreach (var precedingRow in new[] { false, true })
+            yield return new object[] { point, precedingRow };
+    }
+
+    [Theory]
+    [MemberData(nameof(ObserverFailuresWithoutFileRejection))]
+    public async Task LaterObserverFailure_WithoutFileRejection_KeepsTheExistingHandling(
+        LaterObserverFailure point, bool precedingRow)
+    {
+        var import = CreateLaterPhaseImport(precedingRow, rejectFile: false);
+        var logged = new List<MigrationError>();
+        var options = RejectedFileOptions(continueOnError: true, null, logged);
+        options.RespectDisablePluginsSetting = true;
+        var observerFailure = new IOException("observer unavailable");
+        var progress = FailingObserver(point, observerFailure, null);
+        var outcome = Observe(progress);
+
+        var result = await import.Importer.ImportAsync(import.Data, CreateSingleTierPlan("account"), options, progress.Object);
+
+        var prior = precedingRow ? 1 : 0;
+        VerifyRequests(import.Client, "InitializeFileBlocksUpload", Times.Once());
+        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(import.PluginSteps, CancellationToken.None), Times.Once);
+        Assert.Null(outcome.Receipt);
+        Assert.DoesNotContain(result.Warnings, w => w.Code == "FILE_UPLOAD_FAILED");
+        Assert.Equal(1 + LaterTransitions, result.RecordsImported);
+        Assert.Equal(prior, result.Errors.Count(e => e.Message == "Region is required"));
+
+        if (point == LaterObserverFailure.AssociationTick)
+        {
+            // Unchanged: the tick failure is counted as a failed association and the import completes.
+            Assert.Empty(outcome.Reported);
+            progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Once);
+            Assert.Equal(1, result.RelationshipsProcessed);
+            Assert.Equal(1, result.RelationshipsFailed);
+            Assert.Equal(prior, result.Errors.Count);
+            Assert.Equal(prior, logged.Count);
+            return;
+        }
+
+        // Unchanged: the observer failure becomes the result's row and is sent to the callback.
+        Assert.Same(observerFailure, Assert.Single(outcome.Reported));
+        progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()),
+            point == LaterObserverFailure.Completion ? Times.Once() : Times.Never());
+        Assert.False(result.Success);
+        Assert.Equal(0, result.RelationshipsFailed);
+        var row = Assert.Single(result.Errors, e => e.Message == observerFailure.Message);
+        Assert.Null(row.RecordId);
+        Assert.Equal(prior + 1, result.Errors.Count);
+        Assert.Same(row, logged[^1]);
+        Assert.Equal(prior + 1, logged.Count);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AssociationTickFailureWithDuplicateKeyText_IsNotCountedAfterAFileRejection(bool rejectFile)
+    {
+        var import = CreateLaterPhaseImport(precedingRow: false, rejectFile);
+        var logged = new List<MigrationError>();
+        var options = RejectedFileOptions(continueOnError: true, null, logged);
+        options.RespectDisablePluginsSetting = true;
+        var progress = FailingObserver(LaterObserverFailure.AssociationTick,
+            new IOException("observer: Cannot insert duplicate key"), null);
+        var outcome = Observe(progress);
+
+        var result = await import.Importer.ImportAsync(import.Data, CreateSingleTierPlan("account"), options, progress.Object);
+
+        Assert.Empty(outcome.Reported);
+        progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Once);
+        Assert.Equal(0, result.RelationshipsFailed);
+        // After a rejection the one association is counted once. Without one, the existing handling reads
+        // the observer's text as an existing association and counts the target a second time.
+        Assert.Equal(rejectFile ? 1 : 2, result.RelationshipsProcessed);
+        Assert.Equal(rejectFile ? 1 : 0, logged.Count);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task SettledFileRejection_LaterOperationFailure_KeepsItsOwnRow(bool precedingRow, bool report)
+    {
+        var import = CreateLaterPhaseImport(precedingRow);
+        // A real failure of the same type as the observer failures, thrown by the pool, not an observer.
+        var poolFailure = new IOException("pool unavailable");
+        _connectionPool.Setup(p => p.GetTotalRecommendedParallelism()).Throws(poolFailure);
+        using var root = new TemporaryReportDirectory();
+        using var output = report ? new ImportOutputManager(Path.Combine(root.Path, "run")) : null;
+        var logged = new List<MigrationError>();
+        var options = RejectedFileOptions(continueOnError: true, output, logged);
+        options.RespectDisablePluginsSetting = true;
+        var progress = new Mock<IProgressReporter>();
+        var outcome = Observe(progress);
+
+        var result = await import.Importer.ImportAsync(import.Data, CreateSingleTierPlan("account"), options, progress.Object);
+
+        var prior = precedingRow ? 1 : 0;
+        Assert.Same(poolFailure, Assert.Single(outcome.Reported));
+        Assert.Null(outcome.Receipt);
+        progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Never);
+        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(import.PluginSteps, CancellationToken.None), Times.Once);
+        Assert.False(result.Success);
+        Assert.Equal(1 + LaterTransitions, result.RecordsImported);
+        Assert.Equal(0, result.RelationshipsFailed);
+
+        // The failure keeps its own row, sent to the callback once. As before, the rejection is then in
+        // the callback and the warning, not in Errors.
+        var row = Assert.Single(result.Errors, e => e.Message == poolFailure.Message);
+        Assert.Null(row.RecordId);
+        Assert.Equal(prior, result.Errors.Count(e => e.Message == "Region is required"));
+        Assert.Equal(0, result.Errors.Count(e => e.RecordId == import.FileRecord));
+        Assert.Equal(prior + 1, result.Errors.Count);
+        Assert.Single(logged, e => e.RecordId == import.FileRecord);
+        Assert.Same(row, logged[^1]);
+        Assert.Equal(prior + 2, logged.Count);
+        Assert.Single(result.Warnings, w => w.Code == "FILE_UPLOAD_FAILED");
+        if (output != null)
+            Assert.Equal(logged.Count, output.ErrorCount);
+    }
+
+    [Theory]
+    [InlineData(LaterObserverFailure.StateStart)]
+    [InlineData(LaterObserverFailure.FiftiethTransition)]
+    [InlineData(LaterObserverFailure.AssociationTick)]
+    [InlineData(LaterObserverFailure.AssociationsCompleted)]
+    [InlineData(LaterObserverFailure.Completion)]
+    public async Task SettledFileRejection_LaterObserverCancellation_KeepsCancellationAndTheRejection(
+        LaterObserverFailure point)
+    {
+        var import = CreateLaterPhaseImport(precedingRow: true);
+        var logged = new List<MigrationError>();
+        var options = RejectedFileOptions(continueOnError: true, null, logged);
+        options.RespectDisablePluginsSetting = true;
+        var cancellation = new OperationCanceledException();
+        var progress = FailingObserver(point, cancellation, null);
+        var outcome = Observe(progress);
+
+        var thrown = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            import.Importer.ImportAsync(import.Data, CreateSingleTierPlan("account"), options, progress.Object));
+
+        Assert.Same(cancellation, thrown);
+        Assert.Empty(outcome.Reported);
+        progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()),
+            point == LaterObserverFailure.Completion ? Times.Once() : Times.Never());
+        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(import.PluginSteps, CancellationToken.None), Times.Once);
+
+        var result = Assert.IsType<ImportResult>(outcome.Receipt);
+        Assert.False(result.Success);
+        Assert.Equal(1 + LaterTransitions, result.RecordsImported);
+        Assert.Equal(0, result.RelationshipsFailed);
+        Assert.Single(result.Errors, e => e.RecordId == import.FileRecord);
+        Assert.Single(result.Errors, e => e.Message == "Region is required");
+        Assert.Equal(2, result.Errors.Count);
+        Assert.Equal(2, logged.Count);
+        Assert.Single(result.Warnings, w => w.Code == "FILE_UPLOAD_FAILED");
+    }
+
+    [Fact]
+    public async Task SettledFileRejection_ObserverRethrowingThisImportsStreamFailure_KeepsStreamHandling()
+    {
+        var import = CreateLaterPhaseImport(precedingRow: true);
+        using var root = new TemporaryReportDirectory();
+        using var output = new ImportOutputManager(Path.Combine(root.Path, "run"), (writer, line) =>
+        {
+            if (line.Contains("observer row", StringComparison.Ordinal))
+                throw new IOException("private-output-path");
+            writer.WriteLine(line);
+        });
+        var logged = new List<MigrationError>();
+        var options = RejectedFileOptions(continueOnError: true, output, logged);
+        options.RespectDisablePluginsSetting = true;
+        Exception? streamFailure = null;
+        var progress = new Mock<IProgressReporter>();
+        var notice = LaterNotice(LaterObserverFailure.StateStart);
+        progress.Setup(p => p.Report(It.Is<ProgressEventArgs>(e => e.Message == notice))).Callback(() =>
+        {
+            // The observer writes to this import's error report, which fails, and lets that failure out.
+            streamFailure = Assert.ThrowsAny<IOException>(() => output.LogError(new MigrationError { Message = "observer row" }));
+            throw streamFailure;
+        });
+        var outcome = Observe(progress);
+
+        var thrown = await Assert.ThrowsAnyAsync<IOException>(() =>
+            import.Importer.ImportAsync(import.Data, CreateSingleTierPlan("account"), options, progress.Object));
+
+        // The existing error-stream handling: same exception rethrown, partial result delivered.
+        Assert.Same(streamFailure, thrown);
+        Assert.NotNull(output.IdentifyWriteFailure(thrown));
+        Assert.Same(thrown, Assert.Single(outcome.Reported));
+        progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Never);
+        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(import.PluginSteps, CancellationToken.None), Times.Once);
+        var result = Assert.IsType<ImportResult>(outcome.Receipt);
+        Assert.Single(result.Errors, e => e.RecordId == import.FileRecord);
+        Assert.Single(result.Errors, e => e.Message == "Region is required");
+        Assert.Equal(2, result.Errors.Count);
+        Assert.Equal(2, logged.Count);
+        Assert.Equal(2, output.ErrorCount);
+        Assert.Single(result.Warnings, w => w.Code == "REPORT_INCOMPLETE");
+        Assert.Single(result.Warnings, w => w.Code == "FILE_UPLOAD_FAILED");
+    }
+
+    [Theory]
+    [InlineData(true, false, false, false)]
+    [InlineData(true, true, true, false)]
+    [InlineData(false, false, false, false)]
+    [InlineData(false, true, true, false)]
+    [InlineData(true, false, false, true)]
+    [InlineData(true, true, true, true)]
+    public async Task FileRejection_FailingCustomErrorCallback_DeliversThePartialResultAndRethrowsOnce(
+        bool continueOnError, bool precedingRow, bool report, bool unmappedFile)
+    {
+        var import = CreateLaterPhaseImport(precedingRow, unmappedFile: unmappedFile);
+        using var root = new TemporaryReportDirectory();
+        using var output = report ? new ImportOutputManager(Path.Combine(root.Path, "run")) : null;
+        var callbackFailure = new InvalidOperationException("callback unavailable");
+        var logged = new List<MigrationError>();
+        var options = new ImportOptions
+        {
+            ContinueOnError = continueOnError,
+            OutputManager = output,
+            ErrorCallback = error =>
+            {
+                logged.Add(error);
+                output?.LogError(error);
+                if (error.RecordId == import.FileRecord)
+                    throw callbackFailure;
+            }
+        };
+        var progress = new Mock<IProgressReporter>();
+        var outcome = Observe(progress);
+
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            import.Importer.ImportAsync(import.Data, CreateSingleTierPlan("account"), options, progress.Object));
+
+        // The same exception, thrown once and reported once; the import stopped in the file phase.
+        Assert.Same(callbackFailure, thrown);
+        Assert.Same(callbackFailure, Assert.Single(outcome.Reported));
+        progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Never);
+        VerifyRequests(import.Client, "InitializeFileBlocksUpload", unmappedFile ? Times.Never() : Times.Once());
+        VerifyRequests(import.Client, "SetState", Times.Never());
+        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(import.PluginSteps, CancellationToken.None), Times.Once);
+
+        // The partial result carries the rejection once and no synthetic row; the callback is not
+        // called again.
+        var prior = precedingRow ? 1 : 0;
+        var result = Assert.IsType<ImportResult>(outcome.Receipt);
+        Assert.False(result.Success);
+        Assert.Equal(1, result.TiersProcessed);
+        Assert.Equal(1 + LaterTransitions, result.RecordsImported);
+        Assert.Single(result.Errors, e => e.RecordId == import.FileRecord);
+        Assert.Equal(prior, result.Errors.Count(e => e.Message == "Region is required"));
+        Assert.Equal(prior + 1, result.Errors.Count);
+        Assert.DoesNotContain(result.Errors, e => e.Message.Contains("callback"));
+        Assert.Single(logged, e => e.RecordId == import.FileRecord);
+        Assert.Equal(result.Errors.Count, logged.Count);
+        Assert.Single(result.Warnings, w => w.Code == "FILE_UPLOAD_FAILED");
+        Assert.DoesNotContain(result.Warnings, w => w.Code == "REPORT_INCOMPLETE");
+
+        if (output != null)
+        {
+            Assert.Equal(result.Errors.Count, output.ErrorCount);
+            await output.WriteSummaryAsync(result, null, null);
+            using var summary = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(output.SummaryPath));
+            Assert.Equal(result.Errors.Count, summary.RootElement.GetProperty("recordsFailed").GetInt32());
+        }
+    }
+
+    [Theory]
+    [InlineData(LaterObserverFailure.AssociationsCompleted)]
+    [InlineData(LaterObserverFailure.Completion)]
+    public async Task SettledFileRejection_ContextProgressIsTheCallersReporter_WhileTrackedFailuresKeepTheirHandling(
+        LaterObserverFailure point)
+    {
+        var import = CreateLaterPhaseImport(precedingRow: false);
+        var seen = new List<(string Source, IProgressReporter Progress)>();
+        void See(string source, ImportContext context)
+        {
+            lock (seen) seen.Add((source, context.Progress));
+        }
+
+        var filter = new Mock<IRecordFilter>();
+        filter.Setup(f => f.CanHandle("account")).Returns(true);
+        filter.Setup(f => f.ShouldSkip(It.IsAny<Entity>(), It.IsAny<ImportContext>()))
+            .Returns<Entity, ImportContext>((_, context) => { See("filter", context); return false; });
+        var transformer = new Mock<IRecordTransformer>();
+        transformer.Setup(t => t.CanHandle("account")).Returns(true);
+        transformer.Setup(t => t.Transform(It.IsAny<Entity>(), It.IsAny<ImportContext>()))
+            .Returns<Entity, ImportContext>((record, context) => { See("transformer", context); return record; });
+        // Returns the transition the generic path would collect, so the state phase is unchanged.
+        var stateHandler = new Mock<IStateTransitionHandler>();
+        stateHandler.Setup(h => h.CanHandle("account")).Returns(true);
+        stateHandler.Setup(h => h.GetTransition(It.IsAny<Entity>(), It.IsAny<ImportContext>()))
+            .Returns<Entity, ImportContext>((record, context) =>
+            {
+                See("state handler", context);
+                var state = record.GetAttributeValue<OptionSetValue>("statecode")?.Value ?? 0;
+                return state == 0 ? null : new StateTransitionData
+                {
+                    EntityName = "account",
+                    RecordId = record.Id,
+                    StateCode = state,
+                    StatusCode = record.GetAttributeValue<OptionSetValue>("statuscode")?.Value ?? -1
+                };
+            });
+        // Runs after the file rejection is settled, while the tracker is active.
+        var postImport = new Mock<IPostImportHandler>();
+        postImport.Setup(h => h.CanHandle("account")).Returns(true);
+        postImport.Setup(h => h.ExecuteAsync("account", It.IsAny<ImportContext>(), It.IsAny<CancellationToken>()))
+            .Returns<string, ImportContext, CancellationToken>((_, context, _) =>
+            {
+                See("post-import handler", context);
+                return Task.CompletedTask;
+            });
+
+        var importer = new TieredImporter(_connectionPool.Object, _bulkExecutor.Object, _dataReader.Object,
+            _graphBuilder.Object, _planBuilder.Object, _schemaValidator.Object, _deferredFieldProcessor,
+            _relationshipProcessor, _prober,
+            recordFilters: new[] { filter.Object },
+            recordTransformers: new[] { transformer.Object },
+            stateTransitionHandlers: new[] { stateHandler.Object },
+            postImportHandlers: new[] { postImport.Object },
+            stateTransitionProcessor: new StateTransitionProcessor(_connectionPool.Object),
+            fileColumnProcessor: new FileColumnProcessor(new FileColumnTransferHelper(_connectionPool.Object)),
+            pluginStepManager: _pluginStepManager.Object);
+
+        var logged = new List<MigrationError>();
+        var options = RejectedFileOptions(continueOnError: true, null, logged);
+        options.RespectDisablePluginsSetting = true;
+        var observerFailure = new IOException("observer unavailable");
+        var progress = FailingObserver(point, observerFailure, null);
+        var outcome = Observe(progress);
+
+        var result = await importer.ImportAsync(import.Data, CreateSingleTierPlan("account"), options, progress.Object);
+
+        // Every public consumer received the caller's own reporter, never a wrapper, and can cast it
+        // to the caller's reporter type.
+        Assert.Equal(new[] { "filter", "post-import handler", "state handler", "transformer" },
+            seen.Select(s => s.Source).Distinct().OrderBy(s => s, StringComparer.Ordinal));
+        Assert.All(seen, s =>
+        {
+            Assert.Same(progress.Object, s.Progress);
+            Assert.IsAssignableFrom<IProgress<ImportResult>>(s.Progress);
+        });
+
+        // The notification or Complete call that failed still reached the caller's reporter once, and
+        // the failure kept the settled-rejection handling: reported once, no synthetic row, no extra
+        // callback, the rejection carried once.
+        if (LaterNotice(point) is { } notice)
+            progress.Verify(p => p.Report(It.Is<ProgressEventArgs>(e => e.Message == notice)), Times.Once);
+        progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()),
+            point == LaterObserverFailure.Completion ? Times.Once() : Times.Never());
+        VerifyRequests(import.Client, "SetState", Times.Exactly(LaterTransitions));
+        Assert.Same(observerFailure, Assert.Single(outcome.Reported));
+        Assert.Null(outcome.Receipt);
+        Assert.False(result.Success);
+        Assert.Equal(1 + LaterTransitions, result.RecordsImported);
+        Assert.Equal(import.FileRecord, Assert.Single(result.Errors).RecordId);
+        Assert.Equal(import.FileRecord, Assert.Single(logged).RecordId);
+        Assert.DoesNotContain(result.Errors, e => e.Message == observerFailure.Message);
+        Assert.Single(result.Warnings, w => w.Code == "FILE_UPLOAD_FAILED");
+    }
+
     private sealed class TemporaryReportDirectory : IDisposable
     {
         private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("ppds-tiers-");
