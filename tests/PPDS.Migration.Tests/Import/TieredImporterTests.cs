@@ -3009,6 +3009,411 @@ public class TieredImporterTests
         Assert.Equal(1, summary.RootElement.GetProperty("recordsFailed").GetInt32());
     }
 
+    // ---- #2218: a reporting interruption at an association tick surfaces alone, whatever fails while it unwinds ----
+
+    private const string MaskingFault = "masking fault";
+
+    public enum TickInterruption { ProgressLog, ErrorStream, ObserverCancellation }
+
+    // What else happens after the tick is interrupted and before the loop's workers have drained. None is the direct
+    // control: the interruption alone.
+    public enum InterruptionMask
+    {
+        None,
+        // The interrupted worker's client release throws an ordinary IOException while the interruption unwinds.
+        OwnRelease,
+        // The caller cancels while the interrupted worker releases its client.
+        LaterCancellation,
+        LaterCancellationAndOwnRelease,
+        // A second worker's ordinary release fault is recorded before the interrupted worker finishes.
+        SiblingRelease,
+        // A second worker's ordinary acquisition fault is recorded before the interrupted worker finishes.
+        SiblingAcquisition
+    }
+
+    public enum AssociationRun { ContinueWithRejectedFile, Continue, Strict }
+
+    public static IEnumerable<object[]> MaskedTickInterruptionCases()
+    {
+        foreach (var kind in Enum.GetValues<TickInterruption>())
+        foreach (var mask in Enum.GetValues<InterruptionMask>())
+        foreach (var (run, duplicate) in new[]
+                 {
+                     (AssociationRun.ContinueWithRejectedFile, false), (AssociationRun.ContinueWithRejectedFile, true),
+                     (AssociationRun.Continue, true), (AssociationRun.Strict, false), (AssociationRun.Strict, true)
+                 })
+            yield return new object[] { kind, mask, run, duplicate };
+    }
+
+    [Theory]
+    [MemberData(nameof(MaskedTickInterruptionCases))]
+    public async Task TickInterruption_SurfacesAsIfAlone_AfterEveryWorkerDrains(
+        TickInterruption kind, InterruptionMask mask, AssociationRun run, bool duplicate)
+    {
+        var rejectFile = run == AssociationRun.ContinueWithRejectedFile;
+        var import = CreateLaterPhaseImport(precedingRow: false, rejectFile);
+        var (operations, targetsPerOperation, sibling) = mask switch
+        {
+            // Two targets each: the sibling settles first, so only the interrupted worker reaches the final tick.
+            InterruptionMask.SiblingRelease => (2, 2, SiblingFault.Release),
+            // 500 targets each: the interrupted worker reaches the throttled tick on its own.
+            InterruptionMask.SiblingAcquisition => (2, 500, SiblingFault.Acquisition),
+            // One confirmed two-target Associate.
+            _ => (1, 2, SiblingFault.None)
+        };
+        UseWorkerAssociations(import, operations, targetsPerOperation);
+        using var cts = new CancellationTokenSource();
+        var laterCancellation = mask is InterruptionMask.LaterCancellation or InterruptionMask.LaterCancellationAndOwnRelease;
+        var workers = new AssociationWorkers(_connectionPool, import.Client.Object, cts, duplicate, sibling,
+            ownReleaseFault: mask is InterruptionMask.OwnRelease or InterruptionMask.LaterCancellationAndOwnRelease,
+            cancelCallerOnRelease: laterCancellation);
+        using var root = new TemporaryReportDirectory();
+        using var output = BreakableReport(root.Path);
+        var logged = new List<MigrationError>();
+        var options = RejectedFileOptions(continueOnError: run != AssociationRun.Strict, output, logged);
+        options.RespectDisablePluginsSetting = true;
+        var broken = new ReportBreak();
+        var cancellation = new OperationCanceledException();
+        var tick = LaterNotice(LaterObserverFailure.AssociationTick);
+        var progress = new Mock<IProgressReporter>();
+        progress.Setup(p => p.Report(It.Is<ProgressEventArgs>(e => e.Message == tick))).Callback(() =>
+        {
+            workers.Interrupted.TrySetResult();
+            switch (kind)
+            {
+                case TickInterruption.ObserverCancellation: throw cancellation;
+                case TickInterruption.ProgressLog: broken.Throw(output, errorStream: false); break;
+                default: broken.Throw(output, errorStream: true); break;
+            }
+        });
+        var outcome = Observe(progress);
+        Task<ImportResult> Run() => import.Importer.ImportAsync(
+            import.Data, CreateSingleTierPlan("account"), options, progress.Object, cts.Token);
+
+        // As for the interruption alone: the progress log returns the failed result; the error-stream failure and the
+        // observer's cancellation are rethrown, the same object, once, after the partial result.
+        ImportResult result;
+        if (kind == TickInterruption.ProgressLog)
+        {
+            result = await Run();
+            Assert.Null(outcome.Receipt);
+        }
+        else
+        {
+            var thrown = await Assert.ThrowsAnyAsync<Exception>(Run);
+            Assert.Same(kind == TickInterruption.ObserverCancellation ? cancellation : broken.Failure, thrown);
+            result = Assert.IsType<ImportResult>(outcome.Receipt);
+        }
+        if (kind == TickInterruption.ObserverCancellation)
+            Assert.Empty(outcome.Reported);
+        else
+            Assert.Same(broken.Failure, Assert.Single(outcome.Reported));
+        Assert.Equal(kind == TickInterruption.ObserverCancellation ? 0 : 1, broken.Attempts);
+
+        // Each worker client was used for one Associate and released exactly once. Nothing else was acquired.
+        var clients = workers.Clients;
+        Assert.Equal(sibling == SiblingFault.Release ? 2 : 1, clients.Length);
+        Assert.Equal(sibling == SiblingFault.None ? 1 : 2, workers.Acquisitions);
+        Assert.All(clients, client =>
+        {
+            Assert.Equal(1, AssociateCalls(client));
+            client.Verify(c => c.DisposeAsync(), Times.Once);
+        });
+        Assert.Equal(0, AssociateCalls(import.Client));
+        Assert.Equal(laterCancellation, cts.IsCancellationRequested);
+        progress.Verify(p => p.Report(It.Is<ProgressEventArgs>(e => e.Message == tick)), Times.Once);
+        progress.Verify(p => p.Report(It.Is<ProgressEventArgs>(e => e.Message == "[M2M] Completed")), Times.Never);
+        progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Never);
+        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(import.PluginSteps, CancellationToken.None), Times.Once);
+
+        // Confirmed associations keep their counts in the phase's units (targets); the interruption is not a failed
+        // association and, through the duplicate-key path, not a second success.
+        var confirmed = sibling == SiblingFault.Release ? 2 * targetsPerOperation : targetsPerOperation;
+        Assert.False(result.Success);
+        Assert.Equal(1, result.TiersProcessed);
+        Assert.Equal(1 + LaterTransitions, result.RecordsImported);
+        Assert.Equal(confirmed, result.RelationshipsProcessed);
+        Assert.Equal(0, result.RelationshipsFailed);
+        Assert.Equal(kind == TickInterruption.ObserverCancellation ? 0 : 1,
+            result.Warnings.Count(w => w.Code == "REPORT_INCOMPLETE"));
+
+        // The settled file rejection is carried once and was sent to the callback once. Nothing that failed while the
+        // interruption unwound is a row, a callback or a warning, and no row is made up for the interruption.
+        var files = rejectFile ? 1 : 0;
+        Assert.Equal(files, result.Warnings.Count(w => w.Code == "FILE_UPLOAD_FAILED"));
+        Assert.Equal(files, result.Errors.Count);
+        Assert.Equal(files, result.Errors.Count(e => e.RecordId == import.FileRecord));
+        Assert.Equal(files, logged.Count);
+        Assert.Equal(files, logged.Count(e => e.RecordId == import.FileRecord));
+        Assert.Equal(files, output.ErrorCount);
+        Assert.DoesNotContain(result.Errors.Concat(logged), e => e.Message.Contains(MaskingFault, StringComparison.Ordinal));
+        Assert.DoesNotContain(result.Warnings, w => $"{w.Message} {w.Impact}".Contains(MaskingFault, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EarlierCallerCancellation_KeepsPrecedenceOverALaterTickInterruption(bool continueOnError)
+    {
+        // Control: the caller cancels while the Associate is in flight, before the tick. The tick's own progress-log
+        // failure that follows is not captured, so the loop's cancellation is not replaced (unchanged behavior).
+        var import = CreateLaterPhaseImport(precedingRow: false, rejectFile: false);
+        UseWorkerAssociations(import, operations: 1, targetsPerOperation: 2);
+        using var cts = new CancellationTokenSource();
+        var workers = new AssociationWorkers(_connectionPool, import.Client.Object, cts, cancelCallerOnExecute: true);
+        using var root = new TemporaryReportDirectory();
+        using var output = BreakableReport(root.Path);
+        var logged = new List<MigrationError>();
+        var options = RejectedFileOptions(continueOnError, output, logged);
+        options.RespectDisablePluginsSetting = true;
+        var broken = new ReportBreak();
+        var tick = LaterNotice(LaterObserverFailure.AssociationTick);
+        var progress = new Mock<IProgressReporter>();
+        progress.Setup(p => p.Report(It.Is<ProgressEventArgs>(e => e.Message == tick)))
+            .Callback(() => broken.Throw(output, errorStream: false));
+        var outcome = Observe(progress);
+
+        var thrown = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => import.Importer.ImportAsync(
+            import.Data, CreateSingleTierPlan("account"), options, progress.Object, cts.Token));
+
+        Assert.True(cts.IsCancellationRequested);
+        Assert.Equal(1, broken.Attempts);
+        Assert.NotSame(broken.Failure, thrown);
+        Assert.Empty(outcome.Reported);
+        progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Never);
+        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(import.PluginSteps, CancellationToken.None), Times.Once);
+        var client = Assert.Single(workers.Clients);
+        Assert.Equal(1, AssociateCalls(client));
+        client.Verify(c => c.DisposeAsync(), Times.Once);
+
+        var result = Assert.IsType<ImportResult>(outcome.Receipt);
+        Assert.False(result.Success);
+        Assert.Equal(2, result.RelationshipsProcessed);
+        Assert.Equal(0, result.RelationshipsFailed);
+        Assert.Empty(result.Errors);
+        Assert.Empty(logged);
+        Assert.Single(result.Warnings, w => w.Code == "REPORT_INCOMPLETE");
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task OrdinaryReleaseFault_WithoutATickInterruption_KeepsItsExistingHandling(
+        bool continueOnError, bool siblingCancelled)
+    {
+        // Control: no reporting interruption, so nothing is captured or restored. The ordinary release failure stops
+        // the import as before (#1945): its own row and callback, and no inferred association counts. With a second
+        // worker, the cancellation that failure induces in the sibling's acquisition is not taken for an observer's.
+        var import = CreateLaterPhaseImport(precedingRow: false, rejectFile: false);
+        UseWorkerAssociations(import, operations: siblingCancelled ? 2 : 1, targetsPerOperation: 2);
+        using var cts = new CancellationTokenSource();
+        var workers = new AssociationWorkers(_connectionPool, import.Client.Object, cts,
+            sibling: siblingCancelled ? SiblingFault.InducedCancellation : SiblingFault.None, ownReleaseFault: true);
+        var logged = new List<MigrationError>();
+        var options = RejectedFileOptions(continueOnError, null, logged);
+        options.RespectDisablePluginsSetting = true;
+        var progress = new Mock<IProgressReporter>();
+        var outcome = Observe(progress);
+
+        var result = await import.Importer.ImportAsync(
+            import.Data, CreateSingleTierPlan("account"), options, progress.Object, cts.Token);
+
+        var failure = Assert.IsType<IOException>(Assert.Single(outcome.Reported));
+        Assert.Contains(MaskingFault, failure.Message);
+        Assert.Null(outcome.Receipt);
+        Assert.False(cts.IsCancellationRequested);
+        progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Never);
+        Assert.Equal(siblingCancelled ? 2 : 1, workers.Acquisitions);
+        var client = Assert.Single(workers.Clients);
+        Assert.Equal(1, AssociateCalls(client));
+        client.Verify(c => c.DisposeAsync(), Times.Once);
+
+        Assert.False(result.Success);
+        Assert.Equal(0, result.RelationshipsProcessed);
+        Assert.Equal(0, result.RelationshipsFailed);
+        var row = Assert.Single(result.Errors);
+        Assert.Equal(failure.Message, row.Message);
+        Assert.Same(row, Assert.Single(logged));
+        Assert.DoesNotContain(result.Warnings, w => w.Code == "REPORT_INCOMPLETE");
+    }
+
+    // Replaces the associations: each operation associates one account with targetsPerOperation accounts.
+    private static void UseWorkerAssociations(LaterPhaseImport import, int operations, int targetsPerOperation)
+    {
+        var rows = import.Data.EntityData["account"];
+        import.Data.RelationshipData = new Dictionary<string, IReadOnlyList<ManyToManyRelationshipData>>
+        {
+            ["account"] = Enumerable.Range(0, operations).Select(op => new ManyToManyRelationshipData
+            {
+                RelationshipName = AssociationName, SourceEntityName = "account", SourceId = rows[op].Id,
+                TargetEntityName = "account",
+                TargetIds = Enumerable.Range(0, targetsPerOperation)
+                    .Select(i => rows[1 + (op + i) % LaterTransitions].Id).ToList()
+            }).ToList()
+        };
+    }
+
+    // Like FailAssociations, for every ExecuteAsync overload, but each Associate call gets respond's task.
+    private static void OnAssociations(Mock<IPooledClient> client, Func<Task<OrganizationResponse>> respond)
+    {
+        System.Linq.Expressions.Expression<Func<OrganizationRequest, bool>> isAssociate =
+            request => request is AssociateRequest;
+        var overloads = typeof(IPooledClient).GetInterfaces().Append(typeof(IPooledClient))
+            .SelectMany(type => type.GetMethods())
+            .Where(method => method.Name == "ExecuteAsync" &&
+                             method.ReturnType == typeof(Task<OrganizationResponse>) &&
+                             method.GetParameters().FirstOrDefault()?.ParameterType == typeof(OrganizationRequest))
+            .ToList();
+        Assert.NotEmpty(overloads);
+        foreach (var method in overloads)
+        {
+            var c = System.Linq.Expressions.Expression.Parameter(typeof(IPooledClient), "c");
+            var arguments = method.GetParameters().Select((parameter, i) => i == 0
+                ? System.Linq.Expressions.Expression.Call(typeof(It), nameof(It.Is), new[] { typeof(OrganizationRequest) },
+                    System.Linq.Expressions.Expression.Quote(isAssociate))
+                : System.Linq.Expressions.Expression.Call(typeof(It), nameof(It.IsAny), new[] { parameter.ParameterType }));
+            client.Setup(System.Linq.Expressions.Expression.Lambda<Func<IPooledClient, Task<OrganizationResponse>>>(
+                    System.Linq.Expressions.Expression.Call(c, method, arguments), c))
+                .Returns(respond);
+        }
+    }
+
+    private enum SiblingFault { None, Release, Acquisition, InducedCancellation }
+
+    // Pooled clients for the relationship phase. Acquisitions before the phase reads its parallelism get the import's
+    // shared client; every later one is a worker's and gets a fresh client, so Associate calls and releases are counted
+    // per client. The first worker acquisition is the worker whose tick is interrupted; with a sibling, the second is
+    // the sibling's. The order of events is forced by signals, never by timing, and every wait is bounded.
+    private sealed class AssociationWorkers
+    {
+        private static readonly TimeSpan Bound = TimeSpan.FromSeconds(30);
+
+        private readonly IPooledClient _beforeThePhase;
+        private readonly CancellationTokenSource _caller;
+        private readonly bool _duplicate;
+        private readonly SiblingFault _sibling;
+        private readonly bool _ownReleaseFault;
+        private readonly bool _cancelCallerOnExecute;
+        private readonly bool _cancelCallerOnRelease;
+        private readonly List<Mock<IPooledClient>> _clients = new();
+        private readonly TaskCompletionSource _siblingAcquiring = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _siblingReleasing = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private volatile bool _phaseStarted;
+        private int _acquisitions;
+
+        public AssociationWorkers(
+            Mock<IDataverseConnectionPool> pool, IPooledClient beforeThePhase, CancellationTokenSource caller,
+            bool duplicate = false, SiblingFault sibling = SiblingFault.None, bool ownReleaseFault = false,
+            bool cancelCallerOnExecute = false, bool cancelCallerOnRelease = false)
+        {
+            _beforeThePhase = beforeThePhase;
+            _caller = caller;
+            _duplicate = duplicate;
+            _sibling = sibling;
+            _ownReleaseFault = ownReleaseFault;
+            _cancelCallerOnExecute = cancelCallerOnExecute;
+            _cancelCallerOnRelease = cancelCallerOnRelease;
+
+            // Read once by the relationship phase, after its metadata client and right before its loop.
+            pool.Setup(p => p.GetTotalRecommendedParallelism()).Returns(() =>
+            {
+                _phaseStarted = true;
+                return sibling == SiblingFault.None ? 1 : 2;
+            });
+            pool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync((DataverseClientOptions? _, string? _, CancellationToken token) => Acquire(token));
+        }
+
+        // Set by the progress observer when it interrupts the tick.
+        public TaskCompletionSource Interrupted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public int Acquisitions => Volatile.Read(ref _acquisitions);
+
+        public Mock<IPooledClient>[] Clients
+        {
+            get { lock (_clients) return _clients.ToArray(); }
+        }
+
+        private IPooledClient Acquire(CancellationToken token)
+        {
+            if (!_phaseStarted)
+                return _beforeThePhase;
+
+            var order = Interlocked.Increment(ref _acquisitions);
+            if (order == 2 && _sibling == SiblingFault.Acquisition)
+            {
+                _siblingAcquiring.TrySetResult();
+                Wait(Interrupted.Task);
+                throw new IOException($"{MaskingFault}: sibling acquisition");
+            }
+            if (order == 2 && _sibling == SiblingFault.InducedCancellation)
+            {
+                // The loop's token is cancelled only when the first worker's fault is recorded.
+                _siblingAcquiring.TrySetResult();
+                Wait(Cancelled(token));
+                throw new OperationCanceledException(token);
+            }
+
+            var client = new Mock<IPooledClient>();
+            OnAssociations(client, () => AssociateAsync(order));
+            client.Setup(c => c.DisposeAsync()).Returns(() => new ValueTask(ReleaseAsync(order, token)));
+            lock (_clients) _clients.Add(client);
+            return client.Object;
+        }
+
+        private async Task<OrganizationResponse> AssociateAsync(int order)
+        {
+            if (order == 1)
+            {
+                // The first worker settles only once the sibling has reached the step under test.
+                if (_sibling == SiblingFault.Release)
+                    await _siblingReleasing.Task.WaitAsync(Bound);
+                else if (_sibling != SiblingFault.None)
+                    await _siblingAcquiring.Task.WaitAsync(Bound);
+                if (_cancelCallerOnExecute)
+                    _caller.Cancel();
+            }
+            if (_duplicate)
+                throw new InvalidOperationException("Cannot insert duplicate key");
+            return null!;
+        }
+
+        private async Task ReleaseAsync(int order, CancellationToken token)
+        {
+            if (order == 2)
+            {
+                // The sibling settled its association first; its release fails once the tick is interrupted.
+                _siblingReleasing.TrySetResult();
+                await Interrupted.Task.WaitAsync(Bound);
+                throw new IOException($"{MaskingFault}: sibling release");
+            }
+            if (_cancelCallerOnRelease)
+                _caller.Cancel();
+            // Recording a worker's fault cancels the loop's token, so the sibling's fault is recorded first.
+            if (_sibling is SiblingFault.Release or SiblingFault.Acquisition)
+                await Cancelled(token).WaitAsync(Bound);
+            if (_ownReleaseFault)
+                throw new IOException($"{MaskingFault}: release");
+        }
+
+        private static Task Cancelled(CancellationToken token)
+        {
+            var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            token.Register(() => cancelled.TrySetResult());
+            return cancelled.Task;
+        }
+
+        // Acquisition is set up synchronously, so the sibling's acquisition blocks its own worker, bounded.
+        private static void Wait(Task task)
+        {
+            if (!task.Wait(Bound))
+                throw new TimeoutException("A concurrent step under test never happened.");
+        }
+    }
+
     private sealed class TemporaryReportDirectory : IDisposable
     {
         private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("ppds-tiers-");

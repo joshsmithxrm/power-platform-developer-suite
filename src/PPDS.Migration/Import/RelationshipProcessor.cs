@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -105,6 +106,11 @@ namespace PPDS.Migration.Import
             var exceptions = new ConcurrentBag<Exception>();
             var shouldStop = false;
 
+            // The first tracked reporting interruption of this run, captured where the tick throws it (#2218).
+            var interruption = new ReportingInterruption();
+
+            try
+            {
             await Parallel.ForEachAsync(
                 allOperations,
                 new ParallelOptions
@@ -221,7 +227,7 @@ namespace PPDS.Migration.Import
                                 Total = totalTargetAssociations,
                                 SuccessCount = newSuccess,
                                 Message = $"[M2M] {resolvedRelationshipName}"
-                            });
+                            }, interruption, cancellationToken);
                         }
                     }
                     // A failure to notify about a settled association is not an association outcome. It
@@ -255,7 +261,7 @@ namespace PPDS.Migration.Import
                                     Total = totalTargetAssociations,
                                     SuccessCount = newSuccess,
                                     Message = $"[M2M] {resolvedRelationshipName}"
-                                });
+                                }, interruption, cancellationToken);
                             }
                         }
                         else
@@ -274,6 +280,18 @@ namespace PPDS.Migration.Import
                         }
                     }
                 }).ConfigureAwait(false);
+            }
+            // The interruption escaped its worker, so the loop failed. Once every worker has drained, the loop
+            // may surface something else instead: the client release that ran while the interruption unwound
+            // (await using), a sibling's ordinary release or acquisition fault recorded first, or a caller
+            // cancellation requested later (the loop then discards every recorded exception). The same exception
+            // object is restored, so the importer handles it exactly as if it had surfaced alone (#2218).
+            catch (Exception drained) when (interruption.First is { } first &&
+                                            !ReferenceEquals(drained, first.SourceException))
+            {
+                _logger?.LogDebug(drained, "M2M association phase stopped by a reporting interruption; this failure is logged, not surfaced");
+                first.Throw();
+            }
 
             // If we stopped due to errors in non-ContinueOnError mode, rethrow all
             if (!exceptions.IsEmpty)
@@ -342,12 +360,27 @@ namespace PPDS.Migration.Import
         /// Anything the observer did not throw keeps its existing handling. The tick goes through the
         /// internal <see cref="ImportContext.TrackedProgress"/>, which records the observer's exception by
         /// reference.
+        /// <para>
+        /// A reporting interruption the tick lets through (see <see cref="ReportingInterruption"/>) is also captured
+        /// in an exception filter, before the worker's client scope unwinds, unless the caller's
+        /// <paramref name="cancellationToken"/> was already cancelled when the tick started: an earlier caller
+        /// cancellation keeps its precedence. Nothing is caught or wrapped here.
+        /// </para>
         /// </remarks>
-        private static void ReportAssociationProgress(ImportContext context, ProgressEventArgs args)
+        private static void ReportAssociationProgress(
+            ImportContext context, ProgressEventArgs args, ReportingInterruption interruption,
+            CancellationToken cancellationToken)
         {
+            // Read before the tick, so a cancellation requested by the observer itself is not an earlier one.
+            var cancelledBefore = cancellationToken.IsCancellationRequested;
             try
             {
                 context.TrackedProgress.Report(args);
+            }
+            catch (Exception ex) when (!cancelledBefore && interruption.Capture(context, ex))
+            {
+                // Unreachable: Capture always returns false, so the exception is never caught here.
+                throw;
             }
             catch (Exception ex) when (ex is not OperationCanceledException &&
                                        !IsOwnReportFailure(context, ex) &&
@@ -379,6 +412,33 @@ namespace PPDS.Migration.Import
                 return false;
             return (ex is OperationCanceledException && observers.SourceOf(ex) == ObserverSource.Progress)
                 || observers.IsSettledProgressFailure(ex);
+        }
+
+        /// <summary>
+        /// The first tracked reporting interruption thrown by an association tick in one
+        /// <see cref="ProcessAsync"/> run: this import's own report-write failure (either stream, matched by the
+        /// manager's identity) or a cancellation the progress observer threw (matched by reference through
+        /// <see cref="ImportContext.ObserverFailures"/>). A cancellation raised anywhere else, such as one a
+        /// sibling worker induced, is never captured. Set once, by compare-exchange. Thread-safe.
+        /// </summary>
+        private sealed class ReportingInterruption
+        {
+            private ExceptionDispatchInfo? _first;
+
+            internal ExceptionDispatchInfo? First => Volatile.Read(ref _first);
+
+            // Runs in an exception filter, before any scope unwinds. Always returns false.
+            internal bool Capture(ImportContext context, Exception ex)
+            {
+                if (Volatile.Read(ref _first) == null &&
+                    (IsOwnReportFailure(context, ex) ||
+                     (ex is OperationCanceledException &&
+                      context.ObserverFailures?.SourceOf(ex) == ObserverSource.Progress)))
+                {
+                    Interlocked.CompareExchange(ref _first, ExceptionDispatchInfo.Capture(ex), null);
+                }
+                return false;
+            }
         }
 
         /// <summary>
