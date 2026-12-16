@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Settings;
 using PPDS.Cli.Tui.Infrastructure;
 using PPDS.Cli.Services.Solutions;
@@ -211,6 +212,7 @@ internal sealed class WebResourcesScreen : TuiScreenBase
             var service = provider.GetRequiredService<IWebResourceService>();
 
             var content = await service.GetContentAsync(resource.Id, false, ScreenCancellation);
+            var text = ViewerText(resource, content);
 
             Application.MainLoop.Invoke(() =>
             {
@@ -228,7 +230,7 @@ internal sealed class WebResourcesScreen : TuiScreenBase
                     Width = Dim.Fill(),
                     Height = Dim.Fill(),
                     ReadOnly = true,
-                    Text = content?.Content ?? "(No content available)"
+                    Text = text
                 };
 
                 var dialog = new Dialog(
@@ -262,6 +264,29 @@ internal sealed class WebResourcesScreen : TuiScreenBase
                 ErrorService.ReportError("Failed to load web resource content", ex, "WebResources.Content");
             });
         }
+    }
+
+    /// <summary>
+    /// The text the content viewer shows for a draft read of <paramref name="resource"/>. Never an empty viewer for a
+    /// resource that is gone or whose read came back without content (#2084): no result is
+    /// <c>WebResource.NotFound</c>, a result without content is <c>External.ServiceUnavailable</c>, and valid empty
+    /// text is shown as empty.
+    /// </summary>
+    /// <exception cref="PpdsException">The resource is missing or its content did not come back.</exception>
+    internal static string ViewerText(WebResourceInfo resource, WebResourceContent? content)
+    {
+        ArgumentNullException.ThrowIfNull(resource);
+
+        if (content is null)
+        {
+            throw new PpdsException(
+                ErrorCodes.WebResource.NotFound,
+                $"Web resource '{resource.Name}' was not found. It may have been deleted; refresh the list.");
+        }
+
+        return content.Content ?? throw new PpdsException(
+            ErrorCodes.External.ServiceUnavailable,
+            $"Dataverse returned web resource '{resource.Name}' without its content. Try again.");
     }
 
     private async Task PublishSelectedAsync()

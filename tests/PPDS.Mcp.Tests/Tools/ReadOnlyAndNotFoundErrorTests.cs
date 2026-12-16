@@ -285,13 +285,14 @@ public sealed class ReadOnlyAndNotFoundErrorTests
     {
         var client = new Mock<IPooledClient>(MockBehavior.Loose);
         client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new TimeoutException("synthetic throttling"));
+            .ThrowsAsync(new TimeoutException("synthetic timeout"));
         using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(RealWebResourceService(client)));
 
         var ex = await Assert.ThrowsAsync<McpException>(
             () => new WebResourcesGetTool(fixture.Context).ExecuteAsync(WebResourceId, published: true));
 
-        Assert.Equal(ErrorCodes.Operation.Internal, Parse(ex).Code);
+        // #2010: the read failure keeps its own code.
+        Assert.Equal(ErrorCodes.Connection.Timeout, Parse(ex).Code);
     }
 
     [Fact]
@@ -299,21 +300,79 @@ public sealed class ReadOnlyAndNotFoundErrorTests
     {
         var client = new Mock<IPooledClient>(MockBehavior.Loose);
         client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new TimeoutException("synthetic throttling"));
+            .ThrowsAsync(new TimeoutException("synthetic timeout"));
         using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(RealWebResourceService(client)));
 
         var ex = await Assert.ThrowsAsync<McpException>(
             () => new WebResourcesGetTool(fixture.Context).ExecuteAsync(WebResourceId));
 
-        Assert.Equal(ErrorCodes.Operation.Internal, Parse(ex).Code);
-        Assert.DoesNotContain("synthetic throttling", ex.Message);
+        Assert.Equal(ErrorCodes.Connection.Timeout, Parse(ex).Code);
+        Assert.DoesNotContain("synthetic timeout", ex.Message);
+    }
+
+    /// <summary>#2010: each failure kind of the unpublished read reaches the MCP client with its own code.</summary>
+    public static TheoryData<string, string> UnpublishedReadFailures => new()
+    {
+        { "throttled", ErrorCodes.Connection.Throttled },
+        { "privilege", ErrorCodes.Auth.InsufficientPermissions },
+        { "privilege denied", ErrorCodes.Auth.InsufficientPermissions },
+        { "HTTP 401", ErrorCodes.Auth.Expired },
+        { "HTTP 403", ErrorCodes.Auth.InsufficientPermissions },
+        { "expired", ErrorCodes.Auth.Expired },
+        { "connection", ErrorCodes.Connection.Failed },
+        { "other fault", ErrorCodes.External.ServiceUnavailable },
+    };
+
+    [Theory]
+    [MemberData(nameof(UnpublishedReadFailures))]
+    public async Task WebResourcesGet_Unpublished_EachFailureKind_KeepsItsCode(string kind, string expectedCode)
+    {
+        Exception failure = kind switch
+        {
+            "throttled" => new FaultException<OrganizationServiceFault>(
+                new OrganizationServiceFault { ErrorCode = -2147015902, Message = "Number of requests exceeded the limit" }, "throttled"),
+            "privilege" => new FaultException<OrganizationServiceFault>(
+                new OrganizationServiceFault { ErrorCode = -2147180286, Message = "Principal user is missing prvReadWebResource privilege" }, "denied"),
+            // Dataverse's PrivilegeDenied (0x80040220), which the shared authentication detector does not list.
+            "privilege denied" => new FaultException<OrganizationServiceFault>(
+                new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040220), Message = "Principal user is missing prvReadWebResource privilege" }, "denied"),
+            "expired" => new PPDS.Dataverse.Resilience.DataverseAuthenticationException("Your session has expired.", requiresReauthentication: true),
+            "HTTP 401" => new HttpRequestException("Request failed.", null, System.Net.HttpStatusCode.Unauthorized),
+            "HTTP 403" => new HttpRequestException("Access denied", null, System.Net.HttpStatusCode.Forbidden),
+            "connection" => new HttpRequestException("No such host is known."),
+            "other fault" => new FaultException<OrganizationServiceFault>(
+                new OrganizationServiceFault { ErrorCode = -2147220891, Message = "Generic SQL error." }, "sql"),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind))
+        };
+        var client = new Mock<IPooledClient>(MockBehavior.Loose);
+        client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>())).ThrowsAsync(failure);
+        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(RealWebResourceService(client)));
+
+        var ex = await Assert.ThrowsAsync<McpException>(
+            () => new WebResourcesGetTool(fixture.Context).ExecuteAsync(WebResourceId));
+
+        Assert.Equal(expectedCode, Parse(ex).Code);
     }
 
     [Fact]
-    public async Task WebResourcesGet_Unpublished_NoRecord_StaysInternal_BecauseTheServiceCannotTellAbsenceFromFailure()
+    public async Task WebResourcesGet_Unpublished_IncompleteReply_ReportsAServiceError()
     {
-        // The "does not exist" fault Dataverse returns for RetrieveUnpublished. The service turns it, like any other
-        // failure on this path, into null, so the tool cannot report it as not-found without being wrong for a failure.
+        var client = new Mock<IPooledClient>(MockBehavior.Loose);
+        client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Microsoft.Crm.Sdk.Messages.RetrieveUnpublishedResponse());
+        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(RealWebResourceService(client)));
+
+        var ex = await Assert.ThrowsAsync<McpException>(
+            () => new WebResourcesGetTool(fixture.Context).ExecuteAsync(WebResourceId));
+
+        Assert.Equal(ErrorCodes.External.ServiceUnavailable, Parse(ex).Code);
+    }
+
+    [Fact]
+    public async Task WebResourcesGet_Unpublished_NoRecord_IsWebResourceNotFound_WithTheIdInContext()
+    {
+        // #2010: the "does not exist" fault Dataverse returns for RetrieveUnpublished is the only failure the service
+        // turns into null, so the tool reports it as not-found.
         var notFound = new FaultException<OrganizationServiceFault>(
             new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040217), Message = "webresource With Id = x Does Not Exist" },
             "webresource With Id = x Does Not Exist");
@@ -324,7 +383,118 @@ public sealed class ReadOnlyAndNotFoundErrorTests
         var ex = await Assert.ThrowsAsync<McpException>(
             () => new WebResourcesGetTool(fixture.Context).ExecuteAsync(WebResourceId));
 
-        Assert.Equal(ErrorCodes.Operation.Internal, Parse(ex).Code);
+        var (code, message) = Parse(ex);
+        Assert.Equal(ErrorCodes.WebResource.NotFound, code);
+        Assert.Equal("Web resource not found.", message);
+        Assert.Equal(WebResourceId, Context(ex, "id"));
+    }
+
+    // ---- #2084: a text resource whose content does not come back is External.ServiceUnavailable ----
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WebResourcesGet_TextResourceWithoutContent_IsServiceUnavailable_NotAnEmptyResult(bool published)
+    {
+        var client = ClientReturning(WebResourceRow(type: 3, base64Content: null), published);
+        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(RealWebResourceService(client)));
+
+        var ex = await Assert.ThrowsAsync<McpException>(
+            () => new WebResourcesGetTool(fixture.Context).ExecuteAsync(WebResourceId, published));
+
+        Assert.Equal(ErrorCodes.External.ServiceUnavailable, Parse(ex).Code);
+    }
+
+    [Fact]
+    public async Task WebResourcesGet_Published_NullReply_IsServiceUnavailable_NotNotFound()
+    {
+        var client = new Mock<IPooledClient>(MockBehavior.Loose);
+        client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((EntityCollection)null!);
+        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(RealWebResourceService(client)));
+
+        var ex = await Assert.ThrowsAsync<McpException>(
+            () => new WebResourcesGetTool(fixture.Context).ExecuteAsync(WebResourceId, published: true));
+
+        Assert.Equal(ErrorCodes.External.ServiceUnavailable, Parse(ex).Code);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WebResourcesGet_EmptyText_ReturnsEmptyContent(bool published)
+    {
+        var client = ClientReturning(WebResourceRow(type: 3, base64Content: string.Empty), published);
+        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(RealWebResourceService(client)));
+
+        var result = await new WebResourcesGetTool(fixture.Context).ExecuteAsync(WebResourceId, published);
+
+        Assert.True(result.IsTextType);
+        Assert.Equal(string.Empty, result.Content);
+        Assert.Null(result.Note);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WebResourcesGet_BinaryWithoutContent_ReturnsMetadataOnly(bool published)
+    {
+        var client = ClientReturning(WebResourceRow(type: 5, base64Content: null), published);
+        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(RealWebResourceService(client)));
+
+        var result = await new WebResourcesGetTool(fixture.Context).ExecuteAsync(WebResourceId, published);
+
+        Assert.Equal(WebResourceId, result.Id);
+        Assert.Equal(5, result.Type);
+        Assert.False(result.IsTextType);
+        Assert.Null(result.Content);
+        Assert.NotNull(result.Note);
+    }
+
+    [Theory]
+    [InlineData(3, ErrorCodes.External.ServiceUnavailable)]
+    [InlineData(0, ErrorCodes.External.ServiceUnavailable)]
+    [InlineData(-1, ErrorCodes.WebResource.NotFound)] // the provider reports no resource
+    public async Task WebResourcesGet_AlternateProvider_DistinguishesAbsentFromNullContent(int type, string expectedCode)
+    {
+        var id = Guid.Parse(WebResourceId);
+        var service = new Mock<IWebResourceService>(MockBehavior.Strict);
+        service.Setup(s => s.GetContentAsync(id, It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(type < 0 ? null : new WebResourceContent(id, "new_/app.js", type, null, null));
+        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(service.Object));
+
+        var ex = await Assert.ThrowsAsync<McpException>(
+            () => new WebResourcesGetTool(fixture.Context).ExecuteAsync(WebResourceId));
+
+        Assert.Equal(expectedCode, Parse(ex).Code);
+    }
+
+    private static Entity WebResourceRow(int type, string? base64Content)
+    {
+        var row = new Entity("webresource", Guid.Parse(WebResourceId))
+        {
+            ["name"] = "new_/app.js",
+            ["webresourcetype"] = new Microsoft.Xrm.Sdk.OptionSetValue(type),
+        };
+        if (base64Content is not null) row["content"] = base64Content;
+        return row;
+    }
+
+    private static Mock<IPooledClient> ClientReturning(Entity row, bool published)
+    {
+        var client = new Mock<IPooledClient>(MockBehavior.Loose);
+        if (published)
+        {
+            client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new EntityCollection([row]));
+        }
+        else
+        {
+            var reply = new Microsoft.Crm.Sdk.Messages.RetrieveUnpublishedResponse();
+            reply.Results["Entity"] = row;
+            client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync(reply);
+        }
+        return client;
     }
 
     private static IWebResourceService RealWebResourceService(Mock<IPooledClient> client)
