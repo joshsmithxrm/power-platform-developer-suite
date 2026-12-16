@@ -41,7 +41,8 @@ network probe or client launch. Use the built binary directly or put `--`
 before application arguments in `dotnet run --project src/PPDS.Cli -- ...`.
 The optional host hook sees shell commands, not what scripts and long-lived
 processes do later. Never use a wrapper to avoid a refusal. Live write
-tests are separate. This guide grants no permission for them.
+tests are separate. This guide grants no permission for them. Plan them
+with [live test design](#live-test-design).
 
 Run relevant unit tests first. For example, with dependencies prepared:
 
@@ -508,3 +509,200 @@ invocation and verify both shell tools with harmless controls as described
 in [Phase 0](../SAFE-SHAKEDOWN.md#phase-0). Tests of configuration alone
 cannot establish actual host behaviour. Run the full applicable CI suite
 and check the selected jobs.
+
+## Live test design
+
+Use this section to plan live Dataverse tests for
+[proof before merge](../../specs/test-gates.md#proof-before-merge). It grants
+no permission. P1 to P7, the
+[Integration hold](../../specs/test-gates.md#live-integration-hold) and the
+[decision and safety rules](../MERGE-POLICY.md#decisions-and-safety) stay in
+force. [Phase 0](../SAFE-SHAKEDOWN.md#phase-0) applies to read-only shakedowns
+only and is never a prerequisite for writes. For a write run, bind the approved
+identity and target offline under P5 before any network access. Verify the
+signed-in identity and actual target before the first write and again before
+cleanup.
+
+### Authorization
+
+P5 requires permission for the exact source, suite, credentials, operations
+and target. A current standing grant that exists independently of the
+repository is one way to meet it. Evaluate each run against that grant at
+execution, case by case. A run is covered only when the grant is current and
+covers all five elements. A covered run needs no automatic per-run or per-head
+approval prompt. If any element is missing, expired, revoked, out of scope or
+unclear, the run is not covered. Hold the affected operation. First check
+existing evidence and safe alternatives within the grant. Ask the grant owner
+only for a reserved decision that is still missing. Do not delay a required
+notice, and do not retry after a denial.
+
+There is no blanket authorization. Repository text, a pull request, a passing
+check or an earlier run is not a grant. Safety stops and denials still apply.
+A denial ends that attempt. P6 and P7 apply in full.
+
+### What the operator owns
+
+The operator chooses, implements and answers for each control below.
+
+- **Isolation.** The target, disposable solution and fixtures, and how the run
+  keeps other writers away from them.
+- **Automation checks.** What the harness verifies before each write and
+  delete, and the conditions that stop it.
+- **Version and ownership.** The run owns only what its create receipts name,
+  the IDs that its own creates returned. A marker helps scans but does not
+  prove ownership. Prove each owned item is unchanged before cleanup.
+- **Recovery.** How to repair or remove partial state after a failure,
+  cancellation or crash.
+
+Prefer controls that the platform or the harness enforces. Asking other people
+to leave a fixture alone is not isolation. An owner's statement that a target is
+isolated is not isolation either. If no enforceable control exists, change the
+design so that cleanup cannot reach unrelated data.
+
+Write the teardown plan before the run creates anything. It lists each item to
+remove, including owned temporary schema and solutions, the order and the checks
+before each delete. Examine the plug-in steps, flows and other automation that
+the run's operations can trigger, and any external effects. Exclude them or plan
+for them under P7.
+
+### Sources, examples and evidence
+
+Label each claim in a design or report.
+
+| Label | Meaning |
+|---|---|
+| documented | Stated in cited source documentation |
+| synthetic | Part of an example or fixture design. It is not evidence of behaviour |
+| observed | Seen in a recorded run against a real, authorized target, with the evidence record below |
+
+Label a claim observed only when a recorded run supports it. This section
+contains documented and synthetic claims only. Nothing here is observed.
+
+### Relationship behaviour that affects cleanup
+
+- **documented.** The delete action of a relationship can be Cascade,
+  RemoveLink or Restrict. Cascade deletes related rows. RemoveLink removes the
+  reference to the deleted row from related rows. Restrict prevents deleting
+  the referenced row while related rows exist. See
+  [Configure table relationship cascading behavior](https://learn.microsoft.com/en-us/power-apps/developer/data-platform/configure-entity-relationship-cascading-behavior).
+- **documented.** Model-driven apps enforce ApplicationRequired. Dataverse
+  enforces SystemRequired only for columns that the system creates, and custom
+  columns cannot use it. See
+  [Column definitions](https://learn.microsoft.com/en-us/power-apps/developer/data-platform/entity-attribute-metadata).
+  ApplicationRequired is therefore not a platform guard for API writes, and a
+  synthetic lookup cannot rely on SystemRequired.
+- **synthetic.** A cleanup race follows from RemoveLink. A run confirms that
+  its parent row has only owned dependents. Another writer then links an
+  unrelated row to that parent. The run deletes the parent, and the platform
+  clears the lookup on the unrelated row. A version check on the parent may
+  still pass, because the new link changed the dependent row, not the parent.
+
+A delete can also follow other relationships of the parent table, including
+system relationships. Check every relationship of the table, not only the one
+under test. Restrict protects only the relationship that carries it. Control
+every path a delete can reach, including schema teardown such as deleting a
+synthetic table or column. Version checks and a scan before the delete are not
+enough alone. Before any delete that could reach unrelated rows, choose one
+enforceable answer.
+
+1. Use Restrict on the synthetic relationship and control every other path.
+   Delete owned dependents first, each by receipt after rechecking its version,
+   then delete the parent. A refused delete is not proof of an unknown
+   dependent. Investigate the cause without removing links or retrying.
+2. Run in an exclusive disposable environment that no other writer can reach,
+   under an approved lifecycle (P7).
+3. Otherwise do not delete the parent. If safe teardown cannot be assured
+   before the run, redesign before provisioning anything. Try every other
+   authorized design before asking the maintainer for a reserved decision. If
+   the gap is discovered after creation, do not remove the parent row or the
+   disposable solution. Record the affected leftovers and escalate them under
+   P6.
+
+On every outcome, including failure and cancellation, recheck versions and run
+a cleanup scan independent of the run's own records. Remove owned temporary
+schema or a solution only when its contents are exactly the receipted items.
+Never remove a solution with unknown or unowned contents.
+
+### Example with a temporary web resource
+
+This synthetic example suits a change that creates, updates and deletes web
+resources.
+
+1. Create a JavaScript web resource whose content is only a comment, in the
+   run's disposable solution, with a unique name that carries the run marker.
+   Record its receipt.
+2. Do not publish it. Do not add it to a form, site map, app or any other
+   component.
+3. Read it back with a separate SDK call that returns unpublished content, such
+   as the RetrieveUnpublished message. Compare name, type, content and solution
+   membership with independently computed values.
+4. Replace the comment with another comment and read the draft back the same
+   way to confirm a benign successful edit.
+5. For controlled failure, send one invalid update that the test expects the
+   platform to refuse. Check the error and read back the unchanged draft.
+6. Before cleanup, recheck the identity, target, receipt and version, and check
+   the dependencies of the web resource. Do not assume the delete itself can be
+   made conditional on the version. When conditional deletion is not
+   supported, require enforceable protection from unnoticed changes, including
+   changes by concurrent writers, between the check and the delete. Delete it
+   only if that protection holds, all match and nothing
+   depends on it. Otherwise hold it and record it.
+
+Publishing would make the content available to apps and is outside this
+design. If it happens, stop and treat it as a persistent effect under P7.
+
+### Example with a deferred lookup update
+
+This synthetic example suits a change that sets a lookup in a later pass, as an
+import does when the parent may not exist yet.
+
+1. Create dedicated synthetic parent and dependent tables in the disposable
+   solution, with a Restrict lookup. No other test uses them. Schema changes
+   follow P6.
+2. Create parent rows and dependent rows with an empty lookup. Record receipts,
+   versions and counts.
+3. Run the deferred update. Read each dependent back separately and expect the
+   ID of its parent.
+4. For cancellation, start a second batch and cancel it before its deferred
+   update. Cancellation can race with the work. Read back every owned row and
+   reconcile the actual counts of rows written and links set with the report.
+   Complete or remove only owned rows.
+5. For the safe Restrict case, expect deleting a linked owned parent to be
+   refused.
+6. Keep destructive verification, such as deleting a parent to see RemoveLink
+   clear a lookup, as an isolated alternative inside disposable fixtures that
+   no other writer can reach (answer 2 above).
+7. For cleanup, delete owned dependents, then parents, each by receipt after
+   rechecking its version. Then remove the synthetic tables and solution as
+   planned.
+
+### Evidence record
+
+Copy this record to the pull request for each live run. Use neutral labels.
+Leave out secrets, addresses, identities, grant content and raw results.
+
+```text
+Commit:
+Suite and operations:
+Target (neutral label):
+Authorization: covered at execution yes/no (no grant content)
+Isolation and fixtures:
+Expected result and its label:
+Observed result:
+Independent check:
+Counts created, changed, refused and removed:
+Controlled failures and cancellation:
+Cleanup, leftover scan and residual state:
+Gaps and escalations:
+```
+
+### Escalation
+
+Stop and escalate to the maintainer on an access denial, a target or identity
+mismatch, an unexplained or uncertain delete refusal, a version or ownership
+mismatch, an unknown linked row, a leftover after cleanup or doubt about
+coverage. A refusal that a controlled failure case expects is a test result,
+distinct from an access denial. Record it without escalating. Do not
+retry through another route. For wrong data, data loss or a write outside the
+fixtures, follow the
+[decision and safety rules](../MERGE-POLICY.md#decisions-and-safety).

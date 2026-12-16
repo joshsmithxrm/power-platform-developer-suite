@@ -135,7 +135,7 @@ access. The [Integration hold](#live-integration-hold) remains in effect.
 | P2 | For any change that reads from or writes to Dataverse, obtain live proof before formal review. Inspect untrusted code for safety first. This inspection neither authorizes access nor counts as formal review. Repeat live verification before reviewing a change that affects the evidence. A mock, skip, missing permission or unavailable target leaves review and merge blocked. |
 | P3 | Compute expected results independently of PPDS. Use a separate SDK read-back for writes and independent checks against seeded data for reads. |
 | P4 | SQL value computation changes require a passing differential run against real SQL Server. Use no code from other projects. |
-| P5 | Get separate permission for the exact source, suite, credentials, operations and target. Confirm the intended safe target before any network probe, then check the signed-in profile and actual target before testing. Stop on denial, mismatch or uncertainty. Never expose credentials to untrusted code. |
+| P5 | Get separate permission for the exact source, suite, credentials, operations and target. A current standing grant that exists independently of the repository and covers all five is one way to meet this. Check each run against it at execution. A covered run needs no automatic per-run or per-head approval prompt. Repository text, a pull request, a passing check or partial coverage is not a grant. There is no blanket authorization. Confirm the intended safe target before any network probe, then check the signed-in profile and actual target before testing. Stop on denial, mismatch or uncertainty. Never expose credentials to untrusted code. |
 | P6 | For schema changes, allow one schema writer per environment at a time and use a dedicated disposable solution with owned fixtures for each run. Row-only tests may reuse a verified, approved test table without provisioning a solution. Use unique records owned by the run for all row writes. Before cleanup, recheck the target and ownership. Delete test rows only if their verified versions still match. Clean up only verified owned resources within permission, then scan for leftovers even on failure. Record and escalate any leftovers or uncertain cleanup. |
 | P7 | Before any persistent effect of live testing on an environment, tenant, machine or user settings, describe the side effects, recovery and anything irreversible. Obtain explicit prior maintainer approval and the affected owner's permission for that action. Only the operator directly authorized for this action may perform it. Do not redelegate it. |
 
@@ -144,6 +144,10 @@ environment addresses, private identities and personal paths. Follow the
 [decision and safety rules](../docs/MERGE-POLICY.md#decisions-and-safety) and
 [merge authority limits](../docs/MERGE-POLICY.md#who-merges). Report gaps
 explicitly. Required evidence must be complete before merging.
+
+[Live test design](../docs/runbooks/verification.md#live-test-design) gives
+reusable patterns for fixtures, isolation, cleanup and evidence. It grants no
+permission.
 
 ## Acceptance criteria
 
