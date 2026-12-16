@@ -280,7 +280,7 @@ public sealed class WebResourcesReadFailureRpcTests
     {
         var service = new Mock<IWebResourceService>(MockBehavior.Strict);
         service.Setup(s => s.GetContentAsync(Guid.Parse(Id), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((WebResourceContent?)null);
+            .Returns(Task.FromResult<WebResourceContent?>(null));
         using var rpc = await RpcFixture.CreateAsync(service.Object);
 
         var response = await rpc.Handler.WebResourcesGetAsync(Id);
