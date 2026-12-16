@@ -86,6 +86,59 @@ public sealed class WebResourcesReadFailureRpcTests
         Assert.Equal(expectedCode, ex.StructuredErrorCode);
     }
 
+    /// <summary>
+    /// #2084, the extension's save conflict check: a modified-time reply that is null, lacks the time or is for
+    /// another record is an <c>External.ServiceUnavailable</c> error, never <c>modifiedOn</c> missing ("deleted") or a
+    /// time, and the read writes nothing.
+    /// </summary>
+    [Theory]
+    [InlineData("null collection")]
+    [InlineData("row without modifiedon")]
+    [InlineData("row with null modifiedon")]
+    [InlineData("modifiedon of the wrong kind")]
+    [InlineData("row for another id")]
+    [InlineData("row for another table")]
+    public async Task GetModifiedOn_IncompleteReply_IsServiceUnavailable_AndWritesNothing(string kind)
+    {
+        var client = new Mock<IPooledClient>(MockBehavior.Loose);
+        client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(WebResourceContentReadFailureTests.IncompleteModifiedOnReply(kind, Guid.Parse(Id))!);
+        using var rpc = await RpcFixture.CreateAsync(client);
+
+        var ex = await Assert.ThrowsAsync<RpcException>(() => rpc.Handler.WebResourcesGetModifiedOnAsync(Id));
+
+        Assert.Equal(ErrorCodes.External.ServiceUnavailable, ex.StructuredErrorCode);
+        client.Verify(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+        client.Verify(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task GetModifiedOn_ZeroRows_IsModifiedOnNull()
+    {
+        var client = new Mock<IPooledClient>(MockBehavior.Loose);
+        client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection());
+        using var rpc = await RpcFixture.CreateAsync(client);
+
+        var response = await rpc.Handler.WebResourcesGetModifiedOnAsync(Id);
+
+        Assert.Null(response.ModifiedOn);
+    }
+
+    [Fact]
+    public async Task Get_Published_DoesNotExistFault_IsServiceUnavailable_NotResourceNull()
+    {
+        // #2084: only the draft retrieve's missing-record fault means absence; the published query answers with rows.
+        var client = new Mock<IPooledClient>(MockBehavior.Loose);
+        client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(WebResourceContentReadFailureTests.DoesNotExist());
+        using var rpc = await RpcFixture.CreateAsync(client);
+
+        var ex = await Assert.ThrowsAsync<RpcException>(() => rpc.Handler.WebResourcesGetAsync(Id, published: true));
+
+        Assert.Equal(ErrorCodes.External.ServiceUnavailable, ex.StructuredErrorCode);
+    }
+
     [Fact]
     public async Task Get_Unpublished_DoesNotExist_IsResourceNull()
     {

@@ -324,46 +324,59 @@ public class WebResourceService : IWebResourceService
 
             // Only the resource request can tell us that this ID is absent. Acquiring or
             // releasing the client can fail independently of the requested resource.
-            try
+            if (published)
             {
-                if (published)
+                // Standard retrieve returns published content. Only zero rows establish absence: a query
+                // answers "no such record" with an empty result, so a missing-record fault from it is a
+                // failed read, and a null reply is not "zero rows" either (#2084).
+                var query = new QueryExpression(WebResource.EntityLogicalName)
                 {
-                    // Standard retrieve returns published content; no row means the resource does not exist.
-                    var query = new QueryExpression(WebResource.EntityLogicalName)
-                    {
-                        ColumnSet = contentColumns,
-                        TopCount = 1
-                    };
-                    query.Criteria.AddCondition(WebResource.Fields.WebResourceId, ConditionOperator.Equal, id);
+                    ColumnSet = contentColumns,
+                    TopCount = 1
+                };
+                query.Criteria.AddCondition(WebResource.Fields.WebResourceId, ConditionOperator.Equal, id);
 
-                    // A null reply is not "zero rows": it cannot establish absence (#2084).
-                    var results = await client.RetrieveMultipleAsync(query, cancellationToken)
-                        ?? throw IncompleteReply(what);
-                    entity = results.Entities.FirstOrDefault();
-                }
-                else
+                EntityCollection? results;
+                try
                 {
-                    // RetrieveUnpublished returns latest saved (unpublished) content. Only a missing-record fault
-                    // establishes absence; a null, wrongly typed or entity-less reply is a service failure (#2084).
-                    var request = new RetrieveUnpublishedRequest
-                    {
-                        Target = new EntityReference(WebResource.EntityLogicalName, id),
-                        ColumnSet = contentColumns
-                    };
-                    var response = await client.ExecuteAsync(request, cancellationToken);
-                    entity = DraftEntity(response) ?? throw IncompleteReply(what);
+                    results = await client.RetrieveMultipleAsync(query, cancellationToken);
+                }
+                catch (Exception ex) when (WebResourceReadFailure.IsDoesNotExist(ex))
+                {
+                    throw new PpdsException(ErrorCodes.External.ServiceUnavailable,
+                        $"Dataverse returned an error, so {what} could not be read.", ex);
                 }
 
-                // A row for another record or table is not an answer about this one.
-                if (entity is not null && !IsReplyFor(entity, id))
-                {
-                    throw IncompleteReply(what);
-                }
+                entity = (results ?? throw IncompleteReply(what)).Entities.FirstOrDefault();
             }
-            catch (Exception ex) when (WebResourceReadFailure.IsDoesNotExist(ex))
+            else
             {
-                _logger.LogDebug("Web resource {Id} does not exist", id);
-                return null;
+                // RetrieveUnpublished returns latest saved (unpublished) content. Only its missing-record fault
+                // establishes absence; a null, wrongly typed or entity-less reply is a service failure (#2084).
+                var request = new RetrieveUnpublishedRequest
+                {
+                    Target = new EntityReference(WebResource.EntityLogicalName, id),
+                    ColumnSet = contentColumns
+                };
+
+                OrganizationResponse? response;
+                try
+                {
+                    response = await client.ExecuteAsync(request, cancellationToken);
+                }
+                catch (Exception ex) when (WebResourceReadFailure.IsDoesNotExist(ex))
+                {
+                    _logger.LogDebug("Web resource {Id} does not exist", id);
+                    return null;
+                }
+
+                entity = DraftEntity(response) ?? throw IncompleteReply(what);
+            }
+
+            // A row for another record or table is not an answer about this one.
+            if (entity is not null && !IsReplyFor(entity, id))
+            {
+                throw IncompleteReply(what);
             }
         }
         catch (Exception ex) when (WebResourceReadFailure.Translate(ex, what, cancellationToken) is { } failure)
@@ -438,7 +451,7 @@ public class WebResourceService : IWebResourceService
         _logger.LogDebug("Getting modifiedOn for web resource: {Id}", id);
 
         const string what = "the modified time of the web resource";
-        EntityCollection results;
+        EntityCollection? results;
         try
         {
             await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
@@ -451,7 +464,30 @@ public class WebResourceService : IWebResourceService
             throw failure;
         }
 
-        return results.Entities.FirstOrDefault()?.GetAttributeValue<DateTime?>(WebResource.Fields.ModifiedOn);
+        // Only an actual empty result means the resource does not exist. A null reply, a row for another record or
+        // table, or a row without a modified time is not an answer the conflict check can compare, so it fails
+        // instead of reading as "deleted" or "changed" (#2084).
+        if (results?.Entities is not { } rows)
+        {
+            _logger.LogDebug("Reading {What} {Id} returned no reply", what, id);
+            throw IncompleteReply(what);
+        }
+
+        var row = rows.FirstOrDefault();
+        if (row is null)
+        {
+            return null;
+        }
+
+        if (!IsReplyFor(row, id)
+            || !row.Attributes.TryGetValue(WebResource.Fields.ModifiedOn, out var raw)
+            || raw is not DateTime modifiedOn)
+        {
+            _logger.LogDebug("Reading {What} {Id} returned an incomplete row", what, id);
+            throw IncompleteReply(what);
+        }
+
+        return modifiedOn;
     }
 
     /// <inheritdoc />

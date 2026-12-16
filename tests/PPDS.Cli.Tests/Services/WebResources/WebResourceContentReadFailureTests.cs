@@ -513,6 +513,162 @@ public sealed class WebResourceContentReadFailureTests
         Assert.Null(await CreateService().GetContentAsync(Id, published: true));
     }
 
+    /// <summary>#2084: only the draft retrieve's missing-record fault means absence; a query answers absence with zero rows.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Published_DoesNotExistFault_IsAServiceError_NotAbsence(bool wrapped)
+    {
+        Exception fault = wrapped
+            ? new InvalidOperationException("The request failed.", new Exception("wrapper", DoesNotExist()))
+            : DoesNotExist();
+        _client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(fault);
+
+        var error = await Assert.ThrowsAsync<PpdsException>(() => CreateService().GetContentAsync(Id, published: true));
+
+        Assert.Equal(ErrorCodes.External.ServiceUnavailable, error.ErrorCode);
+        Assert.Contains("published content of the web resource", error.UserMessage);
+        Assert.DoesNotContain(Id.ToString(), error.UserMessage);
+        Assert.NotNull(error.InnerException);
+    }
+
+    [Fact]
+    public async Task Published_CancellationTheCallerAskedFor_WithAnInnerMissingFault_StaysACancellation()
+    {
+        using var cts = new CancellationTokenSource();
+        _client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                cts.Cancel();
+                return Task.FromException<EntityCollection>(new OperationCanceledException("Read cancelled", DoesNotExist(), cts.Token));
+            });
+
+        var cancellation = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => CreateService().GetContentAsync(Id, published: true, cts.Token));
+
+        Assert.Equal(cts.Token, cancellation.CancellationToken);
+    }
+
+    // ---- GetModifiedOnAsync, the conflict read of push and of the extension's save (#2084) ----
+
+    private static readonly DateTime ServerModifiedOn = new(2026, 11, 1, 8, 0, 0, DateTimeKind.Utc);
+
+    /// <summary>Replies to the modified-time query that are not an answer the conflict check can compare.</summary>
+    public static TheoryData<string> IncompleteModifiedOnReplies => new()
+    {
+        "null collection",
+        "row without modifiedon",
+        "row with null modifiedon",
+        "modifiedon of the wrong kind",
+        "row for another id",
+        "row for another table",
+    };
+
+    internal static EntityCollection? IncompleteModifiedOnReply(string kind, Guid id)
+    {
+        Entity Row() => new(WebResource.EntityLogicalName, id) { [WebResource.Fields.ModifiedOn] = ServerModifiedOn };
+        switch (kind)
+        {
+            case "null collection":
+                return null;
+            case "row without modifiedon":
+                return new EntityCollection([new Entity(WebResource.EntityLogicalName, id)]);
+            case "row with null modifiedon":
+                var nullModified = Row();
+                nullModified[WebResource.Fields.ModifiedOn] = null;
+                return new EntityCollection([nullModified]);
+            case "modifiedon of the wrong kind":
+                var text = Row();
+                text[WebResource.Fields.ModifiedOn] = "2026-11-01T08:00:00Z";
+                return new EntityCollection([text]);
+            case "row for another id":
+                var other = Row();
+                other.Id = Guid.Parse("99999999-9999-9999-9999-999999999999");
+                return new EntityCollection([other]);
+            case "row for another table":
+                var account = Row();
+                account.LogicalName = "account";
+                return new EntityCollection([account]);
+            default:
+                throw new ArgumentOutOfRangeException(nameof(kind));
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(IncompleteModifiedOnReplies))]
+    public async Task ModifiedOn_IncompleteReply_IsAServiceError_NotAbsenceOrATime(string kind)
+    {
+        _client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(IncompleteModifiedOnReply(kind, Id)!);
+
+        var error = await Assert.ThrowsAsync<PpdsException>(() => CreateService().GetModifiedOnAsync(Id));
+
+        Assert.Equal(ErrorCodes.External.ServiceUnavailable, error.ErrorCode);
+        Assert.Contains("the modified time of the web resource", error.UserMessage);
+        Assert.DoesNotContain(Id.ToString(), error.UserMessage);
+    }
+
+    [Fact]
+    public async Task ModifiedOn_ZeroRows_IsNull()
+    {
+        _client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection());
+
+        Assert.Null(await CreateService().GetModifiedOnAsync(Id));
+    }
+
+    [Fact]
+    public async Task ModifiedOn_RowForThisResource_ReturnsItsTime()
+    {
+        _client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection([
+                new Entity(WebResource.EntityLogicalName, Id) { [WebResource.Fields.ModifiedOn] = ServerModifiedOn }]));
+
+        Assert.Equal(ServerModifiedOn, await CreateService().GetModifiedOnAsync(Id));
+    }
+
+    [Theory]
+    [MemberData(nameof(FailureKinds))]
+    public async Task ModifiedOn_ReadFailure_KeepsItsCode(string kind, string expectedCode)
+    {
+        _client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(Make(kind));
+
+        var error = await Assert.ThrowsAnyAsync<PpdsException>(() => CreateService().GetModifiedOnAsync(Id));
+
+        Assert.Equal(expectedCode, error.ErrorCode);
+    }
+
+    [Fact]
+    public async Task ModifiedOn_DoesNotExistFault_IsAServiceError_NotAbsence()
+    {
+        _client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(DoesNotExist());
+
+        var error = await Assert.ThrowsAsync<PpdsException>(() => CreateService().GetModifiedOnAsync(Id));
+
+        Assert.Equal(ErrorCodes.External.ServiceUnavailable, error.ErrorCode);
+    }
+
+    [Fact]
+    public async Task ModifiedOn_CancellationTheCallerAskedFor_StaysACancellation()
+    {
+        using var cts = new CancellationTokenSource();
+        _client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                cts.Cancel();
+                return Task.FromException<EntityCollection>(new OperationCanceledException(cts.Token));
+            });
+
+        var cancellation = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => CreateService().GetModifiedOnAsync(Id, cts.Token));
+
+        Assert.IsNotType<PpdsException>(cancellation);
+        Assert.Equal(cts.Token, cancellation.CancellationToken);
+    }
+
     [Fact]
     public async Task Unpublished_Success_ReturnsTheDraft()
     {

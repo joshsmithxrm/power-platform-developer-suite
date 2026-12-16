@@ -54,12 +54,13 @@ public interface IWebResourceService
     /// <param name="published">If true, gets published content (standard query). If false, uses RetrieveUnpublished.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>
-    /// Null only when the resource does not exist: an empty published query or a missing-record fault on the
-    /// content request. Otherwise the resource with its decoded content; valid empty text (including empty base64)
-    /// is <c>""</c>. <see cref="WebResourceContent.Content"/> is null only for a known binary type
-    /// (<see cref="WebResourceInfo.IsBinaryType"/>) whose reply carried no content; its metadata is kept.
-    /// A null published reply, a null, wrongly typed or entity-less draft reply, a row for another record, and a
-    /// reply without content for any other type raise <c>External.ServiceUnavailable</c> (#2084). Callers that
+    /// Null only when the resource does not exist: a published query with zero rows, or a missing-record
+    /// (ObjectDoesNotExist) fault on the draft (RetrieveUnpublished) request. Otherwise the resource with its decoded
+    /// content; valid empty text (including empty base64) is <c>""</c>. <see cref="WebResourceContent.Content"/> is
+    /// null only for a known binary type (<see cref="WebResourceInfo.IsBinaryType"/>) whose reply carried no content;
+    /// its metadata is kept. A missing-record fault on the published query, a null published reply, a null, wrongly
+    /// typed or entity-less draft reply, a row for another record, and a reply without content for any other type
+    /// raise <c>External.ServiceUnavailable</c> (#2084). Callers that
     /// accept other implementations must still treat a non-null result with null content for a non-binary type as
     /// a failed read, never as absence or as empty text.
     /// </returns>
@@ -80,9 +81,12 @@ public interface IWebResourceService
     /// </summary>
     /// <param name="id">The web resource ID.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>The modified time; null when the resource does not exist.</returns>
+    /// <returns>The modified time; null only when the query returns zero rows (the resource does not exist).</returns>
     /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
-    /// Thrown when the read fails, with the same codes as <see cref="GetContentAsync"/> (#2010).
+    /// Thrown when the read fails, with the same codes as <see cref="GetContentAsync"/> (#2010). A null reply, a row
+    /// for another record or table, and a row without a modified time raise <c>External.ServiceUnavailable</c>, so a
+    /// conflict check never takes them for a deleted or changed resource and writes nothing (#2084). A cancellation
+    /// the caller requested is not wrapped.
     /// </exception>
     Task<DateTime?> GetModifiedOnAsync(Guid id, CancellationToken cancellationToken = default);
 

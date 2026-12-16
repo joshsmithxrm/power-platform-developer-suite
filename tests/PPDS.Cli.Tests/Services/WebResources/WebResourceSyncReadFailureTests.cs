@@ -35,6 +35,7 @@ public sealed class WebResourceSyncReadFailureTests : IDisposable
     // What the fake environment does with each read.
     private Exception? _contentReadFailure;
     private Exception? _modifiedOnReadFailure;
+    private string? _modifiedOnIncompleteReply;
     private Exception? _metadataReadFailure;
     private bool _goneFromServer;
 
@@ -238,6 +239,40 @@ public sealed class WebResourceSyncReadFailureTests : IDisposable
         VerifyNoWrite();
     }
 
+    /// <summary>
+    /// #2084, the conflict check of <c>ppds webresources push</c> (PushCommand runs this sync service): a modified-time
+    /// reply that is null, lacks the time or is for another record is a per-resource error, never a conflict
+    /// ("deleted" or "changed") and never a write, with or without <c>--dry-run</c>.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(IncompleteConflictReads))]
+    public async Task Push_IncompleteConflictRead_IsAnError_NotAConflict_AndWritesNothing(string kind, bool dryRun)
+    {
+        await PullThenEditAsync();
+        _modifiedOnIncompleteReply = kind;
+
+        var result = await _sync.PushAsync(new PushOptions(_folder, EnvUrl, false, false, dryRun, false), null);
+
+        var error = Assert.Single(result.Errors);
+        Assert.Equal(Name, error.Name);
+        Assert.Contains("the modified time of the web resource", error.Error);
+        Assert.Empty(result.Pushed);
+        Assert.Empty(result.Conflicts);
+        VerifyNoWrite();
+    }
+
+    public static TheoryData<string, bool> IncompleteConflictReads => new()
+    {
+        { "null collection", false },
+        { "row without modifiedon", false },
+        { "row with null modifiedon", false },
+        { "modifiedon of the wrong kind", false },
+        { "row for another id", false },
+        { "row for another table", false },
+        { "null collection", true },
+        { "row without modifiedon", true },
+    };
+
     [Fact]
     public async Task Push_ResourceGoneFromServer_IsAConflict_NotACreate()
     {
@@ -328,6 +363,10 @@ public sealed class WebResourceSyncReadFailureTests : IDisposable
         if (columns.Count == 1 && columns[0] == WebResource.Fields.ModifiedOn)
         {
             if (_modifiedOnReadFailure is { } failure) throw failure;
+            if (_modifiedOnIncompleteReply is { } kind)
+            {
+                return WebResourceContentReadFailureTests.IncompleteModifiedOnReply(kind, Id)!;
+            }
             return _goneFromServer ? new EntityCollection() : new EntityCollection([Row()]);
         }
 
