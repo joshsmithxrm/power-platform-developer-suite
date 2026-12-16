@@ -2527,6 +2527,197 @@ public class TieredImporterTests
         Assert.Empty(logged);
     }
 
+    // ---- Deferred fallback: a row's acquisition, update or release interrupted, or failing ordinarily ----
+
+    public enum DeferredRowStep { Acquire, Execute, Release }
+
+    public enum DeferredRowFault { Cancellation, TokenCancellation, ProgressLogFailure, ErrorStreamFailure, OtherReportFailure, Ordinary }
+
+    public static IEnumerable<object[]> DeferredRowFaultCases() =>
+        from step in Enum.GetValues<DeferredRowStep>()
+        from fault in Enum.GetValues<DeferredRowFault>()
+        from continueOnError in new[] { false, true }
+        select new object[] { step, fault, continueOnError };
+
+    // Like FailAssociations: whichever ExecuteAsync overload the fallback binds to runs onUpdate for an UpdateRequest.
+    private static void OnUpdates(Mock<IPooledClient> client, Action onUpdate)
+    {
+        System.Linq.Expressions.Expression<Func<OrganizationRequest, bool>> isUpdate = request => request is UpdateRequest;
+        foreach (var method in typeof(IPooledClient).GetInterfaces().Append(typeof(IPooledClient))
+                     .SelectMany(type => type.GetMethods())
+                     .Where(m => m.Name == "ExecuteAsync" && m.ReturnType == typeof(Task<OrganizationResponse>) &&
+                                 m.GetParameters().FirstOrDefault()?.ParameterType == typeof(OrganizationRequest)))
+        {
+            var c = System.Linq.Expressions.Expression.Parameter(typeof(IPooledClient), "c");
+            var arguments = method.GetParameters().Select((parameter, i) => i == 0
+                ? System.Linq.Expressions.Expression.Call(typeof(It), nameof(It.Is), new[] { typeof(OrganizationRequest) },
+                    System.Linq.Expressions.Expression.Quote(isUpdate))
+                : System.Linq.Expressions.Expression.Call(typeof(It), nameof(It.IsAny), new[] { parameter.ParameterType }));
+            client.Setup(System.Linq.Expressions.Expression.Lambda<Func<IPooledClient, Task<OrganizationResponse>>>(
+                    System.Linq.Expressions.Expression.Call(c, method, arguments), c))
+                .Callback(onUpdate)
+                .Returns(Task.FromResult<OrganizationResponse>(new UpdateResponse()));
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(DeferredRowFaultCases))]
+    public async Task DeferredFallbackRowFault_InterruptionStopsWithConfirmedUpdates_OrdinaryFailureKeepsItsHandling(
+        DeferredRowStep step, DeferredRowFault fault, bool continueOnError)
+    {
+        // Three accounts take the individual fallback. The fault hits the last row for a cancellation of the
+        // caller's token, else the middle row with the caller's token still active.
+        SetupSchemaValidatorNoMismatches();
+        var ids = Enumerable.Range(0, 3).Select(_ => Guid.NewGuid()).ToArray();
+        var data = CreateMigrationData("account", ids.Select((id, i) => new Entity("account", id)
+        {
+            ["parentaccountid"] = new EntityReference("account", ids[(i + 1) % ids.Length])
+        }).ToList());
+        var plan = CreateSingleTierPlan("account");
+        plan.DeferredFields = new Dictionary<string, IReadOnlyList<string>> { ["account"] = new[] { "parentaccountid" } };
+        SetupBulkUpsertSuccess("account", 3);
+        _bulkExecutor.Setup(x => x.UpdateMultipleAsync("account", It.IsAny<IEnumerable<Entity>>(),
+                It.IsAny<BulkOperationOptions>(), It.IsAny<DataverseClientOptions>(),
+                It.IsAny<IProgress<ProgressSnapshot>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BulkOperationResult
+            {
+                FailureCount = 1,
+                Errors = [new BulkOperationError { Index = 0, Message = "UpdateMultiple is not enabled on the entity account" }]
+            });
+
+        using var cts = new CancellationTokenSource();
+        using var root = new TemporaryReportDirectory();
+        using var output = BreakableReport(root.Path);
+        using var other = BreakableReport(root.Path, "other");
+        var broken = new ReportBreak();
+        Exception? expected = null;
+        var interrupted = fault is not (DeferredRowFault.OtherReportFailure or DeferredRowFault.Ordinary);
+        var faultRow = fault == DeferredRowFault.TokenCancellation ? 2 : 1;
+        var faults = 0;
+        void Fail(DeferredRowStep at)
+        {
+            if (at != step) return;
+            faults++;
+            switch (fault)
+            {
+                case DeferredRowFault.Cancellation: expected = new OperationCanceledException(); throw expected;
+                case DeferredRowFault.TokenCancellation:
+                    cts.Cancel();
+                    expected = new OperationCanceledException(cts.Token);
+                    throw expected;
+                case DeferredRowFault.ProgressLogFailure: broken.Throw(output, errorStream: false); break;
+                case DeferredRowFault.ErrorStreamFailure: broken.Throw(output, errorStream: true); break;
+                case DeferredRowFault.OtherReportFailure: broken.Throw(other, errorStream: false); break;
+                default: expected = new InvalidOperationException("deferred row fault"); throw expected;
+            }
+        }
+
+        var client = new Mock<IPooledClient>();
+        var (acquired, executed, released) = (0, 0, 0);
+        _connectionPool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(),
+                It.IsAny<CancellationToken>()))
+            .Callback(() => { if (++acquired == faultRow + 1) Fail(DeferredRowStep.Acquire); })
+            .ReturnsAsync(client.Object);
+        OnUpdates(client, () => { if (++executed == faultRow + 1) Fail(DeferredRowStep.Execute); });
+        client.Setup(c => c.DisposeAsync()).Callback(() =>
+        {
+            if (++released != faultRow + 1) return;
+            Fail(DeferredRowStep.Release);
+            // A failed update whose release also fails keeps its own failure (interruption or rejection).
+            if (step == DeferredRowStep.Execute)
+                throw new InvalidOperationException("release failed");
+        }).Returns(ValueTask.CompletedTask);
+
+        var logged = new List<MigrationError>();
+        var options = new ImportOptions
+        {
+            ContinueOnError = continueOnError,
+            RespectDisablePluginsSetting = false,
+            OutputManager = output,
+            ErrorCallback = error =>
+            {
+                logged.Add(error);
+                output.LogError(error);
+            }
+        };
+        var notices = new List<ProgressEventArgs>();
+        var progress = new Mock<IProgressReporter>();
+        progress.Setup(p => p.Report(It.Is<ProgressEventArgs>(e => e.Phase == MigrationPhase.ProcessingDeferredFields)))
+            .Callback<ProgressEventArgs>(notices.Add);
+        var outcome = Observe(progress);
+        Task<ImportResult> Run() => _sut.ImportAsync(data, plan, options, progress.Object, cts.Token);
+
+        // A failed release after a confirmed update is not a rejection; an interruption is neither. A strict run
+        // still stops on an ordinary release failure, after the middle row; with ContinueOnError the last row runs.
+        var rejected = !interrupted && step != DeferredRowStep.Release;
+        var stopped = interrupted || (!continueOnError && (rejected || step == DeferredRowStep.Release));
+        var receipt = fault is DeferredRowFault.Cancellation or DeferredRowFault.TokenCancellation
+            or DeferredRowFault.ErrorStreamFailure;
+        ImportResult result;
+        if (receipt)
+        {
+            var thrown = await Assert.ThrowsAnyAsync<Exception>(Run);
+            Assert.Same(expected ?? broken.Failure, thrown);
+            result = Assert.IsType<ImportResult>(outcome.Receipt);
+        }
+        else
+        {
+            result = await Run();
+            Assert.Null(outcome.Receipt);
+        }
+        expected ??= broken.Failure;
+
+        // The fault happened once, and no row after an interruption or a strict stop acquired a client.
+        Assert.Equal(1, faults);
+        Assert.Equal(fault == DeferredRowFault.TokenCancellation, cts.IsCancellationRequested);
+        var lastRow = stopped ? faultRow : 2;
+        Assert.Equal(lastRow + 1, acquired);
+        Assert.Equal(lastRow + (step == DeferredRowStep.Acquire ? 0 : 1), executed);
+        Assert.Equal(executed, released); // each acquired client is released exactly once
+        progress.As<IProgress<ImportResult>>().Verify(p => p.Report(It.IsAny<ImportResult>()),
+            receipt ? Times.Once() : Times.Never());
+        progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), stopped ? Times.Never() : Times.Once());
+
+        // Confirmed updates are kept, including one whose release failed; a strict ordinary stop keeps #1945.
+        var confirmed = executed - (step == DeferredRowStep.Execute ? 1 : 0);
+        Assert.Equal(stopped && !interrupted ? 0 : confirmed, result.RecordsUpdated);
+        Assert.Equal(3, result.RecordsImported);
+        var final = notices.Where(e => e.Current > 0).ToList();
+        if (stopped)
+        {
+            Assert.Empty(final);
+            Assert.False(result.Success);
+        }
+        else
+        {
+            Assert.Equal(3, Assert.Single(final).Current);
+            Assert.Equal(confirmed, final[0].SuccessCount);
+            Assert.Equal(rejected ? 1 : 0, final[0].FailureCount);
+            if (!rejected) Assert.True(result.Success);
+        }
+
+        var ownReport = fault is DeferredRowFault.ProgressLogFailure or DeferredRowFault.ErrorStreamFailure;
+        Assert.Equal(ownReport, result.Warnings.Any(w => w.Code == "REPORT_INCOMPLETE"));
+        if (fault is DeferredRowFault.Cancellation or DeferredRowFault.TokenCancellation || !stopped)
+            Assert.Empty(outcome.Reported);
+        else
+            Assert.Same(expected, Assert.Single(outcome.Reported));
+
+        // Only a strict ordinary stop has a row, sent to the callback once. Nothing else adds a row.
+        if (stopped && !interrupted)
+        {
+            var row = Assert.Single(result.Errors);
+            Assert.Equal(expected!.Message, row.Message);
+            Assert.Same(row, Assert.Single(logged));
+        }
+        else
+        {
+            Assert.Empty(result.Errors);
+            Assert.Empty(logged);
+        }
+        Assert.Equal(logged.Count, output.ErrorCount);
+    }
+
     private sealed class TemporaryReportDirectory : IDisposable
     {
         private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("ppds-tiers-");
