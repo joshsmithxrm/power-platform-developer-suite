@@ -341,6 +341,119 @@ public class DeferredFieldProcessorTests
 
     #endregion
 
+    #region ProcessAsync — strict individual stops marked for the importer (#2218)
+
+    [Fact]
+    public async Task ProcessAsync_StrictReleaseFailureAfterConfirmedUpdate_StopsWithItAndMarksACleanupStop()
+    {
+        var context = CreateFallbackContext(2, continueOnError: false, out var tally);
+        var releaseFailure = new InvalidOperationException("release failed");
+        var released = 0;
+        _client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>()))
+            .ReturnsAsync(new OrganizationResponse());
+        _client.Setup(c => c.DisposeAsync())
+            .Returns(() => ++released == 1 ? ValueTask.FromException(releaseFailure) : ValueTask.CompletedTask);
+
+        var thrown = await Record.ExceptionAsync(() => _sut.ProcessAsync(context, CancellationToken.None));
+
+        // The same exception stops the phase before the next update; the confirmed update is kept, nothing rejected.
+        thrown.Should().BeSameAs(releaseFailure);
+        released.Should().Be(1);
+        _client.Verify(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>()), Times.Once);
+        VerifyAcquired(Times.Once());
+        tally.IsMarkedStop(releaseFailure).Should().BeTrue();
+        tally.IsCleanupStop(releaseFailure).Should().BeTrue();
+        // Identity, not type or message.
+        tally.IsMarkedStop(new InvalidOperationException("release failed")).Should().BeFalse();
+        var snapshot = tally.Snapshot();
+        snapshot.SuccessCount.Should().Be(1);
+        snapshot.FailureCount.Should().Be(0);
+        snapshot.Errors.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    public async Task ProcessAsync_RejectionThenReleaseFault_StrictThrowsTheRejection_MarksOnlyAnInterruptedRelease(
+        bool continueOnError, bool releaseInterrupted)
+    {
+        var context = CreateFallbackContext(3, continueOnError, out var tally);
+        var rejection = new InvalidOperationException("update rejected");
+        Exception releaseFault = releaseInterrupted
+            ? new OperationCanceledException()
+            : new InvalidOperationException("release failed");
+        var (executed, released) = (0, 0);
+        _client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>()))
+            .Returns(() => ++executed == 2
+                ? Task.FromException<OrganizationResponse>(rejection)
+                : Task.FromResult(new OrganizationResponse()));
+        _client.Setup(c => c.DisposeAsync())
+            .Returns(() => ++released == 2 ? ValueTask.FromException(releaseFault) : ValueTask.CompletedTask);
+
+        var thrown = await Record.ExceptionAsync(() => _sut.ProcessAsync(context, CancellationToken.None));
+
+        var stopped = !continueOnError || releaseInterrupted;
+        if (!continueOnError)
+            thrown.Should().BeSameAs(rejection, "a strict rejection is the primary outcome");
+        else if (releaseInterrupted)
+            thrown.Should().BeSameAs(releaseFault, "with ContinueOnError an interruption still stops the phase");
+        else
+            thrown.Should().BeNull();
+
+        // Stopped exactly once: no further client is acquired, and each acquired client is released once.
+        executed.Should().Be(stopped ? 2 : 3);
+        released.Should().Be(executed);
+        VerifyAcquired(Times.Exactly(executed));
+
+        // Only a strict rejection whose release was interrupted is marked, and never as a cleanup diagnostic.
+        tally.IsMarkedStop(rejection).Should().Be(!continueOnError && releaseInterrupted);
+        tally.IsCleanupStop(rejection).Should().BeFalse();
+        tally.IsMarkedStop(releaseFault).Should().BeFalse();
+        var snapshot = tally.Snapshot();
+        snapshot.SuccessCount.Should().Be(stopped ? 1 : 2);
+        snapshot.FailureCount.Should().Be(1);
+        snapshot.Errors.Should().BeEmpty();
+    }
+
+    // Records of an entity already known not to support bulk updates, so every update takes the individual fallback.
+    private ImportContext CreateFallbackContext(int count, bool continueOnError, out DeferredTally tally)
+    {
+        var idMappings = new IdMappingCollection();
+        var records = new List<Entity>();
+        for (var i = 0; i < count; i++)
+        {
+            var oldId = Guid.NewGuid();
+            var oldRefId = Guid.NewGuid();
+            idMappings.AddMapping("team", oldId, Guid.NewGuid());
+            idMappings.AddMapping("team", oldRefId, Guid.NewGuid());
+            records.Add(new Entity("team", oldId) { ["parentteamid"] = new EntityReference("team", oldRefId) });
+        }
+
+        _prober.MarkBulkNotSupported("team");
+        var context = CreateContext(
+            deferredFields: new Dictionary<string, IReadOnlyList<string>>
+            {
+                ["team"] = new List<string> { "parentteamid" }
+            },
+            entityData: new Dictionary<string, IReadOnlyList<Entity>>
+            {
+                ["team"] = records
+            },
+            idMappings: idMappings,
+            continueOnError: continueOnError);
+        tally = new DeferredTally();
+        context.DeferredOutcomes = tally;
+        return context;
+    }
+
+    private void VerifyAcquired(Times times) =>
+        _pool.Verify(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(),
+            It.IsAny<CancellationToken>()), times);
+
+    #endregion
+
     #region ProcessAsync — empty deferred fields
 
     [Fact]
@@ -393,7 +506,8 @@ public class DeferredFieldProcessorTests
         IReadOnlyDictionary<string, IReadOnlyList<string>>? deferredFields = null,
         IReadOnlyDictionary<string, IReadOnlyList<Entity>>? entityData = null,
         IdMappingCollection? idMappings = null,
-        IProgressReporter? progress = null)
+        IProgressReporter? progress = null,
+        bool continueOnError = true)
     {
         var data = new MigrationData
         {
@@ -405,7 +519,7 @@ public class DeferredFieldProcessorTests
             DeferredFields = deferredFields ?? new Dictionary<string, IReadOnlyList<string>>()
         };
 
-        var options = new ImportOptions { ContinueOnError = true };
+        var options = new ImportOptions { ContinueOnError = continueOnError };
         var fieldMetadata = new FieldMetadataCollection(
             new Dictionary<string, Dictionary<string, FieldValidity>>());
 

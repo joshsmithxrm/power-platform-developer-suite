@@ -267,9 +267,14 @@ namespace PPDS.Migration.Import
                 // stopped the deferred phase keep their count, and the unresolved lookups it had already found
                 // (with ContinueOnError) keep their errors, once. The phase never returned, so ErrorCallback was
                 // not called for them and is not called now. Once the phase has returned, its own result and
-                // the rows already added are used instead. Any other failure keeps the phase's own outcome (#1945).
+                // the rows already added are used instead. The same snapshot is taken for the two strict stops the
+                // phase marked by reference (#2218): an ordinary client release failure after a confirmed update,
+                // whose error row is then a diagnostic rather than a failed record, and an ordinary rejection whose
+                // release was interrupted. Any other failure keeps the phase's own outcome (#1945).
                 var deferred = deferredResult;
-                if (deferred == null && (streamFailed || exception is OperationCanceledException))
+                var markedDeferredStop = deferred == null && deferredOutcomes.IsMarkedStop(exception);
+                if (deferred == null &&
+                    (streamFailed || exception is OperationCanceledException || markedDeferredStop))
                 {
                     deferred = deferredOutcomes.Snapshot();
                     foreach (var error in deferred.Errors)
@@ -280,7 +285,8 @@ namespace PPDS.Migration.Import
                     completedTiers, entityResults, errors, warnings,
                     entityResults.Sum(r => r.SuccessCount), data.TotalRecordCount, stopwatch.Elapsed,
                     deferred, relationships, exception, streamFailed, options, progress,
-                    observerFailed);
+                    observerFailed,
+                    cleanupDiagnostic: markedDeferredStop && deferredOutcomes.IsCleanupStop(exception));
             }
 
             try
@@ -993,7 +999,8 @@ namespace PPDS.Migration.Import
             bool streamFailed,
             ImportOptions options,
             IProgressReporter progress,
-            bool observerFailed = false)
+            bool observerFailed = false,
+            bool cleanupDiagnostic = false)
         {
             var safeMessage = ConnectionStringRedactor.RedactExceptionMessage(ex.Message);
             var exceptionError = new MigrationError
@@ -1002,7 +1009,10 @@ namespace PPDS.Migration.Import
                 Message = safeMessage,
                 // Classify the stop explicitly: its message names the steps it skipped, and text matching
                 // would read "duplicate rule publication" as a duplicate record.
-                Pattern = ex is UnresolvedLookupException ? UnresolvedLookupException.ErrorPattern : null
+                Pattern = ex is UnresolvedLookupException ? UnresolvedLookupException.ErrorPattern : null,
+                // A strict stop on a client release failure after a confirmed deferred update (#2218): the row
+                // is kept and reported, but no record failed, so report summaries do not count it as one.
+                CleanupDiagnostic = cleanupDiagnostic
             };
 
             var result = new ImportResult

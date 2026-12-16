@@ -52,7 +52,9 @@ namespace PPDS.Migration.Progress
         private bool _importClaimed;
         private bool _summaryOpened;
         private int _errorCount;
-        private int _lookupStopCount;
+        // Logged lines that are run-level diagnostics, not failed records: strict lookup stops and
+        // strict release-failure stops after a confirmed deferred update (#2218).
+        private int _diagnosticLineCount;
         private int _disposed;
 
         private static readonly JsonSerializerOptions JsonLineOptions = new()
@@ -250,8 +252,10 @@ namespace PPDS.Migration.Progress
             if (error == null) return;
             ThrowIfDisposed();
 
-            // Strict lookup stops add a run-level diagnostic after the affected rows.
-            var lookupStop = error is
+            // Strict lookup stops add a run-level diagnostic after the affected rows. A strict stop on a client
+            // release failure after a confirmed deferred update is a diagnostic too, flagged by the importer
+            // (#2218). Both lines are written and counted in ErrorCount, but neither is a failed record.
+            var notRecordFailure = error.CleanupDiagnostic || error is
             {
                 Phase: MigrationPhase.Importing, Pattern: UnresolvedLookupException.ErrorPattern,
                 RecordId: null, RecordIndex: null
@@ -296,7 +300,7 @@ namespace PPDS.Migration.Progress
                 ThrowIfSummaryOpened();
                 WriteLine(_streams.Value.Errors, json, errorStream: true);
                 Interlocked.Increment(ref _errorCount);
-                if (lookupStop) _lookupStopCount++;
+                if (notRecordFailure) _diagnosticLineCount++;
             }
         }
 
@@ -393,7 +397,7 @@ namespace PPDS.Migration.Progress
             lock (_errorLock)
             {
                 loggedLines = _errorCount;
-                failedRecords = loggedLines - _lookupStopCount;
+                failedRecords = loggedLines - _diagnosticLineCount;
             }
 
             var summary = new ImportSummary

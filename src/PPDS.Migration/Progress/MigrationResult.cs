@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Pooling;
 
@@ -152,5 +153,14 @@ namespace PPDS.Migration.Progress
         /// of classifying the message text.
         /// </summary>
         internal string? Pattern { get; set; }
+
+        /// <summary>
+        /// Set by the importer only on the run-level error of a strict stop caused by a client release failure
+        /// after a confirmed deferred update (#2218). The error is still a row in every list and report stream,
+        /// but no record failed, so the report summary does not count it in its failed records.
+        /// Internal and never serialized.
+        /// </summary>
+        [JsonIgnore]
+        internal bool CleanupDiagnostic { get; set; }
     }
 }

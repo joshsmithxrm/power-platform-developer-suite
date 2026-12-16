@@ -2678,9 +2678,12 @@ public class TieredImporterTests
             receipt ? Times.Once() : Times.Never());
         progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), stopped ? Times.Never() : Times.Once());
 
-        // Confirmed updates are kept, including one whose release failed; a strict ordinary stop keeps #1945.
+        // Confirmed updates are kept, including one whose release failed, and including a strict stop on that
+        // release failure (#2218). A strict ordinary acquire or update rejection keeps #1945: nothing is inferred.
         var confirmed = executed - (step == DeferredRowStep.Execute ? 1 : 0);
-        Assert.Equal(stopped && !interrupted ? 0 : confirmed, result.RecordsUpdated);
+        var cleanupStop = stopped && !interrupted && step == DeferredRowStep.Release;
+        Assert.Equal(stopped && rejected ? 0 : confirmed, result.RecordsUpdated);
+        if (cleanupStop) Assert.Equal(2, result.RecordsUpdated);
         Assert.Equal(3, result.RecordsImported);
         var final = notices.Where(e => e.Current > 0).ToList();
         if (stopped)
@@ -2703,12 +2706,15 @@ public class TieredImporterTests
         else
             Assert.Same(expected, Assert.Single(outcome.Reported));
 
-        // Only a strict ordinary stop has a row, sent to the callback once. Nothing else adds a row.
+        // Only a strict ordinary stop has a row, sent to the callback once. Nothing else adds a row. The row of a
+        // stop on a release failure after a confirmed update is a diagnostic, not a failed record (#2218).
         if (stopped && !interrupted)
         {
             var row = Assert.Single(result.Errors);
             Assert.Equal(expected!.Message, row.Message);
             Assert.Same(row, Assert.Single(logged));
+            Assert.Equal(cleanupStop, row.CleanupDiagnostic);
+            Assert.Null(row.Pattern);
         }
         else
         {
@@ -2716,6 +2722,291 @@ public class TieredImporterTests
             Assert.Empty(logged);
         }
         Assert.Equal(logged.Count, output.ErrorCount);
+
+        // The error line is kept in the report; the summary counts only a rejected record as failed.
+        if (!ownReport)
+        {
+            await output.WriteSummaryAsync(result, null, null);
+            using var summary = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(output.SummaryPath));
+            Assert.Equal(stopped && rejected ? 1 : 0, summary.RootElement.GetProperty("recordsFailed").GetInt32());
+            Assert.Equal(result.RecordsUpdated, summary.RootElement.GetProperty("recordsUpdated").GetInt32());
+            Assert.Equal(result.Success, summary.RootElement.GetProperty("success").GetBoolean());
+        }
+    }
+
+    // ---- #2218: a strict rejection whose client release is then interrupted ----
+
+    public enum DeferredRejection { Ordinary, OtherReportFailure }
+
+    public static IEnumerable<object[]> DeferredRejectionReleaseCases() =>
+        from rejection in Enum.GetValues<DeferredRejection>()
+        from release in Enum.GetValues<DeferredRowFault>()
+        from continueOnError in new[] { false, true }
+        select new object[] { rejection, release, continueOnError };
+
+    [Theory]
+    [MemberData(nameof(DeferredRejectionReleaseCases))]
+    public async Task DeferredFallbackRejection_ThenReleaseFault_StrictKeepsRejectionAndConfirmedCount(
+        DeferredRejection rejectionKind, DeferredRowFault releaseFault, bool continueOnError)
+    {
+        // Three accounts take the individual fallback. The middle row's update is rejected, ordinarily or with
+        // another report's write failure, and that row's release then faults. The first row was confirmed.
+        SetupSchemaValidatorNoMismatches();
+        var ids = Enumerable.Range(0, 3).Select(_ => Guid.NewGuid()).ToArray();
+        var data = CreateMigrationData("account", ids.Select((id, i) => new Entity("account", id)
+        {
+            ["parentaccountid"] = new EntityReference("account", ids[(i + 1) % ids.Length])
+        }).ToList());
+        var plan = CreateSingleTierPlan("account");
+        plan.DeferredFields = new Dictionary<string, IReadOnlyList<string>> { ["account"] = new[] { "parentaccountid" } };
+        SetupBulkUpsertSuccess("account", 3);
+        _bulkExecutor.Setup(x => x.UpdateMultipleAsync("account", It.IsAny<IEnumerable<Entity>>(),
+                It.IsAny<BulkOperationOptions>(), It.IsAny<DataverseClientOptions>(),
+                It.IsAny<IProgress<ProgressSnapshot>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BulkOperationResult
+            {
+                FailureCount = 1,
+                Errors = [new BulkOperationError { Index = 0, Message = "UpdateMultiple is not enabled on the entity account" }]
+            });
+
+        using var cts = new CancellationTokenSource();
+        using var root = new TemporaryReportDirectory();
+        using var output = BreakableReport(root.Path);
+        using var other = BreakableReport(root.Path, "other");
+        var otherBreak = new ReportBreak();
+        var ownBreak = new ReportBreak();
+        Exception? rejection = null;
+        Exception? secondary = null;
+        const int faultRow = 1;
+
+        var client = new Mock<IPooledClient>();
+        var (acquired, executed, released) = (0, 0, 0);
+        _connectionPool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(),
+                It.IsAny<CancellationToken>()))
+            .Callback(() => acquired++)
+            .ReturnsAsync(client.Object);
+        OnUpdates(client, () =>
+        {
+            if (++executed != faultRow + 1) return;
+            if (rejectionKind == DeferredRejection.OtherReportFailure)
+            {
+                try { otherBreak.Throw(other, errorStream: false); }
+                catch (Exception ex) { rejection = ex; throw; }
+            }
+            rejection = new InvalidOperationException("deferred update rejected");
+            throw rejection;
+        });
+        client.Setup(c => c.DisposeAsync()).Callback(() =>
+        {
+            if (++released != faultRow + 1) return;
+            try
+            {
+                switch (releaseFault)
+                {
+                    case DeferredRowFault.Cancellation: throw new OperationCanceledException();
+                    case DeferredRowFault.TokenCancellation:
+                        cts.Cancel();
+                        throw new OperationCanceledException(cts.Token);
+                    case DeferredRowFault.ProgressLogFailure: ownBreak.Throw(output, errorStream: false); break;
+                    case DeferredRowFault.ErrorStreamFailure: ownBreak.Throw(output, errorStream: true); break;
+                    case DeferredRowFault.OtherReportFailure: new ReportBreak().Throw(other, errorStream: true); break;
+                    default: throw new InvalidOperationException("release failed");
+                }
+            }
+            catch (Exception ex)
+            {
+                secondary = ex;
+                throw;
+            }
+        }).Returns(ValueTask.CompletedTask);
+
+        var logged = new List<MigrationError>();
+        var options = new ImportOptions
+        {
+            ContinueOnError = continueOnError,
+            RespectDisablePluginsSetting = false,
+            OutputManager = output,
+            ErrorCallback = error =>
+            {
+                logged.Add(error);
+                output.LogError(error);
+            }
+        };
+        var notices = new List<ProgressEventArgs>();
+        var progress = new Mock<IProgressReporter>();
+        progress.Setup(p => p.Report(It.Is<ProgressEventArgs>(e => e.Phase == MigrationPhase.ProcessingDeferredFields)))
+            .Callback<ProgressEventArgs>(notices.Add);
+        var outcome = Observe(progress);
+        Task<ImportResult> Run() => _sut.ImportAsync(data, plan, options, progress.Object, cts.Token);
+
+        var interrupted = releaseFault is not (DeferredRowFault.OtherReportFailure or DeferredRowFault.Ordinary);
+        var cancellation = releaseFault is DeferredRowFault.Cancellation or DeferredRowFault.TokenCancellation;
+        var ownReport = releaseFault is DeferredRowFault.ProgressLogFailure or DeferredRowFault.ErrorStreamFailure;
+        var strict = !continueOnError;
+        // A strict run stops on the rejection. With ContinueOnError an interruption still stops the phase, and an
+        // ordinary release failure is only logged.
+        var stopped = strict || interrupted;
+        // Strict: only this import's error stream, already broken, makes the stop's callback throw; the receipt
+        // then carries the result. With ContinueOnError the interruption keeps its own handling.
+        var receipt = strict
+            ? releaseFault == DeferredRowFault.ErrorStreamFailure
+            : cancellation || releaseFault == DeferredRowFault.ErrorStreamFailure;
+
+        ImportResult result;
+        Exception? thrown = null;
+        if (receipt)
+        {
+            thrown = await Assert.ThrowsAnyAsync<Exception>(Run);
+            result = Assert.IsType<ImportResult>(outcome.Receipt);
+        }
+        else
+        {
+            result = await Run();
+            Assert.Null(outcome.Receipt);
+        }
+
+        // Each fault happened once. No row after the stop acquired a client, and each client was released once.
+        Assert.NotNull(rejection);
+        Assert.NotNull(secondary);
+        Assert.Equal(releaseFault == DeferredRowFault.TokenCancellation, cts.IsCancellationRequested);
+        var lastRow = stopped ? faultRow : 2;
+        Assert.Equal(lastRow + 1, acquired);
+        Assert.Equal(lastRow + 1, executed);
+        Assert.Equal(executed, released);
+        progress.As<IProgress<ImportResult>>().Verify(p => p.Report(It.IsAny<ImportResult>()),
+            receipt ? Times.Once() : Times.Never());
+        progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), stopped ? Times.Never() : Times.Once());
+        if (stopped)
+            Assert.Empty(notices.Where(e => e.Current > 0));
+
+        Assert.Equal(3, result.RecordsImported);
+        Assert.Equal(ownReport, result.Warnings.Any(w => w.Code == "REPORT_INCOMPLETE"));
+        if (stopped) Assert.False(result.Success);
+
+        if (strict)
+        {
+            // The rejection is the outcome, surfaced once. The secondary fault is not thrown and adds nothing.
+            Assert.Same(rejection, Assert.Single(outcome.Reported));
+            var row = Assert.Single(result.Errors);
+            Assert.Equal(rejection!.Message, row.Message);
+            Assert.False(row.CleanupDiagnostic);
+            Assert.Same(row, Assert.Single(logged));
+            // An interrupted release keeps the confirmed count it would have kept (#2218); an ordinary one is
+            // unchanged (#1945): nothing is inferred for a strict ordinary stop.
+            Assert.Equal(interrupted ? 1 : 0, result.RecordsUpdated);
+
+            if (receipt)
+            {
+                // The stop's own callback hit this import's broken error stream: that failure is rethrown once,
+                // and the rejection stays discoverable in the receipt, the row and the reported error.
+                var callbackFailure = Assert.IsAssignableFrom<IOException>(thrown);
+                Assert.NotNull(output.IdentifyWriteFailure(callbackFailure));
+                Assert.NotSame(rejection, thrown);
+                Assert.Equal(0, output.ErrorCount);
+            }
+            else
+            {
+                Assert.Equal(1, output.ErrorCount);
+            }
+        }
+        else
+        {
+            // ContinueOnError: the rejection is counted, not a row. An interruption still stops the phase with its
+            // own exception; an ordinary release failure is logged and the last row runs.
+            Assert.Empty(result.Errors);
+            Assert.Empty(logged);
+            Assert.Equal(stopped ? 1 : 2, result.RecordsUpdated);
+            if (receipt)
+                Assert.Same(secondary, thrown);
+            if (cancellation || !stopped)
+                Assert.Empty(outcome.Reported);
+            else
+                Assert.Same(secondary, Assert.Single(outcome.Reported));
+            Assert.Equal(0, output.ErrorCount);
+        }
+
+        // The summary counts the strict rejection as one failed record, never as a diagnostic.
+        if (!ownReport)
+        {
+            await output.WriteSummaryAsync(result, null, null);
+            using var summary = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(output.SummaryPath));
+            Assert.Equal(strict ? 1 : 0, summary.RootElement.GetProperty("recordsFailed").GetInt32());
+            Assert.Equal(result.RecordsUpdated, summary.RootElement.GetProperty("recordsUpdated").GetInt32());
+        }
+        else
+        {
+            await Assert.ThrowsAnyAsync<IOException>(() => output.WriteSummaryAsync(result, null, null));
+        }
+    }
+
+    // ---- #2218 control: an observer failure after confirmed updates is not a marked stop ----
+
+    [Fact]
+    public async Task DeferredFallback_StrictObserverFailureAfterConfirmedUpdates_KeepsExistingOutcome()
+    {
+        SetupSchemaValidatorNoMismatches();
+        var ids = Enumerable.Range(0, 3).Select(_ => Guid.NewGuid()).ToArray();
+        var data = CreateMigrationData("account", ids.Select((id, i) => new Entity("account", id)
+        {
+            ["parentaccountid"] = new EntityReference("account", ids[(i + 1) % ids.Length])
+        }).ToList());
+        var plan = CreateSingleTierPlan("account");
+        plan.DeferredFields = new Dictionary<string, IReadOnlyList<string>> { ["account"] = new[] { "parentaccountid" } };
+        SetupBulkUpsertSuccess("account", 3);
+        _bulkExecutor.Setup(x => x.UpdateMultipleAsync("account", It.IsAny<IEnumerable<Entity>>(),
+                It.IsAny<BulkOperationOptions>(), It.IsAny<DataverseClientOptions>(),
+                It.IsAny<IProgress<ProgressSnapshot>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BulkOperationResult
+            {
+                FailureCount = 1,
+                Errors = [new BulkOperationError { Index = 0, Message = "UpdateMultiple is not enabled on the entity account" }]
+            });
+
+        var client = new Mock<IPooledClient>();
+        _connectionPool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(client.Object);
+        OnUpdates(client, () => { });
+        client.Setup(c => c.DisposeAsync()).Returns(ValueTask.CompletedTask);
+
+        using var root = new TemporaryReportDirectory();
+        using var output = new ImportOutputManager(Path.Combine(root.Path, "run"));
+        var logged = new List<MigrationError>();
+        var options = new ImportOptions
+        {
+            ContinueOnError = false,
+            RespectDisablePluginsSetting = false,
+            OutputManager = output,
+            ErrorCallback = error =>
+            {
+                logged.Add(error);
+                output.LogError(error);
+            }
+        };
+        // The fallback's final notice, after all three updates were confirmed and released.
+        var observerFailure = new InvalidOperationException("observer failed");
+        var progress = new Mock<IProgressReporter>();
+        progress.Setup(p => p.Report(It.Is<ProgressEventArgs>(e =>
+                e.Phase == MigrationPhase.ProcessingDeferredFields && e.Current == 3)))
+            .Throws(observerFailure);
+        var outcome = Observe(progress);
+
+        var result = await _sut.ImportAsync(data, plan, options, progress.Object);
+
+        // Unchanged (#1945): the observer failure is not a marked stop, so nothing is inferred for the phase.
+        Assert.Same(observerFailure, Assert.Single(outcome.Reported));
+        Assert.Null(outcome.Receipt);
+        Assert.False(result.Success);
+        Assert.Equal(0, result.RecordsUpdated);
+        var row = Assert.Single(result.Errors);
+        Assert.Equal(observerFailure.Message, row.Message);
+        Assert.False(row.CleanupDiagnostic);
+        Assert.Same(row, Assert.Single(logged));
+        client.Verify(c => c.DisposeAsync(), Times.Exactly(3));
+
+        await output.WriteSummaryAsync(result, null, null);
+        using var summary = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(output.SummaryPath));
+        Assert.Equal(1, summary.RootElement.GetProperty("recordsFailed").GetInt32());
     }
 
     private sealed class TemporaryReportDirectory : IDisposable

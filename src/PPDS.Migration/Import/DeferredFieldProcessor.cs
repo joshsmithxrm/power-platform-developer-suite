@@ -349,9 +349,17 @@ namespace PPDS.Migration.Import
                     {
                         await client.DisposeAsync().ConfigureAwait(false);
                     }
-                    catch (Exception ex) when (interruption == null &&
-                        (IsInterruption(context, ex) || (rejection == null && !context.Options.ContinueOnError)))
+                    catch (Exception ex) when (interruption == null && IsInterruption(context, ex))
                     {
+                        interruption = ExceptionDispatchInfo.Capture(ex);
+                    }
+                    catch (Exception ex) when (interruption == null && rejection == null &&
+                                               !context.Options.ContinueOnError)
+                    {
+                        // The update was confirmed above; this failure is cleanup, not the row's outcome (#2218).
+                        // The phase stops with this same exception. It is marked by reference so the importer keeps
+                        // every confirmed update and does not count the stop's error row as a failed record.
+                        context.DeferredOutcomes?.MarkStop(ex, cleanupDiagnostic: true);
                         interruption = ExceptionDispatchInfo.Capture(ex);
                     }
                     catch (Exception ex)
@@ -375,8 +383,22 @@ namespace PPDS.Migration.Import
                         Message = ConnectionStringRedactor.RedactExceptionMessage(rejection.Message)
                     });
 
-                    if (interruption == null && !context.Options.ContinueOnError)
+                    if (!context.Options.ContinueOnError)
                     {
+                        // A strict rejection is the primary outcome and stops the phase, once, even when the
+                        // release then threw a cancellation or this import's own report failure (#2218). That
+                        // secondary interruption is logged, not thrown. The rejection is marked so the importer
+                        // keeps the confirmed counts the interruption would have kept; it is still one failed
+                        // record, so it is not a cleanup diagnostic. Without such a release interruption the
+                        // strict stop is unchanged (#1945) and nothing is marked.
+                        if (interruption != null)
+                        {
+                            _logger?.LogDebug(interruption.SourceException,
+                                "Releasing the client for {Entity} record {RecordId} was interrupted after its update failed",
+                                entityName, updates[i].Id);
+                            context.DeferredOutcomes?.MarkStop(rejection, cleanupDiagnostic: false);
+                        }
+
                         ExceptionDispatchInfo.Throw(rejection);
                     }
                 }

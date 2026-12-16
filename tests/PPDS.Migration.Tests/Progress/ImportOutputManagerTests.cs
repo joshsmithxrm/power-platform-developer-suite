@@ -327,6 +327,7 @@ public sealed class ImportOutputManagerTests : IDisposable
     [InlineData("progress failure")]
     [InlineData("another error")]
     [InlineData("lookup stop")]
+    [InlineData("cleanup stop")]
     [InlineData("ordinary progress")]
     public async Task SummaryPreparation_RechecksBothStreamsAndCountBeforeOpening(string concurrentWrite)
     {
@@ -369,6 +370,15 @@ public sealed class ImportOutputManagerTests : IDisposable
                         Message = "stop"
                     });
                     break;
+                case "cleanup stop":
+                    // Not a failed record, but still a logged line: the summary's snapshot is invalidated.
+                    output.LogError(new MigrationError
+                    {
+                        Phase = MigrationPhase.Importing,
+                        Message = "release failed",
+                        CleanupDiagnostic = true
+                    });
+                    break;
                 case "another error":
                     output.LogError(new MigrationError { Message = "late rejection" });
                     break;
@@ -389,6 +399,74 @@ public sealed class ImportOutputManagerTests : IDisposable
         Assert.Equal(healthy, ReadStreaming(output.ProgressPath).Contains("completed successfully"));
         if (healthy) Assert.Null(failure);
         else Assert.IsAssignableFrom<IOException>(failure);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CleanupDiagnostic_KeepsItsLineButIsNotAFailedRecord(bool cleanupDiagnostic)
+    {
+        // #2218: the stop row of a strict release failure after a confirmed deferred update. The same row
+        // without the flag is an ordinary strict stop and is one failed record.
+        await using var output = new ImportOutputManager(Report);
+        var stop = new MigrationError
+        {
+            Phase = MigrationPhase.Importing,
+            Message = "release failed",
+            CleanupDiagnostic = cleanupDiagnostic
+        };
+        var unflagged = new MigrationError { Phase = MigrationPhase.Importing, Message = "release failed" };
+        output.LogError(stop);
+
+        Assert.Equal(1, output.ErrorCount);
+        var line = Assert.Single(ReadStreaming(output.ErrorsPath)
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        using (var json = JsonDocument.Parse(line))
+        {
+            Assert.Equal("release failed", json.RootElement.GetProperty("message").GetString());
+            // The flag changes neither the classification nor the line's shape.
+            var expectedPattern = ErrorReportWriter.ClassifyError(unflagged);
+            if (string.IsNullOrEmpty(expectedPattern))
+                Assert.False(json.RootElement.TryGetProperty("pattern", out _));
+            else
+                Assert.Equal(expectedPattern, json.RootElement.GetProperty("pattern").GetString());
+            Assert.False(json.RootElement.EnumerateObject()
+                .Any(p => p.Name.Contains("cleanup", StringComparison.OrdinalIgnoreCase)));
+        }
+        Assert.DoesNotContain("CleanupDiagnostic", JsonSerializer.Serialize(stop), StringComparison.OrdinalIgnoreCase);
+
+        await output.WriteSummaryAsync(new ImportResult { Success = false, RecordsUpdated = 2, Errors = new[] { stop } },
+            null, null);
+        using var summary = JsonDocument.Parse(await File.ReadAllTextAsync(output.SummaryPath));
+        var failed = cleanupDiagnostic ? 0 : 1;
+        Assert.Equal(failed, summary.RootElement.GetProperty("recordsFailed").GetInt32());
+        Assert.Equal(2, summary.RootElement.GetProperty("recordsUpdated").GetInt32());
+        Assert.False(summary.RootElement.GetProperty("success").GetBoolean());
+        Assert.Contains($"Failed: {failed}", ReadStreaming(output.ProgressPath));
+    }
+
+    [Fact]
+    public async Task CleanupDiagnostic_WithLookupStopAndRejectedRecords_CountsOnlyTheRecords()
+    {
+        await using var output = new ImportOutputManager(Report);
+        output.LogError(new MigrationError { EntityLogicalName = "account", RecordId = Guid.NewGuid(), Message = "rejected" });
+        output.LogError(new MigrationError
+        {
+            Phase = MigrationPhase.Importing,
+            Pattern = UnresolvedLookupException.ErrorPattern,
+            Message = "lookup stop"
+        });
+        output.LogError(new MigrationError
+        {
+            Phase = MigrationPhase.Importing,
+            Message = "release failed",
+            CleanupDiagnostic = true
+        });
+
+        Assert.Equal(3, output.ErrorCount);
+        await output.WriteSummaryAsync(new ImportResult { Success = false }, null, null);
+        using var summary = JsonDocument.Parse(await File.ReadAllTextAsync(output.SummaryPath));
+        Assert.Equal(1, summary.RootElement.GetProperty("recordsFailed").GetInt32());
     }
 
     [Fact]
