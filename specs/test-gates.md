@@ -121,9 +121,10 @@ Advancing the base later does not itself invalidate that comparison. Only hosted
 **Rollback.** In `test.yml`, set the `skip_bulk` input of `python-tests` to `false` and both the
 `skip_bulk` and `full_except_bulk` outputs of `changes` to `'false'`, and update the contract tests and
 the workflow hash. `check_test_status.py` rejects `full_except_bulk=true` without the bulk selection,
-so both outputs must change together. All shards then run every time. Reverting the whole change also
-restores the single job. To end only the full-except-bulk mode, remove the part of the `skip_bulk`
-output after `||`, set the `full_except_bulk` output to `'false'`, and update the same tests and hash.
+so both outputs must change together. All shards then run every time. Reverting just the
+full-except-bulk change restores the previous three-shard selection. To end only the full-except-bulk
+mode, remove the part of the `skip_bulk` output after `||`, set the `full_except_bulk` output to `'false'`,
+and update the same tests and hash.
 
 ## Live Integration hold
 
