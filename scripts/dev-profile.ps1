@@ -8,7 +8,7 @@
     . ./scripts/dev-profile.ps1
 #>
 
-#region dev (Worktree Dashboard + Workflow Tool)
+#region dev (Git worktree dashboard)
 function _Resolve-DevScriptContext {
     # Never search a personal directory or switch to another checkout's script.
     $devScript = Join-Path $PSScriptRoot 'dev.ps1'
@@ -32,21 +32,25 @@ function dev {
     }
     # Capture only the dashboard's navigation result.
     $result = & $context.DevScript @args
-    if ($result -and (Test-Path $result -ErrorAction SilentlyContinue)) {
-        Set-Location $result
+    if ($result -and (Test-Path -LiteralPath $result -ErrorAction SilentlyContinue)) {
+        Set-Location -LiteralPath $result
     }
 }
 
-Register-ArgumentCompleter -CommandName dev -ScriptBlock {
-    param($commandName, $parameterName, $wordToComplete, $commandAst, $fakeBoundParameters)
+# dev forwards unbound arguments, so completion receives the native three arguments.
+Register-ArgumentCompleter -Native -CommandName dev -ScriptBlock {
+    param($wordToComplete, $commandAst, $cursorPosition)
 
     $context = _Resolve-DevScriptContext
     if ($context.Error) { return }
 
     & $context.DevScript -Completions 2>$null |
-        Where-Object { $_ -like "$wordToComplete*" } |
+        Where-Object { $_.StartsWith($wordToComplete, [StringComparison]::OrdinalIgnoreCase) } |
         ForEach-Object {
-            [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)
+            $value = if ($_ -match '^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$') { $_ } else {
+                "'" + [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($_) + "'"
+            }
+            [System.Management.Automation.CompletionResult]::new($value, $_, 'ParameterValue', $_)
         }
 }
 #endregion
