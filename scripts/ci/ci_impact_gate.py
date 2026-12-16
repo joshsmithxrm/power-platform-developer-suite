@@ -75,23 +75,28 @@ NOT_BULK_INPUTS = frozenset({
     b"src/PPDS.Dataverse/CHANGELOG.md",  # .NET tests read these two (impact.DOTNET_TEST_INPUTS).
     b"src/PPDS.Extension/src/daemonProtocol.ts",
 })
+# On Windows and macOS another letter case names the same file. No such name is unrelated, so a variant
+# never leaves anything out, even next to an exact entry (see is_unrelated).
+NOT_BULK_NAMES = frozenset(path.lower() for path in NOT_BULK_INPUTS)
 FULL_EXCEPT_BULK = (True, False, True, "full_except_bulk")
 
 # The names in FILTER_FLAGS, in order: first build.yml, then test.yml.
 FLAG_SETS = (("code", "extension"), ("code", "extraction", "python"))
-# What the path filters of both workflows select, for the paths that classify accepts. A test compares
-# the two. The root CHANGELOG.md is in no filter.
+# What the path filters of both workflows select, for the paths that classify or leaves_only_bulk_out
+# accept. A test compares the two. The root CHANGELOG.md is in no filter.
 SELECTED_BY = {
     "code": re.compile(rb".*\.cs"),
     "extension": re.compile(rb"src/PPDS\.Extension/.*"),
     "extraction": re.compile(rb"(?:src|tests/PPDS\.Cli\.Tests)/.*"),
-    "python": re.compile(rb"(?:src|tests|docs|specs)/.*|(?:README|CONTRIBUTING)\.md"),
+    "python": re.compile(rb"(?:src|tests|docs|specs|scripts)/.*|(?:README|CONTRIBUTING)\.md"),
 }
 
 
 def is_unrelated(path: bytes) -> bool:
     """Whether a changed file is proven not to be an input of the bulk tests."""
     lowered = path.lower()
+    if lowered in NOT_BULK_NAMES:  # Some other check reads it, so never unrelated, in any letter case.
+        return False
     if BLOCKED_SEGMENTS.intersection(lowered.split(b"/")):
         return False
     if path.startswith(b"specs/") and SAFETY_SPEC_WORDS.intersection(re.split(rb"[/._-]+", lowered)):

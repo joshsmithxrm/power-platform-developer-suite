@@ -150,6 +150,41 @@ def test_every_other_path_keeps_its_previous_selection(path):
     assert not gate.leaves_only_bulk_out([path.encode()])
 
 
+def case_variants(path):
+    """Other spellings of this path that name the same file on Windows and macOS."""
+    name = path.rfind("/") + 1
+    return sorted({path.lower(), path.upper(), path.swapcase(), path[:name].upper() + path[name:],
+                   path[:name] + path[name:].swapcase(), path[:name] + path[name].swapcase() + path[name + 1:]}
+                  - {path})
+
+
+@pytest.mark.parametrize("path", NOT_BULK_INPUTS)
+def test_another_letter_case_of_such_a_file_leaves_nothing_out(path):
+    """No variant is unrelated, so none can join an exact entry or unrelated paths and leave out the bulk tests."""
+    assert not gate.is_unrelated(path.encode())
+    for variant in case_variants(path):
+        assert not gate.is_unrelated(variant.encode())
+        for others in ([], [DOC], ["src/PPDS.Extension/src/extension.ts", "tests/PPDS.Cli.Tests/NewTests.cs"],
+                       NOT_BULK_INPUTS):
+            paths = [name.encode() for name in (*others, variant)]
+            assert not gate.leaves_only_bulk_out(paths), variant
+            with pytest.raises(gate.impact.ForceFull):
+                gate.classify(paths)
+
+
+def test_a_dotnet_test_input_in_another_letter_case_next_to_an_exact_entry_is_full():
+    """The exact entry used to admit the variant, which the unrelated Extension pattern matched."""
+    for variant in ("src/PPDS.Extension/src/DaemonProtocol.ts", "src/PPDS.Extension/src/daemonprotocol.ts",
+                    "src/PPDS.Dataverse/Changelog.md"):
+        for others in (["specs/test-gates.md"], ["specs/test-gates.md", DOC, "src/PPDS.Extension/src/extension.ts"],
+                       ["scripts/dev.ps1", "src/PPDS.Extension/DEVELOPMENT.md"]):
+            paths = [name.encode() for name in (*others, variant)]
+            assert not gate.leaves_only_bulk_out(paths)
+            with pytest.raises(gate.impact.ForceFull) as caught:
+                gate.classify(paths)
+            assert caught.value.reason == "dotnet_test_input_changed"
+
+
 # --- The documentation test module ---------------------------------------------------------------
 
 DOCS_TEST = "tests/ci/test_merge_safeguards.py"
@@ -369,6 +404,20 @@ def test_pull_request_to_develop(monkeypatch, tmp_path, changes, expected):
     assert queried == []  # A pull request needs no token and no API call.
 
 
+@pytest.mark.parametrize("changes, reason", [
+    ({"specs/test-gates.md": "edit\n", "src/PPDS.Extension/src/DaemonProtocol.ts": "//\n"}, "dotnet_test_input_changed"),
+    ({DOC: "edit\n", "scripts/dev.ps1": "#\n", "src/PPDS.Extension/src/daemonprotocol.ts": "//\n"},
+     "dotnet_test_input_changed"),
+    ({"src/PPDS.Extension/DEVELOPMENT.md": "notes\n", "src/PPDS.Dataverse/Changelog.md": "notes\n"},
+     "dotnet_test_input_changed"),
+    ({"specs/test-gates.md": "edit\n", "scripts/Dev.ps1": "#\n"}, "unrecognized_path"),
+], ids=["spec-and-protocol", "docs-script-and-protocol", "guide-and-changelog", "spec-and-script"])
+def test_another_letter_case_next_to_an_exact_entry_is_full(monkeypatch, tmp_path, capsys, changes, reason):
+    repo, env = pull_request(tmp_path, changes)
+    assert run_main(monkeypatch, tmp_path, repo, env) == FULL_RUN
+    assert f"reason={reason}" in capsys.readouterr().out
+
+
 def test_pull_request_to_main_is_always_full(monkeypatch, tmp_path):
     repo, env = pull_request(tmp_path, {DOC: "edit\n"}, target="main")
     assert run_main(monkeypatch, tmp_path, repo, env) == FULL_RUN
@@ -487,6 +536,14 @@ CONTRADICTIONS = {
     "changelog-and-docs": ([ROOT_CHANGELOG, DOC], for_test(False, False, False)),
     "source-and-extension-in-build": ([SOURCE, EXTENSION], for_build(True, False)),
     "extension-and-cli-test-in-build": ([EXTENSION, CLI_TEST], for_build(False, True)),
+    # Files that leave out only the bulk tests (NOT_BULK_INPUTS)
+    "dev-script-without-python": (["scripts/dev.ps1"], for_test(False, False, False)),
+    "dev-profile-without-python": (["scripts/dev-profile.ps1"], for_test(True, True, False)),
+    "devcontainer-and-docs-without-python": ([DOC, "scripts/devcontainer.ps1"], for_test(False, False, False)),
+    "test-gates-spec-without-python": (["specs/test-gates.md"], for_test(False, False, False)),
+    "extension-guide-in-build": (["src/PPDS.Extension/DEVELOPMENT.md"], for_build(False, False)),
+    "daemon-protocol-without-extraction": (["src/PPDS.Extension/src/daemonProtocol.ts"], for_test(False, False)),
+    "dataverse-changelog-without-extraction": (["src/PPDS.Dataverse/CHANGELOG.md"], for_test(False, False)),
 }
 # Results that cover the tested files, some with more than they need.
 CONSISTENT = {
@@ -502,6 +559,9 @@ CONSISTENT = {
     "extension-in-build": ([EXTENSION], for_build(False, True), REDUCED),
     "source": ([SOURCE], for_test(True, True), FILTERED),
     "source-and-extension-in-build": ([SOURCE, EXTENSION], for_build(True, True), FILTERED),
+    "dev-script": (["scripts/dev.ps1"], for_test(False, False), EXCEPT_BULK),
+    "dev-script-in-build": (["scripts/dev.ps1"], for_build(False, False), EXCEPT_BULK),
+    "daemon-protocol-in-build": (["src/PPDS.Extension/src/daemonProtocol.ts"], for_build(False, True), EXCEPT_BULK),
 }
 
 
@@ -536,8 +596,10 @@ def test_the_adapter_expects_what_the_path_filters_select(workflow):
     assert tuple(filters) == FILTER_FLAGS[workflow] and FILTER_FLAGS[workflow] in gate.FLAG_SETS
     for path in (DOC, SOURCE, CLI_TEST, AUTH_TEST, EXTENSION, ROOT_CHANGELOG, "README.md", "CONTRIBUTING.md",
                  "specs/query-engine.md", "src/PPDS.Cli/CHANGELOG.md", "src/PPDS.Extension/package.json",
-                 "src/PPDS.Extension/tools/bundle-cli.mjs", "tests/PPDS.LiveTests/Infrastructure/Cleanup.cs"):
-        gate.classify([path.encode()])  # Every probe is a path that the adapter accepts.
+                 "src/PPDS.Extension/tools/bundle-cli.mjs", "tests/PPDS.LiveTests/Infrastructure/Cleanup.cs",
+                 *NOT_BULK_INPUTS):
+        # Every probe is a path that the adapter accepts.
+        assert gate.leaves_only_bulk_out([path.encode()]) or gate.classify([path.encode()])
         for name, patterns in filters.items():
             selected = any(fnmatchcase(path, pattern) for pattern in patterns)
             assert (gate.SELECTED_BY[name].fullmatch(path.encode()) is not None) == selected, (name, path)
@@ -677,6 +739,7 @@ def test_the_step_publishes_the_decision_of_the_base_scripts(tmp_path):
     ({DOCS_TEST: WITH_NEW_TEST}, DOCS_BASE, EXCEPT_BULK),
     ({DOCS_TEST: DOCS_TEST_TEXT + "\nimport os\n"}, DOCS_BASE, FULL_RUN),
     ({"specs/test-gates.md": "edit\n", SOURCE: "edit\n"}, None, FULL_RUN),
+    ({"specs/test-gates.md": "edit\n", "src/PPDS.Extension/src/DaemonProtocol.ts": "//\n"}, None, FULL_RUN),
 ])
 def test_the_step_publishes_full_except_bulk_only_when_proven(tmp_path, changes, base_files, expected):
     repo, env = pull_request(tmp_path, changes, base_files)
