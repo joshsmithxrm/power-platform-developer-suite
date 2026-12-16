@@ -1,3 +1,4 @@
+using System.Text;
 using Microsoft.Extensions.Logging;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
@@ -43,6 +44,15 @@ public class WebResourceSyncService : IWebResourceSyncService
     {
         ArgumentNullException.ThrowIfNull(options);
 
+        // Resolve absolute folder path once for traversal checks
+        var rootAbsolute = Path.GetFullPath(options.Folder);
+
+        // Always read existing tracking — Force only governs the local-hash check below.
+        // Skipping the read would erase out-of-scope entries on a partial pull.
+        // Read before any server call: a folder tracked for another environment is refused untouched.
+        var existingTracking = await WebResourceTrackingFile.ReadAsync(rootAbsolute, cancellationToken);
+        EnsurePullMatchesTrackedEnvironment(existingTracking, options);
+
         progress?.ReportStatus("Listing web resources...");
         var listResult = await _webResourceService.ListAsync(
             solutionId: options.SolutionId,
@@ -64,13 +74,23 @@ public class WebResourceSyncService : IWebResourceSyncService
 
         var filtered = resources.ToList();
 
-        // Resolve absolute folder path once for traversal checks
-        var rootAbsolute = Path.GetFullPath(options.Folder);
         Directory.CreateDirectory(rootAbsolute);
 
-        // Always read existing tracking — Force only governs the local-hash check below.
-        // Skipping the read would erase out-of-scope entries on a partial pull.
-        var existingTracking = await WebResourceTrackingFile.ReadAsync(rootAbsolute, cancellationToken);
+        // First pull into this folder: record the environment before any file is written, so a pull that is
+        // interrupted still leaves a folder whose origin is known (and a pull from another environment is refused).
+        if (existingTracking is null)
+        {
+            await WebResourceTrackingFile.WriteAsync(
+                rootAbsolute,
+                new WebResourceTrackingFile(
+                    Version: WebResourceTrackingFile.CurrentVersion,
+                    EnvironmentUrl: options.EnvironmentUrl,
+                    Solution: options.SolutionUniqueName,
+                    StripPrefix: options.StripPrefix,
+                    PulledAt: DateTime.UtcNow,
+                    Resources: new Dictionary<string, TrackedResource>(StringComparer.OrdinalIgnoreCase)),
+                cancellationToken);
+        }
 
         var pulled = new List<PulledResource>();
         var skipped = new List<SkippedResource>();
@@ -112,7 +132,7 @@ public class WebResourceSyncService : IWebResourceSyncService
         }
 
         // Local-modification check (skipped on hash mismatch unless --force).
-        var toDownload = new List<(WebResourceInfo Resource, string LocalPath, string AbsolutePath, bool IsNew)>();
+        var toDownload = new List<(WebResourceInfo Resource, string LocalPath, string AbsolutePath, bool IsNew, string? ConfirmContentHash)>();
         foreach (var (resource, localPath, absolutePath) in processable)
         {
             if (!resource.IsTextType)
@@ -123,16 +143,21 @@ public class WebResourceSyncService : IWebResourceSyncService
             }
 
             var existsLocally = File.Exists(absolutePath);
+            string? confirmContentHash = null;
             if (!options.Force && existsLocally)
             {
                 if (existingTracking != null && existingTracking.Resources.TryGetValue(resource.Name, out var prior))
                 {
+                    // With an unconfirmed push, the local file is compared with what that push sent.
                     var localHash = await WebResourceTrackingFile.ComputeHashAsync(absolutePath, cancellationToken);
-                    if (!string.Equals(localHash, prior.Hash, StringComparison.OrdinalIgnoreCase))
+                    if (!HashEqual(localHash, prior.Pending?.FileHash ?? prior.Hash))
                     {
                         skipped.Add(new SkippedResource(resource.Name, "locally modified"));
                         continue;
                     }
+
+                    // The file is only replaced once the server draft is shown to hold what was sent.
+                    confirmContentHash = prior.Pending?.ContentHash;
                 }
                 else
                 {
@@ -142,7 +167,7 @@ public class WebResourceSyncService : IWebResourceSyncService
                 }
             }
 
-            toDownload.Add((resource, localPath, absolutePath, !existsLocally));
+            toDownload.Add((resource, localPath, absolutePath, !existsLocally, confirmContentHash));
         }
 
         // Parallel download with throttling and CancellationToken propagation (R2)
@@ -152,12 +177,12 @@ public class WebResourceSyncService : IWebResourceSyncService
         var completed = 0;
         var pulledLock = new object();
 
-        async Task DownloadOneAsync((WebResourceInfo Resource, string LocalPath, string AbsolutePath, bool IsNew) item)
+        async Task DownloadOneAsync((WebResourceInfo Resource, string LocalPath, string AbsolutePath, bool IsNew, string? ConfirmContentHash) item)
         {
             await semaphore.WaitAsync(cancellationToken);
             try
             {
-                var (resource, localPath, absolutePath, isNew) = item;
+                var (resource, localPath, absolutePath, isNew, confirmContentHash) = item;
                 var content = await _webResourceService.GetContentAsync(resource.Id, published: false, cancellationToken);
                 if (content is null)
                 {
@@ -178,6 +203,17 @@ public class WebResourceSyncService : IWebResourceSyncService
                         "Dataverse returned the unpublished content of the web resource without its content. Retry the pull.");
                 }
 
+                if (confirmContentHash is not null && !HashEqual(ContentHash(content.Content), confirmContentHash))
+                {
+                    // The local file holds a push the server does not confirm; it may be the only copy of that text.
+                    // The file and its tracking entry (with the pending write) are kept.
+                    lock (pulledLock)
+                    {
+                        skipped.Add(new SkippedResource(resource.Name, "locally modified"));
+                    }
+                    return;
+                }
+
                 var directory = Path.GetDirectoryName(absolutePath);
                 if (!string.IsNullOrEmpty(directory))
                 {
@@ -195,7 +231,11 @@ public class WebResourceSyncService : IWebResourceSyncService
                         content.ModifiedOn ?? resource.ModifiedOn,
                         hash,
                         localPath,
-                        resource.WebResourceType);
+                        resource.WebResourceType)
+                    {
+                        // The baseline text: what the server draft held, as read.
+                        ContentHash = ContentHash(content.Content),
+                    };
                     var done = Interlocked.Increment(ref completed);
                     progress?.ReportProgress(done, totalToDownload, resource.Name);
                 }
@@ -232,12 +272,13 @@ public class WebResourceSyncService : IWebResourceSyncService
                 resource.WebResourceType);
         }
 
-        // Merge semantics. Two distinct cases for an entry already in tracking:
+        // Merge semantics. Three cases for an entry already in tracking:
         //   1. Present on the server but filtered out by --name/--type (out of scope): the pull
         //      never queried it ⇒ preserve the prior entry untouched.
         //   2. Present on the server and in scope: freshly downloaded entries win; skipped or
         //      errored entries retain their prior tracking.
-        //   3. Absent from the server entirely: prune (resource was deleted or moved).
+        //   3. Absent from the server entirely: prune (resource was deleted or moved), unless the entry
+        //      records an unconfirmed push, which is kept so the next push reconciles it.
         if (existingTracking != null)
         {
             var serverNames = listResult.Items.Select(r => r.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -245,7 +286,7 @@ public class WebResourceSyncService : IWebResourceSyncService
             foreach (var (name, prior) in existingTracking.Resources)
             {
                 if (newResourceEntries.ContainsKey(name)) continue; // already replaced by fresh entry
-                if (!serverNames.Contains(name)) continue;          // pruned (no longer on server)
+                if (!serverNames.Contains(name) && prior.Pending is null) continue; // pruned (no longer on server)
                 if (inScopeNames.Contains(name))
                 {
                     // In-scope and not freshly downloaded ⇒ skipped or errored ⇒ retain prior.
@@ -253,7 +294,7 @@ public class WebResourceSyncService : IWebResourceSyncService
                 }
                 else
                 {
-                    // Out-of-scope (filtered out) ⇒ untouched by this pull ⇒ preserve prior entry.
+                    // Out-of-scope (filtered out), or kept for its pending write ⇒ preserve prior entry.
                     newResourceEntries[name] = prior;
                 }
             }
@@ -303,9 +344,10 @@ public class WebResourceSyncService : IWebResourceSyncService
         if (!options.AllowOtherEnvironment && !UrlsEqual(tracking.EnvironmentUrl, options.CurrentEnvironmentUrl))
         {
             // Message choice only; the refusal itself does not depend on these branches.
+            // A folder of unknown origin cannot be pulled into again (pull refuses it), hence "a new folder".
             var situation = string.IsNullOrEmpty(tracking.EnvironmentUrl)
                 ? $"connected to '{options.CurrentEnvironmentUrl}' but the tracking file does not record the environment the folder was pulled from. " +
-                  "Pull the folder again from the environment you mean to push to"
+                  "Pull into a new folder from the environment you mean to push to"
                 : $"connected to '{options.CurrentEnvironmentUrl}' but the folder was pulled from '{tracking.EnvironmentUrl}'. " +
                   "Connect to the environment the folder was pulled from";
             // Only true when conflict detection will run, i.e. --overwrite-conflicts was not given.
@@ -319,14 +361,23 @@ public class WebResourceSyncService : IWebResourceSyncService
         }
 
         // Reached only with AllowOtherEnvironment when the environments differ. Such a push is
-        // never recorded in the tracking file (#2020).
+        // never recorded in the tracking file (#2020): its pending writes are neither reconciled
+        // nor changed, and local files are compared with the recorded environment's baseline.
         var otherEnvironment = !UrlsEqual(tracking.EnvironmentUrl, options.CurrentEnvironmentUrl);
+        var record = !otherEnvironment;
 
         var skipped = new List<SkippedResource>();
         var errors = new List<ErrorResource>();
-        var pendingUpload = new List<(string Name, TrackedResource Tracked, string AbsolutePath, string Content)>();
+        var conflicts = new List<ConflictResource>();
+        var candidates = new List<UploadItem>();
+        var toReconcile = new List<UploadItem>();
 
-        // Phase 1: detect local modifications (hash compare). Build the set of upload candidates.
+        // The entries as they will be written back. Only used for a push to the recorded environment.
+        var current = new Dictionary<string, TrackedResource>(tracking.Resources, StringComparer.OrdinalIgnoreCase);
+        var trackingChanged = false;
+
+        // Phase 1: read each local file once. The hash recorded, the text sent and the text compared with
+        // the server all come from these bytes, so an edit made while the push runs is never recorded as sent.
         foreach (var (name, entry) in tracking.Resources)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -345,28 +396,149 @@ public class WebResourceSyncService : IWebResourceSyncService
                 continue;
             }
 
-            var localHash = await WebResourceTrackingFile.ComputeHashAsync(absolutePath, cancellationToken);
-            if (string.Equals(localHash, entry.Hash, StringComparison.OrdinalIgnoreCase))
+            var local = await LocalSnapshot.ReadAsync(absolutePath, cancellationToken);
+            var item = new UploadItem(name, entry, absolutePath, local);
+
+            if (record && entry.Pending is not null)
+            {
+                // An earlier push is not confirmed: settle it before the unchanged check, even with
+                // --overwrite-conflicts, so nothing is sent on the strength of an unverified baseline.
+                toReconcile.Add(item);
+                continue;
+            }
+
+            if (HashEqual(local.FileHash, entry.Hash))
             {
                 skipped.Add(new SkippedResource(name, "unchanged"));
                 continue;
             }
 
-            var content = await File.ReadAllTextAsync(absolutePath, cancellationToken);
-            pendingUpload.Add((name, entry, absolutePath, content));
+            candidates.Add(item);
+        }
+
+        // Phase 1b: reconcile unconfirmed pushes with the server draft (recorded environment only).
+        // A dry run reconciles in memory only.
+        if (toReconcile.Count > 0)
+        {
+            progress?.ReportStatus($"Checking {toReconcile.Count} unconfirmed earlier upload(s) against the server...");
+            var drafts = await ReadDraftsAsync(toReconcile, cancellationToken);
+
+            foreach (var item in toReconcile)
+            {
+                var entry = item.Tracked;
+                var pending = entry.Pending!;
+                var read = drafts[item.Name];
+
+                if (read.Failure is { } failure)
+                {
+                    errors.Add(new ErrorResource(item.Name,
+                        $"An earlier upload of this resource is not confirmed and its draft could not be read to check it: {failure.Message} " +
+                        "Nothing was uploaded for it; run the push again."));
+                    continue;
+                }
+
+                if (read.Content is null)
+                {
+                    // Absent: neither the earlier upload nor a new one can be confirmed. --overwrite-conflicts
+                    // only overwrites a resource that exists.
+                    conflicts.Add(new ConflictResource(item.Name, entry.ModifiedOn, null));
+                    continue;
+                }
+
+                if (read.Content.Content is not { } draftText)
+                {
+                    errors.Add(new ErrorResource(item.Name,
+                        "An earlier upload of this resource is not confirmed and Dataverse returned its draft without the content. " +
+                        "Nothing was uploaded for it; run the push again."));
+                    continue;
+                }
+
+                var draftHash = ContentHash(draftText);
+                var draftHoldsLocal = HashEqual(draftHash, item.Local.ContentHash);
+                var draftHoldsSent = HashEqual(draftHash, pending.ContentHash);
+
+                if (draftHoldsLocal || draftHoldsSent)
+                {
+                    // The draft's text and its modified time come from the same read, so together they are a
+                    // baseline: the content is known to be on the server as of that time.
+                    if (read.Content.ModifiedOn is not { } draftModifiedOn)
+                    {
+                        errors.Add(new ErrorResource(item.Name,
+                            "An earlier upload of this resource is not confirmed: its draft was returned without a modified time, " +
+                            "so no baseline can be recorded. Nothing was uploaded for it; run the push again."));
+                        continue;
+                    }
+
+                    var verified = entry with
+                    {
+                        // The local file is already on the server: adopt it. Otherwise the earlier upload landed.
+                        Hash = draftHoldsLocal ? item.Local.FileHash : pending.FileHash,
+                        ModifiedOn = draftModifiedOn,
+                        ContentHash = draftHash,
+                        Pending = null,
+                    };
+                    current[item.Name] = verified;
+                    trackingChanged = true;
+
+                    if (HashEqual(item.Local.FileHash, verified.Hash))
+                    {
+                        skipped.Add(new SkippedResource(item.Name, "unchanged"));
+                    }
+                    else
+                    {
+                        candidates.Add(item with { Tracked = verified });
+                    }
+                    continue;
+                }
+
+                if (entry.ContentHash is { } baselineContentHash
+                    && HashEqual(draftHash, baselineContentHash)
+                    && entry.ModifiedOn is not null && read.Content.ModifiedOn is not null
+                    && ModifiedOnEqual(read.Content.ModifiedOn, entry.ModifiedOn))
+                {
+                    // The draft still holds the baseline's text with the baseline's modified time, so nothing has been
+                    // written since the baseline: the earlier upload did not land. Back to the baseline; the normal
+                    // checks follow. A matching time alone is not enough: another write can carry the same time,
+                    // and without a recorded baseline text (older entries) the baseline cannot be proven.
+                    var restored = entry with { Pending = null };
+                    current[item.Name] = restored;
+                    trackingChanged = true;
+
+                    if (HashEqual(item.Local.FileHash, restored.Hash))
+                    {
+                        skipped.Add(new SkippedResource(item.Name, "unchanged"));
+                    }
+                    else
+                    {
+                        candidates.Add(item with { Tracked = restored });
+                    }
+                    continue;
+                }
+
+                if (options.OverwriteConflicts && read.Content.ModifiedOn is not null)
+                {
+                    // The draft exists, was read with its text and an actual modified time, and holds something
+                    // else; overwriting it is what the option asks for. A draft without a modified time is not a
+                    // known state to overwrite, so it stays a conflict (as an absent resource does).
+                    candidates.Add(item);
+                    continue;
+                }
+
+                conflicts.Add(new ConflictResource(item.Name, entry.ModifiedOn, read.Content.ModifiedOn));
+            }
         }
 
         // Phase 2: server modifiedOn check (parallel, R2). Per-item failures are recorded so a
         // single transient error does not abort the whole push (D4 — wrap, don't propagate raw).
-        progress?.ReportStatus($"Checking {pendingUpload.Count} resource(s) for server conflicts...");
-        var conflicts = new List<ConflictResource>();
-        if (!options.OverwriteConflicts && pendingUpload.Count > 0)
+        progress?.ReportStatus($"Checking {candidates.Count} resource(s) for server conflicts...");
+        if (!options.OverwriteConflicts && candidates.Count > 0)
         {
             using var conflictSemaphore = new SemaphoreSlim(DefaultUploadParallelism);
-            var serverModifiedOnByName = new Dictionary<string, DateTime?>();
+            var serverModifiedOnByName = new Dictionary<string, DateTime?>(StringComparer.OrdinalIgnoreCase);
+            var fetchErrored = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var fetchLock = new object();
 
-            async Task FetchOneAsync((string Name, TrackedResource Tracked, string AbsolutePath, string Content) item)
+            async Task FetchOneAsync(UploadItem item)
             {
                 await conflictSemaphore.WaitAsync(cancellationToken);
                 try
@@ -383,6 +555,7 @@ public class WebResourceSyncService : IWebResourceSyncService
                     lock (fetchLock)
                     {
                         errors.Add(new ErrorResource(item.Name, ex.Message));
+                        fetchErrored.Add(item.Name);
                     }
                 }
                 finally
@@ -391,13 +564,12 @@ public class WebResourceSyncService : IWebResourceSyncService
                 }
             }
 
-            await Task.WhenAll(pendingUpload.Select(FetchOneAsync));
+            await Task.WhenAll(candidates.Select(FetchOneAsync));
 
             // Drop items whose conflict-check errored: don't upload without a baseline.
-            var erroredNames = errors.Select(e => e.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            pendingUpload = pendingUpload.Where(u => !erroredNames.Contains(u.Name)).ToList();
+            candidates = candidates.Where(u => !fetchErrored.Contains(u.Name)).ToList();
 
-            foreach (var item in pendingUpload)
+            foreach (var item in candidates)
             {
                 if (serverModifiedOnByName.TryGetValue(item.Name, out var serverModified)
                     && !ModifiedOnEqual(serverModified, item.Tracked.ModifiedOn))
@@ -405,24 +577,29 @@ public class WebResourceSyncService : IWebResourceSyncService
                     conflicts.Add(new ConflictResource(item.Name, item.Tracked.ModifiedOn, serverModified));
                 }
             }
+        }
 
-            if (conflicts.Count > 0)
+        if (conflicts.Count > 0)
+        {
+            // All-or-nothing: do not push when conflicts exist. What reconciliation established is still kept.
+            if (record && !options.DryRun && trackingChanged)
             {
-                // All-or-nothing: do not push when conflicts exist.
-                return new PushResult(
-                    Pushed: [],
-                    Conflicts: conflicts,
-                    Skipped: skipped,
-                    Errors: errors,
-                    DryRun: options.DryRun,
-                    PublishedCount: 0,
-                    OtherEnvironment: otherEnvironment);
+                await WriteTrackingAsync(rootAbsolute, tracking, current, cancellationToken);
             }
+
+            return new PushResult(
+                Pushed: [],
+                Conflicts: conflicts,
+                Skipped: skipped,
+                Errors: errors,
+                DryRun: options.DryRun,
+                PublishedCount: 0,
+                OtherEnvironment: otherEnvironment);
         }
 
         if (options.DryRun)
         {
-            var pushedDryRun = pendingUpload.Select(u => new PushedResource(u.Name, u.Tracked.LocalPath)).ToList();
+            var pushedDryRun = candidates.Select(u => new PushedResource(u.Name, u.Tracked.LocalPath)).ToList();
             progress?.ReportComplete($"Dry run: would push {pushedDryRun.Count} resource(s) ({skipped.Count} skipped)");
             return new PushResult(
                 Pushed: pushedDryRun,
@@ -434,140 +611,156 @@ public class WebResourceSyncService : IWebResourceSyncService
                 OtherEnvironment: otherEnvironment);
         }
 
+        // Record every upload as pending before anything is sent. If the push stops after a write has reached
+        // the server (an error, a cancellation, a crash, or a read-back that fails), the next push finds the
+        // pending write and checks it against the server draft before sending anything for that resource.
+        // Hash and ModifiedOn stay at the last verified baseline until the read-back confirms the upload.
+        if (record && candidates.Count > 0)
+        {
+            foreach (var item in candidates)
+            {
+                current[item.Name] = item.Tracked with { Pending = new PendingWrite(item.Local.FileHash, item.Local.ContentHash) };
+            }
+            await WriteTrackingAsync(rootAbsolute, tracking, current, cancellationToken);
+            trackingChanged = false;
+        }
+        else if (record && trackingChanged)
+        {
+            await WriteTrackingAsync(rootAbsolute, tracking, current, cancellationToken);
+            trackingChanged = false;
+        }
+
         // Phase 3: parallel uploads (R2). Per-item exceptions are recorded so partial successes
-        // still flow into the tracking refresh below — otherwise tracking goes stale and the
-        // next push to the same environment falsely flags successful uploads as conflicts.
-        progress?.ReportStatus($"Uploading {pendingUpload.Count} resource(s)...");
+        // still flow into the read-back below.
+        progress?.ReportStatus($"Uploading {candidates.Count} resource(s)...");
         var pushed = new List<PushedResource>();
-        var uploadedIds = new List<Guid>();
-        var uploadedHashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var uploadedKeys = new Dictionary<string, (string Name, TrackedResource Tracked)>(StringComparer.OrdinalIgnoreCase);
+        var uploaded = new List<UploadItem>();
         var uploadCompleted = 0;
         var uploadLock = new object();
-
-        using var uploadSemaphore = new SemaphoreSlim(DefaultUploadParallelism);
-
-        async Task UploadOneAsync((string Name, TrackedResource Tracked, string AbsolutePath, string Content) item)
-        {
-            await uploadSemaphore.WaitAsync(cancellationToken);
-            try
-            {
-                await _webResourceService.UpdateContentAsync(item.Tracked.Id, item.Content, cancellationToken);
-                var newHash = await WebResourceTrackingFile.ComputeHashAsync(item.AbsolutePath, cancellationToken);
-                lock (uploadLock)
-                {
-                    pushed.Add(new PushedResource(item.Name, item.Tracked.LocalPath));
-                    uploadedIds.Add(item.Tracked.Id);
-                    uploadedHashes[item.Name] = newHash;
-                    uploadedKeys[item.Name] = (item.Name, item.Tracked);
-                    var done = Interlocked.Increment(ref uploadCompleted);
-                    progress?.ReportProgress(done, pendingUpload.Count, item.Name);
-                }
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                _logger.LogWarning(ex, "Failed to upload web resource {Name}", item.Name);
-                lock (uploadLock)
-                {
-                    errors.Add(new ErrorResource(item.Name, ex.Message));
-                }
-            }
-            finally
-            {
-                uploadSemaphore.Release();
-            }
-        }
-
-        await Task.WhenAll(pendingUpload.Select(UploadOneAsync));
-
         var publishedCount = 0;
-        if (options.Publish && uploadedIds.Count > 0)
-        {
-            progress?.ReportStatus($"Publishing {uploadedIds.Count} resource(s)...");
-            try
-            {
-                publishedCount = await _webResourceService.PublishAsync(uploadedIds, cancellationToken);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                // Record but do not throw — successful uploads still need tracking refresh.
-                _logger.LogWarning(ex, "Publish failed for {Count} uploaded web resource(s)", uploadedIds.Count);
-                errors.Add(new ErrorResource("(publish)", ex.Message));
-            }
-        }
 
-        // Phase 4: refresh tracking — re-query modifiedOn for uploaded resources, swap in new
-        // hashes. Per-item refresh failures fall back to the prior tracked modifiedOn so the
-        // tracking file at least stays consistent with what we sent.
-        //
-        // Only a push to the environment the tracking file records is recorded (#2020). The file
-        // holds one baseline, for that environment: writing another environment's modifiedOn and
-        // the new hashes into it would make the next push to the recorded environment skip files
-        // it never received and report conflicts that do not exist, and the next pull treat edits
-        // as already pulled. After a push to another environment the file is left exactly as it
-        // was, so every later push or pull compares with what the recorded environment had.
-        if (uploadedIds.Count > 0 && otherEnvironment)
+        try
         {
-            _logger.LogDebug(
-                "Pushed {Count} web resource(s) to an environment other than the one the tracking file records; the tracking file is not updated",
-                uploadedIds.Count);
-        }
-        else if (uploadedIds.Count > 0)
-        {
-            using var refreshSemaphore = new SemaphoreSlim(DefaultUploadParallelism);
-            var refreshedModifiedOn = new Dictionary<string, DateTime?>();
-            var refreshLock = new object();
-
-            async Task RefreshOneAsync(KeyValuePair<string, (string Name, TrackedResource Tracked)> kv)
+            using (var uploadSemaphore = new SemaphoreSlim(DefaultUploadParallelism))
             {
-                await refreshSemaphore.WaitAsync(cancellationToken);
+                async Task UploadOneAsync(UploadItem item)
+                {
+                    await uploadSemaphore.WaitAsync(cancellationToken);
+                    try
+                    {
+                        await _webResourceService.UpdateContentAsync(item.Tracked.Id, item.Local.Content, cancellationToken);
+                        lock (uploadLock)
+                        {
+                            pushed.Add(new PushedResource(item.Name, item.Tracked.LocalPath));
+                            uploaded.Add(item);
+                            var done = Interlocked.Increment(ref uploadCompleted);
+                            progress?.ReportProgress(done, candidates.Count, item.Name);
+                        }
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        // Whether the write reached the server is unknown; its pending entry stays for the next push.
+                        _logger.LogWarning(ex, "Failed to upload web resource {Name}", item.Name);
+                        lock (uploadLock)
+                        {
+                            errors.Add(new ErrorResource(item.Name, ex.Message));
+                        }
+                    }
+                    finally
+                    {
+                        uploadSemaphore.Release();
+                    }
+                }
+
+                await Task.WhenAll(candidates.Select(UploadOneAsync));
+            }
+
+            var uploadedIds = uploaded.Select(u => u.Tracked.Id).ToList();
+            if (options.Publish && uploadedIds.Count > 0)
+            {
+                progress?.ReportStatus($"Publishing {uploadedIds.Count} resource(s)...");
                 try
                 {
-                    var modified = await _webResourceService.GetModifiedOnAsync(kv.Value.Tracked.Id, cancellationToken);
-                    lock (refreshLock)
-                    {
-                        refreshedModifiedOn[kv.Key] = modified;
-                    }
+                    publishedCount = await _webResourceService.PublishAsync(uploadedIds, cancellationToken);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    _logger.LogWarning(ex, "Failed to refresh modifiedOn for {Name}", kv.Key);
-                    lock (refreshLock)
+                    // Record but do not throw — successful uploads still need their read-back.
+                    _logger.LogWarning(ex, "Publish failed for {Count} uploaded web resource(s)", uploadedIds.Count);
+                    errors.Add(new ErrorResource("(publish)", ex.Message));
+                }
+            }
+
+            // Phase 4: confirm each upload by reading the draft back. Only a draft that holds the text sent, with a
+            // modified time from the same read, becomes the new baseline; anything else stays pending.
+            //
+            // Only a push to the environment the tracking file records is recorded (#2020). The file
+            // holds one baseline, for that environment: writing another environment's modifiedOn and
+            // the new hashes into it would make the next push to the recorded environment skip files
+            // it never received and report conflicts that do not exist, and the next pull treat edits
+            // as already pulled. After a push to another environment the file is left exactly as it
+            // was, so every later push or pull compares with what the recorded environment had.
+            if (uploaded.Count > 0 && otherEnvironment)
+            {
+                _logger.LogDebug(
+                    "Pushed {Count} web resource(s) to an environment other than the one the tracking file records; the tracking file is not updated",
+                    uploaded.Count);
+            }
+            else if (uploaded.Count > 0)
+            {
+                progress?.ReportStatus($"Confirming {uploaded.Count} upload(s)...");
+                var drafts = await ReadDraftsAsync(uploaded, cancellationToken);
+                foreach (var item in uploaded)
+                {
+                    var read = drafts[item.Name];
+                    if (read.Failure is null
+                        && read.Content is { Content: { } draftText, ModifiedOn: { } draftModifiedOn }
+                        && HashEqual(ContentHash(draftText), item.Local.ContentHash))
                     {
-                        errors.Add(new ErrorResource(kv.Key, ex.Message));
+                        current[item.Name] = item.Tracked with
+                        {
+                            Hash = item.Local.FileHash,
+                            ModifiedOn = draftModifiedOn,
+                            ContentHash = item.Local.ContentHash,
+                            Pending = null,
+                        };
+                        trackingChanged = true;
+                    }
+                    else
+                    {
+                        errors.Add(new ErrorResource(item.Name, UnconfirmedUploadMessage(read)));
                     }
                 }
-                finally
-                {
-                    refreshSemaphore.Release();
-                }
             }
-
-            await Task.WhenAll(uploadedKeys.Select(RefreshOneAsync));
-
+        }
+        catch (Exception ex) when (record && trackingChanged)
+        {
+            // A cancellation or failure after some uploads were confirmed: keep what was confirmed. The pending
+            // entries written before the uploads are already on disk, so nothing else is lost if this fails too.
             try
             {
-                var updatedResources = new Dictionary<string, TrackedResource>(tracking.Resources, StringComparer.OrdinalIgnoreCase);
-                foreach (var (name, (_, tracked)) in uploadedKeys)
-                {
-                    var newHash = uploadedHashes[name];
-                    refreshedModifiedOn.TryGetValue(name, out var newModified);
-                    updatedResources[name] = tracked with
-                    {
-                        Hash = newHash,
-                        ModifiedOn = newModified ?? tracked.ModifiedOn,
-                    };
-                }
-
-                var updatedTracking = tracking with { Resources = updatedResources };
-                await WebResourceTrackingFile.WriteAsync(rootAbsolute, updatedTracking, cancellationToken);
+                await WriteTrackingAsync(rootAbsolute, tracking, current, CancellationToken.None);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception writeEx)
             {
-                // Tracking write failed after successful uploads — surface as a structured error.
+                _logger.LogWarning(writeEx, "Could not record confirmed uploads after the push stopped: {Message}", ex.Message);
+            }
+            throw;
+        }
+
+        if (record && trackingChanged)
+        {
+            try
+            {
+                await WriteTrackingAsync(rootAbsolute, tracking, current, CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                // Tracking write failed after uploads — surface as a structured error. The uploads stay recorded
+                // as pending (written before they were sent), so the next push reconciles them.
                 throw new PpdsException(
                     ErrorCodes.Operation.PartialFailure,
-                    $"Uploaded {pushed.Count} resource(s) but failed to update the local tracking file. The next push may falsely detect a conflict; re-run 'ppds webresources pull' to recover.",
+                    $"Uploaded {pushed.Count} resource(s) but failed to update the local tracking file. The uploads remain recorded as pending; the next push checks them against the server before sending anything for them.",
                     ex);
             }
         }
@@ -582,6 +775,106 @@ public class WebResourceSyncService : IWebResourceSyncService
             PublishedCount: publishedCount,
             OtherEnvironment: otherEnvironment);
     }
+
+    /// <summary>
+    /// Refuses a pull that would mix environments in one tracking file: a folder tracked for another environment,
+    /// or tracked entries whose environment is not recorded. Every such pull is refused, including a filtered or
+    /// forced one, before any server call or write. A folder without a tracking file (or with an empty one that
+    /// records no environment) is not refused: as before, existing files are skipped unless --force is given.
+    /// </summary>
+    private static void EnsurePullMatchesTrackedEnvironment(WebResourceTrackingFile? tracking, PullOptions options)
+    {
+        if (tracking is null)
+        {
+            return;
+        }
+
+        if (string.IsNullOrEmpty(tracking.EnvironmentUrl))
+        {
+            if (tracking.Resources.Count == 0)
+            {
+                return;
+            }
+
+            throw new PpdsException(
+                ErrorCodes.Connection.InvalidEnvironmentUrl,
+                $"Pull refused: the tracking file in '{options.Folder}' records {tracking.Resources.Count} resource(s) but not the environment they were pulled from, " +
+                $"so their baselines cannot be told apart from those of '{options.EnvironmentUrl}'. Pull into a new folder. Nothing was downloaded or changed.");
+        }
+
+        if (!UrlsEqual(tracking.EnvironmentUrl, options.EnvironmentUrl))
+        {
+            throw new PpdsException(
+                ErrorCodes.Connection.InvalidEnvironmentUrl,
+                $"Pull refused: connected to '{options.EnvironmentUrl}' but the folder '{options.Folder}' was pulled from '{tracking.EnvironmentUrl}'. " +
+                $"A pull from another environment, filtered or forced or not, would record that environment's files and times as those of '{tracking.EnvironmentUrl}'. " +
+                $"Connect to '{tracking.EnvironmentUrl}', or pull into a new folder. Nothing was downloaded or changed.");
+        }
+    }
+
+    /// <summary>Reads the draft of each item in parallel; a failed read is returned, not thrown (cancellation is).</summary>
+    private async Task<Dictionary<string, DraftRead>> ReadDraftsAsync(IReadOnlyList<UploadItem> items, CancellationToken cancellationToken)
+    {
+        var results = new Dictionary<string, DraftRead>(StringComparer.OrdinalIgnoreCase);
+        var gate = new object();
+        using var semaphore = new SemaphoreSlim(DefaultUploadParallelism);
+
+        async Task ReadOneAsync(UploadItem item)
+        {
+            await semaphore.WaitAsync(cancellationToken);
+            try
+            {
+                var content = await _webResourceService.GetContentAsync(item.Tracked.Id, published: false, cancellationToken);
+                lock (gate)
+                {
+                    results[item.Name] = new DraftRead(content, null);
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "Failed to read the draft of web resource {Name}", item.Name);
+                lock (gate)
+                {
+                    results[item.Name] = new DraftRead(null, ex);
+                }
+            }
+            finally
+            {
+                semaphore.Release();
+            }
+        }
+
+        await Task.WhenAll(items.Select(ReadOneAsync));
+        return results;
+    }
+
+    private static string UnconfirmedUploadMessage(DraftRead read)
+    {
+        var reason = read switch
+        {
+            { Failure: { } failure } => $"reading the draft back failed: {failure.Message}",
+            { Content: null } => "the resource was not found when its draft was read back",
+            { Content.Content: null } => "Dataverse returned the draft without its content",
+            { Content.ModifiedOn: null } => "the draft was returned without a modified time",
+            _ => "the draft read back does not hold the text that was sent (it may have been changed since)",
+        };
+        return $"Uploaded, but not confirmed: {reason}. The upload is recorded as pending; the next push checks it against the server before sending anything for this resource.";
+    }
+
+    private static Task WriteTrackingAsync(
+        string rootAbsolute,
+        WebResourceTrackingFile tracking,
+        Dictionary<string, TrackedResource> resources,
+        CancellationToken cancellationToken)
+        => WebResourceTrackingFile.WriteAsync(
+            rootAbsolute,
+            tracking with { Resources = new Dictionary<string, TrackedResource>(resources, StringComparer.OrdinalIgnoreCase) },
+            cancellationToken);
+
+    /// <summary>SHA256 of the UTF-8 encoding of a text, as sent by <see cref="IWebResourceService.UpdateContentAsync(Guid, string, CancellationToken)"/>.</summary>
+    private static string ContentHash(string text) => WebResourceTrackingFile.ComputeHash(Encoding.UTF8.GetBytes(text));
+
+    private static bool HashEqual(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
     private static bool IsTextType(int code) => code is 1 or 2 or 3 or 4 or 9 or 11 or 12;
 
@@ -663,4 +956,32 @@ public class WebResourceSyncService : IWebResourceSyncService
         // forms are rejected upstream by IsUnsafeResourceName.
         return name.TrimStart('/', '\\');
     }
+
+    /// <summary>A local file read once: the hash of its bytes and the text decoded from those same bytes.</summary>
+    private sealed record LocalSnapshot(string FileHash, string Content, string ContentHash)
+    {
+        public static async Task<LocalSnapshot> ReadAsync(string path, CancellationToken cancellationToken)
+        {
+            var bytes = await File.ReadAllBytesAsync(path, cancellationToken);
+
+            // Decoded as File.ReadAllText decodes: UTF-8 unless a byte-order mark names another encoding, the mark
+            // dropped and invalid bytes replaced. The text can therefore differ from the bytes, hence two hashes.
+            string content;
+            using (var reader = new StreamReader(new MemoryStream(bytes, writable: false), Encoding.UTF8, detectEncodingFromByteOrderMarks: true))
+            {
+                content = reader.ReadToEnd();
+            }
+
+            return new LocalSnapshot(WebResourceTrackingFile.ComputeHash(bytes), content, WebResourceSyncService.ContentHash(content));
+        }
+    }
+
+    private sealed record UploadItem(string Name, TrackedResource Tracked, string AbsolutePath, LocalSnapshot Local);
+
+    /// <summary>
+    /// One draft read: <see cref="Failure"/> set when the read failed; otherwise <see cref="Content"/> is null only when
+    /// the resource is absent, and its <see cref="WebResourceContent.Content"/> is null when the text was unavailable
+    /// ("" is valid empty text).
+    /// </summary>
+    private sealed record DraftRead(WebResourceContent? Content, Exception? Failure);
 }
