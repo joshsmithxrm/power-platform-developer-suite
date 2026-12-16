@@ -126,6 +126,11 @@ namespace PPDS.Migration.Import
         // outcome here before notifying, so an interrupted import still reports it. Null outside the importer.
         internal RelationshipTally? RelationshipOutcomes { get; set; }
 
+        // Set by TieredImporter, one per import. The deferred phase records each confirmed update and each
+        // unresolved lookup it finds with ContinueOnError, so an interrupted import still reports them. Null
+        // outside the importer.
+        internal DeferredTally? DeferredOutcomes { get; set; }
+
         /// <summary>
         /// Gets or sets the warning collector shared across the import pipeline.
         /// Phase processors write non-fatal warnings here (e.g., skipped role mappings)

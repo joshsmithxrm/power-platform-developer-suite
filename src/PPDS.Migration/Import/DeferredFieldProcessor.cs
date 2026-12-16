@@ -134,7 +134,7 @@ namespace PPDS.Migration.Import
                         }
                         else
                         {
-                            unresolvedErrors.Add(new MigrationError
+                            var unresolvedError = new MigrationError
                             {
                                 Phase = MigrationPhase.ProcessingDeferredFields,
                                 EntityLogicalName = entityName,
@@ -145,7 +145,15 @@ namespace PPDS.Migration.Import
                                           "entity-phase write. " +
                                           "To leave unresolved lookups unset instead, enable SkipUnresolvedLookups " +
                                           "(--skip-unresolved-lookups)."
-                            });
+                            };
+                            unresolvedErrors.Add(unresolvedError);
+
+                            // Recorded once, where it is found, so an import interrupted later in this phase still
+                            // reports it. A strict run stops below and reports it through its exception instead.
+                            if (context.Options.ContinueOnError)
+                            {
+                                context.DeferredOutcomes?.AddUnresolved(unresolvedError);
+                            }
 
                             // The record fails: no deferred update is sent for it.
                             continue;
@@ -267,6 +275,8 @@ namespace PPDS.Migration.Import
                 Message = $"Updating deferred fields: {fieldList}"
             });
 
+            // A bulk call's outcomes are confirmed when it returns. The fallback counts each of its own
+            // updates as it settles, and its result is never passed here, so nothing is counted twice.
             var result = await _prober.ExecuteWithProbeAsync(
                 entityName,
                 updates,
@@ -275,6 +285,11 @@ namespace PPDS.Migration.Import
                 null, // clientOptions
                 async (_, recs) => await ExecuteIndividualUpdatesAsync(entityName, recs.ToList(), fieldList, context, cancellationToken).ConfigureAwait(false),
                 progressAdapter,
+                bulkResultReturned: returned =>
+                {
+                    context.DeferredOutcomes?.AddUpdated(returned.SuccessCount);
+                    context.DeferredOutcomes?.AddRejected(returned.FailureCount);
+                },
                 cancellationToken).ConfigureAwait(false);
 
             return (result.SuccessCount, result.FailureCount);
@@ -310,12 +325,15 @@ namespace PPDS.Migration.Import
                     }
 
                     successCount++;
+                    // Confirmed before the next progress notice, so an interrupted import still reports it.
+                    context.DeferredOutcomes?.AddUpdated(1);
                 }
                 catch (Exception ex)
                 {
                     _logger?.LogDebug(ex, "Failed to update deferred fields for {Entity} record {RecordId}",
                         entityName, updates[i].Id);
                     failureCount++;
+                    context.DeferredOutcomes?.AddRejected(1);
                     errors.Add(new BulkOperationError
                     {
                         Index = i,

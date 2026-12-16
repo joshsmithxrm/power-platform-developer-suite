@@ -188,10 +188,11 @@ namespace PPDS.Migration.Import
 
             // context.Progress is the caller's reporter itself. Only the file, state-transition and
             // relationship notifications and Complete go through context.TrackedProgress, which records, by
-            // reference, what the observer throws. Receipts, Error and plugin restoration use the caller's
-            // reporter directly.
+            // reference, what the observer throws. Receipts, Error and the plugin restoration notice use the
+            // caller's reporter directly; the restoration notice's exception is recorded by reference too.
             var observers = new ObserverFailureTracker();
             var relationshipOutcomes = new RelationshipTally();
+            var deferredOutcomes = new DeferredTally();
 
             // Create shared import context for phase processors
             var context = new ImportContext(data, plan, options, idMappings, targetFieldMetadata, progress)
@@ -200,7 +201,8 @@ namespace PPDS.Migration.Import
                 Warnings = warnings,
                 WrittenRecords = new WrittenRecordSet(),
                 ObserverFailures = observers,
-                RelationshipOutcomes = relationshipOutcomes
+                RelationshipOutcomes = relationshipOutcomes,
+                DeferredOutcomes = deferredOutcomes
             };
 
             // Opening the report set can fail. Do it after validation and before changing the target.
@@ -211,12 +213,12 @@ namespace PPDS.Migration.Import
                 data, options, progress, cancellationToken).ConfigureAwait(false);
 
             // A completion callback may throw after cleanup. All exit paths must
-            // observe the same restoration attempt, including its warnings. The task yields this
-            // import's own report-write failure if the restoration notice hit one; only the success
-            // path raises it, after restoration, so a primary error or cancellation is never replaced.
-            Task<ImportOutputManager.WriteFailure?>? restoration = null;
-            Task<ImportOutputManager.WriteFailure?> RestoreOnceAsync() => restoration ??=
-                EnablePluginsAfterImportAsync(disabledPluginSteps, progress, warnings, options.OutputManager);
+            // observe the same restoration attempt, including its warnings. The task yields the
+            // cancellation or I/O failure the restoration notice threw, if any, after restoration ran.
+            // Only the success path raises it, so an earlier exception or cancellation is never replaced.
+            Task<ExceptionDispatchInfo?>? restoration = null;
+            Task<ExceptionDispatchInfo?> RestoreOnceAsync() => restoration ??=
+                EnablePluginsAfterImportAsync(disabledPluginSteps, progress, warnings, observers);
 
             // Retain completed phase outcomes if a later callback or checkpoint fails.
             var completedTiers = 0;
@@ -261,10 +263,23 @@ namespace PPDS.Migration.Import
                     relationships = relationshipOutcomes.Snapshot();
                 }
 
+                // Deferred updates confirmed before this import's own report write failure or a cancellation
+                // stopped the deferred phase keep their count, and the unresolved lookups it had already found
+                // (with ContinueOnError) keep their errors, once. The phase never returned, so ErrorCallback was
+                // not called for them and is not called now. Once the phase has returned, its own result and
+                // the rows already added are used instead. Any other failure keeps the phase's own outcome (#1945).
+                var deferred = deferredResult;
+                if (deferred == null && (streamFailed || exception is OperationCanceledException))
+                {
+                    deferred = deferredOutcomes.Snapshot();
+                    foreach (var error in deferred.Errors)
+                        errors.Add(error);
+                }
+
                 return BuildFailureResult(
                     completedTiers, entityResults, errors, warnings,
                     entityResults.Sum(r => r.SuccessCount), data.TotalRecordCount, stopwatch.Elapsed,
-                    deferredResult, relationships, exception, streamFailed, options, progress,
+                    deferred, relationships, exception, streamFailed, options, progress,
                     observerFailed);
             }
 
@@ -379,10 +394,13 @@ namespace PPDS.Migration.Import
                 // D5: re-enable plugins before building the result so any re-enable
                 // warnings (PluginStepReenableException → per-step warnings) are
                 // captured in ImportResult.Warnings.
-                // If the restoration notice failed to write this import's report, restoration still
-                // ran once; the same failure now takes the report handling below instead of Complete.
-                if (await RestoreOnceAsync().ConfigureAwait(false) is { } restorationReportFailure)
-                    ExceptionDispatchInfo.Throw(restorationReportFailure);
+                // If the restoration notice threw a cancellation or an I/O failure, restoration still ran
+                // once. With nothing earlier propagating, that same exception object is the first one and
+                // now takes its established handling below instead of Complete: a cancellation is rethrown
+                // after the partial receipt, this import's own report failure takes the report handling, and
+                // any other I/O failure takes the error handling (an observer failure after a file rejection).
+                if (await RestoreOnceAsync().ConfigureAwait(false) is { } restorationNoticeFailure)
+                    restorationNoticeFailure.Throw();
 
                 // Complete goes through the internal tracked reporter, so a failure there is recognized
                 // like any other observer failure after a file rejection.
@@ -585,36 +603,44 @@ namespace PPDS.Migration.Import
         }
 
         /// <summary>
-        /// Re-enables plugins that were disabled during import. Returns this import's own report-write
-        /// failure if the restoration notice threw one, after restoration has been attempted.
+        /// Re-enables plugins that were disabled during import, exactly once per call, even if the notice
+        /// before it throws. Returns the cancellation or I/O failure the restoration notice threw, if any,
+        /// after restoration has been attempted.
         /// </summary>
-        private async Task<ImportOutputManager.WriteFailure?> EnablePluginsAfterImportAsync(
+        private async Task<ExceptionDispatchInfo?> EnablePluginsAfterImportAsync(
             IReadOnlyList<Guid> disabledPluginSteps,
             IProgressReporter progress,
             IWarningCollector warnings,
-            ImportOutputManager? output)
+            ObserverFailureTracker observers)
         {
             if (disabledPluginSteps.Count == 0 || _pluginStepManager == null)
             {
                 return null;
             }
 
-            // A broken progress sink must not prevent restoration or hide the
-            // original cancellation or report failure. This import's own report-write
-            // failure is kept, not swallowed: the caller raises it after restoration
-            // unless a primary error or cancellation is already propagating.
-            ImportOutputManager.WriteFailure? reportFailure = null;
+            // A broken progress sink must not prevent restoration or hide the original cancellation,
+            // operation failure or report failure. A cancellation or I/O failure the notice throws (this
+            // import's own report-write failure, another report's, or any other IOException) is kept, not
+            // swallowed: the caller raises the same object after restoration unless an earlier exception or
+            // cancellation is already propagating. It is recorded by reference like the other progress
+            // notifications, so after a settled file rejection it is an observer failure, not an operation
+            // failure. Any other failure of the notice is dropped, as before.
+            ExceptionDispatchInfo? noticeFailure = null;
             try
             {
-                progress.Report(new ProgressEventArgs
+                observers.Observe(() => progress.Report(new ProgressEventArgs
                 {
                     Phase = MigrationPhase.Complete,
                     Message = $"Re-enabling {disabledPluginSteps.Count} plugin steps..."
-                });
+                }), ObserverSource.Progress);
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or System.IO.IOException)
+            {
+                noticeFailure = ExceptionDispatchInfo.Capture(ex);
             }
             catch (Exception ex)
             {
-                reportFailure = output?.IdentifyWriteFailure(ex);
+                _logger?.LogDebug(ex, "Progress observer failed on the plugin re-enable notice");
             }
 
             try
@@ -664,7 +690,7 @@ namespace PPDS.Migration.Import
                 });
             }
 
-            return reportFailure;
+            return noticeFailure;
         }
 
         /// <summary>
@@ -916,7 +942,38 @@ namespace PPDS.Migration.Import
                 Errors = errors.ToArray()
             });
 
+            // Complete is the last notification. The observer can break this import's own report there and
+            // swallow the failure, after Complete has already seen Success = true. The returned result is
+            // authoritative: it fails with one REPORT_INCOMPLETE. Complete is not called again, no error row
+            // is added and the counts are unchanged.
+            MarkReportIncomplete(result, warnings, options);
             return result;
+        }
+
+        /// <summary>
+        /// When this import's own report manager (<see cref="ImportOptions.OutputManager"/>, either stream)
+        /// has failed, marks <paramref name="result"/> failed and adds one REPORT_INCOMPLETE warning.
+        /// Idempotent; never adds an error row or changes a count. Another manager's failure or an unrelated
+        /// exception is not seen here.
+        /// </summary>
+        private static void MarkReportIncomplete(ImportResult result, IWarningCollector warnings, ImportOptions options)
+        {
+            if (options.OutputManager?.HasStreamFailure != true)
+                return;
+
+            result.Success = false;
+            if (result.Warnings.Any(w => w.Code == "REPORT_INCOMPLETE"))
+                return;
+
+            if (!warnings.GetWarnings().Any(w => w.Code == "REPORT_INCOMPLETE"))
+            {
+                warnings.AddWarning(new ImportWarning
+                {
+                    Code = "REPORT_INCOMPLETE",
+                    Message = ImportOutputManager.IncompleteMessage
+                });
+            }
+            result.Warnings = warnings.GetWarnings();
         }
 
         /// <summary>
@@ -970,21 +1027,9 @@ namespace PPDS.Migration.Import
                 Warnings = warnings.GetWarnings()
             };
 
-            void CaptureReportFailure()
-            {
-                if (options.OutputManager?.HasStreamFailure == true &&
-                    !result.Warnings.Any(w => w.Code == "REPORT_INCOMPLETE"))
-                {
-                    warnings.AddWarning(new ImportWarning
-                    {
-                        Code = "REPORT_INCOMPLETE",
-                        Message = ImportOutputManager.IncompleteMessage
-                    });
-                    result.Warnings = warnings.GetWarnings();
-                }
-            }
-
-            CaptureReportFailure();
+            // This import's report health is checked after every notification and before every return, so a
+            // failure an observer or callback swallowed is still reported, once.
+            MarkReportIncomplete(result, warnings, options);
             if (ex is OperationCanceledException)
                 return result;
 
@@ -992,7 +1037,7 @@ namespace PPDS.Migration.Import
             // A throwing ErrorCallback still propagates to the SDK caller.
             TryNotify(() => progress.Error(ex, "Import failed"));
             // The reporter can break a report stream while being told of the failure.
-            CaptureReportFailure();
+            MarkReportIncomplete(result, warnings, options);
             if (streamFailed || observerFailed)
                 return result;
 
@@ -1011,11 +1056,13 @@ namespace PPDS.Migration.Import
             catch
             {
                 // A strict stop can encounter its first stream failure while reporting the stop.
-                CaptureReportFailure();
+                MarkReportIncomplete(result, warnings, options);
                 TryNotify(() => (progress as IProgress<ImportResult>)?.Report(result));
                 throw;
             }
 
+            // The callback can break this import's report and swallow the failure. The row stays as it is.
+            MarkReportIncomplete(result, warnings, options);
             return result;
         }
 

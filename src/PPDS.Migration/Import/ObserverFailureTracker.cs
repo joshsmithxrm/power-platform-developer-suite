@@ -21,8 +21,8 @@ namespace PPDS.Migration.Import
     /// <summary>
     /// Records, for one import, the exceptions thrown by its observers: the progress reporter's
     /// notifications from the file, state-transition and relationship phases (through
-    /// <see cref="ImportContext.TrackedProgress"/>), its completion callback, the progress log after the
-    /// file phase and the file phase's error callback. <see cref="ImportContext.Progress"/> stays the
+    /// <see cref="ImportContext.TrackedProgress"/>), its completion callback, the plugin re-enable notice, the
+    /// progress log after the file phase and the file phase's error callback. <see cref="ImportContext.Progress"/> stays the
     /// caller's own reporter. The same exception object always propagates; recording happens in an exception
     /// filter, so nothing is caught or wrapped. The importer matches an exception by reference, never by
     /// its type or message, to tell an observer failure after a settled file rejection from an actual

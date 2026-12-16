@@ -1815,6 +1815,718 @@ public class TieredImporterTests
         Assert.Equal(prior + (failure == CallbackFailure.ThisReportsErrorStream ? 0 : 1), output.ErrorCount);
     }
 
+    // ---- #2218 review: report health after the last notification ----
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OwnReportFailure_SwallowedInComplete_FailsTheReturnedResultOnce(bool errorStream)
+    {
+        var import = CreateLaterPhaseImport(precedingRow: false, rejectFile: false);
+        using var root = new TemporaryReportDirectory();
+        using var output = BreakableReport(root.Path);
+        var logged = new List<MigrationError>();
+        var options = RejectedFileOptions(continueOnError: true, output, logged);
+        options.RespectDisablePluginsSetting = true;
+        var broken = new ReportBreak();
+        MigrationResult? completion = null;
+        var progress = new Mock<IProgressReporter>();
+        progress.Setup(p => p.Complete(It.IsAny<MigrationResult>())).Callback<MigrationResult>(m =>
+        {
+            completion = m;
+            // The observer breaks this import's report and swallows the failure.
+            try { broken.Throw(output, errorStream); }
+            catch (IOException) { }
+        });
+        var outcome = Observe(progress);
+
+        var result = await RunLaterPhaseImport(import, options, progress);
+
+        Assert.Equal(1, broken.Attempts);
+        progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Once);
+        // Complete already saw a success. The returned result is authoritative.
+        Assert.True(Assert.IsType<MigrationResult>(completion).Success);
+        Assert.Empty(outcome.Reported);
+        Assert.Null(outcome.Receipt);
+        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(import.PluginSteps, CancellationToken.None), Times.Once);
+        Assert.False(result.Success);
+        Assert.Single(result.Warnings, w => w.Code == "REPORT_INCOMPLETE");
+        Assert.Equal(1, result.TiersProcessed);
+        Assert.Equal(1 + LaterTransitions, result.RecordsImported);
+        Assert.Equal(1, result.RelationshipsProcessed);
+        Assert.Equal(0, result.RelationshipsFailed);
+        Assert.Empty(result.Errors);
+        Assert.Empty(logged);
+        Assert.Equal(0, output.ErrorCount);
+        await Assert.ThrowsAnyAsync<IOException>(() => output.WriteSummaryAsync(result, null, null));
+        Assert.False(File.Exists(output.SummaryPath));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OwnReportFailure_SwallowedByTheFinalErrorCallback_KeepsTheRowAndAddsOneWarning(bool errorStream)
+    {
+        var import = CreateLaterPhaseImport(precedingRow: false, rejectFile: false);
+        var poolFailure = new IOException("pool unavailable");
+        _connectionPool.Setup(p => p.GetTotalRecommendedParallelism()).Throws(poolFailure);
+        using var root = new TemporaryReportDirectory();
+        using var output = BreakableReport(root.Path);
+        var broken = new ReportBreak();
+        var logged = new List<MigrationError>();
+        var options = new ImportOptions
+        {
+            ContinueOnError = true,
+            RespectDisablePluginsSetting = true,
+            OutputManager = output,
+            ErrorCallback = error =>
+            {
+                logged.Add(error);
+                output.LogError(error);
+                // The caller's callback then breaks this import's report and swallows the failure.
+                try { broken.Throw(output, errorStream); }
+                catch (IOException) { }
+            }
+        };
+        var progress = new Mock<IProgressReporter>();
+        var outcome = Observe(progress);
+
+        var result = await RunLaterPhaseImport(import, options, progress);
+
+        Assert.Equal(1, broken.Attempts);
+        Assert.Same(poolFailure, Assert.Single(outcome.Reported));
+        Assert.Null(outcome.Receipt);
+        progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Never);
+        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(import.PluginSteps, CancellationToken.None), Times.Once);
+        Assert.False(result.Success);
+        var row = Assert.Single(result.Errors);
+        Assert.Equal(poolFailure.Message, row.Message);
+        Assert.Same(row, Assert.Single(logged));
+        Assert.Equal(1, output.ErrorCount);
+        Assert.Single(result.Warnings, w => w.Code == "REPORT_INCOMPLETE");
+        Assert.Equal(1 + LaterTransitions, result.RecordsImported);
+        await Assert.ThrowsAnyAsync<IOException>(() => output.WriteSummaryAsync(result, null, null));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OtherFailure_SwallowedInComplete_LeavesTheResultSuccessful(bool otherReport)
+    {
+        // Negative control: only this import's own manager makes the report incomplete.
+        var import = CreateLaterPhaseImport(precedingRow: false, rejectFile: false);
+        using var root = new TemporaryReportDirectory();
+        using var output = new ImportOutputManager(Path.Combine(root.Path, "run"));
+        using var other = BreakableReport(root.Path, "other");
+        var broken = new ReportBreak();
+        var logged = new List<MigrationError>();
+        var options = RejectedFileOptions(continueOnError: true, output, logged);
+        options.RespectDisablePluginsSetting = true;
+        var progress = new Mock<IProgressReporter>();
+        progress.Setup(p => p.Complete(It.IsAny<MigrationResult>())).Callback(() =>
+        {
+            try
+            {
+                if (otherReport) broken.Throw(other, errorStream: false);
+                throw new IOException("unrelated sink unavailable");
+            }
+            catch (IOException) { }
+        });
+        var outcome = Observe(progress);
+
+        var result = await RunLaterPhaseImport(import, options, progress);
+
+        Assert.Equal(otherReport ? 1 : 0, broken.Attempts);
+        progress.Verify(p => p.Complete(It.Is<MigrationResult>(m => m.Success)), Times.Once);
+        Assert.Empty(outcome.Reported);
+        Assert.Null(outcome.Receipt);
+        Assert.True(result.Success);
+        Assert.Empty(result.Errors);
+        Assert.Empty(logged);
+        Assert.DoesNotContain(result.Warnings, w => w.Code == "REPORT_INCOMPLETE");
+        await output.WriteSummaryAsync(result, null, null);
+        Assert.True(File.Exists(output.SummaryPath));
+    }
+
+    public enum CompletionThrow { Unrelated, UnrelatedAfterOwnFailure, CancellationAfterOwnFailure }
+
+    public static IEnumerable<object[]> CompletionThrowCases()
+    {
+        yield return new object[] { CompletionThrow.Unrelated, false };
+        foreach (var errorStream in new[] { false, true })
+        {
+            yield return new object[] { CompletionThrow.UnrelatedAfterOwnFailure, errorStream };
+            yield return new object[] { CompletionThrow.CancellationAfterOwnFailure, errorStream };
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(CompletionThrowCases))]
+    public async Task CompleteThrowing_KeepsItsPrimaryOutcome_WithOneWarningOnlyForThisImportsReport(
+        CompletionThrow kind, bool errorStream)
+    {
+        var import = CreateLaterPhaseImport(precedingRow: false, rejectFile: false);
+        using var root = new TemporaryReportDirectory();
+        using var output = BreakableReport(root.Path);
+        var broken = new ReportBreak();
+        var unrelated = new InvalidOperationException("completion unavailable");
+        var cancellation = new OperationCanceledException();
+        // Rows are recorded, not written, so the callback cannot raise its own report failure: the exception
+        // under test stays the primary one in both streams.
+        var logged = new List<MigrationError>();
+        var options = new ImportOptions
+        {
+            ContinueOnError = true, RespectDisablePluginsSetting = true, OutputManager = output, ErrorCallback = logged.Add
+        };
+        var progress = new Mock<IProgressReporter>();
+        progress.Setup(p => p.Complete(It.IsAny<MigrationResult>())).Callback(() =>
+        {
+            if (kind != CompletionThrow.Unrelated)
+            {
+                try { broken.Throw(output, errorStream); }
+                catch (IOException) { }
+            }
+            if (kind == CompletionThrow.CancellationAfterOwnFailure) throw cancellation;
+            throw unrelated;
+        });
+        var outcome = Observe(progress);
+
+        ImportResult result;
+        if (kind == CompletionThrow.CancellationAfterOwnFailure)
+        {
+            var thrown = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => RunLaterPhaseImport(import, options, progress));
+            Assert.Same(cancellation, thrown);
+            Assert.Empty(outcome.Reported);
+            progress.As<IProgress<ImportResult>>().Verify(p => p.Report(It.IsAny<ImportResult>()), Times.Once);
+            result = Assert.IsType<ImportResult>(outcome.Receipt);
+            Assert.Empty(result.Errors);
+            Assert.Empty(logged);
+        }
+        else
+        {
+            result = await RunLaterPhaseImport(import, options, progress);
+            Assert.Null(outcome.Receipt);
+            Assert.Same(unrelated, Assert.Single(outcome.Reported));
+            var row = Assert.Single(result.Errors);
+            Assert.Equal(unrelated.Message, row.Message);
+            Assert.Same(row, Assert.Single(logged));
+        }
+
+        progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Once);
+        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(import.PluginSteps, CancellationToken.None), Times.Once);
+        Assert.False(result.Success);
+        Assert.Equal(1 + LaterTransitions, result.RecordsImported);
+        Assert.Equal(1, result.RelationshipsProcessed);
+        Assert.Equal(kind == CompletionThrow.Unrelated ? 0 : 1, result.Warnings.Count(w => w.Code == "REPORT_INCOMPLETE"));
+    }
+
+    // ---- #2218 review: the plugin re-enable notice ----
+
+    public enum RestorationNoticeFailure
+    {
+        Cancellation, CancellationWithFailingReceipt, IndependentIOException, AnotherReportsFailure, OrdinaryObserverFailure
+    }
+
+    private static bool IsRestorationNotice(ProgressEventArgs e) => e.Phase == MigrationPhase.Complete;
+
+    public static IEnumerable<object[]> RestorationNoticeCases()
+    {
+        foreach (var failure in Enum.GetValues<RestorationNoticeFailure>())
+        foreach (var rejectFile in new[] { false, true })
+        foreach (var pluginFails in new[] { false, true })
+            yield return new object[] { failure, rejectFile, pluginFails };
+    }
+
+    [Theory]
+    [MemberData(nameof(RestorationNoticeCases))]
+    public async Task RestorationNoticeFailure_WithNothingEarlier_IsRaisedOnceAfterRestoringOnce(
+        RestorationNoticeFailure failure, bool rejectFile, bool pluginFails)
+    {
+        var import = CreateLaterPhaseImport(precedingRow: false, rejectFile);
+        if (pluginFails)
+        {
+            _pluginStepManager.Setup(p => p.EnablePluginStepsAsync(import.PluginSteps, CancellationToken.None))
+                .ThrowsAsync(new InvalidOperationException("plugin service unavailable"));
+        }
+        using var root = new TemporaryReportDirectory();
+        using var output = new ImportOutputManager(Path.Combine(root.Path, "run"));
+        using var other = BreakableReport(root.Path, "other");
+        var broken = new ReportBreak();
+        var logged = new List<MigrationError>();
+        var options = RejectedFileOptions(continueOnError: true, output, logged);
+        options.RespectDisablePluginsSetting = true;
+        var cancellation = new OperationCanceledException();
+        var independent = new IOException("notice sink unavailable");
+        var progress = new Mock<IProgressReporter>();
+        progress.Setup(p => p.Report(It.Is<ProgressEventArgs>(e => IsRestorationNotice(e)))).Callback(() =>
+        {
+            switch (failure)
+            {
+                case RestorationNoticeFailure.Cancellation:
+                case RestorationNoticeFailure.CancellationWithFailingReceipt:
+                    throw cancellation;
+                case RestorationNoticeFailure.IndependentIOException:
+                    throw independent;
+                case RestorationNoticeFailure.AnotherReportsFailure:
+                    broken.Throw(other, errorStream: false);
+                    break;
+                default:
+                    throw new InvalidOperationException("observer unavailable");
+            }
+        });
+        var reported = new List<Exception>();
+        progress.Setup(p => p.Error(It.IsAny<Exception>(), It.IsAny<string?>()))
+            .Callback<Exception, string?>((ex, _) => reported.Add(ex));
+        var receipts = new List<ImportResult>();
+        progress.As<IProgress<ImportResult>>().Setup(p => p.Report(It.IsAny<ImportResult>())).Callback<ImportResult>(r =>
+        {
+            receipts.Add(r);
+            if (failure == RestorationNoticeFailure.CancellationWithFailingReceipt)
+                throw new IOException("receipt unavailable");
+        });
+
+        var cancelled = failure is RestorationNoticeFailure.Cancellation or RestorationNoticeFailure.CancellationWithFailingReceipt;
+        ImportResult result;
+        if (cancelled)
+        {
+            // The same cancellation object, after exactly one receipt, even when the receipt observer fails.
+            var thrown = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => RunLaterPhaseImport(import, options, progress));
+            Assert.Same(cancellation, thrown);
+            Assert.Empty(reported);
+            result = Assert.Single(receipts);
+        }
+        else
+        {
+            result = await RunLaterPhaseImport(import, options, progress);
+            Assert.Empty(receipts);
+        }
+
+        // Plugins were re-enabled exactly once, after the notice, whatever it threw.
+        progress.Verify(p => p.Report(It.Is<ProgressEventArgs>(e => IsRestorationNotice(e))), Times.Once);
+        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(import.PluginSteps, CancellationToken.None), Times.Once);
+        VerifyRequests(import.Client, "SetState", Times.Exactly(LaterTransitions));
+        Assert.Equal(1, AssociateCalls(import.Client));
+        Assert.Equal(1 + LaterTransitions, result.RecordsImported);
+        Assert.Equal(1, result.RelationshipsProcessed);
+        Assert.Equal(0, result.RelationshipsFailed);
+        Assert.Equal(pluginFails, result.Warnings.Any(w => w.Code == ImportWarningCodes.PluginReenableFailed));
+        var files = rejectFile ? 1 : 0;
+        Assert.Equal(files, result.Warnings.Count(w => w.Code == "FILE_UPLOAD_FAILED"));
+        Assert.DoesNotContain(result.Warnings, w => w.Code == "REPORT_INCOMPLETE");
+
+        if (failure == RestorationNoticeFailure.OrdinaryObserverFailure)
+        {
+            // Unchanged: any other notice failure is dropped and the import completes.
+            progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Once);
+            Assert.Empty(reported);
+            Assert.Empty(result.Errors);
+            Assert.Equal(files, logged.Count);
+            return;
+        }
+
+        progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Never);
+        Assert.False(result.Success);
+        Assert.Equal(files, result.Errors.Count(e => e.RecordId == import.FileRecord));
+        if (cancelled)
+        {
+            // No row for a cancellation; a rejected file is carried once.
+            Assert.Equal(files, result.Errors.Count);
+            Assert.Equal(files, logged.Count);
+            return;
+        }
+
+        // An independent I/O failure takes the established error handling. Without a rejected file it is the
+        // import's failure: one row, sent to the callback once. After a settled rejection it is an observer
+        // failure: no row, and the rejection is carried once.
+        var expected = failure == RestorationNoticeFailure.AnotherReportsFailure ? broken.Failure : independent;
+        Assert.NotNull(expected);
+        Assert.Null(output.IdentifyWriteFailure(expected!));
+        Assert.Same(expected, Assert.Single(reported));
+        var rows = rejectFile ? 0 : 1;
+        Assert.Equal(rows, result.Errors.Count(e => e.Message == expected!.Message));
+        Assert.Equal(rows + files, result.Errors.Count);
+        Assert.Equal(rows + files, logged.Count);
+        Assert.Equal(logged.Count, output.ErrorCount);
+    }
+
+    public enum EarlierOutcome { Cancellation, OperationFailure, OwnReportFailure }
+
+    public static IEnumerable<object[]> EarlierOutcomeCases()
+    {
+        foreach (var earlier in Enum.GetValues<EarlierOutcome>())
+        foreach (var notice in new[] { RestorationNoticeFailure.Cancellation, RestorationNoticeFailure.IndependentIOException })
+        foreach (var rejectFile in new[] { false, true })
+            yield return new object[] { earlier, notice, rejectFile };
+    }
+
+    [Theory]
+    [MemberData(nameof(EarlierOutcomeCases))]
+    public async Task RestorationNoticeFailure_AfterAnEarlierOutcome_NeverReplacesIt(
+        EarlierOutcome earlier, RestorationNoticeFailure notice, bool rejectFile)
+    {
+        var import = CreateLaterPhaseImport(precedingRow: false, rejectFile);
+        var poolFailure = new IOException("pool unavailable");
+        if (earlier == EarlierOutcome.OperationFailure)
+            _connectionPool.Setup(p => p.GetTotalRecommendedParallelism()).Throws(poolFailure);
+        using var root = new TemporaryReportDirectory();
+        // For the report case, this import's progress log fails at the association phase checkpoint.
+        using var output = new ImportOutputManager(Path.Combine(root.Path, "run"), (writer, line) =>
+        {
+            if (earlier == EarlierOutcome.OwnReportFailure && line.Contains("Starting M2M", StringComparison.Ordinal))
+                throw new IOException("private-output-path");
+            writer.WriteLine(line);
+        });
+        var logged = new List<MigrationError>();
+        var options = RejectedFileOptions(continueOnError: true, output, logged);
+        options.RespectDisablePluginsSetting = true;
+        var earlierCancellation = new OperationCanceledException();
+        var noticeCancellation = new OperationCanceledException();
+        var noticeFailure = new IOException("notice sink unavailable");
+        var progress = new Mock<IProgressReporter>();
+        if (earlier == EarlierOutcome.Cancellation)
+        {
+            var completed = LaterNotice(LaterObserverFailure.AssociationsCompleted);
+            progress.Setup(p => p.Report(It.Is<ProgressEventArgs>(e => e.Message == completed))).Throws(earlierCancellation);
+        }
+        progress.Setup(p => p.Report(It.Is<ProgressEventArgs>(e => IsRestorationNotice(e)))).Callback(() =>
+        {
+            if (notice == RestorationNoticeFailure.Cancellation) throw noticeCancellation;
+            throw noticeFailure;
+        });
+        var outcome = Observe(progress);
+
+        ImportResult result;
+        if (earlier == EarlierOutcome.Cancellation)
+        {
+            var thrown = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => RunLaterPhaseImport(import, options, progress));
+            Assert.Same(earlierCancellation, thrown);
+            Assert.Empty(outcome.Reported);
+            progress.As<IProgress<ImportResult>>().Verify(p => p.Report(It.IsAny<ImportResult>()), Times.Once);
+            result = Assert.IsType<ImportResult>(outcome.Receipt);
+            Assert.Equal(1, result.RelationshipsProcessed);
+        }
+        else
+        {
+            // The notice's cancellation or failure does not escape or replace the earlier outcome.
+            result = await RunLaterPhaseImport(import, options, progress);
+            Assert.Null(outcome.Receipt);
+            var primary = Assert.Single(outcome.Reported);
+            if (earlier == EarlierOutcome.OperationFailure)
+                Assert.Same(poolFailure, primary);
+            else
+                Assert.NotNull(output.IdentifyWriteFailure(primary));
+        }
+
+        progress.Verify(p => p.Report(It.Is<ProgressEventArgs>(e => IsRestorationNotice(e))), Times.Once);
+        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(import.PluginSteps, CancellationToken.None), Times.Once);
+        progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Never);
+        Assert.False(result.Success);
+        Assert.Equal(1 + LaterTransitions, result.RecordsImported);
+        Assert.DoesNotContain(result.Errors, e => e.Message == noticeFailure.Message);
+        Assert.DoesNotContain(logged, e => e.Message == noticeFailure.Message);
+        Assert.Equal(earlier == EarlierOutcome.OwnReportFailure ? 1 : 0, result.Warnings.Count(w => w.Code == "REPORT_INCOMPLETE"));
+        Assert.Equal(rejectFile ? 1 : 0, result.Warnings.Count(w => w.Code == "FILE_UPLOAD_FAILED"));
+
+        var files = rejectFile ? 1 : 0;
+        if (earlier == EarlierOutcome.OperationFailure)
+        {
+            // Unchanged: the operation failure keeps its row, sent to the callback once.
+            var row = Assert.Single(result.Errors);
+            Assert.Equal(poolFailure.Message, row.Message);
+            Assert.Same(row, logged[^1]);
+            Assert.Equal(files + 1, logged.Count);
+        }
+        else
+        {
+            Assert.Equal(files, result.Errors.Count);
+            Assert.Equal(files, result.Errors.Count(e => e.RecordId == import.FileRecord));
+            Assert.Equal(files, logged.Count);
+        }
+    }
+
+    // ---- #2218 review: deferred counts confirmed before an interruption ----
+
+    public enum DeferredInterruption { None, Cancellation, ProgressLogFailure, ErrorStreamFailure, OrdinaryObserverFailure, Strict }
+
+    [Theory]
+    [InlineData(DeferredInterruption.None)]
+    [InlineData(DeferredInterruption.Cancellation)]
+    [InlineData(DeferredInterruption.ProgressLogFailure)]
+    [InlineData(DeferredInterruption.ErrorStreamFailure)]
+    [InlineData(DeferredInterruption.OrdinaryObserverFailure)]
+    [InlineData(DeferredInterruption.Strict)]
+    public async Task DeferredInterruption_AtTheSecondEntity_KeepsConfirmedUpdatesAndFoundLookupFailuresOnce(
+        DeferredInterruption kind)
+    {
+        // Pass 1 finds one account whose lookup is unresolved. Pass 2 updates one account (confirmed when its
+        // bulk call returns), then announces the contact update, where the interruption happens.
+        SetupSchemaValidatorNoMismatches();
+        var (a1, a2, a3, c1, c2) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var data = CreateMultiEntityMigrationData(new Dictionary<string, List<Entity>>
+        {
+            ["account"] =
+            [
+                new Entity("account", a1) { ["parentaccountid"] = new EntityReference("account", a2) },
+                new Entity("account", a2),
+                new Entity("account", a3) { ["parentaccountid"] = new EntityReference("account", Guid.NewGuid()) }
+            ],
+            ["contact"] =
+            [
+                new Entity("contact", c1) { ["parentcustomerid"] = new EntityReference("contact", c2) },
+                new Entity("contact", c2)
+            ]
+        });
+        var plan = CreateMultiTierPlan(["account"], ["contact"]);
+        plan.DeferredFields = new Dictionary<string, IReadOnlyList<string>>
+        {
+            ["account"] = new[] { "parentaccountid" },
+            ["contact"] = new[] { "parentcustomerid" }
+        };
+        SetupBulkUpsertSuccess("account", 3);
+        SetupBulkUpsertSuccess("contact", 2);
+        foreach (var name in new[] { "account", "contact" })
+        {
+            _bulkExecutor.Setup(x => x.UpdateMultipleAsync(name, It.IsAny<IEnumerable<Entity>>(),
+                    It.IsAny<BulkOperationOptions>(), It.IsAny<DataverseClientOptions>(),
+                    It.IsAny<IProgress<ProgressSnapshot>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new BulkOperationResult { SuccessCount = 1 });
+        }
+
+        using var root = new TemporaryReportDirectory();
+        using var output = BreakableReport(root.Path);
+        var broken = new ReportBreak();
+        var logged = new List<MigrationError>();
+        var options = new ImportOptions
+        {
+            ContinueOnError = kind != DeferredInterruption.Strict,
+            RespectDisablePluginsSetting = false,
+            OutputManager = output,
+            ErrorCallback = error =>
+            {
+                logged.Add(error);
+                output.LogError(error);
+            }
+        };
+        var cancellation = new OperationCanceledException();
+        var observerFailure = new InvalidOperationException("observer unavailable");
+        var progress = new Mock<IProgressReporter>();
+        progress.Setup(p => p.Report(It.Is<ProgressEventArgs>(e =>
+                e.Phase == MigrationPhase.ProcessingDeferredFields && e.Entity == "contact")))
+            .Callback(() =>
+            {
+                switch (kind)
+                {
+                    case DeferredInterruption.Cancellation: throw cancellation;
+                    case DeferredInterruption.ProgressLogFailure: broken.Throw(output, errorStream: false); break;
+                    case DeferredInterruption.ErrorStreamFailure: broken.Throw(output, errorStream: true); break;
+                    case DeferredInterruption.OrdinaryObserverFailure: throw observerFailure;
+                }
+            });
+        var outcome = Observe(progress);
+        Task<ImportResult> Run() => _sut.ImportAsync(data, plan, options, progress.Object);
+
+        ImportResult result;
+        switch (kind)
+        {
+            case DeferredInterruption.Cancellation:
+            {
+                var thrown = await Assert.ThrowsAnyAsync<OperationCanceledException>(Run);
+                Assert.Same(cancellation, thrown);
+                Assert.Empty(outcome.Reported);
+                result = Assert.IsType<ImportResult>(outcome.Receipt);
+                break;
+            }
+            case DeferredInterruption.ErrorStreamFailure:
+            {
+                var thrown = await Assert.ThrowsAnyAsync<IOException>(Run);
+                Assert.Same(broken.Failure, thrown);
+                Assert.Same(thrown, Assert.Single(outcome.Reported));
+                result = Assert.IsType<ImportResult>(outcome.Receipt);
+                break;
+            }
+            default:
+                result = await Run();
+                Assert.Null(outcome.Receipt);
+                break;
+        }
+
+        var unresolvedRow = (MigrationError e) => e.RecordId == a3 && e.Phase == MigrationPhase.ProcessingDeferredFields;
+        Assert.Equal(5, result.RecordsImported);
+        Assert.Equal(kind == DeferredInterruption.Strict ? 0 : 1, _bulkExecutor.Invocations.Count(i =>
+            i.Method.Name == nameof(IBulkOperationExecutor.UpdateMultipleAsync) && (string)i.Arguments[0] == "account"));
+        Assert.Equal(kind == DeferredInterruption.None ? 1 : 0, _bulkExecutor.Invocations.Count(i =>
+            i.Method.Name == nameof(IBulkOperationExecutor.UpdateMultipleAsync) && (string)i.Arguments[0] == "contact"));
+        Assert.False(result.Success);
+
+        switch (kind)
+        {
+            case DeferredInterruption.None:
+                // Completed: the found lookup failure is one row, sent to the callback once; both updates count.
+                progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Once);
+                Assert.Empty(outcome.Reported);
+                Assert.Equal(2, result.RecordsUpdated);
+                Assert.Equal(1, result.UnresolvedLookupFailures);
+                Assert.Same(Assert.Single(result.Errors, e => unresolvedRow(e)), Assert.Single(logged));
+                Assert.Single(result.Errors);
+                Assert.Equal(1, output.ErrorCount);
+                Assert.DoesNotContain(result.Warnings, w => w.Code == "REPORT_INCOMPLETE");
+                break;
+
+            case DeferredInterruption.Cancellation:
+            case DeferredInterruption.ProgressLogFailure:
+            case DeferredInterruption.ErrorStreamFailure:
+                // Interrupted before the phase returned: the confirmed account update and the found lookup
+                // failure are kept once. The phase never returned, so the callback was not called for it.
+                progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Never);
+                if (kind == DeferredInterruption.ProgressLogFailure)
+                    Assert.Same(broken.Failure, Assert.Single(outcome.Reported));
+                Assert.Equal(1, result.RecordsUpdated);
+                Assert.Equal(1, result.UnresolvedLookupFailures);
+                Assert.True(unresolvedRow(Assert.Single(result.Errors)));
+                Assert.Empty(logged);
+                Assert.Equal(0, output.ErrorCount);
+                Assert.Equal(kind == DeferredInterruption.Cancellation ? 0 : 1,
+                    result.Warnings.Count(w => w.Code == "REPORT_INCOMPLETE"));
+                break;
+
+            case DeferredInterruption.OrdinaryObserverFailure:
+                // Negative control (#1945): no count is inferred for a phase stopped by any other failure.
+                Assert.Same(observerFailure, Assert.Single(outcome.Reported));
+                Assert.Equal(0, result.RecordsUpdated);
+                Assert.Equal(0, result.UnresolvedLookupFailures);
+                var row = Assert.Single(result.Errors);
+                Assert.Equal(observerFailure.Message, row.Message);
+                Assert.Same(row, Assert.Single(logged));
+                Assert.DoesNotContain(result.Warnings, w => w.Code == "REPORT_INCOMPLETE");
+                break;
+
+            case DeferredInterruption.Strict:
+                // Unchanged strict stop: nothing is written, the found row and the stop row are each reported once.
+                var stop = Assert.IsType<UnresolvedLookupException>(Assert.Single(outcome.Reported));
+                Assert.Single(stop.Errors);
+                Assert.Equal(0, result.RecordsUpdated);
+                Assert.Equal(1, result.UnresolvedLookupFailures);
+                Assert.Equal(2, result.Errors.Count);
+                Assert.Single(result.Errors, e => unresolvedRow(e));
+                Assert.Single(result.Errors, e => e.Pattern == UnresolvedLookupException.ErrorPattern);
+                Assert.Equal(2, logged.Count);
+                Assert.All(result.Errors, e => Assert.Contains(e, logged));
+                Assert.Equal(2, output.ErrorCount);
+                break;
+        }
+    }
+
+    public enum DeferredWriteInterruption { FallbackCancelled, FallbackProgressLogFailure, BulkRemainderCancelled }
+
+    [Theory]
+    [InlineData(DeferredWriteInterruption.FallbackCancelled, 2)]
+    [InlineData(DeferredWriteInterruption.FallbackProgressLogFailure, 3)]
+    [InlineData(DeferredWriteInterruption.BulkRemainderCancelled, 1)]
+    public async Task DeferredInterruption_WithinAnEntityWrite_KeepsOnlyConfirmedUpdates(
+        DeferredWriteInterruption kind, int confirmed)
+    {
+        SetupSchemaValidatorNoMismatches();
+        var ids = Enumerable.Range(0, 3).Select(_ => Guid.NewGuid()).ToArray();
+        var data = CreateMigrationData("account", ids.Select((id, i) => new Entity("account", id)
+        {
+            ["parentaccountid"] = new EntityReference("account", ids[(i + 1) % ids.Length])
+        }).ToList());
+        var plan = CreateSingleTierPlan("account");
+        plan.DeferredFields = new Dictionary<string, IReadOnlyList<string>> { ["account"] = new[] { "parentaccountid" } };
+        SetupBulkUpsertSuccess("account", 3);
+
+        using var cts = new CancellationTokenSource();
+        var bulkCancellation = new OperationCanceledException();
+        var update = _bulkExecutor.SetupSequence(x => x.UpdateMultipleAsync("account", It.IsAny<IEnumerable<Entity>>(),
+            It.IsAny<BulkOperationOptions>(), It.IsAny<DataverseClientOptions>(),
+            It.IsAny<IProgress<ProgressSnapshot>>(), It.IsAny<CancellationToken>()));
+        if (kind == DeferredWriteInterruption.BulkRemainderCancelled)
+        {
+            // The probe's one update is confirmed when it returns; the remaining call never returns, so its
+            // outcome is unknown and is not counted.
+            update.ReturnsAsync(new BulkOperationResult { SuccessCount = 1 }).ThrowsAsync(bulkCancellation);
+        }
+        else
+        {
+            update.ReturnsAsync(new BulkOperationResult
+            {
+                FailureCount = 1,
+                Errors = [new BulkOperationError { Index = 0, Message = "UpdateMultiple is not enabled on the entity account" }]
+            });
+        }
+
+        // Individual updates acquire one client each. The second acquisition requests cancellation: that update
+        // still completes, and the third one never starts.
+        var client = new Mock<IPooledClient>();
+        var acquired = 0;
+        _connectionPool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(),
+                It.IsAny<CancellationToken>()))
+            .Callback(() =>
+            {
+                if (++acquired == 2 && kind == DeferredWriteInterruption.FallbackCancelled)
+                    cts.Cancel();
+            })
+            .ReturnsAsync(client.Object);
+
+        using var root = new TemporaryReportDirectory();
+        using var output = BreakableReport(root.Path);
+        var broken = new ReportBreak();
+        var logged = new List<MigrationError>();
+        var options = new ImportOptions
+        {
+            ContinueOnError = true,
+            RespectDisablePluginsSetting = false,
+            OutputManager = output,
+            ErrorCallback = error =>
+            {
+                logged.Add(error);
+                output.LogError(error);
+            }
+        };
+        var progress = new Mock<IProgressReporter>();
+        if (kind == DeferredWriteInterruption.FallbackProgressLogFailure)
+        {
+            // The fallback's final progress notice, after all three updates succeeded.
+            progress.Setup(p => p.Report(It.Is<ProgressEventArgs>(e =>
+                    e.Phase == MigrationPhase.ProcessingDeferredFields && e.Current == 3)))
+                .Callback(() => broken.Throw(output, errorStream: false));
+        }
+        var outcome = Observe(progress);
+
+        ImportResult result;
+        if (kind == DeferredWriteInterruption.FallbackProgressLogFailure)
+        {
+            result = await _sut.ImportAsync(data, plan, options, progress.Object, cts.Token);
+            Assert.Null(outcome.Receipt);
+            Assert.Same(broken.Failure, Assert.Single(outcome.Reported));
+            Assert.Single(result.Warnings, w => w.Code == "REPORT_INCOMPLETE");
+        }
+        else
+        {
+            var thrown = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                _sut.ImportAsync(data, plan, options, progress.Object, cts.Token));
+            if (kind == DeferredWriteInterruption.BulkRemainderCancelled)
+                Assert.Same(bulkCancellation, thrown);
+            else
+                Assert.Equal(cts.Token, thrown.CancellationToken);
+            Assert.Empty(outcome.Reported);
+            result = Assert.IsType<ImportResult>(outcome.Receipt);
+            Assert.DoesNotContain(result.Warnings, w => w.Code == "REPORT_INCOMPLETE");
+        }
+
+        var individualUpdates = client.Invocations.Count(i => i.Method.Name == "ExecuteAsync" &&
+                                                               i.Arguments.Count > 0 && i.Arguments[0] is UpdateRequest);
+        Assert.Equal(kind == DeferredWriteInterruption.BulkRemainderCancelled ? 0 : confirmed, individualUpdates);
+        progress.Verify(p => p.Complete(It.IsAny<MigrationResult>()), Times.Never);
+        Assert.False(result.Success);
+        Assert.Equal(3, result.RecordsImported);
+        // The fallback's own successes are counted once; the probe's not-supported result is not a success.
+        Assert.Equal(confirmed, result.RecordsUpdated);
+        Assert.Equal(0, result.UnresolvedLookupFailures);
+        Assert.Empty(result.Errors);
+        Assert.Empty(logged);
+    }
+
     private sealed class TemporaryReportDirectory : IDisposable
     {
         private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("ppds-tiers-");
