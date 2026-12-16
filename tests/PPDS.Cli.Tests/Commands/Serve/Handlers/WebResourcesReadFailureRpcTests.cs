@@ -119,6 +119,138 @@ public sealed class WebResourcesReadFailureRpcTests
         Assert.Equal("draft();", response.Resource?.Content);
     }
 
+    // ---- #2084: an existing text resource returned without content is an error, never an empty editor ----
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Get_TextResourceWithoutContent_IsServiceUnavailable_NotAnEmptyEditor(bool published)
+    {
+        var row = WebResourceContentReadFailureTests.TextRow(null, type: 3, id: Guid.Parse(Id));
+        using var rpc = await RpcFixture.CreateAsync(ClientReturning(row, published));
+
+        var ex = await Assert.ThrowsAsync<RpcException>(() => rpc.Handler.WebResourcesGetAsync(Id, published));
+
+        Assert.Equal(ErrorCodes.External.ServiceUnavailable, ex.StructuredErrorCode);
+    }
+
+    [Theory]
+    [InlineData("null reply")]
+    [InlineData("entity-less reply")]
+    [InlineData("wrong reply type")]
+    public async Task Get_Unpublished_MalformedReply_IsServiceUnavailable_NotResourceNull(string kind)
+    {
+        OrganizationResponse? reply = kind switch
+        {
+            "null reply" => null,
+            "entity-less reply" => new RetrieveUnpublishedResponse(),
+            _ => new OrganizationResponse(),
+        };
+        var client = new Mock<IPooledClient>(MockBehavior.Loose);
+        client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync(reply!);
+        using var rpc = await RpcFixture.CreateAsync(client);
+
+        var ex = await Assert.ThrowsAsync<RpcException>(() => rpc.Handler.WebResourcesGetAsync(Id, published: false));
+
+        Assert.Equal(ErrorCodes.External.ServiceUnavailable, ex.StructuredErrorCode);
+    }
+
+    [Fact]
+    public async Task Get_Published_NoRow_IsResourceNull()
+    {
+        var client = new Mock<IPooledClient>(MockBehavior.Loose);
+        client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection());
+        using var rpc = await RpcFixture.CreateAsync(client);
+
+        var response = await rpc.Handler.WebResourcesGetAsync(Id, published: true);
+
+        Assert.Null(response.Resource);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Get_EmptyText_ReturnsEmptyContent(bool published)
+    {
+        var row = WebResourceContentReadFailureTests.TextRow(string.Empty, type: 3, id: Guid.Parse(Id));
+        using var rpc = await RpcFixture.CreateAsync(ClientReturning(row, published));
+
+        var response = await rpc.Handler.WebResourcesGetAsync(Id, published);
+
+        Assert.NotNull(response.Resource);
+        Assert.Equal(string.Empty, response.Resource.Content);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Get_BinaryResourceWithoutContent_ReturnsItsMetadata(bool published)
+    {
+        var row = WebResourceContentReadFailureTests.TextRow(null, type: 5, id: Guid.Parse(Id));
+        using var rpc = await RpcFixture.CreateAsync(ClientReturning(row, published));
+
+        var response = await rpc.Handler.WebResourcesGetAsync(Id, published);
+
+        Assert.NotNull(response.Resource);
+        Assert.Equal(5, response.Resource.WebResourceType);
+        Assert.Equal(Id, response.Resource.Id);
+        Assert.Null(response.Resource.Content);
+    }
+
+    [Theory]
+    [InlineData(3, true)]
+    [InlineData(0, true)]
+    [InlineData(5, false)]
+    public async Task Get_AlternateProviderWithNullContent_FailsUnlessBinary(int type, bool fails)
+    {
+        var service = new Mock<IWebResourceService>(MockBehavior.Strict);
+        service.Setup(s => s.GetContentAsync(Guid.Parse(Id), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new WebResourceContent(Guid.Parse(Id), "new_/app.js", type, null, null));
+        using var rpc = await RpcFixture.CreateAsync(service.Object);
+
+        if (fails)
+        {
+            var ex = await Assert.ThrowsAsync<RpcException>(() => rpc.Handler.WebResourcesGetAsync(Id));
+            Assert.Equal(ErrorCodes.External.ServiceUnavailable, ex.StructuredErrorCode);
+        }
+        else
+        {
+            var response = await rpc.Handler.WebResourcesGetAsync(Id);
+            Assert.NotNull(response.Resource);
+            Assert.Null(response.Resource.Content);
+        }
+    }
+
+    [Fact]
+    public async Task Get_AlternateProviderWithNoResource_IsResourceNull()
+    {
+        var service = new Mock<IWebResourceService>(MockBehavior.Strict);
+        service.Setup(s => s.GetContentAsync(Guid.Parse(Id), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((WebResourceContent?)null);
+        using var rpc = await RpcFixture.CreateAsync(service.Object);
+
+        var response = await rpc.Handler.WebResourcesGetAsync(Id);
+
+        Assert.Null(response.Resource);
+    }
+
+    private static Mock<IPooledClient> ClientReturning(Entity row, bool published)
+    {
+        var client = new Mock<IPooledClient>(MockBehavior.Loose);
+        if (published)
+        {
+            client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new EntityCollection([row]));
+        }
+        else
+        {
+            client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(WebResourceContentReadFailureTests.DraftReply(row));
+        }
+        return client;
+    }
+
     [Fact]
     public async Task Update_UnknownId_StaysWebResourceNotFound_AndBinaryStaysNotEditable()
     {
@@ -154,29 +286,34 @@ public sealed class WebResourcesReadFailureRpcTests
         private readonly ServiceProvider _services;
         internal RpcMethodHandler Handler { get; }
 
-        private RpcFixture(string path, ProfileStore store, Mock<IPooledClient> client)
+        private RpcFixture(string path, ProfileStore store, IWebResourceService service)
         {
             _path = path;
             _auth = new ServiceCollection().AddSingleton(store).BuildServiceProvider();
-            var pool = new Mock<IDataverseConnectionPool>(MockBehavior.Strict);
-            pool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(client.Object);
-            var service = new WebResourceService(pool.Object, new Mock<ISolutionService>().Object,
-                new InactiveFakeShakedownGuard(), NullLogger<WebResourceService>.Instance);
-            _services = new ServiceCollection().AddSingleton<IWebResourceService>(service).BuildServiceProvider();
+            _services = new ServiceCollection().AddSingleton(service).BuildServiceProvider();
             var daemon = new Mock<IDaemonConnectionPoolManager>(MockBehavior.Strict);
             daemon.Setup(p => p.GetOrCreateServiceProviderAsync(It.IsAny<IReadOnlyList<string>>(), Url,
                 It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>())).ReturnsAsync(_services);
             Handler = new RpcMethodHandler(daemon.Object, _auth);
         }
 
-        public static async Task<RpcFixture> CreateAsync(Mock<IPooledClient> client)
+        public static Task<RpcFixture> CreateAsync(Mock<IPooledClient> client)
+        {
+            var pool = new Mock<IDataverseConnectionPool>(MockBehavior.Strict);
+            pool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(client.Object);
+            return CreateAsync(new WebResourceService(pool.Object, new Mock<ISolutionService>().Object,
+                new InactiveFakeShakedownGuard(), NullLogger<WebResourceService>.Instance));
+        }
+
+        /// <summary>The real handler over any <see cref="IWebResourceService"/>, including an alternate provider.</summary>
+        public static async Task<RpcFixture> CreateAsync(IWebResourceService service)
         {
             var path = Path.Combine(Path.GetTempPath(), "ppds-rpc-2010-" + Guid.NewGuid().ToString("N") + ".json");
             var store = new ProfileStore(path);
             var profiles = await store.LoadAsync(); // The file is absent; this initializes only the cached collection.
             profiles.Add(new AuthProfile { Name = "offline", Environment = new PPDS.Auth.Profiles.EnvironmentInfo { Url = Url } }, setAsActive: true);
-            return new RpcFixture(path, store, client);
+            return new RpcFixture(path, store, service);
         }
 
         public void Dispose()

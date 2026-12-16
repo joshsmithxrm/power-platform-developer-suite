@@ -110,6 +110,91 @@ public sealed class WebResourceSyncReadFailureTests : IDisposable
     }
 
     [Fact]
+    public async Task Pull_TextDraftWithoutContent_IsAnError_NotASkipOrAnEmptyFile()
+    {
+        // #2084: an existing text resource whose draft reply lacks its content.
+        var row = Row();
+        var response = new RetrieveUnpublishedResponse();
+        response.Results["Entity"] = row;
+        _client.Setup(c => c.ExecuteAsync(It.IsAny<RetrieveUnpublishedRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(response);
+
+        var result = await _sync.PullAsync(PullOpts(), null);
+
+        var error = Assert.Single(result.Errors);
+        Assert.Equal(Name, error.Name);
+        Assert.Contains("without its content", error.Error);
+        Assert.Empty(result.Skipped);
+        Assert.Empty(result.Pulled);
+        Assert.False(File.Exists(LocalFile));
+        VerifyNoWrite();
+    }
+
+    public static TheoryData<string> FailedReReads => new()
+    {
+        "timeout",
+        "throttled: number of requests",
+        "missing content",
+        "null reply",
+        "entity-less reply",
+    };
+
+    [Theory]
+    [MemberData(nameof(FailedReReads))]
+    public async Task Pull_FailedReadOfAPulledResource_LeavesTheLocalFileAndItsTrackingUnchanged(string kind)
+    {
+        var first = await _sync.PullAsync(PullOpts(), null);
+        Assert.Single(first.Pulled);
+        var before = await File.ReadAllTextAsync(LocalFile);
+        var trackedBefore = (await WebResourceTrackingFile.ReadAsync(_folder, CancellationToken.None))!.Resources[Name];
+
+        switch (kind)
+        {
+            case "missing content":
+                var noContent = new RetrieveUnpublishedResponse();
+                noContent.Results["Entity"] = Row();
+                _client.Setup(c => c.ExecuteAsync(It.IsAny<RetrieveUnpublishedRequest>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(noContent);
+                break;
+            case "null reply":
+                _client.Setup(c => c.ExecuteAsync(It.IsAny<RetrieveUnpublishedRequest>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync((OrganizationResponse)null!);
+                break;
+            case "entity-less reply":
+                _client.Setup(c => c.ExecuteAsync(It.IsAny<RetrieveUnpublishedRequest>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(new RetrieveUnpublishedResponse());
+                break;
+            default:
+                _contentReadFailure = WebResourceContentReadFailureTests.Make(kind);
+                break;
+        }
+
+        // --force: the pull would overwrite the file if the read succeeded.
+        var result = await _sync.PullAsync(PullOpts(force: true), null);
+
+        Assert.Equal(Name, Assert.Single(result.Errors).Name);
+        Assert.Empty(result.Pulled);
+        Assert.Equal(before, await File.ReadAllTextAsync(LocalFile));
+        var trackedAfter = (await WebResourceTrackingFile.ReadAsync(_folder, CancellationToken.None))!.Resources[Name];
+        Assert.Equal(trackedBefore, trackedAfter);
+        VerifyNoWrite();
+    }
+
+    [Fact]
+    public async Task Pull_EmptyText_IsPulledAsAnEmptyFile()
+    {
+        _client.Setup(c => c.ExecuteAsync(It.IsAny<RetrieveUnpublishedRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Draft(string.Empty));
+
+        var result = await _sync.PullAsync(PullOpts(), null);
+
+        Assert.Empty(result.Errors);
+        Assert.Equal(Name, Assert.Single(result.Pulled).Name);
+        Assert.True(File.Exists(LocalFile));
+        Assert.Equal(string.Empty, await File.ReadAllTextAsync(LocalFile));
+    }
+
+    [Fact]
     public async Task Pull_ResourceDeletedBeforeItsRead_IsSkipped_NotAnError()
     {
         _contentReadFailure = WebResourceContentReadFailureTests.DoesNotExist();
@@ -231,7 +316,7 @@ public sealed class WebResourceSyncReadFailureTests : IDisposable
         _client.Verify(c => c.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
-    private PullOptions PullOpts() => new(_folder, EnvUrl, null, null, null, null, false, false);
+    private PullOptions PullOpts(bool force = false) => new(_folder, EnvUrl, null, null, null, null, false, force);
 
     private PushOptions PushOpts(bool overwriteConflicts) => new(_folder, EnvUrl, overwriteConflicts, false, false, false);
 

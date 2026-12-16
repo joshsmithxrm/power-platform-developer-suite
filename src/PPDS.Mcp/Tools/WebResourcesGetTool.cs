@@ -55,6 +55,14 @@ public sealed class WebResourcesGetTool : McpToolBase
                     new Dictionary<string, object> { ["id"] = id });
             }
 
+            if (content.Content is null && !WebResourceInfo.IsBinaryType(content.WebResourceType))
+            {
+                // The resource exists but its text did not come back: a failed read, never an empty or
+                // metadata-only result for a text resource (#2084).
+                throw new PpdsException(ErrorCodes.External.ServiceUnavailable,
+                    "Dataverse returned the web resource without its content. Retry the read.");
+            }
+
             var info = new WebResourceInfo(
                 content.Id, content.Name, null, content.WebResourceType,
                 false, null, null, null, content.ModifiedOn);

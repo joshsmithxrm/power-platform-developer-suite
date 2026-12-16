@@ -14,6 +14,8 @@ using PPDS.Cli.Services.Solutions;
 using PPDS.Dataverse.Generated;
 using PPDS.Dataverse.Models;
 using PPDS.Dataverse.Pooling;
+using RetrieveUnpublishedRequest = Microsoft.Crm.Sdk.Messages.RetrieveUnpublishedRequest;
+using RetrieveUnpublishedResponse = Microsoft.Crm.Sdk.Messages.RetrieveUnpublishedResponse;
 
 namespace PPDS.Cli.Services.WebResources;
 
@@ -334,16 +336,28 @@ public class WebResourceService : IWebResourceService
                     };
                     query.Criteria.AddCondition(WebResource.Fields.WebResourceId, ConditionOperator.Equal, id);
 
-                    var results = await client.RetrieveMultipleAsync(query, cancellationToken);
+                    // A null reply is not "zero rows": it cannot establish absence (#2084).
+                    var results = await client.RetrieveMultipleAsync(query, cancellationToken)
+                        ?? throw IncompleteReply(what);
                     entity = results.Entities.FirstOrDefault();
                 }
                 else
                 {
-                    // RetrieveUnpublished returns latest saved (unpublished) content
-                    entity = await client.RetrieveUnpublishedAsync(
-                        WebResource.EntityLogicalName, id, contentColumns, cancellationToken)
-                        ?? throw new PpdsException(ErrorCodes.External.ServiceUnavailable,
-                            "Dataverse returned an incomplete reply for the unpublished web resource. Retry the read.");
+                    // RetrieveUnpublished returns latest saved (unpublished) content. Only a missing-record fault
+                    // establishes absence; a null, wrongly typed or entity-less reply is a service failure (#2084).
+                    var request = new RetrieveUnpublishedRequest
+                    {
+                        Target = new EntityReference(WebResource.EntityLogicalName, id),
+                        ColumnSet = contentColumns
+                    };
+                    var response = await client.ExecuteAsync(request, cancellationToken);
+                    entity = DraftEntity(response) ?? throw IncompleteReply(what);
+                }
+
+                // A row for another record or table is not an answer about this one.
+                if (entity is not null && !IsReplyFor(entity, id))
+                {
+                    throw IncompleteReply(what);
                 }
             }
             catch (Exception ex) when (WebResourceReadFailure.IsDoesNotExist(ex))
@@ -364,18 +378,52 @@ public class WebResourceService : IWebResourceService
             return null;
         }
 
-        var base64Content = entity.GetAttributeValue<string>(WebResource.Fields.Content);
-        var decodedContent = base64Content != null
-            ? Encoding.UTF8.GetString(Convert.FromBase64String(base64Content))
-            : null;
+        var webResourceType = entity.GetAttributeValue<OptionSetValue>(WebResource.Fields.WebResourceType)?.Value ?? 0;
+
+        // The requested content is missing from the reply. A binary resource keeps its metadata without text;
+        // for any other type (text, or a type the reply did not state) an empty editor or file would look like a
+        // successful read of an empty resource, so the read fails instead (#2084). Valid empty text is "" and
+        // decodes to "".
+        string? decodedContent;
+        if (entity.Attributes.TryGetValue(WebResource.Fields.Content, out var raw) && raw is string base64Content)
+        {
+            decodedContent = Encoding.UTF8.GetString(Convert.FromBase64String(base64Content));
+        }
+        else if (WebResourceInfo.IsBinaryType(webResourceType))
+        {
+            decodedContent = null;
+        }
+        else
+        {
+            _logger.LogDebug("Reading {What} {Id} returned no content", what, id);
+            throw new PpdsException(ErrorCodes.External.ServiceUnavailable,
+                $"Dataverse returned {what} without its content. Retry the read.");
+        }
 
         return new WebResourceContent(
             id,
             entity.GetAttributeValue<string>(WebResource.Fields.Name) ?? "",
-            entity.GetAttributeValue<OptionSetValue>(WebResource.Fields.WebResourceType)?.Value ?? 0,
+            webResourceType,
             decodedContent,
             entity.GetAttributeValue<DateTime?>(WebResource.Fields.ModifiedOn));
     }
+
+    private static PpdsException IncompleteReply(string what)
+        => new(ErrorCodes.External.ServiceUnavailable,
+            $"Dataverse returned an incomplete reply for {what}. Retry the read.");
+
+    /// <summary>The entity of a RetrieveUnpublished reply, or null when the reply is null, of another type or carries no entity.</summary>
+    private static Entity? DraftEntity(OrganizationResponse? response)
+        => response is RetrieveUnpublishedResponse { Results: { } results }
+           && results.TryGetValue("Entity", out var value)
+           && value is Entity entity
+            ? entity
+            : null;
+
+    /// <summary>Whether a returned row can be the requested web resource (an unset id or table name is not contradicted).</summary>
+    private static bool IsReplyFor(Entity entity, Guid id)
+        => (string.IsNullOrEmpty(entity.LogicalName) || entity.LogicalName == WebResource.EntityLogicalName)
+           && (entity.Id == Guid.Empty || entity.Id == id);
 
     /// <inheritdoc />
     public async Task<DateTime?> GetModifiedOnAsync(Guid id, CancellationToken cancellationToken = default)

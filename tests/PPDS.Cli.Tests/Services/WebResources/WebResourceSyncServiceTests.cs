@@ -76,6 +76,42 @@ public class WebResourceSyncServiceTests : IDisposable
         tracking.Resources.Should().ContainKey("new_/scripts/app.js");
     }
 
+    /// <summary>
+    /// #2084: with any service implementation, a text resource returned without content is a pull error (exit 1),
+    /// not a "no content" skip or an empty file; the local file and its tracking entry stay as they were.
+    /// </summary>
+    [Fact]
+    public async Task Pull_TextResourceReturnedWithoutContent_IsAnError_AndOverwritesNothing()
+    {
+        const string name = "new_/scripts/app.js";
+        _fake.AddText(name, "alert(1);");
+        (await _service.PullAsync(PullOpts(), null)).Pulled.Should().ContainSingle();
+        var localFile = Path.Combine(_folder, "new_", "scripts", "app.js");
+        var trackedBefore = (await WebResourceTrackingFile.ReadAsync(_folder))!.Resources[name];
+
+        _fake.UpdateText(name, null!);
+        var result = await _service.PullAsync(PullOpts(force: true), null);
+
+        result.Errors.Should().ContainSingle(e => e.Name == name && e.Error.Contains("without its content"));
+        result.Skipped.Should().BeEmpty();
+        result.Pulled.Should().BeEmpty();
+        (await File.ReadAllTextAsync(localFile)).Should().Be("alert(1);");
+        (await WebResourceTrackingFile.ReadAsync(_folder))!.Resources[name].Should().Be(trackedBefore);
+    }
+
+    /// <summary>#2084: valid empty text is pulled as an empty file.</summary>
+    [Fact]
+    public async Task Pull_EmptyTextResource_IsPulledAsAnEmptyFile()
+    {
+        _fake.AddText("new_/scripts/empty.js", string.Empty);
+
+        var result = await _service.PullAsync(PullOpts(), null);
+
+        result.Errors.Should().BeEmpty();
+        result.Pulled.Should().ContainSingle(p => p.Name == "new_/scripts/empty.js");
+        (await File.ReadAllTextAsync(Path.Combine(_folder, "new_", "scripts", "empty.js"))).Should().BeEmpty();
+    }
+
     /// <summary>AC-WR-37: strip-prefix removes publisher prefix from local paths.</summary>
     [Fact]
     public async Task StripPrefixRemovesPublisherPrefix()

@@ -296,6 +296,202 @@ public sealed class WebResourceContentReadFailureTests
         Assert.DoesNotContain(Id.ToString(), error.Message);
     }
 
+    /// <summary>#2084: a draft reply that cannot be an answer about this resource is a service failure, never absence.</summary>
+    public static TheoryData<string> MalformedDraftReplies => new()
+    {
+        "null response",
+        "wrong response type",
+        "entity key holds something else",
+        "row for another id",
+        "row for another table",
+    };
+
+    private static OrganizationResponse? MalformedDraft(string kind)
+    {
+        switch (kind)
+        {
+            case "null response":
+                return null;
+            case "wrong response type":
+                var other = new OrganizationResponse();
+                other.Results["Entity"] = TextRow("draft();");
+                return other;
+            case "entity key holds something else":
+                var notAnEntity = new RetrieveUnpublishedResponse();
+                notAnEntity.Results["Entity"] = "not an entity";
+                return notAnEntity;
+            case "row for another id":
+                var otherRow = TextRow("draft();");
+                otherRow.Id = Guid.Parse("99999999-9999-9999-9999-999999999999");
+                return DraftReply(otherRow);
+            case "row for another table":
+                var account = TextRow("draft();");
+                account.LogicalName = "account";
+                return DraftReply(account);
+            default:
+                throw new ArgumentOutOfRangeException(nameof(kind));
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(MalformedDraftReplies))]
+    public async Task Unpublished_MalformedReply_IsAServiceError_NotNotFound(string kind)
+    {
+        _client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(MalformedDraft(kind)!);
+
+        var error = await Assert.ThrowsAsync<PpdsException>(() => CreateService().GetContentAsync(Id, published: false));
+
+        Assert.Equal(ErrorCodes.External.ServiceUnavailable, error.ErrorCode);
+        Assert.Contains("unpublished content of the web resource", error.UserMessage);
+        Assert.DoesNotContain(Id.ToString(), error.UserMessage);
+    }
+
+    [Fact]
+    public async Task Unpublished_SendsRetrieveUnpublishedForTheRequestedResource()
+    {
+        OrganizationRequest? sent = null;
+        _client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<OrganizationRequest, CancellationToken>((r, _) => sent = r)
+            .ReturnsAsync(DraftReply(TextRow("draft();")));
+
+        await CreateService().GetContentAsync(Id, published: false);
+
+        var request = Assert.IsType<RetrieveUnpublishedRequest>(sent);
+        Assert.Equal(WebResource.EntityLogicalName, request.Target.LogicalName);
+        Assert.Equal(Id, request.Target.Id);
+        Assert.Contains(WebResource.Fields.Content, request.ColumnSet.Columns);
+    }
+
+    [Fact]
+    public async Task Published_NullReply_IsAServiceError_NotNotFound()
+    {
+        _client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((EntityCollection)null!);
+
+        var error = await Assert.ThrowsAsync<PpdsException>(() => CreateService().GetContentAsync(Id, published: true));
+
+        Assert.Equal(ErrorCodes.External.ServiceUnavailable, error.ErrorCode);
+        Assert.Contains("published content of the web resource", error.UserMessage);
+    }
+
+    [Fact]
+    public async Task Published_RowForAnotherId_IsAServiceError()
+    {
+        var other = TextRow("x();");
+        other.Id = Guid.Parse("99999999-9999-9999-9999-999999999999");
+        _client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection([other]));
+
+        var error = await Assert.ThrowsAsync<PpdsException>(() => CreateService().GetContentAsync(Id, published: true));
+
+        Assert.Equal(ErrorCodes.External.ServiceUnavailable, error.ErrorCode);
+    }
+
+    [Theory]
+    [InlineData(true, 3)]
+    [InlineData(false, 3)]
+    [InlineData(true, 11)]
+    [InlineData(false, 11)]
+    [InlineData(true, 0)] // the reply did not state a type: it is not assumed to be binary
+    [InlineData(false, 0)]
+    public async Task ExistingTextResourceWithoutContent_IsAServiceError_NeverAbsenceOrEmpty(bool published, int type)
+    {
+        var row = TextRow(null, type);
+        if (type == 0) row.Attributes.Remove(WebResource.Fields.WebResourceType);
+        SetUpReply(published, row);
+
+        var error = await Assert.ThrowsAsync<PpdsException>(() => CreateService().GetContentAsync(Id, published));
+
+        Assert.Equal(ErrorCodes.External.ServiceUnavailable, error.ErrorCode);
+        Assert.Contains("without its content", error.UserMessage);
+        Assert.DoesNotContain(Id.ToString(), error.UserMessage);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ContentOfTheWrongKind_IsAServiceError(bool published)
+    {
+        var row = TextRow(null);
+        row[WebResource.Fields.Content] = 42;
+        SetUpReply(published, row);
+
+        var error = await Assert.ThrowsAsync<PpdsException>(() => CreateService().GetContentAsync(Id, published));
+
+        Assert.Equal(ErrorCodes.External.ServiceUnavailable, error.ErrorCode);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EmptyText_IsReturnedAsEmpty_NotAFailure(bool published)
+    {
+        SetUpReply(published, TextRow(""));
+
+        var result = await CreateService().GetContentAsync(Id, published);
+
+        Assert.NotNull(result);
+        Assert.Equal(string.Empty, result.Content);
+        Assert.Equal(3, result.WebResourceType);
+    }
+
+    [Theory]
+    [InlineData(true, 5)]
+    [InlineData(false, 5)]
+    [InlineData(true, 10)]
+    [InlineData(false, 7)]
+    public async Task BinaryResourceWithoutContent_KeepsItsMetadata(bool published, int type)
+    {
+        var row = TextRow(null, type);
+        row[WebResource.Fields.Name] = "new_/logo.png";
+        SetUpReply(published, row);
+
+        var result = await CreateService().GetContentAsync(Id, published);
+
+        Assert.NotNull(result);
+        Assert.Equal(Id, result.Id);
+        Assert.Equal("new_/logo.png", result.Name);
+        Assert.Equal(type, result.WebResourceType);
+        Assert.Null(result.Content);
+    }
+
+    private void SetUpReply(bool published, Entity row)
+    {
+        if (published)
+        {
+            _client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new EntityCollection([row]));
+        }
+        else
+        {
+            _client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(DraftReply(row));
+        }
+    }
+
+    /// <summary>A web resource row for <see cref="Id"/>; null content leaves the content column out of the reply.</summary>
+    internal static Entity TextRow(string? content, int type = 3, Guid? id = null)
+    {
+        var row = new Entity(WebResource.EntityLogicalName, id ?? Id)
+        {
+            [WebResource.Fields.Name] = "new_/app.js",
+            [WebResource.Fields.WebResourceType] = new OptionSetValue(type),
+        };
+        if (content is not null)
+        {
+            row[WebResource.Fields.Content] = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(content));
+        }
+        return row;
+    }
+
+    internal static RetrieveUnpublishedResponse DraftReply(Entity row)
+    {
+        var response = new RetrieveUnpublishedResponse();
+        response.Results["Entity"] = row;
+        return response;
+    }
+
     [Theory]
     [InlineData("HTTP 401", true)]
     [InlineData("HTTP 403", false)]

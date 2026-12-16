@@ -159,13 +159,23 @@ public class WebResourceSyncService : IWebResourceSyncService
             {
                 var (resource, localPath, absolutePath, isNew) = item;
                 var content = await _webResourceService.GetContentAsync(resource.Id, published: false, cancellationToken);
-                if (content?.Content == null)
+                if (content is null)
                 {
+                    // Deleted between the list and the read: nothing to download.
                     lock (pulledLock)
                     {
                         skipped.Add(new SkippedResource(resource.Name, "no content"));
                     }
                     return;
+                }
+
+                if (content.Content is null)
+                {
+                    // An existing text resource returned without its content is a failed read, never a skip or an
+                    // empty file: the local file and its tracking entry are left as they were (#2084).
+                    throw new PpdsException(
+                        ErrorCodes.External.ServiceUnavailable,
+                        "Dataverse returned the unpublished content of the web resource without its content. Retry the pull.");
                 }
 
                 var directory = Path.GetDirectoryName(absolutePath);

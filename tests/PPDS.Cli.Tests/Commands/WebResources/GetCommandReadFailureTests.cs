@@ -17,8 +17,10 @@ using PPDS.Cli.Tests.Services.WebResources;
 using PPDS.Cli.Tests.TestHelpers;
 using PPDS.Dataverse.Client;
 using PPDS.Dataverse.Generated;
+using PPDS.Dataverse.Models;
 using PPDS.Dataverse.Pooling;
 using Xunit;
+using WebResourceInfo = PPDS.Cli.Services.WebResources.WebResourceInfo;
 
 namespace PPDS.Cli.Tests.Commands.WebResources;
 
@@ -252,6 +254,213 @@ public sealed class GetCommandReadFailureTests
         VerifyOnlyTheLookupRan(client);
     }
 
+    // ---- #2084: an existing text resource whose content does not come back is a service failure (exit 2) ----
+
+    public static TheoryData<string> ContentlessDraftReplies => new()
+    {
+        "row without content",
+        "null reply",
+        "entity-less reply",
+        "wrong reply type",
+    };
+
+    [Theory]
+    [MemberData(nameof(ContentlessDraftReplies))]
+    public async Task GetUnpublished_ReplyWithoutTheText_IsAServiceFailure_NotNotFoundOrEmpty(string kind)
+    {
+        var client = ClientWithOneResource();
+        OrganizationResponse? reply = kind switch
+        {
+            "row without content" => WebResourceContentReadFailureTests.DraftReply(ContentRow(null)),
+            "null reply" => null,
+            "entity-less reply" => new RetrieveUnpublishedResponse(),
+            "wrong reply type" => new OrganizationResponse(),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind))
+        };
+        client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync(reply!);
+
+        var (exit, stdout, _) = await RunAsync(client, CommandLine(Name, unpublished: true));
+
+        Assert.Equal(ExitCodes.Failure, exit);
+        Assert.Equal(ErrorCodes.External.ServiceUnavailable, ErrorCode(stdout));
+    }
+
+    [Fact]
+    public async Task GetPublished_RowWithoutContent_IsAServiceFailure()
+    {
+        // The lookup and the published content query both return the row; the content column is missing.
+        var client = ClientWithOneResource();
+
+        var (exit, stdout, _) = await RunAsync(client, CommandLine(Name, unpublished: false));
+
+        Assert.Equal(ExitCodes.Failure, exit);
+        Assert.Equal(ErrorCodes.External.ServiceUnavailable, ErrorCode(stdout));
+    }
+
+    [Fact]
+    public async Task GetPublished_NullReply_IsAServiceFailure()
+    {
+        var client = new Mock<IPooledClient>(MockBehavior.Loose);
+        client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .Returns((QueryBase q, CancellationToken _) => Task.FromResult(((QueryExpression)q).TopCount == 1
+                ? null!
+                : new EntityCollection([Row()])));
+
+        var (exit, stdout, _) = await RunAsync(client, CommandLine(Name, unpublished: false));
+
+        Assert.Equal(ExitCodes.Failure, exit);
+        Assert.Equal(ErrorCodes.External.ServiceUnavailable, ErrorCode(stdout));
+    }
+
+    [Fact]
+    public async Task GetPublished_ContentQueryFindsNoRow_IsWebResourceNotFound()
+    {
+        // Deleted between the lookup and the read: published zero rows remains not found (exit 6).
+        var client = new Mock<IPooledClient>(MockBehavior.Loose);
+        client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .Returns((QueryBase q, CancellationToken _) => Task.FromResult(((QueryExpression)q).TopCount == 1
+                ? new EntityCollection()
+                : new EntityCollection([Row()])));
+
+        var (exit, stdout, _) = await RunAsync(client, CommandLine(Name, unpublished: false));
+
+        Assert.Equal(ExitCodes.NotFoundError, exit);
+        Assert.Equal(ErrorCodes.WebResource.NotFound, ErrorCode(stdout));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Get_EmptyText_Succeeds_WithEmptyContent(bool unpublished)
+    {
+        var client = new Mock<IPooledClient>(MockBehavior.Loose);
+        client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .Returns((QueryBase q, CancellationToken _) => Task.FromResult(new EntityCollection(
+                [((QueryExpression)q).TopCount == 1 ? ContentRow("") : Row()])));
+        client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(WebResourceContentReadFailureTests.DraftReply(ContentRow("")));
+
+        var (exit, stdout, _) = await RunAsync(client, CommandLine(Name, unpublished));
+
+        Assert.Equal(ExitCodes.Success, exit);
+        using var json = JsonDocument.Parse(stdout);
+        Assert.Equal(string.Empty, FindContent(json.RootElement));
+    }
+
+    /// <summary>
+    /// GetCommand itself tells an absent resource (null result, exit 6) from a resource returned without content
+    /// (exit 2), whichever <see cref="IWebResourceService"/> implementation answers.
+    /// </summary>
+    [Theory]
+    [InlineData("absent", ExitCodes.NotFoundError, ErrorCodes.WebResource.NotFound)]
+    [InlineData("null content", ExitCodes.Failure, ErrorCodes.External.ServiceUnavailable)]
+    [InlineData("null content, binary type in the reply", ExitCodes.Failure, ErrorCodes.External.ServiceUnavailable)]
+    public async Task Get_AlternateProvider_DistinguishesAbsentFromNullContent(string reply, int expectedExit, string expectedCode)
+    {
+        var service = AlternateProvider(reply switch
+        {
+            "absent" => null,
+            "null content" => new WebResourceContent(Id, Name, 3, null, null),
+            _ => new WebResourceContent(Id, Name, 5, null, null),
+        });
+
+        var (exit, stdout, _) = await RunAsync(service.Object, CommandLine(Name, unpublished: true).Split(' '));
+
+        Assert.Equal(expectedExit, exit);
+        Assert.Equal(expectedCode, ErrorCode(stdout));
+    }
+
+    [Fact]
+    public async Task Get_AlternateProvider_EmptyText_Succeeds()
+    {
+        var service = AlternateProvider(new WebResourceContent(Id, Name, 3, string.Empty, null));
+
+        var (exit, stdout, _) = await RunAsync(service.Object, CommandLine(Name, unpublished: false).Split(' '));
+
+        Assert.Equal(ExitCodes.Success, exit);
+        using var json = JsonDocument.Parse(stdout);
+        Assert.Equal(string.Empty, FindContent(json.RootElement));
+    }
+
+    [Theory]
+    [InlineData("null content", ExitCodes.Failure)]
+    [InlineData("absent", ExitCodes.NotFoundError)]
+    [InlineData("read failure", ExitCodes.ConnectionError)]
+    public async Task GetToOutputFile_FailedOrMissingRead_DoesNotOverwriteTheFile(string reply, int expectedExit)
+    {
+        var path = Path.Combine(Path.GetTempPath(), "ppds-2084-get-" + Guid.NewGuid().ToString("N") + ".js");
+        await File.WriteAllTextAsync(path, "keep();");
+        try
+        {
+            var service = AlternateProvider(reply == "null content" ? new WebResourceContent(Id, Name, 3, null, null) : null);
+            if (reply == "read failure")
+            {
+                service.Setup(s => s.GetContentAsync(Id, It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                    .ThrowsAsync(new PpdsException(ErrorCodes.Connection.Timeout, "Reading timed out."));
+            }
+
+            var (exit, _, _) = await RunAsync(service.Object, ["webresources", "get", Name, "--unpublished", "--output", path]);
+
+            Assert.Equal(expectedExit, exit);
+            Assert.Equal("keep();", await File.ReadAllTextAsync(path));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task GetToOutputFile_EmptyText_WritesAnEmptyFile()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "ppds-2084-get-" + Guid.NewGuid().ToString("N") + ".js");
+        await File.WriteAllTextAsync(path, "old();");
+        try
+        {
+            var service = AlternateProvider(new WebResourceContent(Id, Name, 3, string.Empty, null));
+
+            var (exit, _, _) = await RunAsync(service.Object, ["webresources", "get", Name, "--output", path]);
+
+            Assert.Equal(ExitCodes.Success, exit);
+            Assert.Equal(string.Empty, await File.ReadAllTextAsync(path));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    private static Mock<IWebResourceService> AlternateProvider(WebResourceContent? content)
+    {
+        var service = new Mock<IWebResourceService>(MockBehavior.Strict);
+        service.Setup(s => s.ListAsync(It.IsAny<Guid?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ListResult<WebResourceInfo>
+            {
+                Items = [new WebResourceInfo(Id, Name, null, 3, false, null, null, null, null)],
+                TotalCount = 1,
+                FiltersApplied = []
+            });
+        service.Setup(s => s.GetContentAsync(Id, It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(content);
+        return service;
+    }
+
+    private static Entity ContentRow(string? content)
+        => WebResourceContentReadFailureTests.TextRow(content, type: 3, id: Id);
+
+    /// <summary>The <c>content</c> value of a successful JSON output, wherever the writer nests the payload.</summary>
+    private static string? FindContent(JsonElement element)
+    {
+        if (element.ValueKind != JsonValueKind.Object) return null;
+        if (element.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.String)
+            return content.GetString();
+        foreach (var property in element.EnumerateObject())
+        {
+            if (FindContent(property.Value) is { } nested) return nested;
+        }
+        return null;
+    }
+
     private static async Task AssertLookupFailureAsync(
         string target, bool unpublished, string kind, string expectedCode, int expectedExit)
     {
@@ -311,17 +520,24 @@ public sealed class GetCommandReadFailureTests
         return json.RootElement.GetProperty("error").GetProperty("code").GetString();
     }
 
-    private static async Task<(int Exit, string Stdout, string Stderr)> RunAsync(
+    private static Task<(int Exit, string Stdout, string Stderr)> RunAsync(
         Mock<IPooledClient> client, string commandLine, CancellationToken cancellationToken = default)
+        => RunAsync(RealService(client), commandLine.Split(' ', StringSplitOptions.RemoveEmptyEntries), cancellationToken);
+
+    private static IWebResourceService RealService(Mock<IPooledClient> client)
     {
         var pool = new Mock<IDataverseConnectionPool>(MockBehavior.Strict);
         pool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(client.Object);
-        var service = new WebResourceService(pool.Object, new Mock<ISolutionService>().Object,
+        return new WebResourceService(pool.Object, new Mock<ISolutionService>().Object,
             new InactiveFakeShakedownGuard(), NullLogger<WebResourceService>.Instance);
+    }
 
-        var parsed = PPDS.Cli.Program.CreateRootCommand(includeInternal: true)
-            .Parse(commandLine.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+    /// <summary>Runs the real root command against any <see cref="IWebResourceService"/>, including an alternate provider.</summary>
+    private static async Task<(int Exit, string Stdout, string Stderr)> RunAsync(
+        IWebResourceService service, string[] args, CancellationToken cancellationToken = default)
+    {
+        var parsed = PPDS.Cli.Program.CreateRootCommand(includeInternal: true).Parse(args);
         Assert.Empty(parsed.Errors);
         Assert.Equal("get", parsed.CommandResult.Command.Name);
 

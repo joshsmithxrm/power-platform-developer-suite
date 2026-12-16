@@ -54,9 +54,14 @@ public interface IWebResourceService
     /// <param name="published">If true, gets published content (standard query). If false, uses RetrieveUnpublished.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>
-    /// Returns a resource even when its <see cref="WebResourceContent.Content"/> is null.
-    /// Only an empty published query or a missing-record fault on the content request establishes absence.
-    /// A draft response without an entity raises <c>External.ServiceUnavailable</c>.
+    /// Null only when the resource does not exist: an empty published query or a missing-record fault on the
+    /// content request. Otherwise the resource with its decoded content; valid empty text (including empty base64)
+    /// is <c>""</c>. <see cref="WebResourceContent.Content"/> is null only for a known binary type
+    /// (<see cref="WebResourceInfo.IsBinaryType"/>) whose reply carried no content; its metadata is kept.
+    /// A null published reply, a null, wrongly typed or entity-less draft reply, a row for another record, and a
+    /// reply without content for any other type raise <c>External.ServiceUnavailable</c> (#2084). Callers that
+    /// accept other implementations must still treat a non-null result with null content for a non-binary type as
+    /// a failed read, never as absence or as empty text.
     /// </returns>
     /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
     /// Thrown when the read fails with a Dataverse or connection failure, with <c>Connection.Throttled</c>,
@@ -182,6 +187,12 @@ public record WebResourceInfo(
     /// Whether this type is text-based and editable in an editor.
     /// </summary>
     public bool IsTextType => WebResourceType is 1 or 2 or 3 or 4 or 9 or 11 or 12;
+
+    /// <summary>
+    /// Whether a type code is one of the known binary types (PNG, JPG, GIF, XAP, ICO). Only these may come back from
+    /// a content read without content (#2084); an unknown code is not assumed to be binary.
+    /// </summary>
+    public static bool IsBinaryType(int webResourceType) => webResourceType is 5 or 6 or 7 or 8 or 10;
 }
 
 /// <summary>

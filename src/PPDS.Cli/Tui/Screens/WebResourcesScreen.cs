@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Settings;
 using PPDS.Cli.Tui.Infrastructure;
 using PPDS.Cli.Services.Solutions;
@@ -212,6 +213,18 @@ internal sealed class WebResourcesScreen : TuiScreenBase
 
             var content = await service.GetContentAsync(resource.Id, false, ScreenCancellation);
 
+            // Never open an empty viewer for a resource that is gone or whose read came back without content (#2084).
+            if (content is null)
+            {
+                throw new PpdsException(
+                    ErrorCodes.WebResource.NotFound,
+                    $"Web resource '{resource.Name}' was not found. It may have been deleted; refresh the list.");
+            }
+
+            var text = content.Content ?? throw new PpdsException(
+                ErrorCodes.External.ServiceUnavailable,
+                $"Dataverse returned web resource '{resource.Name}' without its content. Try again.");
+
             Application.MainLoop.Invoke(() =>
             {
                 // Safely dispose any prior dialog: null the field FIRST so
@@ -228,7 +241,7 @@ internal sealed class WebResourcesScreen : TuiScreenBase
                     Width = Dim.Fill(),
                     Height = Dim.Fill(),
                     ReadOnly = true,
-                    Text = content?.Content ?? "(No content available)"
+                    Text = text
                 };
 
                 var dialog = new Dialog(
