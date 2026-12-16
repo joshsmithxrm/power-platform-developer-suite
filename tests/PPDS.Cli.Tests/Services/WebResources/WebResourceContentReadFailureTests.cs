@@ -50,7 +50,22 @@ public sealed class WebResourceContentReadFailureTests
         Fault(unchecked((int)0x80040217), $"webresource With Id = {Id} Does Not Exist");
 
     /// <summary>Each failure kind the read can meet, with the code it must be reported as.</summary>
-    public static TheoryData<string, string> FailureKinds => new()
+    public static TheoryData<string, string> FailureKinds
+    {
+        get
+        {
+            var data = RealisticFailureKinds;
+            foreach (var k in TypedStatusOnlyKinds)
+            {
+                data.Add(k.Kind, k.Status == System.Net.HttpStatusCode.Unauthorized
+                    ? ErrorCodes.Auth.Expired
+                    : ErrorCodes.Auth.InsufficientPermissions);
+            }
+            return data;
+        }
+    }
+
+    private static TheoryData<string, string> RealisticFailureKinds => new()
     {
         { "throttled: number of requests", ErrorCodes.Connection.Throttled },
         { "throttled: execution time", ErrorCodes.Connection.Throttled },
@@ -71,10 +86,135 @@ public sealed class WebResourceContentReadFailureTests
         { "timeout", ErrorCodes.Connection.Timeout },
         { "timeout: HTTP request cancelled by its own timer", ErrorCodes.Connection.Timeout },
         { "other Dataverse fault", ErrorCodes.External.ServiceUnavailable },
+        // #2084: the real pool wraps the HTTP failure in a DataverseConnectionException; the typed status decides.
+        { "HTTP 401 (pool wrapper, neutral message)", ErrorCodes.Auth.Expired },
+        { "HTTP 401 (pool wrapper, connection wording)", ErrorCodes.Auth.Expired },
+        { "HTTP 401 (pool wrapper, credentials wording)", ErrorCodes.Auth.Expired },
+        { "HTTP 403 (pool wrapper, neutral message)", ErrorCodes.Auth.InsufficientPermissions },
+        { "HTTP 403 (pool wrapper, connection wording)", ErrorCodes.Auth.InsufficientPermissions },
+        { "HTTP 403 (pool wrapper, credentials wording)", ErrorCodes.Auth.InsufficientPermissions },
+        // Controls: other statuses in the same wrapper, and 401 outside it, keep their existing meaning.
+        { "throttled: HTTP 429 (pool wrapper)", ErrorCodes.Connection.Throttled },
+        { "connection: pool wrapper, HTTP 500", ErrorCodes.Connection.Failed },
+        { "connection: pool wrapper, HTTP 500, connection wording", ErrorCodes.Connection.Failed },
+        { "timeout wrapping HTTP 401", ErrorCodes.Connection.Timeout },
     };
+
+    /// <summary>A connection name that must never reach the user message.</summary>
+    internal const string PoolConnection = "fixture-pool-connection";
+
+    internal static HttpRequestException HttpStatus(System.Net.HttpStatusCode status) =>
+        new($"Response status code does not indicate success: {(int)status}.", null, status);
+
+    /// <summary>The pool's wrapper with a neutral message around an HTTP failure with <paramref name="status"/>.</summary>
+    internal static DataverseConnectionException PoolWrapped(System.Net.HttpStatusCode status) =>
+        new(PoolConnection, "The request failed.", HttpStatus(status));
+
+    // ---- #2084 regression fixtures: only the typed StatusCode tells 401 from 403 ----
+    // HttpStatus above puts the status digits in the inner message, so a classifier that reads wording also passes
+    // on it. These fixtures carry the typed status with text that is neutral (no digits, no status, auth, permission
+    // or connection keywords) or that names the opposite status, in the inner message, the outer message, or both.
+
+    /// <summary>No digits and no status, auth, permission or connection keywords.</summary>
+    internal const string NeutralText = "The exchange ended before a reply was complete.";
+
+    /// <summary>Realistic 403 wording, put on a typed 401.</summary>
+    internal const string Says403 =
+        "Response status code does not indicate success: 403 (Forbidden). " +
+        "Principal user is missing prvReadWebResource privilege; access denied.";
+
+    /// <summary>Realistic 401 wording, put on a typed 403.</summary>
+    internal const string Says401 =
+        "Response status code does not indicate success: 401 (Unauthorized). " +
+        "The access token has expired; sign in again with valid credentials.";
+
+    internal static string OppositeStatusText(System.Net.HttpStatusCode status) =>
+        status == System.Net.HttpStatusCode.Unauthorized ? Says403 : Says401;
+
+    /// <summary>An HTTP failure whose typed status is <paramref name="status"/> and whose message is <paramref name="message"/>.</summary>
+    internal static HttpRequestException TypedStatus(System.Net.HttpStatusCode status, string message) =>
+        new(message, null, status);
+
+    /// <summary>Pooled 401/403 failures that only the typed status classifies correctly.</summary>
+    internal static readonly (string Kind, System.Net.HttpStatusCode Status, Func<Exception> Make)[] TypedStatusOnlyKinds =
+    [
+        .. TypedStatusOnly(System.Net.HttpStatusCode.Unauthorized),
+        .. TypedStatusOnly(System.Net.HttpStatusCode.Forbidden),
+    ];
+
+    private static IEnumerable<(string Kind, System.Net.HttpStatusCode Status, Func<Exception> Make)> TypedStatusOnly(
+        System.Net.HttpStatusCode status)
+    {
+        var code = (int)status;
+        var opposite = OppositeStatusText(status);
+        yield return ($"HTTP {code} (pool wrapper, neutral inner and outer)", status,
+            () => new DataverseConnectionException(PoolConnection, NeutralText, TypedStatus(status, NeutralText)));
+        yield return ($"HTTP {code} (pool wrapper, connection wording, neutral inner)", status,
+            () => DataverseConnectionException.CreateConnectionFailed(PoolConnection, TypedStatus(status, NeutralText)));
+        yield return ($"HTTP {code} (pool wrapper, credentials wording, neutral inner)", status,
+            () => DataverseConnectionException.CreateAuthenticationFailed(PoolConnection, TypedStatus(status, NeutralText)));
+        yield return ($"HTTP {code} (pool wrapper, neutral outer, inner names opposite status)", status,
+            () => new DataverseConnectionException(PoolConnection, NeutralText, TypedStatus(status, opposite)));
+        yield return ($"HTTP {code} (pool wrapper, outer names opposite status, neutral inner)", status,
+            () => new DataverseConnectionException(PoolConnection, opposite, TypedStatus(status, NeutralText)));
+        yield return ($"HTTP {code} (pool wrapper, inner and outer name opposite status)", status,
+            () => new DataverseConnectionException(PoolConnection, opposite, TypedStatus(status, opposite)));
+        // CreateConnectionFailed copies the inner text into the outer message, so both name the opposite status.
+        yield return ($"HTTP {code} (pool wrapper, connection wording, inner names opposite status)", status,
+            () => DataverseConnectionException.CreateConnectionFailed(PoolConnection, TypedStatus(status, opposite)));
+        yield return ($"HTTP {code} (pool wrapper, credentials wording, inner names opposite status)", status,
+            () => DataverseConnectionException.CreateAuthenticationFailed(PoolConnection, TypedStatus(status, opposite)));
+    }
+
+    private static Exception? MakeTypedStatusOnly(string kind)
+    {
+        foreach (var k in TypedStatusOnlyKinds)
+        {
+            if (k.Kind == kind) return k.Make();
+        }
+        return null;
+    }
+
+    /// <summary>Realistic pooled 401/403 cases plus the typed-status-only ones, with whether sign-in is required.</summary>
+    public static TheoryData<string, bool> PooledAuthStatusKinds
+    {
+        get
+        {
+            var data = new TheoryData<string, bool>
+            {
+                { "HTTP 401 (pool wrapper, neutral message)", true },
+                { "HTTP 401 (pool wrapper, connection wording)", true },
+                { "HTTP 401 (pool wrapper, credentials wording)", true },
+                { "HTTP 403 (pool wrapper, neutral message)", false },
+                { "HTTP 403 (pool wrapper, connection wording)", false },
+                { "HTTP 403 (pool wrapper, credentials wording)", false },
+            };
+            foreach (var k in TypedStatusOnlyKinds)
+            {
+                data.Add(k.Kind, k.Status == System.Net.HttpStatusCode.Unauthorized);
+            }
+            return data;
+        }
+    }
 
     internal static Exception Make(string kind) => kind switch
     {
+        "HTTP 401 (pool wrapper, neutral message)" => PoolWrapped(System.Net.HttpStatusCode.Unauthorized),
+        "HTTP 401 (pool wrapper, connection wording)" =>
+            DataverseConnectionException.CreateConnectionFailed(PoolConnection, HttpStatus(System.Net.HttpStatusCode.Unauthorized)),
+        "HTTP 401 (pool wrapper, credentials wording)" =>
+            DataverseConnectionException.CreateAuthenticationFailed(PoolConnection, HttpStatus(System.Net.HttpStatusCode.Unauthorized)),
+        "HTTP 403 (pool wrapper, neutral message)" => PoolWrapped(System.Net.HttpStatusCode.Forbidden),
+        "HTTP 403 (pool wrapper, connection wording)" =>
+            DataverseConnectionException.CreateConnectionFailed(PoolConnection, HttpStatus(System.Net.HttpStatusCode.Forbidden)),
+        // Says "verify your credentials", which would suggest signing in again; the 403 says rights are missing.
+        "HTTP 403 (pool wrapper, credentials wording)" =>
+            DataverseConnectionException.CreateAuthenticationFailed(PoolConnection, HttpStatus(System.Net.HttpStatusCode.Forbidden)),
+        "throttled: HTTP 429 (pool wrapper)" => PoolWrapped(System.Net.HttpStatusCode.TooManyRequests),
+        "connection: pool wrapper, HTTP 500" => PoolWrapped(System.Net.HttpStatusCode.InternalServerError),
+        "connection: pool wrapper, HTTP 500, connection wording" =>
+            DataverseConnectionException.CreateConnectionFailed(PoolConnection, HttpStatus(System.Net.HttpStatusCode.InternalServerError)),
+        "timeout wrapping HTTP 401" => new TimeoutException("The request channel timed out.", HttpStatus(System.Net.HttpStatusCode.Unauthorized)),
         "throttled: number of requests" => Fault(ServiceProtectionException.ErrorCodeRequestsExceeded, "Number of requests exceeded the limit"),
         "throttled: execution time" => Fault(ServiceProtectionException.ErrorCodeExecutionTimeExceeded, "Combined execution time exceeded"),
         "throttled: concurrent requests" => Fault(ServiceProtectionException.ErrorCodeConcurrentRequestsExceeded, "Concurrent requests exceeded"),
@@ -97,7 +237,7 @@ public sealed class WebResourceContentReadFailureTests
         "timeout" => new TimeoutException("The request channel timed out."),
         "timeout: HTTP request cancelled by its own timer" => new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout", new TimeoutException()),
         "other Dataverse fault" => Fault(-2147220891, "Generic SQL error."),
-        _ => throw new ArgumentOutOfRangeException(nameof(kind))
+        _ => MakeTypedStatusOnly(kind) ?? throw new ArgumentOutOfRangeException(nameof(kind))
     };
 
     [Theory]
@@ -502,6 +642,127 @@ public sealed class WebResourceContentReadFailureTests
 
         var error = await Assert.ThrowsAsync<PpdsAuthException>(() => CreateService().GetContentAsync(Id));
         Assert.Equal(signIn, error.RequiresReauthentication);
+    }
+
+    // ---- #2084: HTTP 401/403 inside the pool's DataverseConnectionException ----
+
+    public static TheoryData<string, bool, bool> PoolWrappedAuthStatuses
+    {
+        get
+        {
+            var data = new TheoryData<string, bool, bool>
+            {
+                { "HTTP 401 (pool wrapper, neutral message)", true, false },
+                { "HTTP 401 (pool wrapper, neutral message)", true, true },
+                { "HTTP 401 (pool wrapper, connection wording)", true, false },
+                { "HTTP 401 (pool wrapper, credentials wording)", true, true },
+                { "HTTP 403 (pool wrapper, neutral message)", false, false },
+                { "HTTP 403 (pool wrapper, neutral message)", false, true },
+                { "HTTP 403 (pool wrapper, connection wording)", false, true },
+                { "HTTP 403 (pool wrapper, credentials wording)", false, false },
+                { "HTTP 403 (pool wrapper, credentials wording)", false, true },
+            };
+            foreach (var k in TypedStatusOnlyKinds)
+            {
+                var signIn = k.Status == System.Net.HttpStatusCode.Unauthorized;
+                data.Add(k.Kind, signIn, false);
+                data.Add(k.Kind, signIn, true);
+            }
+            return data;
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(PoolWrappedAuthStatuses))]
+    public async Task PoolWrappedHttpStatus_DecidesRightsDeniedOrSignInAgain_NotTheWrapperWording(
+        string kind, bool signIn, bool published)
+    {
+        var failure = Make(kind);
+        if (published)
+        {
+            _client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>())).ThrowsAsync(failure);
+        }
+        else
+        {
+            _client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>())).ThrowsAsync(failure);
+        }
+
+        var error = await Assert.ThrowsAsync<PpdsAuthException>(() => CreateService().GetContentAsync(Id, published));
+
+        Assert.Equal(signIn ? ErrorCodes.Auth.Expired : ErrorCodes.Auth.InsufficientPermissions, error.ErrorCode);
+        Assert.Equal(signIn, error.RequiresReauthentication);
+        Assert.Same(failure, error.InnerException);
+        Assert.Contains("content of the web resource", error.UserMessage);
+        Assert.DoesNotContain(PoolConnection, error.UserMessage);
+        Assert.DoesNotContain(Id.ToString(), error.UserMessage);
+        Assert.DoesNotContain("Could not reach Dataverse", error.UserMessage);
+        Assert.DoesNotContain("credentials", error.UserMessage);
+    }
+
+    [Theory]
+    [MemberData(nameof(PooledAuthStatusKinds))]
+    public async Task PoolWrappedHttpStatus_ThroughAnSdkWrapper_StillDecides(string kind, bool signIn)
+    {
+        _client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("The request failed.", new Exception("wrapper", Make(kind))));
+
+        var error = await Assert.ThrowsAsync<PpdsAuthException>(() => CreateService().GetContentAsync(Id, published: false));
+
+        Assert.Equal(signIn ? ErrorCodes.Auth.Expired : ErrorCodes.Auth.InsufficientPermissions, error.ErrorCode);
+        Assert.Equal(signIn, error.RequiresReauthentication);
+    }
+
+    [Theory]
+    [MemberData(nameof(PooledAuthStatusKinds))]
+    public async Task PoolWrappedHttpStatus_FromClientAcquisition_IsAnAuthError(string kind, bool signIn)
+    {
+        _pool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(Make(kind));
+
+        var error = await Assert.ThrowsAsync<PpdsAuthException>(() => CreateService().GetContentAsync(Id, published: false));
+
+        Assert.Equal(signIn ? ErrorCodes.Auth.Expired : ErrorCodes.Auth.InsufficientPermissions, error.ErrorCode);
+        Assert.Equal(signIn, error.RequiresReauthentication);
+        Assert.Empty(_client.Invocations);
+    }
+
+    [Fact]
+    public async Task PoolWrappedHttpStatus_AlreadyClassified_IsPreserved()
+    {
+        var expected = new PpdsException(ErrorCodes.Connection.Failed, "Already coded.",
+            PoolWrapped(System.Net.HttpStatusCode.Forbidden));
+        _client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>())).ThrowsAsync(expected);
+
+        Assert.Same(expected, await Assert.ThrowsAnyAsync<PpdsException>(() => CreateService().GetContentAsync(Id)));
+    }
+
+    [Fact]
+    public async Task PoolWrappedHttpStatus_CallerCancellation_StaysACancellation()
+    {
+        using var cts = new CancellationTokenSource();
+        _client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                cts.Cancel();
+                return Task.FromException<OrganizationResponse>(
+                    new OperationCanceledException("Read cancelled", PoolWrapped(System.Net.HttpStatusCode.Unauthorized), cts.Token));
+            });
+
+        var cancellation = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => CreateService().GetContentAsync(Id, published: false, cts.Token));
+
+        Assert.Equal(cts.Token, cancellation.CancellationToken);
+    }
+
+    [Fact]
+    public async Task PoolWrappedMissingFault_IsNotAbsence()
+    {
+        _client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new DataverseConnectionException(PoolConnection, "The request failed.", DoesNotExist()));
+
+        var error = await Assert.ThrowsAnyAsync<PpdsException>(() => CreateService().GetContentAsync(Id, published: false));
+
+        Assert.Equal(ErrorCodes.Connection.Failed, error.ErrorCode);
     }
 
     [Fact]

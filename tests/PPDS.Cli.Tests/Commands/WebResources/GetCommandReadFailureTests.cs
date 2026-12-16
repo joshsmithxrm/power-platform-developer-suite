@@ -31,12 +31,54 @@ namespace PPDS.Cli.Tests.Commands.WebResources;
 /// </summary>
 [Trait("Category", "Unit")]
 [Collection(nameof(ConsoleCaptureCollection))]
-public sealed class GetCommandReadFailureTests
+public sealed class GetCommandReadFailureTests : IClassFixture<GetCommandReadFailureTests.RootCommandFixture>
 {
+    /// <summary>
+    /// One real root command for this class only. Building it via <c>Program.CreateRootCommand</c> per invocation made
+    /// the expanded matrix slow; each test still parses a fresh <see cref="ParseResult"/> and invokes it end to end.
+    /// The class is non-parallel (console-capture collection), so the root is never parsed concurrently.
+    /// </summary>
+    public sealed class RootCommandFixture
+    {
+        private readonly Lazy<Command> _root =
+            new(() => PPDS.Cli.Program.CreateRootCommand(includeInternal: true), LazyThreadSafetyMode.ExecutionAndPublication);
+
+        public Command Root => _root.Value;
+    }
+
+    private readonly RootCommandFixture _fixture;
+
+    public GetCommandReadFailureTests(RootCommandFixture fixture) => _fixture = fixture;
+
     private const string Name = "new_/scripts/app.js";
     private static readonly Guid Id = Guid.Parse("44444444-4444-4444-4444-444444444444");
 
-    public static TheoryData<string, string, int> Outcomes => new()
+    public static TheoryData<string, string, int> Outcomes
+    {
+        get => AddTypedStatusOnly(RealisticOutcomes);
+    }
+
+    /// <summary>
+    /// #2084 regression: pooled 401/403 whose inner and outer text is neutral or names the opposite status, so only
+    /// the typed status decides the code and exit 5.
+    /// </summary>
+    public static TheoryData<string, string, int> TypedStatusOnlyOutcomes
+    {
+        get => AddTypedStatusOnly(new TheoryData<string, string, int>());
+    }
+
+    private static TheoryData<string, string, int> AddTypedStatusOnly(TheoryData<string, string, int> data)
+    {
+        foreach (var k in WebResourceContentReadFailureTests.TypedStatusOnlyKinds)
+        {
+            data.Add(k.Kind,
+                k.Status == System.Net.HttpStatusCode.Unauthorized ? ErrorCodes.Auth.Expired : ErrorCodes.Auth.InsufficientPermissions,
+                ExitCodes.AuthError);
+        }
+        return data;
+    }
+
+    private static TheoryData<string, string, int> RealisticOutcomes => new()
     {
         { "throttled: number of requests", ErrorCodes.Connection.Throttled, ExitCodes.ConnectionError },
         { "throttled: pool gave up waiting", ErrorCodes.Connection.Throttled, ExitCodes.ConnectionError },
@@ -52,6 +94,18 @@ public sealed class GetCommandReadFailureTests
         { "timeout", ErrorCodes.Connection.Timeout, ExitCodes.ConnectionError },
         { "timeout: HTTP request cancelled by its own timer", ErrorCodes.Connection.Timeout, ExitCodes.ConnectionError },
         { "other Dataverse fault", ErrorCodes.External.ServiceUnavailable, ExitCodes.Failure },
+        // #2084: the real pool wraps HTTP 401/403 in DataverseConnectionException; the typed status decides (exit 5).
+        { "HTTP 401 (pool wrapper, neutral message)", ErrorCodes.Auth.Expired, ExitCodes.AuthError },
+        { "HTTP 401 (pool wrapper, connection wording)", ErrorCodes.Auth.Expired, ExitCodes.AuthError },
+        { "HTTP 401 (pool wrapper, credentials wording)", ErrorCodes.Auth.Expired, ExitCodes.AuthError },
+        { "HTTP 403 (pool wrapper, neutral message)", ErrorCodes.Auth.InsufficientPermissions, ExitCodes.AuthError },
+        { "HTTP 403 (pool wrapper, connection wording)", ErrorCodes.Auth.InsufficientPermissions, ExitCodes.AuthError },
+        { "HTTP 403 (pool wrapper, credentials wording)", ErrorCodes.Auth.InsufficientPermissions, ExitCodes.AuthError },
+        // Controls: other statuses in the same wrapper, and 401 outside it, keep their meaning.
+        { "throttled: HTTP 429 (pool wrapper)", ErrorCodes.Connection.Throttled, ExitCodes.ConnectionError },
+        { "connection: pool wrapper, HTTP 500", ErrorCodes.Connection.Failed, ExitCodes.ConnectionError },
+        { "connection: pool wrapper, HTTP 500, connection wording", ErrorCodes.Connection.Failed, ExitCodes.ConnectionError },
+        { "timeout wrapping HTTP 401", ErrorCodes.Connection.Timeout, ExitCodes.ConnectionError },
     };
 
     [Theory]
@@ -99,6 +153,9 @@ public sealed class GetCommandReadFailureTests
     [InlineData("timeout", ErrorCodes.Connection.Timeout, ExitCodes.ConnectionError)]
     [InlineData("throttled: number of requests", ErrorCodes.Connection.Throttled, ExitCodes.ConnectionError)]
     [InlineData("other Dataverse fault", ErrorCodes.External.ServiceUnavailable, ExitCodes.Failure)]
+    [InlineData("HTTP 401 (pool wrapper, neutral message)", ErrorCodes.Auth.Expired, ExitCodes.AuthError)]
+    [InlineData("HTTP 403 (pool wrapper, credentials wording)", ErrorCodes.Auth.InsufficientPermissions, ExitCodes.AuthError)]
+    [MemberData(nameof(TypedStatusOnlyOutcomes))]
     public async Task Get_LookupFailureThroughAnSdkWrapper_ReportsTheCause(string kind, string code, int expected)
     {
         var cause = WebResourceContentReadFailureTests.Make(kind);
@@ -461,7 +518,7 @@ public sealed class GetCommandReadFailureTests
         return null;
     }
 
-    private static async Task AssertLookupFailureAsync(
+    private async Task AssertLookupFailureAsync(
         string target, bool unpublished, string kind, string expectedCode, int expectedExit)
     {
         var client = ClientWithLookup(() =>
@@ -520,7 +577,7 @@ public sealed class GetCommandReadFailureTests
         return json.RootElement.GetProperty("error").GetProperty("code").GetString();
     }
 
-    private static Task<(int Exit, string Stdout, string Stderr)> RunAsync(
+    private Task<(int Exit, string Stdout, string Stderr)> RunAsync(
         Mock<IPooledClient> client, string commandLine, CancellationToken cancellationToken = default)
         => RunAsync(RealService(client), commandLine.Split(' ', StringSplitOptions.RemoveEmptyEntries), cancellationToken);
 
@@ -534,10 +591,10 @@ public sealed class GetCommandReadFailureTests
     }
 
     /// <summary>Runs the real root command against any <see cref="IWebResourceService"/>, including an alternate provider.</summary>
-    private static async Task<(int Exit, string Stdout, string Stderr)> RunAsync(
+    private async Task<(int Exit, string Stdout, string Stderr)> RunAsync(
         IWebResourceService service, string[] args, CancellationToken cancellationToken = default)
     {
-        var parsed = PPDS.Cli.Program.CreateRootCommand(includeInternal: true).Parse(args);
+        var parsed = _fixture.Root.Parse(args);
         Assert.Empty(parsed.Errors);
         Assert.Equal("get", parsed.CommandResult.Command.Name);
 

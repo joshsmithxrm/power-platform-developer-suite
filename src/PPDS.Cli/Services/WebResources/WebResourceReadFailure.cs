@@ -84,11 +84,16 @@ internal static class WebResourceReadFailure
                 return new PpdsException(ErrorCodes.Connection.Throttled,
                     $"Dataverse is limiting requests (service protection), so {what} could not be read. Wait and try again.", ex);
 
+            // The pooled client wraps the HTTP failure in a DataverseConnectionException (#2084). Its typed status is
+            // the answer, whatever the wrapper's message says, so it is read before the wording-based detector below
+            // and before the wrapper's own Connection.Failed fallback, as for 429 above.
             case HttpRequestException { StatusCode: System.Net.HttpStatusCode.Forbidden }:
+            case DataverseConnectionException { InnerException: HttpRequestException { StatusCode: System.Net.HttpStatusCode.Forbidden } }:
             case FaultException<OrganizationServiceFault> { Detail.ErrorCode: PrivilegeDeniedErrorCode }:
                 return Denied(what, ex);
 
             case HttpRequestException { StatusCode: System.Net.HttpStatusCode.Unauthorized }:
+            case DataverseConnectionException { InnerException: HttpRequestException { StatusCode: System.Net.HttpStatusCode.Unauthorized } }:
             case DataverseAuthenticationException { RequiresReauthentication: true }:
                 return Expired(what, ex);
 
