@@ -291,11 +291,8 @@ public sealed class SqlQueryPresenterTests : IDisposable
 
         using var presenter = new SqlQueryPresenter(_session, TestEnvironmentUrl);
 
-        // Confirm DML, then execute
-        presenter.ConfirmDml();
-
-        // Act
-        await presenter.ExecuteAsync("DELETE FROM account WHERE name = 'test'", CancellationToken.None);
+        // Act: a confirmed run (the confirmation is an argument of that one run)
+        await presenter.ExecuteAsync("DELETE FROM account WHERE name = 'test'", CancellationToken.None, dmlConfirmed: true);
 
         // Assert - the first query should have captured IsConfirmed=true
         Assert.NotEmpty(fakeSqlService.ExecutedQueries);

@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
+using PPDS.Cli.Tui.Dialogs;
 using PPDS.Cli.Tui.Dialogs.Metadata;
 using PPDS.Cli.Tui.Infrastructure;
 using PPDS.Dataverse.Metadata;
@@ -745,19 +746,51 @@ internal sealed class MetadataExplorerScreen : TuiScreenBase
 
         var logicalName = _detailTable.Table.Rows[row]["LogicalName"]?.ToString() ?? "";
 
-        using var dialog = new DeleteConfirmDialog("Column", logicalName, session: Session);
-        Application.Run(dialog);
+        ErrorService.FireAndForget(DeleteColumnAsync(_selectedEntity.LogicalName, logicalName), "Metadata.DeleteColumn");
+    }
 
-        if (dialog.Confirmed)
+    private bool _confirmingDelete;
+
+    /// <summary>
+    /// Asks to confirm a metadata delete in the shared write confirmation (#1733): it names the environment, the
+    /// profile and the environment's protection, Cancel is the default, and a protected or untyped environment needs
+    /// the acknowledgement ticked. Returns false, and shows that nothing was deleted, unless the user confirms.
+    /// </summary>
+    private async Task<bool> ConfirmMetadataDeleteAsync(string itemType, string itemName)
+    {
+        if (_confirmingDelete) return false;
+        _confirmingDelete = true;
+        WriteConfirmationResult answer;
+        try
         {
-            var request = new DeleteColumnRequest
-            {
-                EntityLogicalName = _selectedEntity.LogicalName,
-                ColumnLogicalName = logicalName
-            };
-            _statusLabel.Text = "Deleting column...";
-            ErrorService.FireAndForget(ExecuteDeleteColumnAsync(request), "Metadata.DeleteColumn");
+            answer = await ConfirmWriteAsync(
+                $"Delete {itemType}",
+                $"Delete {itemType.ToLowerInvariant()} '{itemName}'.",
+                "Delete",
+                ["The delete cannot be undone."]);
         }
+        finally
+        {
+            _confirmingDelete = false;
+        }
+
+        if (!answer.Confirmed)
+            Application.MainLoop?.Invoke(() => _statusLabel.Text = "Delete cancelled. Nothing was deleted.");
+        return answer.Confirmed;
+    }
+
+    /// <summary>Asks, then deletes the column only on a confirmed answer.</summary>
+    internal async Task DeleteColumnAsync(string entityLogicalName, string columnLogicalName)
+    {
+        if (!await ConfirmMetadataDeleteAsync("Column", columnLogicalName)) return;
+
+        var request = new DeleteColumnRequest
+        {
+            EntityLogicalName = entityLogicalName,
+            ColumnLogicalName = columnLogicalName
+        };
+        Application.MainLoop?.Invoke(() => _statusLabel.Text = "Deleting column...");
+        await ExecuteDeleteColumnAsync(request);
     }
 
     private async Task ExecuteDeleteColumnAsync(DeleteColumnRequest request)
@@ -794,15 +827,17 @@ internal sealed class MetadataExplorerScreen : TuiScreenBase
 
         var schemaName = _detailTable.Table.Rows[row]["SchemaName"]?.ToString() ?? "";
 
-        using var dialog = new DeleteConfirmDialog("Relationship", schemaName, session: Session);
-        Application.Run(dialog);
+        ErrorService.FireAndForget(DeleteRelationshipAsync(schemaName), "Metadata.DeleteRelationship");
+    }
 
-        if (dialog.Confirmed)
-        {
-            var request = new DeleteRelationshipRequest { SchemaName = schemaName };
-            _statusLabel.Text = "Deleting relationship...";
-            ErrorService.FireAndForget(ExecuteDeleteRelationshipAsync(request), "Metadata.DeleteRelationship");
-        }
+    /// <summary>Asks, then deletes the relationship only on a confirmed answer.</summary>
+    internal async Task DeleteRelationshipAsync(string schemaName)
+    {
+        if (!await ConfirmMetadataDeleteAsync("Relationship", schemaName)) return;
+
+        var request = new DeleteRelationshipRequest { SchemaName = schemaName };
+        Application.MainLoop?.Invoke(() => _statusLabel.Text = "Deleting relationship...");
+        await ExecuteDeleteRelationshipAsync(request);
     }
 
     private async Task ExecuteDeleteRelationshipAsync(DeleteRelationshipRequest request)
@@ -839,19 +874,21 @@ internal sealed class MetadataExplorerScreen : TuiScreenBase
 
         var schemaName = _detailTable.Table.Rows[row]["SchemaName"]?.ToString() ?? "";
 
-        using var dialog = new DeleteConfirmDialog("Key", schemaName, session: Session);
-        Application.Run(dialog);
+        ErrorService.FireAndForget(DeleteKeyAsync(_selectedEntity.LogicalName, schemaName), "Metadata.DeleteKey");
+    }
 
-        if (dialog.Confirmed)
+    /// <summary>Asks, then deletes the key only on a confirmed answer.</summary>
+    internal async Task DeleteKeyAsync(string entityLogicalName, string keyLogicalName)
+    {
+        if (!await ConfirmMetadataDeleteAsync("Key", keyLogicalName)) return;
+
+        var request = new DeleteKeyRequest
         {
-            var request = new DeleteKeyRequest
-            {
-                EntityLogicalName = _selectedEntity.LogicalName,
-                KeyLogicalName = schemaName
-            };
-            _statusLabel.Text = "Deleting key...";
-            ErrorService.FireAndForget(ExecuteDeleteKeyAsync(request), "Metadata.DeleteKey");
-        }
+            EntityLogicalName = entityLogicalName,
+            KeyLogicalName = keyLogicalName
+        };
+        Application.MainLoop?.Invoke(() => _statusLabel.Text = "Deleting key...");
+        await ExecuteDeleteKeyAsync(request);
     }
 
     private async Task ExecuteDeleteKeyAsync(DeleteKeyRequest request)
@@ -895,15 +932,17 @@ internal sealed class MetadataExplorerScreen : TuiScreenBase
             return;
         }
 
-        using var dialog = new DeleteConfirmDialog("Global Choice", optionSetName, session: Session);
-        Application.Run(dialog);
+        ErrorService.FireAndForget(DeleteGlobalChoiceAsync(optionSetName), "Metadata.DeleteChoice");
+    }
 
-        if (dialog.Confirmed)
-        {
-            var request = new DeleteGlobalChoiceRequest { Name = optionSetName };
-            _statusLabel.Text = "Deleting global choice...";
-            ErrorService.FireAndForget(ExecuteDeleteChoiceAsync(request), "Metadata.DeleteChoice");
-        }
+    /// <summary>Asks, then deletes the global choice only on a confirmed answer.</summary>
+    internal async Task DeleteGlobalChoiceAsync(string optionSetName)
+    {
+        if (!await ConfirmMetadataDeleteAsync("Global Choice", optionSetName)) return;
+
+        var request = new DeleteGlobalChoiceRequest { Name = optionSetName };
+        Application.MainLoop?.Invoke(() => _statusLabel.Text = "Deleting global choice...");
+        await ExecuteDeleteChoiceAsync(request);
     }
 
     private async Task ExecuteDeleteChoiceAsync(DeleteGlobalChoiceRequest request)
