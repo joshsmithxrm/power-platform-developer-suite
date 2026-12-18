@@ -12,7 +12,7 @@ namespace PPDS.Cli.Services.Profile;
 /// <summary>
 /// Application service for managing authentication profiles.
 /// </summary>
-public sealed class ProfileService : IProfileService
+public sealed class ProfileService : IProfileService, IConfirmedProfileService
 {
     /// <summary>
     /// Pattern for valid profile names.
@@ -103,31 +103,17 @@ public sealed class ProfileService : IProfileService
             return false;
         }
 
-        // Capture environment URL before removal for orphan cleanup
-        var deletedEnvUrl = profile.Environment?.Url;
-
-        // Clean up stored credentials for this profile (only if no other profiles share them)
-        await CleanupCredentialsAsync(collection, profile, cancellationToken);
-
-        collection.RemoveByIndex(profile.Index);
-        await _store.SaveAsync(collection, cancellationToken);
-
-        _logger.LogInformation("Deleted profile {ProfileIdentifier}", profile.DisplayIdentifier);
-
-        // Clean up orphaned environment configs (if no remaining profile references the URL)
-        if (_envConfigStore != null && !string.IsNullOrEmpty(deletedEnvUrl))
-        {
-            var isUrlStillReferenced = collection.All.Any(p =>
-                string.Equals(p.Environment?.Url?.TrimEnd('/'), deletedEnvUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase));
-
-            if (!isUrlStillReferenced)
-            {
-                await _envConfigStore.RemoveConfigAsync(deletedEnvUrl, cancellationToken);
-                _logger.LogInformation("Cleaned up orphaned environment config for {Url}", deletedEnvUrl);
-            }
-        }
-
+        await DeleteAsync(collection, profile, cancellationToken);
         return true;
+    }
+
+    /// <inheritdoc />
+    async Task IConfirmedProfileService.DeleteProfileAsync(ProfileSummary confirmed, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(confirmed);
+
+        var collection = await _store.LoadAsync(cancellationToken);
+        await DeleteAsync(collection, GetConfirmed(collection, confirmed), cancellationToken);
     }
 
     /// <inheritdoc />
@@ -150,6 +136,30 @@ public sealed class ProfileService : IProfileService
             throw new PpdsNotFoundException("Profile", nameOrIndex);
         }
 
+        return await UpdateAsync(collection, profile, newName, newEnvironment, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    async Task<ProfileSummary> IConfirmedProfileService.RenameProfileAsync(
+        ProfileSummary confirmed,
+        string newName,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(confirmed);
+        ArgumentException.ThrowIfNullOrWhiteSpace(newName);
+
+        var collection = await _store.LoadAsync(cancellationToken);
+        return await UpdateAsync(
+            collection, GetConfirmed(collection, confirmed), newName, newEnvironment: null, cancellationToken);
+    }
+
+    private async Task<ProfileSummary> UpdateAsync(
+        ProfileCollection collection,
+        AuthProfile profile,
+        string? newName,
+        string? newEnvironment,
+        CancellationToken cancellationToken)
+    {
         // Update name if specified
         if (!string.IsNullOrWhiteSpace(newName))
         {
@@ -410,6 +420,84 @@ public sealed class ProfileService : IProfileService
 
     #region Private Helpers
 
+    /// <summary>
+    /// The profile in <paramref name="collection"/> that <paramref name="confirmed"/> was made from. Refuses when it is
+    /// gone or differs in index, name, creation time or any sign-in identity field. Change and save the same collection
+    /// afterwards, because the store then refuses a profile replaced between this check and the save.
+    /// </summary>
+    private static AuthProfile GetConfirmed(ProfileCollection collection, ProfileSummary confirmed)
+    {
+        var profile = collection.GetByIndex(confirmed.Index);
+        if (profile == null
+            || confirmed.ProfileFingerprint == null
+            || !string.Equals(ProfileSummary.Fingerprint(profile), confirmed.ProfileFingerprint, StringComparison.Ordinal))
+        {
+            throw new PpdsException(
+                ErrorCodes.Profile.ChangedElsewhere,
+                $"Profile {confirmed.DisplayIdentifier} changed after it was shown, so nothing was changed. " +
+                "Check the profile list and try again.");
+        }
+
+        return profile;
+    }
+
+    /// <summary>
+    /// Removes <paramref name="profile"/> from the collection it was read in, saves, and then cleans up what only it used.
+    /// A refused save throws before any secret or environment configuration is touched.
+    /// </summary>
+    private async Task DeleteAsync(ProfileCollection collection, AuthProfile profile, CancellationToken cancellationToken)
+    {
+        collection.RemoveByIndex(profile.Index);
+        await _store.SaveAsync(collection, cancellationToken);
+
+        _logger.LogInformation("Deleted profile {ProfileIdentifier}", profile.DisplayIdentifier);
+
+        await CleanUpDeletedProfileAsync(profile, cancellationToken);
+    }
+
+    /// <summary>
+    /// Removes the stored secret and the environment configuration of a deleted profile unless a profile in the file as
+    /// saved still uses them. Call only after the save that removed the profile succeeded. The caller's own collection
+    /// does not decide this, because it lacks what another process saved meanwhile. When the saved file cannot be read,
+    /// nothing shows what is still in use, so both are kept and a warning is logged.
+    /// </summary>
+    internal async Task CleanUpDeletedProfileAsync(AuthProfile deleted, CancellationToken cancellationToken)
+    {
+        ProfileCollection saved;
+        try
+        {
+            saved = await _store.LoadAsync(cancellationToken);
+        }
+        catch (Exception ex) when (ex is ProfileStoreException or IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(
+                ex,
+                "Profile {ProfileIdentifier} was deleted, but the saved profiles could not be read. Its stored secret and environment config were kept",
+                deleted.DisplayIdentifier);
+            return;
+        }
+
+        var credentialStore = _credentialStoreFactory();
+        using (credentialStore as IDisposable)
+        {
+            await RemoveUnsharedCredentialAsync(saved.All, deleted, credentialStore, cancellationToken);
+        }
+
+        // Clean up orphaned environment configs (if no saved profile references the URL)
+        var deletedEnvUrl = deleted.Environment?.Url;
+        if (_envConfigStore != null && !string.IsNullOrEmpty(deletedEnvUrl))
+        {
+            var isUrlStillReferenced = saved.All.Any(p =>
+                string.Equals(p.Environment?.Url?.TrimEnd('/'), deletedEnvUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase));
+
+            if (!isUrlStillReferenced)
+            {
+                await _envConfigStore.RemoveConfigAsync(deletedEnvUrl, cancellationToken);
+                _logger.LogInformation("Cleaned up orphaned environment config for {Url}", deletedEnvUrl);
+            }
+        }
+    }
+
     private static void ValidateProfileName(string name)
     {
         if (name.Length > 30)
@@ -647,9 +735,16 @@ public sealed class ProfileService : IProfileService
         }
     }
 
-    private static async Task CleanupCredentialsAsync(
-        ProfileCollection collection,
+    /// <summary>
+    /// Removes a deleted profile's stored secret unless one of <paramref name="remaining"/> uses the same credential key.
+    /// Call only after the save that removed the profile succeeded, with the profiles as saved: a refused save then
+    /// never leaves a profile without its secret, and a profile another process created meanwhile with the same key
+    /// keeps it.
+    /// </summary>
+    internal static async Task RemoveUnsharedCredentialAsync(
+        IEnumerable<AuthProfile> remaining,
         AuthProfile profile,
+        ISecureCredentialStore credentialStore,
         CancellationToken cancellationToken)
     {
         string? credentialKey = null;
@@ -665,9 +760,8 @@ public sealed class ProfileService : IProfileService
 
         if (credentialKey == null) return;
 
-        // Check if any other profiles share this credential
-        var isShared = collection.All
-            .Where(p => p.Index != profile.Index)
+        // Check if any profile still in the file shares this credential
+        var isShared = remaining
             .Any(p =>
             {
                 if (!string.IsNullOrWhiteSpace(p.ApplicationId))
@@ -679,7 +773,6 @@ public sealed class ProfileService : IProfileService
 
         if (!isShared)
         {
-            using var credentialStore = new NativeCredentialStore();
             await credentialStore.RemoveAsync(credentialKey, cancellationToken);
         }
     }
