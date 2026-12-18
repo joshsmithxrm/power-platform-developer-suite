@@ -125,9 +125,12 @@ public sealed class FetchXmlGenerator
         EmitDateGroupingAttributes(groupByDateFunctions, selectElements, lines);
 
         // NOT is pushed into the leaves (FetchXML has no NOT); the plan builder derives its client filter from the
-        // same rewritten condition.
+        // same rewritten condition. Without a client filter over the rows read (the caller has none, or Dataverse
+        // aggregates the rows), a NOT over a condition that cannot be sent exactly is kept and sent as before, and
+        // every OR is sent as before (see WherePushdown.KeepsPreviousForm).
+        _noClientFilter = !ClientEvaluatesUnsentConditions || WherePushdown.IsAggregated(querySpec);
         var where = querySpec.WhereClause?.SearchCondition is { } searchCondition
-            ? WherePushdown.PushNotInward(searchCondition)
+            ? WherePushdown.PushNotInward(searchCondition, _noClientFilter)
             : null;
 
         // Emit columns needed for expression conditions (client-side evaluation)
@@ -931,7 +934,7 @@ public sealed class FetchXmlGenerator
         // An OR that is not sent is evaluated client-side as a whole: every column it reads must be fetched,
         // including those of its conditions that could have been sent.
         var orColumns = new List<string>();
-        if (ClientEvaluatesUnsentConditions)
+        if (!_noClientFilter)
         {
             CollectUnsentOrColumns(where, orColumns);
         }
@@ -969,6 +972,9 @@ public sealed class FetchXmlGenerator
             case BooleanBinaryExpression binaryBool when IsUnsentOr(binaryBool):
                 CollectAllConditionColumns(binaryBool, columnNames);
                 break;
+
+            case BooleanNotExpression:
+                break; // a NOT left in place is sent as before or is evaluated client-side by the previous rule
 
             case BooleanBinaryExpression binaryBool:
                 CollectUnsentOrColumns(binaryBool.FirstExpression, columnNames);
@@ -1030,11 +1036,22 @@ public sealed class FetchXmlGenerator
     /// True for an OR that is not sent to Dataverse: the caller evaluates it client-side as a whole because one of its
     /// conditions cannot be sent. Sending the rest would narrow the OR and lose the rows only that condition selects.
     /// </summary>
-    private bool IsUnsentOrInstance(BooleanBinaryExpression binaryBool) => ClientEvaluatesUnsentConditions && IsUnsentOr(binaryBool);
+    private bool IsUnsentOrInstance(BooleanBinaryExpression binaryBool)
+        => !_noClientFilter && _previousFormDepth == 0 && IsUnsentOr(binaryBool);
 
-    private static bool IsUnsentOr(BooleanBinaryExpression binaryBool)
-        => binaryBool.BinaryExpressionType == BooleanBinaryExpressionType.Or
-           && WherePushdown.ContainsClientSideCondition(binaryBool);
+    /// <summary>
+    /// True for the query being generated when no client-side filter evaluates its WHERE clause over the rows read:
+    /// <see cref="ClientEvaluatesUnsentConditions"/> is off, or Dataverse aggregates the rows.
+    /// </summary>
+    private bool _noClientFilter;
+
+    private static bool IsUnsentOr(BooleanBinaryExpression binaryBool) => WherePushdown.IsUnsentOr(binaryBool);
+
+    /// <summary>
+    /// Greater than zero while the subtree of a <c>NOT</c> kept as it was sent before is emitted: everything in it is
+    /// then emitted exactly as before the NOT rewrite.
+    /// </summary>
+    private int _previousFormDepth;
 
     /// <summary>
     /// Recursively collects column names from expression conditions (conditions that
@@ -1424,6 +1441,16 @@ public sealed class FetchXmlGenerator
             ? "or"
             : "and";
 
+        if (_previousFormDepth > 0)
+        {
+            // Inside a NOT kept as it was sent before: emit exactly as before.
+            lines.Add($"{indent}<filter type=\"{filterType}\">");
+            EmitFilterInner(binaryBool.FirstExpression, lines, indent + "  ");
+            EmitFilterInner(binaryBool.SecondExpression, lines, indent + "  ");
+            lines.Add($"{indent}</filter>");
+            return;
+        }
+
         var children = new List<string>();
         EmitFilterInner(binaryBool.FirstExpression, children, indent + "  ");
         EmitFilterInner(binaryBool.SecondExpression, children, indent + "  ");
@@ -1436,11 +1463,31 @@ public sealed class FetchXmlGenerator
 
     /// <summary>
     /// Handles a NOT that <see cref="WherePushdown.PushNotInward"/> left in place (every other NOT has been pushed into
-    /// the leaves before emission). NOT over a comparison that cannot be negated here is not sent: it is evaluated
-    /// client-side. NOT over EXISTS, IN (SELECT ...) or an unknown predicate is refused as before.
+    /// the leaves before emission).
+    /// <list type="bullet">
+    /// <item>A NOT kept as it was sent before (<see cref="WherePushdown.KeepsPreviousForm"/>), and any NOT inside one,
+    /// is emitted exactly as before the rewrite: <c>IS NULL</c> and <c>IN</c> are inverted, any other inner condition is
+    /// emitted as it is.</item>
+    /// <item>Otherwise, NOT over a comparison that cannot be negated here is not sent: it is evaluated client-side.
+    /// NOT over EXISTS, IN (SELECT ...) or an unknown predicate is refused as before.</item>
+    /// </list>
     /// </summary>
     private void EmitNotFilter(BooleanNotExpression notExpr, List<string> lines, string indent)
     {
+        if (_previousFormDepth > 0 || WherePushdown.KeepsPreviousForm(notExpr, _noClientFilter))
+        {
+            _previousFormDepth++;
+            try
+            {
+                EmitNotFilterAsBefore(notExpr, lines, indent);
+            }
+            finally
+            {
+                _previousFormDepth--;
+            }
+            return;
+        }
+
         var inner = notExpr.Expression;
         while (inner is BooleanParenthesisExpression paren) inner = paren.Expression;
 
@@ -1460,6 +1507,40 @@ public sealed class FetchXmlGenerator
             default:
                 throw new NotSupportedException(
                     $"WHERE predicate type {inner.GetType().Name} is not supported for FetchXML transpilation.");
+        }
+    }
+
+    /// <summary>The NOT emission from before the NOT rewrite, kept for a NOT that is sent as before.</summary>
+    private void EmitNotFilterAsBefore(BooleanNotExpression notExpr, List<string> lines, string indent)
+    {
+        switch (notExpr.Expression)
+        {
+            case BooleanIsNullExpression isNull:
+                // NOT IS NULL => IS NOT NULL (invert)
+                var syntheticIsNull = new BooleanIsNullExpression
+                {
+                    Expression = isNull.Expression,
+                    IsNot = !isNull.IsNot
+                };
+                EmitNullFilter(syntheticIsNull, lines, indent);
+                break;
+
+            case InPredicate inPred:
+                // NOT IN
+                var syntheticIn = new InPredicate
+                {
+                    Expression = inPred.Expression,
+                    NotDefined = !inPred.NotDefined,
+                    Subquery = inPred.Subquery
+                };
+                foreach (var v in inPred.Values) syntheticIn.Values.Add(v);
+                EmitInFilter(syntheticIn, lines, indent);
+                break;
+
+            default:
+                // For other cases, just emit inner
+                EmitFilter(notExpr.Expression, lines, indent);
+                break;
         }
     }
 

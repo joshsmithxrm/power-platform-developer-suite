@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using System.Linq;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 
@@ -28,26 +30,34 @@ internal static class WherePushdown
     /// <summary>
     /// Returns a condition equivalent to <paramref name="condition"/> under T-SQL three-valued logic in which every
     /// <c>NOT</c> has been pushed into the leaves and removed. A subtree without <c>NOT</c> is returned as the same
-    /// instance. The only <c>NOT</c> left is one over a predicate that cannot be negated exactly here (for example
-    /// <c>NOT EXISTS</c>); see <see cref="IsResidualNot"/>.
+    /// instance. A <c>NOT</c> is left in place, with its subtree unchanged, when it is kept as it was sent before
+    /// (<see cref="KeepsPreviousForm"/>) or covers a predicate that cannot be negated exactly here (for example
+    /// <c>NOT EXISTS</c>).
     /// </summary>
-    public static BooleanExpression PushNotInward(BooleanExpression condition)
+    /// <param name="condition">The WHERE condition.</param>
+    /// <param name="noClientFilter">
+    /// True when no client-side filter evaluates the WHERE clause over the rows read: a caller that runs the FetchXML
+    /// as it is, or a query that Dataverse aggregates (<see cref="IsAggregated"/>). A <c>NOT</c> over any condition that
+    /// cannot be sent exactly is then kept as it was sent before, so such a query never matches a row it did not match
+    /// before because of a negated condition nobody evaluates.
+    /// </param>
+    public static BooleanExpression PushNotInward(BooleanExpression condition, bool noClientFilter = false)
     {
         switch (condition)
         {
             case BooleanNotExpression not:
-                return Negate(not.Expression) ?? not;
+                return KeepsPreviousForm(not, noClientFilter) ? not : Negate(not.Expression, noClientFilter) ?? not;
 
             case BooleanParenthesisExpression paren:
             {
-                var inner = PushNotInward(paren.Expression);
+                var inner = PushNotInward(paren.Expression, noClientFilter);
                 return ReferenceEquals(inner, paren.Expression) ? paren : Paren(inner);
             }
 
             case BooleanBinaryExpression binary:
             {
-                var first = PushNotInward(binary.FirstExpression);
-                var second = PushNotInward(binary.SecondExpression);
+                var first = PushNotInward(binary.FirstExpression, noClientFilter);
+                var second = PushNotInward(binary.SecondExpression, noClientFilter);
                 return ReferenceEquals(first, binary.FirstExpression) && ReferenceEquals(second, binary.SecondExpression)
                     ? binary
                     : Binary(binary.BinaryExpressionType, first, second);
@@ -62,23 +72,23 @@ internal static class WherePushdown
     /// Returns a NOT-free condition that is true exactly where <paramref name="condition"/> is false (not where it is
     /// unknown), or null when the leaf cannot be negated here and must stay under a <c>NOT</c>.
     /// </summary>
-    private static BooleanExpression? Negate(BooleanExpression condition)
+    private static BooleanExpression? Negate(BooleanExpression condition, bool noClientFilter)
     {
         switch (condition)
         {
             case BooleanParenthesisExpression paren:
-                return Negate(paren.Expression) is { } negatedInner ? Paren(negatedInner) : null;
+                return Negate(paren.Expression, noClientFilter) is { } negatedInner ? Paren(negatedInner) : null;
 
             case BooleanNotExpression not:
                 // NOT (NOT x) is true exactly where x is true.
-                return PushNotInward(not.Expression);
+                return PushNotInward(not.Expression, noClientFilter);
 
             case BooleanBinaryExpression binary:
             {
                 // De Morgan: under three-valued logic, (a AND b) is false exactly where a is false or b is false,
                 // and (a OR b) is false exactly where both are false.
-                var first = Negate(binary.FirstExpression) ?? Residual(binary.FirstExpression);
-                var second = Negate(binary.SecondExpression) ?? Residual(binary.SecondExpression);
+                var first = Negate(binary.FirstExpression, noClientFilter) ?? Residual(binary.FirstExpression, noClientFilter);
+                var second = Negate(binary.SecondExpression, noClientFilter) ?? Residual(binary.SecondExpression, noClientFilter);
                 var type = binary.BinaryExpressionType == BooleanBinaryExpressionType.And
                     ? BooleanBinaryExpressionType.Or
                     : BooleanBinaryExpressionType.And;
@@ -273,8 +283,8 @@ internal static class WherePushdown
         return ReferenceEquals(result, condition) ? condition : Paren(result);
     }
 
-    private static BooleanNotExpression Residual(BooleanExpression leaf)
-        => new() { Expression = PushNotInward(leaf) };
+    private static BooleanNotExpression Residual(BooleanExpression leaf, bool noClientFilter)
+        => new() { Expression = PushNotInward(leaf, noClientFilter) };
 
     private static BooleanParenthesisExpression Paren(BooleanExpression inner)
         => inner as BooleanParenthesisExpression ?? new BooleanParenthesisExpression { Expression = inner };
@@ -283,29 +293,153 @@ internal static class WherePushdown
         BooleanBinaryExpressionType type, BooleanExpression first, BooleanExpression second)
         => new() { BinaryExpressionType = type, FirstExpression = first, SecondExpression = second };
 
+    // ───────────── NOTs kept as they were sent before ─────────────
+
     /// <summary>
-    /// True for a <c>NOT</c> that <see cref="PushNotInward"/> left in place: it is never sent to Dataverse and is
-    /// evaluated client-side.
+    /// True when this <c>NOT</c> is kept, with its whole subtree, as it was sent before this rewrite existed (the
+    /// generator then sends its inner condition the old way, and the client filter treats it the old way): pushing it
+    /// down could select rows the previous form did not, because a condition under it is not sent exactly.
+    /// <list type="bullet">
+    /// <item>Always: the subtree holds a variable (sent as its name, #1618) or a literal the generator does not write
+    /// as a value (sent as an empty value).</item>
+    /// <item>Always: the subtree holds a <c>LIKE</c>, <c>IN</c>, <c>IS NULL</c> or <c>NOT BETWEEN</c> whose negation would
+    /// still be left out of the filter (#1612: an expression or column where a column or a literal is needed).</item>
+    /// <item>With <paramref name="noClientFilter"/>: the subtree holds any condition that cannot be sent exactly
+    /// (a comparison that is not column against literal, <c>BETWEEN</c> on an expression, <c>LIKE ... ESCAPE</c>, or a
+    /// comparison this rewrite cannot negate). Such a caller has no client filter to evaluate it.</item>
+    /// </list>
     /// </summary>
-    public static bool IsResidualNot(BooleanExpression condition) => condition is BooleanNotExpression;
+    public static bool KeepsPreviousForm(BooleanNotExpression not, bool noClientFilter)
+    {
+        var inner = not.Expression;
+        if (HasVariableOrUnwrittenLiteral(inner) || HasLeafLeftOutAfterNegation(inner))
+            return true;
+        return noClientFilter && !IsSentExactly(inner);
+    }
+
+    /// <summary>True when the condition holds a <c>NOT</c> kept as it was sent before.</summary>
+    private static bool ContainsKeptNot(BooleanExpression expr, bool noClientFilter) => expr switch
+    {
+        BooleanNotExpression not => KeepsPreviousForm(not, noClientFilter),
+        BooleanBinaryExpression bin => ContainsKeptNot(bin.FirstExpression, noClientFilter) || ContainsKeptNot(bin.SecondExpression, noClientFilter),
+        BooleanParenthesisExpression paren => ContainsKeptNot(paren.Expression, noClientFilter),
+        _ => false
+    };
+
+    /// <summary>
+    /// True when Dataverse aggregates the query's rows (an aggregate function in the SELECT list, or GROUP BY): no
+    /// client-side filter can then evaluate a WHERE condition over the rows read, so the WHERE clause is sent as for a
+    /// caller without one (see <see cref="PushNotInward"/>).
+    /// </summary>
+    public static bool IsAggregated(QuerySpecification querySpec)
+    {
+        foreach (var element in querySpec.SelectElements)
+        {
+            if (element is SelectScalarExpression { Expression: FunctionCall func }
+                && func.FunctionName?.Value is { } name
+                && AggregateFunctionNames.Contains(name))
+            {
+                return true;
+            }
+        }
+        return querySpec.GroupByClause?.GroupingSpecifications.Count > 0;
+    }
+
+    private static readonly HashSet<string> AggregateFunctionNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "COUNT", "SUM", "AVG", "MIN", "MAX", "COUNT_BIG", "STDEV", "STDEVP", "VAR", "VARP"
+    };
+
+    private static bool HasVariableOrUnwrittenLiteral(BooleanExpression condition)
+    {
+        var finder = new VariableOrUnwrittenLiteralFinder();
+        condition.Accept(finder);
+        return finder.Found;
+    }
+
+    private sealed class VariableOrUnwrittenLiteralFinder : TSqlFragmentVisitor
+    {
+        public bool Found { get; private set; }
+
+        public override void Visit(VariableReference node) => Found = true;
+
+        public override void Visit(GlobalVariableExpression node) => Found = true;
+
+        public override void Visit(Literal node)
+        {
+            if (!IsWrittenLiteral(node)) Found = true;
+        }
+    }
+
+    /// <summary>The literal kinds the FetchXML generator writes as a value; any other is sent as an empty value.</summary>
+    private static bool IsWrittenLiteral(ScalarExpression expression) => expression switch
+    {
+        StringLiteral or IntegerLiteral or NumericLiteral or RealLiteral or NullLiteral => true,
+        UnaryExpression { UnaryExpressionType: UnaryExpressionType.Negative, Expression: IntegerLiteral or NumericLiteral or RealLiteral } => true,
+        _ => false
+    };
+
+    private static bool HasLeafLeftOutAfterNegation(BooleanExpression condition) => condition switch
+    {
+        BooleanParenthesisExpression paren => HasLeafLeftOutAfterNegation(paren.Expression),
+        BooleanNotExpression not => HasLeafLeftOutAfterNegation(not.Expression),
+        BooleanBinaryExpression bin => HasLeafLeftOutAfterNegation(bin.FirstExpression) || HasLeafLeftOutAfterNegation(bin.SecondExpression),
+        LikePredicate like => !(like.FirstExpression is ColumnReferenceExpression && like.SecondExpression is StringLiteral or NullLiteral),
+        BooleanIsNullExpression isNull => isNull.Expression is not ColumnReferenceExpression,
+        InPredicate { Subquery: null } inPredicate => inPredicate.Expression is not ColumnReferenceExpression || !inPredicate.Values.All(IsWrittenLiteral),
+        BooleanTernaryExpression { TernaryExpressionType: BooleanTernaryExpressionType.NotBetween } ternary =>
+            ternary.FirstExpression is not ColumnReferenceExpression || !IsWrittenLiteral(ternary.SecondExpression) || !IsWrittenLiteral(ternary.ThirdExpression),
+        _ => false
+    };
+
+    /// <summary>True when every condition in the tree is sent to Dataverse exactly, before and after negation.</summary>
+    private static bool IsSentExactly(BooleanExpression condition) => condition switch
+    {
+        BooleanParenthesisExpression paren => IsSentExactly(paren.Expression),
+        BooleanNotExpression not => IsSentExactly(not.Expression),
+        BooleanBinaryExpression bin => IsSentExactly(bin.FirstExpression) && IsSentExactly(bin.SecondExpression),
+        BooleanComparisonExpression comparison => IsNegatable(comparison.ComparisonType)
+            && ((comparison.FirstExpression is ColumnReferenceExpression && IsWrittenLiteral(comparison.SecondExpression))
+                || (comparison.SecondExpression is ColumnReferenceExpression && IsWrittenLiteral(comparison.FirstExpression))),
+        BooleanIsNullExpression isNull => isNull.Expression is ColumnReferenceExpression,
+        InPredicate { Subquery: null } inPredicate => inPredicate.Expression is ColumnReferenceExpression && inPredicate.Values.All(IsWrittenLiteral),
+        LikePredicate like => like.FirstExpression is ColumnReferenceExpression && like.SecondExpression is StringLiteral or NullLiteral
+            && like.EscapeExpression is null && !like.OdbcEscape,
+        BooleanTernaryExpression ternary => ternary.FirstExpression is ColumnReferenceExpression
+            && IsWrittenLiteral(ternary.SecondExpression) && IsWrittenLiteral(ternary.ThirdExpression),
+        _ => false
+    };
+
+    private static bool IsNegatable(BooleanComparisonType type) => type is BooleanComparisonType.Equals
+        or BooleanComparisonType.NotEqualToBrackets or BooleanComparisonType.NotEqualToExclamation
+        or BooleanComparisonType.LessThan or BooleanComparisonType.GreaterThan
+        or BooleanComparisonType.LessThanOrEqualTo or BooleanComparisonType.GreaterThanOrEqualTo
+        or BooleanComparisonType.NotLessThan or BooleanComparisonType.NotGreaterThan;
 
     // ───────────── What is evaluated client-side ─────────────
 
     /// <summary>
     /// Returns the part of a WHERE clause (already passed through <see cref="PushNotInward"/>) that must be evaluated
     /// client-side, or null when everything is sent to Dataverse. Under AND only the conjuncts that need the client are
-    /// returned; an OR that holds any such condition is returned whole, because it is not sent at all.
+    /// returned; an OR that holds any such condition is returned whole, because it is not sent at all. A <c>NOT</c> kept
+    /// as it was sent before, and an OR that holds one, are treated as before: returned when they hold a comparison
+    /// that cannot be sent.
     /// </summary>
-    public static BooleanExpression? ExtractClientSideFilter(BooleanExpression? where)
+    /// <param name="where">The WHERE condition after <see cref="PushNotInward"/>.</param>
+    /// <param name="noClientFilter">The value passed to <see cref="PushNotInward"/>.</param>
+    public static BooleanExpression? ExtractClientSideFilter(BooleanExpression? where, bool noClientFilter = false)
     {
         if (where is null) return null;
 
-        if (IsExpressionComparison(where) || IsResidualNot(where)) return where;
+        if (IsExpressionComparison(where)) return where;
+
+        if (where is BooleanNotExpression not)
+            return !KeepsPreviousForm(not, noClientFilter) || ContainsExpressionComparison(not.Expression) ? where : null;
 
         if (where is BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.And } andExpr)
         {
-            var leftClient = ExtractClientSideFilter(andExpr.FirstExpression);
-            var rightClient = ExtractClientSideFilter(andExpr.SecondExpression);
+            var leftClient = ExtractClientSideFilter(andExpr.FirstExpression, noClientFilter);
+            var rightClient = ExtractClientSideFilter(andExpr.SecondExpression, noClientFilter);
 
             if (leftClient != null && rightClient != null)
             {
@@ -317,20 +451,33 @@ internal static class WherePushdown
 
         if (where is BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.Or } orExpr)
         {
-            return ContainsClientSideCondition(orExpr) ? where : null;
+            var client = noClientFilter || ContainsKeptNot(orExpr, noClientFilter)
+                ? ContainsExpressionComparison(orExpr)
+                : ContainsClientSideCondition(orExpr);
+            return client ? where : null;
         }
 
         if (where is BooleanParenthesisExpression parenExpr)
         {
-            return ExtractClientSideFilter(parenExpr.Expression);
+            return ExtractClientSideFilter(parenExpr.Expression, noClientFilter);
         }
 
         return null;
     }
 
     /// <summary>
+    /// True for an OR the generator does not send when a client-side filter evaluates it: it holds a condition that
+    /// must be evaluated client-side and no <c>NOT</c> kept as it was sent before (such an OR is sent as before).
+    /// Without a client-side filter every OR is sent as before.
+    /// </summary>
+    public static bool IsUnsentOr(BooleanBinaryExpression binary)
+        => binary.BinaryExpressionType == BooleanBinaryExpressionType.Or
+           && !ContainsKeptNot(binary, noClientFilter: false)
+           && ContainsClientSideCondition(binary);
+
+    /// <summary>
     /// True when the condition holds a comparison that cannot be sent to Dataverse or a <c>NOT</c> left in place by
-    /// <see cref="PushNotInward"/>.
+    /// <see cref="PushNotInward"/> that is evaluated client-side.
     /// </summary>
     public static bool ContainsClientSideCondition(BooleanExpression expr)
     {
@@ -340,10 +487,23 @@ internal static class WherePushdown
             BooleanBinaryExpression bin => ContainsClientSideCondition(bin.FirstExpression)
                                           || ContainsClientSideCondition(bin.SecondExpression),
             BooleanParenthesisExpression paren => ContainsClientSideCondition(paren.Expression),
-            BooleanNotExpression => true,
+            BooleanNotExpression not => !KeepsPreviousForm(not, noClientFilter: false) || ContainsExpressionComparison(not.Expression),
             _ => false
         };
     }
+
+    /// <summary>
+    /// The previous rule for what needs the client: a comparison that cannot be sent, anywhere in the tree (through
+    /// <c>NOT</c> too).
+    /// </summary>
+    private static bool ContainsExpressionComparison(BooleanExpression expr) => expr switch
+    {
+        BooleanComparisonExpression => IsExpressionComparison(expr),
+        BooleanBinaryExpression bin => ContainsExpressionComparison(bin.FirstExpression) || ContainsExpressionComparison(bin.SecondExpression),
+        BooleanParenthesisExpression paren => ContainsExpressionComparison(paren.Expression),
+        BooleanNotExpression not => ContainsExpressionComparison(not.Expression),
+        _ => false
+    };
 
     /// <summary>
     /// Returns true if the BooleanExpression is a comparison that cannot be pushed to FetchXML. Pushdown-safe

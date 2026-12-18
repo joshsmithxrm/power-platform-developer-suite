@@ -112,14 +112,15 @@ public sealed class WherePushdownDifferentialTests(ReferenceDatabase database, I
         _ => throw new HarnessException($"no literal for {value.GetType().Name}")
     };
 
-    private List<int> Keys(string sql)
+    private List<int> Keys(string sql, bool sort = true)
     {
         var keys = new List<int>();
         using var command = new SqlCommand(sql, database.Connection);
         using var reader = command.ExecuteReader();
         while (reader.Read())
             keys.Add(reader.GetInt32(0));
-        keys.Sort();
+        if (sort)
+            keys.Sort();
         return keys;
     }
 
@@ -156,8 +157,47 @@ public sealed class WherePushdownDifferentialTests(ReferenceDatabase database, I
     }
 
     /// <summary>
+    /// A row limit over a WHERE that is filtered client-side counts the rows the filter accepts (#2249 review M2): the
+    /// query's TOP, and a caller's row cap (MaxRows: --top, the extension's default top). ORDER BY k makes the first rows
+    /// well defined.
+    /// </summary>
+    [ReferenceServerTheory]
+    [InlineData("W89", 3, false)]
+    [InlineData("W89", 3, true)]
+    [InlineData("W90", 10, false)]
+    [InlineData("W138", 5, false)]
+    [InlineData("W138", 5, true)]
+    [InlineData("N13", 10, false)]
+    [InlineData("N14", 4, false)]
+    [InlineData("N17", 6, true)]
+    [InlineData("N25", 7, false)]
+    public async Task Top_and_row_cap_return_the_first_rows_SQL_Server_returns(string id, int limit, bool asRowCap)
+    {
+        EnsureTable();
+        var where = Wheres.Single(w => w.Id == id).Where;
+        var reference = Keys($"SELECT TOP {limit} k FROM dbo.{Table} WHERE {where} ORDER BY k", sort: false);
+        Assert.Equal(limit, reference.Count); // more rows match than the limit
+
+        var builder = new ExecutionPlanBuilder(new FetchXmlGeneratorService());
+        var executor = new DataverseSemanticsExecutor(database.Connection);
+        var sql = asRowCap
+            ? $"SELECT k FROM {Table} WHERE {where} ORDER BY k"
+            : $"SELECT TOP {limit} k FROM {Table} WHERE {where} ORDER BY k";
+        var plan = builder.Plan(new QueryParser().ParseStatement(sql), new QueryPlanOptions { MaxRows = asRowCap ? limit : null });
+
+        var selected = new List<int>();
+        await foreach (var row in plan.RootNode.ExecuteAsync(new QueryPlanContext(executor), CancellationToken.None))
+            selected.Add(Convert.ToInt32(row.Values["k"].Value, CultureInfo.InvariantCulture));
+
+        output.WriteLine($"{id}: {sql} (row cap: {asRowCap})");
+        output.WriteLine($"  sent: {string.Join(" | ", executor.SentWhere)}");
+        Assert.Equal(reference, selected);
+    }
+
+    /// <summary>
     /// Runs a FetchXML request on the reference server under Dataverse's operator semantics: the filter becomes a SQL WHERE
-    /// clause, and every row it keeps comes back with all of the table's columns (and the primary id column).
+    /// clause, and every row it keeps comes back with all of the table's columns (and the primary id column). The fetch's
+    /// <c>top</c> or <c>count</c> (one page; paging is not modelled) and its orders are applied as Dataverse would.
     /// </summary>
     private sealed class DataverseSemanticsExecutor(SqlConnection connection) : IQueryExecutor
     {
@@ -181,10 +221,21 @@ public sealed class WherePushdownDifferentialTests(ReferenceDatabase database, I
                 throw new HarnessException("link-entity is not modelled: " + fetchXml);
             var filters = entity.Elements("filter").ToList();
             var where = filters.Count == 0 ? "1 = 1" : string.Join(" AND ", filters.Select(Filter));
-            SentWhere.Add(filters.Count == 0 ? "(no filter)" : where);
+            var fetch = XElement.Parse(fetchXml);
+            var limit = (string?)fetch.Attribute("top") ?? (string?)fetch.Attribute("count");
+            var top = limit is null ? "" : $"TOP {int.Parse(limit, CultureInfo.InvariantCulture)} ";
+            var orders = entity.Elements("order").Select(o =>
+            {
+                var column = (string?)o.Attribute("attribute") ?? throw new HarnessException("order without attribute");
+                if (column is not ("k" or "name" or "num" or "num2"))
+                    throw new HarnessException($"unknown order attribute {column}");
+                return column + ((string?)o.Attribute("descending") == "true" ? " DESC" : "");
+            }).ToList();
+            var orderBy = orders.Count == 0 ? "" : " ORDER BY " + string.Join(", ", orders);
+            SentWhere.Add((filters.Count == 0 ? "(no filter)" : where) + (top.Length > 0 ? $" [{top.Trim()}]" : ""));
 
             var records = new List<IReadOnlyDictionary<string, QueryValue>>();
-            using (var command = new SqlCommand($"SELECT k, name, num, num2 FROM dbo.{Table} WHERE {where}", connection))
+            using (var command = new SqlCommand($"SELECT {top}k, name, num, num2 FROM dbo.{Table} WHERE {where}{orderBy}", connection))
             using (var reader = command.ExecuteReader())
             {
                 while (reader.Read())

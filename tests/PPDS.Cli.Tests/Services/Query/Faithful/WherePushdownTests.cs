@@ -181,6 +181,129 @@ public class WherePushdownTests(ITestOutputHelper output)
         Assert.Equal(expected, ids.Order().ToList());
     }
 
+    // ───────────── Callers without a client filter (#2249 review M1) ─────────────
+
+    /// <summary>
+    /// The FetchXML the previous release generated for these statements (a NOT over a condition that cannot be sent).
+    /// Callers that run the generated FetchXML without a client filter (data delete/update --filter, MCP ppds_query_sql,
+    /// export, Show FetchXML) must not select a row it did not select.
+    /// </summary>
+    public static TheoryData<string, string> NotOverUnsendable => new()
+    {
+        {
+            "NOT (ppds_num = 1 AND ppds_num = ppds_num2)",
+            "<fetch><entity name=\"ppds_sqlp\"><attribute name=\"ppds_key\" /><attribute name=\"ppds_num\" /><attribute name=\"ppds_num2\" /><filter type=\"and\"><condition attribute=\"ppds_num\" operator=\"eq\" value=\"1\" /></filter></entity></fetch>"
+        },
+        {
+            "NOT ((ppds_num = 5 OR ppds_num = ppds_num2) AND ppds_name = 'Beta')",
+            "<fetch><entity name=\"ppds_sqlp\"><attribute name=\"ppds_key\" /><attribute name=\"ppds_num\" /><attribute name=\"ppds_num2\" /><filter type=\"and\"><filter type=\"or\"><condition attribute=\"ppds_num\" operator=\"eq\" value=\"5\" /></filter><condition attribute=\"ppds_name\" operator=\"eq\" value=\"Beta\" /></filter></entity></fetch>"
+        },
+        {
+            "NOT (ppds_num = 5 OR (ppds_num2 = ppds_num AND NOT ppds_name IS NULL))",
+            "<fetch><entity name=\"ppds_sqlp\"><attribute name=\"ppds_key\" /><attribute name=\"ppds_num2\" /><attribute name=\"ppds_num\" /><filter type=\"or\"><condition attribute=\"ppds_num\" operator=\"eq\" value=\"5\" /><filter type=\"and\"><filter><condition attribute=\"ppds_name\" operator=\"not-null\" /></filter></filter></filter></entity></fetch>"
+        },
+    };
+
+    [Theory]
+    [MemberData(nameof(NotOverUnsendable))]
+    public async Task GeneratorWithoutClientFilter_NotOverUnsendable_SelectsNoRowThePreviousReleaseDidNot(string where, string previousFetchXml)
+    {
+        var statement = new QueryParser().ParseStatement($"SELECT ppds_key FROM {P} WHERE {where}");
+        var fetchXml = new FetchXmlGenerator().Generate(statement);
+
+        var executor = AuditDataset.Dataverse.CreateQueryExecutor();
+        var now = await Keys(executor, fetchXml);
+        var before = await Keys(executor, previousFetchXml);
+
+        output.WriteLine($"{where}: {now.Count} rows now, {before.Count} before");
+        Assert.Subset(before.ToHashSet(), now.ToHashSet());
+        Assert.Equal(AuditCaseReplay.CanonicalFetchXml(previousFetchXml), AuditCaseReplay.CanonicalFetchXml(fetchXml)); // sent as before
+    }
+
+    private static async Task<List<int>> Keys(PPDS.Dataverse.Query.IQueryExecutor executor, string fetchXml)
+        => (await executor.ExecuteFetchXmlAsync(fetchXml)).Records
+            .Select(r => Convert.ToInt32(r["ppds_key"].Value, CultureInfo.InvariantCulture)).Order().ToList();
+
+    // ───────────── Row limits after the client filter (#2249 review M2) ─────────────
+
+    /// <summary>
+    /// TOP over a WHERE that is filtered client-side returns the first rows the T-SQL predicate is TRUE for, and the
+    /// result is complete. With prefetch (the TUI) and without.
+    /// </summary>
+    [Theory]
+    [InlineData("W89", 3, false)]
+    [InlineData("W89", 3, true)]
+    [InlineData("W138", 5, false)]
+    [InlineData("N13", 4, false)]
+    [InlineData("N13", 4, true)]
+    [InlineData("N14", 2, false)]
+    public async Task Top_CountsTheRowsTheTSqlPredicateIsTrueFor(string id, int top, bool prefetch)
+    {
+        var expected = TSqlKeys(id).Take(top).ToList();
+        Assert.Equal(top, expected.Count); // more rows match than the TOP
+
+        var result = (await AuditDataset.Dataverse.CreateSqlQueryService().ExecuteAsync(new SqlQueryRequest
+        {
+            Sql = $"SELECT TOP {top} ppds_key FROM {P} WHERE {Case(id).Where} ORDER BY ppds_key",
+            EnablePrefetch = prefetch
+        })).Result;
+
+        Assert.Equal(expected, result.Records.Select(r => Convert.ToInt32(r["ppds_key"].Value, CultureInfo.InvariantCulture)).ToList());
+        Assert.False(result.MoreRecords); // TOP is satisfied: the query is complete
+        Assert.Null(result.PagingCookie);
+    }
+
+    /// <summary>
+    /// A caller's row cap (the extension's default top, <c>--top</c>) over a WHERE filtered client-side returns the first
+    /// rows the predicate is TRUE for. When the cap stops the read, more rows may match: MoreRecords is set, with no
+    /// paging cookie (no Dataverse continuation resumes after the last row returned).
+    /// </summary>
+    [Theory]
+    [InlineData("W89", 3)]
+    [InlineData("W89", 10)]
+    [InlineData("N13", 4)]
+    [InlineData("W90", 50)]
+    public async Task TopOverride_CountsTheRowsTheTSqlPredicateIsTrueFor(string id, int cap)
+    {
+        var all = TSqlKeys(id);
+
+        var result = (await AuditDataset.Dataverse.CreateSqlQueryService().ExecuteAsync(new SqlQueryRequest
+        {
+            Sql = $"SELECT ppds_key FROM {P} WHERE {Case(id).Where} ORDER BY ppds_key",
+            TopOverride = cap
+        })).Result;
+
+        Assert.Equal(all.Take(cap).ToList(), result.Records.Select(r => Convert.ToInt32(r["ppds_key"].Value, CultureInfo.InvariantCulture)).ToList());
+        Assert.Equal(cap <= all.Count, result.MoreRecords);
+        Assert.Null(result.PagingCookie);
+    }
+
+    // ───────────── Aggregates (#2249 review S2) ─────────────
+
+    /// <summary>
+    /// An aggregated query has no client filter over the rows read (-- ppds:HASH_GROUP aggregates them client-side
+    /// without the WHERE clause's client part), so an OR with a comparison that cannot be sent is sent as before: the
+    /// count is the one the previous release returned (the rows the OR's sendable part selects), never every row.
+    /// </summary>
+    [Fact]
+    public async Task HashGroupCount_OverAnOrWithAnUnsendableComparison_CountsAsBefore()
+    {
+        const string hint = "-- ppds:HASH_GROUP\n";
+        var previous = ParentSeeds().Count(r => StrEq(r.Name, "Beta") == true);
+        Assert.True(previous < ParentSeeds().Count);
+
+        var dataverse = AuditDataset.Dataverse;
+        var result = (await dataverse.CreateSqlQueryService().ExecuteAsync(new SqlQueryRequest
+        {
+            // COUNT(column): COUNT(*) under this hint returns 0 against this fake, a separate matter.
+            Sql = $"{hint}SELECT COUNT(ppds_key) AS n FROM {P} WHERE {Case("W89").Where}"
+        })).Result;
+
+        var row = Assert.Single(result.Records);
+        Assert.Equal(previous, Convert.ToInt32(row["n"].Value, CultureInfo.InvariantCulture));
+        Assert.Contains("value=\"Beta\"", result.ExecutedFetchXml ?? "");
+    }
+
     /// <summary>The entity's filter element in canonical form, or "" when no filter is sent.</summary>
     private static string Filter(string? fetchXml)
     {

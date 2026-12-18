@@ -77,8 +77,10 @@ public class TopContinuationTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)] // the TUI's prefetching scan
-    public async Task NoPageRequested_FilterRejectsSomeOfTheTopRows_OneRequest_KeepsTheContinuation(bool prefetch)
+    public async Task NoPageRequested_FilterRejectsSomeRows_TopCountsTheRowsTheFilterAccepts(bool prefetch)
     {
+        // Without a caller page, the TOP is applied after the client-side filter (#1619, #2249): the read is not
+        // limited to three rows, and the result is complete.
         var dataverse = CreateDataverse();
 
         var result = await RunAsync(dataverse, new SqlQueryRequest
@@ -87,9 +89,11 @@ public class TopContinuationTests
             EnablePrefetch = prefetch
         });
 
-        Assert.Equal(new object?[] { "ccc" }, FaithfulSelect.Column(result, "name"));
-        Assert.Single(dataverse.FetchXml);
-        AssertContinuesAfterPageOne(result);
+        Assert.Equal(new object?[] { "ccc", "dddd", "eeeee" }, FaithfulSelect.Column(result, "name"));
+        var request = Assert.Single(dataverse.FetchXml);
+        Assert.Null(FetchAttribute(request, "top"));
+        Assert.Null(FetchAttribute(request, "count"));
+        AssertComplete(result);
     }
 
     [Theory]

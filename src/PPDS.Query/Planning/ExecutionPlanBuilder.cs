@@ -243,11 +243,21 @@ public sealed partial class ExecutionPlanBuilder
         // When caller provides a page number or paging cookie, use single-page mode
         var isCallerPaged = options.PageNumber.HasValue || options.PagingCookie != null;
 
+        // Part of WHERE evaluated client-side: the row limit counts the rows that filter accepts, not the rows read
+        // (a limit on the read returns fewer rows than the limit while matching rows remain). A caller-paged request
+        // reads one page and keeps reporting that page's continuation (#2112).
+        var clientFilter = ExtractClientSideWhereFilter(querySpec);
+        var rowLimit = options.MaxRows ?? top;
+        var limitAfterClientFilter = clientFilter != null
+            && rowLimit.HasValue
+            && !isCallerPaged
+            && !HasAggregatesInQuerySpec(querySpec);
+
         var scanNode = new FetchXmlScanNode(
-            transpileResult.FetchXml,
+            limitAfterClientFilter ? RemoveFetchTop(transpileResult.FetchXml) : transpileResult.FetchXml,
             entityName,
             autoPage: !isCallerPaged,
-            maxRows: options.MaxRows ?? top,
+            maxRows: limitAfterClientFilter ? null : rowLimit,
             initialPageNumber: options.PageNumber,
             initialPagingCookie: options.PagingCookie,
             includeCount: options.IncludeCount,
@@ -263,13 +273,16 @@ public sealed partial class ExecutionPlanBuilder
         }
 
         // Expression conditions in WHERE — compiled directly from ScriptDom
+        if (clientFilter != null)
         {
-            var clientFilter = ExtractClientSideWhereFilter(querySpec.WhereClause?.SearchCondition);
-            if (clientFilter != null)
+            var predicate = _expressionCompiler.CompilePredicate(clientFilter);
+            var description = clientFilter.ToString() ?? "WHERE (client)";
+            rootNode = new ClientFilterNode(rootNode, predicate, description);
+
+            if (limitAfterClientFilter)
             {
-                var predicate = _expressionCompiler.CompilePredicate(clientFilter);
-                var description = clientFilter.ToString() ?? "WHERE (client)";
-                rootNode = new ClientFilterNode(rootNode, predicate, description);
+                // The query's own TOP completes the query when reached; a caller's cap (MaxRows) does not.
+                rootNode = new ClientTopNode(rootNode, rowLimit!.Value, isQueryTop: !options.MaxRows.HasValue);
             }
         }
 

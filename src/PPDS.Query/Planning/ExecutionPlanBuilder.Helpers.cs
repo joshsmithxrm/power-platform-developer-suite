@@ -570,13 +570,32 @@ public sealed partial class ExecutionPlanBuilder
     /// generator does (<see cref="Transpilation.WherePushdown.PushNotInward"/>), so the client filter and the
     /// server filter are computed from the same condition. Any comparison that is not
     /// column-vs-literal/variable must be evaluated on the client, and an OR that holds one is
-    /// evaluated on the client as a whole (it is not sent to Dataverse at all).
+    /// evaluated on the client as a whole (it is not sent to Dataverse at all). For a query Dataverse aggregates, the
+    /// condition is computed as the generator sends it there (<see cref="Transpilation.WherePushdown.IsAggregated"/>).
     /// </summary>
-    private static BooleanExpression? ExtractClientSideWhereFilter(BooleanExpression? where)
+    private static BooleanExpression? ExtractClientSideWhereFilter(QuerySpecification querySpec)
     {
-        if (where is null) return null;
+        if (querySpec.WhereClause?.SearchCondition is not { } where) return null;
 
-        return Transpilation.WherePushdown.ExtractClientSideFilter(Transpilation.WherePushdown.PushNotInward(where));
+        var noClientFilter = Transpilation.WherePushdown.IsAggregated(querySpec);
+        return Transpilation.WherePushdown.ExtractClientSideFilter(
+            Transpilation.WherePushdown.PushNotInward(where, noClientFilter), noClientFilter);
+    }
+
+    /// <summary>
+    /// Returns the FetchXML without the <c>top</c> attribute of its fetch element, for a read whose row limit is applied
+    /// after a client-side filter.
+    /// </summary>
+    private static string RemoveFetchTop(string fetchXml)
+    {
+        if (!fetchXml.Contains("top=", StringComparison.OrdinalIgnoreCase)) return fetchXml;
+
+        var doc = XDocument.Parse(fetchXml);
+        var top = doc.Root?.Attribute("top");
+        if (top is null) return fetchXml;
+
+        top.Remove();
+        return doc.ToString();
     }
 
     /// <summary>

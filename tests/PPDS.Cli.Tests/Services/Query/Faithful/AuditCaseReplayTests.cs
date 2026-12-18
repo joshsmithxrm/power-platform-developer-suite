@@ -152,7 +152,7 @@ public class AuditCaseReplayTests(ITestOutputHelper output)
         ["X11"] = Wrong(1612),
         ["T02"] = Wrong(1619),
         ["T05"] = Wrong(1619),
-        ["T07"] = Wrong(1619, 1625),
+        ["T07"] = Fixed(1619, 1625),
         ["T08"] = Wrong(1628),
         ["T11"] = Wrong(1625),
         ["D08"] = Wrong(1629),
@@ -196,7 +196,7 @@ public class AuditCaseReplayTests(ITestOutputHelper output)
         ["WF07"] = Wrong(1621),
         ["WF11"] = Wrong(1621),
         ["WF13"] = Wrong(1621),
-        ["PG11"] = Wrong(1619),
+        ["PG11"] = Fixed(1619),
         ["E13"] = Wrong(1631),
     };
 
