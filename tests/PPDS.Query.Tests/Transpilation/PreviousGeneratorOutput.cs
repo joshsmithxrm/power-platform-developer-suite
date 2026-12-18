@@ -900,5 +900,92 @@ THROWS IN (SELECT ...) predicates are not supported for FetchXML transpilation.
     </filter>
   </entity>
 </fetch>
+### SELECT a.accountid FROM account a JOIN contact c ON c.parentcustomerid = a.accountid WHERE NOT (c.statecode = 1)
+<fetch>
+  <entity name="account">
+    <attribute name="accountid" />
+    <link-entity name="contact" from="parentcustomerid" to="accountid" link-type="inner" alias="c">
+    </link-entity>
+    <filter>
+      <condition attribute="statecode" operator="eq" value="1" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT a.accountid FROM account a JOIN contact c ON c.parentcustomerid = a.accountid WHERE NOT (a.statecode = 1) AND c.statecode = 0
+<fetch>
+  <entity name="account">
+    <attribute name="accountid" />
+    <link-entity name="contact" from="parentcustomerid" to="accountid" link-type="inner" alias="c">
+    </link-entity>
+    <filter type="and">
+      <filter>
+        <condition attribute="statecode" operator="eq" value="1" />
+      </filter>
+      <condition attribute="statecode" operator="eq" value="0" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT accountid FROM account WHERE NOT (name LIKE 'a!%%' ESCAPE '!')
+<fetch>
+  <entity name="account">
+    <attribute name="accountid" />
+    <filter>
+      <condition attribute="name" operator="begins-with" value="a!%" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT accountid FROM account WHERE NOT (name LIKE 'a!%%' ESCAPE '!') AND statecode = 0
+<fetch>
+  <entity name="account">
+    <attribute name="accountid" />
+    <filter type="and">
+      <filter>
+        <condition attribute="name" operator="begins-with" value="a!%" />
+      </filter>
+      <condition attribute="statecode" operator="eq" value="0" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT accountid FROM account WHERE statecode = 1 OR revenue = numberofemployees OR NOT (statuscode IN (1, 1 + 1))
+<fetch>
+  <entity name="account">
+    <attribute name="accountid" />
+    <attribute name="revenue" />
+    <attribute name="numberofemployees" />
+    <filter type="or">
+      <filter type="or">
+        <condition attribute="statecode" operator="eq" value="1" />
+      </filter>
+      <filter>
+        <condition attribute="statuscode" operator="in">
+          <value>1</value>
+          <value></value>
+        </condition>
+      </filter>
+    </filter>
+  </entity>
+</fetch>
+### SELECT accountid FROM account WHERE (statecode = 1 OR revenue = numberofemployees OR NOT (name IN ('x', 'y' + 'z'))) AND statuscode = 2
+<fetch>
+  <entity name="account">
+    <attribute name="accountid" />
+    <attribute name="revenue" />
+    <attribute name="numberofemployees" />
+    <filter type="and">
+      <filter type="or">
+        <filter type="or">
+          <condition attribute="statecode" operator="eq" value="1" />
+        </filter>
+        <filter>
+          <condition attribute="name" operator="in">
+            <value>x</value>
+            <value></value>
+          </condition>
+        </filter>
+      </filter>
+      <condition attribute="statuscode" operator="eq" value="2" />
+    </filter>
+  </entity>
+</fetch>
 """"";
 }

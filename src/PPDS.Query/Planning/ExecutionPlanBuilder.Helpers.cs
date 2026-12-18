@@ -578,6 +578,9 @@ public sealed partial class ExecutionPlanBuilder
         if (querySpec.WhereClause?.SearchCondition is not { } where) return null;
 
         var noClientFilter = Transpilation.WherePushdown.IsAggregated(querySpec);
+        if (Transpilation.WherePushdown.KeepsWhereAsBefore(querySpec, noClientFilter))
+            return Transpilation.WherePushdown.ExtractClientSideFilter(where, noClientFilter: true); // as before
+
         return Transpilation.WherePushdown.ExtractClientSideFilter(
             Transpilation.WherePushdown.PushNotInward(where, noClientFilter), noClientFilter);
     }

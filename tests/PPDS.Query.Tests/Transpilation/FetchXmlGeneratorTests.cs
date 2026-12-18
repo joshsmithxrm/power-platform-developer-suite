@@ -365,15 +365,15 @@ public class FetchXmlGeneratorTests
         foreach (var (sql, previous) in entries)
         {
             var select = (SelectStatement)_parser.ParseStatement(sql);
-            var where = ((QuerySpecification)select.QueryExpression).WhereClause!.SearchCondition;
+            var querySpec = (QuerySpecification)select.QueryExpression;
             string now;
             try { now = GenerateFetchXml(sql).ReplaceLineEndings("\n"); }
             catch (Exception ex) { now = "THROWS " + ex.Message; }
 
-            if (WherePushdown.IsWholeWhereAsBefore(where))
+            if (WherePushdown.KeepsWhereAsBefore(querySpec, noClientFilter: true))
             {
                 asBefore++;
-                now.Should().Be(previous, $"the WHERE of \"{sql}\" holds a condition that cannot be sent exactly");
+                now.Should().Be(previous, $"the WHERE of \"{sql}\" holds a condition that cannot be sent exactly, or the statement joins");
             }
             else
             {
@@ -385,6 +385,39 @@ public class FetchXmlGeneratorTests
 
         asBefore.Should().BeGreaterThan(30);
         pushed.Should().BeGreaterThan(30);
+    }
+
+    /// <summary>
+    /// Review 3: a NOT over a joined table's column (written on the root entity, #1614), a NOT over LIKE ... ESCAPE (ESCAPE
+    /// is not sent), and an OR holding a NOT kept as before (with a nested OR holding a column comparison) are generated
+    /// exactly as before, with and without a client filter.
+    /// </summary>
+    [Theory]
+    [InlineData("SELECT a.accountid FROM account a JOIN contact c ON c.parentcustomerid = a.accountid WHERE NOT (c.statecode = 1)", false)]
+    [InlineData("SELECT a.accountid FROM account a JOIN contact c ON c.parentcustomerid = a.accountid WHERE NOT (c.statecode = 1)", true)]
+    [InlineData("SELECT a.accountid FROM account a JOIN contact c ON c.parentcustomerid = a.accountid WHERE NOT (a.statecode = 1) AND c.statecode = 0", true)]
+    [InlineData("SELECT accountid FROM account WHERE NOT (name LIKE 'a!%%' ESCAPE '!')", false)]
+    [InlineData("SELECT accountid FROM account WHERE NOT (name LIKE 'a!%%' ESCAPE '!')", true)]
+    [InlineData("SELECT accountid FROM account WHERE NOT (name LIKE 'a!%%' ESCAPE '!') AND statecode = 0", true)]
+    [InlineData("SELECT accountid FROM account WHERE statecode = 1 OR revenue = numberofemployees OR NOT (statuscode IN (1, 1 + 1))", true)]
+    [InlineData("SELECT accountid FROM account WHERE (statecode = 1 OR revenue = numberofemployees OR NOT (name IN ('x', 'y' + 'z'))) AND statuscode = 2", true)]
+    public void Generate_ShapesKeptAsBefore_AreGeneratedAsBefore(string sql, bool clientFilter)
+    {
+        var previous = PreviousFetchXml(sql);
+        var now = new FetchXmlGenerator { ClientEvaluatesUnsentConditions = clientFilter }
+            .Generate(_parser.ParseStatement(sql)).ReplaceLineEndings("\n");
+
+        now.Should().Be(previous);
+    }
+
+    private static string PreviousFetchXml(string sql)
+    {
+        var text = PreviousGeneratorOutput.Text.ReplaceLineEndings("\n");
+        var start = text.IndexOf("### " + sql + "\n", StringComparison.Ordinal);
+        start.Should().BeGreaterThanOrEqualTo(0, $"no previous output for {sql}");
+        start += 5 + sql.Length;
+        var end = text.IndexOf("\n### ", start, StringComparison.Ordinal);
+        return (end < 0 ? text[start..] : text[start..end]).TrimEnd('\n');
     }
 
     [Theory]

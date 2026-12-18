@@ -128,14 +128,15 @@ public sealed class FetchXmlGenerator
         // same rewritten condition. Without a client filter over the rows read (the caller has none, or Dataverse
         // aggregates the rows), a NOT over a condition that cannot be sent exactly is kept and sent as before, and
         // every OR is sent as before (see WherePushdown.KeepsPreviousForm).
-        // When such a WHERE clause holds any condition that cannot be sent exactly, the whole clause is generated as
-        // before (WherePushdown.IsWholeWhereAsBefore).
+        // When such a WHERE clause holds any condition that cannot be sent exactly, or the statement joins another
+        // table (#1614), the whole clause is generated as before (WherePushdown.KeepsWhereAsBefore).
         _noClientFilter = !ClientEvaluatesUnsentConditions || WherePushdown.IsAggregated(querySpec);
+        var keepWhere = WherePushdown.KeepsWhereAsBefore(querySpec, _noClientFilter);
+        if (keepWhere) _noClientFilter = true;
         var where = querySpec.WhereClause?.SearchCondition is { } searchCondition
-            ? WherePushdown.PushNotInward(searchCondition, _noClientFilter)
+            ? keepWhere ? searchCondition : WherePushdown.PushNotInward(searchCondition, _noClientFilter)
             : null;
-        _previousFormDepth = querySpec.WhereClause?.SearchCondition is { } original
-            && _noClientFilter && WherePushdown.IsWholeWhereAsBefore(original) ? 1 : 0;
+        _previousFormDepth = keepWhere ? 1 : 0;
 
         // Emit columns needed for expression conditions (client-side evaluation)
         EmitExpressionConditionColumns(where, lines);
@@ -980,6 +981,10 @@ public sealed class FetchXmlGenerator
             case BooleanNotExpression:
                 break; // a NOT left in place is sent as before or is evaluated client-side by the previous rule
 
+            case BooleanBinaryExpression binaryBool when WherePushdown.ContainsKeptNot(binaryBool, noClientFilter: false)
+                && binaryBool.BinaryExpressionType == BooleanBinaryExpressionType.Or:
+                break; // an OR kept as before as a whole
+
             case BooleanBinaryExpression binaryBool:
                 CollectUnsentOrColumns(binaryBool.FirstExpression, columnNames);
                 CollectUnsentOrColumns(binaryBool.SecondExpression, columnNames);
@@ -1445,9 +1450,27 @@ public sealed class FetchXmlGenerator
             ? "or"
             : "and";
 
+        if (_previousFormDepth == 0 && !_noClientFilter
+            && binaryBool.BinaryExpressionType == BooleanBinaryExpressionType.Or
+            && WherePushdown.ContainsKeptNot(binaryBool, noClientFilter: false))
+        {
+            // An OR holding a NOT kept as before is kept as before as a whole (WherePushdown.PushNotInward left it
+            // unchanged): emit all of it exactly as before, nested ORs included.
+            _previousFormDepth++;
+            try
+            {
+                EmitLogicalFilter(binaryBool, lines, indent);
+            }
+            finally
+            {
+                _previousFormDepth--;
+            }
+            return;
+        }
+
         if (_previousFormDepth > 0)
         {
-            // Inside a NOT kept as it was sent before: emit exactly as before.
+            // Inside a NOT or an OR kept as it was sent before: emit exactly as before.
             lines.Add($"{indent}<filter type=\"{filterType}\">");
             EmitFilterInner(binaryBool.FirstExpression, lines, indent + "  ");
             EmitFilterInner(binaryBool.SecondExpression, lines, indent + "  ");

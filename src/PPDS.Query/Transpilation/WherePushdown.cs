@@ -58,8 +58,29 @@ internal static class WherePushdown
     /// </summary>
     public static bool IsWholeWhereAsBefore(BooleanExpression where) => !IsSentExactly(where);
 
+    /// <summary>
+    /// True when the statement's WHERE clause is generated and filtered exactly as before the NOT rewrite, whatever the
+    /// caller: the FROM clause joins another table (every WHERE condition is written on the root entity, #1614, so a
+    /// negated condition on a joined column would select other rows), or no client-side filter evaluates the rows read
+    /// and some condition cannot be sent exactly (<see cref="IsWholeWhereAsBefore"/>).
+    /// </summary>
+    public static bool KeepsWhereAsBefore(QuerySpecification querySpec, bool noClientFilter)
+        => querySpec.WhereClause?.SearchCondition is { } where
+           && (HasJoin(querySpec) || (noClientFilter && IsWholeWhereAsBefore(where)));
+
+    /// <summary>True when the FROM clause is anything but one table.</summary>
+    public static bool HasJoin(QuerySpecification querySpec)
+        => querySpec.FromClause is { } from
+           && !(from.TableReferences.Count == 1 && from.TableReferences[0] is NamedTableReference);
+
     private static BooleanExpression PushNotInwardCore(BooleanExpression condition, bool noClientFilter)
     {
+        // An OR that holds a NOT kept as before is kept as before as a whole: it is sent and filtered as before, so its
+        // server filter is never narrower than before.
+        if (condition is BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.Or } or
+            && ContainsKeptNot(or, noClientFilter))
+            return condition;
+
         switch (condition)
         {
             case BooleanNotExpression not:
@@ -335,7 +356,7 @@ internal static class WherePushdown
     }
 
     /// <summary>True when the condition holds a <c>NOT</c> kept as it was sent before.</summary>
-    private static bool ContainsKeptNot(BooleanExpression expr, bool noClientFilter) => expr switch
+    public static bool ContainsKeptNot(BooleanExpression expr, bool noClientFilter) => expr switch
     {
         BooleanNotExpression not => KeepsPreviousForm(not, noClientFilter),
         BooleanBinaryExpression bin => ContainsKeptNot(bin.FirstExpression, noClientFilter) || ContainsKeptNot(bin.SecondExpression, noClientFilter),
@@ -401,7 +422,9 @@ internal static class WherePushdown
         BooleanParenthesisExpression paren => HasLeafLeftOutAfterNegation(paren.Expression),
         BooleanNotExpression not => HasLeafLeftOutAfterNegation(not.Expression),
         BooleanBinaryExpression bin => HasLeafLeftOutAfterNegation(bin.FirstExpression) || HasLeafLeftOutAfterNegation(bin.SecondExpression),
-        LikePredicate like => !(like.FirstExpression is ColumnReferenceExpression && like.SecondExpression is StringLiteral or NullLiteral),
+        // ESCAPE is not sent (the generator ignores it), so the negated LIKE would match other rows.
+        LikePredicate like => !(like.FirstExpression is ColumnReferenceExpression && like.SecondExpression is StringLiteral or NullLiteral)
+            || like.EscapeExpression is not null || like.OdbcEscape,
         BooleanIsNullExpression isNull => isNull.Expression is not ColumnReferenceExpression,
         InPredicate { Subquery: null } inPredicate => inPredicate.Expression is not ColumnReferenceExpression || !inPredicate.Values.All(IsWrittenLiteral),
         BooleanTernaryExpression { TernaryExpressionType: BooleanTernaryExpressionType.NotBetween } ternary =>
