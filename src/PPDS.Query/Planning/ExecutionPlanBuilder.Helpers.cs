@@ -489,14 +489,14 @@ public sealed partial class ExecutionPlanBuilder
     /// the normal ScriptDom SELECT path. Used by DML planning (UPDATE/DELETE/INSERT SELECT/MERGE)
     /// to build the internal SELECT that finds matching records.
     /// </summary>
-    private QueryPlanResult ParseAndPlanSyntheticSelect(string sql, QueryPlanOptions options)
+    private QueryPlanResult ParseAndPlanSyntheticSelect(string sql, QueryPlanOptions options, bool topLevel = false)
     {
         var parser = new QueryParser();
         var fragment = parser.Parse(sql);
         var script = (TSqlScript)fragment;
         var selectStmt = (SelectStatement)script.Batches[0].Statements[0];
         var querySpec = (QuerySpecification)selectStmt.QueryExpression;
-        return PlanSelect(selectStmt, querySpec, options);
+        return PlanSelect(selectStmt, querySpec, options, topLevel);
     }
 
     /// <summary>
@@ -566,116 +566,40 @@ public sealed partial class ExecutionPlanBuilder
     /// <summary>
     /// Extracts the portion of a ScriptDom WHERE clause that requires client-side evaluation.
     /// Returns the BooleanExpression that needs client-side filtering, or null if everything
-    /// can be pushed to FetchXML. Any comparison that is not column-vs-literal/variable
-    /// (including computed-vs-literal, column-vs-column, and expression-vs-expression)
-    /// must be evaluated on the client.
+    /// can be pushed to FetchXML. NOT is first pushed into the leaves exactly as the FetchXML
+    /// generator does (<see cref="Transpilation.WherePushdown.PushNotInward"/>), so the client filter and the
+    /// server filter are computed from the same condition. Any comparison that is not
+    /// column-vs-literal/variable must be evaluated on the client, and an OR that holds one is
+    /// evaluated on the client as a whole (it is not sent to Dataverse at all). For a query Dataverse aggregates, the
+    /// condition is computed as the generator sends it there (<see cref="Transpilation.WherePushdown.IsAggregated"/>).
     /// </summary>
-    private static BooleanExpression? ExtractClientSideWhereFilter(BooleanExpression? where)
+    private static BooleanExpression? ExtractClientSideWhereFilter(QuerySpecification querySpec)
     {
-        if (where is null) return null;
+        if (querySpec.WhereClause?.SearchCondition is not { } where) return null;
 
-        // Any non-pushdown comparison needs client evaluation
-        if (IsExpressionComparison(where)) return where;
+        var noClientFilter = Transpilation.WherePushdown.IsAggregated(querySpec);
+        if (Transpilation.WherePushdown.KeepsWhereAsBefore(querySpec, noClientFilter))
+            return Transpilation.WherePushdown.ExtractClientSideFilter(where, noClientFilter: true); // as before
 
-        // For AND: extract only the parts that need client-side evaluation
-        if (where is BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.And } andExpr)
-        {
-            var leftClient = ExtractClientSideWhereFilter(andExpr.FirstExpression);
-            var rightClient = ExtractClientSideWhereFilter(andExpr.SecondExpression);
-
-            if (leftClient != null && rightClient != null)
-            {
-                // Both sides have client conditions — keep the AND
-                return where;
-            }
-            return leftClient ?? rightClient;
-        }
-
-        // For OR: if any part needs client-side, the whole OR needs client-side
-        if (where is BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.Or } orExpr)
-        {
-            if (ContainsExpressionComparison(orExpr.FirstExpression)
-                || ContainsExpressionComparison(orExpr.SecondExpression))
-            {
-                return where;
-            }
-            return null;
-        }
-
-        // Parenthesized expression — recurse
-        if (where is BooleanParenthesisExpression parenExpr)
-        {
-            return ExtractClientSideWhereFilter(parenExpr.Expression);
-        }
-
-        // NOT containing an expression comparison
-        if (where is BooleanNotExpression notExpr
-            && ContainsExpressionComparison(notExpr.Expression))
-        {
-            return where;
-        }
-
-        return null;
+        return Transpilation.WherePushdown.ExtractClientSideFilter(
+            Transpilation.WherePushdown.PushNotInward(where, noClientFilter), noClientFilter);
     }
 
     /// <summary>
-    /// Returns true if the BooleanExpression is a comparison that cannot be pushed
-    /// to FetchXML. Pushdown-safe comparisons are strictly column-vs-literal/variable
-    /// (in either order).
+    /// Returns the FetchXML without the <c>top</c> attribute of its fetch element, for a read whose row limit is applied
+    /// after a client-side filter.
     /// </summary>
-    private static bool IsExpressionComparison(BooleanExpression expr)
+    private static string RemoveFetchTop(string fetchXml)
     {
-        if (expr is not BooleanComparisonExpression comp) return false;
+        if (!fetchXml.Contains("top=", StringComparison.OrdinalIgnoreCase)) return fetchXml;
 
-        return !IsPushdownSafeComparison(comp);
+        var doc = XDocument.Parse(fetchXml);
+        var top = doc.Root?.Attribute("top");
+        if (top is null) return fetchXml;
+
+        top.Remove();
+        return doc.ToString();
     }
-
-    /// <summary>
-    /// Returns true if the scalar expression is a simple literal value (string, number, null)
-    /// or a variable reference — values that FetchXML can handle in condition comparisons.
-    /// </summary>
-    private static bool IsSimpleLiteral(ScalarExpression expr)
-    {
-        if (expr is Literal or VariableReference or GlobalVariableExpression)
-        {
-            return true;
-        }
-
-        return expr is UnaryExpression
-        {
-            UnaryExpressionType: UnaryExpressionType.Negative,
-            Expression: Literal
-        };
-    }
-
-    /// <summary>
-    /// Returns true when a comparison can be represented in FetchXML: column compared
-    /// to literal/variable value, in either order.
-    /// </summary>
-    private static bool IsPushdownSafeComparison(BooleanComparisonExpression comparison)
-    {
-        return (comparison.FirstExpression is ColumnReferenceExpression
-                && IsSimpleLiteral(comparison.SecondExpression))
-            || (comparison.SecondExpression is ColumnReferenceExpression
-                && IsSimpleLiteral(comparison.FirstExpression));
-    }
-
-    /// <summary>
-    /// Recursively checks whether a BooleanExpression contains any expression-to-expression comparisons.
-    /// </summary>
-    private static bool ContainsExpressionComparison(BooleanExpression expr)
-    {
-        return expr switch
-        {
-            BooleanComparisonExpression => IsExpressionComparison(expr),
-            BooleanBinaryExpression bin => ContainsExpressionComparison(bin.FirstExpression)
-                                          || ContainsExpressionComparison(bin.SecondExpression),
-            BooleanParenthesisExpression paren => ContainsExpressionComparison(paren.Expression),
-            BooleanNotExpression not => ContainsExpressionComparison(not.Expression),
-            _ => false
-        };
-    }
-
 
     /// <summary>
     /// Returns true if the boolean expression tree contains an EXISTS predicate.

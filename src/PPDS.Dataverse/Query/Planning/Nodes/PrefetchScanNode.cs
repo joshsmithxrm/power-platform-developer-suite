@@ -52,14 +52,19 @@ public sealed class PrefetchScanNode : IQueryPlanNode
             FullMode = BoundedChannelFullMode.Wait
         });
 
+        // The producer stops when the consumer stops early (a row limit above this node): no further page is read,
+        // and no paging state is written after the consumer's node has reported its own.
+        using var producerCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var producerToken = producerCancellation.Token;
+
         // Background producer: reads from source and writes to channel
         var producerTask = Task.Run(async () =>
         {
             try
             {
-                await foreach (var row in Source.ExecuteAsync(context, cancellationToken))
+                await foreach (var row in Source.ExecuteAsync(context, producerToken))
                 {
-                    await channel.Writer.WriteAsync(row, cancellationToken).ConfigureAwait(false);
+                    await channel.Writer.WriteAsync(row, producerToken).ConfigureAwait(false);
                 }
                 channel.Writer.Complete();
             }
@@ -67,12 +72,33 @@ public sealed class PrefetchScanNode : IQueryPlanNode
             {
                 channel.Writer.Complete(ex);
             }
-        }, cancellationToken);
+        }, producerToken);
 
-        // Consumer: reads from channel and yields to caller
-        await foreach (var row in channel.Reader.ReadAllAsync(cancellationToken))
+        var completed = false;
+        try
         {
-            yield return row;
+            // Consumer: reads from channel and yields to caller
+            await foreach (var row in channel.Reader.ReadAllAsync(cancellationToken))
+            {
+                yield return row;
+            }
+
+            completed = true;
+        }
+        finally
+        {
+            if (!completed)
+            {
+                producerCancellation.Cancel();
+                try
+                {
+                    await producerTask.ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    // The producer was stopped because the consumer stopped.
+                }
+            }
         }
 
         // Await producer to propagate any exceptions

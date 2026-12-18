@@ -88,6 +88,20 @@ public sealed partial class ExecutionPlanBuilder
     // ═══════════════════════════════════════════════════════════════════
 
     /// <summary>
+    /// True when an UPDATE or DELETE reads the rows of its own target: no FROM clause, or a FROM clause that is exactly
+    /// the target table by name, without an alias. Only then does its WHERE clause get
+    /// the NOT rewrite; otherwise the WHERE clause is planned as before.
+    /// </summary>
+    private static bool IsSourceTheTarget(NamedTableReference target, FromClause? from)
+    {
+        if (from is null) return true;
+        if (from.TableReferences.Count != 1 || from.TableReferences[0] is not NamedTableReference source) return false;
+
+        return source.Alias is null
+               && string.Equals(GetMultiPartName(target.SchemaObject), GetMultiPartName(source.SchemaObject), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
     /// Plans an UPDATE statement. Creates a SELECT to find matching records, wraps with DmlExecuteNode.
     /// Builds a synthetic SQL SELECT string from the UPDATE's target, FROM/JOIN, and WHERE clauses,
     /// parses it via QueryParser, and plans through the normal ScriptDom SELECT path.
@@ -158,7 +172,8 @@ public sealed partial class ExecutionPlanBuilder
         }
 
         // Parse and plan through normal ScriptDom path
-        var selectResult = ParseAndPlanSyntheticSelect(sb.ToString(), options);
+        var selectResult = ParseAndPlanSyntheticSelect(sb.ToString(), options,
+            topLevel: IsSourceTheTarget(targetNamed, update.UpdateSpecification.FromClause)); // the statement's own WHERE
 
         var rootNode = DmlExecuteNode.Update(
             entityName,
@@ -220,7 +235,8 @@ public sealed partial class ExecutionPlanBuilder
         }
 
         // Parse and plan through normal ScriptDom path
-        var selectResult = ParseAndPlanSyntheticSelect(sb.ToString(), options);
+        var selectResult = ParseAndPlanSyntheticSelect(sb.ToString(), options,
+            topLevel: IsSourceTheTarget(targetNamed, delete.DeleteSpecification.FromClause)); // the statement's own WHERE
 
         var rootNode = DmlExecuteNode.Delete(
             entityName,

@@ -77,8 +77,10 @@ public class TopContinuationTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)] // the TUI's prefetching scan
-    public async Task NoPageRequested_FilterRejectsSomeOfTheTopRows_OneRequest_KeepsTheContinuation(bool prefetch)
+    public async Task NoPageRequested_FilterRejectsSomeRows_TopCountsTheRowsTheFilterAccepts(bool prefetch)
     {
+        // Without a caller page, the TOP is applied after the client-side filter (#1619, #2249): the read is not
+        // limited to three rows, and the result is complete.
         var dataverse = CreateDataverse();
 
         var result = await RunAsync(dataverse, new SqlQueryRequest
@@ -87,9 +89,32 @@ public class TopContinuationTests
             EnablePrefetch = prefetch
         });
 
-        Assert.Equal(new object?[] { "ccc" }, FaithfulSelect.Column(result, "name"));
+        Assert.Equal(new object?[] { "ccc", "dddd", "eeeee" }, FaithfulSelect.Column(result, "name"));
+        var request = Assert.Single(dataverse.FetchXml);
+        Assert.Null(FetchAttribute(request, "top"));
+        Assert.Null(FetchAttribute(request, "count"));
+        AssertComplete(result);
+    }
+
+    [Fact]
+    public async Task NoPageRequested_Prefetch_TopFilledOnTheFirstPage_NoFurtherRequest()
+    {
+        // The TUI's prefetching read must not request pages past the last row returned (#2249 review S3).
+        var accounts = new FakeTable("account").Column("accountnumber", FakeColumnType.String).Column("name", FakeColumnType.String);
+        for (var i = 1; i <= 12000; i++)
+            accounts.Row(("accountnumber", $"k{i:D5}"), ("name", "nnn"));
+        var dataverse = new FakeDataverse().Add(accounts);
+
+        var result = await RunAsync(dataverse, new SqlQueryRequest
+        {
+            Sql = "SELECT TOP 3 name FROM account WHERE LEN(name) > 2 ORDER BY accountnumber",
+            EnablePrefetch = true
+        });
+        await Task.Delay(200); // a background reader, if any, would request the next page now
+
+        Assert.Equal(3, result.Count);
         Assert.Single(dataverse.FetchXml);
-        AssertContinuesAfterPageOne(result);
+        AssertComplete(result);
     }
 
     [Theory]

@@ -28,6 +28,15 @@ public sealed class FetchXmlGenerator
     private string _primaryEntityName = "";
 
     /// <summary>
+    /// Set by a caller that evaluates client-side the WHERE conditions FetchXML cannot express (the query plan
+    /// builder does, through a client filter over the rows Dataverse returns). An OR that holds such a condition is
+    /// then not sent at all, so Dataverse returns every row the OR could select and the client filter decides; the
+    /// columns that filter reads are fetched. When false (a caller that runs the FetchXML as it is), the OR is sent
+    /// with that condition left out, as before.
+    /// </summary>
+    public bool ClientEvaluatesUnsentConditions { get; init; }
+
+    /// <summary>
     /// Generates FetchXML from a ScriptDom AST node.
     /// </summary>
     /// <param name="fragment">A <see cref="SelectStatement"/> or <see cref="QuerySpecification"/>.</param>
@@ -115,8 +124,22 @@ public sealed class FetchXmlGenerator
         // Emit date-grouping attributes for GROUP BY YEAR/MONTH/DAY expressions
         EmitDateGroupingAttributes(groupByDateFunctions, selectElements, lines);
 
+        // NOT is pushed into the leaves (FetchXML has no NOT); the plan builder derives its client filter from the
+        // same rewritten condition. Without a client filter over the rows read (the caller has none, or Dataverse
+        // aggregates the rows), a NOT over a condition that cannot be sent exactly is kept and sent as before, and
+        // every OR is sent as before (see WherePushdown.KeepsPreviousForm).
+        // When such a WHERE clause holds any condition that cannot be sent exactly, or the statement joins another
+        // table (#1614), the whole clause is generated as before (WherePushdown.KeepsWhereAsBefore).
+        _noClientFilter = !ClientEvaluatesUnsentConditions || WherePushdown.IsAggregated(querySpec);
+        var keepWhere = WherePushdown.KeepsWhereAsBefore(querySpec, _noClientFilter);
+        if (keepWhere) _noClientFilter = true;
+        var where = querySpec.WhereClause?.SearchCondition is { } searchCondition
+            ? keepWhere ? searchCondition : WherePushdown.PushNotInward(searchCondition, _noClientFilter)
+            : null;
+        _previousFormDepth = keepWhere ? 1 : 0;
+
         // Emit columns needed for expression conditions (client-side evaluation)
-        EmitExpressionConditionColumns(querySpec.WhereClause, lines);
+        EmitExpressionConditionColumns(where, lines);
 
         // Link entities (JOINs)
         foreach (var join in joins)
@@ -125,9 +148,9 @@ public sealed class FetchXmlGenerator
         }
 
         // Filter (WHERE)
-        if (querySpec.WhereClause is not null)
+        if (where is not null)
         {
-            EmitFilter(querySpec.WhereClause.SearchCondition, lines, "    ");
+            EmitFilter(where, lines, "    ");
         }
 
         // Order (ORDER BY)
@@ -906,14 +929,22 @@ public sealed class FetchXmlGenerator
     /// These conditions cannot be represented in FetchXML and are evaluated client-side,
     /// but their columns must still be fetched from Dataverse.
     /// </summary>
-    private void EmitExpressionConditionColumns(WhereClause? whereClause, List<string> lines)
+    private void EmitExpressionConditionColumns(BooleanExpression? where, List<string> lines)
     {
-        if (whereClause is null) return;
+        if (where is null) return;
 
         var columnNames = new List<string>();
-        CollectExpressionConditionColumns(whereClause.SearchCondition, columnNames);
+        CollectExpressionConditionColumns(where, columnNames);
 
-        if (columnNames.Count == 0) return;
+        // An OR that is not sent is evaluated client-side as a whole: every column it reads must be fetched,
+        // including those of its conditions that could have been sent.
+        var orColumns = new List<string>();
+        if (!_noClientFilter)
+        {
+            CollectUnsentOrColumns(where, orColumns);
+        }
+
+        if (columnNames.Count == 0 && orColumns.Count == 0) return;
 
         var emitted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var colName in columnNames)
@@ -924,7 +955,112 @@ public sealed class FetchXmlGenerator
                 lines.Add($"    <attribute name=\"{attrName}\" />");
             }
         }
+
+        foreach (var colName in orColumns)
+        {
+            var attrName = NormalizeName(colName);
+            var line = $"    <attribute name=\"{attrName}\" />";
+            if (emitted.Add(attrName) && !lines.Contains(line))
+            {
+                lines.Add(line);
+            }
+        }
     }
+
+    /// <summary>
+    /// Collects every column read by an OR that is not sent to Dataverse (see <see cref="IsUnsentOr"/>).
+    /// </summary>
+    private static void CollectUnsentOrColumns(BooleanExpression condition, List<string> columnNames)
+    {
+        switch (condition)
+        {
+            case BooleanBinaryExpression binaryBool when IsUnsentOr(binaryBool):
+                CollectAllConditionColumns(binaryBool, columnNames);
+                break;
+
+            case BooleanNotExpression:
+                break; // a NOT left in place is sent as before or is evaluated client-side by the previous rule
+
+            case BooleanBinaryExpression binaryBool when WherePushdown.ContainsKeptNot(binaryBool, noClientFilter: false)
+                && binaryBool.BinaryExpressionType == BooleanBinaryExpressionType.Or:
+                break; // an OR kept as before as a whole
+
+            case BooleanBinaryExpression binaryBool:
+                CollectUnsentOrColumns(binaryBool.FirstExpression, columnNames);
+                CollectUnsentOrColumns(binaryBool.SecondExpression, columnNames);
+                break;
+
+            case BooleanParenthesisExpression paren:
+                CollectUnsentOrColumns(paren.Expression, columnNames);
+                break;
+        }
+    }
+
+    /// <summary>Collects the columns of every operand of every condition in the tree.</summary>
+    private static void CollectAllConditionColumns(BooleanExpression condition, List<string> columnNames)
+    {
+        switch (condition)
+        {
+            case BooleanComparisonExpression comparison:
+                CollectColumnsFromScalar(comparison.FirstExpression, columnNames);
+                CollectColumnsFromScalar(comparison.SecondExpression, columnNames);
+                break;
+
+            case LikePredicate like:
+                CollectColumnsFromScalar(like.FirstExpression, columnNames);
+                CollectColumnsFromScalar(like.SecondExpression, columnNames);
+                break;
+
+            case BooleanIsNullExpression isNull:
+                CollectColumnsFromScalar(isNull.Expression, columnNames);
+                break;
+
+            case InPredicate inPred:
+                CollectColumnsFromScalar(inPred.Expression, columnNames);
+                foreach (var v in inPred.Values) CollectColumnsFromScalar(v, columnNames);
+                break;
+
+            case BooleanTernaryExpression ternary:
+                CollectColumnsFromScalar(ternary.FirstExpression, columnNames);
+                CollectColumnsFromScalar(ternary.SecondExpression, columnNames);
+                CollectColumnsFromScalar(ternary.ThirdExpression, columnNames);
+                break;
+
+            case BooleanBinaryExpression binaryBool:
+                CollectAllConditionColumns(binaryBool.FirstExpression, columnNames);
+                CollectAllConditionColumns(binaryBool.SecondExpression, columnNames);
+                break;
+
+            case BooleanParenthesisExpression paren:
+                CollectAllConditionColumns(paren.Expression, columnNames);
+                break;
+
+            case BooleanNotExpression notExpr:
+                CollectAllConditionColumns(notExpr.Expression, columnNames);
+                break;
+        }
+    }
+
+    /// <summary>
+    /// True for an OR that is not sent to Dataverse: the caller evaluates it client-side as a whole because one of its
+    /// conditions cannot be sent. Sending the rest would narrow the OR and lose the rows only that condition selects.
+    /// </summary>
+    private bool IsUnsentOrInstance(BooleanBinaryExpression binaryBool)
+        => !_noClientFilter && _previousFormDepth == 0 && IsUnsentOr(binaryBool);
+
+    /// <summary>
+    /// True for the query being generated when no client-side filter evaluates its WHERE clause over the rows read:
+    /// <see cref="ClientEvaluatesUnsentConditions"/> is off, or Dataverse aggregates the rows.
+    /// </summary>
+    private bool _noClientFilter;
+
+    private static bool IsUnsentOr(BooleanBinaryExpression binaryBool) => WherePushdown.IsUnsentOr(binaryBool);
+
+    /// <summary>
+    /// Greater than zero while the subtree of a <c>NOT</c> kept as it was sent before is emitted: everything in it is
+    /// then emitted exactly as before the NOT rewrite.
+    /// </summary>
+    private int _previousFormDepth;
 
     /// <summary>
     /// Recursively collects column names from expression conditions (conditions that
@@ -1308,24 +1444,102 @@ public sealed class FetchXmlGenerator
     private void EmitLogicalFilter(
         BooleanBinaryExpression binaryBool, List<string> lines, string indent)
     {
+        if (IsUnsentOrInstance(binaryBool)) return; // evaluated client-side as a whole
+
         var filterType = binaryBool.BinaryExpressionType == BooleanBinaryExpressionType.Or
             ? "or"
             : "and";
 
+        if (_previousFormDepth == 0 && !_noClientFilter
+            && binaryBool.BinaryExpressionType == BooleanBinaryExpressionType.Or
+            && WherePushdown.ContainsKeptNot(binaryBool, noClientFilter: false))
+        {
+            // An OR holding a NOT kept as before is kept as before as a whole (WherePushdown.PushNotInward left it
+            // unchanged): emit all of it exactly as before, nested ORs included.
+            _previousFormDepth++;
+            try
+            {
+                EmitLogicalFilter(binaryBool, lines, indent);
+            }
+            finally
+            {
+                _previousFormDepth--;
+            }
+            return;
+        }
+
+        if (_previousFormDepth > 0)
+        {
+            // Inside a NOT or an OR kept as it was sent before: emit exactly as before.
+            lines.Add($"{indent}<filter type=\"{filterType}\">");
+            EmitFilterInner(binaryBool.FirstExpression, lines, indent + "  ");
+            EmitFilterInner(binaryBool.SecondExpression, lines, indent + "  ");
+            lines.Add($"{indent}</filter>");
+            return;
+        }
+
+        var children = new List<string>();
+        EmitFilterInner(binaryBool.FirstExpression, children, indent + "  ");
+        EmitFilterInner(binaryBool.SecondExpression, children, indent + "  ");
+        if (children.Count == 0) return; // nothing to send: no empty filter element
+
         lines.Add($"{indent}<filter type=\"{filterType}\">");
-
-        EmitFilterInner(binaryBool.FirstExpression, lines, indent + "  ");
-        EmitFilterInner(binaryBool.SecondExpression, lines, indent + "  ");
-
+        lines.AddRange(children);
         lines.Add($"{indent}</filter>");
     }
 
     /// <summary>
-    /// Emits a NOT filter by wrapping the inner condition with negation.
+    /// Handles a NOT that <see cref="WherePushdown.PushNotInward"/> left in place (every other NOT has been pushed into
+    /// the leaves before emission).
+    /// <list type="bullet">
+    /// <item>A NOT kept as it was sent before (<see cref="WherePushdown.KeepsPreviousForm"/>), and any NOT inside one,
+    /// is emitted exactly as before the rewrite: <c>IS NULL</c> and <c>IN</c> are inverted, any other inner condition is
+    /// emitted as it is.</item>
+    /// <item>Otherwise, NOT over a comparison that cannot be negated here is not sent: it is evaluated client-side.
+    /// NOT over EXISTS, IN (SELECT ...) or an unknown predicate is refused as before.</item>
+    /// </list>
     /// </summary>
     private void EmitNotFilter(BooleanNotExpression notExpr, List<string> lines, string indent)
     {
-        // For NOT, we need to handle specific inner condition types
+        if (_previousFormDepth > 0 || WherePushdown.KeepsPreviousForm(notExpr, _noClientFilter))
+        {
+            _previousFormDepth++;
+            try
+            {
+                EmitNotFilterAsBefore(notExpr, lines, indent);
+            }
+            finally
+            {
+                _previousFormDepth--;
+            }
+            return;
+        }
+
+        var inner = notExpr.Expression;
+        while (inner is BooleanParenthesisExpression paren) inner = paren.Expression;
+
+        switch (inner)
+        {
+            case BooleanComparisonExpression:
+                return;
+
+            case ExistsPredicate:
+                throw new NotSupportedException(
+                    "EXISTS predicates are not supported for FetchXML transpilation.");
+
+            case InPredicate { Subquery: not null }:
+                throw new NotSupportedException(
+                    "IN (SELECT ...) predicates are not supported for FetchXML transpilation.");
+
+            default:
+                throw new NotSupportedException(
+                    $"WHERE predicate type {inner.GetType().Name} is not supported for FetchXML transpilation.");
+        }
+    }
+
+    /// <summary>The NOT emission from before the NOT rewrite, kept for a NOT that is sent as before.</summary>
+    private void EmitNotFilterAsBefore(BooleanNotExpression notExpr, List<string> lines, string indent)
+    {
         switch (notExpr.Expression)
         {
             case BooleanIsNullExpression isNull:
@@ -1466,16 +1680,8 @@ public sealed class FetchXmlGenerator
             }
 
             case BooleanBinaryExpression binaryBool:
-            {
-                var type = binaryBool.BinaryExpressionType == BooleanBinaryExpressionType.Or
-                    ? "or"
-                    : "and";
-                lines.Add($"{indent}<filter type=\"{type}\">");
-                EmitFilterInner(binaryBool.FirstExpression, lines, indent + "  ");
-                EmitFilterInner(binaryBool.SecondExpression, lines, indent + "  ");
-                lines.Add($"{indent}</filter>");
+                EmitLogicalFilter(binaryBool, lines, indent);
                 break;
-            }
 
             case BooleanParenthesisExpression paren:
                 EmitFilterInner(paren.Expression, lines, indent);
