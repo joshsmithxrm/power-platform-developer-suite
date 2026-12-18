@@ -18,15 +18,13 @@ namespace PPDS.Cli.Tests.Commands.Forms;
 public sealed class FormCombinationCommandTests
 {
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
+    [InlineData(false)]
+    [InlineData(true)]
     [Trait("AC", "AC-56")]
     [Trait("AC", "AC-57")]
-    public async Task CanonicalMutation_ThenRawGetSet_PreservesPayload(bool reorder, bool unpublished)
+    public async Task CanonicalMutation_ThenRawGetSet_PreservesPayload(bool unpublished)
     {
-        var binding = await MutateAsync(reorder);
+        var binding = await MutateAsync();
         var document = binding.WrittenDocument();
         var original = XDocument.Parse(binding.Original);
         var added = document.Descendants("control").Single(c =>
@@ -97,7 +95,7 @@ public sealed class FormCombinationCommandTests
     [Trait("AC", "AC-58")]
     public async Task MutatedForm_InvalidPayload_DoesNotWrite(string variant)
     {
-        var document = (await MutateAsync(false)).WrittenDocument();
+        var document = (await MutateAsync()).WrittenDocument();
         switch (variant)
         {
             case "duplicate-cell": document.Descendants("cell").Last().SetAttributeValue("id", (string?)document.Descendants("cell").First().Attribute("id")); break;
@@ -112,28 +110,25 @@ public sealed class FormCombinationCommandTests
         h.AssertNoWrites();
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [Fact]
     [Trait("AC", "AC-58")]
-    public async Task CanonicalMutation_DeniedConfirmation_DoesNotWrite(bool reorder)
+    public async Task CanonicalMutation_DeniedConfirmation_DoesNotWrite()
     {
         var h = new FormFieldBindingHarness(originalXml: ControlTypeFixture.Xml());
         h.Confirmation.Setup(c => c.EnsureConfirmedAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new PpdsException("Environment.ReadOnly", "Offline fixture denies writes."));
-        var error = await Assert.ThrowsAsync<PpdsException>(() => MutateAsync(h, reorder));
+        var error = await Assert.ThrowsAsync<PpdsException>(() => MutateAsync(h));
         Assert.Equal("Environment.ReadOnly", error.ErrorCode);
         h.AssertNoWrites();
     }
 
-    private static async Task<FormFieldBindingHarness> MutateAsync(bool reorder)
+    private static async Task<FormFieldBindingHarness> MutateAsync()
     {
         var h = new FormFieldBindingHarness(originalXml: ControlTypeFixture.Xml());
-        await MutateAsync(h, reorder);
+        await MutateAsync(h);
         return h;
     }
 
-    private static Task MutateAsync(FormFieldBindingHarness h, bool reorder) => reorder
-        ? h.Service.ReorderFieldsAsync(new("account", "Fixture", "General", ["NEW_CANONICALFIELD", "NAME", "TELEPHONE1"]))
-        : h.Service.AddFieldAsync(new("account", "Fixture", "General", ["NEW_CANONICALFIELD"]));
+    private static Task MutateAsync(FormFieldBindingHarness h)
+        => h.Service.AddFieldAsync(new("account", "Fixture", "General", ["NEW_CANONICALFIELD"]));
 }

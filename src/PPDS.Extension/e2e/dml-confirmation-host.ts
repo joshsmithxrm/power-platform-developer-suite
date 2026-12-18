@@ -1,10 +1,13 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
+import { DAEMON_PROTOCOL_VERSION } from '../src/daemonProtocol.js';
+
 /**
  * Deterministic local JSON-RPC peer for the DML confirmation E2E tests.
  *
- * It stands in for `ppds serve`: the production DaemonClient spawns it as `ppds` from PATH and
+ * It stands in for `ppds serve`: the production DaemonClient spawns it as `ppds` from PATH (the spec
+ * turns on `ppds.daemon.allowPathFallback`), it answers the `daemon/hello` handshake, and the client
  * talks to it with the real vscode-jsonrpc stream transport (Content-Length framing over stdio),
  * so requests, `$/cancelRequest` notifications and error responses all cross the same client
  * transport a real daemon uses. It never contacts Dataverse; every answer comes from the control
@@ -184,6 +187,9 @@ export function runPeer(stateDir: string): void {
         const control = readControl(stateDir);
         const environment = { url: control.environmentUrl, displayName: control.environmentName, environmentId: null };
         switch (method) {
+            case 'daemon/hello':
+                respond(id, { protocolVersion: DAEMON_PROTOCOL_VERSION, capabilities: [], daemonVersion: 'e2e-peer' });
+                return;
             case 'auth/list':
                 respond(id, {
                     activeProfile: control.profileName, activeProfileIndex: 1,

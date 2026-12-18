@@ -115,6 +115,7 @@ class TestChangelogEntry:
         result = run([CODE, changelog_change("PPDS.Cli", after)])
         assert not result.passed
         assert "empty `## [Unreleased]`" in result.failures[0]
+        assert "CONTRIBUTING.md" in result.failures[0]
 
     def test_entry_under_released_section_fails(self):
         after = add_under(BASE_CHANGELOG, "## [1.4.2] - 2026-10-30", "- Late entry (#3).")

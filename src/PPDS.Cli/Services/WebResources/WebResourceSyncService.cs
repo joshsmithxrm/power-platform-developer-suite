@@ -289,12 +289,28 @@ public class WebResourceSyncService : IWebResourceSyncService
                 ErrorCodes.Validation.FileNotFound,
                 $"Tracking file '{WebResourceTrackingFile.TrackingFileRelativePath}' not found in '{options.Folder}'. Run 'ppds webresources pull {options.Folder}' first.");
 
-        if (!options.Force && !UrlsEqual(tracking.EnvironmentUrl, options.CurrentEnvironmentUrl))
+        // Only AllowOtherEnvironment lifts this check; OverwriteConflicts never does (#1716).
+        if (!options.AllowOtherEnvironment && !UrlsEqual(tracking.EnvironmentUrl, options.CurrentEnvironmentUrl))
         {
+            // Message choice only; the refusal itself does not depend on these branches.
+            var situation = string.IsNullOrEmpty(tracking.EnvironmentUrl)
+                ? $"connected to '{options.CurrentEnvironmentUrl}' but the tracking file does not record the environment the folder was pulled from. " +
+                  "Pull the folder again from the environment you mean to push to"
+                : $"connected to '{options.CurrentEnvironmentUrl}' but the folder was pulled from '{tracking.EnvironmentUrl}'. " +
+                  "Connect to the environment the folder was pulled from";
+            // Only true when conflict detection will run, i.e. --overwrite-conflicts was not given.
+            var conflictNote = options.OverwriteConflicts
+                ? string.Empty
+                : " The conflict check still runs against the connected environment and compares it with the times recorded at the pull, " +
+                  "so it usually reports each changed resource as a conflict; the conflict message then says how to overwrite.";
             throw new PpdsException(
                 ErrorCodes.Connection.InvalidEnvironmentUrl,
-                $"Environment mismatch: connected to '{options.CurrentEnvironmentUrl}' but tracking file was created from '{tracking.EnvironmentUrl}'. Use --force to override.");
+                $"Environment mismatch: {situation}, or use --allow-other-environment to push to the connected environment.{conflictNote}");
         }
+
+        // Reached only with AllowOtherEnvironment when the environments differ. Such a push is
+        // never recorded in the tracking file (#2020).
+        var otherEnvironment = !UrlsEqual(tracking.EnvironmentUrl, options.CurrentEnvironmentUrl);
 
         var skipped = new List<SkippedResource>();
         var errors = new List<ErrorResource>();
@@ -334,7 +350,7 @@ public class WebResourceSyncService : IWebResourceSyncService
         // single transient error does not abort the whole push (D4 — wrap, don't propagate raw).
         progress?.ReportStatus($"Checking {pendingUpload.Count} resource(s) for server conflicts...");
         var conflicts = new List<ConflictResource>();
-        if (!options.Force && pendingUpload.Count > 0)
+        if (!options.OverwriteConflicts && pendingUpload.Count > 0)
         {
             using var conflictSemaphore = new SemaphoreSlim(DefaultUploadParallelism);
             var serverModifiedOnByName = new Dictionary<string, DateTime?>();
@@ -389,7 +405,8 @@ public class WebResourceSyncService : IWebResourceSyncService
                     Skipped: skipped,
                     Errors: errors,
                     DryRun: options.DryRun,
-                    PublishedCount: 0);
+                    PublishedCount: 0,
+                    OtherEnvironment: otherEnvironment);
             }
         }
 
@@ -403,12 +420,13 @@ public class WebResourceSyncService : IWebResourceSyncService
                 Skipped: skipped,
                 Errors: errors,
                 DryRun: true,
-                PublishedCount: 0);
+                PublishedCount: 0,
+                OtherEnvironment: otherEnvironment);
         }
 
         // Phase 3: parallel uploads (R2). Per-item exceptions are recorded so partial successes
         // still flow into the tracking refresh below — otherwise tracking goes stale and the
-        // next push falsely flags successful uploads as conflicts.
+        // next push to the same environment falsely flags successful uploads as conflicts.
         progress?.ReportStatus($"Uploading {pendingUpload.Count} resource(s)...");
         var pushed = new List<PushedResource>();
         var uploadedIds = new List<Guid>();
@@ -471,7 +489,20 @@ public class WebResourceSyncService : IWebResourceSyncService
         // Phase 4: refresh tracking — re-query modifiedOn for uploaded resources, swap in new
         // hashes. Per-item refresh failures fall back to the prior tracked modifiedOn so the
         // tracking file at least stays consistent with what we sent.
-        if (uploadedIds.Count > 0)
+        //
+        // Only a push to the environment the tracking file records is recorded (#2020). The file
+        // holds one baseline, for that environment: writing another environment's modifiedOn and
+        // the new hashes into it would make the next push to the recorded environment skip files
+        // it never received and report conflicts that do not exist, and the next pull treat edits
+        // as already pulled. After a push to another environment the file is left exactly as it
+        // was, so every later push or pull compares with what the recorded environment had.
+        if (uploadedIds.Count > 0 && otherEnvironment)
+        {
+            _logger.LogDebug(
+                "Pushed {Count} web resource(s) to an environment other than the one the tracking file records; the tracking file is not updated",
+                uploadedIds.Count);
+        }
+        else if (uploadedIds.Count > 0)
         {
             using var refreshSemaphore = new SemaphoreSlim(DefaultUploadParallelism);
             var refreshedModifiedOn = new Dictionary<string, DateTime?>();
@@ -538,7 +569,8 @@ public class WebResourceSyncService : IWebResourceSyncService
             Skipped: skipped,
             Errors: errors,
             DryRun: false,
-            PublishedCount: publishedCount);
+            PublishedCount: publishedCount,
+            OtherEnvironment: otherEnvironment);
     }
 
     private static bool IsTextType(int code) => code is 1 or 2 or 3 or 4 or 9 or 11 or 12;
