@@ -10,6 +10,7 @@ using PPDS.Cli.Commands;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Output;
+using PPDS.Cli.Services.Profile;
 
 namespace PPDS.Cli.Commands.Auth;
 
@@ -931,51 +932,23 @@ public static class AuthCommandGroup
                 }
             }
 
-            // Clean up stored credentials for this profile (only if no other profiles share them)
-            string? credentialKey = null;
-            if (!string.IsNullOrWhiteSpace(profile.ApplicationId))
-            {
-                credentialKey = profile.ApplicationId;
-            }
-            else if (profile.AuthMethod == AuthMethod.UsernamePassword && !string.IsNullOrWhiteSpace(profile.Username))
-            {
-                // For username/password auth, credentials are keyed by username
-                credentialKey = profile.Username;
-            }
-
-            if (credentialKey != null)
-            {
-                // Check if any other profiles share this credential key
-                var isShared = collection.All
-                    .Where(p => p.Index != profile.Index)
-                    .Any(p =>
-                    {
-                        if (!string.IsNullOrWhiteSpace(p.ApplicationId))
-                            return string.Equals(credentialKey, p.ApplicationId, StringComparison.OrdinalIgnoreCase);
-                        if (p.AuthMethod == AuthMethod.UsernamePassword && !string.IsNullOrWhiteSpace(p.Username))
-                            return string.Equals(credentialKey, p.Username, StringComparison.OrdinalIgnoreCase);
-                        return false;
-                    });
-
-                if (!isShared)
-                {
-                    var credentialStore = localProvider.GetRequiredService<ISecureCredentialStore>();
-                    await credentialStore.RemoveAsync(credentialKey, cancellationToken);
-                }
-            }
-
             collection.RemoveByIndex(profile.Index);
             await store.SaveAsync(collection, cancellationToken);
+
+            // Only after the save succeeded: remove the stored secret unless a profile in the file as saved uses it.
+            var saved = await store.LoadAsync(cancellationToken);
+            await ProfileService.RemoveUnsharedCredentialAsync(
+                saved.All, profile, localProvider.GetRequiredService<ISecureCredentialStore>(), cancellationToken);
 
             Console.ForegroundColor = ConsoleColor.Green;
             Console.Error.WriteLine($"Profile deleted: {profile.DisplayIdentifier}");
             Console.ResetColor();
 
-            if (collection.ActiveProfile != null)
+            if (saved.ActiveProfile != null)
             {
-                Console.Error.WriteLine($"Active profile is now: {collection.ActiveProfile.DisplayIdentifier}");
+                Console.Error.WriteLine($"Active profile is now: {saved.ActiveProfile.DisplayIdentifier}");
             }
-            else if (collection.Count > 0)
+            else if (saved.Count > 0)
             {
                 Console.Error.WriteLine("No active profile. Use 'ppds auth select' to set one.");
             }

@@ -26,13 +26,44 @@ internal static class RpcProfileIdentity
             .ToLowerInvariant();
     }
 
+    /// <summary>
+    /// Whether <paramref name="profile"/> has <paramref name="identity"/> exactly, or <paramref name="identity"/> was
+    /// taken while the profile had no HomeAccountId and the one it has now is the profile's own account's.
+    /// </summary>
+    /// <remarks>
+    /// Signing in records a HomeAccountId on the profile (any process can do it, and the profile store reads the file
+    /// on every load), so an identity taken before that must still lead to the profile. But sign-in records whatever
+    /// account it got, so a recorded id counts as the same account only with evidence: it must begin with the
+    /// profile's own ObjectId followed by a dot (MSAL's <c>objectId.tenantId</c> form). A profile without an ObjectId
+    /// (for example one written by an older version) or a guest account, whose home ObjectId differs from the
+    /// ObjectId in the profile, is refused: the user reconnects (opens a new tab, runs again). Every other identity
+    /// field must be unchanged, and an identity taken with a HomeAccountId never matches another one.
+    /// </remarks>
+    internal static bool Matches(AuthProfile profile, string identity)
+    {
+        if (string.Equals(Create(profile), identity, StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (!HomeAccountIdIsTheProfilesAccount(profile))
+            return false;
+
+        var beforeSignIn = profile.Clone();
+        beforeSignIn.HomeAccountId = null;
+        return string.Equals(Create(beforeSignIn), identity, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Whether the profile's HomeAccountId is set and begins with the profile's own ObjectId and a dot.</summary>
+    private static bool HomeAccountIdIsTheProfilesAccount(AuthProfile profile) =>
+        !string.IsNullOrEmpty(profile.HomeAccountId)
+        && !string.IsNullOrWhiteSpace(profile.ObjectId)
+        && profile.HomeAccountId.StartsWith(profile.ObjectId + ".", StringComparison.OrdinalIgnoreCase);
+
     internal static AuthProfile ResolveSnapshot(ProfileCollection collection, string identity)
     {
         if (identity.Length != 64 || identity.Any(c => !Uri.IsHexDigit(c)))
             throw new RpcException(ErrorCodes.Validation.InvalidArguments, "Invalid profile identity. Resolve the profile again before running.");
 
         var matches = collection.All.Select(profile => profile.Clone())
-            .Where(profile => string.Equals(Create(profile), identity, StringComparison.OrdinalIgnoreCase))
+            .Where(profile => Matches(profile, identity))
             .Take(2).ToArray();
         if (matches.Length == 0)
             throw new RpcException(ErrorCodes.Auth.ProfileNotFound, "The captured profile was removed or its authentication identity changed. Start a new run.");
