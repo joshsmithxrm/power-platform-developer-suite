@@ -1027,7 +1027,7 @@ THROWS IN (SELECT ...) predicates are not supported for FetchXML transpilation.
 
     /// <summary>
     /// The previous release's plans (<c>ExecutionPlanBuilder</c> with <c>FetchXmlGeneratorService</c> at develop e7b6896d)
-    /// for statements with an IN or EXISTS subquery or a JOIN: <c>### statement</c>, then the FetchXML of each scan and
+    /// for statements with an IN or EXISTS subquery, a JOIN, a CTE, a UNION, another table's column, or an UPDATE/DELETE whose target is not its FROM table: <c>### statement</c>, then the FetchXML of each scan and
     /// <c>CLIENT type</c> for each client filter, in plan-tree order.
     /// </summary>
     public const string Plans = """""
@@ -1070,5 +1070,34 @@ CLIENT Microsoft.SqlServer.TransactSql.ScriptDom.BooleanNotExpression
 ### SELECT a.accountid FROM account a JOIN contact c ON c.parentcustomerid = a.accountid WHERE NOT (a.revenue = a.numberofemployees)
 CLIENT Microsoft.SqlServer.TransactSql.ScriptDom.BooleanNotExpression
 <fetch><entity name="account"><attribute name="accountid" /><attribute name="revenue" /><attribute name="numberofemployees" /><link-entity name="contact" from="parentcustomerid" to="accountid" link-type="inner" alias="c"></link-entity></entity></fetch>
+### DELETE account FROM contact WHERE NOT (statecode = 1)
+<fetch><entity name="contact"><attribute name="accountid" /><filter><condition attribute="statecode" operator="eq" value="1" /></filter></entity></fetch>
+### UPDATE account SET name = 'x' FROM contact WHERE NOT (statecode = 1)
+<fetch><entity name="contact"><attribute name="accountid" /><filter><condition attribute="statecode" operator="eq" value="1" /></filter></entity></fetch>
+### WITH x AS (SELECT accountid, statecode FROM account WHERE NOT (statecode = 1)) SELECT accountid FROM x
+<fetch><entity name="x"><attribute name="accountid" /></entity></fetch>
+### SELECT accountid FROM account WHERE NOT (statecode = 1) UNION SELECT contactid FROM contact WHERE NOT (statecode = 1)
+<fetch><entity name="account"><attribute name="accountid" /><filter><condition attribute="statecode" operator="eq" value="1" /></filter></entity></fetch>
+<fetch><entity name="contact"><attribute name="contactid" /><filter><condition attribute="statecode" operator="eq" value="1" /></filter></entity></fetch>
+### SELECT accountid FROM account WHERE NOT (contact.statecode = 1)
+<fetch><entity name="account"><attribute name="accountid" /><filter><condition attribute="statecode" operator="eq" value="1" /></filter></entity></fetch>
+### SELECT accountid FROM account WHERE NOT (statecode = 1) AND accountid IN (SELECT parentcustomerid FROM contact)
+<fetch><entity name="account"><attribute name="accountid" /><filter><condition attribute="statecode" operator="eq" value="1" /></filter></entity></fetch>
+<fetch><entity name="contact"><attribute name="parentcustomerid" /></entity></fetch>
+""""";
+
+    /// <summary>
+    /// Plans that get the NOT rewrite: an UPDATE or DELETE whose target is its FROM table by alias, or that has no FROM.
+    /// Generated with this change's plan builder (same format as <see cref="Plans"/>).
+    /// </summary>
+    public const string RewrittenPlans = """""
+### DELETE a FROM account a WHERE NOT (statecode = 1)
+<fetch><entity name="account"><attribute name="aid" /><filter type="and"><condition attribute="statecode" operator="ne" value="1" /><condition attribute="statecode" operator="not-null" /></filter></entity></fetch>
+### UPDATE a SET name = 'x' FROM account a WHERE NOT (statecode = 1)
+<fetch><entity name="account"><attribute name="aid" /><filter type="and"><condition attribute="statecode" operator="ne" value="1" /><condition attribute="statecode" operator="not-null" /></filter></entity></fetch>
+### DELETE FROM account WHERE NOT (statecode = 1)
+<fetch><entity name="account"><attribute name="accountid" /><filter type="and"><condition attribute="statecode" operator="ne" value="1" /><condition attribute="statecode" operator="not-null" /></filter></entity></fetch>
+### UPDATE account SET name = 'x' WHERE NOT (statecode = 1)
+<fetch><entity name="account"><attribute name="accountid" /><filter type="and"><condition attribute="statecode" operator="ne" value="1" /><condition attribute="statecode" operator="not-null" /></filter></entity></fetch>
 """"";
 }

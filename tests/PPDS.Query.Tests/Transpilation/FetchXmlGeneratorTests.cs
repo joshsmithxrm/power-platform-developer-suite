@@ -418,11 +418,8 @@ public class FetchXmlGeneratorTests
     [Fact]
     public void Plan_SubqueryAndJoinStatements_ArePlannedAsBefore()
     {
-        var entries = PreviousGeneratorOutput.Plans.ReplaceLineEndings("\n")
-            .Split("### ", StringSplitOptions.RemoveEmptyEntries)
-            .Select(e => (Sql: e[..e.IndexOf('\n')], Previous: e[(e.IndexOf('\n') + 1)..].TrimEnd('\n')))
-            .ToList();
-        entries.Should().HaveCount(11);
+        var entries = PlanEntries(PreviousGeneratorOutput.Plans);
+        entries.Should().HaveCount(17);
 
         foreach (var (sql, previous) in entries)
         {
@@ -433,6 +430,33 @@ public class FetchXmlGeneratorTests
             string.Join("\n", lines).Should().Be(previous, sql);
         }
     }
+
+    /// <summary>
+    /// Review 5: an UPDATE or DELETE whose target is its FROM table under an alias, or that has no FROM clause, reads its
+    /// own target and gets the NOT rewrite. One whose target is not its FROM table is pinned as before in
+    /// <see cref="Plan_SubqueryAndJoinStatements_ArePlannedAsBefore"/>.
+    /// </summary>
+    [Fact]
+    public void Plan_DmlReadingItsOwnTarget_GetsTheNotRewrite()
+    {
+        var entries = PlanEntries(PreviousGeneratorOutput.RewrittenPlans);
+        entries.Should().HaveCount(4);
+
+        foreach (var (sql, expected) in entries)
+        {
+            var plan = new PPDS.Query.Planning.ExecutionPlanBuilder(new FetchXmlGeneratorService())
+                .Plan(_parser.ParseStatement(sql), new PPDS.Dataverse.Query.Planning.QueryPlanOptions());
+            var lines = new List<string>();
+            Dump(plan.RootNode, lines, new HashSet<object>());
+            string.Join("\n", lines).Should().Be(expected, sql);
+            expected.Should().Contain("operator=\"ne\"");
+        }
+    }
+
+    private static List<(string Sql, string Previous)> PlanEntries(string text) => text.ReplaceLineEndings("\n")
+        .Split("### ", StringSplitOptions.RemoveEmptyEntries)
+        .Select(e => (Sql: e[..e.IndexOf('\n')], Previous: e[(e.IndexOf('\n') + 1)..].TrimEnd('\n')))
+        .ToList();
 
     private static void Dump(PPDS.Dataverse.Query.Planning.IQueryPlanNode node, List<string> lines, HashSet<object> seen)
     {
