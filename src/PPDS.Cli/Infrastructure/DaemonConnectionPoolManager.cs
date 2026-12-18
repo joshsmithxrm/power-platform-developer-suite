@@ -1,4 +1,7 @@
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -21,9 +24,15 @@ using PPDS.Dataverse.Resilience;
 namespace PPDS.Cli.Infrastructure;
 
 /// <summary>
-/// Manages cached connection pools for the daemon, keyed by profile+environment combination.
-/// Pools are long-lived and reused across RPC calls.
+/// Manages cached connection pools for the daemon, keyed by the authentication identity of each
+/// profile plus the environment URL. Pools are long-lived and reused across RPC calls.
 /// </summary>
+/// <remarks>
+/// A profile's name and index are aliases, not identity: a name can be deleted and re-created for
+/// another principal, and an index can be reused. Every name-addressed request therefore resolves
+/// the profile from the profile file as it is now, keys the pool by that profile's identity, and
+/// disposes any cached pool whose identity no longer belongs to a stored profile.
+/// </remarks>
 public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
 {
     /// <summary>
@@ -37,7 +46,7 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
     /// </summary>
     private const int MaxPoolSizePerProfile = 52;
 
-    private readonly ConcurrentDictionary<string, Lazy<Task<CachedPoolEntry>>> _pools = new();
+    private readonly ConcurrentDictionary<string, PoolSlot> _pools = new();
     private readonly ConcurrentBag<Task> _disposalTasks = new();
     private readonly ILoggerFactory _loggerFactory;
     private readonly Func<CancellationToken, Task<ProfileCollection>> _loadProfilesAsync;
@@ -84,7 +93,8 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
     }
 
     /// <summary>
-    /// Default profile loader using ProfileStore.
+    /// Default profile loader using ProfileStore. A new store is used on each call so the profile
+    /// file is read as it is now, including changes made by another process (CLI or TUI).
     /// </summary>
     private static async Task<ProfileCollection> DefaultLoadProfilesAsync(CancellationToken cancellationToken)
     {
@@ -132,15 +142,7 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
     {
         ArgumentNullException.ThrowIfNull(profileSnapshot);
         var snapshot = profileSnapshot.Clone();
-        // Aliases preserve normal invalidation; the identity prevents cache reuse by
-        // a different principal that acquires the same name/index.
-        var cacheIdentities = new[]
-        {
-            snapshot.Name ?? snapshot.DisplayIdentifier,
-            snapshot.Index.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            "identity:" + RpcProfileIdentity.Create(snapshot)
-        };
-        var entry = await GetOrCreateEntryAsync(cacheIdentities, environmentUrl,
+        var entry = await GetOrCreateEntryAsync(new[] { snapshot.Name ?? snapshot.DisplayIdentifier }, environmentUrl,
             deviceCodeCallback, cancellationToken, new[] { snapshot }).ConfigureAwait(false);
         return entry.ServiceProvider;
     }
@@ -148,6 +150,12 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
     /// <summary>
     /// Core implementation that gets or creates a cached pool entry, shared by the public methods.
     /// </summary>
+    /// <remarks>
+    /// Without <paramref name="profileSnapshots"/>, the profiles are resolved by name or index from the
+    /// profile file as it is now, and cached pools whose identity no longer belongs to any stored profile
+    /// are disposed first. The pool is keyed by, and built from, exactly the resolved snapshots, so a
+    /// profile changing while its pool is being built cannot put the new identity's key on the old pool.
+    /// </remarks>
     private async Task<CachedPoolEntry> GetOrCreateEntryAsync(
         IReadOnlyList<string> profileNames,
         string environmentUrl,
@@ -167,35 +175,103 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
             throw new ArgumentException("Environment URL is required.", nameof(environmentUrl));
         }
 
-        var cacheKey = GenerateCacheKey(profileNames, environmentUrl);
-
-        // Use Lazy<Task<T>> pattern to prevent duplicate creation races
-        // Note: CancellationToken.None is passed to CreatePoolEntryAsync because the Lazy<Task<>>
-        // caches the result - we don't want the first caller's token to affect subsequent callers.
-        var lazyEntry = _pools.GetOrAdd(cacheKey, _ => new Lazy<Task<CachedPoolEntry>>(
-            () => CreatePoolEntryAsync(profileNames, environmentUrl, deviceCodeCallback, CancellationToken.None, profileSnapshots),
-            LazyThreadSafetyMode.ExecutionAndPublication));
-
         // Add timeout wrapper to prevent indefinite blocking (e.g., device code flow)
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(_poolCreationTimeout);
 
+        string? cacheKey = null;
+        PoolSlot? slot = null;
         try
         {
-            return await lazyEntry.Value.WaitAsync(timeoutCts.Token).ConfigureAwait(false);
+            IReadOnlyList<AuthProfile> profiles;
+            if (profileSnapshots is null)
+            {
+                var collection = await _loadProfilesAsync(timeoutCts.Token).ConfigureAwait(false);
+                EvictPoolsNotIn(collection);
+                profiles = profileNames.Select(profileName =>
+                    collection.GetByNameOrIndex(profileName)?.Clone()
+                        ?? throw new InvalidOperationException($"Profile '{profileName}' not found.")).ToArray();
+            }
+            else
+            {
+                profiles = profileSnapshots;
+            }
+
+            var fingerprints = profiles.Select(CreateConnectionFingerprint).ToArray();
+            cacheKey = GenerateCacheKey(fingerprints, environmentUrl);
+
+            // Use Lazy<Task<T>> pattern to prevent duplicate creation races
+            // Note: creation takes no token because the Lazy<Task<>> caches the result -
+            // we don't want the first caller's token to affect subsequent callers.
+            slot = _pools.GetOrAdd(cacheKey, _ => new PoolSlot(fingerprints, new Lazy<Task<CachedPoolEntry>>(
+                () => Task.Run(() => CreatePoolEntry(profiles, environmentUrl, deviceCodeCallback)),
+                LazyThreadSafetyMode.ExecutionAndPublication)));
+
+            // Name and index aliases let profiles/invalidate, profiles/delete and profiles/rename
+            // find the pools of a profile; they never select a pool.
+            slot.AddAliases(profileNames);
+            foreach (var profile in profiles)
+            {
+                slot.AddAliases(new[]
+                {
+                    profile.Name ?? profile.DisplayIdentifier,
+                    profile.Index.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                });
+            }
+
+            return await slot.Entry.Value.WaitAsync(timeoutCts.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
             // Our timeout fired, not caller's cancellation
             // Remove failed entry so next caller can retry
-            _pools.TryRemove(cacheKey, out _);
-            throw new TimeoutException($"Pool creation timed out after {_poolCreationTimeout.TotalSeconds} seconds for key: {cacheKey}");
+            RemoveSlot(cacheKey, slot);
+            throw new TimeoutException($"Pool creation timed out after {_poolCreationTimeout.TotalSeconds} seconds for key: {cacheKey ?? "(profiles not loaded)"}");
         }
         catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
             // Pool creation failed - remove the failed entry so next caller can retry
-            _pools.TryRemove(cacheKey, out _);
+            RemoveSlot(cacheKey, slot);
             throw;
+        }
+    }
+
+    /// <summary>
+    /// Removes exactly the given slot (not a newer one that replaced it under the same key).
+    /// </summary>
+    private void RemoveSlot(string? cacheKey, PoolSlot? slot)
+    {
+        if (cacheKey is not null && slot is not null)
+        {
+            _pools.TryRemove(new KeyValuePair<string, PoolSlot>(cacheKey, slot));
+        }
+    }
+
+    /// <summary>
+    /// Disposes every cached pool built for an identity that no stored profile has any more: the
+    /// profile was deleted (here or by another process), re-created, or its identity changed.
+    /// </summary>
+    private void EvictPoolsNotIn(ProfileCollection collection)
+    {
+        var liveFingerprints = collection.All
+            .Select(CreateConnectionFingerprint)
+            .ToHashSet(StringComparer.Ordinal);
+
+        foreach (var (key, slot) in _pools.ToArray())
+        {
+            if (!slot.Fingerprints.All(liveFingerprints.Contains))
+            {
+                RemoveAndDispose(key, slot);
+            }
+        }
+    }
+
+    private void RemoveAndDispose(string key, PoolSlot slot)
+    {
+        if (_pools.TryRemove(new KeyValuePair<string, PoolSlot>(key, slot)))
+        {
+            // Track disposal task for awaiting on shutdown
+            _disposalTasks.Add(DisposeEntryAsync(slot.Entry).AsTask());
         }
     }
 
@@ -209,20 +285,16 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
             return;
         }
 
-        // Snapshot keys to avoid enumeration during concurrent modification.
+        // Snapshot entries to avoid enumeration during concurrent modification.
         // Race window is small: entries added after snapshot but before removal
         // will use old pool briefly until next invalidation. This is acceptable
-        // since profile invalidation typically follows profile modification.
-        var keysToRemove = _pools.Keys
-            .Where(key => KeyContainsProfile(key, profileName))
-            .ToList();
-
-        foreach (var key in keysToRemove)
+        // since profile invalidation typically follows profile modification, and a
+        // name-addressed request re-checks the profile's identity anyway.
+        foreach (var (key, slot) in _pools.ToArray())
         {
-            if (_pools.TryRemove(key, out var lazyEntry))
+            if (slot.HasAlias(profileName))
             {
-                // Track disposal task for awaiting on shutdown
-                _disposalTasks.Add(DisposeEntryAsync(lazyEntry).AsTask());
+                RemoveAndDispose(key, slot);
             }
         }
     }
@@ -244,10 +316,9 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
 
         foreach (var key in keysToRemove)
         {
-            if (_pools.TryRemove(key, out var lazyEntry))
+            if (_pools.TryGetValue(key, out var slot))
             {
-                // Track disposal task for awaiting on shutdown
-                _disposalTasks.Add(DisposeEntryAsync(lazyEntry).AsTask());
+                RemoveAndDispose(key, slot);
             }
         }
     }
@@ -264,9 +335,9 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
         var entries = _pools.Values.ToList();
         _pools.Clear();
 
-        foreach (var lazyEntry in entries)
+        foreach (var slot in entries)
         {
-            await DisposeEntryAsync(lazyEntry).ConfigureAwait(false);
+            await DisposeEntryAsync(slot.Entry).ConfigureAwait(false);
         }
 
         // Await any pending background disposals from invalidation calls
@@ -285,17 +356,36 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
     }
 
     /// <summary>
-    /// Generates a cache key from profile names and environment URL.
-    /// Profile names are sorted for consistent keying regardless of order.
+    /// Generates a cache key from profile connection fingerprints and environment URL.
+    /// Fingerprints are sorted for consistent keying regardless of order.
     /// </summary>
-    /// <param name="profileNames">The profile names to include in the key.</param>
+    /// <param name="profileFingerprints">The fingerprints (see <see cref="CreateConnectionFingerprint"/>) to include in the key.</param>
     /// <param name="environmentUrl">The environment URL to include in the key.</param>
     /// <returns>A normalized cache key.</returns>
-    internal static string GenerateCacheKey(IReadOnlyList<string> profileNames, string environmentUrl)
+    internal static string GenerateCacheKey(IReadOnlyList<string> profileFingerprints, string environmentUrl)
     {
-        var sortedProfiles = string.Join(",", profileNames.OrderBy(p => p, StringComparer.OrdinalIgnoreCase));
+        var sortedProfiles = string.Join(",", profileFingerprints.OrderBy(p => p, StringComparer.OrdinalIgnoreCase));
         var normalizedUrl = NormalizeUrl(environmentUrl);
         return $"{sortedProfiles}|{normalizedUrl}";
+    }
+
+    /// <summary>
+    /// Returns an opaque, non-secret fingerprint of everything in a profile that decides which
+    /// principal a pool authenticates as: the authentication identity (method, cloud, tenant, user,
+    /// object, application, account and creation time) and the certificate reference. Name and index
+    /// are excluded because they are aliases that can be reused by another principal; secrets and
+    /// tokens are never read or hashed.
+    /// </summary>
+    internal static string CreateConnectionFingerprint(AuthProfile profile)
+    {
+        var fields = new[]
+        {
+            RpcProfileIdentity.Create(profile),
+            profile.CertificatePath, profile.CertificateThumbprint,
+            profile.CertificateStoreName, profile.CertificateStoreLocation
+        };
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(fields))))
+            .ToLowerInvariant();
     }
 
     /// <summary>
@@ -307,34 +397,13 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
     }
 
     /// <summary>
-    /// Checks if a cache key contains a specific profile name.
+    /// Creates a new pool entry for the given resolved profiles and environment.
     /// </summary>
-    private static bool KeyContainsProfile(string key, string profileName)
-    {
-        var pipeIndex = key.IndexOf('|');
-        if (pipeIndex < 0)
-        {
-            return false;
-        }
-
-        var profilesPart = key[..pipeIndex];
-        var profiles = profilesPart.Split(',');
-        return profiles.Any(p => p.Equals(profileName, StringComparison.OrdinalIgnoreCase));
-    }
-
-    /// <summary>
-    /// Creates a new pool entry for the given profiles and environment.
-    /// </summary>
-    private async Task<CachedPoolEntry> CreatePoolEntryAsync(
-        IReadOnlyList<string> profileNames,
+    private CachedPoolEntry CreatePoolEntry(
+        IReadOnlyList<AuthProfile> resolvedProfiles,
         string environmentUrl,
-        Action<DeviceCodeInfo>? deviceCodeCallback,
-        CancellationToken cancellationToken,
-        IReadOnlyList<AuthProfile>? profileSnapshots = null)
+        Action<DeviceCodeInfo>? deviceCodeCallback)
     {
-        var collection = profileSnapshots is null
-            ? await _loadProfilesAsync(cancellationToken).ConfigureAwait(false)
-            : null;
         var credentialStore = new NativeCredentialStore();
 
         // Create connection sources for each profile
@@ -342,9 +411,6 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
         try
         {
             AuthProfile? firstProfile = null;
-            var resolvedProfiles = profileSnapshots ?? profileNames.Select(profileName =>
-                collection!.GetByNameOrIndex(profileName)?.Clone()
-                    ?? throw new InvalidOperationException($"Profile '{profileName}' not found.")).ToArray();
             foreach (var profile in resolvedProfiles)
             {
                 firstProfile ??= profile;
@@ -355,7 +421,7 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
                 sources.Add(adapter);
             }
 
-            // Guard: profileNames is always non-empty (validated by caller), but be explicit
+            // Guard: resolvedProfiles is always non-empty (validated by caller), but be explicit
             if (firstProfile == null)
                 throw new InvalidOperationException("No profiles provided for pool creation.");
 
@@ -372,7 +438,6 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
             {
                 ServiceProvider = serviceProvider,
                 Pool = pool,
-                ProfileNames = profileNames.ToHashSet(StringComparer.OrdinalIgnoreCase),
                 EnvironmentUrl = environmentUrl,
                 CredentialStore = credentialStore
             };
@@ -524,7 +589,6 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
     {
         public required ServiceProvider ServiceProvider { get; init; }
         public required IDataverseConnectionPool Pool { get; init; }
-        public required IReadOnlySet<string> ProfileNames { get; init; }
         public required string EnvironmentUrl { get; init; }
         public required ISecureCredentialStore CredentialStore { get; init; }
         public DateTimeOffset CreatedAt { get; init; } = DateTimeOffset.UtcNow;
@@ -533,6 +597,37 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
         {
             await ServiceProvider.DisposeAsync().ConfigureAwait(false);
         }
+    }
+
+    /// <summary>
+    /// A cache slot: the pool being (or already) built, the identities it was built for, and the
+    /// names and indexes it has been requested under (used only to find it for invalidation).
+    /// </summary>
+    private sealed class PoolSlot
+    {
+        private readonly ConcurrentDictionary<string, byte> _aliases = new(StringComparer.OrdinalIgnoreCase);
+
+        public PoolSlot(IReadOnlyList<string> fingerprints, Lazy<Task<CachedPoolEntry>> entry)
+        {
+            Fingerprints = fingerprints;
+            Entry = entry;
+        }
+
+        public IReadOnlyList<string> Fingerprints { get; }
+        public Lazy<Task<CachedPoolEntry>> Entry { get; }
+
+        public void AddAliases(IEnumerable<string> aliases)
+        {
+            foreach (var alias in aliases)
+            {
+                if (!string.IsNullOrWhiteSpace(alias))
+                {
+                    _aliases.TryAdd(alias, 0);
+                }
+            }
+        }
+
+        public bool HasAlias(string alias) => _aliases.ContainsKey(alias);
     }
 
     /// <summary>
