@@ -414,7 +414,14 @@ public class DmlValueCoercerNullabilityTests
 
         public Task<QueryResult> ExecuteFetchXmlAllPagesAsync(
             string fetchXml,
-            int maxRecords = 5000,
+            int? maxRecords = null,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(QueryResult.Empty(""));
+
+        public Task<QueryResult> ExecuteFetchXmlAllPagesAsync(
+            string fetchXml,
+            int? maxRecords,
+            QueryExecutionOptions? executionOptions,
             CancellationToken cancellationToken = default)
             => Task.FromResult(QueryResult.Empty(""));
     }
