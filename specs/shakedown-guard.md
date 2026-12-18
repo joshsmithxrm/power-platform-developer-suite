@@ -107,7 +107,7 @@ Concrete enumeration of every service method that must call `_guard.EnsureCanMut
 
 | Service | Interface | Mutation methods | Count |
 |---------|-----------|------------------|-------|
-| `PluginRegistrationService` | [IPluginRegistrationService.cs](../src/PPDS.Cli/Plugins/Registration/IPluginRegistrationService.cs) | `UpsertAssemblyAsync`, `UpsertPackageAsync`, `UpsertPluginTypeAsync`, `UpsertStepAsync`, `UpsertImageAsync`, `DeleteImageAsync`, `DeleteStepAsync`, `DeletePluginTypeAsync`, `UnregisterImageAsync`, `UnregisterStepAsync`, `UnregisterPluginTypeAsync`, `UnregisterAssemblyAsync`, `UnregisterPackageAsync`, `UpdateStepAsync`, `UpdateImageAsync`, `EnableStepAsync`, `DisableStepAsync`, `AddToSolutionAsync` | 18 |
+| `PluginRegistrationService` | [IPluginRegistrationService.cs](../src/PPDS.Cli/Plugins/Registration/IPluginRegistrationService.cs) | `UpsertAssemblyAsync`, `UpsertPackageAsync`, `UpsertPluginTypeAsync`, `UpsertStepAsync`, `UpsertImageAsync`, `DeleteImageAsync`, `DeleteStepAsync`, `DeletePluginTypeAsync`, `UnregisterImageAsync`, `UnregisterStepAsync`, `UnregisterPluginTypeAsync`, `UnregisterAssemblyAsync`, `UnregisterPackageAsync`, `UpdateStepAsync`, `UpdateImageAsync`, `EnableStepAsync`, `DisableStepAsync`, `AddToSolutionAsync`, `UpdateAssemblyContentAsync`, `UpdatePackageAsync` | 20 |
 | `ServiceEndpointService` | [IServiceEndpointService.cs](../src/PPDS.Cli/Services/IServiceEndpointService.cs) | `RegisterWebhookAsync`, `RegisterServiceBusAsync`, `UpdateAsync`, `UnregisterAsync` | 4 |
 | `CustomApiService` | [ICustomApiService.cs](../src/PPDS.Cli/Services/ICustomApiService.cs) | `RegisterAsync`, `UpdateAsync`, `UnregisterAsync`, `AddParameterAsync`, `UpdateParameterAsync`, `RemoveParameterAsync`, `SetPluginTypeAsync` | 7 |
 | `DataProviderService` | [IDataProviderService.cs](../src/PPDS.Cli/Services/IDataProviderService.cs) | `RegisterDataSourceAsync`, `UnregisterDataSourceAsync`, `RegisterDataProviderAsync`, `UpdateDataProviderAsync`, `UnregisterDataProviderAsync` | 5 |
@@ -130,7 +130,7 @@ Concrete enumeration of every service method that must call `_guard.EnsureCanMut
 | `DeploymentSettingsService` | `src/PPDS.Cli/Services/DeploymentSettings/IDeploymentSettingsService.cs` | _(none — pure transforms producing files: Generate, Sync, Validate. Consumes `IEnvironmentVariableService` and `IConnectionReferenceService` internally; relocating together resolves the dependency direction. Relocated for A1)_ | 0 |
 | `ComponentNameResolver` | `src/PPDS.Cli/Services/SolutionComponents/IComponentNameResolver.cs` | _(none — pure read/resolve: Resolve; relocated for A1)_ | 0 |
 
-**Totals:** 17 services, 70 mutation methods, 1 DML branch. Finding #6's "18 metadata noun-verb-noun forms" refers to the original report's approximation; the actual method count on `IMetadataAuthoringService` is 21, all enumerated above. Six of the 12 relocated services are pure reads/transforms — they relocate strictly for A1 compliance and carry no guard wiring.
+**Totals:** 17 services, 72 mutation methods, 1 DML branch. Finding #6's "18 metadata noun-verb-noun forms" refers to the original report's approximation; the actual method count on `IMetadataAuthoringService` is 21, all enumerated above. Six of the 12 relocated services are pure reads/transforms — they relocate strictly for A1 compliance and carry no guard wiring.
 
 ### Operation descriptor convention
 
@@ -295,7 +295,7 @@ Each service below: a parameterized test enumerates every mutation method listed
 
 | ID | Service | Method count | Test | Status |
 |----|---------|--------------|------|--------|
-| AC-28 | `PluginRegistrationService` | 18 | `PluginRegistrationServiceGuardTests.EveryMutationMethod_Blocks (18 rows)` | ✅ |
+| AC-28 | `PluginRegistrationService` | 20 | `PluginRegistrationServiceGuardTests.EveryMutationMethod_Blocks (20 rows)` | ✅ |
 | AC-29 | `ServiceEndpointService` | 4 | `ServiceEndpointServiceGuardTests.EveryMutationMethod_Blocks (4 rows)` | ✅ |
 | AC-30 | `CustomApiService` | 7 | `CustomApiServiceGuardTests.EveryMutationMethod_Blocks (7 rows)` | ✅ |
 | AC-31 | `DataProviderService` | 5 | `DataProviderServiceGuardTests.EveryMutationMethod_Blocks (5 rows)` | ✅ |
