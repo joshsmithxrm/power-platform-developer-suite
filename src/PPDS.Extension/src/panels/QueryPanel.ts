@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { type CancellationToken, CancellationTokenSource, ResponseError } from 'vscode-jsonrpc/node';
 
 import type { DaemonClient } from '../daemonClient.js';
+import { profileSelector } from '../utils/profileSelector.js';
 import type { DiagnosticItem, QueryResultResponse } from '../types.js';
 import { showQueryHistory } from '../commands/queryHistoryCommand.js';
 import { handleAuthError, isAuthError } from '../utils/errorUtils.js';
@@ -292,7 +293,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
                 const env = await this.pickContext(this.daemon);
                 if (env) {
                     const before = this.captureTarget();
-                    this.profileName = env.profileName;
+                    this.presetProfile(env.profileName);
                     this.profileIdentity = undefined;
                     this.environmentUrl = env.url;
                     this.environmentDisplayName = env.displayName;
@@ -362,35 +363,45 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
     protected override async onInitialized(): Promise<void> { /* no-op */ }
     protected override async onEnvironmentChanged(): Promise<void> { /* no-op */ }
 
-    private async initEnvironment(): Promise<void> {
-        // Always fetch profile name for the title
+    private async loadInitialColor(url: string, current: () => boolean): Promise<void> {
         try {
-            if (!this.profileIdentity) {
+            const config = await this.daemon.envConfigGet(url);
+            if (!current()) return;
+            this.environmentColor = config.resolvedColor ?? null;
+            if (!this.environmentType && config.resolvedType) {
+                this.environmentType = config.resolvedType;
+            }
+        } catch (err) {
+            if (!current()) return;
+            // eslint-disable-next-line no-console -- non-critical: color accent unavailable
+            console.warn(`[PPDS] Failed to fetch environment color: ${err instanceof Error ? err.message : String(err)}`);
+            this.environmentColor = null;
+        }
+    }
+
+    private async initEnvironment(): Promise<void> {
+        // A later pick owns the panel, including when it targets the same URL.
+        const current = this.beginRequest('environmentPick');
+        try {
+            if (!this.profileIdentity && !this.isProfilePreset) {
                 const list = await this.daemon.authList();
+                if (!current()) return;
                 const active = list.profiles.find(p => p.isActive);
-                this.profileName = active?.name ?? (active ? `Profile ${active.index}` : list.activeProfile ?? undefined);
+                this.profileName = active ? profileSelector(active) : list.activeProfile ?? undefined;
                 if (!this.environmentUrl && active?.environment) {
                     this.environmentUrl = active.environment.url;
                     this.environmentDisplayName = active.environment.displayName;
                 }
             }
-            this.environmentType = null;
+            if (!this.isProfilePreset) this.environmentType = null;
         } catch (err) {
+            if (!current()) return;
             // eslint-disable-next-line no-console -- expected when no profile is active
             console.debug(`[PPDS] initEnvironment: ${err instanceof Error ? err.message : String(err)}`);
         }
         if (this.environmentUrl) {
-            try {
-                const config = await this.daemon.envConfigGet(this.environmentUrl);
-                this.environmentColor = config.resolvedColor ?? null;
-                if (!this.environmentType && config.resolvedType) {
-                    this.environmentType = config.resolvedType;
-                }
-            } catch (err) {
-                // eslint-disable-next-line no-console -- non-critical: color accent unavailable
-                console.warn(`[PPDS] Failed to fetch environment color: ${err instanceof Error ? err.message : String(err)}`);
-                this.environmentColor = null;
-            }
+            await this.loadInitialColor(this.environmentUrl, current);
+            if (!current()) return;
         }
         this.postMessage({ command: 'updateEnvironment', name: this.environmentDisplayName ?? 'No environment', url: this.environmentUrl ?? null, profileName: this.profileName, envType: this.environmentType, envColor: this.environmentColor });
         this.updatePanelTitle(this.panelId, QueryPanel.instances.length > 1);
