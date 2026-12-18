@@ -88,13 +88,8 @@ public sealed partial class ExecutionPlanBuilder
     // ═══════════════════════════════════════════════════════════════════
 
     /// <summary>
-    /// Plans an UPDATE statement. Creates a SELECT to find matching records, wraps with DmlExecuteNode.
-    /// Builds a synthetic SQL SELECT string from the UPDATE's target, FROM/JOIN, and WHERE clauses,
-    /// parses it via QueryParser, and plans through the normal ScriptDom SELECT path.
-    /// </summary>
-    /// <summary>
     /// True when an UPDATE or DELETE reads the rows of its own target: no FROM clause, or a FROM clause that is exactly
-    /// the target table (same name, or the target names the FROM table's alias). Only then does its WHERE clause get
+    /// the target table by name, without an alias. Only then does its WHERE clause get
     /// the NOT rewrite; otherwise the WHERE clause is planned as before.
     /// </summary>
     private static bool IsSourceTheTarget(NamedTableReference target, FromClause? from)
@@ -102,15 +97,15 @@ public sealed partial class ExecutionPlanBuilder
         if (from is null) return true;
         if (from.TableReferences.Count != 1 || from.TableReferences[0] is not NamedTableReference source) return false;
 
-        var targetName = GetMultiPartName(target.SchemaObject);
-        if (string.Equals(targetName, GetMultiPartName(source.SchemaObject), StringComparison.OrdinalIgnoreCase))
-            return true;
-
-        return target.SchemaObject.Identifiers.Count == 1
-               && source.Alias?.Value is { } alias
-               && string.Equals(target.SchemaObject.BaseIdentifier?.Value, alias, StringComparison.OrdinalIgnoreCase);
+        return source.Alias is null
+               && string.Equals(GetMultiPartName(target.SchemaObject), GetMultiPartName(source.SchemaObject), StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// Plans an UPDATE statement. Creates a SELECT to find matching records, wraps with DmlExecuteNode.
+    /// Builds a synthetic SQL SELECT string from the UPDATE's target, FROM/JOIN, and WHERE clauses,
+    /// parses it via QueryParser, and plans through the normal ScriptDom SELECT path.
+    /// </summary>
     private QueryPlanResult PlanUpdate(UpdateStatement update, QueryPlanOptions options)
     {
         // Extract entity name directly from ScriptDom

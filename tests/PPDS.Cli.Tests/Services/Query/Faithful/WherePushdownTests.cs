@@ -84,7 +84,13 @@ public class WherePushdownTests(ITestOutputHelper output)
         ("N19", "NOT (ppds_num + 1 = 6)", r => Not(Cmp(r.Num is null ? null : r.Num + 1, 6, (a, b) => a == b)), null),
     ];
 
-    public static IEnumerable<object[]> Ids() => Cases.Select(c => new object[] { c.Id });
+    /// <summary>
+    /// A NOT beside (or over) a condition that is not sent exactly (here a column comparison, evaluated client-side): the
+    /// whole WHERE clause keeps the previous form (review 6), so these still return the previous rows (#1615, #1622).
+    /// </summary>
+    private static readonly HashSet<string> KeptAsBefore = ["W90", "N13", "N14", "N15", "N19"];
+
+    public static IEnumerable<object[]> Ids() => Cases.Where(c => !KeptAsBefore.Contains(c.Id)).Select(c => new object[] { c.Id });
 
     private static (string Id, string Where, Func<PSeed, bool?> TSql, int? AuditCount) Case(string id) => Cases.Single(c => c.Id == id);
 
@@ -234,9 +240,7 @@ public class WherePushdownTests(ITestOutputHelper output)
     [InlineData("W89", 3, false)]
     [InlineData("W89", 3, true)]
     [InlineData("W138", 5, false)]
-    [InlineData("N13", 4, false)]
-    [InlineData("N13", 4, true)]
-    [InlineData("N14", 2, false)]
+    [InlineData("W138", 5, true)]
     public async Task Top_CountsTheRowsTheTSqlPredicateIsTrueFor(string id, int top, bool prefetch)
     {
         var expected = TSqlKeys(id).Take(top).ToList();
@@ -262,8 +266,7 @@ public class WherePushdownTests(ITestOutputHelper output)
     [InlineData("W89", 3)]
     [InlineData("W89", 4)] // exactly the matching rows: nothing more
     [InlineData("W89", 10)]
-    [InlineData("N13", 4)]
-    [InlineData("W90", 50)]
+    [InlineData("W138", 50)]
     public async Task TopOverride_CountsTheRowsTheTSqlPredicateIsTrueFor(string id, int cap)
     {
         var all = TSqlKeys(id);

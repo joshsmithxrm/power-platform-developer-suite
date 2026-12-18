@@ -1027,7 +1027,7 @@ THROWS IN (SELECT ...) predicates are not supported for FetchXML transpilation.
 
     /// <summary>
     /// The previous release's plans (<c>ExecutionPlanBuilder</c> with <c>FetchXmlGeneratorService</c> at develop e7b6896d)
-    /// for statements with an IN or EXISTS subquery, a JOIN, a CTE, a UNION, another table's column, or an UPDATE/DELETE whose target is not its FROM table: <c>### statement</c>, then the FetchXML of each scan and
+    /// for statements with an IN or EXISTS subquery, a JOIN, a CTE, a UNION, another table's column, an UPDATE/DELETE with a FROM alias or whose target is not its FROM table, or a NOT beside a condition that is not sent exactly: <c>### statement</c>, then the FetchXML of each scan and
     /// <c>CLIENT type</c> for each client filter, in plan-tree order.
     /// </summary>
     public const string Plans = """""
@@ -1084,17 +1084,29 @@ CLIENT Microsoft.SqlServer.TransactSql.ScriptDom.BooleanNotExpression
 ### SELECT accountid FROM account WHERE NOT (statecode = 1) AND accountid IN (SELECT parentcustomerid FROM contact)
 <fetch><entity name="account"><attribute name="accountid" /><filter><condition attribute="statecode" operator="eq" value="1" /></filter></entity></fetch>
 <fetch><entity name="contact"><attribute name="parentcustomerid" /></entity></fetch>
+### DELETE account FROM contact AS account WHERE NOT (statecode = 1)
+<fetch><entity name="contact"><attribute name="accountid" /><filter><condition attribute="statecode" operator="eq" value="1" /></filter></entity></fetch>
+### UPDATE account SET name = 'x' FROM opportunity AS account WHERE NOT (statecode = 1)
+<fetch><entity name="opportunity"><attribute name="accountid" /><filter><condition attribute="statecode" operator="eq" value="1" /></filter></entity></fetch>
+### DELETE a FROM account AS a WHERE NOT (statecode = 1)
+<fetch><entity name="account"><attribute name="aid" /><filter><condition attribute="statecode" operator="eq" value="1" /></filter></entity></fetch>
+### DELETE FROM account WHERE NOT (statecode = 1) AND name + 'x' LIKE 'ax'
+<fetch><entity name="account"><attribute name="accountid" /><filter type="and"><filter><condition attribute="statecode" operator="eq" value="1" /></filter></filter></entity></fetch>
+### DELETE FROM account WHERE NOT (statecode = 1) AND name + 'x' IN ('ax', 'bx')
+<fetch><entity name="account"><attribute name="accountid" /><filter type="and"><filter><condition attribute="statecode" operator="eq" value="1" /></filter></filter></entity></fetch>
+### DELETE FROM account WHERE NOT (statecode = 1) AND name + 'x' IS NULL
+<fetch><entity name="account"><attribute name="accountid" /><filter type="and"><filter><condition attribute="statecode" operator="eq" value="1" /></filter></filter></entity></fetch>
+### DELETE FROM account WHERE NOT (statecode = 1) AND revenue + 1 BETWEEN 1 AND 5
+<fetch><entity name="account"><attribute name="accountid" /><filter type="and"><filter><condition attribute="statecode" operator="eq" value="1" /></filter></filter></entity></fetch>
+### DELETE FROM account WHERE NOT (statecode = 1) AND name LIKE 'a!%%' ESCAPE '!'
+<fetch><entity name="account"><attribute name="accountid" /><filter type="and"><filter><condition attribute="statecode" operator="eq" value="1" /></filter><condition attribute="name" operator="begins-with" value="a!%" /></filter></entity></fetch>
 """"";
 
     /// <summary>
-    /// Plans that get the NOT rewrite: an UPDATE or DELETE whose target is its FROM table by alias, or that has no FROM.
+    /// Plans that get the NOT rewrite: an UPDATE or DELETE with no FROM clause.
     /// Generated with this change's plan builder (same format as <see cref="Plans"/>).
     /// </summary>
     public const string RewrittenPlans = """""
-### DELETE a FROM account a WHERE NOT (statecode = 1)
-<fetch><entity name="account"><attribute name="aid" /><filter type="and"><condition attribute="statecode" operator="ne" value="1" /><condition attribute="statecode" operator="not-null" /></filter></entity></fetch>
-### UPDATE a SET name = 'x' FROM account a WHERE NOT (statecode = 1)
-<fetch><entity name="account"><attribute name="aid" /><filter type="and"><condition attribute="statecode" operator="ne" value="1" /><condition attribute="statecode" operator="not-null" /></filter></entity></fetch>
 ### DELETE FROM account WHERE NOT (statecode = 1)
 <fetch><entity name="account"><attribute name="accountid" /><filter type="and"><condition attribute="statecode" operator="ne" value="1" /><condition attribute="statecode" operator="not-null" /></filter></entity></fetch>
 ### UPDATE account SET name = 'x' WHERE NOT (statecode = 1)

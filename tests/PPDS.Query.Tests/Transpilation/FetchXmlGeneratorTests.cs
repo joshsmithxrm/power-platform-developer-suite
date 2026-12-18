@@ -419,7 +419,7 @@ public class FetchXmlGeneratorTests
     public void Plan_SubqueryAndJoinStatements_ArePlannedAsBefore()
     {
         var entries = PlanEntries(PreviousGeneratorOutput.Plans);
-        entries.Should().HaveCount(17);
+        entries.Should().HaveCount(25);
 
         foreach (var (sql, previous) in entries)
         {
@@ -432,15 +432,15 @@ public class FetchXmlGeneratorTests
     }
 
     /// <summary>
-    /// Review 5: an UPDATE or DELETE whose target is its FROM table under an alias, or that has no FROM clause, reads its
-    /// own target and gets the NOT rewrite. One whose target is not its FROM table is pinned as before in
+    /// Review 6: an UPDATE or DELETE with no FROM clause (or a FROM that is exactly its target table, without an alias)
+    /// reads its own target and gets the NOT rewrite. One whose target is not its FROM table is pinned as before in
     /// <see cref="Plan_SubqueryAndJoinStatements_ArePlannedAsBefore"/>.
     /// </summary>
     [Fact]
     public void Plan_DmlReadingItsOwnTarget_GetsTheNotRewrite()
     {
         var entries = PlanEntries(PreviousGeneratorOutput.RewrittenPlans);
-        entries.Should().HaveCount(4);
+        entries.Should().HaveCount(2);
 
         foreach (var (sql, expected) in entries)
         {

@@ -69,7 +69,23 @@ internal static class WherePushdown
            && (t_keepAsBeforeDepth > 0
                || HasJoin(querySpec)
                || HasSubqueryOrForeignColumn(querySpec, where)
-               || (noClientFilter && IsWholeWhereAsBefore(where)));
+               || (noClientFilter && IsWholeWhereAsBefore(where))
+               || (ContainsNot(where) && IsWholeWhereAsBefore(where)));
+
+    /// <summary>True when the condition holds a NOT anywhere (the only case the NOT rewrite changes).</summary>
+    private static bool ContainsNot(BooleanExpression where)
+    {
+        var finder = new NotFinder();
+        where.Accept(finder);
+        return finder.Found;
+    }
+
+    private sealed class NotFinder : TSqlFragmentVisitor
+    {
+        public bool Found { get; private set; }
+
+        public override void Visit(BooleanNotExpression node) => Found = true;
+    }
 
     [ThreadStatic]
     private static int t_keepAsBeforeDepth;

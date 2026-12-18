@@ -126,7 +126,7 @@ public class AuditCaseReplayTests(ITestOutputHelper output)
         ["W87"] = Wrong(1625),
         ["W88"] = Wrong(1625),
         ["W89"] = Fixed(1617),
-        ["W90"] = Fixed(1622),
+        ["W90"] = Wrong(1622),
         ["W91"] = Wrong(1625),
         ["W92"] = Wrong(1622),
         ["W93"] = Wrong(1625),
