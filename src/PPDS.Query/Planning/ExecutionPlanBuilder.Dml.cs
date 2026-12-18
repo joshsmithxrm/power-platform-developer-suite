@@ -158,7 +158,7 @@ public sealed partial class ExecutionPlanBuilder
         }
 
         // Parse and plan through normal ScriptDom path
-        var selectResult = ParseAndPlanSyntheticSelect(sb.ToString(), options);
+        var selectResult = ParseAndPlanSyntheticSelect(sb.ToString(), options, topLevel: true); // the statement's own WHERE
 
         var rootNode = DmlExecuteNode.Update(
             entityName,
@@ -220,7 +220,7 @@ public sealed partial class ExecutionPlanBuilder
         }
 
         // Parse and plan through normal ScriptDom path
-        var selectResult = ParseAndPlanSyntheticSelect(sb.ToString(), options);
+        var selectResult = ParseAndPlanSyntheticSelect(sb.ToString(), options, topLevel: true); // the statement's own WHERE
 
         var rootNode = DmlExecuteNode.Delete(
             entityName,

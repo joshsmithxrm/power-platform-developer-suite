@@ -410,6 +410,44 @@ public class FetchXmlGeneratorTests
         now.Should().Be(previous);
     }
 
+    /// <summary>
+    /// Review 4: a NOT over an outer table's column inside an IN or EXISTS subquery, and a statement with a JOIN, are
+    /// planned exactly as before (every scan's FetchXML and every client filter), for DELETE, UPDATE and SELECT. Only the
+    /// statement's own top-level single-table WHERE without a subquery gets the NOT rewrite.
+    /// </summary>
+    [Fact]
+    public void Plan_SubqueryAndJoinStatements_ArePlannedAsBefore()
+    {
+        var entries = PreviousGeneratorOutput.Plans.ReplaceLineEndings("\n")
+            .Split("### ", StringSplitOptions.RemoveEmptyEntries)
+            .Select(e => (Sql: e[..e.IndexOf('\n')], Previous: e[(e.IndexOf('\n') + 1)..].TrimEnd('\n')))
+            .ToList();
+        entries.Should().HaveCount(11);
+
+        foreach (var (sql, previous) in entries)
+        {
+            var plan = new PPDS.Query.Planning.ExecutionPlanBuilder(new FetchXmlGeneratorService())
+                .Plan(_parser.ParseStatement(sql), new PPDS.Dataverse.Query.Planning.QueryPlanOptions());
+            var lines = new List<string>();
+            Dump(plan.RootNode, lines, new HashSet<object>());
+            string.Join("\n", lines).Should().Be(previous, sql);
+        }
+    }
+
+    private static void Dump(PPDS.Dataverse.Query.Planning.IQueryPlanNode node, List<string> lines, HashSet<object> seen)
+    {
+        if (!seen.Add(node)) return;
+        if (node is PPDS.Dataverse.Query.Planning.Nodes.FetchXmlScanNode scan)
+            lines.Add(scan.FetchXml.Replace("\r", "").Replace("\n", "").Replace("  ", ""));
+        if (node is PPDS.Dataverse.Query.Planning.Nodes.ClientFilterNode filter)
+            lines.Add("CLIENT " + filter.PredicateDescription);
+        foreach (var child in node.Children) Dump(child, lines, seen);
+        foreach (var property in node.GetType().GetProperties())
+            if (typeof(PPDS.Dataverse.Query.Planning.IQueryPlanNode).IsAssignableFrom(property.PropertyType)
+                && property.GetValue(node) is PPDS.Dataverse.Query.Planning.IQueryPlanNode inner)
+                Dump(inner, lines, seen);
+    }
+
     private static string PreviousFetchXml(string sql)
     {
         var text = PreviousGeneratorOutput.Text.ReplaceLineEndings("\n");

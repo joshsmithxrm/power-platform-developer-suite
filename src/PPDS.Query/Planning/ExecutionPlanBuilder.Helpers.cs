@@ -489,14 +489,14 @@ public sealed partial class ExecutionPlanBuilder
     /// the normal ScriptDom SELECT path. Used by DML planning (UPDATE/DELETE/INSERT SELECT/MERGE)
     /// to build the internal SELECT that finds matching records.
     /// </summary>
-    private QueryPlanResult ParseAndPlanSyntheticSelect(string sql, QueryPlanOptions options)
+    private QueryPlanResult ParseAndPlanSyntheticSelect(string sql, QueryPlanOptions options, bool topLevel = false)
     {
         var parser = new QueryParser();
         var fragment = parser.Parse(sql);
         var script = (TSqlScript)fragment;
         var selectStmt = (SelectStatement)script.Batches[0].Statements[0];
         var querySpec = (QuerySpecification)selectStmt.QueryExpression;
-        return PlanSelect(selectStmt, querySpec, options);
+        return PlanSelect(selectStmt, querySpec, options, topLevel);
     }
 
     /// <summary>

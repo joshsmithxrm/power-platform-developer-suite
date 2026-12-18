@@ -987,5 +987,88 @@ THROWS IN (SELECT ...) predicates are not supported for FetchXML transpilation.
     </filter>
   </entity>
 </fetch>
+### SELECT c.parentcustomerid FROM contact c WHERE NOT (account.statecode = 1)
+<fetch>
+  <entity name="contact">
+    <attribute name="parentcustomerid" />
+    <filter>
+      <condition attribute="statecode" operator="eq" value="1" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT c.parentcustomerid FROM contact c WHERE c.parentcustomerid = account.accountid AND NOT (account.statecode = 1)
+<fetch>
+  <entity name="contact">
+    <attribute name="parentcustomerid" />
+    <attribute name="parentcustomerid" />
+    <attribute name="accountid" />
+    <filter type="and">
+      <filter>
+        <condition attribute="statecode" operator="eq" value="1" />
+      </filter>
+    </filter>
+  </entity>
+</fetch>
+### SELECT accountid FROM account WHERE NOT (statecode = 1) AND accountid IN (SELECT parentcustomerid FROM contact)
+THROWS IN (SELECT ...) predicates are not supported for FetchXML transpilation.
+### SELECT accountid FROM account WHERE NOT (statecode = 1) AND revenue > (SELECT MAX(revenue) FROM account)
+<fetch>
+  <entity name="account">
+    <attribute name="accountid" />
+    <attribute name="revenue" />
+    <filter type="and">
+      <filter>
+        <condition attribute="statecode" operator="eq" value="1" />
+      </filter>
+    </filter>
+  </entity>
+</fetch>
+""""";
+
+    /// <summary>
+    /// The previous release's plans (<c>ExecutionPlanBuilder</c> with <c>FetchXmlGeneratorService</c> at develop e7b6896d)
+    /// for statements with an IN or EXISTS subquery or a JOIN: <c>### statement</c>, then the FetchXML of each scan and
+    /// <c>CLIENT type</c> for each client filter, in plan-tree order.
+    /// </summary>
+    public const string Plans = """""
+### DELETE FROM account WHERE accountid IN (SELECT c.parentcustomerid FROM contact c WHERE NOT (account.statecode = 1))
+<fetch><entity name="account"><attribute name="accountid" /></entity></fetch>
+<fetch><entity name="contact"><attribute name="parentcustomerid" /><filter><condition attribute="statecode" operator="eq" value="1" /></filter></entity></fetch>
+### UPDATE account SET name = 'x' WHERE accountid IN (SELECT c.parentcustomerid FROM contact c WHERE NOT (account.statecode = 1))
+<fetch><entity name="account"><attribute name="accountid" /></entity></fetch>
+<fetch><entity name="contact"><attribute name="parentcustomerid" /><filter><condition attribute="statecode" operator="eq" value="1" /></filter></entity></fetch>
+### SELECT accountid FROM account WHERE accountid IN (SELECT c.parentcustomerid FROM contact c WHERE NOT (account.statecode = 1))
+<fetch><entity name="account"><attribute name="accountid" /></entity></fetch>
+<fetch><entity name="contact"><attribute name="parentcustomerid" /><filter><condition attribute="statecode" operator="eq" value="1" /></filter></entity></fetch>
+### DELETE FROM account WHERE EXISTS (SELECT 1 FROM contact c WHERE c.parentcustomerid = account.accountid AND NOT (account.statecode = 1))
+<fetch><entity name="account"><attribute name="accountid" /></entity></fetch>
+CLIENT Microsoft.SqlServer.TransactSql.ScriptDom.BooleanComparisonExpression
+<fetch><entity name="contact"><attribute name="parentcustomerid" /><attribute name="accountid" /><filter type="and"><filter><condition attribute="statecode" operator="eq" value="1" /></filter></filter></entity></fetch>
+### UPDATE account SET name = 'x' WHERE EXISTS (SELECT 1 FROM contact c WHERE c.parentcustomerid = account.accountid AND NOT (account.statecode = 1))
+<fetch><entity name="account"><attribute name="accountid" /></entity></fetch>
+CLIENT Microsoft.SqlServer.TransactSql.ScriptDom.BooleanComparisonExpression
+<fetch><entity name="contact"><attribute name="parentcustomerid" /><attribute name="accountid" /><filter type="and"><filter><condition attribute="statecode" operator="eq" value="1" /></filter></filter></entity></fetch>
+### SELECT accountid FROM account WHERE EXISTS (SELECT 1 FROM contact c WHERE c.parentcustomerid = account.accountid AND NOT (account.statecode = 1))
+<fetch><entity name="account"><attribute name="accountid" /></entity></fetch>
+CLIENT Microsoft.SqlServer.TransactSql.ScriptDom.BooleanComparisonExpression
+<fetch><entity name="contact"><attribute name="parentcustomerid" /><attribute name="accountid" /><filter type="and"><filter><condition attribute="statecode" operator="eq" value="1" /></filter></filter></entity></fetch>
+### DELETE FROM account WHERE NOT EXISTS (SELECT 1 FROM contact c WHERE c.parentcustomerid = account.accountid AND NOT (account.statecode = 1))
+<fetch><entity name="account"><attribute name="accountid" /></entity></fetch>
+CLIENT Microsoft.SqlServer.TransactSql.ScriptDom.BooleanComparisonExpression
+<fetch><entity name="contact"><attribute name="parentcustomerid" /><attribute name="accountid" /><filter type="and"><filter><condition attribute="statecode" operator="eq" value="1" /></filter></filter></entity></fetch>
+### UPDATE account SET name = 'x' WHERE NOT EXISTS (SELECT 1 FROM contact c WHERE c.parentcustomerid = account.accountid AND NOT (account.statecode = 1))
+<fetch><entity name="account"><attribute name="accountid" /></entity></fetch>
+CLIENT Microsoft.SqlServer.TransactSql.ScriptDom.BooleanComparisonExpression
+<fetch><entity name="contact"><attribute name="parentcustomerid" /><attribute name="accountid" /><filter type="and"><filter><condition attribute="statecode" operator="eq" value="1" /></filter></filter></entity></fetch>
+### SELECT accountid FROM account WHERE NOT EXISTS (SELECT 1 FROM contact c WHERE c.parentcustomerid = account.accountid AND NOT (account.statecode = 1))
+<fetch><entity name="account"><attribute name="accountid" /></entity></fetch>
+CLIENT Microsoft.SqlServer.TransactSql.ScriptDom.BooleanComparisonExpression
+<fetch><entity name="contact"><attribute name="parentcustomerid" /><attribute name="accountid" /><filter type="and"><filter><condition attribute="statecode" operator="eq" value="1" /></filter></filter></entity></fetch>
+### DELETE account FROM account JOIN contact c ON c.parentcustomerid = account.accountid WHERE NOT (account.revenue = account.numberofemployees)
+CLIENT Microsoft.SqlServer.TransactSql.ScriptDom.BooleanNotExpression
+<fetch><entity name="account"><attribute name="accountid" /><attribute name="revenue" /><attribute name="numberofemployees" /><link-entity name="contact" from="parentcustomerid" to="accountid" link-type="inner" alias="c"></link-entity></entity></fetch>
+### SELECT a.accountid FROM account a JOIN contact c ON c.parentcustomerid = a.accountid WHERE NOT (a.revenue = a.numberofemployees)
+CLIENT Microsoft.SqlServer.TransactSql.ScriptDom.BooleanNotExpression
+<fetch><entity name="account"><attribute name="accountid" /><attribute name="revenue" /><attribute name="numberofemployees" /><link-entity name="contact" from="parentcustomerid" to="accountid" link-type="inner" alias="c"></link-entity></entity></fetch>
 """"";
 }

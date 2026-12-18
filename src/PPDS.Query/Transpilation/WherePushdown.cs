@@ -66,7 +66,75 @@ internal static class WherePushdown
     /// </summary>
     public static bool KeepsWhereAsBefore(QuerySpecification querySpec, bool noClientFilter)
         => querySpec.WhereClause?.SearchCondition is { } where
-           && (HasJoin(querySpec) || (noClientFilter && IsWholeWhereAsBefore(where)));
+           && (t_keepAsBeforeDepth > 0
+               || HasJoin(querySpec)
+               || HasSubqueryOrForeignColumn(querySpec, where)
+               || (noClientFilter && IsWholeWhereAsBefore(where)));
+
+    [ThreadStatic]
+    private static int t_keepAsBeforeDepth;
+
+    /// <summary>
+    /// While the returned scope is open on this thread, every WHERE clause is generated and filtered as before. The plan
+    /// builder opens it for every query specification that is not the statement's own top-level SELECT, UPDATE or
+    /// DELETE (a subquery, CTE, set operation, or the outer part of an IN/EXISTS plan).
+    /// </summary>
+    public static KeepAsBefore KeepAsBeforeScope()
+    {
+        t_keepAsBeforeDepth++;
+        return new KeepAsBefore(true);
+    }
+
+    /// <summary>Closes a <see cref="KeepAsBeforeScope"/>; the default value does nothing.</summary>
+    public readonly struct KeepAsBefore(bool open) : IDisposable
+    {
+        public void Dispose()
+        {
+            if (open) t_keepAsBeforeDepth--;
+        }
+    }
+
+    /// <summary>
+    /// True when the WHERE clause holds a subquery (IN, EXISTS or scalar), or a column qualified by anything but the FROM
+    /// root's own name or alias (an outer reference is written on the root entity, #1614).
+    /// </summary>
+    private static bool HasSubqueryOrForeignColumn(QuerySpecification querySpec, BooleanExpression where)
+    {
+        string? rootName = null, rootAlias = null;
+        if (querySpec.FromClause?.TableReferences is { Count: 1 } refs && refs[0] is NamedTableReference named)
+        {
+            rootName = named.SchemaObject?.BaseIdentifier?.Value;
+            rootAlias = named.Alias?.Value;
+        }
+
+        var finder = new SubqueryOrForeignColumnFinder(rootName, rootAlias);
+        where.Accept(finder);
+        return finder.Found;
+    }
+
+    private sealed class SubqueryOrForeignColumnFinder(string? rootName, string? rootAlias) : TSqlFragmentVisitor
+    {
+        public bool Found { get; private set; }
+
+        public override void Visit(ScalarSubquery node) => Found = true;
+
+        public override void Visit(ExistsPredicate node) => Found = true;
+
+        public override void Visit(InPredicate node)
+        {
+            if (node.Subquery is not null) Found = true;
+        }
+
+        public override void Visit(ColumnReferenceExpression node)
+        {
+            var parts = node.MultiPartIdentifier?.Identifiers;
+            if (parts is null || parts.Count < 2) return;
+            var qualifier = parts[parts.Count - 2].Value;
+            if (!string.Equals(qualifier, rootName, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(qualifier, rootAlias, StringComparison.OrdinalIgnoreCase))
+                Found = true;
+        }
+    }
 
     /// <summary>True when the FROM clause is anything but one table.</summary>
     public static bool HasJoin(QuerySpecification querySpec)

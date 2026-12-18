@@ -123,7 +123,7 @@ public sealed partial class ExecutionPlanBuilder
         // Regular SELECT (may have OFFSET/FETCH)
         if (selectStmt.QueryExpression is QuerySpecification querySpec)
         {
-            return PlanSelect(selectStmt, querySpec, options);
+            return PlanSelect(selectStmt, querySpec, options, topLevel: true);
         }
 
         throw new QueryParseException(
@@ -136,8 +136,13 @@ public sealed partial class ExecutionPlanBuilder
     private QueryPlanResult PlanSelect(
         SelectStatement selectStmt,
         QuerySpecification querySpec,
-        QueryPlanOptions options)
+        QueryPlanOptions options,
+        bool topLevel = false)
     {
+        // The NOT rewrite applies only to the statement's own top-level SELECT, UPDATE or DELETE. A query specification
+        // planned for a subquery, CTE, set operation or the outer part of an IN/EXISTS plan keeps its WHERE as before.
+        using var _ = topLevel ? default : Transpilation.WherePushdown.KeepAsBeforeScope();
+
         // Table-valued function routing: STRING_SPLIT
         var tvfResult = TryPlanTableValuedFunction(querySpec, options);
         if (tvfResult != null)
