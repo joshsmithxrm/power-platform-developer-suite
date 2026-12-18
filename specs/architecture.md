@@ -2,7 +2,7 @@
 
 **Status:** Implemented
 **Version:** 1.0
-**Last Updated:** 2026-01-23
+**Last Updated:** 2026-12-14
 **Code:** [src/](../src/)
 
 ---
@@ -111,7 +111,7 @@ ppds/
 ### Layer 3: Build-Time
 
 **PPDS.Analyzers** - Roslyn analyzers (netstandard2.0)
-- Enforces NEVER rules from CLAUDE.md at compile time
+- Checks [architecture, performance and documentation rules](../src/PPDS.Analyzers/DiagnosticIds.cs) at compile time
 
 ### Layer 4: Applications
 
@@ -501,6 +501,14 @@ public void PpdsException_PreservesErrorCode()
 - [authentication.md](./authentication.md) - Credential providers and profiles
 - [cli.md](./cli.md) - Command structure and output formatting
 - [tui.md](./tui.md) - Terminal UI framework patterns
+
+---
+
+## Changelog
+
+| Date | Change |
+|------|--------|
+| 2026-12-14 | Link analyzer diagnostics directly. |
 
 ---
 

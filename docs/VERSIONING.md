@@ -60,13 +60,17 @@ Rule 3.4 applies to the refusals that keep PPDS from losing or mixing up saved p
 
 3.6 Exit codes and error codes are append-only within a major. Changing which code a command returns for an existing outcome is a breaking change, unless it moves a user error out of the internal-error code.
 
+3.7 Within a major of its file format, the plugin registration file and the CSV mapping file change only additively, in every CLI release, including a new CLI major. Each value of their `version` field keeps its meaning. Removing a property or an accepted value, or making a property required, is made only in a new major of the file format, which has its own schema (3.8) ([#1747](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1747)). Within a CLI major, a later release accepts every file an earlier release of it accepted, except under 3.4. This is not a promise that every later CLI major reads every format major. Frozen example files in the unit tests must keep loading, and must keep validating against the schema of their format major and the root schema (3.8). They are never edited, only added to, and they guard only the values they contain.
+
+3.8 Each major of those two file formats has its own JSON schema on the `main` branch, at `https://raw.githubusercontent.com/joshsmithxrm/power-platform-developer-suite/main/schemas/v<major>/<name>.schema.json`. The schema's `$id`, and the `$schema` value the CLI writes into a file, are that URL for the major of the file's `version` (a registration file with no version is major 1). The URL does not change with a CLI release, including a new CLI major, and the schema behind it changes only additively (3.7). The root schemas, directly under `schemas/`, stay at the URLs that earlier releases wrote and cover every version of their format, but the CLI no longer writes those URLs. The CLI deserializes a file's `$schema` value with the rest of the file, but neither fetches it nor uses it to select the format, so a file that names another location is read as before ([maintainer decision, 2026-12-12](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1747#issuecomment-7650449869)).
+
 ## 4. Deprecation and removal
 
 4.1 Something in the contract is removed or changed only in a major. The release notes for that major list each removal and change in a "read before upgrading" section, with what to use instead.
 
 4.2 Where a replacement exists before the major, the old form prints a deprecation notice that names the replacement (CLI: on stderr; MCP: a warning in the result; extension: a notification).
 
-4.3 No document states a removal date or a waiting period unless the maintainer's decision for that specific removal is linked next to it.
+4.3 Publish a removal date or waiting period only after verifying that the maintainer explicitly approved that timing for that specific removal and that the decision is still current.
 
 ## 5. Compatibility between packages
 
@@ -98,7 +102,7 @@ Rule 3.4 applies to the refusals that keep PPDS from losing or mixing up saved p
 
 ## 9. Decisions in documents
 
-9.1 A sentence in a spec, changelog, release note or pull request that states an approval, an exception, a removal or a date links the issue comment where the maintainer made that decision. Without the link, it is marked "proposed".
+9.1 For an exception, identify the rule that permits it and show how the change meets its conditions. Where a maintainer decision is required, verify the specific approval and preserve its evidence. Include user impact and migration steps in public release information. Keep private communications out of public records.
 
 9.2 The maintainer creates and pushes every tag and makes every publication. Neither automation nor an agent session tags, publishes, unpublishes or deprecates; a session prepares the commands and verifies the result.
 
@@ -112,9 +116,9 @@ The rules above are the policy. The checks below are not built yet; until one is
 | 1.6 | The release-input verifier expects exactly one tag per package on the release commit, so it refuses a stable tag that shares a commit with its candidate tags | None yet |
 | 3.1 to 3.3 | The Changelog Check reads the "Breaking" statement and the `breaking-change` label, and the release plan refuses a patch or minor plan for a package a labelled pull request changed ([RELEASE.md](RELEASE.md#breaking-changes-refuse-a-non-major-plan)); the Changelog Check is not yet a required status check, so a failure does not stop a merge | [#1789](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1789) |
 | 3.6 | The values of the exit codes are pinned by a test; the table of the codes each command returns, and the test that checks it, are not built | [#1672](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1672) |
+| 3.7 | The frozen example files catch a change only to the values they contain, and no check compares the registration or mapping schema with the schema of the previous CLI release or refuses an edit to a frozen file | None yet |
 | 5.2 | The daemon has no protocol version, and the extension still falls back to `ppds` on PATH | [#1729](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1729) |
 | 5.3 | The release-input verifier checks that each internal package dependency matches that package's tag on the same commit; it does not check that the version is published | None yet |
 | 6.3 | The extension's one-time notice is not built | [#1665](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1665) |
 | 7.2 | The scheduled check is still the 8-week release-cadence check, and the security policy states no targets for releasing a merged fix | [#1791](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1791) |
 | Section 2 (Libraries), 8.1, 8.2 | Only PPDS.Auth has API baseline files and the analyzer; PPDS.Dataverse, PPDS.Query, PPDS.Migration and PPDS.Plugins have none | [#1219](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1219) |
-| 9.1 | No check finds a decision sentence without a link | [#1790](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1790) |

@@ -64,9 +64,9 @@ Use `merge-original` for direct landing; incorporation uses the other two choice
 For incorporation, explain the landing location and remaining source-PR work in
 the prepared reply; keeping a PR open also needs an explicit reason and owner.
 
-When sending or closing needs Josh's permission, prepare the exact reply and
+When sending or closing needs the maintainer's permission, prepare the exact reply and
 closure/keep-open decision, mark them `pending-approval`, and bring that concrete
-decision to him. Continue independent authorized work. Do not silently leave
+decision to the maintainer. Continue independent authorized work. Do not silently leave
 closeout unowned, treat a draft as sent, or treat permission as implied by elapsed
 time. Record evidence for actual communication and disposition when completed.
 

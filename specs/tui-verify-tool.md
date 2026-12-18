@@ -2,27 +2,29 @@
 
 **Status:** Draft
 **Version:** 1.0
-**Last Updated:** 2026-11-18
+**Last Updated:** 2026-12-14
 **Code:** [tests/PPDS.Tui.E2eTests/tools/](../tests/PPDS.Tui.E2eTests/tools/) | None
 
 ---
 
 ## Overview
 
-A CLI tool that lets AI agents launch the PPDS TUI in a PTY, send keystrokes, read terminal text, and wait for content — closing the feedback loop between TUI implementation and verification. Mirrors the `webview-cdp.mjs` pattern but targets Terminal.Gui applications instead of VS Code webviews.
+A CLI tool to launch the PPDS TUI in a PTY, send keystrokes, read terminal text, and wait for content — closing the feedback loop between TUI implementation and verification. Mirrors the `webview-cdp.mjs` pattern but targets Terminal.Gui applications instead of VS Code webviews.
 
-The primary verification workflow is text-based. The AI reads terminal rows directly and searches for expected strings. PNG rendering is deferred — terminal text is more useful than pixels for AI verification of a TUI.
+Follow the [safe verification setup](../docs/runbooks/verification.md#before-launching) before running any example. The current PTY launcher needs the Windows `ppds.exe` build.
+
+The primary verification workflow is text-based. Inspect terminal rows for expected strings. Use `render` when a PNG is needed for visual checks.
 
 ### Goals
 
-- **Interactive TUI verification**: AI agents can launch, navigate, and inspect the TUI without manual intervention
+- **Interactive TUI verification**: Tests can launch, navigate, and inspect the TUI without manual intervention
 - **Text-based feedback**: Read specific terminal rows, wait for text to appear, get terminal dimensions
 - **Keystroke injection**: Send individual keys, key combos (ctrl+shift+t), and typed text
 - **Same lifecycle model as webview-cdp**: Launch → interact → close, with a persistent daemon between commands
 
 ### Non-Goals
 
-- PNG pixel rendering of terminal state (deferred — `serialize()` dump available for debugging)
+- Pixel-diff regression testing
 - Automated visual regression testing in CI (use `@microsoft/tui-test` snapshot tests directly)
 - Mouse interaction (Terminal.Gui keyboard-first; mouse support deferred)
 - Attaching to an already-running TUI process
@@ -32,7 +34,7 @@ The primary verification workflow is text-based. The AI reads terminal rows dire
 ## Architecture
 
 ```
-Claude Code
+Shell or test harness
     |
     |  Bash: node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs <command> [args]
     v
@@ -53,7 +55,7 @@ Claude Code
                      daemon kills PTY, cleans up, exits
 
 +----------------------------+     +----------------------------+
-|  tui-verify daemon          |---->|  ppds tui (in PTY)          |
+|  tui-verify daemon          |---->|  ppds interactive (in PTY)  |
 |  (long-lived background)    |     |                             |
 |                             |     |  Terminal.Gui application    |
 |  HTTP server on random port |     |  120 cols x 30 rows         |
@@ -102,8 +104,9 @@ Same reason as webview-cdp: the `@microsoft/tui-test` `Terminal` object owns the
 
 | Command | Signature | Purpose |
 |---------|-----------|---------|
-| `launch` | `launch [--build]` | Start ppds tui in a PTY. `--build` runs `dotnet build src/PPDS.Cli/PPDS.Cli.csproj -f net10.0` first |
+| `launch` | `launch [--build]` | Start `ppds interactive` in a PTY. `--build` runs `dotnet build src/PPDS.Cli/PPDS.Cli.csproj -f net10.0` first |
 | `close` | `close` | Kill PTY process, shut down daemon, clean up session file |
+| `render` | `render <file.png>` | Render a PNG and print the serialized terminal state. Treat both as private. |
 | `screenshot` | `screenshot <file>` | Dump `terminal.serialize()` to file as JSON (text + color metadata for debugging) |
 | `key` | `key "<combo>"` | Send keystroke. Supports: named keys (enter, tab, escape, F1-F12), modifiers (ctrl+c, alt+t), raw characters |
 | `type` | `type "<text>"` | Write text string into focused input, character by character |
@@ -115,7 +118,7 @@ Same reason as webview-cdp: the `@microsoft/tui-test` `Terminal` object owns the
 
 **Launch flow (caller process):**
 
-1. **Check for stale session**: If session file exists, ping daemon HTTP server. If ping succeeds, warn "TUI already running" and exit. If fails, kill stale PID, delete session file.
+1. **Check for stale session**. A failed daemon probe can cause the harness to signal a stored process ID. The operating system can reuse IDs. Follow the [ownership checks](../docs/runbooks/verification.md#before-launching) before launch. Leave unknown or stale sessions untouched.
 2. **Optional build**: If `--build` flag, run `execFileSync('dotnet', ['build', 'src/PPDS.Cli/PPDS.Cli.csproj', '-f', 'net10.0'])` — uses `execFileSync` (not `execSync`) to avoid shell invocation per CONSTITUTION S2.
 3. **Fork daemon**: Spawn `node tui-verify.mjs --daemon` as a detached background process. Redirect daemon stderr to `.tui-verify-daemon.log` via `openSync` file descriptor — provides diagnostics if the daemon fails to start.
 4. **Wait for session**: Poll for session file (daemon writes it when PTY is ready), up to 30 seconds. On timeout, read the last 20 lines of `.tui-verify-daemon.log` and include them in the error message.
@@ -163,7 +166,7 @@ Same reason as webview-cdp: the `@microsoft/tui-test` `Terminal` object owns the
 1. **Read session**: Load `daemonPort` and `daemonPid`.
 2. **Request shutdown**: POST to `/shutdown`. Daemon calls `terminal.kill()`, deletes session file, exits.
 3. **Wait for cleanup**: Poll until session file disappears (up to 10 seconds).
-4. **Force kill if needed**: If session file persists, force-kill daemon PID, delete manually.
+4. **Timeout**. The harness may signal the stored process ID. Only close a verified session you own. Never rely on a session file alone to identify a process.
 5. **Print confirmation**: "TUI closed" to stderr.
 
 ### Keystroke Mapping
@@ -202,7 +205,7 @@ Terminal.Gui uses ANSI/VT escape sequences. The key mapper must handle:
 
 - **Local development only**: Spawns a local TUI process in a PTY.
 - **Process spawn (CONSTITUTION S2)**: `launch` forks a daemon via `child_process.spawn()` with `shell: false`. The daemon delegates to tui-test's `spawn()` which uses `node-pty` (no shell).
-- **No secrets in output (CONSTITUTION S3)**: Terminal buffer content may include connection strings if the TUI displays them. The tool passes through whatever the TUI renders — agents should avoid dumping full terminal state in logs.
+- **No secrets in output (CONSTITUTION S3)**: Terminal buffer content may include connection strings if the TUI displays them. The tool passes through whatever the TUI renders — avoid dumping full terminal state in logs.
 - **No innerHTML (CONSTITUTION S1)**: Not applicable — tool outputs plain text only.
 
 ### Validation Rules
@@ -236,11 +239,11 @@ Terminal.Gui uses ANSI/VT escape sequences. The key mapper must handle:
 | AC-12 | `type "<text>"` writes characters into the focused input field | Manual: focus a text field, run `type "SELECT"`, verify text appears | 🔲 |
 | AC-13 | `screenshot <file>` writes a JSON file containing `serialize()` output | Manual: run `screenshot $TEMP/debug.json`, verify file contains `view` and `shifts` keys | 🔲 |
 | AC-14 | `rows` returns `120x30` | Manual: run `rows`, verify output is `120x30` | 🔲 |
-| AC-15 | Stale session detection: `launch` when a prior daemon died cleans up and starts fresh | Manual: kill daemon PID manually, run `launch`, verify clean restart | 🔲 |
+| AC-15 | Stale session detection: `launch` when a prior daemon died cleans up and starts fresh | Use an isolated test double for a dead daemon. Confirm a fresh launch never signals an unrelated process. | 🔲 |
 | AC-16 | No orphaned processes after `close` | Manual: run `close`, check task manager for stale `dotnet` or `ppds` processes | 🔲 |
 | AC-17 | Tool works on Windows (primary dev platform) | Manual: all above criteria pass on Windows 11 | 🔲 |
-| AC-18 | `/verify tui` command updated to use tui-verify.mjs for interactive verification | Manual: run `/verify tui`, verify it uses tui-verify commands | 🔲 |
-| AC-19 | `.claude/skills/verify/REFERENCE.md` carries the TUI command reference and common patterns | Manual: read the TUI section, verify content covers all commands and Terminal.Gui patterns | 🔲 |
+| AC-18 | The documented interactive procedure uses `tui-verify.mjs` | Manual on Windows: inspect the PTY, exercise the changed interaction and confirm owned shutdown | 🔲 |
+| AC-19 | The [TUI guide](../docs/runbooks/verification.md#tui) documents commands and common patterns | Manual: compare all command names, keyboard controls and row examples against the harness | 🔲 |
 
 ### Edge Cases
 
@@ -294,35 +297,7 @@ The `view` field contains the rendered terminal text with line breaks. The `shif
 
 ### Usage Pattern
 
-```bash
-# Build and launch
-node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs launch --build
-
-# Read the title bar
-node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs text 0
-
-# Navigate with Tab, verify focus moved
-node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs key "tab"
-node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs text 1
-
-# Wait for a specific screen
-node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs wait "SQL Query" 5000
-
-# Type into a focused input
-node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs type "SELECT TOP 10 * FROM account"
-
-# Execute with Enter
-node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs key "enter"
-
-# Dump terminal state for debugging
-node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs screenshot $TEMP/tui-debug.json
-
-# Check dimensions
-node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs rows
-
-# Shut down
-node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs close
-```
+Follow the [TUI worked example](../docs/runbooks/verification.md#tui) for the current preflight, targeting, readback and evidence procedure. Check [session ownership](../docs/runbooks/verification.md#before-launching) before launch or cleanup. Use only an isolated workspace with synthetic data.
 
 ---
 
@@ -406,7 +381,7 @@ node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs close
 | Error | Condition | Recovery |
 |-------|-----------|----------|
 | No session | Session file missing | "Run `tui-verify launch` first" |
-| TUI process exited | PTY process died | "Run `launch` again" |
+| TUI process exited | PTY process died | Leave stale state untouched and use a fresh isolated workspace. |
 | Row out of range | Row index >= 30 or < 0 | Report valid range |
 | Invalid key combo | Unrecognized modifier or empty combo | Report valid modifiers |
 | Wait timeout | Text not found within timeout | Report what was searched and timeout used |
@@ -415,9 +390,9 @@ node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs close
 
 ### Recovery Strategies
 
-- **Connection errors**: Run `close` then `launch` again.
-- **Orphaned sessions**: `close` detects unreachable daemon, cleans up session file. Then `launch` fresh.
-- **TUI crash**: Daemon detects PTY exit via `terminal.onExit`. Next command gets "TUI process exited" error. Run `close` to clean up, then `launch`.
+- Use `close` only with a verified, healthy daemon belonging to your session.
+- **Orphaned sessions**. Leave stale state untouched and use a fresh isolated workspace. See [session ownership](../docs/runbooks/verification.md#before-launching).
+- After a crash, inspect the private daemon log. Leave stale state untouched and use a fresh isolated workspace.
 
 ---
 
@@ -430,19 +405,18 @@ node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs close
 **Decision:** Use text-based verification as the primary workflow. The `screenshot` command dumps `serialize()` as JSON for debugging, not as a PNG image.
 
 **Rationale:**
-- AI agents read text better than they interpret terminal pixel renderings
 - `getBuffer()` gives exact cell content — no OCR errors, no font rendering differences
 - `wait "<text>"` is more reliable than pixel comparison for detecting TUI state
 - Terminal.Gui rendering is deterministic (same input = same text buffer) unlike browser rendering
-- PNG rendering would require an additional canvas library dependency for limited benefit
+- For visual review, the separate `render` command uses browser dependencies
 
 **Alternatives considered:**
-- Full PNG rendering via `node-canvas`: Heavy dependency (~50MB), platform-specific native compilation, marginal benefit for AI verification
+- Full PNG rendering via `node-canvas`: Heavy dependency (~50MB), platform-specific native compilation, limited benefit for checking text
 - xterm.js addon rendering: Requires browser context, overkill for text verification
 
 **Consequences:**
 - Positive: Simpler tool, fewer dependencies, more reliable verification
-- Negative: Human reviewers can't "see" the TUI from the output. Mitigated by `serialize()` dump which preserves colors and structure.
+- Negative: Text omits visual detail. Use `render` for a visual review.
 
 ### Why put the tool in tests/PPDS.Tui.E2eTests/tools/?
 
@@ -467,69 +441,16 @@ node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs close
 
 **Alternatives considered:**
 - Serialize/deserialize PTY state between invocations: Not supported by node-pty
-- Single long-running command with stdin for commands: Breaks the "one command per CLI invocation" model that agents use
+- Single long-running command with stdin for commands: Breaks the "one command per CLI invocation" model of this tool
 
 ---
 
 ## Integration
 
-### TUI reference in the verify skill
-
-The TUI command reference lives in `.claude/skills/verify/REFERENCE.md` ("§tui — TUI Mode"), not in a separate skill. It covers:
-- When to use (after any TUI change that affects rendering or interaction)
-- Command reference table (all 8 commands with examples)
-- Common patterns (navigate screens, verify status bar, check menu items)
-- Terminal.Gui keyboard navigation specifics (Tab cycles focus, Enter activates, Escape closes dialogs, Alt+letter for menu shortcuts)
-- Debugging tips (use `screenshot` to dump serialize() output to `$TEMP`, read specific rows with `text`)
-- Gap protocol (same as webview-cdp — stop and report if interaction can't be accomplished)
-
-### Command: `/verify tui`
-
-Replace Section 4 ("TUI Mode") in `.claude/skills/verify/SKILL.md`. The current content (lines 60-68) says "TUI interactive verification via MCP is not yet available. Use snapshot tests." Replace with:
-
-```markdown
-### 4. TUI Mode
-
-**Phase A: Build and Launch**
-
-```bash
-# Build and launch TUI in PTY
-node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs launch --build
-
-# Wait for TUI to render
-node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs wait "PPDS" 15000
-
-# Read the title bar to confirm it loaded
-node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs text 0
-```
-
-**Phase B: Interactive Verification (MANDATORY for TUI rendering/interaction changes)**
-
-If changed files touch `src/PPDS.Cli/Tui/`, Phase B is NOT optional.
-
-```bash
-# Navigate to the relevant screen
-node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs key "tab"
-node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs text 2
-
-# Verify status bar content
-node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs text 29
-
-# Wait for expected screen title
-node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs wait "SQL Query" 5000
-
-# Dump terminal state for debugging if needed
-node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs screenshot $TEMP/tui-verify.json
-```
-
-**Phase C: Cleanup**
-
-```bash
-node tests/PPDS.Tui.E2eTests/tools/tui-verify.mjs close
-```
-
-See `.claude/skills/verify/REFERENCE.md` for full command reference and Terminal.Gui keyboard patterns.
-```
+Follow [TUI verification](../docs/runbooks/verification.md#tui) for PTY
+launch, Terminal.Gui shortcuts, row inspection, rendering, cleanup and
+recovery. Exercise any changed TUI rendering or interaction. Keep evidence
+private. Report missing interactions as untested.
 
 ---
 
@@ -554,3 +475,4 @@ See `.claude/skills/verify/REFERENCE.md` for full command reference and Terminal
 | Date | Change |
 |------|--------|
 | 2026-11-18 | Removed the `/qa tui` criterion (AC-20) and section along with the deleted qa skill; TUI reference material lives in the verify skill |
+| 2026-12-14 | Point AC-18 and AC-19 to the public PTY procedure. Clarify session ownership and link the worked example. |

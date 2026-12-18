@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 
 import { DaemonClient } from './daemonClient.js';
-import { daemonStartFailureMessage } from './daemonProtocol.js';
+import { claimStartFailureReport, daemonStartFailureMessage } from './daemonProtocol.js';
 import type { ProfileInfo } from './types.js';
 import { ProfileTreeDataProvider, ProfileTreeItem, getProfileId } from './views/profileTreeView.js';
 import { ToolsTreeDataProvider } from './views/toolsTreeView.js';
@@ -37,6 +37,9 @@ import { logCommand, newClientCorrelationId } from './utils/structuredLog.js';
 
 let daemonClient: DaemonClient | undefined;
 let logChannel: vscode.LogOutputChannel | undefined;
+let notebookControllerInstance: DataverseNotebookController | undefined;
+/** Closes the PPDS log of the current activation; see createLogCloser. */
+let closeLog: (() => Promise<void>) | undefined;
 
 /**
  * Wraps a command handler with structured start/end/error logging.
@@ -52,11 +55,14 @@ let logChannel: vscode.LogOutputChannel | undefined;
  *
  * @param commandName Stable identifier written into every log line. When
  *     omitted, the handler name (if any) or the literal `anonymous` is used.
+ * @param shouldNotify Decides whether a failure is also shown to the user. It
+ *     is always logged. When omitted, every failure is shown.
  */
 function cmd(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generic command wrapper accepts arbitrary args
     handler: (...args: any[]) => any,
     commandName?: string,
+    shouldNotify: (err: unknown) => boolean = () => true,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generic command wrapper accepts arbitrary args
 ): (...args: any[]) => Promise<void> {
     const resolvedName = commandName ?? handler.name ?? 'anonymous';
@@ -91,7 +97,7 @@ function cmd(
                 errorMessage: msg,
             });
             if (stack) logChannel?.debug(stack);
-            void showErrorWithReport(`PPDS: ${msg}`);
+            if (shouldNotify(err)) void showErrorWithReport(`PPDS: ${msg}`);
         }
     };
 }
@@ -174,7 +180,12 @@ export function activate(context: vscode.ExtensionContext): void {
 
     // Create structured log channel
     logChannel = vscode.window.createOutputChannel('PPDS', { log: true });
-    context.subscriptions.push(logChannel);
+    // VS Code disposes the subscriptions right after it calls deactivate, without awaiting it. The log is
+    // therefore not registered itself: what is registered closes it after the last waiting answer is written.
+    notebookControllerInstance = undefined;
+    const closeThisLog = createLogCloser(logChannel);
+    closeLog = closeThisLog;
+    context.subscriptions.push({ dispose: () => { void closeThisLog(); } });
 
     // Global unhandled rejection logging — catches async errors that escape
     // individual command handlers so they appear in the PPDS log for diagnostics
@@ -214,19 +225,22 @@ export function activate(context: vscode.ExtensionContext): void {
     );
 
     // ── Restart Daemon Command ───────────────────────────────────────
+    // Activation may be waiting for the same start-up, and the client shows a refusal itself, so the command
+    // shows a failed start-up only when nobody has shown it yet.
     context.subscriptions.push(
         vscode.commands.registerCommand('ppds.restartDaemon', cmd(async () => {
             await client.restart();
             vscode.window.showInformationMessage('PPDS daemon restarted.');
-        }, 'ppds.restartDaemon'))
+        }, 'ppds.restartDaemon', claimStartFailureReport))
     );
 
     // Auto-start daemon if configured (default: true)
     if (config.get<boolean>('autoStartDaemon', true)) {
         void client.start().catch(err => {
             // A refused start-up (no usable binary, or another protocol version) was already shown by the client.
+            // A failed restart that replaced this start-up was already shown by the restart command.
             const message = daemonStartFailureMessage(err);
-            if (message) void showErrorWithReport(message);
+            if (message && claimStartFailureReport(err)) void showErrorWithReport(message);
         });
     }
 
@@ -423,7 +437,8 @@ export function activate(context: vscode.ExtensionContext): void {
     );
 
     // ── Notebook Controller ───────────────────────────────────────────
-    const notebookController = new DataverseNotebookController(client);
+    const notebookController = new DataverseNotebookController(client, logChannel);
+    notebookControllerInstance = notebookController;
     context.subscriptions.push(notebookController);
 
     // ── Environment Config Command ────────────────────────────────────
@@ -483,6 +498,32 @@ export function activate(context: vscode.ExtensionContext): void {
     registerPanelCommands(context, client, webResourceFsp);
 }
 
-export function deactivate(): void {
-    // Cleanup is handled by disposables
+/**
+ * Returns a function that starts shutdown and closes `channel` exactly once, however often and from
+ * wherever it is called (deactivate, or the registered subscription when activation failed).
+ *
+ * The confirmed notebook statements still waiting are logged synchronously. The channel closes only
+ * after each of them has settled and its answer is logged, and never before the subscriptions that VS Code
+ * disposes in the same turn. No timeout is needed: one of those subscriptions is the daemon client, and
+ * closing its connection rejects every request still pending.
+ */
+function createLogCloser(channel: vscode.LogOutputChannel): () => Promise<void> {
+    let closing: Promise<void> | undefined;
+    const close = async (): Promise<void> => {
+        try {
+            await notebookControllerInstance?.logWaitingConfirmedRequests();
+        } finally {
+            channel.dispose();
+        }
+    };
+    return () => {
+        closing ??= close();
+        return closing;
+    };
+}
+
+export function deactivate(): Promise<void> | undefined {
+    // Other cleanup is handled by disposables. VS Code awaits this result after it has disposed them, so
+    // an answer that has already reached the extension is logged before the process ends.
+    return closeLog?.();
 }
