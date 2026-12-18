@@ -20,7 +20,8 @@ public sealed class FetchXmlGeneratorService : IFetchXmlGeneratorService
     /// <inheritdoc />
     public DataverseTranspileResult Generate(TSqlFragment statement)
     {
-        var generator = new FetchXmlGenerator();
+        // The plan builder evaluates client-side the WHERE conditions FetchXML cannot express.
+        var generator = new FetchXmlGenerator { ClientEvaluatesUnsentConditions = true };
         var queryResult = generator.GenerateWithVirtualColumns(statement);
 
         // Map PPDS.Query VirtualColumnInfo → PPDS.Dataverse VirtualColumnInfo

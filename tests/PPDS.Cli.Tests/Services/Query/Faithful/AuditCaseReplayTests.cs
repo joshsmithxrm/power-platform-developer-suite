@@ -10,7 +10,7 @@ namespace PPDS.Cli.Tests.Services.Query.Faithful;
 /// offline must equal live: a case the audit marks correct is correct offline, and a case it marks WRONG RESULT is wrong
 /// offline in the same way.
 /// <para>
-/// 436 cases: 425 replay and match (127 of them wrong results, as recorded) and 11 cannot be replayed (<see cref="Expected"/> lists each with the
+/// 436 cases: 425 replay (127 of them wrong results as recorded, some of them fixed since) and 11 cannot be replayed (<see cref="Expected"/> lists each with the
 /// reason). A change to the engine or the fake that moves any case out of its class fails here. The cases that match are
 /// <see cref="Case_ReplaysAndMatchesTheAuditRecord"/>; the 127 wrong results are <see cref="WrongCase_ReproducesItsRecordedDefectUntilTheIssueIsFixed"/> (or, once fixed, <see cref="FixedCases_NoLongerReproduceTheRecordedWrongOutcome"/>); the 11 that cannot be replayed are <see cref="Case_DoesNotMatch_ForItsRecordedReason"/>.
 /// Each case writes how much the record let it compare (<see cref="ReplayResult.Coverage"/>), and
@@ -100,19 +100,19 @@ public class AuditCaseReplayTests(ITestOutputHelper output)
         ["FN91"] = Wrong(1629),
         ["W02"] = Wrong(1616),
         ["W03"] = Wrong(1616),
-        ["W09"] = Wrong(1615),
-        ["W10"] = Wrong(1615),
-        ["W11"] = Wrong(1615),
-        ["W12"] = Wrong(1615),
+        ["W09"] = Fixed(1615),
+        ["W10"] = Fixed(1615),
+        ["W11"] = Fixed(1615),
+        ["W12"] = Fixed(1615),
         ["W19"] = Wrong(1616),
         ["W25"] = Wrong(1616),
-        ["W29"] = Wrong(1615),
-        ["W31"] = Wrong(1615),
-        ["W44"] = Wrong(1615),
-        ["W45"] = Wrong(1615),
-        ["W46"] = Wrong(1615),
-        ["W47"] = Wrong(1615),
-        ["W48"] = Wrong(1615),
+        ["W29"] = Fixed(1615),
+        ["W31"] = Fixed(1615),
+        ["W44"] = Fixed(1615),
+        ["W45"] = Fixed(1615),
+        ["W46"] = Fixed(1615),
+        ["W47"] = Fixed(1615),
+        ["W48"] = Fixed(1615),
         ["W50"] = Wrong(1616),
         ["W52"] = Wrong(1616),
         ["W55"] = Wrong(1616),
@@ -125,8 +125,8 @@ public class AuditCaseReplayTests(ITestOutputHelper output)
         ["W86"] = Wrong(1625),
         ["W87"] = Wrong(1625),
         ["W88"] = Wrong(1625),
-        ["W89"] = Wrong(1617),
-        ["W90"] = Wrong(1622),
+        ["W89"] = Fixed(1617),
+        ["W90"] = Fixed(1622),
         ["W91"] = Wrong(1625),
         ["W92"] = Wrong(1622),
         ["W93"] = Wrong(1625),
@@ -146,7 +146,7 @@ public class AuditCaseReplayTests(ITestOutputHelper output)
         ["W135"] = Wrong(1631),
         ["W136"] = Wrong(1612),
         ["W137"] = Wrong(1612),
-        ["W138"] = Wrong(1617),
+        ["W138"] = Fixed(1617),
         ["X01"] = Wrong(1618),
         ["X08"] = Wrong(1631),
         ["X11"] = Wrong(1612),
@@ -272,7 +272,7 @@ public class AuditCaseReplayTests(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// The WRONG RESULT cases fixed since the audit (none yet): offline must no longer reproduce the recorded wrong outcome.
+    /// The WRONG RESULT cases fixed since the audit: offline must no longer reproduce the recorded wrong outcome.
     /// A fact over the list rather than a theory, so that an empty list is a pass.
     /// </summary>
     [Fact]

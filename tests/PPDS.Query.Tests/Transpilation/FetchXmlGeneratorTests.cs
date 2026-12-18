@@ -236,6 +236,91 @@ public class FetchXmlGeneratorTests
     }
 
     // ────────────────────────────────────────────
+    //  WHERE: NOT (...) is pushed into the conditions (#1615)
+    // ────────────────────────────────────────────
+
+    [Fact]
+    public void Generate_WhereNotEquals_SendsNeGuardedByNotNull()
+    {
+        var fetchXml = GenerateFetchXml("SELECT name FROM account WHERE NOT (revenue = 5)");
+
+        // T-SQL: NOT (NULL = 5) is unknown, so NULL rows are excluded; FetchXML's ne alone would include them.
+        fetchXml.Should().Contain("<condition attribute=\"revenue\" operator=\"ne\" value=\"5\" />");
+        fetchXml.Should().Contain("<condition attribute=\"revenue\" operator=\"not-null\" />");
+        fetchXml.Should().NotContain("operator=\"eq\"");
+    }
+
+    [Fact]
+    public void Generate_WhereNotAnd_SendsTheDeMorganOr()
+    {
+        var fetchXml = GenerateFetchXml("SELECT name FROM account WHERE NOT (revenue > 5 AND numberofemployees > 0)");
+
+        fetchXml.Should().Contain("<filter type=\"or\">");
+        fetchXml.Should().Contain("<condition attribute=\"revenue\" operator=\"le\" value=\"5\" />");
+        fetchXml.Should().Contain("<condition attribute=\"numberofemployees\" operator=\"le\" value=\"0\" />");
+    }
+
+    [Fact]
+    public void Generate_WhereNotIsNull_SendsNotNull()
+    {
+        var fetchXml = GenerateFetchXml("SELECT name FROM account WHERE NOT (revenue IS NULL)");
+
+        fetchXml.Should().Contain("<condition attribute=\"revenue\" operator=\"not-null\" />");
+        fetchXml.Should().NotContain("operator=\"null\"");
+    }
+
+    [Fact]
+    public void Generate_WhereNotExists_StillThrowsNotSupportedException()
+    {
+        var act = () => GenerateFetchXml(
+            "SELECT name FROM account WHERE NOT EXISTS (SELECT 1 FROM contact)");
+
+        act.Should().Throw<NotSupportedException>()
+            .WithMessage("*EXISTS*");
+    }
+
+    // ────────────────────────────────────────────
+    //  WHERE: an OR holding a condition that cannot be sent (#1617)
+    // ────────────────────────────────────────────
+
+    [Fact]
+    public void Generate_OrWithColumnComparison_WhenCallerEvaluatesClientSide_SendsNoFilterForTheOr()
+    {
+        var fragment = _parser.ParseStatement(
+            "SELECT name FROM account WHERE revenue = numberofemployees OR name = 'Beta'");
+        var fetchXml = new FetchXmlGenerator { ClientEvaluatesUnsentConditions = true }.Generate(fragment);
+
+        fetchXml.Should().NotContain("<filter");
+        // Every column the client-side OR reads is fetched.
+        fetchXml.Should().Contain("<attribute name=\"revenue\" />");
+        fetchXml.Should().Contain("<attribute name=\"numberofemployees\" />");
+        fetchXml.Should().Contain("<attribute name=\"name\" />");
+    }
+
+    [Fact]
+    public void Generate_OrWithColumnComparison_InsideAnd_WhenCallerEvaluatesClientSide_SendsTheOtherConjunct()
+    {
+        var fragment = _parser.ParseStatement(
+            "SELECT name FROM account WHERE statecode = 0 AND (revenue = numberofemployees OR name = 'Beta')");
+        var fetchXml = new FetchXmlGenerator { ClientEvaluatesUnsentConditions = true }.Generate(fragment);
+
+        fetchXml.Should().Contain("<condition attribute=\"statecode\" operator=\"eq\" value=\"0\" />");
+        fetchXml.Should().NotContain("value=\"Beta\"");
+        fetchXml.Should().NotContain("type=\"or\"");
+    }
+
+    [Fact]
+    public void Generate_OrWithColumnComparison_ByDefault_SendsTheOrWithoutTheComparison()
+    {
+        // A caller that runs the FetchXML as it is (no client filter) gets the same FetchXML as before.
+        var fetchXml = GenerateFetchXml(
+            "SELECT name FROM account WHERE revenue = numberofemployees OR name = 'Beta'");
+
+        fetchXml.Should().Contain("<filter type=\"or\">");
+        fetchXml.Should().Contain("<condition attribute=\"name\" operator=\"eq\" value=\"Beta\" />");
+    }
+
+    // ────────────────────────────────────────────
     //  JOIN generates link-entity
     // ────────────────────────────────────────────
 
