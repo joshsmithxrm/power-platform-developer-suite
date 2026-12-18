@@ -43,7 +43,11 @@ without it, and a URL that is not the session's environment is refused with
 `Environment.ConfirmationTargetMismatch`; either way nothing is sent to Dataverse. The
 acknowledgement then lasts for that environment for the rest of the session; an environment
 chosen later with `ppds_env_select` needs its own. A `dryRun=true` preview needs none and
-checks none: a value passed with it is not compared.
+checks none: a value passed with it is not compared. Three tools need it on every call to
+such an environment, because they delete or write many records or components at once:
+`ppds_plugin_traces_delete` (every mode: by ID, by age and by filter),
+`ppds_web_resources_publish` and `ppds_forms_publish`. For them, an earlier acknowledgement
+in the session does not count.
 
 ## Quick Start - Other MCP Clients
 

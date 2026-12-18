@@ -68,11 +68,18 @@ public sealed class FormsTools(McpToolContext context) : McpToolBase(context)
     public Task<FormAuthoringResult> PublishAsync(
         string entityLogicalName, Guid formId, string expectedDraftHash,
         [Description("Exact table logical name acknowledging table-wide publication")] string confirmPublishEntity,
-        string? confirmEnvironment = null, IProgress<ProgressNotificationValue>? progress = null,
+        [Description(ConfirmEnvironmentEveryCallDescription)] string? confirmEnvironment = null,
+        IProgress<ProgressNotificationValue>? progress = null,
         CancellationToken cancellationToken = default)
-        => InvokeAsync(provider => provider.GetRequiredService<IFormService>().PublishFormEntityAsync(
-            new PublishFormEntityRequest(entityLogicalName, formId, expectedDraftHash, confirmPublishEntity, confirmEnvironment),
-            new McpFormProgressReporter(progress), cancellationToken),
+        => InvokeAsync(async provider =>
+        {
+            // Table-wide publication writes every pending customization of the table, so a protected target needs
+            // confirmEnvironment on every call, before the form service is reached (#1720, D6).
+            await ConfirmEnvironmentEveryCallAsync(provider, "ppds_forms_publish", confirmEnvironment, cancellationToken).ConfigureAwait(false);
+            return await provider.GetRequiredService<IFormService>().PublishFormEntityAsync(
+                new PublishFormEntityRequest(entityLogicalName, formId, expectedDraftHash, confirmPublishEntity, confirmEnvironment),
+                new McpFormProgressReporter(progress), cancellationToken).ConfigureAwait(false);
+        },
             cancellationToken,
             refuseWhenReadOnly: "Cannot publish table customizations: this MCP session is read-only.",
             (nameof(entityLogicalName), entityLogicalName),

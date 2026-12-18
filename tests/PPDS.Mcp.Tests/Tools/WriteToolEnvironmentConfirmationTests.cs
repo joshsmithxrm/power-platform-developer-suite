@@ -209,8 +209,8 @@ public sealed class WriteToolEnvironmentConfirmationTests
             allowedEnvironments: [Other]);
 
         AssertNotAConfirmationRefusal(await Record(() => fixture.InvokeAsync("metadata-update-table", confirm: Target)));
-        // The first acknowledgement covers later writes to the same target in this session, as for the form tools.
-        AssertNotAConfirmationRefusal(await Record(() => fixture.InvokeAsync("plugin-traces-delete", confirm: null)));
+        // The first acknowledgement covers later writes by the session-scoped tools to the same target in this session.
+        AssertNotAConfirmationRefusal(await Record(() => fixture.InvokeAsync("environment-variables-set", confirm: null)));
 
         await fixture.Context.SwitchEnvironmentAsync(new PPDS.Auth.Profiles.EnvironmentInfo { Url = Other, DisplayName = "Other" });
         var callsBefore = fixture.ServiceCalls;
@@ -223,6 +223,91 @@ public sealed class WriteToolEnvironmentConfirmationTests
 
         AssertNotAConfirmationRefusal(await Record(() => fixture.InvokeAsync("metadata-update-table", confirm: Other)));
         Assert.True(fixture.ServiceCalls > callsBefore);
+    }
+
+    // D6 (#1720): the tools that delete, or write many records or components in one call, need confirmEnvironment on
+    // every call to a protected target. Every plugin-trace delete mode is listed, since each deletes records.
+    private static readonly string[] EveryCallTools =
+        ["plugin-traces-delete", "plugin-traces-delete-ids", "plugin-traces-delete-filter", "web-resources-publish", "forms-publish"];
+
+    public static TheoryData<string, string> EveryCallToolsByProtectedTarget()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (var tool in EveryCallTools)
+            foreach (var target in new[] { "no-entry", "no-type", "production", "test-protection" })
+                data.Add(tool, target);
+        return data;
+    }
+
+    public static TheoryData<string> SessionScopedTools()
+    {
+        var data = new TheoryData<string>();
+        foreach (var tool in Writers.Keys.Except(EveryCallTools)) data.Add(tool);
+        return data;
+    }
+
+    [Fact]
+    public void EveryCallTools_AdvertiseTheEveryCallDescription_AndNoOtherWriterDoes()
+    {
+        var everyCall = typeof(McpToolBase).Assembly.GetTypes()
+            .SelectMany(t => t.GetMethods())
+            .Select(m => (Tool: m.GetCustomAttribute<McpServerToolAttribute>(), Method: m))
+            .Where(x => x.Tool is not null && x.Method.GetParameters().Any(p => p.Name == "confirmEnvironment"
+                && p.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()?.Description == McpToolBase.ConfirmEnvironmentEveryCallDescription))
+            .Select(x => x.Tool!.Name!)
+            .OrderBy(n => n, StringComparer.Ordinal);
+
+        Assert.Equal(new[] { "ppds_forms_publish", "ppds_plugin_traces_delete", "ppds_web_resources_publish" }, everyCall);
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryCallToolsByProtectedTarget))]
+    public async Task EveryCallTool_AfterAnEarlierAcknowledgement_WithoutConfirmEnvironment_IsRefused_BeforeAnythingIsSent(string tool, string target)
+    {
+        using var fixture = await Fixture.CreateAsync(Protection(target));
+        // An earlier confirmed write in the same session, by a session-scoped tool and by this tool.
+        AssertNotAConfirmationRefusal(await Record(() => fixture.InvokeAsync("metadata-update-table", confirm: Target)));
+        AssertNotAConfirmationRefusal(await Record(() => fixture.InvokeAsync(tool, confirm: Target)));
+        var callsBefore = fixture.ServiceCalls;
+
+        var ex = await Assert.ThrowsAsync<McpException>(() => fixture.InvokeAsync(tool, confirm: null));
+
+        var (code, message) = Parse(ex);
+        Assert.Equal(EnvironmentConfirmationErrorCodes.Required, code);
+        Assert.Contains("on this call", message);
+        Assert.Equal(callsBefore, fixture.ServiceCalls);
+
+        // Given on this call, it goes through again.
+        AssertNotAConfirmationRefusal(await Record(() => fixture.InvokeAsync(tool, confirm: Target)));
+        Assert.True(fixture.ServiceCalls > callsBefore, "the service that writes was reached");
+    }
+
+    [Theory]
+    [MemberData(nameof(SessionScopedTools))]
+    public async Task SessionScopedTool_AfterAnEarlierAcknowledgement_NeedsNoConfirmEnvironment(string tool)
+    {
+        using var fixture = await Fixture.CreateAsync(Protection("production"));
+        AssertNotAConfirmationRefusal(await Record(() => fixture.InvokeAsync("plugin-traces-delete", confirm: Target)));
+        var callsBefore = fixture.ServiceCalls;
+
+        AssertNotAConfirmationRefusal(await Record(() => fixture.InvokeAsync(tool, confirm: null)));
+        Assert.True(fixture.ServiceCalls > callsBefore, "the service that writes was reached");
+    }
+
+    [Theory]
+    [InlineData("plugin-traces-delete")]
+    [InlineData("plugin-traces-delete-ids")]
+    [InlineData("plugin-traces-delete-filter")]
+    [InlineData("web-resources-publish")]
+    [InlineData("forms-publish")]
+    public async Task EveryCallTool_OnADevelopmentTarget_NeedsNoConfirmEnvironment_OnAnyCall(string tool)
+    {
+        using var fixture = await Fixture.CreateAsync(Protection("development"));
+
+        AssertNotAConfirmationRefusal(await Record(() => fixture.InvokeAsync(tool, confirm: null)));
+        var callsBefore = fixture.ServiceCalls;
+        AssertNotAConfirmationRefusal(await Record(() => fixture.InvokeAsync(tool, confirm: null)));
+        Assert.True(fixture.ServiceCalls > callsBefore, "the service that writes was reached");
     }
 
     [Fact]
@@ -348,6 +433,7 @@ public sealed class WriteToolEnvironmentConfirmationTests
                     var confirmation = new EnvironmentConfirmationService(target, Config.Object, acknowledgements);
                     return new ServiceCollection()
                         .AddSingleton<IEnvironmentConfirmationService>(confirmation)
+                        .AddSingleton(Config.Object)
                         .AddSingleton(_metadata.Object)
                         .AddSingleton(_variables.Object)
                         .AddSingleton(_traces.Object)
@@ -412,6 +498,8 @@ public sealed class WriteToolEnvironmentConfirmationTests
                 dryRun: dryRun, confirmEnvironment: confirm),
             "environment-variables-set" => new EnvironmentVariablesSetTool(Context).ExecuteAsync("new_Var", "v", confirmEnvironment: confirm),
             "plugin-traces-delete" => new PluginTracesDeleteTool(Context).ExecuteAsync(olderThanDays: 1, confirmEnvironment: confirm),
+            "plugin-traces-delete-ids" => new PluginTracesDeleteTool(Context).ExecuteAsync(ids: [Id], confirmEnvironment: confirm),
+            "plugin-traces-delete-filter" => new PluginTracesDeleteTool(Context).ExecuteAsync(typeName: "Fixture.Plugin", confirmEnvironment: confirm),
             "web-resources-publish" => new WebResourcesPublishTool(Context).ExecuteAsync([Id], confirmEnvironment: confirm),
             "forms-add-field" => new FormsTools(Context).AddFieldAsync("new_table", Guid.Parse(Id), Guid.Parse(Id), "new_col", Hash,
                 dryRun: dryRun, confirmEnvironment: confirm),
