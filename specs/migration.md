@@ -300,7 +300,7 @@ The schema `<entity>` element supports an optional `importMode` attribute:
 
 When not specified, falls back to `ImportOptions.Mode`. The `skip` mode is a PPDS extension not present in CMT (CMT uses `skipupdate` and `forcecreate` boolean attributes; we normalize to a single enum).
 
-Export writes each table's `importMode` into the archive's `data_schema.xml`, so `data copy` and an export followed by an import apply the schema file's modes. Export still reads and writes the records of a table marked `skip`; the import leaves them out. An archive without the attribute (as written before PPDS.Migration 1.3.0) imports every table in `ImportOptions.Mode`.
+Export writes each table's `importMode` into the archive's `data_schema.xml`, so `data copy` and an export followed by an import apply the schema file's modes. Export still reads and writes the records of a table marked `skip`; the import leaves them out, does not disable that table's plugin steps even when `disableplugins` is set on it, and reports its records as skipped rather than imported. An archive without the attribute (as written before PPDS.Migration 1.3.0) imports every table in `ImportOptions.Mode`.
 
 ### Conflicting user identities
 
