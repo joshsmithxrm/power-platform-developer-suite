@@ -1,5 +1,10 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using PPDS.Auth.Credentials;
 using PPDS.Auth.Profiles;
+using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 
 namespace PPDS.Cli.Services.Profile;
@@ -99,6 +104,41 @@ public interface IProfileService
 }
 
 /// <summary>
+/// Changes to a profile the user picked from a displayed <see cref="ProfileSummary"/> and then confirmed.
+/// </summary>
+/// <remarks>
+/// A confirmation can stay open while another process deletes the profile and creates another one with the same index and
+/// name. Each change is made only when the profile in the file is still exactly the one displayed. Otherwise it is refused
+/// with <see cref="ErrorCodes.Profile.ChangedElsewhere"/>, and no profile, secret or environment configuration is changed.
+/// </remarks>
+internal interface IConfirmedProfileService
+{
+    /// <summary>
+    /// Deletes the displayed profile.
+    /// </summary>
+    /// <param name="confirmed">The profile as it was displayed, from <see cref="IProfileService"/>.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <exception cref="PpdsException">The profile is gone or is no longer the one displayed.</exception>
+    /// <exception cref="ProfileConflictException">Another process replaced the profile just before the save.</exception>
+    Task DeleteProfileAsync(ProfileSummary confirmed, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Renames the displayed profile.
+    /// </summary>
+    /// <param name="confirmed">The profile as it was displayed, from <see cref="IProfileService"/>.</param>
+    /// <param name="newName">The new profile name.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The renamed profile.</returns>
+    /// <exception cref="PpdsException">The profile is gone or is no longer the one displayed.</exception>
+    /// <exception cref="PpdsValidationException">If the new name is invalid or in use.</exception>
+    /// <exception cref="ProfileConflictException">Another process replaced the profile just before the save.</exception>
+    Task<ProfileSummary> RenameProfileAsync(
+        ProfileSummary confirmed,
+        string newName,
+        CancellationToken cancellationToken = default);
+}
+
+/// <summary>
 /// Summary information about a profile (safe to expose to UI).
 /// </summary>
 public sealed record ProfileSummary
@@ -159,6 +199,30 @@ public sealed record ProfileSummary
     public DateTimeOffset? LastUsedAt { get; init; }
 
     /// <summary>
+    /// The profile's <see cref="Fingerprint"/> when this summary was made (null for a summary not made from a profile).
+    /// Internal, so it is not part of the serialized summary or its text form.
+    /// </summary>
+    internal string? ProfileFingerprint { get; init; }
+
+    /// <summary>
+    /// Hashes the index, the name, the creation time and every sign-in identity field of a profile, so that two profiles
+    /// have the same value only when all of these are equal. The hash does not reveal the account fields.
+    /// </summary>
+    internal static string Fingerprint(AuthProfile profile)
+    {
+        // RpcProfileIdentity covers the creation time and the account. It leaves out the index and the name on purpose,
+        // and the certificate fields.
+        var fields = new[]
+        {
+            profile.Index.ToString(CultureInfo.InvariantCulture), profile.Name,
+            RpcProfileIdentity.Create(profile),
+            profile.CertificatePath, profile.CertificateThumbprint,
+            profile.CertificateStoreName, profile.CertificateStoreLocation
+        };
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(fields))));
+    }
+
+    /// <summary>
     /// Creates a summary from an AuthProfile.
     /// </summary>
     public static ProfileSummary FromAuthProfile(AuthProfile profile, bool isActive)
@@ -175,7 +239,8 @@ public sealed record ProfileSummary
             EnvironmentName = profile.Environment?.DisplayName,
             EnvironmentUrl = profile.Environment?.Url,
             CreatedAt = profile.CreatedAt,
-            LastUsedAt = profile.LastUsedAt
+            LastUsedAt = profile.LastUsedAt,
+            ProfileFingerprint = Fingerprint(profile)
         };
     }
 }

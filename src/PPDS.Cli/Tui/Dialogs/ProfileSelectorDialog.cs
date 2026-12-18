@@ -378,7 +378,10 @@ internal sealed class ProfileSelectorDialog : TuiDialog, ITuiStateCapture<Profil
 
     private async Task PerformRenameAsync(ProfileSummary profile, string newName)
     {
-        await _profileService.UpdateProfileAsync(profile.DisplayIdentifier, newName);
+        await ChangeConfirmedAsync(
+            _profileService,
+            service => service.RenameProfileAsync(profile, newName),
+            ShowProfilesChangedAsync);
         await LoadProfilesAsync();
 
         Application.MainLoop?.Invoke(() =>
@@ -421,20 +424,60 @@ internal sealed class ProfileSelectorDialog : TuiDialog, ITuiStateCapture<Profil
 
     private async Task DeleteProfileAsync(ProfileSummary profile)
     {
-        var deleted = await _profileService.DeleteProfileAsync(profile.DisplayIdentifier);
+        await ChangeConfirmedAsync(
+            _profileService,
+            service => service.DeleteProfileAsync(profile),
+            ShowProfilesChangedAsync);
 
-        if (deleted)
+        ProfileWasDeleted = true;
+
+        // Close the deleted profile's connections now; its name may next be given to another account (#1825).
+        if (_session != null)
         {
-            ProfileWasDeleted = true;
-
-            // Close the deleted profile's connections now; its name may next be given to another account (#1825).
-            if (_session != null)
-            {
-                await _session.ReleaseProvidersOfRemovedProfilesAsync();
-            }
-
-            await LoadProfilesAsync();
+            await _session.ReleaseProvidersOfRemovedProfilesAsync();
         }
+
+        await LoadProfilesAsync();
+    }
+
+    /// <summary>
+    /// Runs a change the user confirmed for a listed profile. The service makes it only while the profile is still the
+    /// one listed (#1828). When it is refused because the profiles changed meanwhile, <paramref name="showChanged"/>
+    /// refreshes the list and the refusal is passed on to be reported. A service that cannot check the profile is
+    /// refused too, never asked to change whatever profile has the same name or index now.
+    /// </summary>
+    internal static async Task ChangeConfirmedAsync(
+        IProfileService profileService,
+        Func<IConfirmedProfileService, Task> change,
+        Func<Task> showChanged)
+    {
+        if (profileService is not IConfirmedProfileService confirmedService)
+        {
+            throw new PpdsException(
+                ErrorCodes.Operation.NotSupported,
+                "This profile service cannot check the confirmed profile, so nothing was changed.");
+        }
+
+        try
+        {
+            await change(confirmedService);
+        }
+        catch (Exception ex) when (ex is ProfileConflictException
+            || (ex is PpdsException refused && refused.ErrorCode == ErrorCodes.Profile.ChangedElsewhere))
+        {
+            await showChanged();
+            throw;
+        }
+    }
+
+    private async Task ShowProfilesChangedAsync()
+    {
+        await LoadProfilesAsync();
+
+        Application.MainLoop?.Invoke(() =>
+        {
+            _detailLabel.Text = "The profiles changed meanwhile. Nothing was done.";
+        });
     }
 
     private void OnDetailsClicked()
