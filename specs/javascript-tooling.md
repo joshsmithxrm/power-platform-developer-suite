@@ -11,7 +11,7 @@ Defines the repository Node tooling runtime separately from the VS Code extensio
 ## Runtime boundaries
 
 Repository tools use the Node major selected by `.nvmrc`. CI, contributor setup,
-extension packaging, and audit tooling share that selection. The prepared Node 26
+and extension packaging share that selection. The prepared Node 26
 switch remains unmerged until the maintainer approves the composed migration.
 Node 26 reached LTS in release 26.13.0; that prerequisite is satisfied, but it
 does not qualify this current-main composition or approve adoption.
@@ -68,7 +68,6 @@ step in TUI CI so a cold installation exercises this compatibility boundary.
 ## Validation before adoption
 
 Run locked installs, typechecks, lint, production packaging, and extension tests
-with the proposed Node runtime. Check the native TUI tooling and its full suite,
-plus the root audit manifest commands. Confirm the Node 22 compatibility job and
-both VS Code lanes in CI. A major tooling version is not evidence that shipped
-Node APIs or the supported VS Code floor can change.
+with the proposed Node runtime. Check the native TUI tooling and its full suite.
+Confirm the Node 22 compatibility job and both VS Code lanes in CI. A major tooling
+version is not evidence that shipped Node APIs or the supported VS Code floor can change.

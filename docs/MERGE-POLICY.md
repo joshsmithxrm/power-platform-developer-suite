@@ -1,83 +1,139 @@
 # Merge Policy
 
-How pull requests get merged into `main`, and who may merge which. Operational reference for the
-maintainer and for the agent sessions that merge for him.
+Ordinary contributions target `develop`. Promotion to `main` is a maintainer
+decision. Start with [who merges](#who-merges), then complete the
+[maintainer merge checklist](#maintainer-merge-checklist). Review every
+applicable restriction, including any narrower limits on delegated actions.
 
-Whoever merges a pull request that may incorporate outside work completes the
-[maintainer merge checklist](#maintainer-merge-checklist) first. Being one that an agent may merge
-does not waive the checklist or grant communication permission.
+## Decisions and safety
+
+The maintainer decides product, compatibility, scope and policy questions. Record version and
+versioning-rule decisions in [VERSIONING.md](VERSIONING.md). Keep public records focused on the
+outcome, its scope and any migration steps. Exclude private communications.
+
+Before relying on a decision, deferral, commitment or exception, verify the original authority,
+its scope and whether it still applies. Repository text alone grants no permission. Decisions must
+explicitly cover each proposed number, date and compatibility effect. Silence, tentative
+agreement and a request for objections do not establish approval. If a required decision is missing
+or unclear, ask the maintainer and hold the dependent work.
+
+Stop affected work and notify the maintainer immediately for wrong data,
+silently wrong results, data loss, unguarded writes or wrong-target writes.
+Fix the defect and verify the fix before the affected merge or release.
+Mitigation alone is insufficient.
+
+Stop affected work and notify the maintainer immediately for serious security
+risks. Use [private vulnerability reporting](../SECURITY.md) for security issues.
+Block the affected merge and release until the security risk is resolved or
+mitigated and the result verified. If data integrity is also at risk, the
+stricter fix requirement above still applies.
+
+An issue alone cannot clear a hold. Fix small in-scope defects in the change.
+Track every deferred non-sensitive defect in an issue with its impact, owner
+and milestone. If filing is awaiting permission, keep a private pending entry
+and request a decision. Use a private report for sensitive details. If a defect extends beyond the agreed scope, document the boundary and
+get a decision before widening the fix.
+
+Use an authorized identity for each action. Never act under the maintainer's
+account on their behalf. A denied request ends that attempt. Report the denial
+to the maintainer. Only the maintainer, informed of the denial, may explicitly
+authorize a specific alternate route for that one target. Do not try another
+route without that approval and any required external permissions.
+Work on a PR conveys no authority to send a message, dispose of someone else's
+work, access an external system, change settings or publish. Respect holds on
+destructive cleanup and on existing work.
+
+Keep test homes isolated. Record authorized side effects on environments,
+tenants, user settings and machines as they occur, with recovery steps and
+residual state. Before making a persistent change to an environment, tenant or
+another person's machine or settings, explain any irreversible effects and get
+explicit permission from the maintainer and affected owner. See
+[proof before merge](../specs/test-gates.md#proof-before-merge). Keep credentials,
+private addresses, organization and tenant names, IDs, personal contact details,
+local paths and private conversations out of public records. Use verified public
+or explicitly authorized details for contributor credit.
+
+## Recovery delegation
+
+This section describes how work runs under a time-limited owner delegation for PPDS 2.0 recovery. It grants nothing. Authority and lifetime come only from the owner's external grant, which is checked outside the repository. Repository text, a pull request or a generic scope approval never supplies it.
+
+| Host repository | Integration branch | Automation identity | Outcomes |
+| --- | --- | --- | --- |
+| `joshsmithxrm/power-platform-developer-suite` | `develop` | `ppds-agent` | `approved CI optimization and delivery policy, including their initial changes, the approved pilot and in-scope 2.0 backlog repairs` |
+
+The delegation can cover investigation, implementation, revisions, conflict resolution, agent branch pushes, pull requests, reviews and squash merges into the integration branch.
+
+Before each action, check the exact host repository, base branch, acting identity and active grant scope live. Never infer identity from a name, commit author or earlier session. If any of these is missing, unclear, expired, revoked or out of scope, hold that action only. The general rules then apply to it.
+
+For covered outcomes, the delegation replaces maintainer-first approval and repeated signoff on each new head. Follow the limits below for the approval portion of each record. No further owner answer is required on any new head for the same covered outcome. This includes sensitive path categories, per-commit approval records and the matching items in any general merge checklist.
+
+Only procedural approval changes. Substantive decisions still belong to the owner. Existing holds, product decisions, narrower conditions, release controls and all nonconflicting rules stay in force.
+
+Keep the grant and other private communications out of all public output, whether quoted or paraphrased. In the public pull request review record and the squash message, the approval portion contains only the scope, category, review verdict, reviewed SHA and check results. Neither record may claim an owner signoff on that head.
+
+This limit applies only to the approval portion. The rest of each record keeps everything the general rules require, including the description, issue and migration information, live evidence and contributor credit with `Co-authored-by` trailers. Existing consent restrictions still apply.
+
+Each new head needs a fresh independent review of its exact SHA. Earlier reviews do not carry forward. The review has converged when the reviewer has no open findings on that head.
+
+One integration operator owns the merge from the final checks through post-merge verification. Before merging, the operator confirms that:
+
+- required checks pass and all affected jobs ran
+- the independent review has converged on the exact head SHA
+- review threads are resolved
+- the change adds no new code scanning alerts
+- the contributor checklist is complete, including attribution and rights, with contributor consent where required
+- real environment verification is complete if the behavior depends on it and the applicable rules require it
+
+Purely internal work needs no extra contributor consent. Real environment verification needs its own separate permission.
+
+Immediately before merging, recheck the actual base and head live. If either differs from what was verified, restart the checks. Squash with the reviewed head SHA as a required match, so the host rejects any other head. Keep auto-merge off and do not bypass any gate.
+
+After each squash, verify the landed SHA, its parent and tree, and contributor credit. At each checkpoint, verify the actual results of the affected CI jobs and the health of the integration branch.
+
+The default is one squash per checkpoint. Before enabling paired checkpoints, prove that the job selector and required gate cover all cumulative changes since the last verified ancestor, including changes from cancelled runs. The gate must fail if any affected job is missing, failed, cancelled or unexpectedly skipped. If coverage is uncertain, the selector must fall back to full checks.
+
+Once that is proven, two independent changes may share a checkpoint. Land them one at a time, each with its own review and checks. The second squash must use the first landed commit as its verified base. Before the second squash, the actual combined tree must pass the union of both changes' affected jobs. A predicted tree or independent green branches alone do not count. The second squash must produce that same verified tree. If any of these conditions is not met, use one squash per checkpoint.
+
+Never supersede a suite that is still running on the same ref. On red, stop merging other changes until recovery is verified. The recovery change must pass the same gates.
+
+These decisions stay with the owner:
+
+- unresolved data-loss or security questions
+- new breaking behavior, new scope and open product choices
+- external access beyond the grant and persistent environment changes
+- destructive cleanup and closing unrelated changes
+- any change to the primary branch, main
+- any release, tag or publication
 
 ## Who merges
 
-Every pull request to `main` is in one of two tiers. Before an agent session merges a pull request,
-it decides the tier from the diff, the labels, the issues the pull request closes and its author.
-If the tier is unclear, the pull request is **maintainer first**. No fixed approval prompt stands
-before a merge: this written rule is the guard. A release is the exception (category 11): the
-release skill asks the maintainer before each release pull request merge. Tags and publications are
-his own, and no session runs them ([VERSIONING.md](VERSIONING.md#9-decisions-in-documents), rule 9.2).
+The maintainer controls merging. A different operator must have separate,
+current authority for the specific action. Check the live repository, target
+branch, identity, scope and exclusions before acting. If authority is unclear,
+expired or revoked, hold the action. Possession of a token, an available button,
+repository instructions or a passing check gives no permission.
 
-### Agents merge
-
-An agent session merges a pull request that is not maintainer first, without asking, when all of
-these hold:
-
-- the review converged (R5);
-- the required checks are green on the final commit;
-- no review thread is open;
-- there is no new code-scanning alert;
-- it is a squash pinned to the reviewed commit:
-  `gh pr merge <n> --squash --delete-branch --match-head-commit <reviewed sha>`.
-
-Because of the fourth condition, the agent waits for the code-scanning result and then merges
-itself; it does not use auto-merge, which does not wait for that result.
-
-Dependabot pull requests follow the same rule. `scripts/dependabot/classify.py` sorts each one into
-a group:
-
-- **Group A (routine):** one short fresh review, then an agent merges it as above. This group
-  includes patch bumps, lockfile-only changes, and tooling and test packages at any non-major
-  version (`TOOLING_PACKAGES` and `TOOLING_PREFIXES` in the classifier).
-- **Group B (routine):** the area's tests run first, then one short fresh review, then an agent
-  merges it. One exception: a bump of an [auth-critical package](#auth-critical-packages) is
-  maintainer first (category 5). After the area's tests and one fresh review, it waits for the
-  maintainer's yes.
-- **Group C (not routine):** the maintainer decides. Major bumps stay his under the existing
-  universal exclusion of major bumps ([Grouped Dependabot PRs](#grouped-dependabot-prs)). A bump
-  whose notes signal a breaking change stays his under the classifier's existing Group C rule. A
-  reviewer who finds a breaking change the classifier did not detect treats the bump as Group C: its
-  tier is not clear.
-  Every GitHub Actions bump stays his as well (category 9). The agent comments on the pull request with the group and the classifier's reason,
-  and puts it on the list of decisions waiting (D5).
-
-A Dependabot pull request that falls in any maintainer-first category below is maintainer first,
-whatever its group.
-
-If `main` goes red after a merge, whoever made it, merging stops, for whoever merges, until it is
-fixed or reverted. The fix or revert is merged under the same tiers as any change: an agent merges it when it is ordinary and its review converged, and it is the
-maintainer's when it falls in his tier.
-
-**Daily list.** At the end of its day (by UTC date), the coordinating session writes one comment on
-the release tracking issue (for 2.0, #1812). It lists every pull request an agent merged that day.
-For each one it gives the number and title, the reviewer's verdict (the converged round and the
-commit it reviewed), and how to revert it (`git revert <squash sha>`). A day with no agent merge
-has no comment.
+Classify the PR from its destination, full diff, labels, linked issues, PR
+author and all incorporated work. Ordinary PRs require the same independent
+review and evidence as sensitive ones. If any category below applies or the
+classification is uncertain, use the maintainer-first route. Apply
+[recovery delegation](#recovery-delegation) only when independently verified
+for that exact outcome. It changes procedural approval only.
 
 ### Maintainer first
 
-No agent merges a pull request in any of the categories below, or enables auto-merge on it, until
-the maintainer has answered for it. For categories 1 to 5, 7 and 8, a pull request is in the
-category when its diff changes anything the category names, in any way, comments and renames
-included. The one exception is in category 7: a change only to help text or a description that does
-not say whether a write happens or is confirmed.
+For categories 1–5, 7 and 8, any change to a covered file or item counts,
+including comments, deletions, renames, moves and refactors. Protections follow
+the code to its new location. Category 7 has one narrow help-text exception.
 
-1. **Workflows and the rest of `.github/`.** This covers workflows, composite actions,
-   `dependabot.yml`, and the pull request and issue templates. The agents' account cannot push
-   anything under `.github/workflows/`. An agent prepares such a change as a patch file
-   (`git format-patch`) for the maintainer to push. If a push is refused for this reason, the agent
-   stops there and does not look for another way.
-2. **Agent rules, settings and hooks.** This covers everything under `.claude/`, plus `AGENTS.md`,
+1. **Repository configuration.** This covers files under `.github/`, including composite actions,
+   `dependabot.yml`, and issue and pull request templates. For pull requests into `develop`, this
+   category excludes `.github/workflows/`.
+2. **Project rules, settings and hooks.** This covers everything under `.claude/`, plus `AGENTS.md`,
    `CLAUDE.md`, `CONTRIBUTING.md`, `docs/MERGE-POLICY.md`, `docs/MAINTAINER-SESSION-RULES.md`,
-   `docs/CONTRIBUTOR-LIFECYCLE.md` and `specs/test-gates.md`.
+   `docs/CONTRIBUTOR-LIFECYCLE.md`, `specs/test-gates.md`,
+   `docs/runbooks/release.md`, `docs/runbooks/docs-release.md` and
+   `docs/runbooks/dependency-review.md`.
 3. **Scripts that a workflow runs, or that decide what merges.** Today these are `scripts/ci/`,
    `scripts/dependabot/` and `scripts/docs-gen/`. A script in any other folder joins this category
    the day a workflow runs it.
@@ -85,13 +141,11 @@ not say whether a write happens or is confirmed.
    - the plugin key files: `src/PPDS.Plugins/PPDS.Plugins.PublicKey` and any `.snk` file;
    - the properties `SignAssembly`, `PublicSign`, `DelaySign` and `AssemblyOriginatorKeyFile` in any
      `.csproj`, `.props` or `.targets` file;
-   - the signing workflows and scripts, which categories 1 and 3 already cover.
-5. **Sign-in and crypto code.** This covers `src/PPDS.Auth/`. Code elsewhere that encrypts,
-   decrypts or stores credentials or tokens has no folder of its own. Whether a change to it is in
-   this category is not clear, so it is maintainer first under the rule at the top of this section.
-   This category also covers a Dependabot bump of an
-   [auth-critical package](#auth-critical-packages) at any version: after the area's tests and one
-   fresh review, it waits for the maintainer's yes.
+   - the signing workflows and scripts.
+5. **Sign-in and crypto code.** This covers `src/PPDS.Auth/` and changes elsewhere
+   to code that encrypts, decrypts or stores credentials or tokens. A Dependabot
+   bump of an [auth-critical package](#auth-critical-packages) at any version
+   requires the area's tests, fresh review and a maintainer decision.
 6. **Data safety.** This covers a pull request labelled `data-safety`, and one that closes or fixes
    an issue labelled `data-safety`, label or not. The label means wrong data, lost data, an unguarded
    or wrong-target write, or a silently wrong result. A pull request that only reads is in this
@@ -129,62 +183,81 @@ not say whether a write happens or is confirmed.
    - `src/PPDS.Extension/src/utils/dmlSafety.ts`;
    - `.claude/hooks/shakedown-safety.py`;
    - any pull request that closes or fixes issue #1814.
-9. **Dependabot's GitHub Actions bumps**, whatever any skill or list says. The classifier puts
-   every one in Group C.
-10. **Outside contributions.** This covers any pull request whose author is not the maintainer, the
-    agents' account or Dependabot. It also covers any pull request, whoever opened it, that carries
-    a commit authored by anyone other than the maintainer, the agents' account or Dependabot (an
-    outside contributor's work). If the change needs a live run (P1 in
-    [specs/test-gates.md](../specs/test-gates.md)), the maintainer or one of his sessions does it
-    before the merge and records it in the pull request. The contributor is never asked to.
-11. **Releases.** A release pull request (one the release runbook opens: the release PR of its
-    step 7, or the focused CHANGELOG PR of its patch procedure) is merged only after the maintainer's
-    yes, whatever tier its files would otherwise be in. The maintainer creates and pushes every tag
-    and makes every publication himself; no session runs them, even after his yes
-    ([VERSIONING.md](VERSIONING.md#9-decisions-in-documents), rule 9.2).
+9. **Dependabot's GitHub Actions bumps.** Every version and group is Group C.
+10. **Outside contributions.** Check both the PR author and every commit author.
+    Anyone outside the maintainer, designated project automation account and
+    Dependabot counts, including an outside author on an otherwise internal PR.
+    Check incorporated work even if commits were rewritten. The maintainer
+    is responsible for verifying rights and any required consent before merge.
+    Maintainers arrange and record any [required live proof](../specs/test-gates.md#proof-before-merge).
+    Outside contributors are never asked to supply it.
+11. **Releases.** During release work, obtain separate, explicit prior
+    maintainer approval for each push to `main` or a release branch (including
+    prerelease, stable and stabilization branches), remote branch deletion,
+    PR creation, marking ready and merge. This includes the
+    [release runbook](runbooks/release.md) step 7 PR and focused patch CHANGELOG
+    PR. The same action-specific approval applies to issue creation, comments
+    and closure, contributor replies, closing source PRs, and changes to the
+    maintainer's installed tools.
 
-**How an agent asks.** The agent puts the pull request on the list of decisions waiting
-(D5 in [MAINTAINER-SESSION-RULES.md](MAINTAINER-SESSION-RULES.md)). It gives the pull request, its
-head commit, the category that applies and the review verdict. The answer is the maintainer's own
-words, or the maintainer merging it himself. D3 applies. The place of record for a go-first answer
-is the pull request's "Review record": the agent records the answer there, quoted and dated, before
-it merges, and the squash commit message carries that record. Because the merge is pinned to the
-reviewed commit, the answer is recorded for that head commit, and a new head commit has no recorded
-answer. After the answer, the agent merges under the same conditions as in
-[Agents merge](#agents-merge).
+    The maintainer alone creates and pushes tags, controls signing policy and
+    production keys, publishes, writes to releases (including drafts), handles
+    advisories and deprecation, and dispatches or reruns signing, publishing
+    or docs release workflows. This includes decisions about deleting,
+    unlisting, moving or replacing published artifacts. See
+    [versioning rule 9.2](VERSIONING.md#9-decisions-in-documents). Approval for
+    one action never permits another or transfers maintainer-only operations.
+
+**Approval for a specific head.** Outside [recovery delegation](#recovery-delegation),
+the maintainer may merge personally. Before another authorized operator merges a
+maintainer-first PR, the maintainer must explicitly approve that PR and exact
+reviewed head SHA. Give the maintainer the category and review verdict. Verify
+the decision and record the approval date, outcome, category, verdict and
+reviewed SHA in the PR and squash message. A new head needs fresh review and
+approval.
+
+For a covered recovery outcome, use only the approval fields in that section
+for both records. A new head for the same outcome still needs fresh independent
+review, without repeated signoff. Keep private communications out of both
+records in all cases.
 
 ## Auto-Merge
 
-Auto-merge is **enabled at the repo level** (`allow_auto_merge: true`). It does not bypass branch protection or skip required reviews — it only removes the "human clicks merge when CI goes green" step.
+Repository settings allow auto-merge. Delegated operators keep it off.
+Outside recovery, the maintainer may use it only where passing CI suffices
+and all applicable policy checks remain satisfied, including independent
+review and a match to the reviewed head. Use a direct pinned squash when
+auto-merge cannot preserve the verified revision and evidence. Auto-merge
+does not wait for every advisory result.
 
-Agents merge directly, after the code-scanning result is in ([Agents merge](#agents-merge)). The
-maintainer enables auto-merge with:
-
-```bash
-gh pr merge <num> --squash --delete-branch --auto
-```
-
-The maintainer uses auto-merge only where green CI is enough evidence to ship, so not for these:
-
-- a pull request with manual verification steps in its runbook (for example, "spot-check `npm run package`" or "run TUI snapshots locally");
-- a release-branch change;
-- a change whose runtime behaviour the reviewer wants to inspect, not only its diff.
+The exception excludes release branches, manual verification steps in a
+runbook and changes whose runtime behaviour the reviewer wants to inspect.
 
 ## Grouped Dependabot PRs
 
-Dependabot can roll multiple updates into a single grouped PR (titled `Bump the <group> group ...`). Member updates may span multiple update types (e.g., a group containing both patch bumps and a minor bump).
+Follow the [dependency review guide](runbooks/dependency-review.md) and run
+`scripts/dependabot/classify.py` on the complete PR. Check the result against
+the actual diff, notes and [maintainer-first categories](#maintainer-first).
+Apply the most conservative result across all members, including grouped and
+multi-package updates. A classification cannot waive a review or permit a merge.
+During a release or while `main` is red, hold routine dependency integration.
 
-Classify a grouped PR by **most-conservative-wins** — the whole group inherits the most conservative classification of any member:
+Any minor update in a group requires at least Group B, including tooling and
+test packages, even if the classifier reports Group A. Check every member.
+Group C always takes precedence.
 
-- Group contains **any major bump** -> Group C (manual review required)
-- Group contains **any minor bump** (no majors) -> Group B (the area's tests, one fresh review, then agents merge; for the auth-critical exception see [Who merges](#who-merges))
-- Group contains **only patch bumps** -> Group A (one fresh review, then agents merge)
-- If any member is an auth-critical package (per the Auth-Critical Packages list below), the group is Group B regardless of update type, unless any member is major (then Group C). Such a group is maintainer first ([Who merges](#who-merges), category 5).
-- A GitHub Actions group is Group C whatever its members.
-
-Reasoning: simplest to enforce, hardest to misinterpret, and consistent with the universal-exclusion-of-major-bumps decision from the v1-prelaunch retro. If a single risky member exists, the whole group gets the safer treatment — splitting the group to land safe members earlier is not worth the complexity.
-
-The classifier in `scripts/dependabot/classify.py` implements this rule by parsing the dependabot PR body (which lists each member bump as `Updates <pkg> from <a> to <b>`) and selecting the most-conservative type seen.
+- **Group A.** Routine patches, lockfile-only changes and individual non-major
+  tooling or test updates need a fresh independent review and the applicable
+  checks unless a stricter rule applies.
+- **Group B.** Run the affected area's tests before independent review.
+  This includes grouped minor updates, runtime minor updates and non-major
+  auth-critical bumps. Auth-critical packages and auth code also require
+  the maintainer-first route, even for patches.
+- **Group C.** The maintainer decides major, breaking, uncertain and GitHub
+  Actions updates. The classifier also escalates dependency changes under
+  `.github/`. Record the group and reason. Treat a break found during review
+  as Group C even if the classifier missed it. Preserve
+  [major dependency evidence](#pre-merge-gate-rules).
 
 ## Auth-Critical Packages
 
@@ -204,9 +277,12 @@ To add or remove a package: edit the list above (between the `BEGIN`/`END` marke
 
 ## Branch Protection
 
-`main` is protected. A pull request must pass the two required status checks, `build-status` and `test-status`. It does not have to be up to date with `main`, so a branch is not updated only in order to merge it.
-
-No approving review is required by branch protection. Every other check (Codecov, CodeQL, the Pre-Merge Gate, the TUI end-to-end workflow, automated review comments) is advisory: read it before merging, but GitHub does not block on it.
+Both `develop` and `main` require `build-status`, `test-status` and resolved
+conversations. Protection does not require a positive review or a branch update
+on every base change. The policy still requires independent review and current
+integration evidence. Check the actual affected jobs and the latest results,
+including CodeQL, Codecov, applicable end-to-end tests, the Pre-Merge Gate and
+the Changelog Check. Advisory status describes GitHub enforcement only.
 
 ## Maintainer merge checklist
 
@@ -217,37 +293,65 @@ An outside contributor's pull request is maintainer first ([Who merges](#who-mer
 - [ ] Work incorporated elsewhere; reason, source PR/head, verified identity and landing PR recorded.
 - [ ] If applicable: proposed squash author/message checked; communication and disposition owners named; exact reply/decision prepared when permission is needed.
 
-No-contribution work needs no invented source or identity and no extra approval. The offline validator (`scripts/ci/check_contributor_provenance.py`) checks supplied records, not semantic overlap or live state.
-
-The rules below bind agent sessions that work for the maintainer (the coordinating session and its worker sessions). Which pull requests they may merge is in [Who merges](#who-merges). The merge routes above and the contributor process in [CONTRIBUTING.md](../CONTRIBUTING.md) are unchanged for everyone else. The rules are numbered so the pull request template and other documents can cite them. The rules for proof before merge are in [specs/test-gates.md](../specs/test-gates.md); the rules for decisions, triage and sessions are in [MAINTAINER-SESSION-RULES.md](MAINTAINER-SESSION-RULES.md).
+The no-contribution route adds no credit or consent requirements. Other approval requirements still apply. The offline validator (`scripts/ci/check_contributor_provenance.py`) checks supplied records, not semantic overlap or live state.
 
 ### Review
 
-| # | Rule |
-|---|---|
-| R1 | The reviewer is a fresh agent that did not write the change. It gets the diff and the requirement, never the author's description. Its working directory does not contain the coordinating session's drafts. The brief names the model. |
-| R2 | Before review, every acceptance criterion and spec sentence that mentions a changed behaviour is listed and reconciled. |
-| R3 | A fix round changes only what the findings name. New scope is a new pull request. |
-| R4 | Two rounds at most by the same method. If the second round still has a must-fix finding, stop and change the method (live proof, a smaller change, a design note) and tell the maintainer. |
-| R5 | "Converged" means: a round returned no must-fix finding, and the commit that applied the previous round's fixes was part of what that round reviewed. A pull request that has not converged does not merge. |
-| R6 | Reviewer transcripts are kept for the life of the release. |
+- Keep each PR focused on one reviewable outcome. Reconcile every affected
+  requirement, spec statement and acceptance criterion with the diff and
+  tests. Check the changelog and breaking declaration in the same change.
+  Separate unrelated scope and recheck overlap against the actual base.
+- Before formal review, obtain [proof for Dataverse reads and writes](../specs/test-gates.md#proof-before-merge)
+  where applicable. A prior safety inspection may determine whether the code
+  can be tested safely. It grants no permission.
+- A reviewer independent of the author verifies the requirements, diff and
+  evidence on the exact head SHA. Review the fixes themselves and resolve
+  every finding and thread. Each new head requires fresh independent review.
+  Hold the merge until the reviewer has no open findings. Automated comments
+  and green checks cannot establish that verdict.
+- For each delegated independent review, use a fresh reviewer who neither
+  wrote the change nor assessed an earlier revision. Supply the requirements,
+  complete diff and verification evidence in a clean workspace. Withhold
+  author drafts, advocacy and prior verdicts until the reviewer has formed
+  an independent assessment. Then reconcile earlier findings and fixes.
+- Record the scope, category, reviewed SHA, findings and their disposition,
+  verdict, checks, gaps and applicable approval evidence on the PR. For sensitive
+  findings, keep details private and record only the safe disposition. A review
+  or comment can supply maintainer evidence. Retain the review evidence
+  through the release. Follow the privacy limits above.
+- Obtain [proof before merge](../specs/test-gates.md#proof-before-merge).
+  Verify what available and authorized environments can show. State any
+  remaining uncertainty and why. Missing required proof blocks the merge.
 
-### Pull requests and merging
+### Integration
 
-| # | Rule |
-|---|---|
-| M1 | One concern per pull request. Size is not a gate; the aim is a change one reviewer can hold, about 600 changed lines of product code. A larger one says why it cannot be split. |
-| M2 | The changelog entry is in the same pull request as the behaviour change, and the template's "Breaking" line is filled in and checked by the reviewer. |
-| M3 | An agent merges a pull request only as [Who merges](#who-merges) allows: not maintainer first (or with the maintainer's recorded answer), reviewed and converged, required checks green on the final commit, no open thread, no new code-scanning alert, squash, pinned to the reviewed commit. |
-| M4 | Two open pull requests do not change the same file group. The tracking issue's workstreams define the groups. |
+One operator owns final verification through the post-merge checkpoint.
+Verify current authority, rights and any required contributor consent. Confirm
+both required checks, every affected job and the latest Pre-Merge Gate passed.
+Wait for code scanning and confirm no new alerts. Investigate failures in
+release or security checks.
+Resolve applicable changelog failures. Never bypass checks or supersede a
+queued or running suite on the same ref.
 
-### CI
+Immediately before merging, compare the live base and head with the verified
+revisions. If either changed, restart verification. Use a
+[pinned squash](#squash-policy). Verify the landed SHA. Compare the parent and
+tree with the verified base and result, and the author, message and trailers
+with the proposal. Record the landed revision and recovery path.
+Confirm affected jobs and branch health on the resulting push before further
+integration. Only the proven paired checkpoint procedure
+in [recovery delegation](#recovery-delegation) can vary this sequence.
+If the branch goes red, suspend other merges until the fix or revert passes
+the same review and checks and recovery is verified.
 
-| # | Rule |
-|---|---|
-| C1 | A test that fails on timing is not re-run. The first time, it gets an issue and is fixed at the cause or quarantined with that issue's number. |
-| C2 | An infrastructure failure (runner hang, package feed, image pull) may be re-run once without asking, and the report quotes the log line that shows the cause; a second failure is investigated. Every other re-run asks the maintainer. A session never runs a publish or signing workflow. |
-| C3 | A failure in one of the product's own release or security checks is always investigated. |
+### CI failures
+
+Investigate failures before retrying. Track timing failures and fix the cause
+or quarantine the test with an issue reference. Never rerun a flaky test to
+get a green result. An authorized operator may retry a proven infrastructure
+failure once with sanitized log evidence. Investigate a repeat and obtain
+maintainer authorization for other reruns. Release and signing restrictions
+always apply.
 
 ## Pre-Merge Gate Rules
 
@@ -271,11 +375,11 @@ For dependency PRs (label `dependencies` OR author `app/dependabot` / `dependabo
 |-----------|-------------------------|----------|
 | NuGet | `Test / test` | The real .NET unit-test job ran |
 | npm | `Build / extension` | Extension typecheck, lint, build, and tests ran |
-| GitHub Actions | `Python Tests / workflow-tests` | Executable workflow-policy regression tests ran |
+| GitHub Actions | `Test / Python tests / workflow-tests` | Executable workflow-policy regression tests ran |
 
 The gate matches both workflow and job name, so an unrelated generic `test` check cannot satisfy the rule. It evaluates only the newest matching GitHub Actions attempt, ordered by start time, workflow-run ID, run-attempt number, and job ID; an older success cannot mask a newer failure or in-progress rerun. It blocks when the required job is `SKIPPED`, failed, still pending, absent, or missing unambiguous ordering metadata. If the ecosystem cannot be determined from labels, Dependabot branch naming, or a single dependency-manifest/workflow surface, the gate also blocks rather than choosing an unrelated test.
 
-`.github/workflows/dependabot-label.yml` uses the same classifier to apply `status:needs-evaluation` to major or unclassifiable Dependabot PRs. Do not duplicate version heuristics in workflow YAML.
+`.github/workflows/dependabot-label.yml` is scheduled twice daily at 00:37 and 12:37 UTC from the default branch. It uses the same classifier to reconcile `status:needs-evaluation` on open, same-repository Dependabot PRs across base branches. Major or unclassifiable updates receive the label. Other updates lose it. Scheduling delays and missing labels have no effect on Rule 3. Do not duplicate version heuristics in workflow YAML.
 
 **No bypass marker.** A major update without relevant executable evidence is unverified — fix the cause or re-run the relevant workflow after it passes; don't wave it through.
 
@@ -283,15 +387,13 @@ Catches the failure mode from PR #806 (`vite 5 → 8` — two major-version jump
 
 ## Squash Policy
 
-All merges to `main` use **squash merge** with branch deletion. Rebase merges are disabled. Use:
-
-```bash
-gh pr merge <num> --squash --delete-branch
-```
-
-An agent also passes `--match-head-commit <reviewed sha>` (M3).
-
-This keeps `main` linear and gives one commit per PR for clean `git log` and `git bisect`.
+Use a squash pinned to the reviewed head so the host rejects a different
+revision. For a direct merge with GitHub CLI, pass
+`gh pr merge <number> --squash --match-head-commit <reviewed-sha>` after
+checking the proposed author, title, message and credit. Supply the verified
+message and trailers explicitly if defaults would lose them. Merges to
+`main` use branch deletion. Verify authority and ownership before any branch
+cleanup. Rebase merges are disabled.
 
 ## Dependabot Cadence
 
@@ -302,7 +404,7 @@ For roll-up branches consolidating many bumps into one PR: avoid them. Per-bump 
 ## Changelog Check (not required)
 
 The [`changelog-check.yml`](../.github/workflows/changelog-check.yml) workflow
-runs `scripts/ci/check_changelog_entry.py` on every pull request to `main`,
+runs `scripts/ci/check_changelog_entry.py` on every pull request to `main` or `develop`,
 and again when the description or labels change (#1789). It is **not** a
 required status check.
 
@@ -345,7 +447,7 @@ section, with HTML comments and a trailing "Generated with …" footer removed.
   package ([Release Scope Analysis](RELEASE.md#breaking-changes-refuse-a-non-major-plan)).
 
 **Not checked:**
-- Pull requests labelled `internal` (nothing user-visible changed).
+- Pull requests a maintainer has labelled `internal` (nothing user-visible changed).
   `internal` together with `breaking-change` fails.
 - Dependabot pull requests, by author; major updates are covered by Rule 3.
 - These files under `src/`, which the check knows by location:

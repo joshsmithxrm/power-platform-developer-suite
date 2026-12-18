@@ -7,7 +7,12 @@ A job-level map replaces the workflow map; omitted scopes become `none`.
 Build, test, docs smoke, Marketplace listing, TUI E2E, Python regression, and
 reference-cache trust workflows use `contents: read`. Native extraction and
 cache-trust jobs retain that read-only scope. Their `dorny/paths-filter` jobs additionally
-need `pull-requests: read` to list changed files on PR events. Status-only
+need `pull-requests: read` to list changed files on PR events. In Build and Test
+those jobs also have `actions: read`: a push checks that the previous push of
+`develop` passed both workflows before any work is left out
+([specs/test-gates.md](../specs/test-gates.md)). Their classification step gets the
+token only on a push, and runs scripts from the previous tip, not from the pushed
+commit. The scheduled `develop-full-verification.yml` has `contents: read`. Status-only
 aggregators use `permissions: {}`. The Test aggregate uses `contents: read`
 to check out its tested status evaluator; it has no write grant. These workflows'
 checkouts set `persist-credentials: false`: their later steps do not push Git
@@ -41,7 +46,7 @@ an update to the test allowlist and this table.
 | Workflow / job | Elevated scope | Purpose |
 | --- | --- | --- |
 | `codeql.yml` / `analyze` | `security-events: write` | Upload CodeQL results; retain its existing read scopes. |
-| `dependabot-label.yml` / `label-major-updates` | `issues: write`, `pull-requests: write` | Apply labels to Dependabot PRs using trusted base automation. |
+| `dependabot-label.yml` / `label-major-updates` | `issues: write`, `pull-requests: write` | Reconcile the evaluation label on open, same-repository Dependabot PRs using scheduled default-branch code. |
 | `docs-release.yml` / `release` | `contents: write`, `pull-requests: write` | Push the primary repository's baseline rollover branch and create its PR. |
 | `publish-nuget.yml` / `publish` | `id-token: write` | Proposed trusted publishing for canonical repository component-tag pushes; activation requires the reviewed NuGet policy and confirmed individual creator configuration. |
 | `milestone-release-check.yml` / `check-milestone-completion` | `issues: write` | Maintain release-tracking issues. |
@@ -57,10 +62,9 @@ artifact-provided code never run with OIDC authority. The existing Plugins priva
 signing key is still exposed to MSBuild/package targets in the separate build job;
 this separation does not resolve that signing-key or build-output trust risk.
 
-Marketplace publication, the docs companion PR, and audit capture retain their
-existing separate credentials. A `GITHUB_TOKEN` permission
-map does not limit those credentials. Do not broaden the docs App installation:
-its token remains scoped to `ppds-docs`.
+Marketplace publication and the docs companion PR retain their own credentials.
+The `GITHUB_TOKEN` permission map does not limit those credentials.
+Keep the docs App installation and its token scoped to `ppds-docs`.
 
 ## Repository default and rollout
 
