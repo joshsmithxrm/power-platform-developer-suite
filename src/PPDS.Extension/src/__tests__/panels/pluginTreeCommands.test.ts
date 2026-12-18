@@ -1,0 +1,479 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as vscode from 'vscode';
+
+import type { DaemonClient } from '../../daemonClient.js';
+import { PluginsPanel } from '../../panels/PluginsPanel.js';
+import { registerPluginTreeCommands } from '../../commands/pluginTreeCommands.js';
+
+// The plugin tree's context-menu commands (#1730): each runs in the Plugin Registration panel the
+// right-clicked node belongs to (its id is in the node's context), names that panel's environment
+// and profile in a modal before a write, and sends the write to that captured target.
+
+const host = vi.hoisted(() => ({
+    panels: [] as any[],
+    commands: new Map<string, (...args: unknown[]) => unknown>(),
+}));
+vi.mock('vscode', () => ({
+    ViewColumn: { One: 1 },
+    ProgressLocation: { Notification: 15 },
+    Uri: { joinPath: (...parts: unknown[]) => parts.join('/'), file: (p: string) => ({ fsPath: p }) },
+    env: { clipboard: { writeText: vi.fn() }, openExternal: vi.fn() },
+    commands: {
+        registerCommand: vi.fn((id: string, handler: (...args: unknown[]) => unknown) => {
+            host.commands.set(id, handler);
+            return { dispose: vi.fn() };
+        }),
+    },
+    workspace: { fs: { writeFile: vi.fn(() => Promise.resolve()) } },
+    window: {
+        showInformationMessage: vi.fn(),
+        showErrorMessage: vi.fn(),
+        showWarningMessage: vi.fn(),
+        showSaveDialog: vi.fn(),
+        withProgress: (_options: unknown, task: (progress: unknown, token: unknown) => unknown) =>
+            task({}, { onCancellationRequested: () => ({ dispose: vi.fn() }) }),
+        createWebviewPanel: vi.fn(() => {
+            const panel = {
+                active: false,
+                reveal: vi.fn(), dispose: vi.fn(), title: '', onDidDispose: vi.fn(() => ({ dispose: vi.fn() })),
+                webview: {
+                    asWebviewUri: (uri: string) => uri, cspSource: 'test:', postMessage: vi.fn(), html: '',
+                    onDidReceiveMessage: vi.fn(() => ({ dispose: vi.fn() })),
+                },
+            };
+            host.panels.push(panel);
+            return panel;
+        }),
+    },
+}));
+vi.mock('../../panels/environmentPicker.js', () => ({ getEnvironmentPickerHtml: () => '', showContextPicker: vi.fn() }));
+vi.mock('../../utils/errorNotify.js', () => ({ showErrorWithReport: vi.fn() }));
+
+const PANEL_ENV = 'https://panel-env.crm.dynamics.com';
+const OTHER_ENV = 'https://other-env.crm.dynamics.com';
+const STEP_ID = '11111111-1111-1111-1111-111111111111';
+const ASM_ID = '22222222-2222-2222-2222-222222222222';
+const SE_ID = '33333333-3333-3333-3333-333333333333';
+const API_ID = '44444444-4444-4444-4444-444444444444';
+
+const opened: PluginsPanel[] = [];
+afterEach(() => {
+    for (const panel of opened.splice(0)) panel.dispose();
+    host.panels.length = 0;
+    host.commands.clear();
+    vi.clearAllMocks();
+});
+
+function fakeDaemon(extra: Record<string, unknown> = {}) {
+    return {
+        onDidReconnect: vi.fn(() => ({ dispose: vi.fn() })),
+        pluginsList: vi.fn().mockResolvedValue({ assemblies: [], packages: [], serviceEndpoints: [], customApis: [], dataSources: [] }),
+        dataProvidersList: vi.fn().mockResolvedValue({ providers: [] }),
+        pluginsToggleStep: vi.fn().mockResolvedValue({ id: STEP_ID, enabled: false }),
+        pluginsGet: vi.fn().mockResolvedValue({ step: { name: 'Step' } }),
+        pluginsUnregister: vi.fn().mockResolvedValue({ totalDeleted: 1 }),
+        serviceEndpointsUnregister: vi.fn().mockResolvedValue({ success: true }),
+        customApisUnregister: vi.fn().mockResolvedValue({ success: true }),
+        pluginsDownloadBinary: vi.fn().mockResolvedValue({ content: 'AAEC', fileName: 'Contoso.Plugins.dll' }),
+        pluginsRegisterAssembly: vi.fn().mockResolvedValue({ id: ASM_ID }),
+        pluginsRegisterPackage: vi.fn().mockResolvedValue({ id: ASM_ID }),
+        ...extra,
+    };
+}
+
+/** Opens a Plugin Registration panel on its own environment and profile, active or not. */
+function openPanel(daemon: ReturnType<typeof fakeDaemon>, active = true, env = PANEL_ENV, profile = 'panel-profile', envName = 'Panel Env'): any {
+    const panel: any = PluginsPanel.show({} as vscode.Uri, daemon as unknown as DaemonClient, env, envName);
+    panel.profileName = profile;
+    host.panels.at(-1).active = active;
+    opened.push(panel);
+    return panel;
+}
+
+function commands(): Map<string, (...args: unknown[]) => unknown> {
+    registerPluginTreeCommands({ subscriptions: [] } as unknown as vscode.ExtensionContext);
+    return host.commands;
+}
+
+/** Runs a tree command on a node of `panel`, with the context its webview gives the node. */
+const run = (command: string, panel: any, node: Record<string, unknown>) =>
+    commands().get(command)!({ panelId: panel.panelId, ...node });
+
+const confirmWith = (answer: string | undefined) =>
+    vi.mocked(vscode.window.showWarningMessage).mockResolvedValue(answer as never);
+const posted = () => host.panels.at(-1).webview.postMessage.mock.calls.map((call: any[]) => call[0]);
+const lastQuestion = () => String(vi.mocked(vscode.window.showWarningMessage).mock.calls.at(-1)?.[0]);
+/** A daemon refusal as vscode-jsonrpc delivers it: the structured code is in `data`. */
+const refusal = (code: string, message: string) => Object.assign(new Error(message), { data: { code, message } });
+
+describe('plugin tree context-menu commands', () => {
+    it('registers all four commands, none of them a stub', () => {
+        const registered = commands();
+        expect([...registered.keys()].sort()).toEqual([
+            'ppds.pluginTreeDisableStep', 'ppds.pluginTreeDownload', 'ppds.pluginTreeEnableStep', 'ppds.pluginTreeUnregister',
+        ]);
+    });
+
+    it('puts the panel id on the page, for the webview to put in each node\'s context', () => {
+        const panel = openPanel(fakeDaemon());
+        expect(host.panels.at(-1).webview.html).toContain(`<body data-panel-id="${panel.panelId}">`);
+    });
+
+    it('Disable Step asks with the panel environment and profile, then sends the toggle to that target', async () => {
+        const daemon = fakeDaemon();
+        const panel = openPanel(daemon);
+        confirmWith('Disable');
+
+        await run('ppds.pluginTreeDisableStep', panel, { nodeId: STEP_ID, nodeType: 'step', nodeName: 'Contoso: Update of account' });
+
+        const [question, options, button] = vi.mocked(vscode.window.showWarningMessage).mock.calls[0];
+        expect(question).toContain('Disable step "Contoso: Update of account"?');
+        expect(question).toContain(`Panel Env (${PANEL_ENV})`);
+        expect(question).toContain('profile "panel-profile"');
+        expect(options).toEqual({ modal: true });
+        expect(button).toBe('Disable');
+        expect(daemon.pluginsToggleStep).toHaveBeenCalledExactlyOnceWith(STEP_ID, false, PANEL_ENV, 'panel-profile');
+        expect(posted().filter((m: any) => m.command === 'nodeUpdated')).toHaveLength(1);
+    });
+
+    it('Enable Step sends enabled=true', async () => {
+        const daemon = fakeDaemon();
+        const panel = openPanel(daemon);
+        confirmWith('Enable');
+
+        await run('ppds.pluginTreeEnableStep', panel, { nodeId: STEP_ID, nodeType: 'step', nodeName: 'S' });
+
+        expect(daemon.pluginsToggleStep).toHaveBeenCalledExactlyOnceWith(STEP_ID, true, PANEL_ENV, 'panel-profile');
+    });
+
+    it('sends nothing when the confirmation is dismissed', async () => {
+        const daemon = fakeDaemon();
+        const panel = openPanel(daemon);
+        confirmWith(undefined);
+
+        await run('ppds.pluginTreeDisableStep', panel, { nodeId: STEP_ID, nodeType: 'step', nodeName: 'S' });
+        await run('ppds.pluginTreeUnregister', panel, { nodeId: STEP_ID, nodeType: 'step', nodeName: 'S' });
+
+        expect(daemon.pluginsToggleStep).not.toHaveBeenCalled();
+        expect(daemon.pluginsUnregister).not.toHaveBeenCalled();
+    });
+
+    it('sends the write to the environment captured at confirmation, even if the panel switches meanwhile', async () => {
+        const daemon = fakeDaemon();
+        const panel = openPanel(daemon);
+        vi.mocked(vscode.window.showWarningMessage).mockImplementation((async () => {
+            panel.environmentUrl = 'https://other.crm.dynamics.com';
+            return 'Unregister';
+        }) as never);
+
+        await run('ppds.pluginTreeUnregister', panel, { nodeId: STEP_ID, nodeType: 'step', nodeName: 'S' });
+
+        expect(daemon.pluginsUnregister).toHaveBeenCalledExactlyOnceWith('step', STEP_ID, false, PANEL_ENV, 'panel-profile');
+    });
+
+    it('Unregister on an assembly says its plug-in types go with it, never cascades, and removes the node', async () => {
+        const daemon = fakeDaemon();
+        const panel = openPanel(daemon);
+        confirmWith('Unregister');
+
+        await run('ppds.pluginTreeUnregister', panel, { nodeId: ASM_ID, nodeType: 'assembly', nodeName: 'Contoso.Plugins (1.0.0.0)' });
+
+        expect(lastQuestion()).toContain('Unregister assembly "Contoso.Plugins (1.0.0.0)" and its plug-in types? This cannot be undone.');
+        expect(lastQuestion()).toContain(PANEL_ENV);
+        expect(daemon.pluginsUnregister).toHaveBeenCalledExactlyOnceWith('assembly', ASM_ID, false, PANEL_ENV, 'panel-profile');
+        expect(posted()).toContainEqual({ command: 'nodeRemoved', nodeId: ASM_ID });
+    });
+
+    it('Unregister on a step names only the step', async () => {
+        const panel = openPanel(fakeDaemon());
+        confirmWith('Unregister');
+
+        await run('ppds.pluginTreeUnregister', panel, { nodeId: STEP_ID, nodeType: 'step', nodeName: 'S' });
+
+        expect(lastQuestion()).toContain('Unregister step "S"? This cannot be undone.');
+    });
+
+    it('Unregister on a service endpoint or custom API node uses their own methods with the record id', async () => {
+        const daemon = fakeDaemon();
+        const panel = openPanel(daemon);
+        confirmWith('Unregister');
+
+        await run('ppds.pluginTreeUnregister', panel, { nodeId: `serviceendpoint:${SE_ID}`, nodeType: 'serviceEndpoint', nodeName: 'Hook' });
+        await run('ppds.pluginTreeUnregister', panel, { nodeId: `customapi:${API_ID}`, nodeType: 'customApi', nodeName: 'new_Api' });
+
+        expect(daemon.serviceEndpointsUnregister).toHaveBeenCalledExactlyOnceWith(SE_ID, false, PANEL_ENV, 'panel-profile');
+        expect(daemon.customApisUnregister).toHaveBeenCalledExactlyOnceWith(API_ID, false, PANEL_ENV, 'panel-profile');
+        expect(daemon.pluginsUnregister).not.toHaveBeenCalled();
+        expect(posted()).toContainEqual({ command: 'nodeRemoved', nodeId: `serviceendpoint:${SE_ID}` });
+    });
+
+    it('reports a failed unregister with the daemon\'s message instead of removing the node', async () => {
+        const daemon = fakeDaemon({ pluginsUnregister: vi.fn().mockRejectedValue(new Error('Assembly is managed')) });
+        const panel = openPanel(daemon);
+        confirmWith('Unregister');
+
+        await run('ppds.pluginTreeUnregister', panel, { nodeId: ASM_ID, nodeType: 'assembly', nodeName: 'A' });
+
+        expect(posted()).toContainEqual({ command: 'error', message: 'Failed to unregister assembly "A": Assembly is managed' });
+        expect(posted().filter((m: any) => m.command === 'nodeRemoved')).toEqual([]);
+    });
+
+    it.each([
+        ['step', STEP_ID, 'Plugin.HasChildren', 'step "S": it has images. Unregister those images first.'],
+        ['assembly', ASM_ID, 'Plugin.HasChildren', 'assembly "S": steps are registered on its plug-in types. Unregister those steps first.'],
+        ['serviceEndpoint', `serviceendpoint:${SE_ID}`, 'ServiceEndpoint.HasDependents', 'service endpoint "S": steps are registered on it. Unregister those steps first.'],
+        ['customApi', `customapi:${API_ID}`, 'CustomApi.HasDependents', 'custom API "S": it has request parameters or response properties, which the panel does not delete with it.'],
+    ])('words a has-children refusal of a %s by its code, without the CLI\'s --force advice', async (nodeType, nodeId, code, expected) => {
+        const rejected = vi.fn().mockRejectedValue(refusal(code, 'Cannot unregister. Use --force to cascade delete.'));
+        const daemon = fakeDaemon({ pluginsUnregister: rejected, serviceEndpointsUnregister: rejected, customApisUnregister: rejected });
+        const panel = openPanel(daemon);
+        confirmWith('Unregister');
+
+        await run('ppds.pluginTreeUnregister', panel, { nodeId, nodeType, nodeName: 'S' });
+
+        expect(posted()).toContainEqual({ command: 'error', message: `Failed to unregister ${expected}` });
+        expect(JSON.stringify(posted())).not.toContain('--force');
+    });
+
+    it.each([
+        ['assembly', ASM_ID, 'Plugin.NotFound', `Assembly with ID ${ASM_ID} not found.`],
+        ['serviceEndpoint', `serviceendpoint:${SE_ID}`, 'ServiceEndpoint.NotFound', `Service endpoint with ID '${SE_ID}' was not found.`],
+        ['customApi', `customapi:${API_ID}`, 'CustomApi.NotFound', `Custom API with ID '${API_ID}' was not found.`],
+    ])('words a not-found refusal of a %s by name and says to refresh the tree', async (nodeType, nodeId, code, daemonMessage) => {
+        const rejected = vi.fn().mockRejectedValue(refusal(code, daemonMessage));
+        const daemon = fakeDaemon({ pluginsUnregister: rejected, serviceEndpointsUnregister: rejected, customApisUnregister: rejected });
+        const panel = openPanel(daemon);
+        confirmWith('Unregister');
+
+        await run('ppds.pluginTreeUnregister', panel, { nodeId, nodeType, nodeName: 'Gone' });
+
+        expect(posted()).toContainEqual({
+            command: 'error',
+            message: expect.stringMatching(/ "Gone": it no longer exists in this environment\. Refresh the tree\.$/),
+        });
+    });
+
+    const PKG_ID = '55555555-5555-5555-5555-555555555555';
+    const packageOwned = `Cannot unregister assembly: Contoso.Plugins. Assembly is owned by plugin package ${PKG_ID}. `
+        + `Unregister the owning package instead: ppds plugins unregister package ${PKG_ID} --force.`;
+
+    it('words an assembly-in-a-package refusal with the package name from the tree, without an id or a CLI line', async () => {
+        const daemon = fakeDaemon({
+            pluginsList: vi.fn().mockResolvedValue({
+                assemblies: [], serviceEndpoints: [], customApis: [], dataSources: [],
+                packages: [{ id: PKG_ID, name: 'Contoso.Package', assemblies: [{ id: ASM_ID, name: 'Contoso.Plugins', types: [] }] }],
+            }),
+            pluginsUnregister: vi.fn().mockRejectedValue(refusal('Operation.NotSupported', packageOwned)),
+        });
+        const panel = openPanel(daemon);
+        await panel.loadTree();
+        confirmWith('Unregister');
+
+        await run('ppds.pluginTreeUnregister', panel, { nodeId: ASM_ID, nodeType: 'assembly', nodeName: 'Contoso.Plugins' });
+
+        expect(posted()).toContainEqual({
+            command: 'error',
+            message: 'Failed to unregister assembly "Contoso.Plugins": it belongs to plug-in package "Contoso.Package". Update or unregister the package instead.',
+        });
+    });
+
+    it('words an assembly-in-a-package refusal without a name when the tree does not have the package', async () => {
+        const daemon = fakeDaemon({ pluginsUnregister: vi.fn().mockRejectedValue(refusal('Operation.NotSupported', packageOwned)) });
+        const panel = openPanel(daemon);
+        confirmWith('Unregister');
+
+        await run('ppds.pluginTreeUnregister', panel, { nodeId: ASM_ID, nodeType: 'assembly', nodeName: 'Contoso.Plugins' });
+
+        expect(posted()).toContainEqual({
+            command: 'error',
+            message: 'Failed to unregister assembly "Contoso.Plugins": it belongs to a plug-in package. Update or unregister the package instead.',
+        });
+    });
+
+    it('shows another refusal holding an id as a generic sentence with its code', async () => {
+        const daemon = fakeDaemon({ pluginsUnregister: vi.fn().mockRejectedValue(refusal('Plugin.Other', `Step ${STEP_ID} is locked.`)) });
+        const panel = openPanel(daemon);
+        confirmWith('Unregister');
+
+        await run('ppds.pluginTreeUnregister', panel, { nodeId: STEP_ID, nodeType: 'step', nodeName: 'S' });
+
+        expect(posted()).toContainEqual({ command: 'error', message: 'Failed to unregister step "S": the daemon refused it (Plugin.Other).' });
+    });
+
+    it('shows an internal error without its correlation id', async () => {
+        const internal = refusal('Operation.Internal', `Internal error in PluginsUnregisterAsync. CorrelationId: ${SE_ID}.`);
+        const daemon = fakeDaemon({ pluginsUnregister: vi.fn().mockRejectedValue(internal) });
+        const panel = openPanel(daemon);
+        confirmWith('Unregister');
+
+        await run('ppds.pluginTreeUnregister', panel, { nodeId: STEP_ID, nodeType: 'step', nodeName: 'S' });
+
+        expect(posted()).toContainEqual({
+            command: 'error',
+            message: 'Failed to unregister step "S": the daemon reported an internal error (Operation.Internal). Its log has the details.',
+        });
+    });
+
+    it('lets no GUID-shaped text reach the panel from any of the three unregister methods', async () => {
+        const messages: Array<[string, string]> = [
+            ['Plugin.NotFound', `Step with ID ${STEP_ID} not found.`],
+            ['Operation.NotSupported', packageOwned],
+            ['Plugin.HasChildren', `Cannot unregister step ${STEP_ID}. Use --force to cascade delete all images.`],
+            ['ServiceEndpoint.NotFound', `Service endpoint with ID '${SE_ID}' was not found.`],
+            ['CustomApi.NotFound', `Custom API with ID '${API_ID}' was not found.`],
+            ['Operation.Internal', `Internal error in CustomApisUnregisterAsync. CorrelationId: ${API_ID}.`],
+            ['Some.FutureCode', `Record {${ASM_ID}} could not be removed.`],
+        ];
+        const nodes = [
+            { nodeId: STEP_ID, nodeType: 'step' },
+            { nodeId: ASM_ID, nodeType: 'assembly' },
+            { nodeId: `serviceendpoint:${SE_ID}`, nodeType: 'serviceEndpoint' },
+            { nodeId: `customapi:${API_ID}`, nodeType: 'customApi' },
+        ];
+        for (const [code, message] of messages) {
+            const rejected = vi.fn().mockRejectedValue(refusal(code, message));
+            const panel = openPanel(fakeDaemon({ pluginsUnregister: rejected, serviceEndpointsUnregister: rejected, customApisUnregister: rejected }));
+            confirmWith('Unregister');
+            for (const node of nodes) await run('ppds.pluginTreeUnregister', panel, { ...node, nodeName: 'N' });
+
+            const errors = posted().filter((m: any) => m.command === 'error');
+            expect(errors).toHaveLength(nodes.length);
+            for (const error of errors) expect(error.message).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+            panel.dispose(); // stay under the panel limit
+            opened.splice(opened.indexOf(panel), 1);
+        }
+    });
+
+    it('Download Binary reads from the panel environment and saves where the user chose', async () => {
+        const daemon = fakeDaemon();
+        const panel = openPanel(daemon);
+        vi.mocked(vscode.window.showSaveDialog).mockResolvedValue({ fsPath: '/tmp/out.dll' } as never);
+
+        await run('ppds.pluginTreeDownload', panel, { nodeId: ASM_ID, nodeType: 'assembly', nodeName: 'A' });
+
+        expect(daemon.pluginsDownloadBinary).toHaveBeenCalledExactlyOnceWith('assembly', ASM_ID, PANEL_ENV, 'panel-profile');
+        expect(vi.mocked(vscode.workspace.fs).writeFile.mock.calls).toHaveLength(1);
+    });
+
+    it('refuses an action the node type does not support, without asking or sending', async () => {
+        const daemon = fakeDaemon();
+        const panel = openPanel(daemon);
+
+        await run('ppds.pluginTreeDisableStep', panel, { nodeId: ASM_ID, nodeType: 'assembly', nodeName: 'A' });
+        await run('ppds.pluginTreeUnregister', panel, { nodeId: '__group__msg_Update', nodeType: 'messageGroup', nodeName: 'Update' });
+
+        expect(daemon.pluginsToggleStep).not.toHaveBeenCalled();
+        expect(daemon.pluginsUnregister).not.toHaveBeenCalled();
+        expect(vscode.window.showWarningMessage).toHaveBeenCalledWith('This action does not apply to assembly nodes.');
+    });
+
+    it('sends nothing for a node context without a panel id', async () => {
+        const daemon = fakeDaemon();
+        openPanel(daemon);
+
+        await commands().get('ppds.pluginTreeDisableStep')!({ nodeId: STEP_ID, nodeType: 'step', nodeName: 'S' });
+
+        expect(daemon.pluginsToggleStep).not.toHaveBeenCalled();
+        expect(vscode.window.showWarningMessage).toHaveBeenCalledWith('Right-click a node in a Plugin Registration panel to use this command.');
+    });
+
+    it('refuses with a message, and sends nothing, when the node\'s panel has been closed', async () => {
+        const daemon = fakeDaemon();
+        const closed = openPanel(daemon);
+        const other = fakeDaemon();
+        openPanel(other);
+        closed.dispose();
+        opened.splice(opened.indexOf(closed), 1);
+        confirmWith('Disable');
+
+        await run('ppds.pluginTreeDisableStep', closed, { nodeId: STEP_ID, nodeType: 'step', nodeName: 'S' });
+
+        expect(daemon.pluginsToggleStep).not.toHaveBeenCalled();
+        expect(other.pluginsToggleStep).not.toHaveBeenCalled();
+        expect(vscode.window.showWarningMessage).toHaveBeenCalledExactlyOnceWith(
+            `Plugin Registration #${closed.panelId} has been closed, so nothing was done. Open the panel again and retry.`);
+    });
+
+    it('acts in the node\'s own panel, not the active one, and its confirmation names that panel\'s environment and profile', async () => {
+        const ownDaemon = fakeDaemon();
+        const activeDaemon = fakeDaemon();
+        const own = openPanel(ownDaemon, false, PANEL_ENV, 'panel-profile', 'Panel Env');
+        openPanel(activeDaemon, true, OTHER_ENV, 'other-profile', 'Other Env');
+        confirmWith('Disable');
+
+        await run('ppds.pluginTreeDisableStep', own, { nodeId: STEP_ID, nodeType: 'step', nodeName: 'S' });
+
+        expect(lastQuestion()).toContain(`Panel Env (${PANEL_ENV}), profile "panel-profile"`);
+        expect(lastQuestion()).not.toContain(OTHER_ENV);
+        expect(ownDaemon.pluginsToggleStep).toHaveBeenCalledExactlyOnceWith(STEP_ID, false, PANEL_ENV, 'panel-profile');
+        expect(activeDaemon.pluginsToggleStep).not.toHaveBeenCalled();
+    });
+});
+
+describe('Update Assembly / Package Binary', () => {
+    it('sends the selected assembly\'s name and id with the content, after a confirmation naming it and the environment', async () => {
+        const daemon = fakeDaemon({ pluginsGet: vi.fn().mockResolvedValue({ assembly: { id: ASM_ID, name: 'Contoso.Plugins' } }) });
+        const panel = openPanel(daemon);
+        confirmWith('Upload');
+
+        await panel.handleMessage({
+            command: 'registerEntity', entityType: 'assembly', parentId: ASM_ID,
+            fields: { id: ASM_ID, fileName: 'Contoso.Plugins.dll', content: 'TVqQAAMA' },
+        });
+
+        expect(daemon.pluginsGet).toHaveBeenCalledWith('assembly', ASM_ID, PANEL_ENV, 'panel-profile');
+        expect(lastQuestion()).toContain('Upload "Contoso.Plugins.dll" as the new content of assembly "Contoso.Plugins"?');
+        expect(lastQuestion()).toContain(PANEL_ENV);
+        expect(daemon.pluginsRegisterAssembly).toHaveBeenCalledExactlyOnceWith(
+            'Contoso.Plugins', 'TVqQAAMA', undefined, PANEL_ENV, 'panel-profile', ASM_ID);
+    });
+
+    it('refuses an assembly that belongs to a package before asking or sending', async () => {
+        const daemon = fakeDaemon({
+            pluginsGet: vi.fn().mockResolvedValue({ assembly: { id: ASM_ID, name: 'Contoso.Plugins', packageId: '55555555-5555-5555-5555-555555555555' } }),
+        });
+        const panel = openPanel(daemon);
+        confirmWith('Upload');
+
+        await panel.handleMessage({
+            command: 'registerEntity', entityType: 'assembly', parentId: ASM_ID,
+            fields: { id: ASM_ID, fileName: 'Contoso.Plugins.dll', content: 'TVqQAAMA' },
+        });
+
+        expect(daemon.pluginsRegisterAssembly).not.toHaveBeenCalled();
+        expect(vscode.window.showWarningMessage).not.toHaveBeenCalled();
+        expect(posted()).toContainEqual({
+            command: 'error',
+            message: 'Assembly "Contoso.Plugins" belongs to a plug-in package. Select the package and use Update Package Binary instead.',
+        });
+    });
+
+    it('sends the selected package\'s name to registerPackage', async () => {
+        const daemon = fakeDaemon({ pluginsGet: vi.fn().mockResolvedValue({ package: { id: ASM_ID, name: 'Contoso.Package' } }) });
+        const panel = openPanel(daemon);
+        confirmWith('Upload');
+
+        await panel.handleMessage({
+            command: 'registerEntity', entityType: 'package', parentId: ASM_ID,
+            fields: { id: ASM_ID, fileName: 'Contoso.Package.1.0.0.nupkg', content: 'UEsDBA==' },
+        });
+
+        expect(daemon.pluginsRegisterPackage).toHaveBeenCalledExactlyOnceWith(
+            'Contoso.Package', 'UEsDBA==', undefined, PANEL_ENV, 'panel-profile');
+    });
+
+    it('uploads nothing when the selected node is not an assembly', async () => {
+        const daemon = fakeDaemon({ pluginsGet: vi.fn().mockResolvedValue({ step: { name: 'S' } }) });
+        const panel = openPanel(daemon);
+        confirmWith('Upload');
+
+        await panel.handleMessage({
+            command: 'registerEntity', entityType: 'assembly', parentId: STEP_ID,
+            fields: { id: STEP_ID, fileName: 'x.dll', content: 'TVqQ' },
+        });
+
+        expect(daemon.pluginsRegisterAssembly).not.toHaveBeenCalled();
+        expect(vscode.window.showWarningMessage).not.toHaveBeenCalled();
+        expect(posted()).toContainEqual({ command: 'error', message: 'Failed to update assembly: select the assembly in the tree first.' });
+    });
+});
