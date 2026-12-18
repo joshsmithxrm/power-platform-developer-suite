@@ -64,22 +64,26 @@ public static class RegisterCommand
         return command;
     }
 
-    private static async Task<int> ExecuteAssemblyAsync(
+    internal static async Task<int> ExecuteAssemblyAsync(
         FileInfo assemblyFile,
         string? profile,
         string? environment,
         string? solution,
         GlobalOptionValues globalOptions,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<CancellationToken, Task<ServiceProvider>>? serviceProviderFactory = null,
+        IOutputWriter? outputWriter = null)
     {
-        var writer = ServiceFactory.CreateOutputWriter(globalOptions);
+        var writer = outputWriter ?? ServiceFactory.CreateOutputWriter(globalOptions);
 
         try
         {
             var assemblyName = Path.GetFileNameWithoutExtension(assemblyFile.Name);
             var assemblyBytes = await File.ReadAllBytesAsync(assemblyFile.FullName, cancellationToken);
 
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
+            await using var serviceProvider = serviceProviderFactory is not null
+                ? await serviceProviderFactory(cancellationToken)
+                : await ProfileServiceFactory.CreateFromProfilesAsync(
                 profile,
                 environment,
                 globalOptions.Verbose,
@@ -247,7 +251,7 @@ public static class RegisterCommand
     {
         var assemblyArgument = new Argument<string>("assembly")
         {
-            Description = "Assembly name containing the plugin type"
+            Description = "Assembly name or GUID containing the plugin type"
         };
 
         var typenameOption = new Option<string>("--typename")
@@ -282,20 +286,24 @@ public static class RegisterCommand
         return command;
     }
 
-    private static async Task<int> ExecuteTypeAsync(
+    internal static async Task<int> ExecuteTypeAsync(
         string assemblyName,
         string typeName,
         string? profile,
         string? environment,
         string? solution,
         GlobalOptionValues globalOptions,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<CancellationToken, Task<ServiceProvider>>? serviceProviderFactory = null,
+        IOutputWriter? outputWriter = null)
     {
-        var writer = ServiceFactory.CreateOutputWriter(globalOptions);
+        var writer = outputWriter ?? ServiceFactory.CreateOutputWriter(globalOptions);
 
         try
         {
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
+            await using var serviceProvider = serviceProviderFactory is not null
+                ? await serviceProviderFactory(cancellationToken)
+                : await ProfileServiceFactory.CreateFromProfilesAsync(
                 profile,
                 environment,
                 globalOptions.Verbose,
@@ -313,8 +321,10 @@ public static class RegisterCommand
                 Console.Error.WriteLine($"Registering type: {typeName}");
             }
 
-            // Find the assembly
-            var assembly = await registrationService.GetAssemblyByNameAsync(assemblyName, cancellationToken);
+            // Find the assembly by id, or by a name that matches exactly one assembly (GH #2018).
+            var assembly = Guid.TryParse(assemblyName, out var assemblyId)
+                ? await registrationService.GetAssemblyByIdAsync(assemblyId, cancellationToken)
+                : await registrationService.GetAssemblyByNameAsync(assemblyName, cancellationToken);
             if (assembly == null)
             {
                 writer.WriteError(new StructuredError(
@@ -366,7 +376,7 @@ public static class RegisterCommand
     {
         var typeArgument = new Argument<string>("type")
         {
-            Description = "Plugin type name (fully qualified)"
+            Description = "Plugin type name (fully qualified) or GUID"
         };
 
         var messageOption = new Option<string>("--message")
@@ -464,7 +474,7 @@ public static class RegisterCommand
         return command;
     }
 
-    private static async Task<int> ExecuteStepAsync(
+    internal static async Task<int> ExecuteStepAsync(
         string typeName,
         string message,
         string entity,
@@ -480,9 +490,11 @@ public static class RegisterCommand
         string? solution,
         GlobalOptionValues globalOptions,
         string[]? resetFields,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<CancellationToken, Task<ServiceProvider>>? serviceProviderFactory = null,
+        IOutputWriter? outputWriter = null)
     {
-        var writer = ServiceFactory.CreateOutputWriter(globalOptions);
+        var writer = outputWriter ?? ServiceFactory.CreateOutputWriter(globalOptions);
 
         try
         {
@@ -497,7 +509,9 @@ public static class RegisterCommand
             // Auto-generate step name if not specified
             var stepName = name ?? $"{typeName}: {message} of {entity}";
 
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
+            await using var serviceProvider = serviceProviderFactory is not null
+                ? await serviceProviderFactory(cancellationToken)
+                : await ProfileServiceFactory.CreateFromProfilesAsync(
                 profile,
                 environment,
                 globalOptions.Verbose,
@@ -515,8 +529,8 @@ public static class RegisterCommand
                 Console.Error.WriteLine($"Registering step: {stepName}");
             }
 
-            // Find the plugin type
-            var pluginType = await registrationService.GetPluginTypeByNameAsync(typeName, cancellationToken);
+            // Find the plugin type by id, or by a name that matches exactly one type (GH #2018).
+            var pluginType = await registrationService.GetPluginTypeByNameOrIdAsync(typeName, cancellationToken);
             if (pluginType == null)
             {
                 writer.WriteError(new StructuredError(
@@ -525,6 +539,10 @@ public static class RegisterCommand
                     Target: typeName));
                 return ExitCodes.NotFoundError;
             }
+
+            // A type given by id names the step after the type's name, as a type given by name does.
+            if (name is null && Guid.TryParse(typeName, out _))
+                stepName = $"{pluginType.TypeName}: {message} of {entity}";
 
             // Get message ID
             var messageId = await registrationService.GetSdkMessageIdAsync(message, cancellationToken);

@@ -212,6 +212,7 @@ public static class DeployCommand
                     registrationService,
                     customApiService,
                     allCustomApis,
+                    OwningAssemblyNames(config.Assemblies),
                     dryRun,
                     globalOptions,
                     cancellationToken);
@@ -1027,10 +1028,30 @@ public static class DeployCommand
             .ToList();
     }
 
+    /// <summary>
+    /// Maps each Custom API nested under an assembly in the configuration to that assembly's name
+    /// (by reference), so its plug-in type is looked up in its own assembly (GH #2018).
+    /// </summary>
+    private static IReadOnlyDictionary<CustomApiConfig, string> OwningAssemblyNames(
+        IReadOnlyList<PluginAssemblyConfig>? assemblies)
+    {
+        var owners = new Dictionary<CustomApiConfig, string>(ReferenceEqualityComparer.Instance);
+        foreach (var assembly in assemblies ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(assembly.Name))
+                continue;
+            foreach (var api in assembly.CustomApis ?? [])
+                owners[api] = assembly.Name;
+        }
+
+        return owners;
+    }
+
     private static async Task DeployCustomApisAsync(
         IPluginRegistrationService registrationService,
         ICustomApiService customApiService,
         List<CustomApiConfig> customApis,
+        IReadOnlyDictionary<CustomApiConfig, string> owningAssemblyNames,
         bool dryRun,
         GlobalOptionValues globalOptions,
         CancellationToken cancellationToken)
@@ -1042,10 +1063,13 @@ public static class DeployCommand
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            // Look up the plugin type by fully qualified name
-            var pluginType = await registrationService.GetPluginTypeByNameAsync(
-                apiConfig.PluginTypeName,
-                cancellationToken);
+            // Look up the plugin type by fully qualified name. A Custom API nested under an assembly
+            // looks only in that assembly, so a type name shared with another assembly (or another
+            // version) does not make it ambiguous; a root-level Custom API searches every assembly
+            // and is refused when the name matches more than one type (GH #2018).
+            var pluginType = owningAssemblyNames.TryGetValue(apiConfig, out var owningAssembly)
+                ? await registrationService.GetPluginTypeByNameAsync(apiConfig.PluginTypeName, owningAssembly, cancellationToken)
+                : await registrationService.GetPluginTypeByNameAsync(apiConfig.PluginTypeName, cancellationToken);
 
             if (pluginType == null)
             {

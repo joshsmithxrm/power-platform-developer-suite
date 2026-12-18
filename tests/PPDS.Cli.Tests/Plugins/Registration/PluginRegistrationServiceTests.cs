@@ -3744,5 +3744,59 @@ public class PluginRegistrationServiceTests
             && c.Values.Contains("MyPlugin: Update of account"));
     }
 
+    // GH #2018: the legacy name lookup inside one event handler refuses a name two steps share
+    // instead of updating the first one returned.
+    [Fact]
+    public async Task UpsertStepAsync_LegacyNullIdentity_NameSharedByTwoSteps_IsRefusedAndNothingIsWritten()
+    {
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        _retrieveMultipleResult = new EntityCollection(new List<Entity>
+        {
+            new(SdkMessageProcessingStep.EntityLogicalName, first),
+            new(SdkMessageProcessingStep.EntityLogicalName, second)
+        });
+        var stepConfig = new PluginStepConfig
+        {
+            Name = "MyPlugin: Update of account",
+            Message = "Update",
+            Entity = "account",
+            Stage = "PostOperation",
+            Mode = "Synchronous"
+        };
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(() =>
+            _sut.UpsertStepAsync(Guid.NewGuid(), "pluginType", stepConfig, Guid.NewGuid(), Guid.NewGuid()));
+
+        Assert.Equal(ErrorCodes.Validation.InvalidValue, ex.ErrorCode);
+        Assert.Contains(first.ToString(), ex.UserMessage);
+        Assert.Contains(second.ToString(), ex.UserMessage);
+        _mockPooledClient.Verify(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+        _mockPooledClient.Verify(s => s.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    // GH #2018: a type name two plugin types share inside one assembly is refused rather than
+    // the first one being reused.
+    [Fact]
+    public async Task UpsertPluginTypeAsync_NameSharedByTwoTypesInTheAssembly_IsRefusedAndNothingIsWritten()
+    {
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        _retrieveMultipleResult = new EntityCollection(new List<Entity>
+        {
+            new(PluginType.EntityLogicalName, first),
+            new(PluginType.EntityLogicalName, second)
+        });
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(() =>
+            _sut.UpsertPluginTypeAsync(Guid.NewGuid(), "MyPlugin.Plugin", "TestSolution"));
+
+        Assert.Equal(ErrorCodes.Validation.InvalidValue, ex.ErrorCode);
+        Assert.Contains(first.ToString(), ex.UserMessage);
+        Assert.Contains(second.ToString(), ex.UserMessage);
+        _mockPooledClient.Verify(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+        _mockPooledClient.Verify(s => s.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     #endregion
 }

@@ -29,7 +29,7 @@ public static class RegisterCommand
 
         var assemblyOption = new Option<string>("--assembly")
         {
-            Description = "Plugin assembly name",
+            Description = "Plugin assembly name or GUID",
             Required = true
         };
 
@@ -120,7 +120,7 @@ public static class RegisterCommand
         return command;
     }
 
-    private static async Task<int> ExecuteAsync(
+    internal static async Task<int> ExecuteAsync(
         string uniqueName,
         string pluginTypeName,
         string assemblyName,
@@ -135,13 +135,17 @@ public static class RegisterCommand
         string? profile,
         string? environment,
         GlobalOptionValues globalOptions,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<CancellationToken, Task<ServiceProvider>>? serviceProviderFactory = null,
+        IOutputWriter? outputWriter = null)
     {
-        var writer = ServiceFactory.CreateOutputWriter(globalOptions);
+        var writer = outputWriter ?? ServiceFactory.CreateOutputWriter(globalOptions);
 
         try
         {
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
+            await using var serviceProvider = serviceProviderFactory is not null
+                ? await serviceProviderFactory(cancellationToken)
+                : await ProfileServiceFactory.CreateFromProfilesAsync(
                 profile,
                 environment,
                 globalOptions.Verbose,
@@ -160,8 +164,10 @@ public static class RegisterCommand
                 Console.Error.WriteLine($"Registering Custom API: {uniqueName}");
             }
 
-            // Resolve plugin type via assembly
-            var assemblyInfo = await registrationService.GetAssemblyByNameAsync(assemblyName, cancellationToken);
+            // Resolve plugin type via assembly: by id, or by a name that matches exactly one assembly (GH #2018).
+            var assemblyInfo = Guid.TryParse(assemblyName, out var assemblyId)
+                ? await registrationService.GetAssemblyByIdAsync(assemblyId, cancellationToken)
+                : await registrationService.GetAssemblyByNameAsync(assemblyName, cancellationToken);
             if (assemblyInfo == null)
             {
                 writer.WriteError(new StructuredError(
@@ -172,9 +178,19 @@ public static class RegisterCommand
             }
 
             var types = await registrationService.ListTypesForAssemblyAsync(assemblyInfo.Id, cancellationToken);
-            var pluginType = types.FirstOrDefault(t =>
+            var typeMatches = types.Where(t =>
                 string.Equals(t.TypeName, pluginTypeName, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(t.FriendlyName, pluginTypeName, StringComparison.OrdinalIgnoreCase));
+                string.Equals(t.FriendlyName, pluginTypeName, StringComparison.OrdinalIgnoreCase))
+                .GroupBy(t => t.Id).Select(g => g.First()).ToList();
+            if (typeMatches.Count > 1)
+            {
+                // A type name or friendly name shared inside the assembly is refused, not resolved to the first.
+                throw PluginNameAmbiguity.Create("Plugin type", pluginTypeName,
+                    typeMatches.Select(t => (t.Id, $"{t.Id} ({t.TypeName})")).ToList(), moreRecords: false,
+                    retryHint: $"Assembly '{assemblyInfo.Name}' holds more than one; remove the extra type first. Candidates");
+            }
+
+            var pluginType = typeMatches.SingleOrDefault();
 
             if (pluginType == null)
             {
