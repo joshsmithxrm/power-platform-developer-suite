@@ -160,6 +160,24 @@ def _save_cases(failures: list, cases_dir, prefix: str, sandbox, per_group: int 
 
 
 # --------------------------------------------------------------------------------------------
+# Bulk hook runs
+# --------------------------------------------------------------------------------------------
+
+def _bulk_hook_workers() -> int | None:
+    """Overlap launcher waits on small Linux runners, only for the two large reports.
+
+    On CI's Python 3.11 the launcher's timed child.wait() polls with sleeps. One
+    launcher per CPU leaves cores idle even with thousands of jobs waiting. Allow
+    a second per CPU, adding no workers beyond eight. None keeps run_hooks' default.
+    Never overlap the reports themselves: each resets the same exit tally.
+    """
+    cpus = os.cpu_count()
+    if sys.platform != "linux" or cpus is None or not 2 <= cpus < 8:
+        return None
+    return min(8, 2 * cpus)
+
+
+# --------------------------------------------------------------------------------------------
 # Oracle 1
 # --------------------------------------------------------------------------------------------
 
@@ -190,7 +208,7 @@ def run_argument_oracle(size: int = CI_SIZE_ARGS, seed: int = 1814, cases_dir=No
         if coverage["write_paths_not_judged"]:
             notify(_coverage_notice(coverage))
         t_truth = time.monotonic() - t0
-        results = run_hooks(sandbox, jobs)
+        results = run_hooks(sandbox, jobs, workers=_bulk_hook_workers())
         t_hook = time.monotonic() - t0 - t_truth
         _require_one_result_per_job(len(jobs), len(results))
         stats = collections.defaultdict(collections.Counter)
@@ -374,7 +392,7 @@ def run_statement_oracle(size: int = CI_SIZE_SHELL, seed: int = 1780, cases_dir=
                 for tool in TOOLS:
                     jobs.append((tool, t.text, mode))
                     meta.append((i, mode))
-        results = run_hooks(sandbox, jobs)
+        results = run_hooks(sandbox, jobs, workers=_bulk_hook_workers())
         t_hook = time.monotonic() - t0 - t_shell
         _require_one_result_per_job(len(jobs), len(results))
         by_case = collections.defaultdict(dict)
