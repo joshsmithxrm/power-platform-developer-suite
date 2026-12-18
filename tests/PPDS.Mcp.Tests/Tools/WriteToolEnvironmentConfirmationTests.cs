@@ -275,7 +275,9 @@ public sealed class WriteToolEnvironmentConfirmationTests
         finally
         {
             lifetime.Cancel();
-            try { await serverTask; } catch (OperationCanceledException) { }
+            // The server stops when its lifetime is cancelled; anything other than a clean stop or that cancellation is a failure.
+            var shutdown = await Xunit.Record.ExceptionAsync(() => serverTask);
+            Assert.True(shutdown is null or OperationCanceledException, $"The server did not stop cleanly: {shutdown}");
         }
     }
 

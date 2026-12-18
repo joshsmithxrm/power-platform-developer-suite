@@ -67,8 +67,9 @@ public abstract class McpToolBase
     /// </summary>
     public const string ConfirmEnvironmentDescription =
         "URL of the environment this session writes to, as ppds_auth_who reports it. Required for the first write " +
-        "in this session to an environment whose protection is not Development (Production, Test, or no saved type); " +
-        "a URL that does not match the session's environment is always refused.";
+        "in this session to an environment whose protection is not Development (type Production, an explicit Production " +
+        "or Test protection setting, or no saved type); a URL that does not match the session's environment is refused. " +
+        "A dryRun=true preview needs none and checks none.";
 
     /// <summary>
     /// Asks the shared environment confirmation service, the one the form tools use, whether this write may go to the

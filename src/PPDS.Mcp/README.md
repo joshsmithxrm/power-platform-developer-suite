@@ -39,10 +39,11 @@ Every tool that writes also takes `confirmEnvironment`: the URL of the environme
 session writes to, as `ppds_auth_who` reports it. The first write in a session to an
 environment whose protection is not Development (type Production, an explicit Production or
 Test protection, or no saved type) is refused with `Environment.ConfirmationRequired`
-without it, and a URL that is not the session's environment is always refused with
+without it, and a URL that is not the session's environment is refused with
 `Environment.ConfirmationTargetMismatch`; either way nothing is sent to Dataverse. The
 acknowledgement then lasts for that environment for the rest of the session; an environment
-chosen later with `ppds_env_select` needs its own. A `dryRun=true` preview needs none.
+chosen later with `ppds_env_select` needs its own. A `dryRun=true` preview needs none and
+checks none: a value passed with it is not compared.
 
 ## Quick Start - Other MCP Clients
 
