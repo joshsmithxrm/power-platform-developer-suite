@@ -12,6 +12,22 @@ import type {
 } from './shared/message-types.js';
 import { assertNever } from './shared/assert-never.js';
 import { pluginFormFields, pluginImageChecks, pluginStepConfiguration } from './shared/plugin-form-fields.js';
+import {
+    serviceBusFieldAccess,
+    serviceBusFormMessage,
+    serviceBusMessageFormatOptions,
+    toServiceBusContract,
+    webhookFormMessage,
+    type ServiceBusContract,
+    type ServiceBusFormField,
+} from './shared/service-endpoint-form.js';
+import {
+    EMPTY_DETAIL_STATE,
+    receiveDetail,
+    serviceEndpointEditSource,
+    type DetailMessage,
+    type PluginDetailState,
+} from './shared/plugin-detail-state.js';
 
 const vscode = getVsCodeApi<PluginsPanelWebviewToHost>();
 installErrorHandler((msg) => vscode.postMessage(msg));
@@ -20,6 +36,8 @@ installErrorHandler((msg) => vscode.postMessage(msg));
 let treeData: PluginTreeData | null = null;
 let flatNodes: FlatNode[] = [];
 let selectedNodeId: string | null = null;
+/** The detail held for the selected node (see shared/plugin-detail-state.ts). */
+let detailState: PluginDetailState = EMPTY_DETAIL_STATE;
 let hideHidden = false;
 let hideMicrosoft = false;
 let searchText = '';
@@ -599,6 +617,7 @@ function toggleNode(flatNode: FlatNode): void {
 
 function selectNode(flatNode: FlatNode): void {
     selectedNodeId = flatNode.node.id;
+    removeDetailActions();
     // Re-render to reflect selection highlight
     renderTree();
     // Request detail from host
@@ -1212,6 +1231,8 @@ function showWebhookForm(existing?: Record<string, unknown>): void {
         return inp;
     })());
     const webhookKeyInput = webhookKeyField.querySelector('input') as HTMLInputElement;
+    // The stored key is never shown; a blank key on the edit form keeps it.
+    if (isUpdate) webhookKeyInput.placeholder = 'Leave blank to keep the stored key';
     c.appendChild(webhookKeyField);
 
     // HttpHeader / HttpQueryString → key-value pair list
@@ -1258,28 +1279,15 @@ function showWebhookForm(existing?: Record<string, unknown>): void {
         if (!name) { nameInput.focus(); return; }
         if (!url) { urlInput.focus(); return; }
 
-        const authType = authTypeSelect.value;
-        const fields: Record<string, unknown> = { name, url, authType };
-
-        if (authType === 'WebhookKey') {
-            fields['value'] = webhookKeyInput.value;
-        } else {
-            const rows = kvList.querySelectorAll<HTMLElement>('.kv-row');
-            const pairs: { key: string; value: string }[] = [];
-            rows.forEach(row => {
-                const inputs = row.querySelectorAll<HTMLInputElement>('input');
-                const key = inputs[0]?.value.trim() ?? '';
-                const val = inputs[1]?.value.trim() ?? '';
-                if (key) pairs.push({ key, value: val });
-            });
-            fields['keyValuePairs'] = pairs;
-        }
-
-        if (isUpdate && existing) {
-            vscode.postMessage({ command: 'updateEntity', entityType: 'webhook', id: String(existing['id']), fields });
-        } else {
-            vscode.postMessage({ command: 'registerEntity', entityType: 'webhook', fields });
-        }
+        const pairs: { key: string; value: string }[] = [];
+        kvList.querySelectorAll<HTMLElement>('.kv-row').forEach(row => {
+            const inputs = row.querySelectorAll<HTMLInputElement>('input');
+            pairs.push({ key: inputs[0]?.value ?? '', value: inputs[1]?.value ?? '' });
+        });
+        vscode.postMessage(webhookFormMessage(
+            { name, url, authType: authTypeSelect.value, webhookKey: webhookKeyInput.value, pairs },
+            isUpdate && existing ? String(existing['id']) : undefined,
+        ));
         modal.close();
     }
 
@@ -1309,68 +1317,94 @@ function addKvRow(container: HTMLElement, key: string, value: string): void {
 
 // ── Service Bus endpoint registration form ────────────────────────────────────
 
-function showServiceBusForm(contract: string, existing?: Record<string, unknown>): void {
+function showServiceBusForm(contract: ServiceBusContract, existing?: Record<string, unknown>): void {
     const isUpdate = !!existing;
     const contractLabel = contract === 'queue' ? 'Queue'
         : contract === 'topic' ? 'Topic'
         : contract === 'eventhub' ? 'EventHub'
         : 'Queue';
     const isEventHub = contract === 'eventhub';
+    const access = (field: ServiceBusFormField) => serviceBusFieldAccess(field, isUpdate);
 
     const modal = createModal(isUpdate ? `Update ${contractLabel} Endpoint` : `Register ${contractLabel} Endpoint`);
     const c = modal.content;
 
+    if (isUpdate) {
+        const note = document.createElement('p');
+        note.className = 'form-instruction';
+        note.textContent = 'Only the name and description can be changed after registration. The other settings are shown read-only.';
+        c.appendChild(note);
+    }
+
+    /**
+     * Adds a field as the shared access rules say: a field register cannot save is left off the create
+     * form; a field update cannot save is shown on the edit form, locked and labelled read-only.
+     */
+    function addField(field: ServiceBusFormField, label: string, input: HTMLInputElement | HTMLSelectElement): HTMLElement {
+        const fieldAccess = access(field);
+        const el = createField(fieldAccess === 'readOnly' ? `${label.replace(/ \*$/, '')} (read-only)` : label, input);
+        if (fieldAccess === 'readOnly') {
+            input.disabled = true;
+            input.classList.add('form-input-readonly');
+        }
+        if (fieldAccess !== 'hidden') c.appendChild(el);
+        return el;
+    }
+
+    /** A secret input: never prefilled; on the edit form a placeholder says a value is stored. */
+    function secretInput(field: ServiceBusFormField): HTMLInputElement {
+        const input = createPasswordInput('');
+        if (access(field) === 'readOnly') input.placeholder = 'Stored; not shown';
+        return input;
+    }
+
     // Name
     const nameInput = createTextInput(String(existing?.['name'] ?? ''));
-    c.appendChild(createField('Name *', nameInput));
+    addField('name', 'Name *', nameInput);
 
     // Namespace Address
     const namespaceInput = createTextInput(String(existing?.['namespaceAddress'] ?? ''));
     namespaceInput.placeholder = 'sb://...';
-    c.appendChild(createField('Namespace Address *', namespaceInput));
+    addField('namespaceAddress', 'Namespace Address *', namespaceInput);
 
     // Path (label varies by contract)
     const pathInput = createTextInput(String(existing?.['path'] ?? ''));
-    c.appendChild(createField(`${contractLabel} Name *`, pathInput));
+    addField('path', `${contractLabel} Name *`, pathInput);
 
     // Auth Type
     const authTypeSelect = createSelect([
         { value: 'SASKey', label: 'SAS Key' },
         { value: 'SASToken', label: 'SAS Token' },
     ], String(existing?.['authType'] ?? 'SASKey'));
-    c.appendChild(createField('Auth Type', authTypeSelect));
+    addField('authType', 'Auth Type', authTypeSelect);
 
-    // SASKey fields
+    // SASKey fields (the daemon does not return the key name, so an edit form may have none to show)
     const sasKeyNameInput = createTextInput(String(existing?.['sasKeyName'] ?? ''));
-    const sasKeyNameField = createField('SAS Key Name', sasKeyNameInput);
-    c.appendChild(sasKeyNameField);
+    if (access('sasKeyName') === 'readOnly' && !sasKeyNameInput.value) sasKeyNameInput.placeholder = 'Stored; not returned';
+    const sasKeyNameField = addField('sasKeyName', 'SAS Key Name', sasKeyNameInput);
 
-    const sasKeyInput = createPasswordInput(String(existing?.['sasKey'] ?? ''));
-    const sasKeyField = createField('SAS Key', sasKeyInput);
-    c.appendChild(sasKeyField);
+    const sasKeyInput = secretInput('sasKey');
+    const sasKeyField = addField('sasKey', 'SAS Key', sasKeyInput);
 
     // SASToken field
-    const sasTokenInput = createPasswordInput(String(existing?.['sasToken'] ?? ''));
-    const sasTokenField = createField('SAS Token', sasTokenInput);
-    c.appendChild(sasTokenField);
+    const sasTokenInput = secretInput('sasToken');
+    const sasTokenField = addField('sasToken', 'SAS Token', sasTokenInput);
 
     // Message Format (EventHub excludes .NETBinary)
-    const messageFormatOptions = isEventHub
-        ? [{ value: 'XML', label: 'XML' }, { value: 'JSON', label: 'JSON' }]
-        : [{ value: '.NETBinary', label: '.NET Binary' }, { value: 'XML', label: 'XML' }, { value: 'JSON', label: 'JSON' }];
-    const messageFormatSelect = createSelect(messageFormatOptions, String(existing?.['messageFormat'] ?? (isEventHub ? 'JSON' : '.NETBinary')));
-    c.appendChild(createField('Message Format', messageFormatSelect));
+    const messageFormatOptions = serviceBusMessageFormatOptions(contract);
+    const messageFormatSelect = createSelect(messageFormatOptions, String(existing?.['messageFormat'] ?? (isEventHub ? 'Json' : 'BinaryXML')));
+    addField('messageFormat', 'Message Format', messageFormatSelect);
 
     // User Claim
     const userClaimSelect = createSelect([
         { value: 'None', label: 'None' },
         { value: 'UserId', label: 'User ID' },
     ], String(existing?.['userClaim'] ?? 'None'));
-    c.appendChild(createField('User Claim', userClaimSelect));
+    addField('userClaim', 'User Claim', userClaimSelect);
 
-    // Description
+    // Description (register cannot save one, so the create form leaves it off)
     const descriptionInput = createTextInput(String(existing?.['description'] ?? ''));
-    c.appendChild(createField('Description', descriptionInput));
+    addField('description', 'Description', descriptionInput);
 
     function updateAuthVisibility(): void {
         const isSASKey = authTypeSelect.value === 'SASKey';
@@ -1389,34 +1423,20 @@ function showServiceBusForm(contract: string, existing?: Record<string, unknown>
         const namespaceAddress = namespaceInput.value.trim();
         const path = pathInput.value.trim();
         if (!name) { nameInput.focus(); return; }
-        if (!namespaceAddress) { namespaceInput.focus(); return; }
-        if (!path) { pathInput.focus(); return; }
+        if (access('namespaceAddress') === 'editable' && !namespaceAddress) { namespaceInput.focus(); return; }
+        if (access('path') === 'editable' && !path) { pathInput.focus(); return; }
 
-        const authType = authTypeSelect.value;
-        const fields: Record<string, unknown> = {
-            name, namespaceAddress, path, authType,
+        // Locked and hidden fields are dropped by the shared builder; it decides from the same rules.
+        vscode.postMessage(serviceBusFormMessage(contract, {
+            name, namespaceAddress, path,
+            authType: authTypeSelect.value,
+            sasKeyName: sasKeyNameInput.value,
+            sasKey: sasKeyInput.value,
+            sasToken: sasTokenInput.value,
             messageFormat: messageFormatSelect.value,
             userClaim: userClaimSelect.value,
-            description: descriptionInput.value.trim(),
-            contract,
-        };
-
-        if (authType === 'SASKey') {
-            fields['sasKeyName'] = sasKeyNameInput.value.trim();
-            fields['sasKey'] = sasKeyInput.value.trim();
-        } else {
-            fields['sasToken'] = sasTokenInput.value.trim();
-        }
-
-        const entityType = contract === 'queue' ? 'serviceendpoint_queue'
-            : contract === 'topic' ? 'serviceendpoint_topic'
-            : 'serviceendpoint_eventhub';
-
-        if (isUpdate && existing) {
-            vscode.postMessage({ command: 'updateEntity', entityType, id: String(existing['id']), fields });
-        } else {
-            vscode.postMessage({ command: 'registerEntity', entityType, fields });
-        }
+            description: descriptionInput.value,
+        }, isUpdate && existing ? String(existing['id']) : undefined));
         modal.close();
     }
 
@@ -1434,7 +1454,7 @@ function showServiceEndpointContractPicker(): void {
     instruction.textContent = 'Select the Service Bus contract type:';
     c.appendChild(instruction);
 
-    const contracts: { label: string; value: string }[] = [
+    const contracts: { label: string; value: ServiceBusContract }[] = [
         { label: 'Queue', value: 'queue' },
         { label: 'Topic', value: 'topic' },
         { label: 'Event Hub', value: 'eventhub' },
@@ -1973,10 +1993,46 @@ function renderDetail(detail: Record<string, unknown> | null | undefined): void 
     detailPanel.appendChild(table);
 }
 
-function handleDetailLoaded(detail: Record<string, unknown>): void {
+function handleDetailLoaded(message: DetailMessage): void {
     if (!detailPanel) return;
+    // Kept only if it is for the node selected now and newer than the detail held (a late response is dropped).
+    const next = receiveDetail(detailState, selectedNodeId, message);
+    if (!next) return;
+    detailState = next;
     detailPanel.classList.add('visible');
-    renderDetail(detail);
+    renderDetail(message.detail);
+    renderServiceEndpointUpdateAction();
+}
+
+/**
+ * The edit action for a selected webhook or Service Bus endpoint: opens its update form, prefilled
+ * from the detail held for that node when clicked (after a save, the record read back), never from
+ * a copy taken when the button was drawn.
+ */
+function renderServiceEndpointUpdateAction(): void {
+    const node = selectedNodeId ? findNodeInTree(selectedNodeId) : null;
+    if (node?.nodeType !== 'serviceEndpoint') return;
+    const source = serviceEndpointEditSource(detailState, selectedNodeId);
+    if (!source) return;
+
+    const actions = document.createElement('div');
+    actions.className = 'form-actions detail-actions';
+    const updateBtn = document.createElement('button');
+    updateBtn.className = 'form-btn form-btn-primary';
+    updateBtn.textContent = source.target.form === 'webhook' ? 'Update Webhook\u2026' : 'Update Endpoint\u2026';
+    updateBtn.addEventListener('click', () => {
+        const current = serviceEndpointEditSource(detailState, selectedNodeId);
+        if (!current) return;
+        if (current.target.form === 'webhook') showWebhookForm(current.detail);
+        else showServiceBusForm(current.target.contract, current.detail);
+    });
+    actions.appendChild(updateBtn);
+    detailPanel.appendChild(actions);
+}
+
+/** Removes the Update action, so a newly selected node never offers the previous node's edit form. */
+function removeDetailActions(): void {
+    detailPanel?.querySelectorAll('.detail-actions').forEach(el => el.remove());
 }
 
 function clearDetailPanel(): void {
@@ -2018,7 +2074,7 @@ window.addEventListener('message', (event: MessageEvent<PluginsPanelHostToWebvie
             handleNodeRemoved(msg.nodeId);
             break;
         case 'detailLoaded':
-            handleDetailLoaded(msg.detail);
+            handleDetailLoaded(msg);
             break;
         case 'detailError':
             showDetailError(msg.message);
@@ -2057,7 +2113,7 @@ window.addEventListener('message', (event: MessageEvent<PluginsPanelHostToWebvie
             } else if (msg.formType === 'webhook') {
                 showWebhookForm();
             } else if (msg.formType === 'serviceendpoint') {
-                showServiceBusForm(msg.contract ?? 'queue');
+                showServiceBusForm(toServiceBusContract(msg.contract));
             } else if (msg.formType === 'customapi') {
                 showCustomApiForm();
             } else if (msg.formType === 'dataprovider') {
@@ -2076,7 +2132,7 @@ window.addEventListener('message', (event: MessageEvent<PluginsPanelHostToWebvie
             } else if (msg.formType === 'webhook') {
                 showWebhookForm(msg.data);
             } else if (msg.formType === 'serviceendpoint') {
-                showServiceBusForm(msg.contract ?? 'queue', msg.data);
+                showServiceBusForm(toServiceBusContract(msg.contract), msg.data);
             } else if (msg.formType === 'customapi') {
                 showCustomApiForm(msg.data);
             } else if (msg.formType === 'dataprovider') {
