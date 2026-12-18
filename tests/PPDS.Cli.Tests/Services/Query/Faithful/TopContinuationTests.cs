@@ -96,6 +96,27 @@ public class TopContinuationTests
         AssertComplete(result);
     }
 
+    [Fact]
+    public async Task NoPageRequested_Prefetch_TopFilledOnTheFirstPage_NoFurtherRequest()
+    {
+        // The TUI's prefetching read must not request pages past the last row returned (#2249 review S3).
+        var accounts = new FakeTable("account").Column("accountnumber", FakeColumnType.String).Column("name", FakeColumnType.String);
+        for (var i = 1; i <= 12000; i++)
+            accounts.Row(("accountnumber", $"k{i:D5}"), ("name", "nnn"));
+        var dataverse = new FakeDataverse().Add(accounts);
+
+        var result = await RunAsync(dataverse, new SqlQueryRequest
+        {
+            Sql = "SELECT TOP 3 name FROM account WHERE LEN(name) > 2 ORDER BY accountnumber",
+            EnablePrefetch = true
+        });
+        await Task.Delay(200); // a background reader, if any, would request the next page now
+
+        Assert.Equal(3, result.Count);
+        Assert.Single(dataverse.FetchXml);
+        AssertComplete(result);
+    }
+
     [Theory]
     [InlineData("LEN(name) > 1", "aa", "bb")] // filtered by the engine, which keeps both rows
     [InlineData("numberofemployees > 10", "ccc", "dddd")] // filtered by Dataverse

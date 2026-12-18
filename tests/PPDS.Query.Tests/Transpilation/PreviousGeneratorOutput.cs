@@ -1,0 +1,904 @@
+namespace PPDS.Query.Tests.Transpilation;
+
+/// <summary>
+/// The FetchXML the previous release's generator (<c>FetchXmlGenerator</c> at develop e7b6896d, before the NOT rewrite)
+/// generated for each statement: <c>### statement</c>, then its FetchXML, or <c>THROWS message</c>. Generated once with
+/// that generator; used to check that a WHERE clause run without a client filter is generated as before whenever it
+/// holds a condition that cannot be sent exactly.
+/// </summary>
+internal static class PreviousGeneratorOutput
+{
+    public const string Text = """""
+### SELECT k FROM whererows WHERE NOT (num = 5)
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <filter>
+      <condition attribute="num" operator="eq" value="5" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE NOT num = 5
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <filter>
+      <condition attribute="num" operator="eq" value="5" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE NOT (num > 5)
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <filter>
+      <condition attribute="num" operator="gt" value="5" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE NOT (num <> 5)
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <filter>
+      <condition attribute="num" operator="ne" value="5" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE NOT (name IS NULL)
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <filter>
+      <condition attribute="name" operator="null" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE NOT (name IS NOT NULL)
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <filter>
+      <condition attribute="name" operator="not-null" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE NOT (num = 5 AND name = 'dup')
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <filter type="and">
+      <condition attribute="num" operator="eq" value="5" />
+      <condition attribute="name" operator="eq" value="dup" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE NOT (num = 5 OR num = 10)
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <filter type="or">
+      <condition attribute="num" operator="eq" value="5" />
+      <condition attribute="num" operator="eq" value="10" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE NOT (num IN (5, 10))
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <filter>
+      <condition attribute="num" operator="in">
+        <value>5</value>
+        <value>10</value>
+      </condition>
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE num = 5 AND NOT (name = 'dup')
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <filter type="and">
+      <condition attribute="num" operator="eq" value="5" />
+      <filter>
+        <condition attribute="name" operator="eq" value="dup" />
+      </filter>
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE NOT (num > 0 AND num2 > 0)
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <filter type="and">
+      <condition attribute="num" operator="gt" value="0" />
+      <condition attribute="num2" operator="gt" value="0" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE num = num2 OR name = 'Beta'
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <attribute name="num" />
+    <attribute name="num2" />
+    <filter type="or">
+      <condition attribute="name" operator="eq" value="Beta" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE NOT (num = num2)
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <attribute name="num" />
+    <attribute name="num2" />
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE num2 IS NULL OR num = num2
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <attribute name="num" />
+    <attribute name="num2" />
+    <filter type="or">
+      <condition attribute="num2" operator="null" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE NOT (NOT (num = 5))
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <filter>
+      <condition attribute="num" operator="eq" value="5" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE NOT (num BETWEEN 0 AND 7)
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <filter>
+      <condition attribute="num" operator="between">
+        <value>0</value>
+        <value>7</value>
+      </condition>
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE NOT (num NOT BETWEEN 0 AND 7)
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <filter>
+      <condition attribute="num" operator="not-between">
+        <value>0</value>
+        <value>7</value>
+      </condition>
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE NOT (num NOT IN (5, 10))
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <filter>
+      <condition attribute="num" operator="not-in">
+        <value>5</value>
+        <value>10</value>
+      </condition>
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE NOT (num IN (5, NULL))
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <filter>
+      <condition attribute="num" operator="in">
+        <value>5</value>
+        <value></value>
+      </condition>
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE NOT (num NOT IN (5, NULL))
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <filter>
+      <condition attribute="num" operator="not-in">
+        <value>5</value>
+        <value></value>
+      </condition>
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE NOT (num = NULL)
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <filter>
+      <condition attribute="num" operator="eq" value="" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE NOT (num >= 5)
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <filter>
+      <condition attribute="num" operator="ge" value="5" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE NOT (num <= 5)
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <filter>
+      <condition attribute="num" operator="le" value="5" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE NOT (num < 5)
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <filter>
+      <condition attribute="num" operator="lt" value="5" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE NOT (5 = num)
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <filter>
+      <condition attribute="num" operator="eq" value="5" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE NOT (num = 5 OR (num2 = 7 AND NOT name IS NULL))
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <filter type="or">
+      <condition attribute="num" operator="eq" value="5" />
+      <filter type="and">
+        <condition attribute="num2" operator="eq" value="7" />
+        <filter>
+          <condition attribute="name" operator="not-null" />
+        </filter>
+      </filter>
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE NOT (num = num2 AND name = 'dup')
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <attribute name="num" />
+    <attribute name="num2" />
+    <filter type="and">
+      <condition attribute="name" operator="eq" value="dup" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE NOT (num = num2 OR num2 IS NULL)
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <attribute name="num" />
+    <attribute name="num2" />
+    <filter type="or">
+      <condition attribute="num2" operator="null" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE NOT (num > 0 OR num = num2)
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <attribute name="num" />
+    <attribute name="num2" />
+    <filter type="or">
+      <condition attribute="num" operator="gt" value="0" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE num = 5 AND (num = num2 OR name = 'Beta')
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <attribute name="num" />
+    <attribute name="num2" />
+    <filter type="and">
+      <condition attribute="num" operator="eq" value="5" />
+      <filter type="or">
+        <condition attribute="name" operator="eq" value="Beta" />
+      </filter>
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE (num = num2 OR name = 'Beta') OR k = 3
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <attribute name="num" />
+    <attribute name="num2" />
+    <filter type="or">
+      <filter type="or">
+        <condition attribute="name" operator="eq" value="Beta" />
+      </filter>
+      <condition attribute="k" operator="eq" value="3" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE k > 90 OR (k < 30 AND num = num2)
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <attribute name="num" />
+    <attribute name="num2" />
+    <filter type="or">
+      <condition attribute="k" operator="gt" value="90" />
+      <filter type="and">
+        <condition attribute="k" operator="lt" value="30" />
+      </filter>
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE NOT (num + 1 = 6)
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <attribute name="num" />
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE NOT (name LIKE 'b%')
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <filter>
+      <condition attribute="name" operator="begins-with" value="b" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE NOT (name NOT LIKE 'b%')
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <filter>
+      <condition attribute="name" operator="not-begin-with" value="b" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE NOT (name LIKE '%u%')
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <filter>
+      <condition attribute="name" operator="like" value="%u%" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE NOT (num !< 5)
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <filter>
+      <condition attribute="num" operator="eq" value="5" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE NOT (num !> 5)
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <filter>
+      <condition attribute="num" operator="eq" value="5" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE NOT (num = 5 AND num2 = num)
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <attribute name="num2" />
+    <attribute name="num" />
+    <filter type="and">
+      <condition attribute="num" operator="eq" value="5" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT k FROM whererows WHERE NOT (num2 BETWEEN num AND 7)
+<fetch>
+  <entity name="whererows">
+    <attribute name="k" />
+    <filter>
+      <condition attribute="num2" operator="between">
+        <value></value>
+        <value>7</value>
+      </condition>
+    </filter>
+  </entity>
+</fetch>
+### SELECT ppds_key FROM ppds_sqlp WHERE NOT (ppds_num = 5)
+<fetch>
+  <entity name="ppds_sqlp">
+    <attribute name="ppds_key" />
+    <filter>
+      <condition attribute="ppds_num" operator="eq" value="5" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT ppds_key FROM ppds_sqlp WHERE NOT ppds_num = 5
+<fetch>
+  <entity name="ppds_sqlp">
+    <attribute name="ppds_key" />
+    <filter>
+      <condition attribute="ppds_num" operator="eq" value="5" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT ppds_key FROM ppds_sqlp WHERE NOT (ppds_num > 5)
+<fetch>
+  <entity name="ppds_sqlp">
+    <attribute name="ppds_key" />
+    <filter>
+      <condition attribute="ppds_num" operator="gt" value="5" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT ppds_key FROM ppds_sqlp WHERE NOT (ppds_num <> 5)
+<fetch>
+  <entity name="ppds_sqlp">
+    <attribute name="ppds_key" />
+    <filter>
+      <condition attribute="ppds_num" operator="ne" value="5" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT ppds_key FROM ppds_sqlp WHERE NOT (ppds_name IS NULL)
+<fetch>
+  <entity name="ppds_sqlp">
+    <attribute name="ppds_key" />
+    <filter>
+      <condition attribute="ppds_name" operator="null" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT ppds_key FROM ppds_sqlp WHERE NOT (ppds_name IS NOT NULL)
+<fetch>
+  <entity name="ppds_sqlp">
+    <attribute name="ppds_key" />
+    <filter>
+      <condition attribute="ppds_name" operator="not-null" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT ppds_key FROM ppds_sqlp WHERE NOT (ppds_num = 5 AND ppds_name = 'dup')
+<fetch>
+  <entity name="ppds_sqlp">
+    <attribute name="ppds_key" />
+    <filter type="and">
+      <condition attribute="ppds_num" operator="eq" value="5" />
+      <condition attribute="ppds_name" operator="eq" value="dup" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT ppds_key FROM ppds_sqlp WHERE NOT (ppds_num = 5 OR ppds_num = 10)
+<fetch>
+  <entity name="ppds_sqlp">
+    <attribute name="ppds_key" />
+    <filter type="or">
+      <condition attribute="ppds_num" operator="eq" value="5" />
+      <condition attribute="ppds_num" operator="eq" value="10" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT ppds_key FROM ppds_sqlp WHERE NOT (ppds_num IN (5, 10))
+<fetch>
+  <entity name="ppds_sqlp">
+    <attribute name="ppds_key" />
+    <filter>
+      <condition attribute="ppds_num" operator="in">
+        <value>5</value>
+        <value>10</value>
+      </condition>
+    </filter>
+  </entity>
+</fetch>
+### SELECT ppds_key FROM ppds_sqlp WHERE ppds_num = 5 AND NOT (ppds_name = 'dup')
+<fetch>
+  <entity name="ppds_sqlp">
+    <attribute name="ppds_key" />
+    <filter type="and">
+      <condition attribute="ppds_num" operator="eq" value="5" />
+      <filter>
+        <condition attribute="ppds_name" operator="eq" value="dup" />
+      </filter>
+    </filter>
+  </entity>
+</fetch>
+### SELECT ppds_key FROM ppds_sqlp WHERE NOT (ppds_num > 0 AND ppds_num2 > 0)
+<fetch>
+  <entity name="ppds_sqlp">
+    <attribute name="ppds_key" />
+    <filter type="and">
+      <condition attribute="ppds_num" operator="gt" value="0" />
+      <condition attribute="ppds_num2" operator="gt" value="0" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT ppds_key FROM ppds_sqlp WHERE NOT (ppds_num = ppds_num2)
+<fetch>
+  <entity name="ppds_sqlp">
+    <attribute name="ppds_key" />
+    <attribute name="ppds_num" />
+    <attribute name="ppds_num2" />
+  </entity>
+</fetch>
+### SELECT ppds_key FROM ppds_sqlp WHERE ppds_num = ppds_num2 OR ppds_name = 'Beta'
+<fetch>
+  <entity name="ppds_sqlp">
+    <attribute name="ppds_key" />
+    <attribute name="ppds_num" />
+    <attribute name="ppds_num2" />
+    <filter type="or">
+      <condition attribute="ppds_name" operator="eq" value="Beta" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT ppds_key FROM ppds_sqlp WHERE ppds_num2 IS NULL OR ppds_num = ppds_num2
+<fetch>
+  <entity name="ppds_sqlp">
+    <attribute name="ppds_key" />
+    <attribute name="ppds_num" />
+    <attribute name="ppds_num2" />
+    <filter type="or">
+      <condition attribute="ppds_num2" operator="null" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT ppds_key FROM ppds_sqlp WHERE NOT (NOT (ppds_num = 5))
+<fetch>
+  <entity name="ppds_sqlp">
+    <attribute name="ppds_key" />
+    <filter>
+      <condition attribute="ppds_num" operator="eq" value="5" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT ppds_key FROM ppds_sqlp WHERE NOT (ppds_num BETWEEN 0 AND 10)
+<fetch>
+  <entity name="ppds_sqlp">
+    <attribute name="ppds_key" />
+    <filter>
+      <condition attribute="ppds_num" operator="between">
+        <value>0</value>
+        <value>10</value>
+      </condition>
+    </filter>
+  </entity>
+</fetch>
+### SELECT ppds_key FROM ppds_sqlp WHERE NOT (ppds_num NOT BETWEEN 0 AND 10)
+<fetch>
+  <entity name="ppds_sqlp">
+    <attribute name="ppds_key" />
+    <filter>
+      <condition attribute="ppds_num" operator="not-between">
+        <value>0</value>
+        <value>10</value>
+      </condition>
+    </filter>
+  </entity>
+</fetch>
+### SELECT ppds_key FROM ppds_sqlp WHERE NOT (ppds_num NOT IN (5, 10))
+<fetch>
+  <entity name="ppds_sqlp">
+    <attribute name="ppds_key" />
+    <filter>
+      <condition attribute="ppds_num" operator="not-in">
+        <value>5</value>
+        <value>10</value>
+      </condition>
+    </filter>
+  </entity>
+</fetch>
+### SELECT ppds_key FROM ppds_sqlp WHERE NOT (ppds_num IN (5, NULL))
+<fetch>
+  <entity name="ppds_sqlp">
+    <attribute name="ppds_key" />
+    <filter>
+      <condition attribute="ppds_num" operator="in">
+        <value>5</value>
+        <value></value>
+      </condition>
+    </filter>
+  </entity>
+</fetch>
+### SELECT ppds_key FROM ppds_sqlp WHERE NOT (ppds_num NOT IN (5, NULL))
+<fetch>
+  <entity name="ppds_sqlp">
+    <attribute name="ppds_key" />
+    <filter>
+      <condition attribute="ppds_num" operator="not-in">
+        <value>5</value>
+        <value></value>
+      </condition>
+    </filter>
+  </entity>
+</fetch>
+### SELECT ppds_key FROM ppds_sqlp WHERE NOT (ppds_num = NULL)
+<fetch>
+  <entity name="ppds_sqlp">
+    <attribute name="ppds_key" />
+    <filter>
+      <condition attribute="ppds_num" operator="eq" value="" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT ppds_key FROM ppds_sqlp WHERE NOT (ppds_num >= 5)
+<fetch>
+  <entity name="ppds_sqlp">
+    <attribute name="ppds_key" />
+    <filter>
+      <condition attribute="ppds_num" operator="ge" value="5" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT ppds_key FROM ppds_sqlp WHERE NOT (ppds_num <= 5)
+<fetch>
+  <entity name="ppds_sqlp">
+    <attribute name="ppds_key" />
+    <filter>
+      <condition attribute="ppds_num" operator="le" value="5" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT ppds_key FROM ppds_sqlp WHERE NOT (ppds_num < 5)
+<fetch>
+  <entity name="ppds_sqlp">
+    <attribute name="ppds_key" />
+    <filter>
+      <condition attribute="ppds_num" operator="lt" value="5" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT ppds_key FROM ppds_sqlp WHERE NOT (5 = ppds_num)
+<fetch>
+  <entity name="ppds_sqlp">
+    <attribute name="ppds_key" />
+    <filter>
+      <condition attribute="ppds_num" operator="eq" value="5" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT ppds_key FROM ppds_sqlp WHERE NOT (ppds_num = 5 OR (ppds_num2 = 7 AND NOT ppds_name IS NULL))
+<fetch>
+  <entity name="ppds_sqlp">
+    <attribute name="ppds_key" />
+    <filter type="or">
+      <condition attribute="ppds_num" operator="eq" value="5" />
+      <filter type="and">
+        <condition attribute="ppds_num2" operator="eq" value="7" />
+        <filter>
+          <condition attribute="ppds_name" operator="not-null" />
+        </filter>
+      </filter>
+    </filter>
+  </entity>
+</fetch>
+### SELECT ppds_key FROM ppds_sqlp WHERE NOT (ppds_num = ppds_num2 AND ppds_name = 'dup')
+<fetch>
+  <entity name="ppds_sqlp">
+    <attribute name="ppds_key" />
+    <attribute name="ppds_num" />
+    <attribute name="ppds_num2" />
+    <filter type="and">
+      <condition attribute="ppds_name" operator="eq" value="dup" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT ppds_key FROM ppds_sqlp WHERE NOT (ppds_num = ppds_num2 OR ppds_num2 IS NULL)
+<fetch>
+  <entity name="ppds_sqlp">
+    <attribute name="ppds_key" />
+    <attribute name="ppds_num" />
+    <attribute name="ppds_num2" />
+    <filter type="or">
+      <condition attribute="ppds_num2" operator="null" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT ppds_key FROM ppds_sqlp WHERE NOT (ppds_num > 0 OR ppds_num = ppds_num2)
+<fetch>
+  <entity name="ppds_sqlp">
+    <attribute name="ppds_key" />
+    <attribute name="ppds_num" />
+    <attribute name="ppds_num2" />
+    <filter type="or">
+      <condition attribute="ppds_num" operator="gt" value="0" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT ppds_key FROM ppds_sqlp WHERE ppds_num = 5 AND (ppds_num = ppds_num2 OR ppds_name = 'Beta')
+<fetch>
+  <entity name="ppds_sqlp">
+    <attribute name="ppds_key" />
+    <attribute name="ppds_num" />
+    <attribute name="ppds_num2" />
+    <filter type="and">
+      <condition attribute="ppds_num" operator="eq" value="5" />
+      <filter type="or">
+        <condition attribute="ppds_name" operator="eq" value="Beta" />
+      </filter>
+    </filter>
+  </entity>
+</fetch>
+### SELECT ppds_key FROM ppds_sqlp WHERE (ppds_num = ppds_num2 OR ppds_name = 'Beta') OR ppds_key = 36
+<fetch>
+  <entity name="ppds_sqlp">
+    <attribute name="ppds_key" />
+    <attribute name="ppds_num" />
+    <attribute name="ppds_num2" />
+    <filter type="or">
+      <filter type="or">
+        <condition attribute="ppds_name" operator="eq" value="Beta" />
+      </filter>
+      <condition attribute="ppds_key" operator="eq" value="36" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT ppds_key FROM ppds_sqlp WHERE ppds_key > 30 OR (ppds_key < 3 AND ppds_num = ppds_num2)
+<fetch>
+  <entity name="ppds_sqlp">
+    <attribute name="ppds_key" />
+    <attribute name="ppds_num" />
+    <attribute name="ppds_num2" />
+    <filter type="or">
+      <condition attribute="ppds_key" operator="gt" value="30" />
+      <filter type="and">
+        <condition attribute="ppds_key" operator="lt" value="3" />
+      </filter>
+    </filter>
+  </entity>
+</fetch>
+### SELECT ppds_key FROM ppds_sqlp WHERE NOT (ppds_num + 1 = 6)
+<fetch>
+  <entity name="ppds_sqlp">
+    <attribute name="ppds_key" />
+    <attribute name="ppds_num" />
+  </entity>
+</fetch>
+### SELECT accountid FROM account WHERE NOT (statecode = 1) AND modifiedon = createdon
+<fetch>
+  <entity name="account">
+    <attribute name="accountid" />
+    <attribute name="modifiedon" />
+    <attribute name="createdon" />
+    <filter type="and">
+      <filter>
+        <condition attribute="statecode" operator="eq" value="1" />
+      </filter>
+    </filter>
+  </entity>
+</fetch>
+### SELECT accountid FROM account WHERE (NOT (statecode = 1) AND modifiedon = createdon) OR name = 'x'
+<fetch>
+  <entity name="account">
+    <attribute name="accountid" />
+    <attribute name="modifiedon" />
+    <attribute name="createdon" />
+    <filter type="or">
+      <filter type="and">
+        <filter>
+          <condition attribute="statecode" operator="eq" value="1" />
+        </filter>
+      </filter>
+      <condition attribute="name" operator="eq" value="x" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT accountid FROM account WHERE NOT (statecode = 1 AND modifiedon = createdon)
+<fetch>
+  <entity name="account">
+    <attribute name="accountid" />
+    <attribute name="modifiedon" />
+    <attribute name="createdon" />
+    <filter type="and">
+      <condition attribute="statecode" operator="eq" value="1" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT accountid FROM account WHERE modifiedon = createdon AND NOT (statecode = 1 OR statuscode = 2)
+<fetch>
+  <entity name="account">
+    <attribute name="accountid" />
+    <attribute name="modifiedon" />
+    <attribute name="createdon" />
+    <filter type="and">
+      <filter type="or">
+        <condition attribute="statecode" operator="eq" value="1" />
+        <condition attribute="statuscode" operator="eq" value="2" />
+      </filter>
+    </filter>
+  </entity>
+</fetch>
+### SELECT accountid FROM account WHERE NOT (statecode = 1) AND name LIKE 'a%' ESCAPE '!'
+<fetch>
+  <entity name="account">
+    <attribute name="accountid" />
+    <filter type="and">
+      <filter>
+        <condition attribute="statecode" operator="eq" value="1" />
+      </filter>
+      <condition attribute="name" operator="begins-with" value="a" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT accountid FROM account WHERE NOT (statecode = 1) AND revenue + 1 > 5
+<fetch>
+  <entity name="account">
+    <attribute name="accountid" />
+    <attribute name="revenue" />
+    <filter type="and">
+      <filter>
+        <condition attribute="statecode" operator="eq" value="1" />
+      </filter>
+    </filter>
+  </entity>
+</fetch>
+### SELECT accountid FROM account WHERE NOT (statecode = 1) AND UPPER(name) LIKE 'A%'
+<fetch>
+  <entity name="account">
+    <attribute name="accountid" />
+    <filter type="and">
+      <filter>
+        <condition attribute="statecode" operator="eq" value="1" />
+      </filter>
+    </filter>
+  </entity>
+</fetch>
+### SELECT accountid FROM account WHERE NOT (statecode = 1) AND name IN (SELECT fullname FROM contact)
+THROWS IN (SELECT ...) predicates are not supported for FetchXML transpilation.
+### SELECT accountid FROM account WHERE NOT (name IS NULL) OR numberofemployees = revenue
+<fetch>
+  <entity name="account">
+    <attribute name="accountid" />
+    <attribute name="numberofemployees" />
+    <attribute name="revenue" />
+    <filter type="or">
+      <filter>
+        <condition attribute="name" operator="null" />
+      </filter>
+    </filter>
+  </entity>
+</fetch>
+### SELECT accountid FROM account WHERE NOT (statecode = 1)
+<fetch>
+  <entity name="account">
+    <attribute name="accountid" />
+    <filter>
+      <condition attribute="statecode" operator="eq" value="1" />
+    </filter>
+  </entity>
+</fetch>
+### SELECT accountid FROM account WHERE NOT (statecode = 1) AND statuscode = 2
+<fetch>
+  <entity name="account">
+    <attribute name="accountid" />
+    <filter type="and">
+      <filter>
+        <condition attribute="statecode" operator="eq" value="1" />
+      </filter>
+      <condition attribute="statuscode" operator="eq" value="2" />
+    </filter>
+  </entity>
+</fetch>
+""""";
+}

@@ -128,10 +128,14 @@ public sealed class FetchXmlGenerator
         // same rewritten condition. Without a client filter over the rows read (the caller has none, or Dataverse
         // aggregates the rows), a NOT over a condition that cannot be sent exactly is kept and sent as before, and
         // every OR is sent as before (see WherePushdown.KeepsPreviousForm).
+        // When such a WHERE clause holds any condition that cannot be sent exactly, the whole clause is generated as
+        // before (WherePushdown.IsWholeWhereAsBefore).
         _noClientFilter = !ClientEvaluatesUnsentConditions || WherePushdown.IsAggregated(querySpec);
         var where = querySpec.WhereClause?.SearchCondition is { } searchCondition
             ? WherePushdown.PushNotInward(searchCondition, _noClientFilter)
             : null;
+        _previousFormDepth = querySpec.WhereClause?.SearchCondition is { } original
+            && _noClientFilter && WherePushdown.IsWholeWhereAsBefore(original) ? 1 : 0;
 
         // Emit columns needed for expression conditions (client-side evaluation)
         EmitExpressionConditionColumns(where, lines);

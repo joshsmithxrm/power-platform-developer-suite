@@ -43,6 +43,23 @@ internal static class WherePushdown
     /// </param>
     public static BooleanExpression PushNotInward(BooleanExpression condition, bool noClientFilter = false)
     {
+        if (noClientFilter && IsWholeWhereAsBefore(condition))
+            return condition;
+
+        return PushNotInwardCore(condition, noClientFilter);
+    }
+
+    /// <summary>
+    /// True when a WHERE clause run without a client-side filter is generated exactly as before the NOT rewrite: some
+    /// condition in it, anywhere, cannot be sent exactly (it is dropped or narrowed). Pushing a NOT down beside such a
+    /// condition could select rows that neither the previous form nor T-SQL selects (for example
+    /// <c>NOT (a = 1) AND b = c</c>, where <c>b = c</c> is dropped). Only a WHERE clause that is sent exactly as a whole
+    /// gets the NOT rewrite.
+    /// </summary>
+    public static bool IsWholeWhereAsBefore(BooleanExpression where) => !IsSentExactly(where);
+
+    private static BooleanExpression PushNotInwardCore(BooleanExpression condition, bool noClientFilter)
+    {
         switch (condition)
         {
             case BooleanNotExpression not:
@@ -50,14 +67,14 @@ internal static class WherePushdown
 
             case BooleanParenthesisExpression paren:
             {
-                var inner = PushNotInward(paren.Expression, noClientFilter);
+                var inner = PushNotInwardCore(paren.Expression, noClientFilter);
                 return ReferenceEquals(inner, paren.Expression) ? paren : Paren(inner);
             }
 
             case BooleanBinaryExpression binary:
             {
-                var first = PushNotInward(binary.FirstExpression, noClientFilter);
-                var second = PushNotInward(binary.SecondExpression, noClientFilter);
+                var first = PushNotInwardCore(binary.FirstExpression, noClientFilter);
+                var second = PushNotInwardCore(binary.SecondExpression, noClientFilter);
                 return ReferenceEquals(first, binary.FirstExpression) && ReferenceEquals(second, binary.SecondExpression)
                     ? binary
                     : Binary(binary.BinaryExpressionType, first, second);
@@ -81,7 +98,7 @@ internal static class WherePushdown
 
             case BooleanNotExpression not:
                 // NOT (NOT x) is true exactly where x is true.
-                return PushNotInward(not.Expression, noClientFilter);
+                return PushNotInwardCore(not.Expression, noClientFilter);
 
             case BooleanBinaryExpression binary:
             {
@@ -284,7 +301,7 @@ internal static class WherePushdown
     }
 
     private static BooleanNotExpression Residual(BooleanExpression leaf, bool noClientFilter)
-        => new() { Expression = PushNotInward(leaf, noClientFilter) };
+        => new() { Expression = PushNotInwardCore(leaf, noClientFilter) };
 
     private static BooleanParenthesisExpression Paren(BooleanExpression inner)
         => inner as BooleanParenthesisExpression ?? new BooleanParenthesisExpression { Expression = inner };
@@ -434,7 +451,9 @@ internal static class WherePushdown
         if (IsExpressionComparison(where)) return where;
 
         if (where is BooleanNotExpression not)
-            return !KeepsPreviousForm(not, noClientFilter) || ContainsExpressionComparison(not.Expression) ? where : null;
+            return (!noClientFilter && !KeepsPreviousForm(not, noClientFilter: false)) || ContainsExpressionComparison(not.Expression)
+                ? where
+                : null;
 
         if (where is BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.And } andExpr)
         {

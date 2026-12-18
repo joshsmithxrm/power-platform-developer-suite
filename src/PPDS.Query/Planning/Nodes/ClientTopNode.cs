@@ -14,8 +14,9 @@ namespace PPDS.Query.Planning.Nodes;
 /// <remarks>
 /// When the limit stops the read, the query's paging continuation is not reported: the read stopped inside a page,
 /// after rows the filter rejected, so no Dataverse continuation resumes after the last row returned.
-/// For the query's own TOP the result is then complete. For a caller's row cap, more rows may match, so
-/// <see cref="QueryPlanStatistics.LastMoreRecords"/> is set.
+/// For the query's own TOP the result is then complete. For a caller's row cap, one more row is read through the filter:
+/// <see cref="QueryPlanStatistics.LastMoreRecords"/> is set only when it exists (that read may continue to the end of the
+/// data when no further row matches).
 /// </remarks>
 public sealed class ClientTopNode : IQueryPlanNode
 {
@@ -57,32 +58,51 @@ public sealed class ClientTopNode : IQueryPlanNode
     {
         if (Limit == 0)
         {
-            ReportLimitReached(context);
+            ReportLimitReached(context, moreMatch: !IsQueryTop);
             yield break;
         }
 
+        // The last row is held back until the input is closed: closing it stops any read-ahead below (prefetch), so
+        // nothing below writes paging state after this node has reported its own.
         var taken = 0;
-        await foreach (var row in Input.ExecuteAsync(context, cancellationToken))
+        QueryRow? last = null;
+        var limitReached = false;
+        var moreMatch = false;
+        await using (var input = Input.ExecuteAsync(context, cancellationToken).GetAsyncEnumerator(cancellationToken))
         {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            taken++;
-            if (taken == Limit)
+            while (await input.MoveNextAsync().ConfigureAwait(false))
             {
-                // No further row is read once this one is returned: report the paging state now.
-                ReportLimitReached(context);
-                yield return row;
-                yield break;
-            }
+                cancellationToken.ThrowIfCancellationRequested();
 
-            yield return row;
+                if (taken + 1 < Limit)
+                {
+                    taken++;
+                    yield return input.Current;
+                    continue;
+                }
+
+                last = input.Current;
+                limitReached = true;
+
+                // A caller's cap does not complete the query: more rows are reported only when one more row is known to
+                // match (the filter below accepted it), because no continuation can resume after the last row returned.
+                if (!IsQueryTop)
+                    moreMatch = await input.MoveNextAsync().ConfigureAwait(false);
+                break;
+            }
         }
+
+        if (!limitReached)
+            yield break;
+
+        ReportLimitReached(context, moreMatch);
+        yield return last!;
     }
 
-    private void ReportLimitReached(QueryPlanContext context)
+    private static void ReportLimitReached(QueryPlanContext context, bool moreMatch)
     {
         if (context.Statistics.SuppressPagingMetadata) return;
-        context.Statistics.LastMoreRecords = !IsQueryTop;
+        context.Statistics.LastMoreRecords = moreMatch;
         context.Statistics.LastPagingCookie = null;
     }
 }

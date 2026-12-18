@@ -345,17 +345,67 @@ public class FetchXmlGeneratorTests
         GenerateFetchXml(sql).ReplaceLineEndings("\n").Should().Be(previousFetchXml);
     }
 
+    /// <summary>
+    /// Without a client filter, a WHERE clause that holds any condition the generator cannot send exactly is generated
+    /// byte for byte as the previous release generated it, including a NOT that could be sent on its own (review 2 M1:
+    /// <c>NOT (statecode = 1) AND modifiedon = createdon</c> must not become <c>statecode ne 1</c> while the comparison is
+    /// dropped). Checked over every statement in <see cref="PreviousGeneratorOutput"/>.
+    /// </summary>
     [Fact]
-    public void Generate_FullySendableNot_NextToAnUnsendableNot_ByDefault_PushesOnlyTheSendableOne()
+    public void Generate_ByDefault_AnyUnsendableConditionInTheWhere_GeneratesTheWholeWhereAsBefore()
     {
-        var fetchXml = GenerateFetchXml(
-            "SELECT ppds_key FROM ppds_sqlp WHERE NOT (ppds_num = 5) AND NOT (ppds_num = ppds_num2 OR ppds_name = 'x')");
+        var entries = PreviousGeneratorOutput.Text.ReplaceLineEndings("\n")
+            .Split("### ", StringSplitOptions.RemoveEmptyEntries)
+            .Select(e => (Sql: e[..e.IndexOf('\n')], Previous: e[(e.IndexOf('\n') + 1)..].TrimEnd('\n')))
+            .ToList();
+        entries.Should().HaveCountGreaterThan(80);
 
-        fetchXml.Should().Contain("<condition attribute=\"ppds_num\" operator=\"ne\" value=\"5\" />");
-        fetchXml.Should().Contain("<condition attribute=\"ppds_num\" operator=\"not-null\" />");
-        // The second NOT is sent as before: its inner OR without the comparison it cannot send.
-        fetchXml.Should().Contain("<condition attribute=\"ppds_name\" operator=\"eq\" value=\"x\" />");
-        fetchXml.Should().NotContain("<condition attribute=\"ppds_name\" operator=\"not-null\" />");
+        var asBefore = 0;
+        var pushed = 0;
+        foreach (var (sql, previous) in entries)
+        {
+            var select = (SelectStatement)_parser.ParseStatement(sql);
+            var where = ((QuerySpecification)select.QueryExpression).WhereClause!.SearchCondition;
+            string now;
+            try { now = GenerateFetchXml(sql).ReplaceLineEndings("\n"); }
+            catch (Exception ex) { now = "THROWS " + ex.Message; }
+
+            if (WherePushdown.IsWholeWhereAsBefore(where))
+            {
+                asBefore++;
+                now.Should().Be(previous, $"the WHERE of \"{sql}\" holds a condition that cannot be sent exactly");
+            }
+            else
+            {
+                pushed++;
+                if (now != previous)
+                    sql.Should().Contain("NOT", $"only a NOT rewrite may change \"{sql}\"");
+            }
+        }
+
+        asBefore.Should().BeGreaterThan(30);
+        pushed.Should().BeGreaterThan(30);
+    }
+
+    [Theory]
+    [InlineData("SELECT accountid FROM account WHERE NOT (statecode = 1) AND modifiedon = createdon")]
+    [InlineData("SELECT accountid FROM account WHERE (NOT (statecode = 1) AND modifiedon = createdon) OR name = 'x'")]
+    public void Generate_ByDefault_SendableNotBesideADroppedComparison_IsNotPushedDown(string sql)
+    {
+        var fetchXml = GenerateFetchXml(sql);
+
+        fetchXml.Should().Contain("<condition attribute=\"statecode\" operator=\"eq\" value=\"1\" />"); // as before
+        fetchXml.Should().NotContain("operator=\"ne\"");
+        fetchXml.Should().NotContain("operator=\"not-null\"");
+    }
+
+    [Fact]
+    public void Generate_ByDefault_WhereSentExactly_PushesTheNotDown()
+    {
+        var fetchXml = GenerateFetchXml("SELECT accountid FROM account WHERE NOT (statecode = 1) AND statuscode = 2");
+
+        fetchXml.Should().Contain("<condition attribute=\"statecode\" operator=\"ne\" value=\"1\" />");
+        fetchXml.Should().Contain("<condition attribute=\"statecode\" operator=\"not-null\" />");
     }
 
     [Fact]

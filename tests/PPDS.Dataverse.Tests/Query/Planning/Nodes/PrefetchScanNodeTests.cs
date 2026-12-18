@@ -566,4 +566,55 @@ public class PrefetchScanNodeTests
             Assert.Equal(i, results[i].Values["id"].Value);
         }
     }
+
+    /// <summary>An endless source that records how many rows it produced and whether it was stopped.</summary>
+    private sealed class EndlessSourceNode : IQueryPlanNode
+    {
+        public int Produced;
+        public readonly TaskCompletionSource Stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public string Description => "EndlessSource";
+        public long EstimatedRows => -1;
+        public IReadOnlyList<IQueryPlanNode> Children => Array.Empty<IQueryPlanNode>();
+
+        public async IAsyncEnumerable<QueryRow> ExecuteAsync(
+            QueryPlanContext context,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            try
+            {
+                for (var i = 0; ; i++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    await Task.Yield();
+                    Interlocked.Increment(ref Produced);
+                    yield return MakeRow(i);
+                }
+            }
+            finally
+            {
+                Stopped.TrySetResult();
+            }
+        }
+    }
+
+    [Fact]
+    public async Task ConsumerStopsEarly_TheProducerIsStoppedBeforeTheEnumeratorIsDisposed()
+    {
+        // A row limit above the prefetch stops consuming: the background reader must stop too, so no further page is
+        // requested and nothing below writes paging state afterwards (#2249 review S3).
+        var source = new EndlessSourceNode();
+        var node = new PrefetchScanNode(source, bufferSize: 10);
+
+        await using (var rows = node.ExecuteAsync(CreateContext()).GetAsyncEnumerator())
+        {
+            Assert.True(await rows.MoveNextAsync());
+            Assert.True(await rows.MoveNextAsync());
+        }
+
+        Assert.True(source.Stopped.Task.IsCompleted, "the producer was still running after the consumer stopped");
+        var produced = Volatile.Read(ref source.Produced);
+        await Task.Delay(50);
+        Assert.Equal(produced, Volatile.Read(ref source.Produced));
+    }
 }

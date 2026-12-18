@@ -266,8 +266,9 @@ public sealed partial class ExecutionPlanBuilder
         // Start with scan as root; apply client-side operators on top.
         IQueryPlanNode rootNode = scanNode;
 
-        // Wrap with PrefetchScanNode for page-ahead buffering
-        if (options.EnablePrefetch && !HasAggregatesInQuerySpec(querySpec) && !isCallerPaged)
+        // Wrap with PrefetchScanNode for page-ahead buffering. Not under a row limit applied after the client filter:
+        // reading ahead there would request pages past the last row returned.
+        if (options.EnablePrefetch && !HasAggregatesInQuerySpec(querySpec) && !isCallerPaged && !limitAfterClientFilter)
         {
             rootNode = new PrefetchScanNode(rootNode, options.PrefetchBufferSize);
         }

@@ -255,11 +255,12 @@ public class WherePushdownTests(ITestOutputHelper output)
 
     /// <summary>
     /// A caller's row cap (the extension's default top, <c>--top</c>) over a WHERE filtered client-side returns the first
-    /// rows the predicate is TRUE for. When the cap stops the read, more rows may match: MoreRecords is set, with no
-    /// paging cookie (no Dataverse continuation resumes after the last row returned).
+    /// rows the predicate is TRUE for. No paging cookie is reported when the cap stops the read (no Dataverse continuation
+    /// resumes after the last row returned), and MoreRecords is set only when one more matching row exists.
     /// </summary>
     [Theory]
     [InlineData("W89", 3)]
+    [InlineData("W89", 4)] // exactly the matching rows: nothing more
     [InlineData("W89", 10)]
     [InlineData("N13", 4)]
     [InlineData("W90", 50)]
@@ -274,7 +275,7 @@ public class WherePushdownTests(ITestOutputHelper output)
         })).Result;
 
         Assert.Equal(all.Take(cap).ToList(), result.Records.Select(r => Convert.ToInt32(r["ppds_key"].Value, CultureInfo.InvariantCulture)).ToList());
-        Assert.Equal(cap <= all.Count, result.MoreRecords);
+        Assert.Equal(cap < all.Count, result.MoreRecords);
         Assert.Null(result.PagingCookie);
     }
 
