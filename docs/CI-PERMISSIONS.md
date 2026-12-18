@@ -46,7 +46,7 @@ an update to the test allowlist and this table.
 | Workflow / job | Elevated scope | Purpose |
 | --- | --- | --- |
 | `codeql.yml` / `analyze` | `security-events: write` | Upload CodeQL results; retain its existing read scopes. |
-| `dependabot-label.yml` / `label-major-updates` | `issues: write`, `pull-requests: write` | Apply labels to Dependabot PRs using trusted base automation. |
+| `dependabot-label.yml` / `label-major-updates` | `issues: write`, `pull-requests: write` | Reconcile the evaluation label on open, same-repository Dependabot PRs using scheduled default-branch code. |
 | `docs-release.yml` / `release` | `contents: write`, `pull-requests: write` | Push the primary repository's baseline rollover branch and create its PR. |
 | `publish-nuget.yml` / `publish` | `id-token: write` | Proposed trusted publishing for canonical repository component-tag pushes; activation requires the reviewed NuGet policy and confirmed individual creator configuration. |
 | `milestone-release-check.yml` / `check-milestone-completion` | `issues: write` | Maintain release-tracking issues. |

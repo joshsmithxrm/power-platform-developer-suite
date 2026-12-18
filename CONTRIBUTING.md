@@ -62,6 +62,18 @@ as a separate remote. Even `shell root` requires that exact origin and a
 tracked `PPDS.sln` in the main checkout. This does not constrain your
 host checkout.
 
+### Worktree dashboard
+
+The optional `dev` shortcut shows local Git status for checkouts under
+`.worktrees`. Use Tab to complete a checkout name or `dev status <name>`
+for details. Ahead and behind counts use each checkout’s local tracking ref
+for `origin/main` or, if absent, `origin/master`. A question mark means
+the comparison is unavailable. The dashboard no longer
+reads personal workflow files or reports pipeline and PR state. The
+`dev pr` shortcut and `scripts/workflow-state.py` have been retired.
+To inspect a pull request, run `gh pr view --web` in its worktree or use GitHub.
+Existing ignored `.workflow` files stay local and are left untouched.
+
 ### Working with existing container changes
 
 Use the direct launcher in the updated checkout. A previously loaded
