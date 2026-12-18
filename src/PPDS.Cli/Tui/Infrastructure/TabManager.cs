@@ -55,33 +55,56 @@ internal sealed class TabManager : ITuiStateCapture<TabManagerState>, IDisposabl
     }
 
     /// <summary>
-    /// Updates the profile and environment of the tab at the given index.
-    /// Used when the user switches profile within a tab.
+    /// Adds a tab for the screen and makes it active. The tab shows the screen's own environment, profile and the
+    /// identity of that profile (#1824); a screen that is not a <see cref="TuiScreenBase"/> shows the session's.
+    /// Every way of opening a tab goes through here.
     /// </summary>
-    public void UpdateTabProfile(
-        int index,
-        string? profileName,
-        string? profileIdentity,
-        string? environmentUrl,
-        string? environmentDisplayName)
+    public void AddScreen(ITuiScreen screen, InteractiveSession session)
     {
-        if (index < 0 || index >= _tabs.Count) return;
+        ArgumentNullException.ThrowIfNull(screen);
+        ArgumentNullException.ThrowIfNull(session);
 
-        var tab = _tabs[index];
-        var envType = _themeService.DetectEnvironmentType(environmentUrl);
-        var envColor = _themeService.GetResolvedColor(environmentUrl);
-        _tabs[index] = tab with
+        if (screen is TuiScreenBase screenBase)
         {
-            ProfileName = profileName,
-            ProfileIdentity = profileIdentity,
-            EnvironmentUrl = environmentUrl,
-            EnvironmentDisplayName = environmentDisplayName,
-            EnvironmentType = envType,
-            EnvironmentColor = envColor
-        };
-        TabsChanged?.Invoke();
-        if (index == _activeIndex)
-            ActiveTabChanged?.Invoke();
+            AddTab(
+                screen,
+                screenBase.EnvironmentUrl,
+                screenBase.EnvironmentDisplayName,
+                screenBase.ProfileName,
+                screenBase.ProfileIdentityDisplay);
+            return;
+        }
+
+        var profile = session.DefaultProfile;
+        AddTab(screen, session.CurrentEnvironmentUrl, session.CurrentEnvironmentDisplayName, profile.Name, profile.IdentityDisplay);
+    }
+
+    /// <summary>
+    /// Shows the active tab's profile, identity and environment in the status bar. The shell calls this whenever the
+    /// active tab changes.
+    /// </summary>
+    public void ShowActiveTabIn(InteractiveSession session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var tab = ActiveTab;
+        if (tab == null)
+            return;
+
+        session.UpdateDisplayedProfile(tab.ProfileName, tab.ProfileIdentity);
+        session.UpdateDisplayedEnvironment(tab.EnvironmentUrl, tab.EnvironmentDisplayName);
+    }
+
+    /// <summary>
+    /// The index of the tab showing the screen, or -1.
+    /// </summary>
+    public int IndexOf(ITuiScreen screen)
+    {
+        for (int i = 0; i < _tabs.Count; i++)
+        {
+            if (ReferenceEquals(_tabs[i].Screen, screen))
+                return i;
+        }
+        return -1;
     }
 
     /// <summary>

@@ -10,6 +10,7 @@ using PPDS.Cli.Services.Settings;
 using PPDS.Cli.Tests.Mocks;
 using PPDS.Cli.Tests.Services.Shared;
 using PPDS.Cli.Tui;
+using PPDS.Cli.Tui.Infrastructure;
 using PPDS.Cli.Tui.Screens;
 using PPDS.Dataverse.Query;
 using Xunit;
@@ -19,7 +20,8 @@ namespace PPDS.Cli.Tests.Tui;
 /// <summary>
 /// Issue #1825: the TUI cached service providers by profile name, so a profile deleted and re-created under the same
 /// name for another account kept the old account's connection pool. Providers are now cached by the profile's sign-in
-/// identity, and a tab is bound to the identity of its first connection. The counting factory records every provider
+/// identity, and a tab is bound to its profile's identity when it is created (a presenter or request made by name
+/// alone, at its first connection). The counting factory records every provider
 /// built; the session's profile store stands for the profile file as this TUI's profile dialogs change it.
 /// </summary>
 /// <remarks>
@@ -189,10 +191,12 @@ public sealed class InteractiveSessionProfileIdentityTests : IDisposable
     }
 
     [Fact]
-    public async Task ScreenBoundToADeletedProfile_ThatWasRecreated_SaysSo_UntilAProfileIsChosenForIt()
+    public async Task ScreenBoundToADeletedProfile_ThatWasRecreated_SaysSo_ChoosingTheProfileOpensANewTabAsTheNewAccount()
     {
         await SeedAsync();
-        using var screen = new StubScreen(_session, Url) { ProfileName = "dev" };
+        using var tabs = new TabManager(new TuiThemeService());
+        var screen = await StubScreen.OpenAsync(_session, Url, "dev");
+        tabs.AddScreen(screen, _session);
         var alices = await screen.ProviderAsync();
 
         await DeleteAndRecreateAsync("dev", "bob@contoso.com");
@@ -201,9 +205,25 @@ public sealed class InteractiveSessionProfileIdentityTests : IDisposable
         Assert.Equal(ErrorCodes.Auth.ProfileNotFound, refused.ErrorCode);
         Assert.Equal(1, NamedCreations);
 
-        // Choosing the profile for the tab again (the status bar's profile selector) is the user asking for it.
-        screen.ProfileName = "dev";
-        Assert.NotSame(alices, await screen.ProviderAsync());
+        // Choosing "dev" again in the profile selector does not activate the tab bound to the deleted account: it
+        // signs in as another account, so a new tab opens for the new one (#1824). That is the user asking for it.
+        var dev = (await _session.GetProfileService().GetProfilesAsync()).Single(p => p.Name == "dev");
+        StubScreen? opened = null;
+        var action = await ProfileSwitchFlow.RunAsync(
+            _session,
+            tabs,
+            dev,
+            run => run(),
+            (chosen, tabProfile) =>
+            {
+                opened = new StubScreen(_session, chosen.EnvironmentUrl!, tabProfile);
+                tabs.AddScreen(opened, _session);
+            },
+            _ => { });
+
+        Assert.Equal(ProfileSwitchAction.OpenTab, action);
+        Assert.NotNull(opened);
+        Assert.NotSame(alices, await opened!.ProviderAsync());
         Assert.Equal(2, NamedCreations);
     }
 
@@ -425,7 +445,7 @@ public sealed class InteractiveSessionProfileIdentityTests : IDisposable
     public async Task EnvironmentDetailsDialog_ForATabWhoseProfileWasReplaced_IsRefused_NotShownAsTheNewAccount()
     {
         await SeedAsync();
-        using var screen = new StubScreen(_session, Url) { ProfileName = "dev" };
+        using var screen = await StubScreen.OpenAsync(_session, Url, "dev");
         await screen.ProviderAsync();
         await DeleteAndRecreateAsync("dev", "bob@contoso.com");
 
@@ -476,10 +496,14 @@ public sealed class InteractiveSessionProfileIdentityTests : IDisposable
     /// <summary>A screen, as every non-SQL tab gets its provider through <see cref="TuiScreenBase"/>.</summary>
     private sealed class StubScreen : TuiScreenBase
     {
-        public StubScreen(InteractiveSession session, string environmentUrl)
-            : base(session, environmentUrl)
+        public StubScreen(InteractiveSession session, string environmentUrl, TabProfile profile)
+            : base(session, environmentUrl, profile)
         {
         }
+
+        /// <summary>A tab opened for the profile as it is now, as the shell opens one.</summary>
+        public static async Task<StubScreen> OpenAsync(InteractiveSession session, string environmentUrl, string profileName) =>
+            new(session, environmentUrl, await session.GetTabProfileAsync(profileName, CancellationToken.None));
 
         public override string Title => "Stub";
 
