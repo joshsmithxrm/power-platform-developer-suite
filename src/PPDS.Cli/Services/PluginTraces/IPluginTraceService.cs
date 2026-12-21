@@ -78,9 +78,12 @@ public interface IPluginTraceService
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Deletes plugin traces matching the filter criteria.
+    /// Deletes plugin traces matching the filter criteria. A filter that adds no condition that can
+    /// restrict which traces match (no value, only empty, whitespace or wildcard text, an end date at or
+    /// near now) is refused with a <see cref="PPDS.Cli.Infrastructure.Errors.PpdsValidationException"/> before anything is read;
+    /// deleting every trace is <see cref="DeleteAllAsync"/>. See <see cref="PluginTraceDeleteFilter"/>.
     /// </summary>
-    /// <param name="filter">Filter criteria for traces to delete.</param>
+    /// <param name="filter">Filter criteria for traces to delete; its dates must be UTC.</param>
     /// <param name="progress">Progress callback reporting count of deleted traces.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Count of deleted traces.</returns>
