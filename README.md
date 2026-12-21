@@ -43,7 +43,7 @@ A successful read returns up to one account visible to your identity. In VS Code
 
 ## Related projects
 
-[CI/CD templates](https://github.com/joshsmithxrm/ppds-alm) · [Reference implementation](https://github.com/joshsmithxrm/ppds-demo) · [PowerShell tooling](https://github.com/joshsmithxrm/ppds-tools) · [Release history](docs/whats-new-v1.md)
+[CI/CD templates](https://github.com/joshsmithxrm/ppds-alm) · [Reference implementation](https://github.com/joshsmithxrm/ppds-demo) · [Move from PPDS.Tools to the CLI](website/docs/guides/migrate-from-ppds-tools.md) · [Release history](docs/whats-new-v1.md)
 
 ## Contributing
 
