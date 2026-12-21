@@ -1,7 +1,7 @@
 {
   "name": "power-platform-developer-suite",
   "displayName": "Power Platform Developer Suite",
-  "description": "Power Platform and Dataverse developer suite for VS Code — SQL/FetchXML notebooks, plugin registration, metadata browsing, bundled ppds CLI, and an MCP server for AI agents.",
+  "description": "Query Dataverse and inspect Power Platform plug-in traces in VS Code. Includes the PPDS CLI daemon and works with PPDS MCP for AI agents.",
   "version": "1.8.0",
   "publisher": "JoshSmithXRM",
   "preview": false,
@@ -697,7 +697,7 @@
   "bugs": {
     "url": "https://github.com/joshsmithxrm/power-platform-developer-suite/issues"
   },
-  "homepage": "https://github.com/joshsmithxrm/power-platform-developer-suite#readme",
+  "homepage": "https://joshsmithxrm.github.io/ppds-docs/",
   "license": "MIT",
   "icon": "images/icon.png"
 }

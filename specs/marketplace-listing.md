@@ -98,14 +98,14 @@ The marketplace listing is the public-facing narrative for PPDS on the VS Code M
 
 ### Core Requirements
 
-1. The extension README MUST open with a hero sentence naming (a) the platform, (b) the extension's role as one surface, (c) the bundled `ppds` CLI daemon, (d) the MCP/AI integration.
+1. Introduce PPDS for VS Code in selectable text with a Dataverse notebook task. Link the docs homepage near the opening and use the same URL in the manifest homepage field.
 2. The extension README MUST declare the extension as self-contained — no separately installed prerequisite tooling — under a section that appears before Features and after the hero image.
 3. The extension README MUST NOT contain the string "PPDS CLI installed and on your PATH" or any equivalent phrasing that implies a separate CLI install is required by the end user.
 4. The extension README MUST list all nine v1.0 panels in a single uniform grid: Data Explorer, Solutions, Plugin Traces, Metadata Browser, Connection References, Environment Variables, Web Resources, Import Jobs, Plugin Registration.
 5. The extension README MUST include a dedicated "The `ppds` CLI" section explaining the extension delegates to the CLI daemon.
 6. The extension README MUST include a dedicated AI section covering the MCP server and CLI scriptability.
 7. The extension README MUST include a "Part of PPDS" signpost linking out to the CLI, MCP, and library install targets — without inlining their install commands.
-8. The extension README target length is 900–1200 words (verified at publish time).
+8. The extension README length is at most 1200 words, with no minimum.
 9. All image references in the extension README MUST use relative paths (`media/<file>.png`). No absolute URLs.
 10. The extension README MUST NOT reference SVG image files in its body (Marketplace rejects SVG for security, except from whitelisted badge providers).
 11. `package.json` `categories` MUST equal `["AI", "Notebooks", "Data Science", "Other"]`. Values outside the VS Code Marketplace enum are forbidden.
@@ -148,106 +148,9 @@ The listing tests in `tests/extension_listing/` check the extension README again
 
 #### Extension Surface
 
-**Extension README (`src/PPDS.Extension/README.md`) section order:**
+Follow the [PPDS brand guide](../docs/BRAND.md) for the shared identity and surface-specific language. Open the extension listing with an editor task and direct docs link, then show the bundled install and first read. Keep reference tables and release details in the documentation. The companion MCP setup is separate from extension installation.
 
-```
-# Power Platform Developer Suite
-
-[badges: version · installs · license · build]
-
-<hero sentence — Option 2>
-![PPDS for VS Code](media/marketplace-overview.png)
-
-## Zero-config install
-Short paragraph: extension is self-contained; ppds CLI bundled per platform
-in the VSIX; no separate install, no .NET runtime required. Only prereq is
-a Dataverse authentication profile (created on first run).
-
-## Features
-
-### SQL and FetchXML Notebooks
-.ppdsnb notebook files. SQL or FetchXML per cell. IntelliSense, syntax
-highlighting, virtual-scrolled results, CSV/JSON export per cell, query
-history.
-
-### Metadata Browser
-![Metadata Browser](media/metadata-browser.png)
-Five-tab entity explorer with global option-set aggregation.
-
-### Plugin Traces
-![Plugin Traces](media/plugin-traces.png)
-Timeline waterfall with trace-level management, filters, age cleanup.
-
-### All nine panels
-Uniform text-only grid (emoji glyphs, not codicons):
-  - Data Explorer
-  - Solutions
-  - Plugin Registration
-  - Connection References
-  - Environment Variables
-  - Web Resources
-  - Import Jobs
-  - Metadata Browser (above)
-  - Plugin Traces (above)
-
-### Profile and environment management
-Sidebar tree, status-bar indicator, color theming.
-
-## The ppds CLI daemon
-Short paragraph (4–6 lines). Extension is a thin UI over ppds serve; every
-capability is also available headlessly. Link to CLI docs.
-
-## AI-ready: MCP + scriptable CLI
-Short paragraph (3–4 lines). PPDS MCP server exposes 20+ Dataverse tools to
-Claude/Copilot/agents. CLI is stdout/stderr-separated and JSON-capable for
-AI coding tools. Link to MCP install.
-
-## Quick Start
-1. Install the extension.
-2. Open the PPDS sidebar.
-3. Create an authentication profile.
-4. Select an environment.
-5. Create a notebook and run a query.
-
-## Settings
-2–3 rows: ppds.queryDefaultTop, ppds.autoStartDaemon, ppds.showEnvironmentInStatusBar.
-
-## Part of PPDS — a developer platform
-Bulleted signpost:
-  - ppds CLI — headless automation, CI/CD
-  - ppds-mcp-server — 20+ Dataverse tools for AI assistants
-  - PPDS.* NuGet libraries — embed in .NET apps
-  - ppds-docs — platform documentation
-
-## Support
-Report issues · Docs · Known limitations (CHANGELOG)
-
-## License
-MIT
-```
-
-**Hero sentence (frozen verbatim):**
-
-> **Power Platform Developer Suite (PPDS)** is a developer platform for Microsoft Power Platform and Dataverse. This extension puts SQL/FetchXML notebooks, plugin registration, metadata browsing, and 7 other panels into VS Code — self-contained, with the `ppds` CLI daemon bundled — and an MCP server that makes your environments queryable by AI agents.
-
-**Badges (4 only):**
-
-- Marketplace version: `https://img.shields.io/visual-studio-marketplace/v/JoshSmithXRM.power-platform-developer-suite`
-- Installs: `https://img.shields.io/visual-studio-marketplace/i/JoshSmithXRM.power-platform-developer-suite`
-- License: `https://img.shields.io/github/license/joshsmithxrm/power-platform-developer-suite`
-- Build: GitHub Actions status badge for the `build.yml` workflow
-
-Skip rating (0 reviews), sponsors, stars for v1. Revisit at v1.1 once the numbers exist.
-
-**Repo README (`/README.md`) cleanup scope:**
-
-- Tighten the hero sentence to align platform framing with the extension README's positioning (without duplicating extension-specific content).
-- Add a Marketplace-install link badge near the top of the repo README.
-- Audit the badge row: keep Build, License, .NET; consider dropping Codecov and "PRs Welcome" for signal-to-noise.
-- Consolidate the duplicate "CLI Commands" table (currently at `/README.md:127-139`) with the CLI section above it.
-- Remove any references to deferred items (logo, publisher verification) as if they ship in v1.
-- Keep per-library sections (PPDS.Plugins, PPDS.Dataverse, PPDS.Migration, PPDS.Query) as-is — updating their sample code belongs to each library's own spec, not this one.
-
+The repository introduction describes the toolkit and links to the extension, docs and agent setup. Keep build status and license on GitHub. Use plain-text navigation links on Marketplace, where installs, ratings and versions are already visible.
 **Boundary rule — extension README vs repo README:**
 
 | Content | Extension README | Repo README |
@@ -310,14 +213,14 @@ Scripts under `tests/extension_listing/` verify AC-01 through AC-29. AC-30 requi
 
 | ID | Criterion | Test | Status |
 |----|-----------|------|--------|
-| AC-01 | After normalizing `src/PPDS.Extension/README.md` (collapse whitespace, strip Markdown image/badge syntax), the canonical hero sentence appears as a contiguous substring within the first 10 non-empty content lines (excluding the H1 title and badge row). Hero text frozen in Surface-Specific Behavior → Extension Surface → Hero. | `tests/extension_listing/test_readme_hero.py` | ✅ |
+| AC-01 | The introduction names PPDS, VS Code and a Dataverse notebook task in plain text and links the public docs homepage. | `tests/extension_listing/test_readme_hero.py` | ✅ |
 | AC-02 | `src/PPDS.Extension/README.md` contains a `## Zero-config install` H2 header. That header's byte offset is greater than the byte offset of the hero image reference and less than the byte offset of the `## Features` H2 header. | `tests/extension_listing/test_readme_sections.py` | ✅ |
 | AC-03 | `src/PPDS.Extension/README.md` does NOT contain any of the following substrings (case-insensitive): "PPDS CLI installed", "CLI installed and on your PATH", "install the ppds CLI first", "prerequisite: PPDS CLI". | `tests/extension_listing/test_readme_forbidden_phrases.py` | ✅ |
 | AC-04 | `src/PPDS.Extension/README.md` contains all nine v1.0 panel labels (case-insensitive substring): "Data Explorer", "Solutions", "Plugin Traces", "Metadata Browser", "Connection References", "Environment Variables", "Web Resources", "Import Jobs", "Plugin Registration". All nine appear within a single contiguous section bounded by `## Features` and the next `## ` H2. | `tests/extension_listing/test_readme_panel_grid.py` | ✅ |
 | AC-05 | `src/PPDS.Extension/README.md` contains an H2 header whose text (case-insensitive, after collapsing backticks) contains "ppds cli". | `tests/extension_listing/test_readme_sections.py` | ✅ |
 | AC-06 | `src/PPDS.Extension/README.md` contains an H2 header whose text (case-insensitive) contains both "AI" and "MCP". | `tests/extension_listing/test_readme_sections.py` | ✅ |
 | AC-07 | `src/PPDS.Extension/README.md` contains an H2 header with text "Part of PPDS" (or "Part of the PPDS platform") followed by an unordered list of ≥ 3 items mentioning each of: "CLI", "MCP", "NuGet". | `tests/extension_listing/test_readme_sections.py` | ✅ |
-| AC-08 | Word count of `src/PPDS.Extension/README.md` (Markdown rendered to plain text, headers and list markers stripped, code blocks excluded) is in `[900, 1200]` inclusive. | `tests/extension_listing/test_readme_length.py` | ✅ |
+| AC-08 | Word count of `src/PPDS.Extension/README.md` (Markdown rendered to plain text, headers and list markers stripped, code blocks excluded) is at most 1200. | `tests/extension_listing/test_readme_length.py` | ✅ |
 | AC-09 | Every image reference in `src/PPDS.Extension/README.md` body (Markdown `![…](…)` and `<img src="…">`) uses a path starting with `media/`. No image URL starts with `http://` or `https://`. | `tests/extension_listing/test_readme_image_refs.py` | ✅ |
 | AC-10 | No image reference in `src/PPDS.Extension/README.md` body has a `.svg` extension. Scope is README body only; `package.json` `icon` references and activity-bar SVG registrations are out of scope. | `tests/extension_listing/test_readme_image_refs.py` | ✅ |
 | AC-11 | `src/PPDS.Extension/package.json` `categories` equals `["AI", "Notebooks", "Data Science", "Other"]` (order-sensitive equality). | `tests/extension_listing/test_package_json.py` | ✅ |
