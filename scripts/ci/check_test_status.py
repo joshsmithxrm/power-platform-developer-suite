@@ -24,11 +24,20 @@ def failures(needs: dict) -> list[str]:
             errors.append(f"{job}: required suite did not succeed ({result})")
         elif selected == "false" and result not in ("skipped", "success"):
             errors.append(f"{job}: unexpected result for an unneeded suite ({result})")
+    if outputs.get("instructions_only") == "true":
+        for flag, job in SUITES:
+            print(f"{job}: {needs.get(job, {}).get('result', 'missing')} "
+                  f"(root instruction PR; suite selected={outputs.get(flag)})")
+        print(f"instruction-policy: {needs.get('instruction-policy', {}).get('result', 'missing')} "
+              "(checks the changed project instructions)")
+        if outputs.get("python") != "false" or needs.get("instruction-policy", {}).get("result") != "success":
+            errors.append("Instruction-only PR requires successful instruction-policy verification")
+        return errors
     return errors + python_errors(outputs, needs.get("python-tests", {}))
 
 
 def python_errors(outputs: dict, python: dict) -> list[str]:
-    """Every run selects the Python suite, which must prove that it ran exactly what was selected, not
+    """Outside the instruction pilot the Python suite must prove that it ran exactly what was selected, not
     only that it is green. Only its bulk tests can be left out."""
     if outputs.get("python") != "true":
         return [f"python-tests: every run needs this suite, but it is not selected ({outputs.get('python')!r})"]

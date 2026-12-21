@@ -8,7 +8,7 @@
 
 The Test workflow reports its aggregate on every PR to `main` or `develop`. Its change
 classifier decides whether the .NET, single-file extraction and candidate VSIX
-suites are needed. The Python regression suite is needed on every run, also for a
+suites are needed. Outside the root instruction PR pilot, the Python regression suite is needed on every run, also for a
 file that no path filter names, such as the root `CHANGELOG.md`; only its bulk
 tests (below) can be left out. Python tests run through one reusable workflow,
 which also has one Windows job for the few tests that need real PowerShell 7 and the Windows SDK `sn.exe`; that job installs the pinned SDK and
@@ -18,6 +18,18 @@ classification fails closed.
 
 Repository protection must require the aggregate for it to block merges. Workflow
 code does not itself configure repository protection.
+
+## Root instruction PR pilot
+
+On PRs to `develop` that only add or edit the two regular root instruction files
+(`AGENTS.md`, `CLAUDE.md`), Test substitutes the instruction-policy tests for
+the Python shards. They verify the policy references and Claude import. Test
+requires the policy job to succeed. Build keeps its required dependency review.
+CodeQL uses the same base-owned diff proof to skip the two language scans.
+Mixed or unproven changes containing these paths run full checks. Landed pushes
+also run full checks. Compare each of the first five eligible PRs with its
+landed results; revert the pilot on a failure attributable to a skipped job.
+The pilot is the exception to the Python shard contract below.
 
 ## Python shards
 

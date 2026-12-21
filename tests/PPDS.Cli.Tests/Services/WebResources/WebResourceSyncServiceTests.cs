@@ -1,6 +1,9 @@
+using System.Text;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 using PPDS.Cli.Infrastructure;
+using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.WebResources;
 using PPDS.Dataverse.Models;
 using PPDS.Tests.Shared;
@@ -74,6 +77,42 @@ public class WebResourceSyncServiceTests : IDisposable
         tracking.EnvironmentUrl.Should().Be("https://org.crm.dynamics.com");
         tracking.Solution.Should().Be("core");
         tracking.Resources.Should().ContainKey("new_/scripts/app.js");
+    }
+
+    /// <summary>
+    /// #2084: with any service implementation, a text resource returned without content is a pull error (exit 1),
+    /// not a "no content" skip or an empty file; the local file and its tracking entry stay as they were.
+    /// </summary>
+    [Fact]
+    public async Task Pull_TextResourceReturnedWithoutContent_IsAnError_AndOverwritesNothing()
+    {
+        const string name = "new_/scripts/app.js";
+        _fake.AddText(name, "alert(1);");
+        (await _service.PullAsync(PullOpts(), null)).Pulled.Should().ContainSingle();
+        var localFile = Path.Combine(_folder, "new_", "scripts", "app.js");
+        var trackedBefore = (await WebResourceTrackingFile.ReadAsync(_folder))!.Resources[name];
+
+        _fake.UpdateText(name, null!);
+        var result = await _service.PullAsync(PullOpts(force: true), null);
+
+        result.Errors.Should().ContainSingle(e => e.Name == name && e.Error.Contains("without its content"));
+        result.Skipped.Should().BeEmpty();
+        result.Pulled.Should().BeEmpty();
+        (await File.ReadAllTextAsync(localFile)).Should().Be("alert(1);");
+        (await WebResourceTrackingFile.ReadAsync(_folder))!.Resources[name].Should().Be(trackedBefore);
+    }
+
+    /// <summary>#2084: valid empty text is pulled as an empty file.</summary>
+    [Fact]
+    public async Task Pull_EmptyTextResource_IsPulledAsAnEmptyFile()
+    {
+        _fake.AddText("new_/scripts/empty.js", string.Empty);
+
+        var result = await _service.PullAsync(PullOpts(), null);
+
+        result.Errors.Should().BeEmpty();
+        result.Pulled.Should().ContainSingle(p => p.Name == "new_/scripts/empty.js");
+        (await File.ReadAllTextAsync(Path.Combine(_folder, "new_", "scripts", "empty.js"))).Should().BeEmpty();
     }
 
     /// <summary>AC-WR-37: strip-prefix removes publisher prefix from local paths.</summary>
@@ -436,7 +475,8 @@ public class WebResourceSyncServiceTests : IDisposable
         await act.Should().ThrowAsync<PPDS.Cli.Infrastructure.Errors.PpdsException>()
             .Where(ex => ex.ErrorCode == PPDS.Cli.Infrastructure.Errors.ErrorCodes.Connection.InvalidEnvironmentUrl
                 && ex.Message.Contains("the tracking file does not record the environment the folder was pulled from")
-                && ex.Message.Contains("Pull the folder again from the environment you mean to push to")
+                && ex.Message.Contains("Pull into a new folder from the environment you mean to push to")
+                && !ex.Message.Contains("Pull the folder again")
                 && !ex.Message.Contains("Connect to the environment the folder was pulled from")
                 && !ex.Message.Contains("''")
                 && ex.Message.Contains("--allow-other-environment")
@@ -556,6 +596,622 @@ public class WebResourceSyncServiceTests : IDisposable
 
         await act.Should().ThrowAsync<OperationCanceledException>();
     }
+
+    // ─── Pull into a folder tracked for another environment ─────────────────────
+
+    private const string App = "new_/scripts/app.js";
+    private const string EnvA = "https://org-a.crm.dynamics.com";
+    private const string EnvB = "https://org-b.crm.dynamics.com";
+
+    private string AppPath => Path.Combine(_folder, "new_", "scripts", "app.js");
+    private string TrackingPath => Path.Combine(_folder, WebResourceTrackingFile.TrackingFileRelativePath);
+
+    private async Task<TrackedResource> TrackedAppAsync() => (await WebResourceTrackingFile.ReadAsync(_folder))!.Resources[App];
+
+    private static PpdsException Unavailable() => new(ErrorCodes.External.ServiceUnavailable, "Dataverse is unavailable.");
+
+    private static string HashOf(byte[] bytes) => WebResourceTrackingFile.ComputeHash(bytes);
+
+    private static string HashOf(string text) => WebResourceTrackingFile.ComputeHash(Encoding.UTF8.GetBytes(text));
+
+    [Theory]
+    [InlineData(false, null, null)]   // full pull
+    [InlineData(false, "app", null)]  // filtered by name
+    [InlineData(false, null, 3)]      // filtered by type
+    [InlineData(true, null, null)]    // forced
+    [InlineData(true, "app", 3)]      // forced and filtered
+    public async Task Pull_FolderTrackedForAnotherEnvironment_IsRefused_BeforeAnyServerCall(bool force, string? namePattern, int? type)
+    {
+        _fake.AddText(App, "v1");
+        await _service.PullAsync(PullOpts(envUrl: EnvA), null);
+        await File.WriteAllTextAsync(AppPath, "local edit");
+        _fake.UpdateText(App, "server v2");
+        var trackingBefore = await File.ReadAllBytesAsync(TrackingPath);
+        var lists = _fake.ListCallCount;
+        var reads = _fake.GetContentCallCount;
+
+        var act = () => _service.PullAsync(
+            PullOpts(force: force, namePattern: namePattern, typeCodes: type is { } t ? new[] { t } : null, envUrl: EnvB), null);
+
+        await act.Should().ThrowAsync<PpdsException>()
+            .Where(ex => ex.ErrorCode == ErrorCodes.Connection.InvalidEnvironmentUrl
+                && ex.Message.Contains(EnvA) && ex.Message.Contains(EnvB)
+                && ex.Message.Contains("pull into a new folder"));
+        _fake.ListCallCount.Should().Be(lists);
+        _fake.GetContentCallCount.Should().Be(reads);
+        (await File.ReadAllBytesAsync(TrackingPath)).Should().Equal(trackingBefore);
+        (await File.ReadAllTextAsync(AppPath)).Should().Be("local edit");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Pull_LegacyTrackingWithEntriesButNoEnvironment_IsRefused_BeforeAnyServerCall(bool force)
+    {
+        _fake.AddText(App, "server");
+        Directory.CreateDirectory(Path.GetDirectoryName(AppPath)!);
+        await File.WriteAllTextAsync(AppPath, "legacy");
+        await WebResourceTrackingFile.WriteAsync(_folder, new WebResourceTrackingFile(
+            1, EnvironmentUrl: "", null, false, DateTime.UtcNow,
+            new Dictionary<string, TrackedResource>
+            {
+                [App] = new(_fake.IdOf(App), DateTime.UtcNow, HashOf("legacy"), Path.Combine("new_", "scripts", "app.js"), 3),
+            }));
+        var trackingBefore = await File.ReadAllBytesAsync(TrackingPath);
+
+        var act = () => _service.PullAsync(PullOpts(force: force, envUrl: EnvA), null);
+
+        await act.Should().ThrowAsync<PpdsException>()
+            .Where(ex => ex.ErrorCode == ErrorCodes.Connection.InvalidEnvironmentUrl
+                && ex.Message.Contains("Pull into a new folder") && !ex.Message.Contains("''"));
+        _fake.ListCallCount.Should().Be(0);
+        _fake.GetContentCallCount.Should().Be(0);
+        (await File.ReadAllBytesAsync(TrackingPath)).Should().Equal(trackingBefore);
+        (await File.ReadAllTextAsync(AppPath)).Should().Be("legacy");
+    }
+
+    /// <summary>A folder without a tracking file keeps the existing policy: existing files are skipped, not refused.</summary>
+    [Fact]
+    public async Task Pull_EmptyLegacyTracking_InterruptedAfterWritingFile_RefusesOtherEnvironmentBeforeListing()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(TrackingPath)!);
+        await File.WriteAllTextAsync(TrackingPath, """{"version":1,"resources":{}}""");
+        _fake.AddText(App, "environment A");
+        using var cancellation = new CancellationTokenSource();
+        var progress = new Mock<IOperationProgress>();
+        progress.Setup(p => p.ReportProgress(1, 1, App)).Callback(cancellation.Cancel);
+
+        var first = () => _service.PullAsync(PullOpts(envUrl: EnvA), progress.Object, cancellation.Token);
+        await first.Should().ThrowAsync<OperationCanceledException>();
+        (await File.ReadAllTextAsync(AppPath)).Should().Be("environment A");
+        var interruptedTracking = await File.ReadAllBytesAsync(TrackingPath);
+
+        var otherOrg = new FakeWebResourceService();
+        otherOrg.AddText(App, "environment B");
+        var otherService = new WebResourceSyncService(otherOrg, NullLogger<WebResourceSyncService>.Instance);
+        var second = () => otherService.PullAsync(PullOpts(envUrl: EnvB, force: true), null);
+        await second.Should().ThrowAsync<PpdsException>().Where(ex => ex.ErrorCode == ErrorCodes.Connection.InvalidEnvironmentUrl);
+        otherOrg.ListCallCount.Should().Be(0);
+        otherOrg.GetContentCallCount.Should().Be(0);
+        (await File.ReadAllTextAsync(AppPath)).Should().Be("environment A");
+        (await File.ReadAllBytesAsync(TrackingPath)).Should().Equal(interruptedTracking);
+        var marker = await WebResourceTrackingFile.ReadAsync(_folder);
+        marker!.EnvironmentUrl.Should().Be(EnvA);
+        marker.Resources.Should().BeEmpty();
+
+        var retry = await _service.PullAsync(PullOpts(envUrl: EnvA, force: true), null);
+        retry.Pulled.Should().ContainSingle(r => r.Name == App);
+        (await WebResourceTrackingFile.ReadAsync(_folder))!.Resources.Should().ContainKey(App);
+    }
+
+    [Fact]
+    public async Task Pull_UntrackedFolder_SkipsExistingFiles_AndRecordsTheEnvironment()
+    {
+        _fake.AddText(App, "server");
+        _fake.AddText("new_/scripts/other.js", "other");
+        Directory.CreateDirectory(Path.GetDirectoryName(AppPath)!);
+        await File.WriteAllTextAsync(AppPath, "mine");
+
+        var result = await _service.PullAsync(PullOpts(envUrl: EnvA), null);
+
+        result.Skipped.Should().ContainSingle(s => s.Name == App && s.Reason == "untracked local file exists");
+        result.Pulled.Should().ContainSingle(p => p.Name == "new_/scripts/other.js");
+        (await File.ReadAllTextAsync(AppPath)).Should().Be("mine");
+        (await WebResourceTrackingFile.ReadAsync(_folder))!.EnvironmentUrl.Should().Be(EnvA);
+    }
+
+    [Fact]
+    public async Task Pull_InterruptedFirstPull_RecordsTheEnvironment_SoARetryWorks_AndAnotherEnvironmentIsRefused()
+    {
+        _fake.AddText(App, "v1");
+        _fake.TrackConcurrency = true;
+        _fake.HoldContentUntilInFlight = 2; // one resource: its download waits until the pull is cancelled
+        using var cts = new CancellationTokenSource();
+
+        var pull = _service.PullAsync(PullOpts(envUrl: EnvA), null, cts.Token);
+        await WaitUntilAsync(() => Volatile.Read(ref _fake.GetContentCallCount) > 0, "the first download to start");
+        cts.Cancel();
+        await FluentActions.Awaiting(() => pull).Should().ThrowAsync<OperationCanceledException>();
+
+        var interrupted = await WebResourceTrackingFile.ReadAsync(_folder);
+        interrupted!.EnvironmentUrl.Should().Be(EnvA);
+        interrupted.Resources.Should().BeEmpty();
+        File.Exists(AppPath).Should().BeFalse();
+
+        var other = () => _service.PullAsync(PullOpts(envUrl: EnvB), null);
+        await other.Should().ThrowAsync<PpdsException>()
+            .Where(ex => ex.ErrorCode == ErrorCodes.Connection.InvalidEnvironmentUrl);
+
+        _fake.HoldContentUntilInFlight = 0;
+        var retry = await _service.PullAsync(PullOpts(envUrl: EnvA), null);
+
+        retry.Pulled.Should().ContainSingle(p => p.Name == App);
+        (await TrackedAppAsync()).Hash.Should().Be(HashOf("v1"));
+    }
+
+    // ─── Unconfirmed pushes (pending writes) ─────────────────────────────────────
+
+    /// <summary>Pull v1, replace the file with <paramref name="edited"/>, and push while the read-back fails.</summary>
+    private async Task PushWithFailedReadBackAsync(byte[] edited)
+    {
+        _fake.AddText(App, "v1");
+        await _service.PullAsync(PullOpts(), null);
+        await File.WriteAllBytesAsync(AppPath, edited);
+
+        _fake.ContentReadFault = _ => Unavailable();
+        var result = await _service.PushAsync(PushOpts(), null);
+        _fake.ContentReadFault = null;
+
+        result.Pushed.Should().ContainSingle(p => p.Name == App);
+        result.Errors.Should().ContainSingle(e => e.Name == App && e.Error.Contains("not confirmed"));
+        _fake.UpdateContentCallCount.Should().Be(1);
+    }
+
+    private Task PushWithFailedReadBackAsync(string edited = "v2-local") => PushWithFailedReadBackAsync(Encoding.UTF8.GetBytes(edited));
+
+    [Fact]
+    public async Task Push_ReadBackFails_KeepsThePendingWrite_ThenSendsNothingMore_AndANewEditSendsExactlyOne()
+    {
+        await PushWithFailedReadBackAsync();
+
+        var pending = await TrackedAppAsync();
+        pending.Pending.Should().Be(new PendingWrite(HashOf("v2-local"), HashOf("v2-local")));
+        pending.Hash.Should().Be(HashOf("v1"), "the baseline stays at the last verified state");
+        (await File.ReadAllTextAsync(TrackingPath)).Should().Contain($"\"version\": {WebResourceTrackingFile.PendingWriteVersion}");
+
+        var again = await _service.PushAsync(PushOpts(), null);
+
+        again.Errors.Should().BeEmpty();
+        again.Conflicts.Should().BeEmpty();
+        again.Pushed.Should().BeEmpty();
+        again.Skipped.Should().ContainSingle(s => s.Name == App && s.Reason == "unchanged");
+        _fake.UpdateContentCallCount.Should().Be(1);
+        var reconciled = await TrackedAppAsync();
+        reconciled.Pending.Should().BeNull();
+        reconciled.Hash.Should().Be(HashOf("v2-local"));
+        (await File.ReadAllTextAsync(TrackingPath)).Should().Contain($"\"version\": {WebResourceTrackingFile.CurrentVersion}");
+
+        await File.WriteAllTextAsync(AppPath, "v3-local");
+        var third = await _service.PushAsync(PushOpts(), null);
+
+        third.Pushed.Should().ContainSingle(p => p.Name == App);
+        third.Errors.Should().BeEmpty();
+        _fake.UpdateContentCallCount.Should().Be(2);
+        _fake.GetContent(App).Should().Be("v3-local");
+    }
+
+    [Fact]
+    public async Task Push_PendingWithTheLocalFileRevertedToTheOldBaseline_UploadsIt()
+    {
+        await PushWithFailedReadBackAsync();
+        await File.WriteAllTextAsync(AppPath, "v1");
+
+        var result = await _service.PushAsync(PushOpts(), null);
+
+        result.Pushed.Should().ContainSingle(p => p.Name == App);
+        result.Errors.Should().BeEmpty();
+        _fake.UpdateContentCallCount.Should().Be(2);
+        _fake.GetContent(App).Should().Be("v1");
+        (await TrackedAppAsync()).Should().Match<TrackedResource>(t => t.Pending == null && t.Hash == HashOf("v1"));
+    }
+
+    /// <summary>A byte-order mark is dropped from the text sent, so the file hash and the sent text are compared separately.</summary>
+    [Fact]
+    public async Task Push_PendingBomFile_IsConfirmedAgainstTheSentText_AndNothingIsUploadedAgain()
+    {
+        var bom = Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes("alert('bom');")).ToArray();
+        await PushWithFailedReadBackAsync(bom);
+        _fake.GetContent(App).Should().Be("alert('bom');");
+        (await TrackedAppAsync()).Pending.Should().Be(new PendingWrite(HashOf(bom), HashOf("alert('bom');")));
+
+        var again = await _service.PushAsync(PushOpts(), null);
+
+        again.Errors.Should().BeEmpty();
+        again.Pushed.Should().BeEmpty();
+        _fake.UpdateContentCallCount.Should().Be(1);
+        (await TrackedAppAsync()).Hash.Should().Be(HashOf(bom));
+    }
+
+    /// <summary>Valid empty text is a confirmed upload, not a missing or failed read.</summary>
+    [Fact]
+    public async Task Push_PendingEmptyText_IsConfirmedAsEmptyContent()
+    {
+        await PushWithFailedReadBackAsync(string.Empty);
+        _fake.GetContent(App).Should().BeEmpty();
+
+        var again = await _service.PushAsync(PushOpts(), null);
+
+        again.Errors.Should().BeEmpty();
+        again.Conflicts.Should().BeEmpty();
+        _fake.UpdateContentCallCount.Should().Be(1);
+        (await TrackedAppAsync()).Pending.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Push_PendingWhoseDraftCannotBeRead_UploadsNothing_EvenANewEdit_AndKeepsThePendingWrite(bool overwriteConflicts)
+    {
+        await PushWithFailedReadBackAsync();
+        await File.WriteAllTextAsync(AppPath, "v3-local");
+        var trackingBefore = await File.ReadAllBytesAsync(TrackingPath);
+        _fake.ContentReadFault = _ => Unavailable();
+
+        var result = await _service.PushAsync(PushOpts(overwriteConflicts: overwriteConflicts), null);
+
+        result.Errors.Should().ContainSingle(e => e.Name == App && e.Error.Contains("not confirmed") && e.Error.Contains("Dataverse is unavailable."));
+        result.Pushed.Should().BeEmpty();
+        result.Conflicts.Should().BeEmpty();
+        _fake.UpdateContentCallCount.Should().Be(1);
+        (await File.ReadAllBytesAsync(TrackingPath)).Should().Equal(trackingBefore);
+    }
+
+    /// <summary>Absent, unavailable and empty stay distinct: a draft without content is an error, not empty text or a deletion.</summary>
+    [Fact]
+    public async Task Push_PendingWhoseDraftComesBackWithoutContent_IsAnError()
+    {
+        await PushWithFailedReadBackAsync();
+        _fake.UpdateText(App, null!);
+        var trackingBefore = await File.ReadAllBytesAsync(TrackingPath);
+
+        var result = await _service.PushAsync(PushOpts(overwriteConflicts: true), null);
+
+        result.Errors.Should().ContainSingle(e => e.Name == App && e.Error.Contains("without the content"));
+        result.Conflicts.Should().BeEmpty();
+        result.Pushed.Should().BeEmpty();
+        _fake.UpdateContentCallCount.Should().Be(1);
+        (await File.ReadAllBytesAsync(TrackingPath)).Should().Equal(trackingBefore);
+    }
+
+    [Fact]
+    public async Task Push_PendingResourceGoneFromServer_IsAConflict_EvenWithOverwrite_AndPullKeepsTheEntry()
+    {
+        await PushWithFailedReadBackAsync();
+        _fake.Remove(App);
+
+        var result = await _service.PushAsync(PushOpts(overwriteConflicts: true), null);
+
+        result.Conflicts.Should().ContainSingle(c => c.Name == App && c.ServerModifiedOn == null);
+        result.Pushed.Should().BeEmpty();
+        _fake.UpdateContentCallCount.Should().Be(1);
+
+        await _service.PullAsync(PullOpts(), null);
+        (await TrackedAppAsync()).Pending.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task Push_SomeoneElseWritesBetweenTheUploadAndItsReadBack_IsReported_ThenAConflict_AndPullKeepsTheLocalFile()
+    {
+        _fake.AddText(App, "v1");
+        await _service.PullAsync(PullOpts(), null);
+        await File.WriteAllTextAsync(AppPath, "v2-local");
+        _fake.AfterUpdate = name =>
+        {
+            _fake.AfterUpdate = null;
+            _fake.EditOnServer(name, "someone else", DateTime.UtcNow.AddMinutes(10));
+        };
+
+        var first = await _service.PushAsync(PushOpts(), null);
+
+        first.Errors.Should().ContainSingle(e => e.Name == App && e.Error.Contains("does not hold the text that was sent"));
+        (await TrackedAppAsync()).Pending.Should().NotBeNull();
+
+        var second = await _service.PushAsync(PushOpts(), null);
+
+        second.Conflicts.Should().ContainSingle(c => c.Name == App);
+        second.Pushed.Should().BeEmpty();
+        _fake.UpdateContentCallCount.Should().Be(1);
+        _fake.GetContent(App).Should().Be("someone else");
+
+        // The local file is the only copy of the unconfirmed upload: an unforced pull does not replace it.
+        var pull = await _service.PullAsync(PullOpts(), null);
+
+        pull.Skipped.Should().ContainSingle(s => s.Name == App && s.Reason == "locally modified");
+        (await File.ReadAllTextAsync(AppPath)).Should().Be("v2-local");
+        (await TrackedAppAsync()).Pending.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task Pull_PendingConfirmedByTheDraft_RefreshesTheFile_AndClearsThePendingWrite()
+    {
+        await PushWithFailedReadBackAsync();
+
+        var pull = await _service.PullAsync(PullOpts(), null);
+
+        pull.Pulled.Should().ContainSingle(p => p.Name == App);
+        (await File.ReadAllTextAsync(AppPath)).Should().Be("v2-local");
+        (await TrackedAppAsync()).Pending.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Push_FileEditedDuringTheUpload_RecordsTheBytesSent_AndTheEditIsPushedNext()
+    {
+        _fake.AddText(App, "v1");
+        await _service.PullAsync(PullOpts(), null);
+        await File.WriteAllTextAsync(AppPath, "v2-local");
+        _fake.AfterUpdate = _ =>
+        {
+            _fake.AfterUpdate = null;
+            File.WriteAllText(AppPath, "v3-during-upload");
+        };
+
+        var first = await _service.PushAsync(PushOpts(), null);
+
+        first.Errors.Should().BeEmpty();
+        _fake.GetContent(App).Should().Be("v2-local");
+        (await TrackedAppAsync()).Hash.Should().Be(HashOf("v2-local"));
+
+        var second = await _service.PushAsync(PushOpts(), null);
+
+        second.Pushed.Should().ContainSingle(p => p.Name == App);
+        _fake.UpdateContentCallCount.Should().Be(2);
+        _fake.GetContent(App).Should().Be("v3-during-upload");
+    }
+
+    [Fact]
+    public async Task Push_CancelledDuringPublish_KeepsThePendingWrite_AndTheNextPushConfirmsItWithoutUploading()
+    {
+        _fake.AddText(App, "v1");
+        await _service.PullAsync(PullOpts(), null);
+        await File.WriteAllTextAsync(AppPath, "v2-local");
+        using var cts = new CancellationTokenSource();
+        _fake.OnPublish = cts.Cancel;
+
+        var act = () => _service.PushAsync(PushOpts(publish: true), null, cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        _fake.OnPublish = null;
+        var afterCancel = await TrackedAppAsync();
+        afterCancel.Pending.Should().NotBeNull();
+        afterCancel.Hash.Should().Be(HashOf("v1"));
+
+        var next = await _service.PushAsync(PushOpts(), null);
+
+        next.Pushed.Should().BeEmpty();
+        next.Errors.Should().BeEmpty();
+        _fake.UpdateContentCallCount.Should().Be(1);
+        (await TrackedAppAsync()).Pending.Should().BeNull();
+    }
+
+    /// <summary>An upload that did not land leaves the draft at the baseline's modified time; the retry uploads normally.</summary>
+    [Fact]
+    public async Task Push_UploadFails_ThenTheRetryUploads()
+    {
+        _fake.AddText(App, "v1");
+        await _service.PullAsync(PullOpts(), null);
+        await File.WriteAllTextAsync(AppPath, "v2-local");
+        _fake.UpdateFault = _ => Unavailable();
+
+        var first = await _service.PushAsync(PushOpts(), null);
+
+        first.Pushed.Should().BeEmpty();
+        first.Errors.Should().ContainSingle(e => e.Name == App);
+        (await TrackedAppAsync()).Pending.Should().NotBeNull();
+        _fake.GetContent(App).Should().Be("v1");
+
+        _fake.UpdateFault = null;
+        var retry = await _service.PushAsync(PushOpts(), null);
+
+        retry.Pushed.Should().ContainSingle(p => p.Name == App);
+        retry.Errors.Should().BeEmpty();
+        retry.Conflicts.Should().BeEmpty();
+        _fake.GetContent(App).Should().Be("v2-local");
+        (await TrackedAppAsync()).Should().Match<TrackedResource>(t => t.Pending == null && t.Hash == HashOf("v2-local"));
+    }
+
+    // ─── "Did not land" needs the baseline's text as well as its time ──────────
+
+    /// <summary>Pull v1, edit to v2-local, and push while the upload fails: the server keeps v1, the write stays pending.</summary>
+    private async Task<DateTime> PushWithFailedUploadAsync()
+    {
+        _fake.AddText(App, "v1");
+        await _service.PullAsync(PullOpts(), null);
+        await File.WriteAllTextAsync(AppPath, "v2-local");
+        _fake.UpdateFault = _ => Unavailable();
+
+        var first = await _service.PushAsync(PushOpts(), null);
+
+        _fake.UpdateFault = null;
+        first.Pushed.Should().BeEmpty();
+        _fake.UpdateContentCallCount.Should().Be(1);
+        _fake.GetContent(App).Should().Be("v1");
+        var tracked = await TrackedAppAsync();
+        tracked.Pending.Should().NotBeNull();
+        tracked.ContentHash.Should().Be(HashOf("v1"), "pull records the baseline text with its time");
+        return tracked.ModifiedOn!.Value;
+    }
+
+    /// <summary>A draft that still holds the baseline's text with the baseline's time: the upload did not land and is retried.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Push_PendingThatDidNotLand_DraftHoldsTheBaselineTextAndTime_IsRetried(bool overwriteConflicts)
+    {
+        await PushWithFailedUploadAsync();
+
+        var retry = await _service.PushAsync(PushOpts(overwriteConflicts: overwriteConflicts), null);
+
+        retry.Pushed.Should().ContainSingle(p => p.Name == App);
+        retry.Conflicts.Should().BeEmpty();
+        retry.Errors.Should().BeEmpty();
+        _fake.UpdateContentCallCount.Should().Be(2);
+        _fake.GetContent(App).Should().Be("v2-local");
+        (await TrackedAppAsync()).Should().Match<TrackedResource>(t =>
+            t.Pending == null && t.Hash == HashOf("v2-local") && t.ContentHash == HashOf("v2-local"));
+    }
+
+    /// <summary>Someone else's text with the baseline's time is not the baseline: a conflict, never a retry over it.</summary>
+    [Fact]
+    public async Task Push_PendingWhoseDraftHasTheBaselineTimeButThirdPartyText_IsAConflict_NotARetry()
+    {
+        var baselineTime = await PushWithFailedUploadAsync();
+        _fake.EditOnServer(App, "someone else", baselineTime);
+        var trackingBefore = await File.ReadAllBytesAsync(TrackingPath);
+
+        var result = await _service.PushAsync(PushOpts(), null);
+
+        result.Conflicts.Should().ContainSingle(c => c.Name == App);
+        result.Pushed.Should().BeEmpty();
+        result.Errors.Should().BeEmpty();
+        _fake.UpdateContentCallCount.Should().Be(1);
+        _fake.GetContent(App).Should().Be("someone else");
+        (await File.ReadAllBytesAsync(TrackingPath)).Should().Equal(trackingBefore, "the pending write is kept, not restored");
+    }
+
+    /// <summary>--overwrite-conflicts still overwrites an existing draft read with its text and an actual time.</summary>
+    [Fact]
+    public async Task Push_PendingWhoseDraftHasTheBaselineTimeButThirdPartyText_WithOverwriteConflicts_UploadsTheLocalFile()
+    {
+        var baselineTime = await PushWithFailedUploadAsync();
+        _fake.EditOnServer(App, "someone else", baselineTime);
+
+        var result = await _service.PushAsync(PushOpts(overwriteConflicts: true), null);
+
+        result.Pushed.Should().ContainSingle(p => p.Name == App);
+        result.Conflicts.Should().BeEmpty();
+        result.Errors.Should().BeEmpty();
+        _fake.UpdateContentCallCount.Should().Be(2);
+        _fake.GetContent(App).Should().Be("v2-local");
+        (await TrackedAppAsync()).Should().Match<TrackedResource>(t =>
+            t.Pending == null && t.Hash == HashOf("v2-local") && t.ContentHash == HashOf("v2-local"));
+    }
+
+    /// <summary>
+    /// A draft without a modified time is not a known state: a conflict whatever it holds, also with
+    /// --overwrite-conflicts; nothing is restored or uploaded and the pending write is kept.
+    /// </summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Push_PendingWhoseDraftHasNoModifiedTime_IsAConflict_EvenWithOverwrite(bool overwriteConflicts, bool thirdPartyText)
+    {
+        await PushWithFailedUploadAsync();
+        if (thirdPartyText)
+        {
+            _fake.EditOnServer(App, "someone else", DateTime.UtcNow.AddMinutes(10));
+        }
+        _fake.DraftWithoutModifiedOn = true;
+        var trackingBefore = await File.ReadAllBytesAsync(TrackingPath);
+
+        var result = await _service.PushAsync(PushOpts(overwriteConflicts: overwriteConflicts), null);
+
+        result.Conflicts.Should().ContainSingle(c => c.Name == App && c.ServerModifiedOn == null);
+        result.Pushed.Should().BeEmpty();
+        _fake.UpdateContentCallCount.Should().Be(1);
+        _fake.GetContent(App).Should().Be(thirdPartyText ? "someone else" : "v1");
+        (await File.ReadAllBytesAsync(TrackingPath)).Should().Equal(trackingBefore);
+    }
+
+    /// <summary>
+    /// An entry that does not record the baseline text (written before it was recorded) or the baseline time cannot
+    /// prove the draft is the baseline, even when the draft really is: a conflict, not a retry. Only an explicit
+    /// --overwrite-conflicts uploads, because the draft exists and was read with an actual time.
+    /// </summary>
+    [Theory]
+    [InlineData("no baseline text", false)]
+    [InlineData("no baseline text", true)]
+    [InlineData("no baseline time", false)]
+    [InlineData("no baseline time", true)]
+    public async Task Push_PendingWhoseBaselineIsUnknown_IsAConflict_UnlessOverwriteConflicts(string unknown, bool overwriteConflicts)
+    {
+        await PushWithFailedUploadAsync();
+        var tracking = (await WebResourceTrackingFile.ReadAsync(_folder))!;
+        var entry = tracking.Resources[App];
+        var legacy = unknown == "no baseline text" ? entry with { ContentHash = null } : entry with { ModifiedOn = null };
+        await WebResourceTrackingFile.WriteAsync(_folder, tracking with
+        {
+            Resources = new Dictionary<string, TrackedResource>(tracking.Resources, StringComparer.OrdinalIgnoreCase) { [App] = legacy },
+        });
+        var trackingBefore = await File.ReadAllBytesAsync(TrackingPath);
+
+        var result = await _service.PushAsync(PushOpts(overwriteConflicts: overwriteConflicts), null);
+
+        result.Errors.Should().BeEmpty();
+        if (overwriteConflicts)
+        {
+            result.Pushed.Should().ContainSingle(p => p.Name == App);
+            result.Conflicts.Should().BeEmpty();
+            _fake.UpdateContentCallCount.Should().Be(2);
+            _fake.GetContent(App).Should().Be("v2-local");
+            (await TrackedAppAsync()).Should().Match<TrackedResource>(t =>
+                t.Pending == null && t.Hash == HashOf("v2-local") && t.ContentHash == HashOf("v2-local"));
+        }
+        else
+        {
+            result.Conflicts.Should().ContainSingle(c => c.Name == App);
+            result.Pushed.Should().BeEmpty();
+            _fake.UpdateContentCallCount.Should().Be(1);
+            _fake.GetContent(App).Should().Be("v1");
+            (await File.ReadAllBytesAsync(TrackingPath)).Should().Equal(trackingBefore);
+        }
+    }
+
+    [Fact]
+    public async Task Push_DryRunWithAPendingWrite_ReconcilesInMemoryOnly()
+    {
+        await PushWithFailedReadBackAsync();
+        await File.WriteAllTextAsync(AppPath, "v3-local");
+        var trackingBefore = await File.ReadAllBytesAsync(TrackingPath);
+
+        var result = await _service.PushAsync(PushOpts(dryRun: true), null);
+
+        result.DryRun.Should().BeTrue();
+        result.Pushed.Should().ContainSingle(p => p.Name == App);
+        _fake.UpdateContentCallCount.Should().Be(1);
+        (await File.ReadAllBytesAsync(TrackingPath)).Should().Equal(trackingBefore);
+    }
+
+    [Fact]
+    public async Task Push_ToAnotherEnvironmentWithAPendingWrite_LeavesTheTrackingFileByteIdentical_AndDoesNotReconcile()
+    {
+        await PushWithFailedReadBackAsync();
+        var trackingBefore = await File.ReadAllBytesAsync(TrackingPath);
+        var reads = _fake.GetContentCallCount;
+
+        var result = await _service.PushAsync(
+            PushOpts(overwriteConflicts: true, allowOtherEnvironment: true, envUrl: EnvB), null);
+
+        result.OtherEnvironment.Should().BeTrue();
+        result.Pushed.Should().ContainSingle(p => p.Name == App);
+        result.Errors.Should().BeEmpty();
+        _fake.GetContentCallCount.Should().Be(reads);
+        (await File.ReadAllBytesAsync(TrackingPath)).Should().Equal(trackingBefore);
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition, string what)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (!condition())
+        {
+            if (DateTime.UtcNow > deadline)
+            {
+                throw new TimeoutException($"Timed out waiting for {what}.");
+            }
+            await Task.Delay(10);
+        }
+    }
 }
 
 /// <summary>
@@ -572,6 +1228,17 @@ internal sealed class FakeWebResourceService : IWebResourceService
     public int GetContentCallCount;
     public int UpdateContentCallCount;
     public int GetModifiedOnCallCount;
+    public int ListCallCount;
+    /// <summary>When it returns an exception for a resource name, the content read of that resource throws it.</summary>
+    public Func<string, Exception?>? ContentReadFault;
+    /// <summary>When it returns an exception for a resource name, the update throws it before anything is written.</summary>
+    public Func<string, Exception?>? UpdateFault;
+    /// <summary>Runs after an update has been applied (another user's write, a local edit during the upload).</summary>
+    public Action<string>? AfterUpdate;
+    /// <summary>Runs when publish is called, before the cancellation token is checked.</summary>
+    public Action? OnPublish;
+    /// <summary>When set, content reads return the draft without its modified time (an unknown timestamp).</summary>
+    public bool DraftWithoutModifiedOn;
     public int PeakConcurrency => _peak;
     public bool TrackConcurrency;
     // With TrackConcurrency, GetContentAsync waits until this many calls are in flight (0: no hold).
@@ -649,6 +1316,7 @@ internal sealed class FakeWebResourceService : IWebResourceService
     public Task<ListResult<WebResourceInfo>> ListAsync(Guid? solutionId = null, bool textOnly = false, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        Interlocked.Increment(ref ListCallCount);
         var items = _byName.Values
             .Select(s => new WebResourceInfo(s.Id, s.Name, null, s.Type, false, null, DateTime.UtcNow, null, s.ModifiedOn))
             .Where(i => !textOnly || i.IsTextType)
@@ -685,8 +1353,9 @@ internal sealed class FakeWebResourceService : IWebResourceService
                 await _contentInFlight.Task.WaitAsync(cancellationToken);
             }
             if (!_idToName.TryGetValue(id, out var name)) return null;
+            if (ContentReadFault?.Invoke(name) is { } fault) throw fault;
             var s = _byName[name];
-            return new WebResourceContent(s.Id, s.Name, s.Type, s.Content, s.ModifiedOn);
+            return new WebResourceContent(s.Id, s.Name, s.Type, s.Content, DraftWithoutModifiedOn ? null : s.ModifiedOn);
         }
         finally
         {
@@ -724,15 +1393,19 @@ internal sealed class FakeWebResourceService : IWebResourceService
     {
         Interlocked.Increment(ref UpdateContentCallCount);
         if (!_idToName.TryGetValue(id, out var name)) throw new KeyNotFoundException(id.ToString());
+        if (UpdateFault?.Invoke(name) is { } fault) throw fault;
         var s = _byName[name];
         s.Content = content;
         s.ModifiedOn = _nextWriteModifiedOn.TryGetValue(name, out var stamp) ? stamp : DateTime.UtcNow;
+        AfterUpdate?.Invoke(name);
         return Task.CompletedTask;
     }
 
     public Task<int> PublishAsync(IReadOnlyList<Guid> ids, CancellationToken cancellationToken = default)
     {
         PublishCalls.Add(ids.ToList());
+        OnPublish?.Invoke();
+        cancellationToken.ThrowIfCancellationRequested();
         return Task.FromResult(ids.Count);
     }
 

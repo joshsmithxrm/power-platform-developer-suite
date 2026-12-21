@@ -2,6 +2,7 @@ using System.CommandLine;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.ModelDrivenApps;
 
@@ -25,12 +26,12 @@ public static class SetFormsCommand
             Description = "Include all forms (removes explicit selections, enabling include-all mode)"
         };
 
-        var formOption = new Option<string[]>("--form")
+        var formOption = RecordIdValues.IdOrName(new Option<string[]>("--form")
         {
             Description = "Form name to include explicitly (can be specified multiple times). Requires --all or at least one --form.",
             Arity = ArgumentArity.ZeroOrMore,
             AllowMultipleArgumentsPerToken = false
-        };
+        });
 
         var command = new Command("set-forms", "Set explicit form visibility for a table in the app. Requires --all or at least one --form.")
         {
