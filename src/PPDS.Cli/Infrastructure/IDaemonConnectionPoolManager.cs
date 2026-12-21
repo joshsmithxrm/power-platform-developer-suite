@@ -44,6 +44,12 @@ public interface IDaemonConnectionPoolManager : IAsyncDisposable
         Action<DeviceCodeInfo>? deviceCodeCallback = null,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Verifies the selected snapshot still belongs to a stored identity before using its pool.</summary>
+    Task<IServiceProvider> GetOrCreateCurrentServiceProviderAsync(
+        AuthProfile profileSnapshot, string environmentUrl,
+        Action<DeviceCodeInfo>? deviceCodeCallback = null, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("The manager cannot verify current profile membership.");
+
     /// <summary>
     /// Gets a provider bound to an already-resolved profile snapshot. The manager
     /// must clone it before awaiting and must not re-resolve its mutable name/index.

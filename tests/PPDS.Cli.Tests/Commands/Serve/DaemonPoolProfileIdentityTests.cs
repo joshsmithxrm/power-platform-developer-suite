@@ -248,8 +248,8 @@ public sealed class DaemonPoolProfileIdentityTests
             await using var queryServices = new ServiceCollection().AddSingleton(executor.Object).BuildServiceProvider();
             var pools = new Mock<IDaemonConnectionPoolManager>();
             var requestedUrls = new List<string>();
-            pools.Setup(p => p.GetOrCreateServiceProviderAsync(It.IsAny<IReadOnlyList<string>>(), It.IsAny<string>(), It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>()))
-                .Callback((IReadOnlyList<string> _, string url, Action<DeviceCodeInfo>? _, CancellationToken _) => requestedUrls.Add(url))
+            pools.Setup(p => p.GetOrCreateCurrentServiceProviderAsync(It.IsAny<PPDS.Auth.Profiles.AuthProfile>(), It.IsAny<string>(), It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>()))
+                .Callback((AuthProfile _, string url, Action<DeviceCodeInfo>? _, CancellationToken _) => requestedUrls.Add(url))
                 .ReturnsAsync(queryServices);
             using var daemonStore = new ProfileStore(path);
             await using var authServices = new ServiceCollection()

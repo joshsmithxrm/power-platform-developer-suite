@@ -68,10 +68,6 @@ public partial class RpcMethodHandler : IDisposable
     private long _heartbeatCount;
     private JsonRpc? _rpc;
 
-    // Re-reads the profile store when another process (CLI, TUI) changed the profile file, so a
-    // request never resolves a profile or its default environment from a stale cached copy.
-    private readonly ProfileStoreChangeDetector _profileStoreChanges = new();
-
     // Discovery cache for env/list — keyed by profile name so each profile's discovered
     // environments are cached independently. ConcurrentDictionary provides thread-safe
     // reads and writes without explicit locking.
@@ -227,10 +223,9 @@ public partial class RpcMethodHandler : IDisposable
             cancellationToken.ThrowIfCancellationRequested();
 
             var store = _authServices.GetRequiredService<ProfileStore>();
-            await _profileStoreChanges.RefreshIfChangedAsync(store, cancellationToken);
             var collection = await store.LoadAsync(cancellationToken);
 
-            var profile = collection.ActiveProfile
+            var profile = collection.ActiveProfile?.Clone()
                 ?? throw new RpcException(ErrorCodes.Auth.NoActiveProfile, "No active profile configured");
 
             var environment = profile.Environment
@@ -241,8 +236,8 @@ public partial class RpcMethodHandler : IDisposable
             // Use the pool manager to get a cached service provider. This reuses the existing
             // connection pool instead of creating a new ServiceClient on every RPC call.
             var activeProfileName = profile.Name ?? profile.DisplayIdentifier;
-            var serviceProvider = await _poolManager.GetOrCreateServiceProviderAsync(
-                new[] { activeProfileName },
+            var serviceProvider = await _poolManager.GetOrCreateCurrentServiceProviderAsync(
+                profile,
                 environment.Url,
                 deviceCodeCallback: DaemonDeviceCodeHandler.CreateCallback(_rpc, activeProfileName),
                 cancellationToken: cancellationToken);
@@ -302,7 +297,6 @@ public partial class RpcMethodHandler : IDisposable
             cancellationToken.ThrowIfCancellationRequested();
 
             var store = _authServices.GetRequiredService<ProfileStore>();
-            await _profileStoreChanges.RefreshIfChangedAsync(store, cancellationToken);
             var collection = await store.LoadAsync(cancellationToken);
 
             AuthProfile profile;
@@ -312,12 +306,12 @@ public partial class RpcMethodHandler : IDisposable
             }
             else if (!string.IsNullOrWhiteSpace(profileName))
             {
-                profile = collection.GetByNameOrIndex(profileName)
+                profile = collection.GetByNameOrIndex(profileName)?.Clone()
                     ?? throw new RpcException(ErrorCodes.Auth.ProfileNotFound, $"Profile '{profileName}' not found");
             }
             else
             {
-                profile = collection.ActiveProfile
+                profile = collection.ActiveProfile?.Clone()
                     ?? throw new RpcException(ErrorCodes.Auth.NoActiveProfile, "No active profile configured");
             }
 
@@ -337,7 +331,8 @@ public partial class RpcMethodHandler : IDisposable
             }
 
             // Build an EnvironmentInfo for the resolved URL
-            var resolvedEnvironment = profile.Environment?.Url?.Equals(resolvedUrl, StringComparison.OrdinalIgnoreCase) == true
+            var resolvedEnvironment = !string.IsNullOrWhiteSpace(profile.Environment?.Url) &&
+                EnvironmentConfirmationService.NormalizeUrl(profile.Environment.Url) == EnvironmentConfirmationService.NormalizeUrl(resolvedUrl)
                 ? profile.Environment
                 : new PPDS.Auth.Profiles.EnvironmentInfo { Url = resolvedUrl, DisplayName = resolvedUrl };
 
@@ -346,8 +341,8 @@ public partial class RpcMethodHandler : IDisposable
             var serviceProvider = profileIdentity is not null
                 ? await _poolManager.GetOrCreateCapturedServiceProviderAsync(
                     profile, resolvedUrl, deviceCodeCallback: callback, cancellationToken: cancellationToken)
-                : await _poolManager.GetOrCreateServiceProviderAsync(
-                    new[] { resolvedProfileName }, resolvedUrl, deviceCodeCallback: callback, cancellationToken: cancellationToken);
+                : await _poolManager.GetOrCreateCurrentServiceProviderAsync(
+                    profile, resolvedUrl, deviceCodeCallback: callback, cancellationToken: cancellationToken);
 
             return await action(serviceProvider, profile, resolvedEnvironment, cancellationToken);
         });

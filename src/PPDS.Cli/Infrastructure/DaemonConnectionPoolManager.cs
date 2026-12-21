@@ -1,4 +1,6 @@
-using System.Collections.Concurrent;
+using PPDS.Cli.Commands.Serve.Handlers;
+using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Services.Environment;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -46,8 +48,11 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
     /// </summary>
     private const int MaxPoolSizePerProfile = 52;
 
-    private readonly ConcurrentDictionary<string, PoolSlot> _pools = new();
-    private readonly ConcurrentBag<Task> _disposalTasks = new();
+    private readonly object _cacheGate = new();
+    // Serialize observation and publication, never authentication or use of a rented client.
+    private readonly SemaphoreSlim _selectionGate = new(1, 1);
+    private readonly Dictionary<string, PoolSlot> _pools = new();
+    private readonly List<Task> _disposalTasks = new();
     private readonly ILoggerFactory _loggerFactory;
     private readonly Func<CancellationToken, Task<ProfileCollection>> _loadProfilesAsync;
     private readonly TimeSpan _poolCreationTimeout;
@@ -134,6 +139,18 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
     }
 
     /// <inheritdoc/>
+    public async Task<IServiceProvider> GetOrCreateCurrentServiceProviderAsync(
+        AuthProfile profileSnapshot, string environmentUrl,
+        Action<DeviceCodeInfo>? deviceCodeCallback = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(profileSnapshot);
+        var snapshot = profileSnapshot.Clone();
+        var entry = await GetOrCreateEntryAsync([snapshot.Name ?? snapshot.DisplayIdentifier], environmentUrl,
+            deviceCodeCallback, cancellationToken, [snapshot], verifyCurrent: true).ConfigureAwait(false);
+        return entry.ServiceProvider;
+    }
+
+    /// <inheritdoc/>
     public async Task<IServiceProvider> GetOrCreateCapturedServiceProviderAsync(
         AuthProfile profileSnapshot,
         string environmentUrl,
@@ -161,7 +178,7 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
         string environmentUrl,
         Action<DeviceCodeInfo>? deviceCodeCallback,
         CancellationToken cancellationToken,
-        IReadOnlyList<AuthProfile>? profileSnapshots = null)
+        IReadOnlyList<AuthProfile>? profileSnapshots = null, bool verifyCurrent = false)
     {
         ObjectDisposedException.ThrowIf(_disposed != 0, this);
 
@@ -183,43 +200,58 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
         PoolSlot? slot = null;
         try
         {
-            IReadOnlyList<AuthProfile> profiles;
-            if (profileSnapshots is null)
+            bool observeStore = profileSnapshots is null || verifyCurrent;
+            if (observeStore)
+                await _selectionGate.WaitAsync(timeoutCts.Token).ConfigureAwait(false);
+            try
             {
-                var collection = await _loadProfilesAsync(timeoutCts.Token).ConfigureAwait(false);
-                EvictPoolsNotIn(collection);
-                profiles = profileNames.Select(profileName =>
-                    collection.GetByNameOrIndex(profileName)?.Clone()
-                        ?? throw new InvalidOperationException($"Profile '{profileName}' not found.")).ToArray();
-            }
-            else
-            {
-                profiles = profileSnapshots;
-            }
+                ProfileCollection? current = null;
+                if (observeStore)
+                    current = await _loadProfilesAsync(timeoutCts.Token).ConfigureAwait(false);
 
-            var fingerprints = profiles.Select(CreateConnectionFingerprint).ToArray();
-            cacheKey = GenerateCacheKey(fingerprints, environmentUrl);
-
-            // Use Lazy<Task<T>> pattern to prevent duplicate creation races
-            // Note: creation takes no token because the Lazy<Task<>> caches the result -
-            // we don't want the first caller's token to affect subsequent callers.
-            slot = _pools.GetOrAdd(cacheKey, _ => new PoolSlot(fingerprints, new Lazy<Task<CachedPoolEntry>>(
-                () => Task.Run(() => CreatePoolEntry(profiles, environmentUrl, deviceCodeCallback)),
-                LazyThreadSafetyMode.ExecutionAndPublication)));
-
-            // Name and index aliases let profiles/invalidate, profiles/delete and profiles/rename
-            // find the pools of a profile; they never select a pool.
-            slot.AddAliases(profileNames);
-            foreach (var profile in profiles)
-            {
-                slot.AddAliases(new[]
+                var live = current?.All.Select(CreateConnectionFingerprint).ToArray();
+                lock (_cacheGate)
                 {
-                    profile.Name ?? profile.DisplayIdentifier,
-                    profile.Index.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                });
+                    ObjectDisposedException.ThrowIf(_disposed != 0, this);
+                    timeoutCts.Token.ThrowIfCancellationRequested();
+                    if (live is not null)
+                        EvictPoolsNotIn(live.ToHashSet(StringComparer.Ordinal));
+
+                    var profiles = profileSnapshots ?? profileNames.Select(name =>
+                        current!.GetByNameOrIndex(name)?.Clone()
+                            ?? throw new InvalidOperationException($"Profile '{name}' not found.")).ToArray();
+                    var fingerprints = profiles.Select(CreateConnectionFingerprint).ToArray();
+                    if (verifyCurrent && live!.Count(identity => identity == fingerprints[0]) != 1)
+                        throw new RpcException(ErrorCodes.Auth.ProfileNotFound,
+                            "The selected profile changed or is ambiguous. Resolve the profile again.");
+
+                    cacheKey = GenerateCacheKey(fingerprints, environmentUrl);
+                    if (!_pools.TryGetValue(cacheKey, out slot))
+                    {
+                        slot = new PoolSlot(fingerprints,
+                            Task.Run(() => CreatePoolEntry(profiles, environmentUrl, deviceCodeCallback)));
+                        _pools.Add(cacheKey, slot);
+                    }
+
+                    slot.AddAliases(profileNames);
+                    foreach (var profile in profiles)
+                        slot.AddAliases([profile.Name ?? profile.DisplayIdentifier,
+                            profile.Index.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+                }
+            }
+            finally
+            {
+                if (observeStore) _selectionGate.Release();
             }
 
-            return await slot.Entry.Value.WaitAsync(timeoutCts.Token).ConfigureAwait(false);
+            var entry = await slot.Entry.WaitAsync(timeoutCts.Token).ConfigureAwait(false);
+            lock (_cacheGate)
+            {
+                if (!_pools.TryGetValue(cacheKey, out var currentSlot) || currentSlot != slot)
+                    throw new RpcException(ErrorCodes.Auth.ProfileNotFound,
+                        "The pool was retired while the request was waiting. Resolve the profile again.");
+            }
+            return entry;
         }
         catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
@@ -243,7 +275,7 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
     {
         if (cacheKey is not null && slot is not null)
         {
-            _pools.TryRemove(new KeyValuePair<string, PoolSlot>(cacheKey, slot));
+            lock (_cacheGate) RemoveAndDispose(cacheKey, slot);
         }
     }
 
@@ -251,12 +283,8 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
     /// Disposes every cached pool built for an identity that no stored profile has any more: the
     /// profile was deleted (here or by another process), re-created, or its identity changed.
     /// </summary>
-    private void EvictPoolsNotIn(ProfileCollection collection)
+    private void EvictPoolsNotIn(HashSet<string> liveFingerprints)
     {
-        var liveFingerprints = collection.All
-            .Select(CreateConnectionFingerprint)
-            .ToHashSet(StringComparer.Ordinal);
-
         foreach (var (key, slot) in _pools.ToArray())
         {
             if (!slot.Fingerprints.All(liveFingerprints.Contains))
@@ -268,10 +296,11 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
 
     private void RemoveAndDispose(string key, PoolSlot slot)
     {
-        if (_pools.TryRemove(new KeyValuePair<string, PoolSlot>(key, slot)))
+        if (_pools.TryGetValue(key, out var current) && current == slot && _pools.Remove(key))
         {
             // Track disposal task for awaiting on shutdown
-            _disposalTasks.Add(DisposeEntryAsync(slot.Entry).AsTask());
+            _disposalTasks.RemoveAll(task => task.IsCompleted);
+            _disposalTasks.Add(Task.Run(() => DisposeEntryAsync(slot.Entry)));
         }
     }
 
@@ -285,17 +314,11 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
             return;
         }
 
-        // Snapshot entries to avoid enumeration during concurrent modification.
-        // Race window is small: entries added after snapshot but before removal
-        // will use old pool briefly until next invalidation. This is acceptable
-        // since profile invalidation typically follows profile modification, and a
-        // name-addressed request re-checks the profile's identity anyway.
-        foreach (var (key, slot) in _pools.ToArray())
+        lock (_cacheGate)
         {
-            if (slot.HasAlias(profileName))
-            {
-                RemoveAndDispose(key, slot);
-            }
+            foreach (var (key, slot) in _pools.ToArray())
+                if (slot.HasAlias(profileName))
+                    RemoveAndDispose(key, slot);
         }
     }
 
@@ -310,49 +333,26 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
         }
 
         var normalizedUrl = NormalizeUrl(environmentUrl);
-        var keysToRemove = _pools.Keys
-            .Where(key => key.EndsWith($"|{normalizedUrl}", StringComparison.OrdinalIgnoreCase))
-            .ToList();
-
-        foreach (var key in keysToRemove)
+        lock (_cacheGate)
         {
-            if (_pools.TryGetValue(key, out var slot))
-            {
-                RemoveAndDispose(key, slot);
-            }
+            foreach (var (key, slot) in _pools.ToArray())
+                if (key.EndsWith($"|{normalizedUrl}", StringComparison.Ordinal))
+                    RemoveAndDispose(key, slot);
         }
     }
 
     /// <inheritdoc/>
     public async ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        Task[] pending;
+        lock (_cacheGate)
         {
-            return;
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            foreach (var (key, slot) in _pools.ToArray())
+                RemoveAndDispose(key, slot);
+            pending = _disposalTasks.ToArray();
         }
-
-        // Dispose all active pools
-        var entries = _pools.Values.ToList();
-        _pools.Clear();
-
-        foreach (var slot in entries)
-        {
-            await DisposeEntryAsync(slot.Entry).ConfigureAwait(false);
-        }
-
-        // Await any pending background disposals from invalidation calls
-        var pendingDisposals = _disposalTasks.ToArray();
-        if (pendingDisposals.Length > 0)
-        {
-            try
-            {
-                await Task.WhenAll(pendingDisposals).ConfigureAwait(false);
-            }
-            catch
-            {
-                // Ignore disposal errors during shutdown
-            }
-        }
+        await Task.WhenAll(pending).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -393,7 +393,7 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
     /// </summary>
     private static string NormalizeUrl(string url)
     {
-        return url.TrimEnd('/').ToLowerInvariant();
+        return EnvironmentConfirmationService.NormalizeUrl(url);
     }
 
     /// <summary>
@@ -562,18 +562,13 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
     }
 
     /// <summary>
-    /// Disposes a lazy pool entry if it has been created.
+    /// Disposes a retired entry when its construction finishes.
     /// </summary>
-    private static async ValueTask DisposeEntryAsync(Lazy<Task<CachedPoolEntry>> lazyEntry)
+    private static async Task DisposeEntryAsync(Task<CachedPoolEntry> creation)
     {
-        if (!lazyEntry.IsValueCreated)
-        {
-            return;
-        }
-
         try
         {
-            var entry = await lazyEntry.Value.ConfigureAwait(false);
+            var entry = await creation.ConfigureAwait(false);
             await entry.DisposeAsync().ConfigureAwait(false);
         }
         catch
@@ -605,16 +600,16 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
     /// </summary>
     private sealed class PoolSlot
     {
-        private readonly ConcurrentDictionary<string, byte> _aliases = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _aliases = new(StringComparer.OrdinalIgnoreCase);
 
-        public PoolSlot(IReadOnlyList<string> fingerprints, Lazy<Task<CachedPoolEntry>> entry)
+        public PoolSlot(IReadOnlyList<string> fingerprints, Task<CachedPoolEntry> entry)
         {
             Fingerprints = fingerprints;
             Entry = entry;
         }
 
         public IReadOnlyList<string> Fingerprints { get; }
-        public Lazy<Task<CachedPoolEntry>> Entry { get; }
+        public Task<CachedPoolEntry> Entry { get; }
 
         public void AddAliases(IEnumerable<string> aliases)
         {
@@ -622,12 +617,12 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
             {
                 if (!string.IsNullOrWhiteSpace(alias))
                 {
-                    _aliases.TryAdd(alias, 0);
+                    _aliases.Add(alias);
                 }
             }
         }
 
-        public bool HasAlias(string alias) => _aliases.ContainsKey(alias);
+        public bool HasAlias(string alias) => _aliases.Contains(alias);
     }
 
     /// <summary>
