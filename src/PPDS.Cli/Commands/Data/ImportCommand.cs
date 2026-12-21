@@ -413,6 +413,9 @@ public static class ImportCommand
 
         try
         {
+            // Refuse an archive whose schema holds a setting PPDS cannot read before signing in (#2081)
+            await SchemaAttributeRefusal.CheckArchiveAsync(data.FullName, cancellationToken);
+
             // Factory handles environment resolution automatically
             serviceProvider = providerFactory != null
                 ? await providerFactory()
@@ -515,6 +518,11 @@ public static class ImportCommand
                     executionContext,
                     cancellationToken);
             }
+        }
+        catch (SchemaAttributeException ex)
+        {
+            // The archive's schema holds a setting PPDS cannot read; nothing was imported (#2081)
+            return SchemaAttributeRefusal.Report(ex, outputFormat, debug);
         }
         catch (Exception ex)
         {
