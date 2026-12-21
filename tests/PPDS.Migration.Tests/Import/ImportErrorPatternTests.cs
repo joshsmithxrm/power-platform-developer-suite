@@ -284,12 +284,17 @@ public class ImportErrorPatternTests : IDisposable
         fake.Requests.Should().ContainSingle();
     }
 
-    [Fact]
-    public async Task IndividualFault_CancellationIsNotReportedAsAWriteFailure()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task IndividualFault_CancellationIsNotReportedAsAWriteFailure(bool releaseFails)
     {
         using var cancellation = new CancellationTokenSource();
         var fake = new FakeBulkDataverse
         {
+            OnClientRelease = _ => releaseFails
+                ? ValueTask.FromException(new IOException("synthetic client release failure"))
+                : ValueTask.CompletedTask,
             BeforeAnswer = (_, _) =>
             {
                 cancellation.Cancel();
@@ -309,30 +314,80 @@ public class ImportErrorPatternTests : IDisposable
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => CreateImporter(fake)
             .ImportAsync(Data(Records(2)), Plan(), options, cancellationToken: cancellation.Token));
 
-        errors.Should().BeEmpty();
+        if (releaseFails)
+            errors.Should().ContainSingle().Which.Operation.Should().Be("ReleaseClient");
+        else
+            errors.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task IndividualClientReleaseFault_AllWritesConfirmed_OnlyCleanupFails()
+    {
+        var fake = new FakeBulkDataverse
+        {
+            OtherRequests = _ => new UpdateResponse(),
+            OnClientRelease = _ => ValueTask.FromException(new IOException("synthetic client release failure"))
+        };
+        var (result, lines, _, _) = await ImportAsync(
+            fake, Records(3), ImportMode.Update, useBulkApis: false, continueOnError: true);
+
+        result.Success.Should().BeFalse();
+        result.RecordsImported.Should().Be(3);
+        result.Errors.Should().ContainSingle().Which.Operation.Should().Be("ReleaseClient");
+        lines.Single().GetProperty("operation").GetString().Should().Be("ReleaseClient");
+        using var summary = JsonDocument.Parse(File.ReadAllText(Path.Combine(_tempDir, "import.summary.json")));
+        summary.RootElement.GetProperty("recordsFailed").GetInt32().Should().Be(0);
+        using var report = JsonDocument.Parse(File.ReadAllText(Path.Combine(_tempDir, "report.json")));
+        report.RootElement.GetProperty("summary").GetProperty("failureCount").GetInt32().Should().Be(0);
+        report.RootElement.TryGetProperty("retryManifest", out _).Should().BeFalse();
     }
 
     [Theory]
-    [InlineData(null)]
-    [InlineData("account")]
-    public async Task UpdateFault_RequiresSameRequestAndTableEvidenceForSibling(string? referencedTable)
+    [InlineData(1, false, null)]
+    [InlineData(2, false, null)]
+    [InlineData(1, true, "account")]
+    [InlineData(2, true, "account")]
+    public async Task UpdateFault_NamesTargetInSharedRequestWithoutAttributingSibling(
+        int missingIndex, bool continueOnError, string? lookupTable)
     {
         var records = Records(3);
-        var missingId = records[1].Id;
-        if (referencedTable != null)
-            records[2]["parentcustomerid"] = new EntityReference(referencedTable, missingId);
+        int siblingIndex = 3 - missingIndex;
+        var missingId = records[missingIndex].Id;
+        if (lookupTable != null)
+            records[siblingIndex]["parentcustomerid"] = new EntityReference(lookupTable, missingId);
+        var message = $"contact With Id = {missingId} Does Not Exist";
+        var fake = new FakeBulkDataverse { BeforeAnswer = FailUpdatesContaining(missingId, message) };
 
-        var fake = new FakeBulkDataverse
+        var (result, lines, summary, report) = await ImportAsync(
+            fake, records, ImportMode.Update, continueOnError: continueOnError);
+
+        var requests = fake.Requests.OfType<UpdateMultipleRequest>().ToArray();
+        requests.Should().HaveCount(2);
+        requests[0].Targets.Entities.Select(e => e.Id).Should().Equal(records[0].Id);
+        requests[1].Targets.Entities.Select(e => e.Id).Should().Equal(records.Skip(1).Select(e => e.Id));
+        result.RecordsImported.Should().Be(1);
+        using var detail = JsonDocument.Parse(File.ReadAllText(Path.Combine(_tempDir, "report.json")));
+        foreach (var errors in new[] { lines, detail.RootElement.GetProperty("errors").EnumerateArray().ToList() })
         {
-            BeforeAnswer = FailUpdatesContaining(missingId, $"contact With Id = {missingId} Does Not Exist")
-        };
-
-        var (_, lines, summary, report) = await ImportAsync(fake, records, ImportMode.Update);
-
-        var row = lines.Single(e => e.GetProperty("recordId").GetGuid() == records[2].Id);
-        row.GetProperty("pattern").GetString().Should().Be("MISSING_REFERENCE");
-        summary.Should().NotContainKey("MISSING_RECORD_IN_BATCH");
+            errors.Should().HaveCount(2);
+            foreach (var row in errors)
+            {
+                var index = row.GetProperty("recordIndex").GetInt32();
+                row.GetProperty("recordId").GetGuid().Should().Be(records[index].Id);
+                row.GetProperty("operation").GetString().Should().Be("Update");
+                row.GetProperty("message").GetString().Should().Be(message);
+                row.GetProperty("errorCode").GetInt32().Should().Be(ObjectDoesNotExist);
+                row.GetProperty("pattern").GetString().Should().Be(
+                    index == missingIndex ? "MISSING_RECORD" : "MISSING_RECORD_IN_BATCH");
+            }
+        }
+        summary.Should().BeEquivalentTo(new Dictionary<string, int>
+        {
+            ["MISSING_RECORD"] = 1, ["MISSING_RECORD_IN_BATCH"] = 1
+        });
         report.Should().BeEquivalentTo(summary);
+        detail.RootElement.GetProperty("retryManifest").GetProperty("failedRecordsByEntity").GetProperty(Entity)
+            .EnumerateArray().Select(id => id.GetGuid()).Should().BeEquivalentTo(records.Skip(1).Select(e => e.Id));
     }
 
     [Theory]
@@ -351,7 +406,12 @@ public class ImportErrorPatternTests : IDisposable
         var (result, lines, summary, report) = await ImportAsync(fake, records, ImportMode.Update);
 
         result.Errors.Should().NotBeEmpty().And.NotContain(e => e.RecordId == laterId);
-        lines.Should().OnlyContain(row => row.GetProperty("pattern").GetString() == "MISSING_REFERENCE");
+        foreach (var row in lines)
+        {
+            var expected = row.GetProperty("recordIndex").GetInt32() == failingIndex
+                ? "MISSING_REFERENCE" : "UNATTRIBUTED_BATCH_FAULT";
+            row.GetProperty("pattern").GetString().Should().Be(expected);
+        }
         summary.Should().NotContainKey("MISSING_RECORD_IN_BATCH");
         report.Should().BeEquivalentTo(summary);
     }
@@ -503,20 +563,50 @@ public class ImportErrorPatternTests : IDisposable
     }
 
     [Fact]
+    public async Task UpdateFault_RepeatedTargetIdCannotAttributeLookupToAnInputIndex()
+    {
+        var records = Records(3);
+        records[2].Id = records[1].Id;
+        var parentId = Guid.NewGuid();
+        records[1]["parentcustomerid"] = new EntityReference("account", parentId);
+        var fake = new FakeBulkDataverse
+        {
+            BeforeAnswer = FailUpdatesContaining(records[1].Id, $"account With Id = {parentId} Does Not Exist")
+        };
+
+        var (_, lines, summary, report) = await ImportAsync(fake, records, ImportMode.Update);
+
+        lines.Select(row => row.GetProperty("recordIndex").GetInt32()).Should().BeEquivalentTo(new[] { 1, 2 });
+        lines.Select(row => row.GetProperty("pattern").GetString()).Should().AllBe("UNATTRIBUTED_BATCH_FAULT");
+        summary.Should().Equal(new Dictionary<string, int> { ["UNATTRIBUTED_BATCH_FAULT"] = 2 });
+        report.Should().BeEquivalentTo(summary);
+    }
+
+    [Fact]
     public async Task UpdateMode_MissingLookupTarget_StaysMissingReference()
     {
-        // The update names a parent account that is not in the target: a missing reference, not a missing record.
+        // Only the row that submitted a matching table and ID has evidence for a missing lookup.
         var records = Records(3);
         var parentId = Guid.NewGuid();
+        records[1]["parentcustomerid"] = new EntityReference("account", parentId);
+        records[2]["parentcustomerid"] = new EntityReference(Entity, parentId);
         var fake = new FakeBulkDataverse();
         fake.BeforeAnswer = FailUpdatesContaining(records[1].Id, $"Entity 'account' With Id = {parentId} Does Not Exist");
 
         var (result, errorLines, summaryPatterns, reportPatterns) = await ImportAsync(fake, records, ImportMode.Update);
 
-        result.Errors.Select(e => ErrorReportWriter.ClassifyError(e)).Should().AllBe("MISSING_REFERENCE");
-        errorLines.Select(l => l.GetProperty("pattern").GetString()).Should().AllBe("MISSING_REFERENCE");
-        summaryPatterns.Should().Equal(new Dictionary<string, int> { ["MISSING_REFERENCE"] = 2 });
-        reportPatterns.Should().Equal(new Dictionary<string, int> { ["MISSING_REFERENCE"] = 2 });
+        foreach (var row in errorLines)
+        {
+            var expected = row.GetProperty("recordId").GetGuid() == records[1].Id
+                ? "MISSING_REFERENCE" : "UNATTRIBUTED_BATCH_FAULT";
+            row.GetProperty("pattern").GetString().Should().Be(expected);
+        }
+        result.Errors.Should().HaveCount(2);
+        summaryPatterns.Should().BeEquivalentTo(new Dictionary<string, int>
+        {
+            ["MISSING_REFERENCE"] = 1, ["UNATTRIBUTED_BATCH_FAULT"] = 1
+        });
+        reportPatterns.Should().BeEquivalentTo(summaryPatterns);
     }
 
     [Fact]
@@ -673,6 +763,7 @@ public class ImportErrorPatternTests : IDisposable
         result.Errors.Should().HaveCount(2);
         result.Errors.Where(e => e.CleanupDiagnostic).Should().ContainSingle().Which.RecordId.Should().BeNull();
         var write = result.Errors.Single(e => !e.CleanupDiagnostic);
+        write.Operation.Should().Be("Update");
         write.RecordId.Should().Be(id);
         write.RecordIndex.Should().Be(1);
         write.IsUnconfirmed.Should().Be(timeout);
@@ -690,6 +781,9 @@ public class ImportErrorPatternTests : IDisposable
         {
             rows.Should().HaveCount(2);
             var detail = rows.Single(e => e.TryGetProperty("recordId", out var key) && key.ValueKind == JsonValueKind.String);
+            detail.GetProperty("operation").GetString().Should().Be("Update");
+            var cleanup = rows.Single(e => e.GetProperty("operation").GetString() == "ReleaseClient");
+            cleanup.GetProperty("message").GetString().Should().Contain("synthetic client release failure");
             detail.GetProperty("recordId").GetGuid().Should().Be(id);
             detail.GetProperty("recordIndex").GetInt32().Should().Be(1);
             (detail.TryGetProperty("isUnconfirmed", out var flag) && flag.GetBoolean()).Should().Be(timeout);
@@ -706,6 +800,9 @@ public class ImportErrorPatternTests : IDisposable
         totals.GetProperty("totalRecords").GetInt32().Should().Be(attempts);
         totals.GetProperty("successCount").GetInt32().Should().Be(confirmed);
         totals.GetProperty("failureCount").GetInt32().Should().Be(failed);
+        summary.RootElement.TryGetProperty("recordsUnconfirmed", out _).Should().Be(timeout);
+        report.RootElement.GetProperty("entitiesSummary").EnumerateArray().Single()
+            .GetProperty("failureCount").GetInt32().Should().Be(failed);
         report.RootElement.TryGetProperty("retryManifest", out var retry).Should().Be(!timeout);
         if (!timeout)
             retry.GetProperty("failedRecordsByEntity").GetProperty(Entity).EnumerateArray().Single().GetGuid().Should().Be(id);

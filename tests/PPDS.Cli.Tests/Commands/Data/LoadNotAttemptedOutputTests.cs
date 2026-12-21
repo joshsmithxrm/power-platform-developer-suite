@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Xrm.Sdk;
@@ -165,9 +166,8 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
 
         var previousOut = Console.Out;
         var previousError = Console.Error;
-        // Not disposed: the command's Progress<T> callbacks run on the thread pool and may write after the run.
-        var stdout = new StringWriter();
-        var stderr = new StringWriter();
+        using var stdout = new StringWriter();
+        using var stderr = new ProgressOutput();
         try
         {
             Console.SetOut(stdout);
@@ -183,6 +183,29 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
         {
             Console.SetOut(previousOut);
             Console.SetError(previousError);
+        }
+    }
+
+    // A queued progress callback may still hold this writer after Console.Error is restored.
+    // Its managed buffer supports late writes and a consistent snapshot for the assertions.
+    private sealed class ProgressOutput : TextWriter
+    {
+        private readonly StringBuilder _buffer = new();
+        public override Encoding Encoding => Encoding.Unicode;
+
+        public override void Write(char value)
+        {
+            lock (_buffer) _buffer.Append(value);
+        }
+
+        public override void Write(string? value)
+        {
+            lock (_buffer) _buffer.Append(value);
+        }
+
+        public override string ToString()
+        {
+            lock (_buffer) return _buffer.ToString();
         }
     }
 

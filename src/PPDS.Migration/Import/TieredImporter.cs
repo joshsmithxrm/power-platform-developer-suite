@@ -807,7 +807,7 @@ namespace PPDS.Migration.Import
                                 result.Errors = result.Errors.Where(e => !e.CleanupDiagnostic)
                                     .Append(failure.Error).Concat(result.Errors.Where(e => e.CleanupDiagnostic)).ToArray();
                             }
-                            if (result.RecordCount > 0)
+                            if (result.RecordCount > 0 || result.Errors.Count > 0)
                             {
                                 result.Duration = entityStopwatch.Elapsed;
                                 PublishResult(result);
@@ -1516,7 +1516,8 @@ namespace PPDS.Migration.Import
                 Diagnostics = diagnostics,
                 Pattern = mode == ImportMode.Update
                     ? ImportErrorClassifier.MissingRecordPatternFor(
-                        error.ErrorCode, error.Message, entityName, error.RecordId, confirmedSiblingIds)
+                        error.ErrorCode, error.Message, entityName, error.RecordId, confirmedSiblingIds,
+                        error.SharedUpdateTargetCounts, diagnostics)
                     : null
             };
         }
@@ -1637,6 +1638,7 @@ namespace PPDS.Migration.Import
                     {
                         Phase = MigrationPhase.Importing,
                         EntityLogicalName = entityName,
+                        Operation = "ReleaseClient",
                         CleanupDiagnostic = true,
                         Message = "Client release failed: " + ConnectionStringRedactor.RedactExceptionMessage(release.Message)
                     };
@@ -1755,6 +1757,7 @@ namespace PPDS.Migration.Import
                         Message = error.Message,
                         FieldName = error.FieldName,
                         FieldValueDescription = error.FieldValueDescription,
+                        SharedUpdateTargetCounts = error.SharedUpdateTargetCounts,
                         Diagnostics = error.Diagnostics
                     });
                 }

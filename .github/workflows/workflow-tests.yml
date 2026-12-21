@@ -53,7 +53,6 @@ on:
 # inherits the caller's name and would cancel the parent Test workflow.
 
 jobs:
-  # The dependency evidence check (scripts/ci/check_major_bump_tested.py) requires this job by name.
   workflow-tests:
     name: workflow-tests
     runs-on: ubuntu-latest

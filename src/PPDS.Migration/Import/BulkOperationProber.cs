@@ -285,6 +285,7 @@ namespace PPDS.Migration.Import
                     Message = e.Message,
                     FieldName = e.FieldName,
                     FieldValueDescription = e.FieldValueDescription,
+                    SharedUpdateTargetCounts = e.SharedUpdateTargetCounts,
                     Diagnostics = e.Diagnostics
                 })
                 .ToList();

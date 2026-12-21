@@ -63,7 +63,7 @@ namespace PPDS.Migration.Import
             context.TrackedProgress.Report(new ProgressEventArgs
             {
                 Phase = MigrationPhase.ProcessingStateTransitions,
-                Message =$"Processing {totalTransitions} state transitions across {entityNames.Count} entities..."
+                Message = $"Processing {totalTransitions} state transitions across {entityNames.Count} entities..."
             });
 
             foreach (var entityName in entityNames)

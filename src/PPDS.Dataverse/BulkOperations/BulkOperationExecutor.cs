@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -975,7 +976,16 @@ namespace PPDS.Dataverse.BulkOperations
                     // Create appropriate failure result based on batch type
                     if (batch is List<Entity> entityBatch)
                     {
-                        return CreateFailureResultForEntities(entityBatch, ex);
+                        // These are submitted targets of one failed request. Their input
+                        // positions are not server-provided fault indices.
+                        var sharedUpdate = operationName == "UpdateMultiple" && !options.ElasticTable &&
+                            entityBatch.Count > 1 && ex is FaultException<OrganizationServiceFault>;
+                        var sharedTargets = sharedUpdate
+                            ? entityBatch.Where(e => e.Id != Guid.Empty &&
+                                string.Equals(e.LogicalName, entityLogicalName, StringComparison.OrdinalIgnoreCase))
+                                .GroupBy(e => e.Id).ToFrozenDictionary(group => group.Key, group => group.Count())
+                            : null;
+                        return CreateFailureResultForEntities(entityBatch, ex, sharedTargets);
                     }
                     else if (batch is List<Guid> idBatch)
                     {
@@ -1855,7 +1865,8 @@ namespace PPDS.Dataverse.BulkOperations
         /// <summary>
         /// Creates a failure result for a batch of entities that failed due to a non-retryable error.
         /// </summary>
-        private static BulkOperationResult CreateFailureResultForEntities(List<Entity> batch, Exception ex)
+        private static BulkOperationResult CreateFailureResultForEntities(
+            List<Entity> batch, Exception ex, IReadOnlyDictionary<Guid, int>? sharedTargets)
         {
             var errorCode = ExtractErrorCode(ex);
             var message = GetExceptionMessage(ex);
@@ -1872,6 +1883,7 @@ namespace PPDS.Dataverse.BulkOperations
                 Message = message,
                 FieldName = fieldName,
                 FieldValueDescription = DescribeFieldValue(e, fieldName),
+                SharedUpdateTargetCounts = sharedTargets,
                 Diagnostics = diagnostics.Count > 0 ? diagnostics : null
             }).ToList();
 
@@ -1960,6 +1972,7 @@ namespace PPDS.Dataverse.BulkOperations
                 Message = e.Message,
                 FieldName = e.FieldName,
                 FieldValueDescription = e.FieldValueDescription,
+                SharedUpdateTargetCounts = e.SharedUpdateTargetCounts,
                 Diagnostics = e.Diagnostics
             });
         }

@@ -267,9 +267,9 @@ public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
             return Task.CompletedTask;
         };
 
-    private void SetUpFilter(List<Guid> ids) =>
+    private void SetUpFilter(IReadOnlyList<Guid> ids) =>
         _query.Setup(q => q.QueryIdsByFilterAsync("account", "statecode eq 0", It.IsAny<int?>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((IReadOnlyList<Guid>)ids);
+            .ReturnsAsync(ids);
 
     private Task<ServiceProvider> Provider(string? profile, string? environment, GlobalOptionValues options, CancellationToken ct)
     {
