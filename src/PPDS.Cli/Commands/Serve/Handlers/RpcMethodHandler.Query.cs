@@ -608,7 +608,7 @@ public partial class RpcMethodHandler
             try
             {
                 var description = await service.ExplainAsync(request.Sql, ct);
-                var formatted = Tui.Components.QueryPlanView.FormatPlanTree(description);
+                var formatted = QueryPlanFormatter.FormatPlanTree(description);
                 var fetchXml = service.TranspileSql(request.Sql);
 
                 return new QueryExplainResponse

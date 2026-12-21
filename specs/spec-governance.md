@@ -96,7 +96,7 @@ I3 and I6 keep their Interface Law IDs although they sit in Part 2, so existing 
 
 2. `**Surfaces:**` line after `**Code:**`:
    ```
-   **Surfaces:** CLI | TUI | Extension | MCP | All | N/A
+   **Surfaces:** CLI | Extension | MCP | All | N/A
    ```
    Lists which UI surfaces this spec affects, so verification knows which surfaces need testing.
 
@@ -127,9 +127,6 @@ When a spec covers a domain concept implemented across multiple surfaces, the Sp
 ### CLI Surface
 {CLI-specific commands, flags, output format}
 
-### TUI Surface
-{Screen layout, keyboard navigation, filter dialogs}
-
 ### Extension Surface
 {Panel wiring, webview behavior, VS Code integration}
 
@@ -156,7 +153,7 @@ Only include sections for surfaces where the implementation has meaningful surfa
 | Spec | Status | Surfaces | Code | Purpose |
 |------|--------|----------|------|---------|
 | [authentication.md](./authentication.md) | Implemented | All | `src/PPDS.Auth/` | Authentication, credential management, and discovery |
-| [plugin-traces.md](./plugin-traces.md) | Implemented | CLI, TUI, Extension, MCP | `src/PPDS.Dataverse/Services/` | Plugin trace querying, inspection, and management |
+| [plugin-traces.md](./plugin-traces.md) | Implemented | CLI, Extension, MCP | `src/PPDS.Dataverse/Services/` | Plugin trace querying, inspection, and management |
 | ... | ... | ... | ... | ... |
 ```
 

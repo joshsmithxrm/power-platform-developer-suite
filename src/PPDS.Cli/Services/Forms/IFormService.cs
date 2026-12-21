@@ -9,7 +9,7 @@ namespace PPDS.Cli.Services.Forms;
 
 /// <summary>
 /// Domain service for Dataverse systemform operations.
-/// Single code path for CLI, TUI, Extension, and MCP (Constitution A1, A2).
+/// Single code path for CLI, Extension, and MCP (Constitution A1, A2).
 /// </summary>
 public interface IFormService
 {

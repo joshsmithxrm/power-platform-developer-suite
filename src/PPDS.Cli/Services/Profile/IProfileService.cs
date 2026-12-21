@@ -13,7 +13,7 @@ namespace PPDS.Cli.Services.Profile;
 /// Application service for managing authentication profiles.
 /// </summary>
 /// <remarks>
-/// This service encapsulates profile management logic shared between CLI, TUI, and RPC interfaces.
+/// This service encapsulates profile management logic shared between CLI and RPC interfaces.
 /// </remarks>
 public interface IProfileService
 {
@@ -277,7 +277,6 @@ public sealed record ProfileCreateRequest
 
     /// <summary>
     /// Explicit auth method selection. When set, takes priority over UseDeviceCode and field-based inference.
-    /// Used by TUI to pass the user's radio button selection directly.
     /// </summary>
     public AuthMethod? AuthMethod { get; init; }
 

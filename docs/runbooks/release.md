@@ -283,8 +283,7 @@ Run every gate below locally. Build and Test check PRs and pushes on both
 `develop` and `main`. A push of a short-lived release branch alone does not
 exercise those gates. For a PR to `main` the [test gates](../../specs/test-gates.md)
 require the full Build and Test suites, including .NET tests. Verify every
-affected job on the exact commit. Additional workflows such as TUI E2E have
-their own triggers. Local verification remains required.
+affected job on the exact commit. Local verification remains required.
 
 ```bash
 # Restore and build (the repository NuGet.config pins nuget.org)
@@ -296,9 +295,6 @@ dotnet test PPDS.sln --no-build --filter "Category!=Integration" -v minimal
 
 # Extension checks (the same three the Extension publisher runs)
 ( cd src/PPDS.Extension && npm run typecheck:all && npm run lint && npm test )
-
-# TUI snapshots
-npm run tui:test
 
 # Dependency audit
 dotnet list package --vulnerable

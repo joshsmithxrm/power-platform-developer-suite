@@ -23,7 +23,6 @@ UNPRIVILEGED_WORKFLOWS = (
     "test.yml",
     "docs-smoke.yml",
     "marketplace-listing-gate.yml",
-    "tui-e2e.yml",
     "workflow-tests.yml",
     "reference-cache-trust.yml",
     "changelog-check.yml",

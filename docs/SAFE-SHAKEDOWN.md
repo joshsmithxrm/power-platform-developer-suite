@@ -456,11 +456,10 @@ a refusal where a pass would have been safe):
     pass; a command not answered within the time budget, also with a
     listed active env.
 
-The hook still cannot see into a script file (`scripts/ppds-dev.ps1`, and
-the CLI or TUI that `tui-verify.mjs` starts from a script), an alias or
+The hook still cannot see into a script file (such as `scripts/ppds-dev.ps1`), an alias or
 function defined outside the command, a working directory changed by an
 earlier tool call that the hook input does not report, or what a program it
-let start does afterwards: the TUI and `ppds serve` can change environment
+let start does afterwards: `ppds serve` can change environment
 from inside, and the MCP server switches environment only to an
 `--allowed-env` value (the hook checks those values at start-up). The C# guard (`IShakedownGuard`,
 `specs/shakedown-guard.md`) checks mutations where services call it, independently of how the CLI was started.
@@ -572,8 +571,7 @@ from inside, and the MCP server switches environment only to an
      the active env. With an unlisted active env and no such option it is
      refused, and the refusal names the active env, the allowlist and how
      to switch: that message is how a session finds out where it is.
-   - All other `ppds *` invocations, `ppds` with no arguments (it starts
-     the TUI against the active env) included: allowed only when the
+   - All other `ppds *` invocations, `ppds` with no arguments included: allowed only when the
      **active** env is in the allowlist.
    - `ppds-mcp-server`: same rule — the MCP server inherits the active env
      at startup.
@@ -616,7 +614,7 @@ with settings, `query history execute`, `api request`, `serve`,
 `interactive`), a group followed by a word that is not one of its commands,
 and a command the hook has never heard of. A group alone (`ppds data`)
 passes, because it only prints help; the root alone (`ppds` with no
-arguments, also with `PPDS_FORCE_TUI=1`) starts the TUI and is refused. A
+arguments, which can launch an interactive session with older installations) remains refused. A
 help flag (`--help`, `-h`, `-?`, `/?`, `/h`, exact case) placed directly
 after the command path passes, because then nothing runs; anywhere else it
 counts for nothing. A test derives the command tree from

@@ -8,7 +8,7 @@ into `develop` publishes neither package.
 
 | Repository | Purpose | Consumes from the main repo |
 |------------|---------|-----------------------------|
-| `power-platform-developer-suite` | CLI, TUI, VS Code extension, MCP server, NuGet libraries, website and agent skills | n/a |
+| `power-platform-developer-suite` | CLI, VS Code extension, MCP server, NuGet libraries, website and agent skills | n/a |
 | `ppds-docs` | [Existing site](https://joshsmithxrm.github.io/ppds-docs/) | Frozen. Verify old URLs against the product site. |
 | `ppds-skills` | [Existing installations](https://github.com/joshsmithxrm/ppds-skills) | Frozen. Test upgrades from this distribution. |
 | `ppds-alm` | Reusable CI/CD workflow templates for Power Platform ALM | The published `PPDS.Cli` tool, which its workflows run |

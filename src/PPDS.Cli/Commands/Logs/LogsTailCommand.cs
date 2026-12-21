@@ -7,7 +7,7 @@ namespace PPDS.Cli.Commands.Logs;
 
 /// <summary>
 /// <c>ppds logs tail</c> — show the most recent N lines from <c>~/.ppds/*.log</c>.
-/// Designed for post-launch triage so users can inspect daemon/TUI/RPC debug logs
+/// Designed for post-launch triage so users can inspect daemon/RPC debug logs
 /// without opening a file explorer. Reads files on disk only; no remote calls.
 /// </summary>
 public static class LogsTailCommand
@@ -182,8 +182,7 @@ public static class LogsTailCommand
     /// <summary>
     /// The folder PPDS writes its log files to: <see cref="CliDataPaths.DataDirectory"/>
     /// (the <c>PPDS_CONFIG_DIR</c> folder when set, otherwise <c>%USERPROFILE%\.ppds</c> on
-    /// Windows and <c>~/.ppds</c> on macOS/Linux). The same resolver <c>TuiDebugLog</c> uses,
-    /// so this command always looks where other PPDS components write.
+    /// Windows and <c>~/.ppds</c> on macOS/Linux).
     /// </summary>
     internal static string GetPpdsDirectory() => CliDataPaths.DataDirectory;
 }

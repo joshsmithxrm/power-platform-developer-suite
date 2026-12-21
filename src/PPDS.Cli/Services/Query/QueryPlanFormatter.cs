@@ -1,65 +1,10 @@
 using System.Text;
 using PPDS.Dataverse.Query.Planning;
-using Terminal.Gui;
 
-namespace PPDS.Cli.Tui.Components;
+namespace PPDS.Cli.Services.Query;
 
-/// <summary>
-/// Terminal.Gui View that renders a query execution plan as an indented tree.
-/// Shows node type, description, estimated rows, and optional execution time.
-/// </summary>
-/// <remarks>
-/// Tree format:
-/// <code>
-/// ProjectNode (3 cols)                    0.1ms    100 rows
-/// └─ FilterNode (statecode = 0)          0.2ms    100 rows
-///    └─ FetchXmlScanNode (account)       45ms     5432 rows
-/// </code>
-/// </remarks>
-internal sealed class QueryPlanView : FrameView
+internal static class QueryPlanFormatter
 {
-    private readonly TextView _treeView;
-    private QueryPlanDescription? _plan;
-    private long _executionTimeMs;
-
-    public QueryPlanView()
-        : base("Execution Plan")
-    {
-        Width = Dim.Fill();
-        Height = Dim.Fill();
-
-        _treeView = new TextView
-        {
-            X = 0,
-            Y = 0,
-            Width = Dim.Fill(),
-            Height = Dim.Fill(),
-            ReadOnly = true,
-            WordWrap = false,
-            ColorScheme = Infrastructure.TuiColorPalette.ReadOnlyText
-        };
-
-        Add(_treeView);
-    }
-
-    /// <summary>
-    /// Sets the execution plan to display.
-    /// </summary>
-    /// <param name="plan">The plan description tree.</param>
-    /// <param name="executionTimeMs">Total query execution time in milliseconds.</param>
-    public void SetPlan(QueryPlanDescription? plan, long executionTimeMs = 0)
-    {
-        _plan = plan;
-        _executionTimeMs = executionTimeMs;
-        _treeView.Text = plan != null
-            ? FormatPlanTree(plan, executionTimeMs)
-            : "(No execution plan available)";
-    }
-
-    /// <summary>
-    /// Formats a plan description tree as a string for display.
-    /// This is a static method so it can be tested independently of Terminal.Gui.
-    /// </summary>
     internal static string FormatPlanTree(QueryPlanDescription plan, long totalExecutionTimeMs = 0)
     {
         var sb = new StringBuilder();
