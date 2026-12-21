@@ -21,6 +21,8 @@ Use `npm run serve` to inspect a production build locally.
 
 ## Authoring
 
+Use the [PPDS brand guide](../docs/BRAND.md) for product names, artwork, color tokens, and surface-specific copy.
+
 - Add guides, release notes and other pages under `docs/`. See the
   [contributor guide](docs/contributing/index.md) and [style guide](docs/contributing/style-guide.md).
 - Keep blog posts in `blog/`, React pages and styles in `src/` and images in `static/img/`.

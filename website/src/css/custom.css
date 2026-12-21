@@ -1,60 +1,30 @@
-/**
- * Custom CSS for Power Platform Developer Suite Documentation
- * Dark mode is default, with light mode support
- */
-
 :root {
-  /* Light mode - Microsoft Blue palette */
-  --ifm-color-primary: #0078d4;
-  --ifm-color-primary-dark: #006cbe;
-  --ifm-color-primary-darker: #0065b3;
-  --ifm-color-primary-darkest: #005394;
-  --ifm-color-primary-light: #1a85d8;
-  --ifm-color-primary-lighter: #268ddb;
-  --ifm-color-primary-lightest: #4da3e3;
+  --ifm-color-primary: #486337;
+  --ifm-color-primary-dark: #405932;
+  --ifm-color-primary-darker: #3c532e;
+  --ifm-color-primary-darkest: #304425;
+  --ifm-color-primary-light: #506d3d;
+  --ifm-color-primary-lighter: #557540;
+  --ifm-color-primary-lightest: #65884f;
   --ifm-code-font-size: 95%;
-  --docusaurus-highlighted-code-line-bg: rgba(0, 0, 0, 0.1);
+  --ifm-font-family-base: 'Segoe UI', system-ui, sans-serif;
 }
-
 [data-theme='dark'] {
-  /* Dark mode - Teal accent for better contrast */
-  --ifm-color-primary: #25c2a0;
-  --ifm-color-primary-dark: #21af90;
-  --ifm-color-primary-darker: #1fa588;
-  --ifm-color-primary-darkest: #1a8870;
-  --ifm-color-primary-light: #29d5b0;
-  --ifm-color-primary-lighter: #32d8b4;
-  --ifm-color-primary-lightest: #4fddbf;
-  --docusaurus-highlighted-code-line-bg: rgba(0, 0, 0, 0.3);
+  --ifm-color-primary: #a7bd91;
+  --ifm-color-primary-dark: #98b17e;
+  --ifm-color-primary-darker: #90aa74;
+  --ifm-color-primary-darkest: #78955d;
+  --ifm-color-primary-light: #b5c9a2;
+  --ifm-color-primary-lighter: #bdd0ad;
+  --ifm-color-primary-lightest: #d4dfc9;
+  --ifm-background-color: #171922;
+  --ifm-background-surface-color: #232735;
+  --ifm-font-color-base: #d5d6d2;
+  --ifm-navbar-background-color: #1d202a;
+  --docusaurus-highlighted-code-line-bg: rgba(167,189,145,.12);
 }
-
-/* Code blocks */
-.prism-code {
-  font-size: 0.9rem;
-}
-
-/* Navbar */
-.navbar__title {
-  font-weight: 600;
-}
-
-/* Footer links */
-.footer__link-item {
-  line-height: 2;
-}
-
-/* Search bar adjustments */
-.navbar__search-input {
-  background-color: var(--ifm-navbar-background-color);
-}
-
-/* Hero section - backgrounds to match banner */
-[data-theme='dark'] .hero--primary {
-  --ifm-hero-background-color: #0a0a0a;
-  --ifm-hero-text-color: #ffffff;
-}
-
-[data-theme='light'] .hero--primary {
-  --ifm-hero-background-color: #f5f5f5;
-  --ifm-hero-text-color: #1a1a1a;
-}
+.footer--dark { --ifm-footer-background-color: #1c1f29; }
+.prism-code { font-size: .9rem; }
+.navbar__title { font-weight: 600; }
+.footer__link-item { line-height: 2; }
+.architecture-flow { width: 100%; height: auto; display: block; background: #171922; border-radius: .45rem; }
