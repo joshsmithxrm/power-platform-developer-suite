@@ -6,11 +6,11 @@ description: Install the PPDS CLI and libraries
 
 # Installation
 
-Install the published Power Platform Developer Suite (PPDS) CLI and libraries. The [October maintenance release](../reference/releases/maintenance-2026-10.md) includes CLI 1.4.2, MCP 1.2.2, and Extension 1.6.2.
+Choose the tool you need. [PPDS for VS Code](https://marketplace.visualstudio.com/items?itemName=JoshSmithXRM.power-platform-developer-suite) includes its own daemon. For a terminal or pipeline, install the CLI below.
 
 ## Prerequisites
 
-- [.NET 8.0 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) or later
+- A compatible [.NET SDK](https://dotnet.microsoft.com/download) for the standalone CLI or library you choose. Check the [CLI package requirements](https://www.nuget.org/packages/PPDS.Cli).
 - A Microsoft Power Platform environment
 
 ## CLI Installation
@@ -81,27 +81,11 @@ Profile storage, credential providers, and Global Discovery Service integration.
 dotnet add package PPDS.Query
 ```
 
-SQL execution and FetchXML translation for Dataverse. The custom ADO.NET provider in 1.x is removed in 2.0. See the [upgrade notes](/docs/reference/libraries#ppdsquery).
+Use [the query library reference](/docs/reference/libraries#ppdsquery) to check the supported query APIs.
 
 ### Package References
 
-These are the published stable library versions verified on October 30, 2026.
-Use the reference for the library you need; plugin projects target .NET Framework,
-while the other libraries target .NET 8, 9, and 10.
-
-```xml
-<PackageReference Include="PPDS.Plugins" Version="3.0.1" />
-<PackageReference Include="PPDS.Migration" Version="1.2.2" />
-<PackageReference Include="PPDS.Dataverse" Version="1.3.2" />
-<PackageReference Include="PPDS.Auth" Version="1.1.2" />
-<PackageReference Include="PPDS.Query" Version="1.0.2" />
-```
-
-`PPDS.Plugins` retains a `net462` compatibility target and can be referenced by
-plugin projects targeting .NET Framework 4.6.2 through 4.8. This library target
-is distinct from the asset groups accepted when deploying a NuGet plugin
-package. See [plugin package guidance](../guides/plugin-packages.md) for the
-CLI 1.4.2's `net48` acceptance and loose-assembly requirements.
+Use the package feed for current package versions and supported frameworks. When deploying plug-ins, check the [plug-in package guidance](../guides/plugin-packages.md) for the deployment target.
 
 ## Next Steps
 

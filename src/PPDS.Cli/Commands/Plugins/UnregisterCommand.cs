@@ -2,6 +2,7 @@ using System.CommandLine;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Plugins.Registration;
 
@@ -24,10 +25,10 @@ public static class UnregisterCommand
             Description = "The type of entity to unregister: assembly, package, type, step, image"
         };
 
-        var nameOrIdArg = new Argument<string>("name-or-id")
+        var nameOrIdArg = RecordIdValues.IdOrName(new Argument<string>("name-or-id")
         {
             Description = "Name or GUID of the entity to unregister"
-        };
+        });
 
         var forceOption = new Option<bool>("--force", "-f")
         {

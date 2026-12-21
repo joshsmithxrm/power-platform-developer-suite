@@ -6,6 +6,11 @@ It cannot approve a change. If the proposed group conflicts with the policy, ret
 checks and hold the proposal for maintainer review. Record the discrepancy.
 Keep the policy unchanged during triage.
 
+Routine version updates run weekly on Monday and target `develop` once the configuration
+reaches `main`. Security updates target `main`. NuGet groups packages from the same
+release family, including the MSAL pair. Test tooling shares minor and patch PRs;
+unrelated majors get individual PRs.
+
 ## Check the release and branch first
 
 Stop routine triage during a release, including while a `release/*` branch
@@ -65,6 +70,8 @@ that requires a real environment needs separate authorization.
 | Dataverse | `dotnet test tests/PPDS.Dataverse.Tests --filter "Category!=Integration" -v q` |
 | Other NuGet dependencies | `dotnet test PPDS.sln --filter "Category!=Integration" -v q` |
 | Extension dependencies | From `src/PPDS.Extension` with locked dependencies installed, run `npm test` and `npm run typecheck`. |
+| Website dependencies | From `website` run `npm ci` and `npm run check`. |
+| Hosted signing helper dependencies | From `scripts/ci/hosted-signing-artifacts` run `npm ci` and `npm test`. |
 
 Include impacted consumers of centrally managed packages. For other ecosystems or directories,
 use the checks that exercise that dependency in its actual consumer. Record missing coverage
