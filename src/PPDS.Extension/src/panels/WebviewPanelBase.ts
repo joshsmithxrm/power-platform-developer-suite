@@ -7,6 +7,17 @@ import { profileSelector } from '../utils/profileSelector.js';
 
 import { type ContextPickerResult, showContextPicker } from './environmentPicker.js';
 
+function organizationUrlKey(value: string | undefined): string | undefined {
+    if (!value) return undefined;
+    try {
+        const url = new URL(value);
+        if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password || url.search || url.hash) return undefined;
+        return url.origin + url.pathname.replace(/\/+$/, '');
+    } catch {
+        return undefined;
+    }
+}
+
 /**
  * Base class for webview panels with safe messaging, lifecycle management,
  * and shared environment state.
@@ -183,11 +194,11 @@ export abstract class WebviewPanelBase<
     protected async resolveEnvironmentId(daemon: DaemonClient): Promise<string | null> {
         if (!this.environmentUrl) return null;
         try {
-            const normalise = (u: string): string => u.replace(/\/+$/, '').toLowerCase();
-            const targetUrl = normalise(this.environmentUrl);
+            const targetUrl = organizationUrlKey(this.environmentUrl);
+            if (!targetUrl) return null;
             const envResult = await daemon.envList(undefined, undefined, this.profileName);
             const ids = new Set(envResult.environments
-                .filter(e => normalise(e.apiUrl) === targetUrl || (e.url && normalise(e.url) === targetUrl))
+                .filter(e => organizationUrlKey(e.apiUrl) === targetUrl || organizationUrlKey(e.url ?? undefined) === targetUrl)
                 .map(e => e.environmentId)
                 .filter((id): id is string => !!id));
             return ids.size === 1 ? [...ids][0] : null;
@@ -281,8 +292,8 @@ export abstract class WebviewPanelBase<
         this.environmentType = null;
         // The profile's saved environment id is used only when it is this panel's environment;
         // otherwise the id is looked up by the panel's own URL.
-        const normalise = (u: string | undefined): string | undefined => u?.replace(/\/+$/, '').toLowerCase();
-        if (env?.environmentId && normalise(env.url) === normalise(this.environmentUrl)) {
+        const targetUrl = organizationUrlKey(this.environmentUrl);
+        if (env?.environmentId && targetUrl && organizationUrlKey(env.url) === targetUrl) {
             this.environmentId = env.environmentId;
         } else {
             this.environmentId = await this.resolveEnvironmentId(daemon);
