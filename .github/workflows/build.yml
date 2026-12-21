@@ -23,6 +23,7 @@ jobs:
     # Anything but an explicit force_full=false selects every suite.
     outputs:
       code: ${{ steps.impact.outputs.force_full != 'false' && 'true' || steps.filter.outputs.code }}
+      instructions_only: ${{ steps.impact.outputs.instructions_only == 'true' }}
       extension: ${{ steps.impact.outputs.force_full != 'false' && 'true' || steps.filter.outputs.extension }}
     steps:
       - uses: actions/checkout@v6
@@ -67,6 +68,7 @@ jobs:
           # The result goes to a private file and is published only as one complete, valid set.
           flags='^code=(true|false),(extension=(true|false)|extraction=(true|false),python=(true|false))$'
           valid=$'^force_full=(true\nskip_bulk=false|false\nskip_bulk=(true|false))\nfull_except_bulk=false$|^force_full=true\nskip_bulk=false\nfull_except_bulk=true$'
+          pilot=$'force_full=false\nskip_bulk=false\nfull_except_bulk=false\ninstructions_only=true'
           if ! { [[ "$FILTER_OUTCOME" == success && "$FILTER_FLAGS" =~ $flags ]] &&
                  [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] &&
                  trusted="$(mktemp -d "$RUNNER_TEMP/ci_impact.XXXXXX")" &&
@@ -74,7 +76,7 @@ jobs:
                  git cat-file blob "$BASE_SHA:scripts/ci/ci_impact_gate.py" > "$trusted/ci_impact_gate.py" &&
                  GITHUB_OUTPUT="$trusted/result" timeout 150 python3 -I -B "$trusted/ci_impact_gate.py" &&
                  outputs="$(cat "$trusted/result")" &&
-                 [[ "$outputs" =~ $valid ]] &&
+                 { [[ "$outputs" =~ $valid ]] || [[ "$outputs" == "$pilot" ]]; } &&
                  printf '%s\n' "$outputs" | cmp -s - "$trusted/result"; }; then
             echo "CI impact: full run (path filter or trusted classifier unavailable, failed or invalid)"
             outputs=$'force_full=true\nskip_bulk=false\nfull_except_bulk=false'
@@ -321,6 +323,7 @@ jobs:
     steps:
       - name: Check build status
         env:
+          INSTRUCTIONS_ONLY: ${{ needs.changes.outputs.instructions_only }}
           CODE_SELECTED: ${{ needs.changes.outputs.code }}
           EXTENSION_SELECTED: ${{ needs.changes.outputs.extension }}
         run: |
@@ -345,6 +348,9 @@ jobs:
             echo "No dependency review rule for event '${{ github.event_name }}'; add one before using this trigger"
             exit 1
           fi
+          if [[ "$INSTRUCTIONS_ONLY" == true ]]; then
+            echo "dependency-review: ${{ needs.dependency-review.result }} (required for every PR)"
+          fi
           for selected in "$CODE_SELECTED" "$EXTENSION_SELECTED"; do
             case "$selected" in
               true|false) ;;
@@ -354,6 +360,9 @@ jobs:
 
           check_job() {
             local job=$1 selected=$2 result=$3
+            if [[ "$INSTRUCTIONS_ONLY" == true ]]; then
+              echo "$job: $result (root instruction PR; product suite selected=$selected)"
+            fi
             case "$selected:$result" in
               true:success|false:skipped|false:success) ;;
               *) echo "Build failed: $job selected=$selected result=$result"; return 1 ;;

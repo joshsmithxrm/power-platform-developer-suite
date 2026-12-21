@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.Forms;
 
@@ -21,17 +22,17 @@ public static class AddSectionCommand
             Required = true
         };
 
-        var formOption = new Option<string>("--form")
+        var formOption = RecordIdValues.IdOrName(new Option<string>("--form")
         {
             Description = "Name or ID of the form",
             Required = true
-        };
+        });
 
-        var tabOption = new Option<string>("--tab")
+        var tabOption = RecordIdValues.IdOrName(new Option<string>("--tab")
         {
             Description = "Label or name of the parent tab",
             Required = true
-        };
+        });
 
         var labelOption = new Option<string>("--label")
         {
