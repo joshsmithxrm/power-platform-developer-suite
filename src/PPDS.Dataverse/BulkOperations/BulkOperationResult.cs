@@ -81,6 +81,13 @@ namespace PPDS.Dataverse.BulkOperations
         public Guid? RecordId { get; init; }
 
         /// <summary>
+        /// Occurrences of each known target ID in one failed standard-table UpdateMultiple request.
+        /// Shared by its row errors. These IDs identify request membership only.
+        /// </summary>
+        [JsonIgnore]
+        public IReadOnlyDictionary<Guid, int>? SharedUpdateTargetCounts { get; init; }
+
+        /// <summary>
         /// Gets the error code.
         /// </summary>
         public int ErrorCode { get; init; }

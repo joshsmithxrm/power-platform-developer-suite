@@ -25,6 +25,7 @@ namespace PPDS.Migration.Progress
         internal const string MissingReference = "MISSING_REFERENCE";
         internal const string MissingRecord = "MISSING_RECORD";
         internal const string MissingRecordInBatch = "MISSING_RECORD_IN_BATCH";
+        internal const string UnattributedBatchFault = "UNATTRIBUTED_BATCH_FAULT";
         internal const string DuplicateRecord = "DUPLICATE_RECORD";
         internal const string UnconfirmedWrite = "UNCONFIRMED_WRITE";
         internal const string PermissionDenied = "PERMISSION_DENIED";
@@ -136,20 +137,13 @@ namespace PPDS.Migration.Progress
         private static bool IsDataverseFaultCode(int? code) => code is < 0 and not -1;
 
         /// <summary>
-        /// For a failed write in Update mode: <see cref="MissingRecord"/> when the error says this record does
-        /// not exist, <see cref="MissingRecordInBatch"/> when it names another record sent for update (on a
-        /// standard table one missing record fails its whole batch with that one message), otherwise null.
-        /// Applies to a "Does Not Exist" error naming the written table, with the ObjectDoesNotExist code or no
-        /// Dataverse code. Dataverse gives a missing lookup target the same text, so only the importer, which
-        /// knows the operation and the failed request, can tell the two apart. The optional set
-        /// contains only IDs confirmed by same-request diagnostics for this table.
+        /// Matches the missing object to an Update target by table and ID. A shared fault can
+        /// identify a missing target without supplying a server-side row index.
         /// </summary>
         internal static string? MissingRecordPatternFor(
-            int? errorCode,
-            string? message,
-            string entityLogicalName,
-            Guid? recordId,
-            ISet<Guid>? confirmedSiblingIds)
+            int? errorCode, string? message, string entityLogicalName, Guid? recordId,
+            ISet<Guid>? confirmedSiblingIds, IReadOnlyDictionary<Guid, int>? sharedUpdateTargetCounts = null,
+            IReadOnlyList<BatchFailureDiagnostic>? diagnostics = null)
         {
             if (errorCode != ObjectDoesNotExistCode && IsDataverseFaultCode(errorCode))
                 return null;
@@ -157,22 +151,28 @@ namespace PPDS.Migration.Progress
             if (!TryParseDoesNotExist(message, out var table, out var ids))
                 return null;
 
-            if (!string.Equals(table, entityLogicalName, StringComparison.OrdinalIgnoreCase))
-                return null;
-
-            if (recordId.HasValue && ids.Contains(recordId.Value))
-                return MissingRecord;
-
-            if (confirmedSiblingIds == null)
-                return null;
-
-            foreach (var id in ids)
+            if (string.Equals(table, entityLogicalName, StringComparison.OrdinalIgnoreCase))
             {
-                if (confirmedSiblingIds.Contains(id))
+                if (recordId.HasValue && ids.Contains(recordId.Value))
+                    return MissingRecord;
+
+                if (ids.Any(id => sharedUpdateTargetCounts?.ContainsKey(id) == true ||
+                    confirmedSiblingIds?.Contains(id) == true))
                     return MissingRecordInBatch;
             }
 
-            return null;
+            // A shared missing-object fault alone does not establish a missing lookup on
+            // every submitted row. Keep the normal reference classification only when this
+            // row actually supplied a reference to the object named in the fault.
+            if (sharedUpdateTargetCounts == null)
+                return null;
+
+            // If the request repeated a target, its ID cannot distinguish the submitted rows.
+            var hasMatchingReference = recordId is Guid target &&
+                sharedUpdateTargetCounts.TryGetValue(target, out var occurrences) && occurrences == 1 &&
+                diagnostics?.Any(d => d.RecordId == target && ids.Contains(d.ReferencedId) &&
+                    string.Equals(table, d.ReferencedEntityName, StringComparison.OrdinalIgnoreCase)) == true;
+            return hasMatchingReference ? null : UnattributedBatchFault;
         }
 
         private static string ClassifyText(string message)

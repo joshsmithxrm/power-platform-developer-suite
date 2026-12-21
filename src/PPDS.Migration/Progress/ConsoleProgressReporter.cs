@@ -392,6 +392,7 @@ namespace PPDS.Migration.Progress
             "MISSING_REFERENCE" => "Referenced record does not exist in target environment",
             "MISSING_PARENT" => "Referenced parent record does not exist in target environment",
             "MISSING_RECORD" => "Record to update does not exist in target environment",
+            ImportErrorClassifier.UnattributedBatchFault => "The update batch failed. The fault does not identify a cause for this row",
             "MISSING_RECORD_IN_BATCH" => "The update error names another input record. Verify each outcome separately",
             "DUPLICATE_RECORD" => "Record already exists (duplicate detected)",
             "PERMISSION_DENIED" => "Insufficient permissions for the reported operation",

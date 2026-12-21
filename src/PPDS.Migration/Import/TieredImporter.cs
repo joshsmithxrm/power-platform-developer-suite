@@ -1218,7 +1218,8 @@ namespace PPDS.Migration.Import
                 Diagnostics = diagnostics,
                 Pattern = mode == ImportMode.Update
                     ? ImportErrorClassifier.MissingRecordPatternFor(
-                        error.ErrorCode, error.Message, entityName, error.RecordId, confirmedSiblingIds)
+                        error.ErrorCode, error.Message, entityName, error.RecordId, confirmedSiblingIds,
+                        error.SharedUpdateTargetCounts, diagnostics)
                     : null
             };
         }
@@ -1465,6 +1466,7 @@ namespace PPDS.Migration.Import
                         Message = error.Message,
                         FieldName = error.FieldName,
                         FieldValueDescription = error.FieldValueDescription,
+                        SharedUpdateTargetCounts = error.SharedUpdateTargetCounts,
                         Diagnostics = error.Diagnostics
                     });
                 }
