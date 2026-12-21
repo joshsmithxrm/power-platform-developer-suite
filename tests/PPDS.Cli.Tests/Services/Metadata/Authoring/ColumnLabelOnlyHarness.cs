@@ -76,7 +76,8 @@ internal sealed class ColumnLabelHarness : IDisposable
         Attribute.DisplayName.LocalizedLabels.Add(new LocalizedLabel("Original French", 1036));
         Attribute.Description = new Label("Original description", 1033);
         Attribute.Description.LocalizedLabels.Add(new LocalizedLabel("Description francaise", 1036));
-        Attribute.RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.SystemRequired);
+        Attribute.RequiredLevel = new AttributeRequiredLevelManagedProperty(
+            Attribute is FileAttributeMetadata ? AttributeRequiredLevel.None : AttributeRequiredLevel.SystemRequired);
         Attribute.IsCustomizable = new BooleanManagedProperty(true); Attribute.IsRenameable = new BooleanManagedProperty(true);
         Attribute.IsAuditEnabled = new BooleanManagedProperty(true); Attribute.IsSecured = true;
         Attribute.IsValidForAdvancedFind = new BooleanManagedProperty(true); Attribute.AutoNumberFormat = "fixture-unrelated";

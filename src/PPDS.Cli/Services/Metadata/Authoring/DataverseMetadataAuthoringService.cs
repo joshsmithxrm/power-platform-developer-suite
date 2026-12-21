@@ -471,7 +471,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         ct.ThrowIfCancellationRequested();
 
         // Text that names no required level or format is refused before anything is read, dry run included (#1919).
-        ValidateGivenRequiredLevel(request.RequiredLevel);
+        AttributeRequiredLevel? requestedLevel = request.RequiredLevel == null ? null : ParseNamedRequiredLevel(request.RequiredLevel);
         ValidateGivenFormat(request.Format);
 
         // A dry-run is input-only (MetadataDryRunScope.Inputs): it reads nothing and computes no notices.
@@ -492,6 +492,11 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         };
         var existingAttr = await ReadColumnForUpdateAsync(retrieveRequest, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
+        var currentLevel = existingAttr.RequiredLevel?.Value;
+        if (existingAttr is FileAttributeMetadata && currentLevel != AttributeRequiredLevel.None && requestedLevel != AttributeRequiredLevel.None)
+            throw new MetadataValidationException(MetadataErrorCodes.InvalidConstraint,
+                $"Dataverse resets the required level of a file column to None on update. The current level is {currentLevel?.ToString() ?? "unknown"}. " +
+                "Nothing was changed. Give the required level None to accept this reset.", "RequiredLevel");
 
         // Keep the existing typed and exact-base primary-ID contracts separate from
         // the finite, identity-checked State/Status/GUID label-only transition.
@@ -513,9 +518,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
 
         reporter?.ReportPhase("Updating column", request.ColumnLogicalName);
 
-        // #1009: re-sending the retrieved AttributeMetadata silently drops RequiredLevel
-        // changes on the wire. Build a fresh, minimal attribute of the same SDK type
-        // and copy only the fields the caller explicitly asked to change.
+        // Send only the fields the caller explicitly asked to change.
         var updateAttr = primaryIdLabels ? new AttributeMetadata() : CreateUpdateAttribute(existingAttr);
         // Some SDK constructors set a required level of their own (FileAttributeMetadata sets None); only a level the
         // caller gave is sent (#1919).
@@ -527,8 +530,8 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             updateAttr.DisplayName = new Label(request.DisplayName, lcid);
         if (request.Description != null)
             updateAttr.Description = new Label(request.Description, lcid);
-        if (request.RequiredLevel != null)
-            updateAttr.RequiredLevel = new AttributeRequiredLevelManagedProperty(ParseRequiredLevel(request.RequiredLevel));
+        if (requestedLevel.HasValue)
+            updateAttr.RequiredLevel = new AttributeRequiredLevelManagedProperty(requestedLevel.Value);
         if (request.IsAuditEnabled.HasValue)
             updateAttr.IsAuditEnabled = new BooleanManagedProperty(request.IsAuditEnabled.Value);
         if (request.IsSecured.HasValue)
@@ -552,7 +555,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         }
 
         _cacheProvider?.InvalidateEntity(request.EntityLogicalName);
-        var labelsConfirmed = await ConfirmColumnLabelsAsync(request, lcid, ct).ConfigureAwait(false);
+        var labelsConfirmed = await ConfirmColumnUpdateAsync(request, lcid, ct, requestedLevel != currentLevel ? requestedLevel : null).ConfigureAwait(false);
 
         if (request.Publish)
             await PublishCommittedWriteAsync(request.EntityLogicalName, ColumnUpdatedText(request), labelsConfirmed, ct).ConfigureAwait(false);
@@ -3104,12 +3107,9 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             $"The format is not one a {columnType} column takes. Give {names}. Nothing was changed.",
             "Format");
 
-    /// <summary>A required level that was given (update): any text, blank included, must name a level.</summary>
-    private static void ValidateGivenRequiredLevel(string? level)
-    {
-        if (level != null && !TryName(RequiredLevelNames, level, out _))
-            throw RequiredLevelNotKnown();
-    }
+    /// <summary>Parses an explicitly supplied name. Blank text is not a level.</summary>
+    private static AttributeRequiredLevel ParseNamedRequiredLevel(string level)
+        => TryName(RequiredLevelNames, level, out var value) ? value : throw RequiredLevelNotKnown();
 
     /// <summary>
     /// Create: blank text is not given (the default applies); other text must name a level, and a format given for a
@@ -3118,7 +3118,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
     private static void ValidateCreateColumnText(CreateColumnRequest request)
     {
         if (!string.IsNullOrWhiteSpace(request.RequiredLevel))
-            ValidateGivenRequiredLevel(request.RequiredLevel);
+            ParseNamedRequiredLevel(request.RequiredLevel);
         if (string.IsNullOrWhiteSpace(request.Format))
             return;
         _ = request.ColumnType switch
@@ -3147,7 +3147,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
     {
         if (string.IsNullOrWhiteSpace(level))
             return AttributeRequiredLevel.None;
-        return TryName(RequiredLevelNames, level, out var value) ? value : throw RequiredLevelNotKnown();
+        return ParseNamedRequiredLevel(level);
     }
 
     private static StringFormatName? ParseStringFormat(string? format)

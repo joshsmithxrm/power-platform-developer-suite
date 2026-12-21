@@ -400,7 +400,7 @@ public class MetadataAuthoringServiceTests
                     capturedRequest = ua;
                 return Task.FromResult(new OrganizationResponse());
             });
-        LabelWriteStore.Attach(_client); // label/colour read-backs answered from the writes
+        LabelWriteStore.Attach(_client); // model a confirmed required-level write
 
         var request = new UpdateColumnRequest
         {
@@ -416,10 +416,7 @@ public class MetadataAuthoringServiceTests
         capturedRequest!.Attribute.RequiredLevel!.Value.Should().Be(AttributeRequiredLevel.ApplicationRequired);
     }
 
-    // Regression for #1009: the retrieve-then-mutate pattern silently dropped the
-    // RequiredLevel change on the wire (the CLI reported success but Dataverse never
-    // applied the new value). The fix is to send a fresh, minimal AttributeMetadata
-    // of the same SDK type rather than the populated object returned by Retrieve.
+    // Regression for #1009: send a fresh attribute containing only the requested settings.
     [Fact]
     public async Task UpdateColumnAsync_SendsFreshAttributeWithOnlyRequestedFields()
     {
@@ -446,7 +443,7 @@ public class MetadataAuthoringServiceTests
                     capturedRequest = ua;
                 return Task.FromResult(new OrganizationResponse());
             });
-        LabelWriteStore.Attach(_client); // label/colour read-backs answered from the writes
+        LabelWriteStore.Attach(_client); // model a confirmed required-level write
 
         var request = new UpdateColumnRequest
         {
@@ -460,7 +457,7 @@ public class MetadataAuthoringServiceTests
 
         capturedRequest.Should().NotBeNull();
         capturedRequest!.Attribute.Should().NotBeSameAs(existingAttr,
-            "retrieve-then-mutate doesn't reliably persist RequiredLevel — #1009");
+            "the update must only send requested settings");
         capturedRequest.Attribute.Should().BeOfType<StringAttributeMetadata>();
         capturedRequest.Attribute.LogicalName.Should().Be("new_myfield");
         capturedRequest.Attribute.RequiredLevel!.Value.Should().Be(AttributeRequiredLevel.ApplicationRequired);
@@ -479,7 +476,7 @@ public class MetadataAuthoringServiceTests
         {
             LogicalName = "new_document",
             SchemaName = "new_document",
-            RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.ApplicationRequired)
+            RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.None)
         };
         var retrieveResponse = new RetrieveAttributeResponse();
         retrieveResponse.Results["AttributeMetadata"] = existingAttr;

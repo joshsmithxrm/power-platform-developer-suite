@@ -60,11 +60,97 @@ public sealed class ColumnRequiredLevelAndFormatTextTests
     [InlineData("SystemRequired", AttributeRequiredLevel.SystemRequired)]
     public async Task Update_RequiredLevelName_IsSent(string text, AttributeRequiredLevel expected)
     {
-        var env = new FakeColumnEnvironment(StringColumn(AttributeRequiredLevel.Recommended));
+        var env = new FakeColumnEnvironment(StringColumn(AttributeRequiredLevel.Recommended), StringColumn(expected));
 
         await env.Service.UpdateColumnAsync(Update(r => r.RequiredLevel = text));
 
         Assert.Equal(expected, env.SingleUpdate().RequiredLevel!.Value);
+        Assert.Equal(expected == AttributeRequiredLevel.Recommended ? 0 : 1,
+            env.Requests.OfType<RetrieveAttributeRequest>().Count(r => r.RetrieveAsIfPublished));
+    }
+
+    [Theory]
+    [InlineData(null, AttributeRequiredLevel.Recommended)]
+    [InlineData("Required", AttributeRequiredLevel.ApplicationRequired)]
+    [InlineData("Recommended", AttributeRequiredLevel.SystemRequired)]
+    public async Task Update_FileWithNonNoneLevel_RefusesBeforeWrite(string? requested, AttributeRequiredLevel current)
+    {
+        var env = new FakeColumnEnvironment(FileColumn(current));
+        var ex = await Assert.ThrowsAsync<MetadataValidationException>(() => env.Service.UpdateColumnAsync(Update(r =>
+        {
+            r.Description = "Revised";
+            r.RequiredLevel = requested;
+            r.Publish = true;
+        })));
+
+        Assert.Equal(MetadataErrorCodes.InvalidConstraint, ex.ErrorCode);
+        Assert.Equal("RequiredLevel", ex.Field);
+        Assert.Contains(current.ToString(), ex.Message);
+        Assert.Contains("Nothing was changed", ex.Message);
+        Assert.Contains("Give the required level None", ex.Message);
+        Assert.IsType<RetrieveAttributeRequest>(Assert.Single(env.Requests));
+    }
+
+    [Fact]
+    public async Task Update_FileWithExplicitNone_ConfirmsReset()
+    {
+        var env = new FakeColumnEnvironment(FileColumn(AttributeRequiredLevel.ApplicationRequired), FileColumn(AttributeRequiredLevel.None));
+        await env.Service.UpdateColumnAsync(Update(r => r.RequiredLevel = " nOnE "));
+
+        Assert.Equal(AttributeRequiredLevel.None, env.SingleUpdate().RequiredLevel!.Value);
+        Assert.True(Assert.IsType<RetrieveAttributeRequest>(env.Requests.Last()).RetrieveAsIfPublished);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Revised")]
+    public async Task Update_IgnoredLevel_ReportsStoredLevelBeforePublish(string? description)
+    {
+        var stored = StringColumn(AttributeRequiredLevel.Recommended);
+        if (description != null) stored.Description = new Label(description, 1033);
+        var env = new FakeColumnEnvironment(StringColumn(AttributeRequiredLevel.Recommended), stored);
+        var ex = await Assert.ThrowsAsync<PpdsException>(() => env.Service.UpdateColumnAsync(Update(r =>
+        {
+            r.RequiredLevel = "Required";
+            r.Description = description;
+            r.Publish = true;
+        })));
+
+        Assert.Equal(MetadataErrorCodes.WriteNotConfirmed, ex.ErrorCode);
+        Assert.Contains("ApplicationRequired", ex.UserMessage);
+        Assert.Contains("Dataverse has Recommended", ex.UserMessage);
+        Assert.Contains("other supplied settings were sent", ex.UserMessage);
+        Assert.Contains("Nothing was published", ex.UserMessage);
+        Assert.Collection(env.Requests,
+            read => Assert.IsType<RetrieveAttributeRequest>(read),
+            write => Assert.Equal(AttributeRequiredLevel.ApplicationRequired, Assert.IsType<UpdateAttributeRequest>(write).Attribute.RequiredLevel!.Value),
+            confirmation => Assert.True(Assert.IsType<RetrieveAttributeRequest>(confirmation).RetrieveAsIfPublished));
+    }
+
+    private static AttributeMetadata FileColumn(AttributeRequiredLevel level) => new FileAttributeMetadata
+    {
+        LogicalName = "new_thing",
+        SchemaName = "new_Thing",
+        RequiredLevel = new AttributeRequiredLevelManagedProperty(level)
+    };
+
+    [Fact]
+    public async Task Update_LevelReadBackReturnsNoMetadata_ReportsUnconfirmedWriteBeforePublish()
+    {
+        var env = new FakeColumnEnvironment(StringColumn(AttributeRequiredLevel.None));
+        var ex = await Assert.ThrowsAsync<PpdsException>(() => env.Service.UpdateColumnAsync(Update(r =>
+        {
+            r.RequiredLevel = "Required";
+            r.Publish = true;
+        })));
+
+        Assert.Equal(MetadataErrorCodes.WriteNotConfirmed, ex.ErrorCode);
+        Assert.Contains("required level could not be confirmed", ex.UserMessage);
+        Assert.Contains("Publication (--publish) was not attempted", ex.UserMessage);
+        Assert.NotNull(ex.InnerException);
+        Assert.Single(env.Requests.OfType<UpdateAttributeRequest>());
+        Assert.True(Assert.IsType<RetrieveAttributeRequest>(env.Requests.Last()).RetrieveAsIfPublished);
+        Assert.DoesNotContain(env.Requests, r => r.RequestName == "PublishXml");
     }
 
     [Theory]
@@ -250,17 +336,17 @@ public sealed class ColumnRequiredLevelAndFormatTextTests
         internal List<OrganizationRequest> Requests { get; } = [];
         internal DataverseMetadataAuthoringService Service { get; }
 
-        internal FakeColumnEnvironment(AttributeMetadata stored)
+        internal FakeColumnEnvironment(AttributeMetadata stored, AttributeMetadata? afterUpdate = null)
         {
             var client = new Mock<IPooledClient>(MockBehavior.Loose);
             client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
                 .Returns<OrganizationRequest, CancellationToken>((request, _) =>
                 {
                     Requests.Add(request);
-                    if (request is RetrieveAttributeRequest)
+                    if (request is RetrieveAttributeRequest read)
                     {
                         var response = new RetrieveAttributeResponse();
-                        response.Results["AttributeMetadata"] = stored;
+                        response.Results["AttributeMetadata"] = read.RetrieveAsIfPublished ? afterUpdate : stored;
                         return Task.FromResult<OrganizationResponse>(response);
                     }
                     return Task.FromResult(new OrganizationResponse());
