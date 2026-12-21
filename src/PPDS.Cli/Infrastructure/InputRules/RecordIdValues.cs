@@ -50,23 +50,6 @@ internal static class RecordIdValues
             return null;
         });
 
-    /// <summary>The ids of a list accepted by <see cref="IdList"/>, in order; null when any entry is not exactly an id.</summary>
-    public static List<Guid>? ReadList(string text)
-    {
-        var ids = new List<Guid>();
-        foreach (var entry in text.Split(','))
-        {
-            if (!RecordIdText.TryParse(entry, out var id))
-            {
-                return null;
-            }
-
-            ids.Add(id);
-        }
-
-        return ids;
-    }
-
     /// <summary>The id given to an option declared with <see cref="Id"/>; null when the option was not given.</summary>
     public static Guid? Read(ParseResult parseResult, Option<string?> option)
         => RecordIdText.TryParse(parseResult.GetValue(option), out var id) ? id : null;

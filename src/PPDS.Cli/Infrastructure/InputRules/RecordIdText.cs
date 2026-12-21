@@ -16,7 +16,7 @@ internal static class RecordIdText
     /// </summary>
     public const string Rule =
         "an id is 36 characters, hexadecimal digits with hyphens as 8-4-4-4-12 (either letter case), optionally in " +
-        "one pair of braces; nothing else, no spaces";
+        "one pair of braces; not all zeros, no spaces";
 
     /// <summary>
     /// Reads <paramref name="text"/> as a record id under <see cref="Rule"/>. The empty id (all zeros) is not a record

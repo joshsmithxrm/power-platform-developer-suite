@@ -607,14 +607,14 @@ public sealed class RecordIdOptionsTests : IDisposable
     }
 
     [Fact]
-    public void NoCommandOptionOrArgument_IsTypedAsAGuid()
+    public void OnlyTheValidatedTraceDeleteArgumentUsesTheExistingGuidBinding()
     {
-        // The command-line library's GUID conversion reads a damaged id as a different id, so a record id is taken as
-        // text under the record id rule (RecordIdValues), never as a Guid-typed option or argument.
+        // Preserve the original delete handler binding. Its raw token is covered by the full selector matrix.
+        // Any other GUID-typed symbol requires a deliberate review of its raw input validation.
         var guidTyped = new List<string>();
         Walk(Program.CreateRootCommand(includeInternal: true), "ppds", guidTyped);
 
-        Assert.Empty(guidTyped);
+        Assert.Equal(new[] { "ppds plugin-traces delete <trace-id>" }, guidTyped);
     }
 
     [Theory]
@@ -648,8 +648,7 @@ public sealed class RecordIdOptionsTests : IDisposable
 
         Assert.Null(OptionValueRules.Refusal(parsed));
         var (exit, _, _) = await Capture(() => Program.InvokeAsync(parsed));
-        Assert.NotEqual(ExitCodes.InvalidArguments, exit);
-        Assert.NotEqual(ExitCodes.Success, exit);
+        Assert.Equal(1, exit);
     }
 
     [Fact]
@@ -672,6 +671,13 @@ public sealed class RecordIdOptionsTests : IDisposable
         var error = Assert.Single(parsed.Errors, e => e.Message.Contains("cccccccc00000000000000000000000a", StringComparison.Ordinal));
         Assert.Contains("would be read as a different record id", error.Message, StringComparison.Ordinal);
         Assert.Contains("If this is a name, give the record's exact id instead", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void EmptyRecordIdRefusalExplainsTheNonzeroRequirement()
+    {
+        var parsed = Root.Value.Parse(["plugin-traces", "delete", Guid.Empty.ToString("D")]);
+        Assert.Contains(parsed.Errors, error => error.Message.Contains("not all zeros", StringComparison.Ordinal));
     }
 
     [Fact]
