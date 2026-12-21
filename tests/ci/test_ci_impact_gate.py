@@ -32,6 +32,13 @@ REDUCED = {"force_full": "false", "skip_bulk": "true", "full_except_bulk": "fals
 EXCEPT_BULK = {"force_full": "true", "skip_bulk": "false", "full_except_bulk": "true"}  # Every suite but bulk.
 
 DOC = "docs/guide.md"
+AUTHORING = [
+    "website/docs/guides/authentication.md",
+    "website/docs/reference/libraries/Dataverse/Models/ListResult`1.md",
+    "website/blog/2026-01-07-welcome.md",
+    "skills/skills/ppds-query/SKILL.md",
+    "skills/skills/ppds-query/references/sql-dialect.md",
+]
 SOURCE = "src/PPDS.Cli/Program.cs"
 TRUSTED = {name: (ROOT / name).read_text(encoding="utf-8") for name in (GATE, CLASSIFIER)}
 
@@ -40,6 +47,7 @@ TRUSTED = {name: (ROOT / name).read_text(encoding="utf-8") for name in (GATE, CL
 
 @pytest.mark.parametrize("path", [
     "README.md", "CHANGELOG.md", "CONTRIBUTING.md",
+    *AUTHORING,
     "docs/guide.md", "docs/runbooks/release.md", "docs/releases/v1.5.0.md", "specs/query-engine.md",
     "src/PPDS.Cli/CHANGELOG.md", "src/PPDS.Dataverse/README.md", "src/PPDS.Extension/README.md",
     "src/PPDS.Extension/src/extension.ts", "src/PPDS.Extension/src/panels/styles/main.css", "src/PPDS.Extension/src/__tests__/panels/query.test.ts",
@@ -113,6 +121,11 @@ def test_a_file_that_only_dotnet_tests_read_is_full(path):
     "tests/PPDS.Cli.Tests/PPDS.Cli.Tests.csproj", "tests/PPDS.Cli.Tests/Fixtures/output.json",
     "tests/PPDS.Cli.Tests/obj/Generated.cs", "tests/PPDS.Unlisted.Tests/ThingTests.cs", "tests/fixtures/Probe/Probe.cs",
     "src/PPDS.Analyzers/AnalyzerReleases.Shipped.md", "src/PPDS.Cli/Templates/query.md",
+    # Only plain website and skill text. Package inputs, tooling and lookalikes stay unknown.
+    "website/package.json", "website/docs/_category_.json", "website/docs/queries.mdx", "website/blog/authors.yml",
+    "website/docs/node_modules/a/README.md", "website/docs/../README.md", "website/Docs/guide.md",
+    "skills/skills/ppds-core/references/candidate-provenance.json", "skills/skills/ppds-core/scripts/check.py",
+    "skills/skills/ppds-core/references/../SKILL.md", "skills/skills/ppds-core/SKILL.md.py", "skills/README.md",
     # Unknown and odd names
     "LICENSE", "mystery.bin", "docs/image.png", "docs/guide.md.py", "docs/.hidden.md", "docs/../global.json",
     "docs//guide.md", "docs/a b.md", "docs/guide.md\n", "Docs/guide.md", "/docs/guide.md", "docs/caf\xe9.md",
@@ -485,6 +498,23 @@ def test_a_malformed_diff_is_full(monkeypatch, tmp_path, raw):
     assert run_main(monkeypatch, tmp_path, repo, env) == FULL_RUN
 
 
+@pytest.mark.parametrize("format_flag", ["--name-only", "--raw"])
+def test_a_diff_missing_a_whole_record_is_full(monkeypatch, tmp_path, capsys, format_flag):
+    repo, env = pull_request(tmp_path, {DOC: "edit\n", SOURCE: "edit\n"})
+    real = gate.impact.git
+
+    def truncated(*arguments):
+        output = real(*arguments)
+        if format_flag in arguments:
+            fields = 1 if format_flag == "--name-only" else 2
+            return b"\0".join(output.split(b"\0")[:fields]) + b"\0"
+        return output
+
+    monkeypatch.setattr(gate.impact, "git", truncated)
+    assert run_main(monkeypatch, tmp_path, repo, env) == FULL_RUN
+    assert "reason=inconsistent_diff" in capsys.readouterr().out
+
+
 def test_a_timeout_is_full(monkeypatch, tmp_path):
     repo, env = pull_request(tmp_path, {DOC: "edit\n"})
 
@@ -517,8 +547,19 @@ def for_test(code, extraction, python=True):
     return f"code={code},extraction={extraction},python={python}".lower()
 
 
+def test_large_pull_request_requires_the_suite_for_the_last_file(monkeypatch, tmp_path, capsys):
+    # Git lists all the skill references before src/. A partial file list can miss the CLI edit.
+    references = {f"skills/skills/ppds-query/references/page-{i}.md": "text\n" for i in range(1000)}
+    repo, env = pull_request(tmp_path, {**references, SOURCE: "edit\n"})
+    assert run_main(monkeypatch, tmp_path, repo, {**env, "FILTER_FLAGS": for_test(True, True)}) == FILTERED
+    assert run_main(monkeypatch, tmp_path, repo, {**env, "FILTER_FLAGS": for_test(False, False)}) == FULL_RUN
+    assert "reason=filter_flags_contradict_diff" in capsys.readouterr().out
+
+
 # Well-formed results that leave out a suite which the tested files need.
 CONTRADICTIONS = {
+    "authoring-with-missed-source": ([*AUTHORING, SOURCE], for_test(False, False, False)),
+    "authoring-with-missed-extension": ([*AUTHORING, EXTENSION], for_build(False, False)),
     "cli-test-as-docs": ([CLI_TEST], for_test(False, False)),
     "cli-test-without-native": ([CLI_TEST], for_test(True, False)),
     "cli-test-without-dotnet": ([CLI_TEST], for_test(False, True)),
@@ -547,6 +588,11 @@ CONTRADICTIONS = {
 }
 # Results that cover the tested files, some with more than they need.
 CONSISTENT = {
+    "authoring": (AUTHORING, for_test(False, False, False), REDUCED),
+    "authoring-in-build": (AUTHORING, for_build(False, False), REDUCED),
+    "authoring-and-source": ([*AUTHORING, SOURCE], for_test(True, True), FILTERED),
+    "authoring-and-extension": ([*AUTHORING, EXTENSION], for_build(False, True), REDUCED),
+    "authoring-and-dotnet-input": ([*AUTHORING, "src/PPDS.Dataverse/CHANGELOG.md"], for_test(False, True), EXCEPT_BULK),
     "docs": ([DOC], for_test(False, False), REDUCED),
     "docs-in-build": ([DOC], for_build(False, False), REDUCED),
     "docs-with-more": ([DOC], for_test(True, True), REDUCED),
@@ -597,7 +643,7 @@ def test_the_adapter_expects_what_the_path_filters_select(workflow):
     for path in (DOC, SOURCE, CLI_TEST, AUTH_TEST, EXTENSION, ROOT_CHANGELOG, "README.md", "CONTRIBUTING.md",
                  "specs/query-engine.md", "src/PPDS.Cli/CHANGELOG.md", "src/PPDS.Extension/package.json",
                  "src/PPDS.Extension/tools/bundle-cli.mjs", "tests/PPDS.LiveTests/Infrastructure/Cleanup.cs",
-                 *NOT_BULK_INPUTS):
+                 *AUTHORING, *NOT_BULK_INPUTS):
         # Every probe is a path that the adapter accepts.
         assert gate.leaves_only_bulk_out([path.encode()]) or gate.classify([path.encode()])
         for name, patterns in filters.items():

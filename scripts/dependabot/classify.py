@@ -129,7 +129,7 @@ DEPENDENCY_UPDATE_AUTHORS = frozenset({
 # Manifest/workflow paths used only as a fallback when labels and the branch
 # name do not identify the dependency ecosystem (for example, a human-authored
 # dependency PR carrying the ``dependencies`` label). Multiple ecosystems are
-# deliberately left ambiguous so the enforcement gate fails closed.
+# deliberately left ambiguous to avoid guessing the ecosystem.
 _NPM_DEPENDENCY_FILES = frozenset({
     "package.json",
     "package-lock.json",
@@ -400,12 +400,7 @@ def is_dependency_update(pr: dict) -> bool:
 
 
 def requires_major_evaluation(classification: Classification) -> bool:
-    """Return whether an update needs major-version evidence and review.
-
-    ``unknown`` is intentionally included. An unparseable dependency update
-    must not escape the gate simply because its version could not be proven to
-    be non-major.
-    """
+    """Return whether the update needs the evaluation label, including unknown versions."""
     return classification.update_type in {"major", "unknown"}
 
 
@@ -626,8 +621,8 @@ def classify_pr(pr: dict) -> Classification:
     maintainer goes first on those, so no other property of the PR can leave it
     in Group A or B. Every other PR keeps the version rules' result. For a
     PR moved to Group C only ``group`` and ``reason`` change; ``update_type`` and
-    ``ecosystem`` stay as the version rules found them, because scripts/ci/
-    uses them to decide whether major-version evidence is required.
+    ``ecosystem`` stay as the version rules found them. The Dependabot label
+    workflow uses the update type independently of the review group.
     """
     classification = _classify_by_version(pr)
     files = [f.get("path", "") for f in pr.get("files", [])]
