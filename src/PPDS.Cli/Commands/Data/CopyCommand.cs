@@ -235,6 +235,15 @@ public static class CopyCommand
                 beforeInteractiveAuth: null,
                 cancellationToken);
 
+            // Target supports comma-separated profiles for parallel import scaling
+            await using var targetProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
+                targetProfileName,
+                targetEnv,
+                verbose,
+                debug,
+                ProfileServiceFactory.DefaultDeviceCodeCallback,
+                cancellationToken);
+
             if (outputFormat != OutputFormat.Json)
             {
                 var sourceConnectionInfo = sourceProvider.GetRequiredService<ResolvedConnectionInfo>();
@@ -267,15 +276,6 @@ public static class CopyCommand
             // Reset progress reporter for import phase (restarts stopwatch)
             progressReporter.Reset();
             progressReporter.OperationName = "Copy";
-
-            // Target supports comma-separated profiles for parallel import scaling
-            await using var targetProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
-                targetProfileName,
-                targetEnv,
-                verbose,
-                debug,
-                ProfileServiceFactory.DefaultDeviceCodeCallback,
-                cancellationToken);
 
             if (outputFormat != OutputFormat.Json)
             {

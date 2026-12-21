@@ -67,7 +67,7 @@ public static class ServiceRegistration
             var connection = sp.GetService<ResolvedConnectionInfo>();
             return connection is null
                 ? new EnvironmentConfirmationContext("", "", "")
-                : EnvironmentConfirmationContext.FromProfile(connection.Profile, connection.EnvironmentUrl);
+                : connection.CreateConfirmationContext();
         });
         services.TryAddSingleton<IEnvironmentConfirmationService, EnvironmentConfirmationService>();
 
