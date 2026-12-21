@@ -1,0 +1,67 @@
+name: Website and skill packages
+
+on:
+  pull_request:
+    branches: [develop, main]
+    paths:
+      - 'website/**'
+      - 'skills/**'
+      - '.github/workflows/authoring.yml'
+      - '.gitattributes'
+      - '.nvmrc'
+  push:
+    branches: [develop, main]
+    paths:
+      - 'website/**'
+      - 'skills/**'
+      - '.github/workflows/authoring.yml'
+      - '.gitattributes'
+      - '.nvmrc'
+
+permissions:
+  contents: read
+
+jobs:
+  website:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+          package-manager-cache: false
+      - name: Build the standalone site from the reviewed tree
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/site"
+          git archive HEAD:website | tar -xf - -C "$RUNNER_TEMP/site"
+          cd "$RUNNER_TEMP/site"
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run check
+
+  skills:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.8'
+      - name: Check the standalone marketplace and offline scenarios
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/package"
+          git archive HEAD:skills | tar -xf - -C "$RUNNER_TEMP/package"
+          cd "$RUNNER_TEMP/package"
+          python evals/check_skills.py
+          python evals/test_marketplace.py
+          python evals/live/_selftest.py

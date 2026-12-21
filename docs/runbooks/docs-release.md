@@ -64,6 +64,12 @@ Expected steps (in order):
 
 ### 4. Review the ppds-docs PR
 
+- Follow the [distribution checklist](../CROSS-REPO.md#distribution-and-rollback).
+  The workflow only copies generated files. Compare the full site with the
+  reviewed product `website/` snapshot, reconcile removed pages and verify
+  reference provenance. Include authored changes in the same preview before
+  accepting the distribution PR. A merge to the site repository deploys it.
+
 - Docusaurus CI should have auto-built a preview — click through a handful of generated pages
 - Verify the summary baseline independently before relying on the PR body.
   The workflow invokes the helper without `--since-tag`. Its nearest matching
