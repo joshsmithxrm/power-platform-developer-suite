@@ -52,8 +52,8 @@ public interface IQueryExecutor
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The whole result is held in memory. A read with no cap holds every matching row; a caller that
-    /// cannot afford that passes <paramref name="maxRecords"/>, or pages itself with
+    /// The whole result is held in memory. For very large tables, pass <paramref name="maxRecords"/>
+    /// to limit the number of rows retained, or read one page at a time with
     /// <see cref="ExecuteFetchXmlAsync(string, int?, string?, bool, CancellationToken)"/>.
     /// </para>
     /// <para>
@@ -61,16 +61,16 @@ public interface IQueryExecutor
     /// <see cref="QueryResult.MoreRecords"/> set to <c>true</c>. A caller must not present such a result as
     /// complete. <see cref="QueryResult.PageNumber"/> is the last page read (on any result).
     /// The read can be continued only when <see cref="QueryResult.PagingCookie"/> is not null, with
-    /// <c>ExecuteFetchXmlAsync(fetchXml, result.PageNumber + 1, result.PagingCookie)</c>; that is the case
-    /// when the cap fell on a page boundary. When <see cref="QueryResult.MoreRecords"/> is <c>true</c> and
-    /// <see cref="QueryResult.PagingCookie"/> is null, the cap cut into a page and the read cannot be
-    /// continued from this result (asking for the next page would skip the rest of the cut page): run it
-    /// again with a larger cap or none.
+    /// <c>ExecuteFetchXmlAsync(fetchXml, result.PageNumber + 1, result.PagingCookie)</c>.
+    /// The result carries a cookie only when the cap falls on a page boundary, the server supplies a
+    /// non-empty cookie and the query has no <c>top</c>. If rows remain and the cookie is null,
+    /// run the query again with a larger cap or none.
     /// </para>
     /// <para>
-    /// A page that reports more rows but returns none, or returns the same paging cookie as the page before
-    /// it, stops the read with a <see cref="Execution.QueryExecutionException"/>
-    /// (<see cref="Execution.QueryErrorCode.ExecutionFailed"/>); the rows read so far are not returned.
+    /// During paging, a page that reports more rows must contain rows and must not repeat a non-empty
+    /// incoming cookie, even on the page that reaches the cap. Otherwise the read throws
+    /// <see cref="Execution.QueryExecutionException"/> (<see cref="Execution.QueryErrorCode.ExecutionFailed"/>)
+    /// and discards the rows read so far. This check applies only to paged reads.
     /// </para>
     /// <para>
     /// A query with a <c>top</c> attribute returns at most <c>top</c> rows. Up to 5,000 it is sent once, as

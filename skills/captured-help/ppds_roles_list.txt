@@ -1,0 +1,17 @@
+Description:
+  List security roles
+
+Usage:
+  ppds roles list [options]
+
+Options:
+  --filter <filter>                  Filter by role name
+  -p, --profile <profile>            Authentication profile to use
+  -e, --environment <environment>    Target environment (name, URL, or ID)
+  -q, --quiet                        Show only warnings and errors
+  -v, --verbose                      Show detailed output including debug messages
+  --debug                            Show trace-level diagnostic output
+  --correlation-id <correlation-id>  Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>    Output format [default: Text]
+  -?, -h, --help                     Show help and usage information
+

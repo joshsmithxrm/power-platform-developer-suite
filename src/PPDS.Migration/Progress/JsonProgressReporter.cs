@@ -83,6 +83,8 @@ namespace PPDS.Migration.Progress
                 recordsProcessed = result.RecordsProcessed,
                 successCount = result.SuccessCount,
                 failureCount = result.FailureCount,
+                unresolvedLookupFailures = result.UnresolvedLookupFailures,
+                unresolvedLookupsSkipped = result.UnresolvedLookupsSkipped,
                 rps = Math.Round(result.RecordsPerSecond, 1),
                 success = result.Success,
                 timestamp = DateTime.UtcNow.ToString("O")

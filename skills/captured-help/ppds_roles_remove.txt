@@ -1,0 +1,20 @@
+Description:
+  Remove a role from a user
+
+Usage:
+  ppds roles remove <role> [options]
+
+Arguments:
+  <role>  Role ID (GUID) or name
+
+Options:
+  -u, --user <user>                  [Required] User ID (GUID) or domain name
+  -p, --profile <profile>            Authentication profile to use
+  -e, --environment <environment>    Target environment (name, URL, or ID)
+  -q, --quiet                        Show only warnings and errors
+  -v, --verbose                      Show detailed output including debug messages
+  --debug                            Show trace-level diagnostic output
+  --correlation-id <correlation-id>  Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>    Output format [default: Text]
+  -?, -h, --help                     Show help and usage information
+

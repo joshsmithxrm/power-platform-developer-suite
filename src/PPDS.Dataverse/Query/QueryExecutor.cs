@@ -335,15 +335,14 @@ public class QueryExecutor : IQueryExecutor
 
             allRecords.AddRange(lastPage.Records);
 
-            // Stop at the cap: Dataverse pages hold up to 5000 rows, so a caller asking for 100
-            // would otherwise receive the whole first page. The overshoot is trimmed below.
-            if (sendOnce || !lastPage.MoreRecords || allRecords.Count >= limit)
+            if (sendOnce || !lastPage.MoreRecords)
             {
                 break;
             }
 
             // A page that says more rows follow must make progress; otherwise a read with no cap
-            // would never end, or would collect the same rows again until memory runs out.
+            // would never end, or would collect the same rows again until memory runs out. Checked
+            // before the cap: a page that repeats rows must not fill the result up to it.
             if (lastPage.Records.Count == 0)
             {
                 throw new QueryExecutionException(
@@ -357,6 +356,13 @@ public class QueryExecutor : IQueryExecutor
                 throw new QueryExecutionException(
                     QueryErrorCode.ExecutionFailed,
                     $"Paging stopped: page {pageNumber} of the {entityLogicalName} query returned the same paging cookie as the page before it, so the next page would repeat rows.");
+            }
+
+            // Stop at the cap: Dataverse pages hold up to 5000 rows, so a caller asking for 100
+            // would otherwise receive the whole first page. The overshoot is trimmed below.
+            if (allRecords.Count >= limit)
+            {
+                break;
             }
 
             pagingCookie = lastPage.PagingCookie;
@@ -386,8 +392,10 @@ public class QueryExecutor : IQueryExecutor
             TotalCount = null,
             MoreRecords = moreRecords,
             // The last page's cookie continues the read only if none of its rows were dropped, and never
-            // for a top query: continuing page by page would not stop at top.
-            PagingCookie = moreRecords && !trimmed && topAttribute == null ? lastPage.PagingCookie : null,
+            // for a top query: continuing page by page would not stop at top. An empty cookie is no cookie.
+            PagingCookie = moreRecords && !trimmed && topAttribute == null && !string.IsNullOrEmpty(lastPage.PagingCookie)
+                ? lastPage.PagingCookie
+                : null,
             PageNumber = pageNumber ?? 1,
             ExecutionTimeMs = stopwatch.ElapsedMilliseconds,
             ExecutedFetchXml = executedFetchXml,

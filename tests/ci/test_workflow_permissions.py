@@ -18,15 +18,19 @@ WORKFLOW_NAMES = sorted(
     if path.suffix in {".yml", ".yaml"}
 )
 UNPRIVILEGED_WORKFLOWS = (
+    "authoring.yml",
     "build.yml",
     "test.yml",
     "docs-smoke.yml",
+    "docs-release.yml",
     "marketplace-listing-gate.yml",
-    "tui-e2e.yml",
     "workflow-tests.yml",
     "reference-cache-trust.yml",
     "changelog-check.yml",
+    "develop-full-verification.yml",
 )
+# These jobs also read workflow runs: a push may be reduced only after a green previous push.
+PUSH_EVIDENCE_JOBS = {("build.yml", "changes"), ("test.yml", "changes")}
 
 # Each entry is a required, bounded exception, not permission to give writes
 # to every job in the same workflow. New read-only jobs need no allowlist edit.
@@ -36,10 +40,6 @@ WRITE_PERMISSION_REASONS = {
         "Maintain dependency labels using the trusted base workflow.",
     ("dependabot-label.yml", "label-major-updates", "pull-requests"):
         "Apply labels to Dependabot pull requests.",
-    ("docs-release.yml", "release", "contents"):
-        "Preserve the existing documentation release write grant.",
-    ("docs-release.yml", "release", "pull-requests"):
-        "Preserve the existing documentation release PR write grant.",
     ("publish-nuget.yml", "publish", "id-token"):
         "Exchange the reviewed component-tag publisher identity for a temporary NuGet key.",
     ("milestone-release-check.yml", "check-milestone-completion", "issues"):
@@ -112,6 +112,9 @@ def test_unprivileged_workflows_use_minimum_permissions(workflow_name: str) -> N
             expected = {"contents": "read", "pull-requests": "read"}
         else:
             expected = {"contents": "read"}
+        if (workflow_name, job_name) in PUSH_EVIDENCE_JOBS:
+            assert uses_paths_filter
+            expected = {**expected, "actions": "read"}
         assert _effective_permissions(workflow, job) == expected, (
             f"{workflow_name}:{job_name}: expected only {expected!r}, got "
             f"{_effective_permissions(workflow, job)!r}"

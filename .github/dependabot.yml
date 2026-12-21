@@ -1,8 +1,12 @@
 version: 2
+# target-branch applies to version updates only; security updates still target the
+# default branch (main). Dependabot reads this file from the default branch, so
+# changes take effect once they reach main.
 updates:
   # NuGet dependencies
   - package-ecosystem: "nuget"
     directory: "/"
+    target-branch: "develop"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -17,7 +21,13 @@ updates:
       microsoft-extensions:
         patterns:
           - "Microsoft.Extensions.*"
+      msal:
+        patterns:
+          - "Microsoft.Identity.Client"
+          - "Microsoft.Identity.Client.Extensions.Msal"
       test-infrastructure:
+        # Major updates to unrelated test tools need separate compatibility decisions.
+        update-types: ["minor", "patch"]
         patterns:
           - "Microsoft.NET.Test.Sdk"
           - "xunit*"
@@ -30,22 +40,17 @@ updates:
       fakexrmeasy:
         patterns:
           - "FakeXrmEasy*"
-      # Major version updates grouped separately for manual evaluation
-      major-version-updates:
-        applies-to: version-updates
-        update-types:
-          - "major"
 
   # GitHub Actions
   - package-ecosystem: "github-actions"
     directory: "/"
+    target-branch: "develop"
     schedule:
       interval: "weekly"
       day: "monday"
     open-pull-requests-limit: 5
     labels:
       - "dependencies"
-      - "github-actions"
     commit-message:
       prefix: "ci"
     groups:
@@ -59,13 +64,14 @@ updates:
   # VS Code Extension (npm)
   - package-ecosystem: "npm"
     directory: "/src/PPDS.Extension"
+    target-branch: "develop"
     schedule:
       interval: "weekly"
       day: "monday"
     open-pull-requests-limit: 5
     labels:
       - "dependencies"
-      - "npm"
+      - "javascript"
     commit-message:
       prefix: "deps(extension)"
     ignore:
@@ -75,3 +81,31 @@ updates:
         update-types:
           - "version-update:semver-minor"
           - "version-update:semver-major"
+
+  # Website (npm)
+  - package-ecosystem: "npm"
+    directory: "/website"
+    target-branch: "develop"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "javascript"
+    commit-message:
+      prefix: "deps(website)"
+
+  # Hosted signing artifact helper (npm)
+  - package-ecosystem: "npm"
+    directory: "/scripts/ci/hosted-signing-artifacts"
+    target-branch: "develop"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "javascript"
+    commit-message:
+      prefix: "deps(signing)"

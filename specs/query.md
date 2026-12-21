@@ -2,7 +2,7 @@
 
 **Status:** Implemented
 **Last Updated:** 2026-11-20
-**Surfaces:** CLI, TUI, Extension, MCP
+**Surfaces:** CLI, Extension, MCP
 **Code:** [src/PPDS.Dataverse/Query/](../src/PPDS.Dataverse/Query/), [src/PPDS.Dataverse/Sql/](../src/PPDS.Dataverse/Sql/), [src/PPDS.Cli/Services/Query/](../src/PPDS.Cli/Services/Query/), [src/PPDS.Cli/Services/History/](../src/PPDS.Cli/Services/History/), [src/PPDS.Cli/Commands/Serve/Handlers/](../src/PPDS.Cli/Commands/Serve/Handlers/), [src/PPDS.Extension/src/](../src/PPDS.Extension/src/)
 
 ---
@@ -28,11 +28,10 @@ The query system enables SQL-like queries against Dataverse through automatic tr
 
 ## Architecture
 
-All interfaces (CLI, TUI, VS Code Extension via daemon, MCP) use `SqlQueryService` as the single code path (Constitution A2). The daemon's RPC handlers are thin wrappers that map requests/responses — no bespoke query pipelines.
+All interfaces (CLI, VS Code Extension via daemon, MCP) use `SqlQueryService` as the single code path (Constitution A2). The daemon's RPC handlers are thin wrappers that map requests/responses — no bespoke query pipelines.
 
 ```
 CLI ─────┐
-TUI ─────┤
 Daemon ──┤
 MCP ─────┘
     │
@@ -251,7 +250,7 @@ public interface IQueryExecutor
 }
 ```
 
-`ExecuteFetchXmlAllPagesAsync` reads every page unless the caller passes `maxRecords`, and holds the whole result in memory. When the cap stops the read while rows remain, the result has `MoreRecords = true` and `PageNumber` is the last page read. The read can be continued with `ExecuteFetchXmlAsync(fetchXml, PageNumber + 1, PagingCookie)` only when `PagingCookie` is not null (the cap fell on a page boundary). When `MoreRecords` is true and `PagingCookie` is null, the cap cut into a page (or the query has `top`) and the read cannot be continued from that result; run it again with a larger cap or none. A page that reports more rows but returns none, or repeats the previous page's cookie, stops the read with `QueryExecutionException` (`Query.ExecutionFailed`). A query with `top` returns at most `top` rows: up to 5,000 it is sent once, as written and unpaged; above 5,000 it is read in pages of 5,000 and trimmed to `top`. Its result has `MoreRecords = false` only when it holds `top` rows or the server reports no more. The options overload applies `QueryExecutionOptions` to every page request and, like the `ExecuteFetchXmlAsync` options overload, has no default implementation (#1736).
+`ExecuteFetchXmlAllPagesAsync` reads every page unless the caller passes `maxRecords`, and holds the whole result in memory. For very large tables, pass a cap to limit the number of rows retained. When the cap stops the read while rows remain, the result has `MoreRecords = true` and `PageNumber` is the last page read. The read can be continued with `ExecuteFetchXmlAsync(fetchXml, PageNumber + 1, PagingCookie)` only when `PagingCookie` is not null (the cap fell on a page boundary and the server supplied a non-empty cookie). When `MoreRecords` is true and `PagingCookie` is null, the cap cut into a page, the server supplied no usable cookie, or the query has `top` and the read cannot be continued from that result; run it again with a larger cap or none. During paging, a page that reports more rows but returns none or repeats a non-empty incoming cookie throws `QueryExecutionException` (`Query.ExecutionFailed`), even when the page reaches the cap. A query with `top` returns at most `top` rows: up to 5,000 it is sent once, as written and unpaged; above 5,000 it is read in pages of 5,000 and trimmed to `top`. Its result has `MoreRecords = false` only when it holds `top` rows or the server reports no more. The options overload applies `QueryExecutionOptions` to every page request and, like the `ExecuteFetchXmlAsync` options overload, has no default implementation (#1736).
 
 The implementation ([`QueryExecutor.cs:37-122`](../src/PPDS.Dataverse/Query/QueryExecutor.cs#L37-L122)) parses FetchXML to extract column metadata, applies paging attributes, executes via `IDataverseConnectionPool`, and maps SDK entities to `QueryValue` dictionaries with formatted values preserved.
 
@@ -542,7 +541,7 @@ public sealed class SqlParseException : Exception
 - [ ] Paging works across multiple pages with cookies
 - [ ] History deduplicates on normalized SQL
 - [ ] Parse errors include line/column information
-- [ ] All interfaces (CLI, TUI, Extension, MCP) use `SqlQueryService` — no bespoke query pipelines
+- [ ] All interfaces (CLI, Extension, MCP) use `SqlQueryService` — no bespoke query pipelines
 - [ ] `-- ppds:NOLOCK` hint produces `<fetch no-lock="true">` in executed FetchXML
 - [ ] `-- ppds:BYPASS_PLUGINS` sets `BypassCustomPluginExecution` header
 - [ ] `-- ppds:BYPASS_FLOWS` sets `SuppressCallbackRegistrationExpanderJob` header
@@ -620,7 +619,6 @@ public void Transpile_SelectWithJoin_GeneratesLinkEntity()
 
 ## Roadmap
 
-- **Query builder TUI**: Interactive query construction with autocomplete
 - **Explain plan**: Show how FetchXML will be executed (`ExplainAsync()` infrastructure exists)
 - **Query templates**: Parameterized saved queries
 - **Advanced SQL features**: Subqueries, UNION/INTERSECT/EXCEPT, window functions, variables. `CASE`/`IIF` and scalar functions (string, date, `CAST`) belong to [sql-values.md](./sql-values.md), whose rule table will say which are supported

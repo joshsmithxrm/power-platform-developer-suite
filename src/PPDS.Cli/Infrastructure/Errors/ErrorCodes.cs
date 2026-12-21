@@ -84,6 +84,20 @@ public static class ErrorCodes
 
         /// <summary>Profile name is invalid.</summary>
         public const string InvalidName = "Profile.InvalidName";
+
+        /// <summary>
+        /// A change to the profiles was refused and nothing was written: the profile it was made against was deleted or
+        /// replaced by another profile by another PPDS process since this one read it (#1828). Running the command again
+        /// reads the profiles as they are now.
+        /// </summary>
+        public const string ChangedElsewhere = PPDS.Auth.Profiles.ProfileConflictException.Code;
+
+        /// <summary>
+        /// The profiles lock (<c>profiles.json.lock</c>) could not be taken in time, usually because another PPDS command
+        /// holds it; nothing was read or written (#1828). A local lock, not a connection: running the command again once
+        /// the other command has finished succeeds.
+        /// </summary>
+        public const string Locked = PPDS.Auth.Profiles.ProfileStoreLockException.Code;
     }
 
     /// <summary>
@@ -190,6 +204,20 @@ public static class ErrorCodes
         /// member name) or is not valid JSON. The message names the file, the entry and the field (#1829).
         /// </summary>
         public const string EnvironmentConfigInvalid = PPDS.Auth.Profiles.EnvironmentConfigFileException.Code;
+
+        /// <summary>
+        /// The profiles file exists but cannot be read: it is empty, cut short, not valid JSON or not the profile format.
+        /// The message names the file and says what to do; the file is left unchanged, never deleted (#2001).
+        /// </summary>
+        public const string ProfilesFileInvalid = PPDS.Auth.Profiles.ProfilesFileException.Code;
+
+        /// <summary>
+        /// A migration schema file, or the schema inside a data archive, holds a per-table or per-field setting
+        /// (<c>importMode</c>, <c>disableplugins</c>, <c>etc</c>, <c>dateMode</c>) that PPDS cannot read exactly: a value
+        /// that is not accepted, or a name that differs from the known one only by case. The message names the table,
+        /// the attribute as written and the accepted values; nothing is exported or imported (#2081).
+        /// </summary>
+        public const string SchemaAttributeInvalid = PPDS.Migration.Formats.SchemaAttributeException.Code;
     }
 
     /// <summary>
@@ -221,8 +249,26 @@ public static class ErrorCodes
         /// <summary>The operation is not supported.</summary>
         public const string NotSupported = "Operation.NotSupported";
 
+        /// <summary>
+        /// The client and the daemon speak different RPC protocol versions, or the client did not say which one
+        /// it speaks (<c>daemon/hello</c>). The message says which side to update.
+        /// </summary>
+        public const string ProtocolMismatch = "Operation.ProtocolMismatch";
+
         /// <summary>A conflicting operation is already in progress.</summary>
         public const string InProgress = "Operation.InProgress";
+    }
+
+    /// <summary>
+    /// Data migration errors (<c>ppds data</c> export, import and copy).
+    /// </summary>
+    public static class Data
+    {
+        /// <summary>
+        /// A data export failed: a table, relationship or file could not be read, or the output could not be
+        /// written. No output file was written, and a file already at the output path was left unchanged.
+        /// </summary>
+        public const string ExportFailed = "Data.ExportFailed";
     }
 
     /// <summary>

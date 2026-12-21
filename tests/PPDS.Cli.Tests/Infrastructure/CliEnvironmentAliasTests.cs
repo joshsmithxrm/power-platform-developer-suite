@@ -670,7 +670,6 @@ public sealed class CliEnvironmentAliasTests(ITestOutputHelper output)
         root.Subcommands.Add(DocsCommand.Create());
         root.Subcommands.Add(VersionCommand.Create());
         root.Subcommands.Add(LogsCommandGroup.Create());
-        root.Subcommands.Add(InteractiveCommand.Create());
         if (includeInternal) root.Subcommands.Add(InternalCommandGroup.Create());
         HelpCustomization.ApplyRequiredOptionStyle(root);
         return root;

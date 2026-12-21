@@ -762,8 +762,10 @@ public class QueryExecutorAllPagesTests
         verifyCalls(1);
     }
 
-    [Fact]
-    public async Task ExecuteFetchXmlAllPagesAsync_Refuses_APageThatRepeatsThePreviousCookie()
+    [Theory]
+    [InlineData(null)]
+    [InlineData(10_000)]
+    public async Task ExecuteFetchXmlAllPagesAsync_Refuses_APageThatRepeatsThePreviousCookie(int? maxRecords)
     {
         // Without the check, a read with no cap would collect the same rows again until memory ran out.
         var page1 = BuildPage("account", count: 5000, moreRecords: true, pagingCookie: "same");
@@ -773,10 +775,26 @@ public class QueryExecutorAllPagesTests
         var executor = new QueryExecutor(mockPool.Object);
 
         var ex = await Assert.ThrowsAsync<PPDS.Dataverse.Query.Execution.QueryExecutionException>(
-            () => executor.ExecuteFetchXmlAllPagesAsync(ValidFetchXml));
+            () => executor.ExecuteFetchXmlAllPagesAsync(ValidFetchXml, maxRecords));
 
         Assert.Equal(PPDS.Dataverse.Query.Execution.QueryErrorCode.ExecutionFailed, ex.ErrorCode);
         verifyCalls(2);
+    }
+
+    [Fact]
+    public async Task ExecuteFetchXmlAllPagesAsync_ReturnsNullCookie_WhenCapEndsOnPageWithEmptyCookie()
+    {
+        var page = BuildPage("account", count: 2, moreRecords: true, pagingCookie: string.Empty);
+        var (mockPool, _, verifyCalls) = CreateMockPoolWithPages(page);
+        var executor = new QueryExecutor(mockPool.Object);
+
+        var result = await executor.ExecuteFetchXmlAllPagesAsync(ValidFetchXml, maxRecords: 2);
+
+        Assert.Equal(2, result.Count);
+        Assert.True(result.MoreRecords);
+        Assert.Null(result.PagingCookie);
+        Assert.Equal(1, result.PageNumber);
+        verifyCalls(1);
     }
 
     [Fact]
