@@ -49,7 +49,7 @@ release notes and actual versions against the classification. If any member, ver
 breaking change or impact is uncertain, use Group C and hold for maintainer review. A grouped update inherits
 its most restrictive requirement. For a group containing any minor update,
 require at least Group B checks even if all members are tooling or test packages
-and the classifier suggests A. Any major member requires Group C. Check the [auth-critical list](../MERGE-POLICY.md#auth-critical-packages)
+and the classifier suggests A. Any major member requires Group C. Check the [auth-critical list](../../scripts/dependabot/classify.py)
 and every protected path even when the classifier reports a routine update.
 
 | Group | Verification and decision |
@@ -86,8 +86,7 @@ resolve every review thread and verify that no new alert was introduced. Use the
 squash procedure with the reviewed head pinned. Do not enable auto-merge for this procedure.
 
 Record the PR, group, reason, review verdict, reviewed head, checks,
-required approvals, outstanding problems and any landed commit. Follow
-the merge policy's limits on public approval records. Age alone never justifies closing a proposal. Check open work over
+outstanding decisions and any landed commit. Age alone never justifies closing a proposal. Check open work over
 30 days old for drift. Treat an older PR as superseded only when a newer PR names it
 explicitly or strictly contains its version range. Verify that all intended changes
 are preserved in either case. Otherwise keep both proposals open.

@@ -14,4 +14,4 @@
 
 ## Breaking changes
 
-<!-- Required. Write "Breaking: no" and nothing else in this section if nothing breaks (say why in the Summary), or "Breaking: yes" followed by what breaks and how to migrate. For "yes", request or apply the `breaking-change` label and start the changelog entry with "**Breaking:**". The Changelog Check reads this section (docs/MERGE-POLICY.md). -->
+<!-- Required. Write "Breaking: no" and nothing else in this section if nothing breaks (say why in the Summary), or "Breaking: yes" followed by what breaks and how to migrate. For "yes", request or apply the `breaking-change` label and start the changelog entry with "**Breaking:**". The Changelog Check reads this section (CONTRIBUTING.md#process). -->

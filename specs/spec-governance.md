@@ -185,7 +185,7 @@ grep -F '**Code:**' specs/*.md
 
 For an audit, check A1–A3, R1–R3 and S1–S3 for implementation code, D1–D4 for Dataverse, SS1–SS2 for profiles, environment and MCP sessions, I1 for CLI output, I2 for generated entities and I4–I5 for UI behaviour where applicable. Check I3, I6 and SL1–SL5 for every spec.
 
-For isolated offline citations, substitute the relevant unit project, fully qualified .NET method or Vitest test title. Check the selected test count and result. Vitest `-t` matches the suite or test name. A skip or an empty selection proves nothing. Follow [the test gates](test-gates.md#proof-before-merge) for live evidence.
+For isolated offline citations, substitute the relevant unit project, fully qualified .NET method or Vitest test title. Check the selected test count and result. Vitest `-t` matches the suite or test name. A skip or an empty selection proves nothing. Follow [the test gates](test-gates.md#live-proof) for live evidence.
 
 ```bash
 dotnet test tests/PPDS.Cli.Tests/PPDS.Cli.Tests.csproj --filter "Category!=Integration&FullyQualifiedName~TestMethod" -v q

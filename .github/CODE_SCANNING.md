@@ -13,6 +13,8 @@ This document explains how code scanning tools are configured for the PPDS repos
 
 ## CodeQL Configuration
 
+TypeScript runs on pushes and pull requests to main and develop. C# runs in Full verification.
+
 For C#, CodeQL runs the `security-and-quality` query suite with style rules disabled.
 
 For the VS Code extension (`src/PPDS.Extension`: the TypeScript source and the build and
@@ -41,7 +43,7 @@ Test code is excluded from analysis:
 ## Reviewing results
 
 Use the [code standards](../CONTRIBUTING.md#code-standards) and the
-[merge checklist](../docs/MERGE-POLICY.md#maintainer-merge-checklist).
+[operating rules](../docs/MERGE-POLICY.md).
 Investigate security findings even when a status is advisory. Automated
 comments do not replace independent review.
 

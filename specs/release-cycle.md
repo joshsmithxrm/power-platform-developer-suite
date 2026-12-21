@@ -40,19 +40,12 @@ PR merges to main
        │                           Opens "Patch release needed"
        │                           issue with package + diff
        │
-       ├── milestone 100% closed ──▶ milestone-release-check.yml
+       └── milestone 100% closed ──▶ milestone-release-check.yml
        │                                  │
        │                                  ▼
        │                           Opens "Milestone vX.Y.0 ready"
        │                           issue with summary
-       │
-       └── (accumulates) ──────────▶ release-cadence-check.yml (weekly cron)
-                                          │
-                                          ▼
-                                   Opens "Release check-in" issue
-                                   if >8 weeks + unreleased commits
-
-All three paths lead to:
+Both paths lead to:
        │
        ▼
   Maintainer follows the release runbook (manual)
@@ -67,7 +60,6 @@ All three paths lead to:
 |-----------|----------------|
 | `post-merge-release-check.yml` | Detects `release:patch` label on merged PRs, opens patch release issue |
 | `milestone-release-check.yml` | Detects milestone completion, opens minor release readiness issue |
-| `release-cadence-check.yml` | Weekly cron, checks days since last release tag, opens check-in issue |
 | [docs/runbooks/release.md](../docs/runbooks/release.md) | Release ceremony — CHANGELOGs, version bumps, tag push, CI monitoring |
 | `verify_public_release.py` | Read-only post-publish verification through nuget.org, GitHub Releases, and the VS Code Marketplace |
 | `verify_release_inputs.py`, `inspect_release_assemblies.ps1` | Read-only pre-upload identity, dependency, signing, channel, vacancy and workflow-owned draft checks |
@@ -93,13 +85,12 @@ All three paths lead to:
 
 ### Release Triggering Model
 
-Releases are **event-driven with a cadence floor**:
+Releases are **event-driven**:
 
 1. **Patch releases** ship when ready. Any merged PR labeled `release:patch` triggers automated detection. The maintainer decides whether to release immediately or batch with other pending fixes.
 
 2. **Minor releases** ship when complete. GitHub Milestones define scope. When all issues/PRs in a milestone are closed, automated detection surfaces readiness. The maintainer follows the release runbook.
 
-3. **Cadence floor**: if no release (patch or minor) has shipped in 8 weeks and main has unreleased commits, a scheduled workflow opens a check-in issue. This prevents drift where accumulated changes never ship because nothing feels "ready enough." [docs/VERSIONING.md](../docs/VERSIONING.md#7-support) rule 7.2 sets the policy for when a release is made; this workflow is described here as it runs today.
 
 ### Milestone Targeting Strategy
 
@@ -201,18 +192,7 @@ or reopened; a different merged PR receives a different marker and record.
 5. **Maintainer reviews**, follows the full release runbook ceremony
 6. **Maintainer closes milestone and issue** after publish verification
 
-**Flow 3 — Cadence floor (scheduled):**
-
-1. **Weekly cron** (`release-cadence-check.yml`) runs on Monday
-2. **Discovers** release prefixes from the product graph, rejects malformed tags
-   with the shared strict SemVer model, and selects the most recently created
-   valid release tag across the independent package version lines
-3. **Normalizes** git's ISO-strict tag timestamp and the current time to UTC,
-   then checks the elapsed time and commit count since that exact tag
-4. **If >8 weeks and >0 unreleased commits**: opens issue titled "Release check-in: {N} commits unreleased, {W} weeks since last release"
-5. **Maintainer triages**: release now, defer with reason, or close as not-needed
-
-**Flow 4 — CLI/Extension co-release reconciliation (tag-driven):**
+**Flow 3 — CLI/Extension co-release reconciliation (tag-driven):**
 
 1. **Either `Cli-v*` or `Extension-v*` tag arrives** and triggers the same
    serialized reconciliation job
@@ -313,14 +293,10 @@ lookup failures stop for review; there is no automated rollback or repair.
 | AC-01 | `post-merge-release-check.yml` opens a GitHub issue when a PR with `release:patch` label merges to main and the advisory finds product impact | `tests/ci/test_post_merge_release_check.py::TestOpensIssueOnPatchLabel` | ✅ |
 | AC-02 | The patch release issue body explains direct product changes, downstream deliverables, and MinVer prerequisites | `tests/ci/test_post_merge_release_check.py::TestUnknownPackageWarning::test_workflow_uses_explained_release_model` | ✅ |
 | AC-03 | `milestone-release-check.yml` opens a GitHub issue when a milestone reaches 100% closed with merged PRs | `tests/ci/test_milestone_release_check.py::test_opens_issue_on_milestone_complete` | ✅ |
-| AC-04 | `release-cadence-check.yml` opens a check-in issue if >8 weeks since last release tag and >0 unreleased commits on main | `tests/ci/test_release_cadence_check.py::test_opens_issue_when_overdue` | ✅ |
-| AC-05 | `release-cadence-check.yml` does NOT open an issue if a release was cut within the last 8 weeks | `tests/ci/test_release_cadence_check.py::test_no_issue_when_recent_release` | ✅ |
 | AC-06 | The release runbook (`docs/runbooks/release.md`) contains a "Patch Release Procedure" section documenting the single-package abbreviated flow | `tests/test_release_runbook_content.py::test_patch_procedure_documented` | ✅ |
 | AC-07 | The release runbook contains a "Stabilization Branch" section documenting when to create one and how to merge back | `tests/test_release_runbook_content.py::test_stabilization_branch_documented` | ✅ |
-| AC-08 | `release-cadence-check.yml` does NOT open a duplicate issue if one is already open | `tests/ci/test_release_cadence_check.py::test_no_duplicate_issue` | ✅ |
 | AC-09 | `milestone-release-check.yml` does NOT open a release issue when a milestone is closed with 0 merged PRs | `tests/ci/test_milestone_release_check.py::test_no_issue_on_empty_milestone` | ✅ |
 | AC-10 | `post-merge-release-check.yml` does not open a release issue when the explained advisory finds only deterministic non-product changes | `tests/ci/test_post_merge_release_check.py::TestUnknownPackageWarning::test_workflow_skips_issue_when_model_finds_no_product_impact` | ✅ |
-| AC-11 | `release-cadence-check.yml` does NOT open an issue if >8 weeks since last release but 0 unreleased commits on main | `tests/ci/test_release_cadence_check.py::test_no_issue_when_no_unreleased_commits` | ✅ |
 | AC-12 | The release model identifies and explains multiple direct/downstream surfaces when a patch spans the product graph | `tests/ci/test_release_model.py::TestImpactAnalysis::test_pr_1402_fixture_yields_seven_surfaces_excluding_plugins` | ✅ |
 | AC-13 | The release runbook enforces security review gate for stable releases — `docs/qa/security-review-*.md` must exist before tagging `vX.Y.0`; patches and prereleases are exempt | `tests/test_release_runbook_content.py::test_security_review_gate_documented` | ✅ |
 | AC-14 | `extension-publish.yml` auto-dispatches on `Extension-v*` tag push with channel inferred from odd/even minor convention | `tests/ci/test_extension_publish_workflow.py::test_tag_push_trigger` | ✅ |
@@ -340,7 +316,6 @@ lookup failures stop for review; there is no automated rollback or repair.
 | AC-28 | One authoritative manifest defines all four workflow-owned release labels and synchronization creates or updates them idempotently with precise failure diagnostics | `tests/ci/test_release_labels.py` | ✅ |
 | AC-29 | Milestone helper failures stop issue creation instead of being swallowed | `tests/ci/test_milestone_release_check.py::TestWorkflowFailureHandling` | ✅ |
 | AC-30 | Fork-originated merged PRs use the base repository token without executing historical PR content: executable automation is pinned to `github.workflow_sha`, checkout credentials are not persisted, strict event gates remain, the historical delivery manifest is preferred, and a trusted current fallback tolerates missing historical projects conservatively | `tests/ci/test_patch_release_issue.py::TestWorkflowTrustBoundary`, `tests/ci/test_release_model.py::TestProjectGraphDiscovery` | ✅ |
-| AC-31 | Cadence selection accepts production ISO-strict offsets, normalizes elapsed-time calculations to UTC, filters malformed release tags through the shared strict SemVer model, and fails loudly on invalid timestamps | `tests/ci/test_release_cadence_check.py::TestUtcAwareProductionTimestamps`, `tests/ci/test_release_cadence_check.py::TestStrictReleaseTagSelection` | ✅ |
 | AC-32 | CLI and Extension tag events run one serialized, CLI-keyed reconciliation: exact commit co-location satisfies the relationship, legacy labeled records migrate safely, later Extension tags comment/close matching alerts, and higher stable CLI tags create their replacement before superseding older alerts | `tests/ci/test_extension_corelease_check.py::TestIncident1375`, `tests/ci/test_extension_corelease_check.py::TestIncident1410`, `tests/ci/test_extension_corelease_check.py::TestConvergentReconciliation`, `tests/ci/test_extension_corelease_check.py::TestIssueApplication` | ✅ |
 | AC-33 | Before NuGet upload, validate the exact package/symbol identity and tag version, repository commit, expected framework payloads, and internal dependency versions against unambiguous same-commit tags; stable releases reject alpha internal dependencies or missing/unexpected graph entries | `tests/ci/test_verify_release_inputs.py::TestNugetInputs` | ✅ |
 | AC-34 | Plugins publication verifies the packaged net462 assembly's full public key against the repository public key and forces cryptographic strong-name verification; unsigned, public-only, wrong-key, tampered, missing-tool, and process failures stop before upload | `tests/ci/test_verify_release_inputs.py::TestPluginSignature` | ✅ |
@@ -380,8 +355,6 @@ lookup failures stop for review; there is no automated rollback or repair.
 | Stable Query or Migration patch has no Dataverse tag on the target commit | List Dataverse separately as a same-commit MinVer prerequisite |
 | Milestone closed with 0 PRs (deferred all) | No release issue opened — workflow checks PR count |
 | Two `release:patch` PRs merge in quick succession | Two separate issues opened — maintainer can batch into one patch release |
-| Cadence check runs but an open check-in issue already exists | No duplicate issue — workflow checks for existing open issues with the label |
-| Git tag carries an ISO-strict offset but cadence uses current UTC time | Normalize both instants to UTC before calculating complete elapsed weeks |
 | A malformed release-looking tag is newer than the last real release | Emit a diagnostic and retain the most recent valid strict-SemVer release tag |
 | CLI tag arrives before its co-located Extension tag (#1375/#1410) | Open one CLI-keyed alert, then comment and close it when the Extension event observes both tags on the same commit |
 | Extension tag arrives before its co-located CLI tag | First event is silent; the later CLI event observes the co-located pair and remains silent |
@@ -475,7 +448,7 @@ AC-64 remains pending until the separately authorized real experiment passes.
 
 **Context:** Solo maintainer needs a release model that doesn't create artificial pressure but also doesn't let releases drift indefinitely.
 
-**Decision:** Event-driven (patches on severity, minors on milestone completion) with an 8-week cadence floor as a safety net.
+**Decision:** Event-driven (patches on severity, minors on milestone completion).
 
 **Alternatives considered:**
 - **Calendar-driven (every N weeks)**: Creates pressure to ship half-baked features. Forces arbitrary scope cuts. Wrong for solo maintainer with variable bandwidth.
@@ -483,7 +456,7 @@ AC-64 remains pending until the separately authorized real experiment passes.
 - **Pure ad-hoc ("ship when it feels right")**: Current model. Works but causes drift — the 5-7 week gaps between prereleases were accidental, not intentional.
 
 **Consequences:**
-- Positive: Patches ship fast, minors ship complete, cadence floor prevents drift
+- Positive: Patches ship fast, minors ship complete
 - Negative: Requires discipline to label PRs and assign milestones (mitigated by automation surfacing gaps)
 
 ### Why trunk-based over GitFlow?
@@ -505,7 +478,7 @@ AC-64 remains pending until the separately authorized real experiment passes.
 
 **Context:** Want to reduce cognitive load ("do I need to release?") without losing control over irreversible actions.
 
-**Decision:** Three detection workflows (patch label, milestone completion, cadence floor) that open issues. The release runbook ceremony remains human-initiated.
+**Decision:** Two detection workflows (patch label and milestone completion) that open issues. The release runbook ceremony remains human-initiated.
 
 **Alternatives considered:**
 - **Full auto-release**: Tag push on merge. Too risky — NuGet publishes are permanent (unlisting is possible but the version is consumed).
@@ -513,7 +486,7 @@ AC-64 remains pending until the separately authorized real experiment passes.
 
 **Consequences:**
 - Positive: Maintainer never misses a release trigger, never accidentally publishes
-- Negative: Three new workflows to maintain (mitigated by simplicity — each is ~50 lines)
+- Negative: Two detection workflows to maintain
 
 ### Why per-package patching?
 
@@ -588,21 +561,8 @@ clear a preexisting gate merely because it introduced no new finding.
 | AC-51 | Reuse only passing, unexpired evidence with equal relevant-input/toolchain/definition/platform bindings; explain each invalidation | `test_ancestry_only_change_reuses_scoped_evidence_without_authorizing_head`, `test_reuse_reports_each_changed_input_dimension`, `test_expired_evidence_is_retained_but_cannot_clear_or_reuse` | ✅ |
 | AC-52 | Require complete review contracts and cleared prerequisites before a gate is marked clear | `test_review_contract_cannot_promote_delta_or_unresolved_blocker`, `test_prerequisites_cannot_be_skipped_or_cyclic` | ✅ |
 | AC-53 | Retired with the standalone dependency workflow | — | Retired |
-| AC-54 | Documentation-only release edits select Python contracts without native/VSIX builds; relevant input or workflow changes still select both matrices, and manual exact-ref qualification selects both matrices plus Python without a live executor. Automatic SDK/configuration, build props/targets and Test workflow changes select the full .NET lane and cannot pass with that lane skipped; extension npm-only and documentation changes do not select .NET | `test_release_documentation_selects_python_without_artifact_matrix`, `test_native_inputs_route_to_all_native_and_vsix_lanes`, `test_manual_artifact_qualification_is_exact_ref_read_only_and_bounded`, `test_docs_and_manual_routes_preserve_fail_closed_aggregate`, `test_manual_skipped_dotnet_cannot_replace_real_dependency_evidence`, `test_build_and_restore_inputs_require_full_dotnet_suite`, `test_omitting_dotnet_input_selector_reopens_coverage_gap`, `test_extension_dependencies_and_docs_do_not_select_dotnet` | ✅ |
 
-Ordinary documentation-only edits do not rebuild native payloads. Final-candidate
-qualification can run the read-only Test workflow manually on the selected ref
-to generate native/VSIX evidence and run Python contracts. This route does not
-claim a full .NET or Extension suite. Its concurrency group and aggregate check
-name (`Native candidate qualification`) are separate from automatic runs. The
-manual skipped .NET job cannot replace automatic dependency-test evidence.
-
-On automatic pushes and pull requests, `global.json`, `NuGet.config` (including
-the lowercase spelling), root or nested build props/targets, and the Test workflow
-itself select the full .NET test lane. Its required aggregate rejects skipped,
-failed, cancelled or missing results. The routing regression tests use finite
-changed-path probes; they do not emulate all Picomatch syntax or GitHub event
-change discovery. Manual artifact qualification retains its existing scope.
+Dispatch Full verification on the release commit to qualify the native and VSIX payloads.
 A prior binary retains its original Git and
 MinVer identity; unchanged input evidence never relabels it as a new artifact.
 

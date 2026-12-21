@@ -4,19 +4,9 @@ Every job must resolve to an explicit `permissions` map on the job or its
 workflow. Avoid `read-all`, `write-all`, and implicit repository defaults.
 A job-level map replaces the workflow map; omitted scopes become `none`.
 
-Build, test, website and skill packages, docs smoke, Marketplace listing, Python regression, and
-reference-cache trust workflows use `contents: read`. Native extraction and
-cache-trust jobs retain that read-only scope. Their `dorny/paths-filter` jobs additionally
-need `pull-requests: read` to list changed files on PR events. In Build and Test
-those jobs also have `actions: read`: a push checks that the previous push of
-`develop` passed both workflows before any work is left out
-([specs/test-gates.md](../specs/test-gates.md)). Their classification step gets the
-token only on a push, and runs scripts from the previous tip, not from the pushed
-commit. The scheduled `develop-full-verification.yml` has `contents: read`. Status-only
-aggregators use `permissions: {}`. The Test aggregate uses `contents: read`
-to check out its tested status evaluator; it has no write grant. These workflows'
-checkouts set `persist-credentials: false`: their later steps do not push Git
-changes. Public-history fetches do not require persisted checkout credentials.
+Build and Test use read-only checkout credentials. Path filters also read pull requests.
+Both status jobs have empty permissions. Full verification grants read access per job.
+Its callers delegate the scopes listed below. No job persists checkout credentials.
 
 The reusable docs-smoke caller must grant `contents: read`; a called workflow
 cannot elevate its caller's permissions.
@@ -50,7 +40,9 @@ an update to the test allowlist and this table.
 | `publish-nuget.yml` / `publish` | `id-token: write` | Proposed trusted publishing for canonical repository component-tag pushes; activation requires the reviewed NuGet policy and confirmed individual creator configuration. |
 | `milestone-release-check.yml` / `check-milestone-completion` | `issues: write` | Maintain release-tracking issues. |
 | `post-merge-release-check.yml` / `patch-release-detection`, `extension-corelease-detection` | `issues: write` | Maintain release-tracking issues. |
-| `release-cadence-check.yml` / `cadence-check` | `issues: write` | Maintain release-tracking issues. |
+| `full-verification.yml` / `csharp` | `security-events: write` | Upload C# analysis. |
+| `full-verification.yml` / `report` | `issues: write` | Open or update the nightly failure issue. |
+| `test.yml` and `nightly.yml` / `full` | `security-events: write`, `issues: write` | Allow the reusable jobs to request these scopes. Only nightly requests failure reporting. |
 | `release-cli.yml` / `release` | `contents: write` | Publish the CLI GitHub release and its assets. |
 
 NuGet publication exchanges the upload-only publishing job's OIDC identity for a

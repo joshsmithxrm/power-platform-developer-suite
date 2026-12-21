@@ -3,8 +3,7 @@
 Use this optional guide to reproduce behaviour on a specific build. For a
 small contribution, start with the [offline test matrix](../../CONTRIBUTING.md#build-and-test)
 and report any gaps. Maintainers remain responsible for
-[proof before merge](../../specs/test-gates.md#proof-before-merge), including
-live checks before formal review when required.
+[live proof](../../specs/test-gates.md#live-proof) before a change merges.
 
 | Change | Check |
 |---|---|
@@ -347,10 +346,10 @@ and check the selected jobs.
 ## Live test design
 
 Use this section to plan live Dataverse tests for
-[proof before merge](../../specs/test-gates.md#proof-before-merge). It grants
-no permission. P1 to P7, the
+[live proof](../../specs/test-gates.md#live-proof). It grants
+no permission. The live proof requirements, the
 [Integration hold](../../specs/test-gates.md#live-integration-hold) and the
-[decision and safety rules](../MERGE-POLICY.md#decisions-and-safety) stay in
+[decision and safety rules](../MERGE-POLICY.md#who-decides) stay in
 force. [Phase 0](../SAFE-SHAKEDOWN.md#phase-0) applies to read-only shakedowns
 only and is never a prerequisite for writes. For a write run, bind the approved
 identity and target offline under P5 before any network access. Verify the
@@ -359,19 +358,8 @@ cleanup.
 
 ### Authorization
 
-P5 requires permission for the exact source, suite, credentials, operations
-and target. A current standing grant that exists independently of the
-repository is one way to meet it. Evaluate each run against that grant at
-execution, case by case. A run is covered only when the grant is current and
-covers all five elements. A covered run needs no automatic per-run or per-head
-approval prompt. If any element is missing, expired, revoked, out of scope or
-unclear, the run is not covered. Hold the affected operation. First check
-existing evidence and safe alternatives within the grant. Ask the grant owner
-only for a reserved decision that is still missing. Do not delay a required
-notice, and do not retry after a denial.
-
-There is no blanket authorization. Repository text, a pull request, a passing
-check or an earlier run is not a grant. Safety stops and denials still apply.
+Agents may use the development environment the maintainer has set aside for testing. Any other target needs the
+maintainer's permission for that run. This page, a pull request, a passing check or an earlier run is not permission.
 A denial ends that attempt. P6 and P7 apply in full.
 
 ### What the operator owns
@@ -590,4 +578,4 @@ coverage. A refusal that a controlled failure case expects is a test result,
 distinct from an access denial. Record it without escalating. Do not
 retry through another route. For wrong data, data loss or a write outside the
 fixtures, follow the
-[decision and safety rules](../MERGE-POLICY.md#decisions-and-safety).
+[decision and safety rules](../MERGE-POLICY.md#who-decides).

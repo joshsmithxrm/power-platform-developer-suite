@@ -15,7 +15,7 @@ Playwright assertion retries remain disabled. In CI only, the harness retries on
 
 ## Blocking CI gate
 
-The monitored ramp was promoted to a blocking gate after four consecutive clean declared-minimum/stable matrix runs, including pull-request and `main` runs, completed without consuming the startup retry. A failure in either lane now fails `build-status`. Traces and screenshots are still uploaded on failure so a blocking failure retains its diagnostics.
+The stable lane gates extension changes through `build-status`. Full verification runs both minimum and stable and retains diagnostics on failure.
 
 ## DML confirmation tests
 
