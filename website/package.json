@@ -2,6 +2,9 @@
   "name": "ppds-docs",
   "version": "0.0.1",
   "private": true,
+  "overrides": {
+    "websocket-driver": "0.8.3"
+  },
   "scripts": {
     "docusaurus": "docusaurus",
     "start": "docusaurus start",

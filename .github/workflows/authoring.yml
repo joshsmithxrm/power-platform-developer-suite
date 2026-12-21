@@ -59,9 +59,10 @@ jobs:
       - name: Check the standalone marketplace and offline scenarios
         shell: bash
         run: |
-          mkdir "$RUNNER_TEMP/package"
-          git archive HEAD:skills | tar -xf - -C "$RUNNER_TEMP/package"
-          cd "$RUNNER_TEMP/package"
+          # Git Bash tar requires a POSIX path on Windows.
+          package=$(mktemp -d)
+          git archive HEAD:skills | tar -xf - -C "$package"
+          cd "$package"
           python evals/check_skills.py
           python evals/test_marketplace.py
           python evals/live/_selftest.py
