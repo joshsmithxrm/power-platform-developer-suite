@@ -9,7 +9,7 @@ namespace PPDS.Cli.Infrastructure.InputRules;
 
 /// <summary>
 /// Rules on the text of command-line option and argument values. A rule runs as a validator on its option or argument,
-/// so a value it refuses is a parse error and the command's action never runs: nothing is read, written or prompted for.
+/// so a value it refuses is a parse error and the command's action never runs.
 /// <see cref="Refusal"/> then ends the run with <see cref="ExitCodes.InvalidArguments"/> instead of the command-line
 /// library's own exit code for parse errors. The record id rule is <see cref="RecordIdValues"/>; rules for other kinds of
 /// value are added beside it through <see cref="Add"/>.
@@ -146,7 +146,7 @@ internal static class OptionValueRules
             var problem = rule.Problem(token.Value);
             if (problem != null)
             {
-                yield return $"{rule.Name}: {problem}. Nothing was read or written.";
+                yield return $"{rule.Name}: {problem}. The command action did not run.";
             }
         }
     }

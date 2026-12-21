@@ -14,7 +14,7 @@ namespace PPDS.Cli.Tests.Infrastructure.InputRules;
 /// <summary>
 /// Every CLI option and argument that takes a record id, through the real command tree and the CLI's own run path
 /// (<see cref="Program.InvokeAsync"/>): a damaged id is refused with exit code 3 and a message on stderr that names the
-/// option and the value, and the command's action never runs, so nothing is read, written or prompted for (#1949).
+/// option and the value, and the command's action never runs (#1949).
 /// </summary>
 [Trait("Category", "Unit")]
 [Collection(EnvironmentVariableMutatingCollection.Name)]
@@ -560,7 +560,7 @@ public sealed class RecordIdOptionsTests : IDisposable
     {
         var parsed = Root.Value.Parse(Arguments(template, value));
 
-        // The command's own action is not what runs: nothing is read, written or prompted for.
+        // The parse error prevents the command action from running.
         Assert.IsType<ParseErrorAction>(parsed.Action);
 
         var (exit, stdout, stderr) = await Capture(() => Program.InvokeAsync(parsed));
@@ -570,7 +570,7 @@ public sealed class RecordIdOptionsTests : IDisposable
         Assert.Contains($"{symbol}: ", stderr, StringComparison.Ordinal);
         var shown = symbol == "--ids" ? value.Split(',').First(v => !RecordIdText.TryParse(v, out _)) : value;
         Assert.Contains(OptionValueRules.Quote(shown), stderr, StringComparison.Ordinal);
-        Assert.Contains("Nothing was read or written.", stderr, StringComparison.Ordinal);
+        Assert.Contains("The command action did not run.", stderr, StringComparison.Ordinal);
     }
 
     [Theory]
