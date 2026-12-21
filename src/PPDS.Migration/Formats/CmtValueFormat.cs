@@ -83,6 +83,15 @@ namespace PPDS.Migration.Formats
             if (DecimalPattern.IsMatch(value)
                 && decimal.TryParse(value, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var result))
             {
+                // TryParse can round to fit the decimal coefficient or scale. Only redundant trailing
+                // zeros may disappear, even when the value is near decimal.MaxValue.
+                var point = value.IndexOf('.');
+                if (point >= 0 && value.Length - point - 1 > result.Scale
+                    && value.AsSpan(point + 1 + result.Scale).ContainsAnyExcept('0'))
+                {
+                    throw new FormatException();
+                }
+
                 return result;
             }
 
@@ -177,7 +186,7 @@ namespace PPDS.Migration.Formats
             "optionset" or "optionsetvalue" or "picklist" or "state" or "status" =>
                 "a choice value in the archive format: a whole number, an optional sign and digits, for example 100000000.",
             "decimal" or "money" =>
-                "a decimal number in the archive format: an optional sign, digits, and at most one '.' as the decimal point followed by digits, for example -1234.5, with no spaces, group separators or exponent, within the type's range.",
+                "a decimal number in the archive format: an optional sign, digits, and at most one '.' as the decimal point followed by digits, for example -1234.5, with no spaces, group separators or exponent. The value must fit a decimal without rounding.",
             "float" or "double" =>
                 "a floating-point number in the archive format: an optional sign, digits, at most one '.' as the decimal point followed by digits, and optionally an exponent, for example -1234.5 or 1E-05, with no spaces or group separators, within the type's range.",
             "bool" or "boolean" =>

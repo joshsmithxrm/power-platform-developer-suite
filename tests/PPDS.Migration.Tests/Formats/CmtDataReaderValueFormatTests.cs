@@ -87,6 +87,11 @@ public class CmtDataReaderValueFormatTests
             ("decimal", "5-"), ("decimal", ".5"), ("decimal", "5."), ("decimal", " 1.5"), ("decimal", "¤1.5"),
             ("decimal", "1 000"), ("decimal", "NaN"), ("decimal", "−1.5"), ("float", "−1.5"), ("money", "$100.00"), ("money", "100,00"),
             ("decimal", "99999999999999999999999999999"),
+            // A successful decimal.TryParse can silently drop nonzero digits to fit the decimal scale or range.
+            ("decimal", "0.00000000000000000000000000001"), ("money", "-0.00000000000000000000000000001"),
+            ("decimal", "1.00000000000000000000000000005"), ("money", "1.00000000000000000000000000005"),
+            ("decimal", "79228162514264337593543950335.1"), ("money", "-79228162514264337593543950335.1"),
+            ("money", "1234567890123456789012345678.94"),
             // Floating point: as decimal, with an optional exponent, finite.
             ("float", "1,5"), ("float", "NaN"), ("float", "Infinity"), ("float", "∞"), ("float", "1e400"),
             ("float", "1.5e"), ("double", "1,234.5"), ("float", "1e-400"), ("float", "-0.5e-400"),
@@ -135,6 +140,10 @@ public class CmtDataReaderValueFormatTests
             // A leading U+2212 minus sign, as PPDS wrote whole numbers before #1943 under Swedish, Norwegian or Finnish.
             ("integer", "−5", -5), ("bigint", "−9000000000", -9000000000L),
             ("decimal", "1.5", 1.5m), ("decimal", "-1234.5678", -1234.5678m), ("decimal", "100", 100m), ("money", "100.0000", 100.0000m),
+            ("decimal", "1.50000000000000000000000000000", 1.5m),
+            ("money", "-0001.50000000000000000000000000000", -1.5m),
+            ("decimal", "0.0000000000000000000000000001", 0.0000000000000000000000000001m),
+            ("money", "+79228162514264337593543950335.00", decimal.MaxValue),
             ("float", "1.5", 1.5d), ("float", "-1234.5", -1234.5d), ("float", "1E-05", 1E-05d), ("float", "1.5E+20", 1.5E+20d),
             ("double", "2.5e3", 2500d), ("float", "0.0", 0d), ("float", "0e-400", 0d),
             ("boolean", "True", true), ("boolean", "False", false), ("boolean", "true", true), ("bool", "1", true), ("bool", "0", false),
@@ -381,8 +390,11 @@ public class CmtDataReaderValueFormatTests
         });
     }
 
-    [Fact]
-    public async Task Import_OfAnArchiveWithARefusedValue_SendsNothingToDataverse()
+    [Theory]
+    [InlineData("decimal", "1,5")]
+    [InlineData("money", "0.00000000000000000000000000001")]
+    [InlineData("decimal", "79228162514264337593543950335.1")]
+    public async Task Import_OfAnArchiveWithARefusedValue_SendsNothingToDataverse(string columnType, string invalidValue)
     {
         // Both import and copy use this path: TieredImporter.ImportAsync(path) reads the
         // whole archive first, so a refused value stops it before any connection is taken or request is built.
@@ -406,7 +418,7 @@ public class CmtDataReaderValueFormatTests
         var path = Path.Combine(Path.GetTempPath(), $"ppds-1943-{Guid.NewGuid():N}.zip");
         try
         {
-            using (var archive = CreateArchive("decimal", Record(RecordId1, "1.5"), Record(RecordId2, "1,5")))
+            using (var archive = CreateArchive(columnType, Record(RecordId1, "1.5"), Record(RecordId2, invalidValue)))
             {
                 await File.WriteAllBytesAsync(path, archive.ToArray());
             }
