@@ -209,26 +209,46 @@ namespace PPDS.Migration.Formats
                 cancellationToken.ThrowIfCancellationRequested();
 
                 var entityName = entityElement.Attribute("name")?.Value;
-                if (string.IsNullOrEmpty(entityName))
+                if (string.IsNullOrWhiteSpace(entityName))
                 {
-                    continue;
+                    throw new InvalidDataException("An entity in data.xml has no logical name. Re-export the archive.");
                 }
 
-                var entitySchema = schema.GetEntity(entityName);
-                var records = new List<Entity>();
-
-                foreach (var recordElement in entityElement.Elements("records").Elements("record"))
+                // A missing collection is not proof of a zero-row export. Leave the key absent
+                // so import preflight can distinguish missing tables from deliberate skips.
+                if (entityElement.Element("record") != null)
                 {
-                    var record = ParseRecord(recordElement, entityName, entitySchema);
-                    if (record != null)
+                    throw new InvalidDataException(
+                        $"A record for '{entityName}' in data.xml is outside <records>. Re-export the archive.");
+                }
+
+                if (entityElement.Element("records") != null)
+                {
+                    if (entityResult.ContainsKey(entityName))
                     {
-                        records.Add(record);
+                        throw new InvalidDataException(
+                            $"Duplicate data for '{entityName}' in data.xml. Re-export the archive with one entry per table.");
                     }
-                }
 
-                if (records.Count > 0)
-                {
-                    entityResult[entityName] = records;
+                    var entitySchema = schema.GetEntity(entityName);
+                    var records = new List<Entity>();
+                    foreach (var collection in entityElement.Elements("records"))
+                    {
+                        foreach (var node in collection.Nodes())
+                        {
+                            if (node is XElement row && row.Name == "record")
+                            {
+                                records.Add(ParseRecord(row, entityName, entitySchema, records.Count + 1));
+                            }
+                            else if (node is XElement || (node is XText text && !string.IsNullOrWhiteSpace(text.Value)))
+                            {
+                                throw new InvalidDataException(
+                                    $"Unexpected content in <records> for '{entityName}' in data.xml. Re-export the archive.");
+                            }
+                        }
+                    }
+
+                    entityResult.Add(entityName, records);
                     _logger?.LogDebug("Parsed {Count} records for entity {Entity}", records.Count, entityName);
                 }
 
@@ -288,12 +308,13 @@ namespace PPDS.Migration.Formats
             return result;
         }
 
-        private Entity? ParseRecord(XElement recordElement, string entityName, EntitySchema? entitySchema)
+        private Entity ParseRecord(XElement recordElement, string entityName, EntitySchema? entitySchema, int rowNumber)
         {
             var idAttribute = recordElement.Attribute("id")?.Value;
-            if (string.IsNullOrEmpty(idAttribute) || !Guid.TryParse(idAttribute, out var recordId))
+            if (!Guid.TryParse(idAttribute, out var recordId) || recordId == Guid.Empty)
             {
-                return null;
+                throw new InvalidDataException(
+                    $"Record {rowNumber} for '{entityName}' in data.xml has a missing or invalid ID. Re-export the archive.");
             }
 
             var entity = new Entity(entityName, recordId);
