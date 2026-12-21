@@ -51,7 +51,7 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
     private readonly object _cacheGate = new();
     // Serialize observation and publication, never authentication or use of a rented client.
     private readonly SemaphoreSlim _selectionGate = new(1, 1);
-    private readonly Dictionary<string, PoolSlot> _pools = new();
+    private readonly HashSet<PoolSlot> _pools = new();
     private readonly List<Task> _disposalTasks = new();
     private readonly ILoggerFactory _loggerFactory;
     private readonly Func<CancellationToken, Task<ProfileCollection>> _loadProfilesAsync;
@@ -209,28 +209,36 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
                 if (observeStore)
                     current = await _loadProfilesAsync(timeoutCts.Token).ConfigureAwait(false);
 
-                var live = current?.All.Select(CreateConnectionFingerprint).ToArray();
+                var observed = (current?.All ?? profileSnapshots!)
+                    .SelectMany(GetAcceptedFingerprints).ToLookup(member => member.Accepted);
                 lock (_cacheGate)
                 {
                     ObjectDisposedException.ThrowIf(_disposed != 0, this);
                     timeoutCts.Token.ThrowIfCancellationRequested();
-                    if (live is not null)
-                        EvictPoolsNotIn(live.ToHashSet(StringComparer.Ordinal));
+                    RefreshPools(observed, retireMissing: observeStore);
 
                     var profiles = profileSnapshots ?? profileNames.Select(name =>
                         current!.GetByNameOrIndex(name)?.Clone()
                             ?? throw new InvalidOperationException($"Profile '{name}' not found.")).ToArray();
+                    if (verifyCurrent)
+                    {
+                        var matches = observed[CreateConnectionFingerprint(profiles[0])].Take(2).ToArray();
+                        if (matches.Length != 1)
+                            throw new RpcException(ErrorCodes.Auth.ProfileNotFound,
+                                "The selected profile changed or is ambiguous. Resolve the profile again.");
+
+                        // Preserve the caller's environment snapshot while binding authentication to the recorded account.
+                        profiles[0].HomeAccountId = matches[0].HomeAccountId;
+                    }
                     var fingerprints = profiles.Select(CreateConnectionFingerprint).ToArray();
-                    if (verifyCurrent && live!.Count(identity => identity == fingerprints[0]) != 1)
-                        throw new RpcException(ErrorCodes.Auth.ProfileNotFound,
-                            "The selected profile changed or is ambiguous. Resolve the profile again.");
 
                     cacheKey = GenerateCacheKey(fingerprints, environmentUrl);
-                    if (!_pools.TryGetValue(cacheKey, out slot))
+                    slot = _pools.FirstOrDefault(existing => existing.Key == cacheKey);
+                    if (slot is null)
                     {
-                        slot = new PoolSlot(fingerprints,
+                        slot = new PoolSlot(fingerprints, cacheKey, environmentUrl,
                             Task.Run(() => CreatePoolEntry(profiles, environmentUrl, deviceCodeCallback)));
-                        _pools.Add(cacheKey, slot);
+                        _pools.Add(slot);
                     }
 
                     slot.AddAliases(profileNames);
@@ -247,7 +255,7 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
             var entry = await slot.Entry.WaitAsync(timeoutCts.Token).ConfigureAwait(false);
             lock (_cacheGate)
             {
-                if (!_pools.TryGetValue(cacheKey, out var currentSlot) || currentSlot != slot)
+                if (!_pools.Contains(slot))
                     throw new RpcException(ErrorCodes.Auth.ProfileNotFound,
                         "The pool was retired while the request was waiting. Resolve the profile again.");
             }
@@ -257,13 +265,13 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
         {
             // Our timeout fired, not caller's cancellation
             // Remove failed entry so next caller can retry
-            RemoveSlot(cacheKey, slot);
+            RemoveSlot(slot);
             throw new TimeoutException($"Pool creation timed out after {_poolCreationTimeout.TotalSeconds} seconds for key: {cacheKey ?? "(profiles not loaded)"}");
         }
         catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
             // Pool creation failed - remove the failed entry so next caller can retry
-            RemoveSlot(cacheKey, slot);
+            RemoveSlot(slot);
             throw;
         }
     }
@@ -271,11 +279,11 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
     /// <summary>
     /// Removes exactly the given slot (not a newer one that replaced it under the same key).
     /// </summary>
-    private void RemoveSlot(string? cacheKey, PoolSlot? slot)
+    private void RemoveSlot(PoolSlot? slot)
     {
-        if (cacheKey is not null && slot is not null)
+        if (slot is not null)
         {
-            lock (_cacheGate) RemoveAndDispose(cacheKey, slot);
+            lock (_cacheGate) RemoveAndDispose(slot);
         }
     }
 
@@ -283,20 +291,32 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
     /// Disposes every cached pool built for an identity that no stored profile has any more: the
     /// profile was deleted (here or by another process), re-created, or its identity changed.
     /// </summary>
-    private void EvictPoolsNotIn(HashSet<string> liveFingerprints)
+    private void RefreshPools(ILookup<string, ObservedMember> observed, bool retireMissing)
     {
-        foreach (var (key, slot) in _pools.ToArray())
+        foreach (var slot in _pools.ToArray())
         {
-            if (!slot.Fingerprints.All(liveFingerprints.Contains))
+            for (int i = 0; i < slot.Fingerprints.Length; i++)
             {
-                RemoveAndDispose(key, slot);
+                var prior = slot.Fingerprints[i];
+                var matches = observed[prior];
+                if (matches.Any(member => member.Current == prior))
+                    continue;
+
+                var replacements = matches.Select(member => member.Current).Distinct().Take(2).ToArray();
+                if (replacements.Length == 1)
+                    slot.RecordIdentity(i, replacements[0]);
+                else if (retireMissing)
+                {
+                    RemoveAndDispose(slot);
+                    break;
+                }
             }
         }
     }
 
-    private void RemoveAndDispose(string key, PoolSlot slot)
+    private void RemoveAndDispose(PoolSlot slot)
     {
-        if (_pools.TryGetValue(key, out var current) && current == slot && _pools.Remove(key))
+        if (_pools.Remove(slot))
         {
             // Track disposal task for awaiting on shutdown
             _disposalTasks.RemoveAll(task => task.IsCompleted);
@@ -316,9 +336,9 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
 
         lock (_cacheGate)
         {
-            foreach (var (key, slot) in _pools.ToArray())
+            foreach (var slot in _pools.ToArray())
                 if (slot.HasAlias(profileName))
-                    RemoveAndDispose(key, slot);
+                    RemoveAndDispose(slot);
         }
     }
 
@@ -327,17 +347,14 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
     {
         ObjectDisposedException.ThrowIf(_disposed != 0, this);
 
-        if (string.IsNullOrWhiteSpace(environmentUrl))
-        {
-            return;
-        }
+        var normalizedUrl = EnvironmentConfirmationService.NormalizeOrganizationUrl(environmentUrl);
+        if (normalizedUrl is null) return;
 
-        var normalizedUrl = NormalizeUrl(environmentUrl);
         lock (_cacheGate)
         {
-            foreach (var (key, slot) in _pools.ToArray())
-                if (key.EndsWith($"|{normalizedUrl}", StringComparison.Ordinal))
-                    RemoveAndDispose(key, slot);
+            foreach (var slot in _pools.ToArray())
+                if (slot.EnvironmentUrl == normalizedUrl)
+                    RemoveAndDispose(slot);
         }
     }
 
@@ -348,8 +365,8 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
         lock (_cacheGate)
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-            foreach (var (key, slot) in _pools.ToArray())
-                RemoveAndDispose(key, slot);
+            foreach (var slot in _pools.ToArray())
+                RemoveAndDispose(slot);
             pending = _disposalTasks.ToArray();
         }
         await Task.WhenAll(pending).ConfigureAwait(false);
@@ -365,7 +382,7 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
     internal static string GenerateCacheKey(IReadOnlyList<string> profileFingerprints, string environmentUrl)
     {
         var sortedProfiles = string.Join(",", profileFingerprints.OrderBy(p => p, StringComparer.OrdinalIgnoreCase));
-        var normalizedUrl = NormalizeUrl(environmentUrl);
+        var normalizedUrl = EnvironmentConfirmationService.NormalizeConnectionUrl(environmentUrl);
         return $"{sortedProfiles}|{normalizedUrl}";
     }
 
@@ -377,23 +394,31 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
     /// tokens are never read or hashed.
     /// </summary>
     internal static string CreateConnectionFingerprint(AuthProfile profile)
+        => Fingerprint(profile, RpcProfileIdentity.Create(profile));
+
+    private sealed record ObservedMember(string? HomeAccountId, string Accepted, string Current);
+
+    private static IEnumerable<ObservedMember> GetAcceptedFingerprints(AuthProfile profile)
+    {
+        string? current = null;
+        foreach (var identity in RpcProfileIdentity.AcceptedIdentities(profile))
+        {
+            var fingerprint = Fingerprint(profile, identity);
+            current ??= fingerprint;
+            yield return new ObservedMember(profile.HomeAccountId, fingerprint, current);
+        }
+    }
+
+    private static string Fingerprint(AuthProfile profile, string identity)
     {
         var fields = new[]
         {
-            RpcProfileIdentity.Create(profile),
+            identity,
             profile.CertificatePath, profile.CertificateThumbprint,
             profile.CertificateStoreName, profile.CertificateStoreLocation
         };
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(fields))))
             .ToLowerInvariant();
-    }
-
-    /// <summary>
-    /// Normalizes a URL for consistent cache key generation.
-    /// </summary>
-    private static string NormalizeUrl(string url)
-    {
-        return EnvironmentConfirmationService.NormalizeUrl(url);
     }
 
     /// <summary>
@@ -602,13 +627,24 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
     {
         private readonly HashSet<string> _aliases = new(StringComparer.OrdinalIgnoreCase);
 
-        public PoolSlot(IReadOnlyList<string> fingerprints, Task<CachedPoolEntry> entry)
+        public PoolSlot(string[] fingerprints, string key, string environmentUrl, Task<CachedPoolEntry> entry)
         {
+            EnvironmentUrl = EnvironmentConfirmationService.NormalizeConnectionUrl(environmentUrl);
+            Key = key;
             Fingerprints = fingerprints;
             Entry = entry;
         }
 
-        public IReadOnlyList<string> Fingerprints { get; }
+        public string[] Fingerprints { get; }
+        public string EnvironmentUrl { get; }
+        public string Key { get; private set; }
+
+        public void RecordIdentity(int index, string identity)
+        {
+            Fingerprints[index] = identity;
+            Key = GenerateCacheKey(Fingerprints, EnvironmentUrl);
+        }
+
         public Task<CachedPoolEntry> Entry { get; }
 
         public void AddAliases(IEnumerable<string> aliases)

@@ -332,7 +332,7 @@ public partial class RpcMethodHandler : IDisposable
 
             // Build an EnvironmentInfo for the resolved URL
             var resolvedEnvironment = !string.IsNullOrWhiteSpace(profile.Environment?.Url) &&
-                EnvironmentConfirmationService.NormalizeUrl(profile.Environment.Url) == EnvironmentConfirmationService.NormalizeUrl(resolvedUrl)
+                EnvironmentConfirmationService.NormalizeConnectionUrl(profile.Environment.Url) == EnvironmentConfirmationService.NormalizeConnectionUrl(resolvedUrl)
                 ? profile.Environment
                 : new PPDS.Auth.Profiles.EnvironmentInfo { Url = resolvedUrl, DisplayName = resolvedUrl };
 
