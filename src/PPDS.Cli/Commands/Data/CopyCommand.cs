@@ -192,6 +192,21 @@ public static class CopyCommand
         return command;
     }
 
+    internal static bool PrepareImportPhase(
+        ExportResult exportResult, IProgressReporter progressReporter, CancellationToken cancellationToken)
+    {
+        if (!exportResult.Success)
+            return false;
+
+        // The archive can finish just as the user cancels. Check again after progress
+        // callbacks, immediately before handing control to target resolution.
+        cancellationToken.ThrowIfCancellationRequested();
+        progressReporter.Reset();
+        progressReporter.OperationName = "Copy";
+        cancellationToken.ThrowIfCancellationRequested();
+        return true;
+    }
+
     private static async Task<int> ExecuteAsync(
         string? sourceProfileName,
         string? targetProfileName,
@@ -225,6 +240,9 @@ public static class CopyCommand
                 progressReporter.Error(new DirectoryNotFoundException($"Temporary directory does not exist: {tempDirectory}"), null);
                 return ExitCodes.InvalidArguments;
             }
+
+            // Refuse a schema setting PPDS cannot read before signing in to either environment (#2081)
+            await SchemaAttributeRefusal.CheckSchemaFileAsync(schema.FullName, cancellationToken);
 
             tempDataFile = Path.Combine(tempDirectory, $"ppds-copy-{Guid.NewGuid():N}.zip");
 
@@ -271,14 +289,8 @@ public static class CopyCommand
                 progressReporter,
                 cancellationToken);
 
-            if (!exportResult.Success)
-            {
+            if (!PrepareImportPhase(exportResult, progressReporter, cancellationToken))
                 return ExitCodes.Failure;
-            }
-
-            // Reset progress reporter for import phase (restarts stopwatch)
-            progressReporter.Reset();
-            progressReporter.OperationName = "Copy";
 
             if (outputFormat != OutputFormat.Json)
             {
@@ -357,6 +369,11 @@ public static class CopyCommand
         catch (ProfileBindingException ex)
         {
             return ex.WriteTo(ServiceFactory.CreateOutputWriter(outputFormat, debug));
+        }
+        catch (SchemaAttributeException ex)
+        {
+            // The schema holds a setting PPDS cannot read; nothing was exported or imported (#2081)
+            return SchemaAttributeRefusal.Report(ex, outputFormat, debug);
         }
         catch (Exception ex)
         {

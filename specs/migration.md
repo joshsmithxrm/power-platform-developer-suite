@@ -154,7 +154,9 @@ The system achieves full parity with Microsoft's Configuration Migration Tool wh
    - Query intersect entity for associations
    - Filter to exported source records
    - Group by source ID
-4. **Write output**: Create data.zip with data.xml, data_schema.xml, files/ directory, [Content_Types].xml
+4. **Write output**. Create data.zip with data.xml, data_schema.xml, files/ and [Content_Types].xml. If a table or relationship fails, skip file downloads. If any requested read fails, leave the destination untouched. Return `Success = false`, `OutputPath = null` and an error for each failure, with its table name. Deliver one error summary through the progress reporter. Use the logger if the reporter is absent or fails.
+   - Write a temporary file beside the final target. The folder must allow file creation. Name the folder if it does not. Follow a symbolic link at the output path and leave the link intact. Apply the prior Unix mode before writing. On Windows use `File.Replace` to retain access control.
+   - Check cancellation after the writer returns and before moving the file into place. A failed or cancelled write leaves the old destination intact. Remove the temporary file on failure and report the requested output path. Once replacement succeeds, late cancellation or a failed notification cannot reverse the successful result (#2087).
 5. **Record export timestamp**: Store `ExportedAt` in data.xml for date shifting calculations
 
 `ExportOptions.MaxRecordsPerEntity` (CLI `--max-records-per-entity`) optionally sets a positive cap on retained primary rows for each entity. The default is unlimited and preserves existing export behavior. Bounded export skips whole-table count queries and GUID partitioning, pages each entity sequentially, and requests no more than its remaining row budget. Continuation requires a nonempty paging cookie; bounded mode refuses unsupported simple paging before the next query because reducing the page size would change its offsets. An over-budget response, an empty page claiming more records, or a full budget with more records fails the export instead of truncating. Any bounded entity failure prevents all artifact writers from running. Relationship schemas and binary/file expansion are rejected before acquiring a pooled client. Every bounded schema's FetchXML fragment is also validated before any pool access: only nested `filter` (`type=and/or`), `condition` (`attribute`, `operator`, optional scalar `value`) and text-only child `value` elements are accepted. Projected attributes, joined entities and any other fragment structure or attributes are rejected. The cap does not control server response allocation, request duration or payload bytes; callers requiring a byte budget must validate artifacts separately.
@@ -302,6 +304,17 @@ When not specified, falls back to `ImportOptions.Mode`. The `skip` mode is a PPD
 
 Export writes each table's `importMode` into the archive's `data_schema.xml`, so `data copy` and an export followed by an import apply the schema file's modes. Export still reads and writes the records of a table marked `skip`; the import leaves them out, does not disable that table's plugin steps even when `disableplugins` is set on it, and reports its records as skipped rather than imported. An archive without the attribute (as written before PPDS.Migration 1.3.0) imports every table in `ImportOptions.Mode`.
 
+#### Reading per-table and per-field settings
+
+The settings whose misreading changes what is written are read strictly, from a schema file and from the `data_schema.xml` of a data archive alike (`CmtSchemaReader`, which `CmtDataReader` uses): `importMode`, `disableplugins` and `etc` on `<entity>`, and `dateMode` on `<field>`.
+
+- **Value.** Read in any case, with surrounding white space ignored (`importMode=" SKIP "` is `skip`). Any other value is refused, an empty one included: `importMode="skipp"`, `importMode=""`, `disableplugins="ture"`, `dateMode="relativ"`, `etc="1x"`. An empty `etc` is read as no code, as before. Each attribute is checked wherever it is written, whether or not the import uses it (`etc` is checked also on a table that does not disable plugins).
+- **Name.** Read only as spelled above. A name that differs from one of them only by case (`importmode`, `ImportMode`, `disablePlugins`, `datemode`, `ETC`) is refused, with the spelling PPDS reads; it is not ignored and not read as the known attribute.
+- **Unknown attributes.** Any other attribute (CMT's `skipupdate`, `forcecreate` or `updateCompare`, an attribute of a later version, an attribute in another XML namespace) is ignored, as before. No other near-miss is matched.
+- **Refusal.** `SchemaAttributeException` (code `Validation.SchemaAttributeInvalid`), thrown while the schema is read, before any record is exported or imported. The message names the table (and the field for `dateMode`), the attribute as written, the spelling PPDS reads, the accepted values and the file that was read (the schema file's path, or the archive's schema entry and, when known, the archive's path). The CLI reports it as that coded error with exit code 3 from `data export`, `data import`, `data copy`, `data analyze` and `schema compare --data`; `data export`, `data copy` and `data import` read the schema (for an archive, only its schema entry, with `CmtDataReader.ReadSchemaAsync`) before they sign in.
+
+Accepted values: `importMode` `create`, `update`, `upsert`, `skip`; `disableplugins` `true`, `false`, `1`, `0`, `yes`, `no`; `dateMode` `absolute`, `relative`, `relativeDaily`, `relativeExact`; `etc` a whole number. Files written by `CmtSchemaWriter` and `CmtDataWriter`, and CMT files, use only these forms and read as before.
+
 ### Conflicting user identities
 
 `ppds data users` includes disabled sources and excludes disabled targets. A matching Entra object ID takes priority. An absent or all-zero ID permits a unique domain fallback. With no exact ID match, a domain candidate with a different known ID from the source is a conflict. A source can be ambiguous and conflicted at once. Return partial success (exit 1) for either, count each source once in `notMappedCount`, and retain valid mappings.
@@ -400,8 +413,10 @@ Per-entity import mode and date shifting are schema-level attributes — configu
 | Output path | Must be valid file path | `ArgumentException` |
 | Import data | Must have schema and entity data | `InvalidDataException` |
 | Target environment | Must have entities defined | `SchemaMismatchException` |
-| `importMode` attribute | Must be `create`, `update`, `upsert`, or `skip` | `InvalidDataException` |
-| `dateMode` attribute | Must be `absolute`, `relative`, `relativeDaily`, or `relativeExact` | `InvalidDataException` |
+| `importMode` attribute | Must be `create`, `update`, `upsert`, or `skip` (any case, surrounding white space ignored); empty is refused; a name differing only by case is refused | `SchemaAttributeException` |
+| `dateMode` attribute | Must be `absolute`, `relative`, `relativeDaily`, or `relativeExact` (same rules) | `SchemaAttributeException` |
+| `disableplugins` attribute | Must be `true`, `false`, `1`, `0`, `yes`, or `no` (same rules) | `SchemaAttributeException` |
+| `etc` attribute | A whole number when not empty; a name differing only by case is refused | `SchemaAttributeException` |
 | `ImpersonateOwners` | Requires `UserMappings` to be set | `InvalidOperationException` |
 
 ---
@@ -468,6 +483,8 @@ Per-entity import mode and date shifting are schema-level attributes — configu
 | AC-56 | Read and report disabled source users separately. Only enabled targets are eligible. Prefer exact Entra ID matches. Treat all-zero IDs as missing. A domain match between different known IDs is a conflict. | `UserMappingGeneratorTests.GenerateAsync_ReadsDisabledSourceUsers_ButOnlyEnabledTargetUsers`, `UserMappingGeneratorTests.DisabledSource_ExactEntraMatchWinsOverDifferentIdentityWithReusedDomain`, `UserMappingGeneratorTests.ReusedDomain_OneMissingEntraId_MatchesUniqueDomain`, `UserMappingGeneratorTests.ReusedDomain_DifferentNonemptyEntraIds_NoWrongAssignment` | ✅ |
 | AC-57 | Return exit 1 for ambiguity or conflict and keep valid mappings. Count each source once in `notMappedCount`. For `data import --user-mapping`, report how many would default to the importer in text and JSON (`defaultToImporterCount`), excluding all conflicts. | `UsersCommandDisabledUsersTests.MixedOutcomes_CountOnce_KeepAmbiguityAndMarkDomainOnlyPairs`, `UsersCommandDisabledUsersTests.MixedOutcomes_AmbiguousConflictIsExcludedFromDefaultCountOnce`, `UserMappingGeneratorTests.MixedSources_WriteOneMarkerPerConflictedSource_AndKeepOrdinaryDefaults` | ✅ |
 | AC-58 | Refuse unresolved references before any write. For each affected source require an explicit target or acknowledgement of the verified importer. Reject misplaced decisions, stale callers and choices that cannot be applied. | `UserMappingReaderTests.ReadAsync_RejectsMisplacedConflictDecisions`, `TieredImporterTests.IdentityConflict_StopsBeforeAnyWrites`, `TieredImporterTests.IdentityConflict_OnlyAffectedUsersRequireResolution`, `TieredImporterTests.IdentityConflict_RefusesWhenTheChoiceCannotBeHonored`, `TieredImporterTests.IdentityConflict_SavedMappingBlocksImportUntilAcknowledged` | ✅ |
+| AC-59 | Publish an export only after all reads and the write succeed. Preserve the prior file on failure or cancellation before replacement. Keep a published result despite late cancellation or notification errors. Report each failed table and write one CLI JSON result on returned failure. Stop copy before target resolution on failure or cancellation. | `ParallelExporterFailedTableTests`, `ExportCommandFailureTests`, `CopyCommandTests` | ✅ |
+| AC-60 | An `importMode`, `disableplugins`, `etc` or `dateMode` value PPDS cannot read, or one of those names written in another case, is refused with `SchemaAttributeException` when a schema file or archive is read, before any record is exported or imported; a value in another case or with surrounding spaces is read; unknown attributes are ignored; released-format files read as before | `SchemaAttributeRulesTests` (PPDS.Migration.Tests), `SchemaAttributeRefusalTests` (PPDS.Cli.Tests) | ✅ |
 
 ### Edge Cases
 
@@ -486,6 +503,7 @@ Per-entity import mode and date shifting are schema-level attributes — configu
 | Deferred lookup to a record the import did not write | `parentaccountid` -> account not exported, filtered out, in a skipped entity, or whose first write failed (even if it exists in the target) | Record fails, none of its deferred lookups set (default); with `SkipUnresolvedLookups=true` the lookup is left unset and listed as `UNRESOLVED_LOOKUP_SKIPPED` |
 | File column on BYOK org | 128MB limit, no chunking | Single block upload; fail if file > 128MB |
 | No dateMode attribute | Field without `dateMode` | Treated as `absolute` (default) |
+| Misspelled importMode | `importMode="skipp"`, `importMode=""` or `importmode="skip"` | `SchemaAttributeException` naming the table; nothing exported or imported |
 | importMode="skip" on all entities | All entities skipped | Return success with 0 counts |
 
 ---

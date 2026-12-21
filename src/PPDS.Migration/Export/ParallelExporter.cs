@@ -129,6 +129,7 @@ namespace PPDS.Migration.Export
             });
 
             var warnings = new WarningCollector();
+            ExportResult published;
 
             try
             {
@@ -200,8 +201,9 @@ namespace PPDS.Migration.Export
                         }
                     }).ConfigureAwait(false);
 
+                // A bounded export stops here, before the relationship and file steps, as it always has.
                 if (options.MaxRecordsPerEntity.HasValue && !errors.IsEmpty)
-                    throw new InvalidOperationException("A bounded entity export failed; no output artifact was written.");
+                    return CompleteWithoutArchive(stopwatch, entityResults, errors, warnings, progress);
 
                 // Export M2M relationships
                 progress.Report(new ProgressEventArgs
@@ -213,9 +215,10 @@ namespace PPDS.Migration.Export
                 var relationshipData = await ExportM2MRelationshipsAsync(
                     schema, entityData, options, progress, errors, cancellationToken).ConfigureAwait(false);
 
-                // Download file column data if opted in
+                // Download file column data if opted in. Once a table or relationship has failed no archive will be
+                // written, so the (large, chunked) file downloads are skipped (#2087).
                 var fileData = new Dictionary<string, IReadOnlyList<FileColumnData>>(StringComparer.OrdinalIgnoreCase);
-                if (options.IncludeFileData && _fileTransferHelper != null)
+                if (options.IncludeFileData && _fileTransferHelper != null && errors.IsEmpty)
                 {
                     progress.Report(new ProgressEventArgs
                     {
@@ -226,6 +229,11 @@ namespace PPDS.Migration.Export
                     fileData = await DownloadFileColumnDataAsync(
                         schema, entityData, options, progress, errors, cancellationToken).ConfigureAwait(false);
                 }
+
+                // A table, relationship or file that could not be read leaves no archive: an archive that silently
+                // lacks data would import as if the missing rows did not exist (#2087).
+                if (!errors.IsEmpty)
+                    return CompleteWithoutArchive(stopwatch, entityResults, errors, warnings, progress);
 
                 // Write to output file
                 progress.Report(new ProgressEventArgs
@@ -243,58 +251,36 @@ namespace PPDS.Migration.Export
                     ExportedAt = DateTime.UtcNow
                 };
 
-                if (options.Format == ExportDataFormat.Json)
+                if (options.Format == ExportDataFormat.Json && _jsonDataWriter == null)
                 {
-                    if (_jsonDataWriter == null)
-                    {
-                        throw new InvalidOperationException(
-                            "JSON export format requested but no IJsonDataWriter is registered. " +
-                            "Register PPDS.Migration via AddDataverseMigration() so the JSON writer is available.");
-                    }
-                    await _jsonDataWriter.WriteAsync(migrationData, outputPath, progress, cancellationToken).ConfigureAwait(false);
-                }
-                else
-                {
-                    await _dataWriter.WriteAsync(migrationData, outputPath, progress, cancellationToken).ConfigureAwait(false);
+                    throw new InvalidOperationException(
+                        "JSON export format requested but no IJsonDataWriter is registered. " +
+                        "Register PPDS.Migration via AddDataverseMigration() so the JSON writer is available.");
                 }
 
-                stopwatch.Stop();
-
-                var totalRecords = entityResults.Sum(r => r.RecordCount);
-
-                _logger?.LogInformation("Export complete: {Entities} entities, {Records} records in {Duration}",
-                    entityResults.Count, totalRecords, stopwatch.Elapsed);
-
-                var result = new ExportResult
+                // Prepare the result before publication. Once the rename succeeds no
+                // callback or late cancellation can make the previous archive reappear.
+                published = new ExportResult
                 {
-                    Success = errors.Count == 0,
+                    Success = true,
                     EntitiesExported = entityResults.Count(r => r.Success),
-                    RecordsExported = totalRecords,
-                    Duration = stopwatch.Elapsed,
+                    RecordsExported = entityResults.Sum(r => r.RecordCount),
                     EntityResults = entityResults.ToArray(),
                     OutputPath = outputPath,
-                    Errors = errors.ToArray(),
                     Warnings = warnings.GetWarnings()
                 };
-
-                progress.Complete(new MigrationResult
-                {
-                    Success = result.Success,
-                    RecordsProcessed = result.RecordsExported,
-                    SuccessCount = result.RecordsExported,
-                    FailureCount = errors.Count,
-                    Duration = result.Duration
-                });
-
-                return result;
+                await WriteArchiveAsync(migrationData, outputPath, options.Format, progress, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                stopwatch.Stop();
-                _logger?.LogError(ex, "Export failed");
+                // A later progress update can fail after a table, link or file read
+                // has failed. Retain those named failures for the SDK and the CLI.
+                if (!errors.IsEmpty)
+                    return CompleteWithoutArchive(stopwatch, entityResults, errors, warnings, progress);
 
+                stopwatch.Stop();
                 var safeMessage = ConnectionStringRedactor.RedactExceptionMessage(ex.Message);
-                progress.Error(ex, "Export failed");
+                ReportFailure(progress, new ExportFailedException(safeMessage));
 
                 return new ExportResult
                 {
@@ -312,7 +298,247 @@ namespace PPDS.Migration.Export
                     Warnings = warnings.GetWarnings()
                 };
             }
+
+            stopwatch.Stop();
+            published.Duration = stopwatch.Elapsed;
+            TryNotify(() => _logger?.LogInformation("Export complete: {Entities} entities, {Records} records in {Duration}",
+                published.EntitiesExported, published.RecordsExported, published.Duration));
+            if (!TryNotify(() => progress.Complete(new MigrationResult
+            {
+                Success = true,
+                RecordsProcessed = published.RecordsExported,
+                SuccessCount = published.RecordsExported,
+                FailureCount = 0,
+                Duration = published.Duration
+            })))
+            {
+                TryNotify(() => _logger?.LogWarning("Export wrote the archive but the completion notification failed."));
+            }
+            return published;
         }
+
+        // A terminal notification is advisory. Do not replace the actual result
+        // with an exception from a reporter or logging sink, or issue it twice.
+        private static bool TryNotify(Action notify)
+        {
+            try { notify(); return true; }
+            catch (Exception) { return false; }
+        }
+
+        // These descriptions are shared by the SDK result, progress, CLI items and TUI.
+        // Keep the reason without carrying provider text or record values into them.
+        private static string DescribeReadFailure(Exception error) => error switch
+        {
+            System.ServiceModel.FaultException<OrganizationServiceFault> { Detail: { } fault } =>
+                $"Dataverse returned error 0x{fault.ErrorCode:X8}.",
+            TimeoutException => "The request timed out.",
+            UnauthorizedAccessException => "Access was denied.",
+            IOException => "An I/O error interrupted the read.",
+            _ => "The request did not complete."
+        };
+
+        private void ReportFailure(IProgressReporter progress, ExportFailedException failure)
+        {
+            if (ReferenceEquals(progress, IProgressReporter.Silent) ||
+                !TryNotify(() => progress.Error(failure, "Export failed")))
+                TryNotify(() => _logger?.LogError("Export failed: {Reason}", failure.Message));
+        }
+
+        /// <summary>
+        /// Ends an export in which something could not be read: no archive is written, a file already at the output
+        /// path is not touched, and the result lists each failure.
+        /// </summary>
+        private ExportResult CompleteWithoutArchive(
+            Stopwatch stopwatch,
+            ConcurrentBag<EntityExportResult> entityResults,
+            ConcurrentBag<MigrationError> errors,
+            WarningCollector warnings,
+            IProgressReporter progress)
+        {
+            stopwatch.Stop();
+
+            var errorList = errors
+                .OrderBy(e => e.EntityLogicalName ?? string.Empty, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(e => e.Message, StringComparer.Ordinal)
+                .ToArray();
+            var failedEntities = errorList
+                .Select(e => e.EntityLogicalName)
+                .Where(name => !string.IsNullOrEmpty(name))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            ReportFailure(progress, new ExportFailedException(DescribeFailure(errorList, failedEntities)));
+
+            var results = entityResults.ToArray();
+            var result = new ExportResult
+            {
+                Success = false,
+                EntitiesExported = results.Count(r => r.Success),
+                RecordsExported = results.Sum(r => r.RecordCount),
+                Duration = stopwatch.Elapsed,
+                EntityResults = results,
+                OutputPath = null,
+                Errors = errorList,
+                Warnings = warnings.GetWarnings()
+            };
+
+            return result;
+        }
+
+        /// <summary>
+        /// The message for an export that wrote no file: the tables that failed, then one line for each table (or
+        /// other part of the export) with its first error and how many more it had.
+        /// </summary>
+        internal static string DescribeFailure(IReadOnlyList<MigrationError> errors, IReadOnlyList<string?> failedEntities)
+        {
+            var lines = new List<string>
+            {
+                failedEntities.Count > 0
+                    ? $"No output file was written: {failedEntities.Count} table(s) could not be read completely ({string.Join(", ", failedEntities)}). Any existing file at the output path was left unchanged."
+                    : "No output file was written: the export had errors. Any existing file at the output path was left unchanged."
+            };
+
+            foreach (var group in errors.GroupBy(e => string.IsNullOrEmpty(e.EntityLogicalName) ? "(export)" : e.EntityLogicalName!,
+                         StringComparer.OrdinalIgnoreCase))
+            {
+                var more = group.Count() - 1;
+                lines.Add($"  {group.Key}: {group.First().Message}" + (more > 0 ? $" (and {more} more error(s) for this table)" : string.Empty));
+            }
+
+            return string.Join(Environment.NewLine, lines);
+        }
+
+        /// <summary>Carries the message of an export that wrote no file to <see cref="IProgressReporter.Error"/>.</summary>
+        private sealed class ExportFailedException : Exception
+        {
+            public ExportFailedException(string message) : base(message)
+            {
+            }
+        }
+
+        /// <summary>
+        /// Writes the archive to a temporary file beside <paramref name="outputPath"/> and moves it into place only
+        /// once it is complete, so that a failed or cancelled write leaves no partial file and does not touch a file
+        /// already at the output path.
+        /// </summary>
+        /// <remarks>
+        /// A symbolic link at the output path is followed: the temporary file is written beside the link's final
+        /// target and replaces that target, so the link stays. On Unix the temporary file gets the existing file's
+        /// mode before any data is written. On Windows <see cref="File.Replace(string, string, string)"/> carries
+        /// forward the existing DACL and folder inheritance can produce duplicate access rules. A new file is
+        /// created as before, with the process's default permissions. Errors name the output path or its folder,
+        /// never the temporary file.
+        /// </remarks>
+        private async Task WriteArchiveAsync(
+            MigrationData migrationData,
+            string outputPath,
+            ExportDataFormat format,
+            IProgressReporter progress,
+            CancellationToken cancellationToken)
+        {
+            var fullOutputPath = Path.GetFullPath(outputPath);
+            var targetPath = fullOutputPath;
+            var tempPath = string.Empty;
+            try
+            {
+                targetPath = ResolveFinalTarget(fullOutputPath);
+                var directory = Path.GetDirectoryName(targetPath) ?? string.Empty;
+                tempPath = Path.Combine(directory, $".ppds-{Guid.NewGuid():N}.tmp");
+                var targetExists = File.Exists(targetPath);
+
+                // Reserve the temporary name: CreateNew fails rather than reuse a file that is already there.
+                var streamOptions = new FileStreamOptions
+                {
+                    Mode = FileMode.CreateNew,
+                    Access = FileAccess.Write,
+                    Share = FileShare.None
+                };
+                UnixFileMode? targetMode = null;
+                if (!OperatingSystem.IsWindows() && targetExists)
+                {
+                    targetMode = File.GetUnixFileMode(targetPath);
+                    streamOptions.UnixCreateMode = targetMode.Value;
+                }
+
+                try
+                {
+                    using (new FileStream(tempPath, streamOptions))
+                    {
+                    }
+                }
+                catch (UnauthorizedAccessException ex)
+                {
+                    tempPath = string.Empty;
+                    throw new OutputFolderNotWritableException(
+                        $"Could not write {fullOutputPath}: the export writes a temporary file in the folder {directory} " +
+                        "and then moves it into place, and that folder does not allow creating files.", ex);
+                }
+
+                var moved = false;
+                try
+                {
+                    // A mode-setting failure also needs cleanup of the file we reserved.
+                    if (!OperatingSystem.IsWindows() && targetMode.HasValue)
+                        File.SetUnixFileMode(tempPath, targetMode.Value);
+
+                    if (format == ExportDataFormat.Json)
+                    {
+                        await _jsonDataWriter!.WriteAsync(migrationData, tempPath, progress, cancellationToken).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await _dataWriter.WriteAsync(migrationData, tempPath, progress, cancellationToken).ConfigureAwait(false);
+                    }
+
+                    // A writer may return normally after cancellation was requested.
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (OperatingSystem.IsWindows() && File.Exists(targetPath))
+                        File.Replace(tempPath, targetPath, destinationBackupFileName: null);
+                    else
+                        File.Move(tempPath, targetPath, overwrite: true);
+                    moved = true;
+                }
+                finally
+                {
+                    if (!moved)
+                    {
+                        try
+                        {
+                            File.Delete(tempPath);
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        {
+                            TryNotify(() => _logger?.LogWarning(ex, "Could not remove the temporary export file {Path}", tempPath));
+                        }
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException ||
+                                       (ex is IOException && ex is not OutputFolderNotWritableException))
+            {
+                var reason = string.IsNullOrEmpty(tempPath) ? ex.Message : ex.Message.Replace(tempPath, targetPath);
+                throw new IOException($"Could not write {fullOutputPath}: {reason}", ex);
+            }
+        }
+
+        /// <summary>The output folder does not allow creating the temporary file; the message names the folder.</summary>
+        private sealed class OutputFolderNotWritableException : IOException
+        {
+            public OutputFolderNotWritableException(string message, Exception innerException)
+                : base(message, innerException)
+            {
+            }
+        }
+
+        /// <summary>The final target of a symbolic link at <paramref name="path"/>, or the path itself.</summary>
+        private static string ResolveFinalTarget(string path)
+        {
+            var info = new FileInfo(path);
+            if (info.LinkTarget == null)
+                return path;
+
+            return info.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? path;
+        }
+
         private async Task<EntityExportResultWithData> ExportEntityAsync(
             EntitySchema entitySchema,
             ExportOptions options,
@@ -464,7 +690,7 @@ namespace PPDS.Migration.Export
                 entityStopwatch.Stop();
 
                 var safeMessage = ConnectionStringRedactor.RedactExceptionMessage(ex.Message);
-                _logger?.LogError(ex, "Failed to export entity {Entity}", entitySchema.LogicalName);
+                TryNotify(() => _logger?.LogDebug(ex, "Failed to export entity {Entity}", entitySchema.LogicalName));
 
                 return new EntityExportResultWithData
                 {
@@ -557,7 +783,7 @@ namespace PPDS.Migration.Export
                 entityStopwatch.Stop();
 
                 var safeMessage = ConnectionStringRedactor.RedactExceptionMessage(ex.Message);
-                _logger?.LogError(ex, "Failed to export entity {Entity} (partitioned)", entitySchema.LogicalName);
+                TryNotify(() => _logger?.LogDebug(ex, "Failed to export entity {Entity} (partitioned)", entitySchema.LogicalName));
 
                 return new EntityExportResultWithData
                 {
@@ -659,13 +885,14 @@ namespace PPDS.Migration.Export
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
-                        _logger?.LogWarning(ex, "Failed to export M2M relationship {Relationship} for entity {Entity}",
-                            rel.Name, entitySchema.LogicalName);
+                        var reason = DescribeReadFailure(ex);
+                        TryNotify(() => _logger?.LogDebug("Could not read relationship {Relationship} for table {Entity}: {Reason}",
+                            rel.Name, entitySchema.LogicalName, reason));
                         errors.Add(new MigrationError
                         {
                             Phase = MigrationPhase.Exporting,
                             EntityLogicalName = entitySchema.LogicalName,
-                            Message = $"M2M relationship '{rel.Name}' export failed: {ex.Message}"
+                            Message = $"M2M relationship '{rel.Name}' export failed: {reason}"
                         });
                     }
                 }
@@ -855,14 +1082,15 @@ namespace PPDS.Migration.Export
                             }
                             catch (Exception ex) when (ex is not OperationCanceledException)
                             {
-                                _logger?.LogWarning(ex, "Failed to download file column {Field} for {Entity}/{Record}",
-                                    fileColumn.LogicalName, entitySchema.LogicalName, record.Id);
+                                var reason = DescribeReadFailure(ex);
+                                TryNotify(() => _logger?.LogDebug("Could not download file column {Field} for table {Entity}: {Reason}",
+                                    fileColumn.LogicalName, entitySchema.LogicalName, reason));
                                 errors.Add(new MigrationError
                                 {
                                     Phase = MigrationPhase.Exporting,
                                     EntityLogicalName = entitySchema.LogicalName,
                                     RecordId = record.Id,
-                                    Message = $"File column '{fileColumn.LogicalName}' download failed: {ex.Message}"
+                                    Message = $"File column '{fileColumn.LogicalName}' download failed: {reason}"
                                 });
                             }
                         }
