@@ -398,6 +398,9 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
 
     private sealed record ObservedMember(string? HomeAccountId, string Accepted, string Current);
 
+    internal static string? MatchConnectionFingerprint(AuthProfile profile, string fingerprint)
+        => GetAcceptedFingerprints(profile).FirstOrDefault(member => member.Accepted == fingerprint)?.Current;
+
     private static IEnumerable<ObservedMember> GetAcceptedFingerprints(AuthProfile profile)
     {
         string? current = null;
@@ -550,7 +553,8 @@ public sealed class DaemonConnectionPoolManager : IDaemonConnectionPoolManager
         // RemoveAll is called fully qualified to keep this change out of the file's using block.
         var savedEnvironment = profile.Environment;
         var environmentId = savedEnvironment is not null && !string.IsNullOrWhiteSpace(savedEnvironment.Url)
-            && string.Equals(NormalizeUrl(savedEnvironment.Url), NormalizeUrl(environmentUrl), StringComparison.Ordinal)
+            && EnvironmentConfirmationService.NormalizeOrganizationUrl(savedEnvironment.Url)
+                == EnvironmentConfirmationService.NormalizeConnectionUrl(environmentUrl)
             ? savedEnvironment.EnvironmentId
             : null;
         if (string.IsNullOrEmpty(environmentId))

@@ -56,10 +56,19 @@ namespace PPDS.Cli.Commands.Serve.Handlers;
 
 public partial class RpcMethodHandler
 {
-    internal List<EnvironmentInfo>? ReadDiscoveredEnvironments(string profileKey, string identity)
-        => _envCacheByProfile.TryGetValue(profileKey, out var cached)
-            && cached.identity == identity && DateTime.UtcNow.Ticks < cached.expiry
+    internal List<EnvironmentInfo>? ReadDiscoveredEnvironments(string profileKey, AuthProfile profile)
+    {
+        if (!_envCacheByProfile.TryGetValue(profileKey, out var cached) || DateTime.UtcNow.Ticks >= cached.expiry)
+            return null;
+
+        var current = DaemonConnectionPoolManager.MatchConnectionFingerprint(profile, cached.identity);
+        if (current is null)
+            return null;
+
+        // Once sign-in proves the account, bind this result to its recorded ID for subsequent reads.
+        return current == cached.identity || _envCacheByProfile.TryUpdate(profileKey, (cached.environments, cached.expiry, current), cached)
             ? cached.environments : null;
+    }
 
     internal void CacheDiscoveredEnvironments(string profileKey, string identity, List<EnvironmentInfo> environments)
         => _envCacheByProfile[profileKey] = (environments, (DateTime.UtcNow + DiscoveryCacheTtl).Ticks, identity);
@@ -99,7 +108,7 @@ public partial class RpcMethodHandler
 
         // 1. Get discovered environments (cached per profile, unless forceRefresh)
         List<EnvironmentInfo> discovered;
-        if (!forceRefresh && ReadDiscoveredEnvironments(profileKey, identity) is { } cached)
+        if (!forceRefresh && ReadDiscoveredEnvironments(profileKey, profile) is { } cached)
         {
             discovered = cached;
         }
@@ -108,7 +117,7 @@ public partial class RpcMethodHandler
             discovered = new List<EnvironmentInfo>();
             try
             {
-                using var gds = GlobalDiscoveryService.FromProfile(profile);
+                using var gds = GlobalDiscoveryService.FromProfile(profile, DaemonDeviceCodeHandler.CreateCallback(_rpc, profileKey));
                 var environments = await gds.DiscoverEnvironmentsAsync(cancellationToken);
                 discovered = environments.Select(e => new EnvironmentInfo
                 {

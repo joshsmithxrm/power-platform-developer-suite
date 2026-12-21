@@ -371,13 +371,12 @@ public partial class RpcMethodHandler
     private async Task<IReadOnlyList<DiscoveredEnvironmentId>> DiscoverEnvironmentIdsAsync(AuthProfile profile, CancellationToken ct)
     {
         var profileKey = profile.Name ?? profile.DisplayIdentifier;
-        var identity = DaemonConnectionPoolManager.CreateConnectionFingerprint(profile);
-        if (ReadDiscoveredEnvironments(profileKey, identity) is { Count: > 0 } environmentsFromCache)
+        if (ReadDiscoveredEnvironments(profileKey, profile) is { Count: > 0 } environmentsFromCache)
         {
             return environmentsFromCache.Select(e => new DiscoveredEnvironmentId(e.ApiUrl, e.EnvironmentId)).ToList();
         }
 
-        using var gds = GlobalDiscoveryService.FromProfile(profile);
+        using var gds = GlobalDiscoveryService.FromProfile(profile, DaemonDeviceCodeHandler.CreateCallback(_rpc, profileKey));
         var environments = await gds.DiscoverEnvironmentsAsync(ct);
         return environments.Select(e => new DiscoveredEnvironmentId(e.ApiUrl, e.EnvironmentId)).ToList();
     }

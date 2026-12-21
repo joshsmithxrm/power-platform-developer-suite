@@ -156,7 +156,7 @@ public sealed class ConnectionsTargetEnvironmentRpcTests
     public async Task Bind_ConnectionNotInTargetEnvironment_IsRefusedBeforeTheWrite()
     {
         using var fixture = await Fixture.CreateAsync(discovered: BothDiscovered);
-        fixture.Connections.Setup(c => c.GetAsync("from-elsewhere", It.IsAny<CancellationToken>())).ReturnsAsync((ConnectionInfo?)null);
+        fixture.Connections.Setup(c => c.GetAsync("from-elsewhere", It.IsAny<CancellationToken>())).Returns(Task.FromResult<ConnectionInfo?>(null));
 
         var ex = await Assert.ThrowsAsync<RpcException>(() => fixture.Handler.ConnectionReferencesBindAsync(
             "cr_test", "from-elsewhere", TargetUrl));
@@ -272,12 +272,31 @@ public sealed class ConnectionsTargetEnvironmentRpcTests
         var originalId = DaemonConnectionPoolManager.CreateConnectionFingerprint(original);
         var replacementId = DaemonConnectionPoolManager.CreateConnectionFingerprint(replacement);
         fixture.Handler.CacheDiscoveredEnvironments("dev", originalId, [new() { EnvironmentId = "first" }]);
-        Assert.Equal("first", Assert.Single(fixture.Handler.ReadDiscoveredEnvironments("dev", originalId)!).EnvironmentId);
-        Assert.Null(fixture.Handler.ReadDiscoveredEnvironments("dev", replacementId));
+        Assert.Equal("first", Assert.Single(fixture.Handler.ReadDiscoveredEnvironments("dev", original)!).EnvironmentId);
+        Assert.Null(fixture.Handler.ReadDiscoveredEnvironments("dev", replacement));
 
         fixture.Handler.CacheDiscoveredEnvironments("dev", replacementId, [new() { EnvironmentId = "second" }]);
-        Assert.Equal("second", Assert.Single(fixture.Handler.ReadDiscoveredEnvironments("dev", replacementId)!).EnvironmentId);
-        Assert.Null(fixture.Handler.ReadDiscoveredEnvironments("dev", originalId));
+        Assert.Equal("second", Assert.Single(fixture.Handler.ReadDiscoveredEnvironments("dev", replacement)!).EnvironmentId);
+        Assert.Null(fixture.Handler.ReadDiscoveredEnvironments("dev", original));
+    }
+
+    [Fact]
+    public async Task DiscoveryCache_FirstProvenAccountIdIsAcceptedAndPinned()
+    {
+        using var fixture = await Fixture.CreateAsync();
+        var profile = fixture.Collection.ActiveProfile!;
+        profile.ObjectId = "object";
+        fixture.Handler.CacheDiscoveredEnvironments("dev", DaemonConnectionPoolManager.CreateConnectionFingerprint(profile),
+            [new() { EnvironmentId = "first" }]);
+
+        profile.HomeAccountId = "other.tenant";
+        Assert.Null(fixture.Handler.ReadDiscoveredEnvironments("dev", profile));
+        profile.HomeAccountId = "object.tenant";
+        Assert.Equal("first", Assert.Single(fixture.Handler.ReadDiscoveredEnvironments("dev", profile)!).EnvironmentId);
+        profile.HomeAccountId = "object.another-tenant";
+        Assert.Null(fixture.Handler.ReadDiscoveredEnvironments("dev", profile));
+        profile.HomeAccountId = null;
+        Assert.Null(fixture.Handler.ReadDiscoveredEnvironments("dev", profile));
     }
 
     private sealed class Fixture : IDisposable
