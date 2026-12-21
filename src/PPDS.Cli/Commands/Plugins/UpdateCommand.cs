@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Plugins.Registration;
 
@@ -144,10 +145,10 @@ public static class UpdateCommand
 
     private static Command CreatePackageSubcommand()
     {
-        var nameArgument = new Argument<string>("name")
+        var nameArgument = RecordIdValues.IdOrName(new Argument<string>("name")
         {
             Description = "Package name or unique name"
-        };
+        });
         var pathArgument = new Argument<FileInfo>("path")
         {
             Description = "Path to the .nupkg file"
@@ -266,10 +267,10 @@ public static class UpdateCommand
 
     private static Command CreateStepSubcommand()
     {
-        var nameOrIdArgument = new Argument<string>("name-or-id")
+        var nameOrIdArgument = RecordIdValues.IdOrName(new Argument<string>("name-or-id")
         {
             Description = "Step name or GUID"
-        };
+        });
 
         var modeOption = new Option<string?>("--mode")
         {
@@ -488,10 +489,10 @@ public static class UpdateCommand
 
     private static Command CreateImageSubcommand()
     {
-        var nameOrIdArgument = new Argument<string>("name-or-id")
+        var nameOrIdArgument = RecordIdValues.IdOrName(new Argument<string>("name-or-id")
         {
             Description = "Image name or GUID"
-        };
+        });
 
         var attributesOption = new Option<string?>("--attributes")
         {

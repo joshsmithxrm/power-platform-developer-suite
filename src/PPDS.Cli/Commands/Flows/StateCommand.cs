@@ -2,6 +2,7 @@ using System.CommandLine;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Infrastructure.Progress;
 using PPDS.Cli.Services.Flows;
@@ -17,7 +18,7 @@ public static class StateCommand
     internal static Command Create(bool enable,
         Func<string?, string?, GlobalOptionValues, CancellationToken, Task<ServiceProvider>>? providerFactory)
     {
-        var id = new Option<Guid?>("--id") { Description = "Exact workflow ID" };
+        var id = RecordIdValues.Id(new Option<string?>("--id") { Description = "Exact workflow ID" });
         var name = new Option<string?>("--name") { Description = "Exact flow unique/schema name" };
         var all = new Option<bool>("--all") { Description = "All eligible cloud-flow definitions in --solution" };
         var dryRun = new Option<bool>("--dry-run") { Description = "Inspect a fresh plan without writing" };
@@ -36,7 +37,8 @@ public static class StateCommand
 
         FlowActivationRequest Request(System.CommandLine.Parsing.CommandResult result) => new()
         {
-            Id = result.GetValue(id), Name = result.GetValue(name), All = result.GetValue(all),
+            Id = RecordIdText.TryParse(result.GetValue(id), out var flowId) ? flowId : null,
+            Name = result.GetValue(name), All = result.GetValue(all),
             Solution = result.GetValue(FlowsCommandGroup.SolutionOption),
             TargetState = enable ? FlowState.Activated : FlowState.Draft,
             ConfirmEnvironment = result.GetValue(confirm),
