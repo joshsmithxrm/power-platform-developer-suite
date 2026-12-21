@@ -13,7 +13,6 @@ using PPDS.Cli.Tests.TestHelpers;
 using PPDS.Tests.Shared;
 using StreamJsonRpc;
 using Xunit;
-using PluginAssemblyInfo = PPDS.Cli.Plugins.Registration.PluginAssemblyInfo;
 
 namespace PPDS.Cli.Tests.Commands.Serve.Handlers;
 
@@ -67,9 +66,8 @@ public class ExtensionRpcContractTests
     {
         var request = ReadRequests().Single(r => r.Method == "plugins/registerAssembly");
         var id = Guid.Parse(request.Params["id"].GetString()!);
-        var registration = AssemblyLookup(new PluginAssemblyInfo { Id = id, Name = "Contoso.Plugins" },
-            new PluginAssemblyInfo { Id = id, Name = "Contoso.Plugins" });
-        registration.Setup(s => s.UpsertAssemblyAsync("Contoso.Plugins",
+        var registration = new Mock<IPluginRegistrationService>(MockBehavior.Strict);
+        registration.Setup(s => s.UpdateAssemblyContentAsync(id,
                 It.Is<byte[]>(b => Convert.ToBase64String(b) == request.Params["content"].GetString()), null, It.IsAny<CancellationToken>()))
             .ReturnsAsync(id);
         using var fixture = await RpcFixture.CreateAsync(registration.Object,
@@ -81,41 +79,6 @@ public class ExtensionRpcContractTests
         Assert.False(json.RootElement.TryGetProperty("error", out _), Encoding.UTF8.GetString(response));
         Assert.Equal(id.ToString(), json.RootElement.GetProperty("result").GetProperty("id").GetString());
         registration.VerifyAll();
-    }
-
-    public static TheoryData<string, string> RefusedAssemblyTargets() => new()
-    {
-        // The selected assembly belongs to a package: the update must go through the package.
-        { "package-owned", "Operation.NotSupported" },
-        // Two assemblies share the name: the name-based upsert could update the other one.
-        { "duplicate-name", "Validation.InvalidValue" },
-        // The name resolves to another assembly than the selected one.
-        { "other-assembly", "Validation.InvalidValue" },
-    };
-
-    [Theory]
-    [MemberData(nameof(RefusedAssemblyTargets))]
-    public async Task RegisterAssembly_WhenTheNameCouldReachAnotherAssembly_IsRefusedBeforeAnyWrite(string shape, string code)
-    {
-        var request = ReadRequests().Single(r => r.Method == "plugins/registerAssembly");
-        var id = Guid.Parse(request.Params["id"].GetString()!);
-        var selected = new PluginAssemblyInfo { Id = id, Name = "Contoso.Plugins", PackageId = shape == "package-owned" ? Guid.NewGuid() : null };
-        var other = new PluginAssemblyInfo { Id = Guid.NewGuid(), Name = "Contoso.Plugins" };
-        var registration = shape switch
-        {
-            "package-owned" => AssemblyLookup(selected),
-            "duplicate-name" => AssemblyLookup(selected, other, selected),
-            _ => AssemblyLookup(selected, other),
-        };
-        using var fixture = await RpcFixture.CreateAsync(registration.Object,
-            request.Params["environmentUrl"].GetString()!, request.Params["profileName"].GetString()!);
-
-        var response = await InvokeWireAsync(fixture.Handler, request.Method, request.Params);
-
-        using var json = JsonDocument.Parse(response);
-        Assert.True(json.RootElement.TryGetProperty("error", out var error), Encoding.UTF8.GetString(response));
-        Assert.Equal(code, error.GetProperty("data").GetProperty("code").GetString());
-        registration.Verify(s => s.UpsertAssemblyAsync(It.IsAny<string>(), It.IsAny<byte[]>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -137,21 +100,10 @@ public class ExtensionRpcContractTests
         Assert.Equal("Plugin.HasChildren", error.GetProperty("data").GetProperty("code").GetString());
     }
 
-    // A strict registration service whose assembly lookups return the selected record by id and the
-    // given records by name; any other call (including a write) fails the test.
-    private static Mock<IPluginRegistrationService> AssemblyLookup(PluginAssemblyInfo selected, params PluginAssemblyInfo[] byName)
-    {
-        var registration = new Mock<IPluginRegistrationService>(MockBehavior.Strict);
-        registration.Setup(s => s.GetAssemblyByIdAsync(selected.Id, It.IsAny<CancellationToken>())).ReturnsAsync(selected);
-        registration.Setup(s => s.ListAssembliesAsync("Contoso.Plugins", It.Is<PluginListOptions?>(o => o != null && o.IncludeMicrosoft), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(byName.ToList());
-        return registration;
-    }
-
     [Fact]
-    public async Task RegisterAssembly_WithoutName_IsRefusedBeforeAnyWrite()
+    public async Task RegisterAssembly_WithoutNameOrId_IsRefusedBeforeAnyWrite()
     {
-        // The shape the extension sent before #1730: content, but no name.
+        // The shape the extension sent before #2142: content, but neither a name nor an id.
         var registration = new Mock<IPluginRegistrationService>(MockBehavior.Strict);
         using var fixture = await RpcFixture.CreateAsync(registration.Object, "https://contract.crm.dynamics.com", "contract");
         var oldShape = new Dictionary<string, object>

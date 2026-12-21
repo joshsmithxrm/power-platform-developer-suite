@@ -411,7 +411,7 @@ describe('plugin tree context-menu commands', () => {
 });
 
 describe('Update Assembly / Package Binary', () => {
-    it('sends the selected assembly\'s name and id with the content, after a confirmation naming it and the environment', async () => {
+    it('sends the selected assembly\'s id with the content, after a confirmation naming it and the environment', async () => {
         const daemon = fakeDaemon({ pluginsGet: vi.fn().mockResolvedValue({ assembly: { id: ASM_ID, name: 'Contoso.Plugins' } }) });
         const panel = openPanel(daemon);
         confirmWith('Upload');
@@ -425,7 +425,7 @@ describe('Update Assembly / Package Binary', () => {
         expect(lastQuestion()).toContain('Upload "Contoso.Plugins.dll" as the new content of assembly "Contoso.Plugins"?');
         expect(lastQuestion()).toContain(PANEL_ENV);
         expect(daemon.pluginsRegisterAssembly).toHaveBeenCalledExactlyOnceWith(
-            'Contoso.Plugins', 'TVqQAAMA', undefined, PANEL_ENV, 'panel-profile', ASM_ID);
+            { id: ASM_ID }, 'TVqQAAMA', undefined, PANEL_ENV, 'panel-profile');
     });
 
     it('refuses an assembly that belongs to a package before asking or sending', async () => {
@@ -448,7 +448,7 @@ describe('Update Assembly / Package Binary', () => {
         });
     });
 
-    it('sends the selected package\'s name to registerPackage', async () => {
+    it('sends the selected package\'s id to registerPackage', async () => {
         const daemon = fakeDaemon({ pluginsGet: vi.fn().mockResolvedValue({ package: { id: ASM_ID, name: 'Contoso.Package' } }) });
         const panel = openPanel(daemon);
         confirmWith('Upload');
@@ -459,7 +459,7 @@ describe('Update Assembly / Package Binary', () => {
         });
 
         expect(daemon.pluginsRegisterPackage).toHaveBeenCalledExactlyOnceWith(
-            'Contoso.Package', 'UEsDBA==', undefined, PANEL_ENV, 'panel-profile');
+            { id: ASM_ID }, 'UEsDBA==', undefined, PANEL_ENV, 'panel-profile');
     });
 
     it('uploads nothing when the selected node is not an assembly', async () => {

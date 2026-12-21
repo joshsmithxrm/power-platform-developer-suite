@@ -669,60 +669,52 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
     }
 
     /**
-     * "Update Assembly Binary" / "Update Package Binary": uploads new content for the selected
-     * assembly or package. The daemon upserts by name, so the name is read from the selected
-     * record (in the panel's environment) rather than taken from the file. An assembly update also
-     * sends the selected id: the daemon refuses it unless the name resolves to exactly that
-     * assembly, and an assembly that belongs to a package is refused here before anything is sent.
-     * A package is refused by the daemon unless the name is the .nupkg's ID.
+     * "Update Assembly Binary" / "Update Package Binary": replaces the content of the selected
+     * assembly or package. The request carries that record's id, so the daemon updates that record
+     * and never another one with the same name. The record is read first only to name it in the
+     * confirmation. The daemon refuses a file of another assembly or package, and an assembly that
+     * belongs to a package.
      */
     private async handleBinaryUpload(type: 'assembly' | 'package', nodeId: string, fields: Record<string, unknown>): Promise<void> {
         const target = this.captureWriteTarget();
         if (!target) return;
+        const id = recordIdOf(nodeId.trim());
+        if (!id) {
+            this.postMessage({ command: 'error', message: `Failed to update ${type}: select the ${type} in the tree first.` });
+            return;
+        }
         const fileName = typeof fields['fileName'] === 'string' && fields['fileName'] ? fields['fileName'] : 'the selected file';
         const content = String(fields['content'] ?? '');
         const solutionName = fields['solutionName'] !== undefined ? String(fields['solutionName']) : undefined;
 
-        const recordId = recordIdOf(nodeId);
-        let name = '';
-        let packageId: unknown;
         try {
-            const result = await this.daemon.pluginsGet(type, recordId, target.environmentUrl, target.profileName);
-            const record = type === 'assembly' ? result.assembly : result.package;
-            name = typeof record?.['name'] === 'string' ? record['name'] : '';
-            packageId = type === 'assembly' ? record?.['packageId'] : undefined;
-        } catch (error) {
-            const msg = error instanceof Error ? error.message : String(error);
-            this.postMessage({ command: 'error', message: `Failed to update ${type}: select the ${type} in the tree first (${msg})` });
-            return;
-        }
-        if (!name) {
-            this.postMessage({ command: 'error', message: `Failed to update ${type}: select the ${type} in the tree first.` });
-            return;
-        }
-        if (typeof packageId === 'string' && packageId) {
-            this.postMessage({ command: 'error', message: `Assembly "${name}" belongs to a plug-in package. Select the package and use Update Package Binary instead.` });
-            return;
-        }
+            const found = await this.daemon.pluginsGet(type, id, target.environmentUrl, target.profileName);
+            const name = (type === 'assembly' ? found.assembly : found.package)?.['name'];
+            if (typeof name !== 'string' || !name) {
+                this.postMessage({ command: 'error', message: `Failed to update ${type}: select the ${type} in the tree first.` });
+                return;
+            }
+            if (type === 'assembly' && found.assembly?.['packageId']) {
+                this.postMessage({ command: 'error', message: `Assembly "${name}" belongs to a plug-in package. Select the package and use Update Package Binary instead.` });
+                return;
+            }
+            const confirmed = await this.confirmWrite(`Upload "${fileName}" as the new content of ${type} "${name}"?`, 'Upload', target);
+            if (!confirmed) return;
 
-        const confirmed = await this.confirmWrite(`Upload "${fileName}" as the new content of ${type} "${name}"?`, 'Upload', target);
-        if (!confirmed) return;
-
-        try {
             await vscode.window.withProgress(
                 { location: vscode.ProgressLocation.Notification, title: `Updating ${type} ${name}...` },
                 async () => {
                     if (type === 'assembly') {
-                        await this.daemon.pluginsRegisterAssembly(name, content, solutionName, confirmed.environmentUrl, confirmed.profileName, recordId);
+                        await this.daemon.pluginsRegisterAssembly({ id }, content, solutionName, confirmed.environmentUrl, confirmed.profileName);
                     } else {
-                        await this.daemon.pluginsRegisterPackage(name, content, solutionName, confirmed.environmentUrl, confirmed.profileName);
+                        await this.daemon.pluginsRegisterPackage({ id }, content, solutionName, confirmed.environmentUrl, confirmed.profileName);
                     }
                 }
             );
             await this.loadTree();
         } catch (error) {
             const msg = error instanceof Error ? error.message : String(error);
-            this.postMessage({ command: 'error', message: `Failed to update ${type} "${name}": ${msg}` });
+            this.postMessage({ command: 'error', message: `Failed to update ${type}: ${msg}` });
         }
     }
 
@@ -777,6 +769,10 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
         const { entityType, id, fields } = message;
         const sameEnvironment = this.captureEnvironment();
 
+        if (entityType === 'assembly' || entityType === 'package') {
+            await this.handleBinaryUpload(entityType, id, fields);
+            return;
+        }
         if (!isFormEntityType(entityType)) {
             this.postMessage({ command: 'error', message: `Failed to update ${entityType}: Unknown entity type for update: ${entityType}` });
             return;

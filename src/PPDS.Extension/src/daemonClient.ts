@@ -187,6 +187,16 @@ interface DataSourceDto {
     name: string;
 }
 
+/**
+ * Which record an assembly or package upload goes to: one existing record by its id (the record the user
+ * selected; the daemon never looks it up by name), or a name the daemon resolves or creates.
+ */
+export type PluginUploadTarget = { id: string } | { name: string };
+
+function uploadTargetParams(target: PluginUploadTarget): Record<string, string> {
+    return 'id' in target ? { id: target.id } : { name: target.name };
+}
+
 export type DaemonState = 'stopped' | 'starting' | 'ready' | 'error' | 'reconnecting';
 
 export class RpcTimeoutError extends Error {
@@ -1711,34 +1721,23 @@ export class DaemonClient implements vscode.Disposable {
         return await this.connection!.sendRequest<PluginsToggleStepResponse>('plugins/toggleStep', params);
     }
 
-    /**
-     * Creates or updates the plug-in assembly called `name` (the daemon upserts by name) with the
-     * base64 DLL `content`. `name` is required by `plugins/registerAssembly`. With `id`, the daemon
-     * updates that assembly only, and refuses before any write when the name resolves to another
-     * assembly, to more than one, or when the assembly belongs to a package.
-     */
-    async pluginsRegisterAssembly(name: string, content: string, solutionName?: string, environmentUrl?: string, profileName?: string, id?: string): Promise<PluginsRegisterResponse> {
+    async pluginsRegisterAssembly(target: PluginUploadTarget, content: string, solutionName?: string, environmentUrl?: string, profileName?: string): Promise<PluginsRegisterResponse> {
         await this.ensureConnected();
-        const params: Record<string, unknown> = { name, content };
+        const params: Record<string, unknown> = { ...uploadTargetParams(target), content };
         if (solutionName !== undefined) params.solutionName = solutionName;
-        if (id !== undefined) params.id = id;
         if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
         if (profileName !== undefined) params.profileName = profileName;
-        this.log.info(`Calling plugins/registerAssembly for ${name}...`);
+        this.log.info('Calling plugins/registerAssembly...');
         return await this.connection!.sendRequest<PluginsRegisterResponse>('plugins/registerAssembly', params);
     }
 
-    /**
-     * Creates or updates a plug-in package from the base64 .nupkg `content`. `name` is required by
-     * `plugins/registerPackage`, and the daemon refuses it unless it equals the package's .nuspec ID.
-     */
-    async pluginsRegisterPackage(name: string, content: string, solutionName?: string, environmentUrl?: string, profileName?: string): Promise<PluginsRegisterResponse> {
+    async pluginsRegisterPackage(target: PluginUploadTarget, content: string, solutionName?: string, environmentUrl?: string, profileName?: string): Promise<PluginsRegisterResponse> {
         await this.ensureConnected();
-        const params: Record<string, unknown> = { name, content };
+        const params: Record<string, unknown> = { ...uploadTargetParams(target), content };
         if (solutionName !== undefined) params.solutionName = solutionName;
         if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
         if (profileName !== undefined) params.profileName = profileName;
-        this.log.info(`Calling plugins/registerPackage for ${name}...`);
+        this.log.info('Calling plugins/registerPackage...');
         return await this.connection!.sendRequest<PluginsRegisterResponse>('plugins/registerPackage', params);
     }
 

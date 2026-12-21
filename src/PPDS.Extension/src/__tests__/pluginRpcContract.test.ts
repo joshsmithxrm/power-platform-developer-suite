@@ -18,6 +18,7 @@ const ui = vi.hoisted(() => ({ quickPick: [] as unknown[], inputBox: [] as unkno
 vi.mock('vscode', () => ({
     ProgressLocation: { Notification: 15 },
     QuickPickItemKind: { Separator: -1 },
+    workspace: { getConfiguration: () => ({ get: (key: string, fallback: unknown) => (key === 'daemon.allowPathFallback' ? true : fallback) }) },
     EventEmitter: class { event = vi.fn(); fire = vi.fn(); dispose = vi.fn(); },
     window: {
         showErrorMessage: vi.fn(),
@@ -29,7 +30,14 @@ vi.mock('vscode', () => ({
     },
 }));
 vi.mock('vscode-jsonrpc/node', () => ({
-    createMessageConnection: vi.fn(() => mockConnection),
+    // The start-up handshake is answered here, so sendRequest sees only the requests under test.
+    createMessageConnection: vi.fn(() => ({
+        ...mockConnection,
+        sendRequest: (method: string, ...rest: unknown[]) =>
+            method === 'daemon/hello'
+                ? Promise.resolve({ protocolVersion: 1, capabilities: [], daemonVersion: '2.0.0-test' })
+                : mockConnection.sendRequest(method, ...rest),
+    })),
     StreamMessageReader: vi.fn(),
     StreamMessageWriter: vi.fn(),
     RequestType: class { constructor(public method: string, public paramStructures?: unknown) {} },
@@ -56,8 +64,8 @@ function send(client: DaemonClient, request: ContractRequest): Promise<unknown> 
     const env = p.environmentUrl as string | undefined;
     const profile = p.profileName as string | undefined;
     switch (request.client) {
-        case 'pluginsRegisterAssembly': return client.pluginsRegisterAssembly(p.name, p.content, undefined, env, profile, p.id);
-        case 'pluginsRegisterPackage': return client.pluginsRegisterPackage(p.name, p.content, undefined, env, profile);
+        case 'pluginsRegisterAssembly': return client.pluginsRegisterAssembly({ id: p.id }, p.content, undefined, env, profile);
+        case 'pluginsRegisterPackage': return client.pluginsRegisterPackage({ id: p.id }, p.content, undefined, env, profile);
         case 'pluginsToggleStep': return client.pluginsToggleStep(p.id, p.enabled, env, profile);
         case 'pluginsUnregister': return client.pluginsUnregister(p.type, p.id, p.force, env, profile);
         case 'pluginsDownloadBinary': return client.pluginsDownloadBinary(p.type, p.id, env, profile);
@@ -89,11 +97,6 @@ describe('extension → daemon plugin request contract', () => {
     it.each(requests.map(r => [r.method, r] as const))('%s is sent with exactly the contract params', async (_method, request) => {
         await send(client, request);
         expect(mockConnection.sendRequest).toHaveBeenCalledExactlyOnceWith(request.method, request.params);
-    });
-
-    it('plugins/registerAssembly carries the required name', async () => {
-        await client.pluginsRegisterAssembly('Contoso.Plugins', 'TVqQ');
-        expect(mockConnection.sendRequest.mock.calls[0][1]).toMatchObject({ name: 'Contoso.Plugins', content: 'TVqQ' });
     });
 
     it('the environment picker saves a typed URL with env/config/set and no undeclared profileName', async () => {

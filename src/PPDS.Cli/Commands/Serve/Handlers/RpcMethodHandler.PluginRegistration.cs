@@ -202,39 +202,48 @@ public partial class RpcMethodHandler
     }
 
     /// <summary>
-    /// Registers or updates a plugin assembly from base64-encoded DLL content.
-    /// The assembly is upserted by <paramref name="name"/>. When <paramref name="id"/> is given, the
-    /// request updates that existing assembly only: it is refused before any write unless the name
-    /// resolves to exactly that one assembly, and refused when the assembly belongs to a package.
+    /// Registers or updates a plugin assembly from base64-encoded DLL content. With <paramref name="name"/>
+    /// the assembly is chosen by name (created when none has it); with <paramref name="id"/> the content of
+    /// that one existing assembly is replaced and nothing is looked up by name.
     /// </summary>
     [JsonRpcMethod("plugins/registerAssembly")]
     public async Task<PluginsRegisterResponse> PluginsRegisterAssemblyAsync(
-        string name,
-        string content,
+        string? name = null,
+        string? content = null,
         string? solutionName = null,
-        string? id = null,
         string? environmentUrl = null,
         string? profileName = null,
+        string? id = null,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(name))
-            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'name' parameter is required");
-        if (string.IsNullOrWhiteSpace(content))
-            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'content' parameter is required");
-        Guid? expectedId = null;
         if (id is not null)
         {
-            if (!Guid.TryParse(id, out var parsedId))
-                throw new RpcException(ErrorCodes.Validation.InvalidValue, "The 'id' parameter must be a valid GUID");
-            expectedId = parsedId;
+            var assemblyId = ParseUploadTargetId(id, name);
+            var bytes = DecodeUploadContent(content);
+            return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+            {
+                var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
+                try
+                {
+                    var updatedId = await registrationService.UpdateAssemblyContentAsync(assemblyId, bytes, solutionName, ct);
+                    return new PluginsRegisterResponse { Id = updatedId.ToString() };
+                }
+                catch (PpdsException ex)
+                {
+                    // Safe service messages (not found, package-owned, wrong file): pass them on with their code.
+                    throw MapPpdsToRpcException(ex);
+                }
+            }, cancellationToken);
         }
+
+        if (string.IsNullOrWhiteSpace(name))
+            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'name' or 'id' parameter is required");
+        if (string.IsNullOrWhiteSpace(content))
+            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'content' parameter is required");
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
             var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
-
-            if (expectedId is { } selectedId)
-                await EnsureNameResolvesToAssemblyAsync(registrationService, name, selectedId, ct);
 
             var bytes = Convert.FromBase64String(content);
             var assemblyId = await registrationService.UpsertAssemblyAsync(name, bytes, solutionName, ct);
@@ -244,39 +253,42 @@ public partial class RpcMethodHandler
     }
 
     /// <summary>
-    /// Refuses an update of the assembly <paramref name="assemblyId"/> that the name-based upsert
-    /// would send elsewhere: the name must resolve (by the same lookup the upsert uses) to exactly
-    /// that assembly, and the assembly must not belong to a plug-in package.
-    /// </summary>
-    private static async Task EnsureNameResolvesToAssemblyAsync(
-        IPluginRegistrationService registrationService, string name, Guid assemblyId, CancellationToken ct)
-    {
-        var selected = await registrationService.GetAssemblyByIdAsync(assemblyId, ct)
-            ?? throw new RpcException(ErrorCodes.Operation.NotFound, $"Assembly '{assemblyId}' not found");
-        if (selected.PackageId.HasValue)
-            throw new RpcException(ErrorCodes.Operation.NotSupported,
-                $"Assembly '{selected.Name}' belongs to a plug-in package. Update the package instead.");
-
-        var sameName = await registrationService.ListAssembliesAsync(name, new PluginListOptions(IncludeMicrosoft: true), ct);
-        if (sameName.Count != 1 || sameName[0].Id != assemblyId)
-            throw new RpcException(ErrorCodes.Validation.InvalidValue,
-                $"The name '{name}' does not identify only the selected assembly ({sameName.Count} found with that name), so the update could reach another assembly. Nothing was changed.");
-    }
-
-    /// <summary>
-    /// Registers or updates a plugin package from base64-encoded .nupkg content.
+    /// Registers or updates a plugin package from base64-encoded .nupkg content. With <paramref name="name"/>
+    /// (the root .nuspec ID) the package is resolved from the file; with <paramref name="id"/> the content of
+    /// that one existing package is replaced, and it is never created.
     /// </summary>
     [JsonRpcMethod("plugins/registerPackage")]
     public async Task<PluginsRegisterResponse> PluginsRegisterPackageAsync(
-        string name,
-        string content,
+        string? name = null,
+        string? content = null,
         string? solutionName = null,
         string? environmentUrl = null,
         string? profileName = null,
+        string? id = null,
         CancellationToken cancellationToken = default)
     {
+        if (id is not null)
+        {
+            var packageId = ParseUploadTargetId(id, name);
+            var bytes = DecodeUploadContent(content);
+            return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+            {
+                var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
+                try
+                {
+                    var updatedId = await registrationService.UpdatePackageAsync(packageId.ToString(), bytes, solutionName, ct);
+                    return new PluginsRegisterResponse { Id = updatedId.ToString() };
+                }
+                catch (PpdsException ex)
+                {
+                    // Safe service messages (not found, identity mismatch, managed): pass them on with their code.
+                    throw MapPpdsToRpcException(ex);
+                }
+            }, cancellationToken);
+        }
+
         if (string.IsNullOrWhiteSpace(name))
-            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'name' parameter is required");
+            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'name' or 'id' parameter is required");
         if (string.IsNullOrWhiteSpace(content))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'content' parameter is required");
 
@@ -289,6 +301,31 @@ public partial class RpcMethodHandler
 
             return new PluginsRegisterResponse { Id = packageId.ToString() };
         }, cancellationToken);
+    }
+
+    // An upload to an existing record by id: the id must be a GUID, and a name alongside it is refused
+    // rather than guessed between, so the upload can only reach the record the caller selected (GH #2142).
+    private static Guid ParseUploadTargetId(string id, string? name)
+    {
+        if (!string.IsNullOrWhiteSpace(name))
+            throw new RpcException(ErrorCodes.Validation.InvalidArguments, "Pass either the 'name' or the 'id' parameter, not both");
+        if (!Guid.TryParse(id, out var targetId))
+            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'id' parameter must be a valid GUID");
+        return targetId;
+    }
+
+    private static byte[] DecodeUploadContent(string? content)
+    {
+        if (string.IsNullOrWhiteSpace(content))
+            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'content' parameter is required");
+        try
+        {
+            return Convert.FromBase64String(content);
+        }
+        catch (FormatException)
+        {
+            throw new RpcException(ErrorCodes.Validation.InvalidValue, "The 'content' parameter must be base64-encoded file content");
+        }
     }
 
     /// <summary>

@@ -4,12 +4,12 @@
     {
       "client": "pluginsRegisterAssembly",
       "method": "plugins/registerAssembly",
-      "params": { "name": "Contoso.Plugins", "content": "TVqQAAMAAAAEAAAA", "id": "22222222-2222-2222-2222-222222222222", "environmentUrl": "https://contract.crm.dynamics.com", "profileName": "contract" }
+      "params": { "id": "22222222-2222-2222-2222-222222222222", "content": "TVqQAAMAAAAEAAAA", "environmentUrl": "https://contract.crm.dynamics.com", "profileName": "contract" }
     },
     {
       "client": "pluginsRegisterPackage",
       "method": "plugins/registerPackage",
-      "params": { "name": "Contoso.Package", "content": "UEsDBBQAAAAIAA==", "environmentUrl": "https://contract.crm.dynamics.com", "profileName": "contract" }
+      "params": { "id": "55555555-5555-5555-5555-555555555555", "content": "UEsDBBQAAAAIAA==", "environmentUrl": "https://contract.crm.dynamics.com", "profileName": "contract" }
     },
     {
       "client": "pluginsToggleStep",

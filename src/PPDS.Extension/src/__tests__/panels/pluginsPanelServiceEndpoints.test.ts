@@ -44,7 +44,8 @@ vi.mock('vscode', () => ({
     env: { clipboard: { writeText: vi.fn() }, openExternal: vi.fn() },
     window: {
         showInformationMessage: vi.fn(),
-        showWarningMessage: vi.fn(),
+        // Accepts every confirmation; the confirmation itself is covered in pluginTreeCommands.test.ts.
+        showWarningMessage: (_message: string, _options: unknown, accept: string) => Promise.resolve(accept),
         withProgress: (_options: unknown, task: (progress: unknown, token: unknown) => unknown) =>
             task({}, { onCancellationRequested: () => ({ dispose: vi.fn() }) }),
         createWebviewPanel: vi.fn(() => {
