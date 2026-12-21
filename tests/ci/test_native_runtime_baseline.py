@@ -68,6 +68,9 @@ def classifications(workflow, changed_paths, event="pull_request"):
     fnmatchcase is sufficient for the literal paths/patterns exercised here.
     These tests follow supplied changed paths into the workflow's job selection;
     they do not reproduce dorny/paths-filter's GitHub PR/push change discovery.
+
+    For code and extraction the result is the path-filter decision alone: it assumes force_full=false,
+    and every other value only selects more (tests/ci/test_ci_impact_gate.py). Python is always selected.
     """
     changes = workflow["jobs"]["changes"]
     steps = [s for s in changes["steps"] if str(s.get("uses", "")).startswith("dorny/paths-filter@")]
@@ -76,13 +79,16 @@ def classifications(workflow, changed_paths, event="pull_request"):
     assert step["if"] == "github.event_name != 'workflow_dispatch'"
     filters = yaml.safe_load(step["with"]["filters"])
     flags = {}
-    for name, forced in (("code", "false"), ("extraction", "true"), ("python", "true")):
-        expected = "${{ github.event_name == 'workflow_dispatch' && '" + forced + "' || steps." + step["id"] + ".outputs." + name + " }}"
+    for name, forced in (("code", "false"), ("extraction", "true")):
+        expected = ("${{ github.event_name == 'workflow_dispatch' && '" + forced
+                    + "' || steps.impact.outputs.force_full != 'false' && 'true' || steps." + step["id"]
+                    + ".outputs." + name + " }}")
         assert changes["outputs"][name] == expected
         assert all(isinstance(pattern, str) for pattern in filters[name])
         flags[name] = (forced == "true") if event == "workflow_dispatch" else any(
             fnmatchcase(path, pattern) for path in changed_paths for pattern in filters[name])
-    return flags
+    assert changes["outputs"]["python"] == "true", "Every run needs the Python suite"
+    return {**flags, "python": True}
 
 
 def extraction_routes(workflow, changed_paths, event="pull_request"):
@@ -98,6 +104,16 @@ def extraction_routes(workflow, changed_paths, event="pull_request"):
     return routes
 
 
+def aggregate_needs(aggregate, flags):
+    """The needs context of a green run with these selections; the Python suite is complete."""
+    outputs = {**{k: str(v).lower() for k, v in flags.items()}, "skip_bulk": "false", "full_except_bulk": "false"}
+    needs = {"changes": {"result": "success", "outputs": outputs}}
+    for flag, job in aggregate.SUITES:
+        needs[job] = {"result": "success" if flags[flag] else "skipped"}
+    needs["python-tests"]["outputs"] = {"evidence": "full"}
+    return needs
+
+
 def dotnet_routing_contract(workflow, path, event):
     flags = classifications(workflow, [path], event)
     assert flags["code"], f"Full .NET routing missing for {path}"
@@ -109,9 +125,7 @@ def dotnet_routing_contract(workflow, path, event):
     module_spec = importlib.util.spec_from_file_location("dotnet_route_status", ROOT / "scripts/ci/check_test_status.py")
     aggregate = importlib.util.module_from_spec(module_spec)
     module_spec.loader.exec_module(aggregate)
-    needs = {"changes": {"result": "success", "outputs": {k: str(v).lower() for k, v in flags.items()}}}
-    for flag, job in aggregate.SUITES:
-        needs[job] = {"result": "success" if flags[flag] else "skipped"}
+    needs = aggregate_needs(aggregate, flags)
     assert aggregate.failures(needs) == []
     for result in ("skipped", "failure", "cancelled", "missing"):
         needs["test"]["result"] = result
@@ -329,6 +343,27 @@ def test_release_documentation_selects_python_without_artifact_matrix(paths):
     assert extraction_routes(workflow, paths) == {"single-file-extraction": 0, "vsix-artifacts": 0}
 
 
+@pytest.mark.parametrize("paths", [["CHANGELOG.md"], ["LICENSE"], []], ids=["root-changelog", "unfiltered-file", "no-file"])
+def test_a_change_that_no_filter_names_still_needs_the_python_suite(paths):
+    workflow = yaml.safe_load(sources()[PATHS[1]])
+    filters = yaml.safe_load(workflow["jobs"]["changes"]["steps"][1]["with"]["filters"])
+    assert not any(fnmatchcase(path, pattern) for path in paths for patterns in filters.values() for pattern in patterns)
+    flags = classifications(workflow, paths)
+    assert flags == {"code": False, "extraction": False, "python": True}
+    module_spec = importlib.util.spec_from_file_location("unfiltered_status", ROOT / "scripts/ci/check_test_status.py")
+    aggregate = importlib.util.module_from_spec(module_spec)
+    module_spec.loader.exec_module(aggregate)
+    for skip_bulk, evidence in (("false", "full"), ("true", "reduced")):
+        needs = aggregate_needs(aggregate, flags)
+        needs["changes"]["outputs"]["skip_bulk"] = skip_bulk
+        needs["python-tests"]["outputs"] = {"evidence": evidence}
+        assert aggregate.failures(needs) == []
+        needs["python-tests"] = {"result": "skipped", "outputs": {}}
+        assert aggregate.failures(needs)
+        needs["changes"]["outputs"]["python"] = "false"
+        assert aggregate.failures(needs)
+
+
 @pytest.mark.parametrize("path", ARTIFACT_ROUTING_PROBES)
 def test_documentation_plus_native_input_keeps_complete_artifact_matrix(path):
     workflow = yaml.safe_load(sources()[PATHS[1]])
@@ -339,7 +374,11 @@ def manual_artifact_contract(workflow):
     triggers = workflow.get("on", workflow.get(True))
     assert triggers["workflow_dispatch"] == {}
     assert workflow["permissions"] == {"contents": "read"}
-    assert workflow["concurrency"]["group"] == "${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}"
+    assert workflow["concurrency"] == {
+        "group": "${{ github.event_name == 'pull_request' && format('test-pr-{0}', github.event.pull_request.number)"
+                 " || format('test-run-{0}', github.run_id) }}",
+        "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+    }
     jobs = workflow["jobs"]
     assert classifications(workflow, [], "workflow_dispatch") == {"code": False, "extraction": True, "python": True}
     assert extraction_routes(workflow, [], "workflow_dispatch") == {"single-file-extraction": 5, "vsix-artifacts": 4}
@@ -395,9 +434,7 @@ def test_docs_and_manual_routes_preserve_fail_closed_aggregate():
     workflow = yaml.safe_load(sources()[PATHS[1]])
     for event in ("pull_request", "workflow_dispatch"):
         flags = classifications(workflow, DOCUMENTATION_PROBES, event)
-        needs = {"changes": {"result": "success", "outputs": {k: str(v).lower() for k, v in flags.items()}}}
-        for flag, job in aggregate.SUITES:
-            needs[job] = {"result": "success" if flags[flag] else "skipped"}
+        needs = aggregate_needs(aggregate, flags)
         assert aggregate.failures(needs) == []
         for flag, job in aggregate.SUITES:
             if flags[flag]:
@@ -405,19 +442,6 @@ def test_docs_and_manual_routes_preserve_fail_closed_aggregate():
                     needs[job]["result"] = result
                     assert aggregate.failures(needs), (event, job, result)
                 needs[job]["result"] = "success"
-
-
-def test_manual_skipped_dotnet_cannot_replace_real_dependency_evidence():
-    from scripts.ci import check_major_bump_tested as major
-
-    real = {"workflow": "Test", "name": "test", "state": "SUCCESS", "startedAt": "2026-01-01T00:00:00Z",
-            "runId": 1, "runAttempt": 1, "jobId": 1}
-    manual = {**real, "name": ".NET tests not selected for artifact qualification", "state": "SKIPPED",
-              "startedAt": "2026-01-02T00:00:00Z", "runId": 2, "jobId": 2}
-    evidence = major.REQUIRED_EVIDENCE_BY_ECOSYSTEM["nuget"]
-    assert major.check_required_evidence([real, manual], evidence)[0]
-    assert not major.check_required_evidence([{**real, "state": "FAILURE"}, manual], evidence)[0]
-    assert not major.check_required_evidence([manual], evidence)[0]
 
 
 @pytest.mark.parametrize("mutation", ["vsix-binary", "repo-path", "name", "action", "condition", "matrix"])

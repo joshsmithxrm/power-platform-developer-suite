@@ -161,7 +161,7 @@ public partial class RpcMethodHandler : IDisposable
                 StartedAt = _daemonStartedAt,
                 CorrelationId = CorrelationIdScope.Current ?? string.Empty,
                 HeartbeatCount = count,
-                DaemonVersion = typeof(RpcMethodHandler).Assembly.GetName().Version?.ToString() ?? "unknown"
+                DaemonVersion = DaemonInformationalVersion
             });
         });
     }
@@ -193,7 +193,7 @@ public partial class RpcMethodHandler : IDisposable
         [JsonPropertyName("heartbeatCount")]
         public long HeartbeatCount { get; set; }
 
-        /// <summary>Daemon (PPDS.Cli) assembly version.</summary>
+        /// <summary>Daemon (PPDS.Cli) informational version, the same value <c>daemon/hello</c> reports.</summary>
         [JsonPropertyName("daemonVersion")]
         public string DaemonVersion { get; set; } = string.Empty;
     }
@@ -225,7 +225,7 @@ public partial class RpcMethodHandler : IDisposable
             var store = _authServices.GetRequiredService<ProfileStore>();
             var collection = await store.LoadAsync(cancellationToken);
 
-            var profile = collection.ActiveProfile
+            var profile = collection.ActiveProfile?.Clone()
                 ?? throw new RpcException(ErrorCodes.Auth.NoActiveProfile, "No active profile configured");
 
             var environment = profile.Environment
@@ -236,8 +236,8 @@ public partial class RpcMethodHandler : IDisposable
             // Use the pool manager to get a cached service provider. This reuses the existing
             // connection pool instead of creating a new ServiceClient on every RPC call.
             var activeProfileName = profile.Name ?? profile.DisplayIdentifier;
-            var serviceProvider = await _poolManager.GetOrCreateServiceProviderAsync(
-                new[] { activeProfileName },
+            var serviceProvider = await _poolManager.GetOrCreateCurrentServiceProviderAsync(
+                profile,
                 environment.Url,
                 deviceCodeCallback: DaemonDeviceCodeHandler.CreateCallback(_rpc, activeProfileName),
                 cancellationToken: cancellationToken);
@@ -306,12 +306,12 @@ public partial class RpcMethodHandler : IDisposable
             }
             else if (!string.IsNullOrWhiteSpace(profileName))
             {
-                profile = collection.GetByNameOrIndex(profileName)
+                profile = collection.GetByNameOrIndex(profileName)?.Clone()
                     ?? throw new RpcException(ErrorCodes.Auth.ProfileNotFound, $"Profile '{profileName}' not found");
             }
             else
             {
-                profile = collection.ActiveProfile
+                profile = collection.ActiveProfile?.Clone()
                     ?? throw new RpcException(ErrorCodes.Auth.NoActiveProfile, "No active profile configured");
             }
 
@@ -331,7 +331,8 @@ public partial class RpcMethodHandler : IDisposable
             }
 
             // Build an EnvironmentInfo for the resolved URL
-            var resolvedEnvironment = profile.Environment?.Url?.Equals(resolvedUrl, StringComparison.OrdinalIgnoreCase) == true
+            var resolvedEnvironment = !string.IsNullOrWhiteSpace(profile.Environment?.Url) &&
+                EnvironmentConfirmationService.NormalizeUrl(profile.Environment.Url) == EnvironmentConfirmationService.NormalizeUrl(resolvedUrl)
                 ? profile.Environment
                 : new PPDS.Auth.Profiles.EnvironmentInfo { Url = resolvedUrl, DisplayName = resolvedUrl };
 
@@ -340,8 +341,8 @@ public partial class RpcMethodHandler : IDisposable
             var serviceProvider = profileIdentity is not null
                 ? await _poolManager.GetOrCreateCapturedServiceProviderAsync(
                     profile, resolvedUrl, deviceCodeCallback: callback, cancellationToken: cancellationToken)
-                : await _poolManager.GetOrCreateServiceProviderAsync(
-                    new[] { resolvedProfileName }, resolvedUrl, deviceCodeCallback: callback, cancellationToken: cancellationToken);
+                : await _poolManager.GetOrCreateCurrentServiceProviderAsync(
+                    profile, resolvedUrl, deviceCodeCallback: callback, cancellationToken: cancellationToken);
 
             return await action(serviceProvider, profile, resolvedEnvironment, cancellationToken);
         });
@@ -404,6 +405,13 @@ public partial class RpcMethodHandler : IDisposable
     /// field and says how to repair it, so it is passed on with its code rather than redacted (#1829).
     /// </summary>
     internal static RpcException ToRpcException(EnvironmentConfigFileException ex)
+        => new(ex.ErrorCode, ex.Message, new RpcErrorData { Code = ex.ErrorCode, Message = ex.Message });
+
+    /// <summary>
+    /// The profile store refused: the profiles file cannot be read (#2001) or another process changed the profile
+    /// (#1828). Nothing was written; the message names the file and says what to do, so it is passed on with its code.
+    /// </summary>
+    internal static RpcException ToRpcException(ProfileStoreException ex)
         => new(ex.ErrorCode, ex.Message, new RpcErrorData { Code = ex.ErrorCode, Message = ex.Message });
 
     // The workspace root used to constrain RPC-exposed filesystem paths. Captured once at daemon
@@ -472,6 +480,18 @@ public partial class RpcMethodHandler : IDisposable
                 Environment.TickCount64 - startTicks,
                 fileEx.ErrorCode);
             throw ToRpcException(fileEx);
+        }
+        catch (ProfileStoreException profilesEx)
+        {
+            // The profiles file cannot be read (#2001), or a change was refused because another process changed the
+            // profile (#1828): the message names the file and says what to do, so it is passed on.
+            _logger.LogDebug(
+                "rpc.end method={Method} correlationId={CorrelationId} durationMs={DurationMs} outcome=rpc-error code={Code}",
+                methodName,
+                correlationId,
+                Environment.TickCount64 - startTicks,
+                profilesEx.ErrorCode);
+            throw ToRpcException(profilesEx);
         }
         catch (OperationCanceledException)
         {

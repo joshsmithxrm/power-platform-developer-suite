@@ -71,7 +71,7 @@ public sealed class GlobalChoiceNotFoundRpcTests
             if (query != null) services.AddSingleton(query);
             _services = services.BuildServiceProvider();
             var daemon = new Mock<IDaemonConnectionPoolManager>(MockBehavior.Strict);
-            daemon.Setup(p => p.GetOrCreateServiceProviderAsync(It.IsAny<IReadOnlyList<string>>(), Url,
+            daemon.Setup(p => p.GetOrCreateCurrentServiceProviderAsync(It.IsAny<PPDS.Auth.Profiles.AuthProfile>(), Url,
                 It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>())).ReturnsAsync(_services);
             Handler = new RpcMethodHandler(daemon.Object, _auth);
         }

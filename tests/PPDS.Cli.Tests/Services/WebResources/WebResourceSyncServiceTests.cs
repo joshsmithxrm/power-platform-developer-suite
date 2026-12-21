@@ -38,11 +38,12 @@ public class WebResourceSyncServiceTests : IDisposable
         => new(_folder, envUrl, solutionId, solutionName, typeCodes, namePattern, stripPrefix, force);
 
     private PushOptions PushOpts(
-        bool force = false,
+        bool overwriteConflicts = false,
+        bool allowOtherEnvironment = false,
         bool dryRun = false,
         bool publish = false,
         string envUrl = "https://org.crm.dynamics.com")
-        => new(_folder, envUrl, force, dryRun, publish);
+        => new(_folder, envUrl, overwriteConflicts, allowOtherEnvironment, dryRun, publish);
 
     /// <summary>AC-WR-34: pull writes files preserving hierarchical path structure.</summary>
     [Fact]
@@ -286,20 +287,36 @@ public class WebResourceSyncServiceTests : IDisposable
         _fake.UpdateContentCallCount.Should().Be(0);
     }
 
-    /// <summary>AC-WR-45: --force bypasses conflict detection and uploads anyway.</summary>
+    /// <summary>AC-WR-45: --overwrite-conflicts bypasses conflict detection and uploads anyway.</summary>
     [Fact]
-    public async Task PushForceSkipsConflictCheck()
+    public async Task PushOverwriteConflictsSkipsConflictCheck()
     {
         _fake.AddText("new_/scripts/app.js", "v1");
         await _service.PullAsync(PullOpts(), null);
         await File.WriteAllTextAsync(Path.Combine(_folder, "new_", "scripts", "app.js"), "v2-local");
         _fake.BumpModifiedOn("new_/scripts/app.js");
 
-        var result = await _service.PushAsync(PushOpts(force: true), null);
+        var result = await _service.PushAsync(PushOpts(overwriteConflicts: true), null);
 
         result.Conflicts.Should().BeEmpty();
         result.Pushed.Should().ContainSingle();
         _fake.UpdateContentCallCount.Should().Be(1);
+    }
+
+    /// <summary>#1716: allowing another environment does not skip conflict detection.</summary>
+    [Fact]
+    public async Task PushAllowOtherEnvironment_DoesNotSkipConflictCheck()
+    {
+        _fake.AddText("new_/scripts/app.js", "v1");
+        await _service.PullAsync(PullOpts(), null);
+        await File.WriteAllTextAsync(Path.Combine(_folder, "new_", "scripts", "app.js"), "v2-local");
+        _fake.BumpModifiedOn("new_/scripts/app.js");
+
+        var result = await _service.PushAsync(PushOpts(allowOtherEnvironment: true), null);
+
+        result.Conflicts.Should().ContainSingle(c => c.Name == "new_/scripts/app.js");
+        result.Pushed.Should().BeEmpty();
+        _fake.UpdateContentCallCount.Should().Be(0);
     }
 
     /// <summary>AC-WR-46: --dry-run reports planned uploads without mutation.</summary>
@@ -390,7 +407,7 @@ public class WebResourceSyncServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task PushErrorsOnEnvironmentMismatch_WhenNotForced()
+    public async Task PushErrorsOnEnvironmentMismatch_WhenNotAllowed()
     {
         _fake.AddText("new_/scripts/app.js", "v1");
         await _service.PullAsync(PullOpts(envUrl: "https://org-A.crm.dynamics.com"), null);
@@ -398,7 +415,109 @@ public class WebResourceSyncServiceTests : IDisposable
         var act = async () => await _service.PushAsync(PushOpts(envUrl: "https://org-B.crm.dynamics.com"), null);
 
         await act.Should().ThrowAsync<PPDS.Cli.Infrastructure.Errors.PpdsException>()
-            .Where(ex => ex.ErrorCode == PPDS.Cli.Infrastructure.Errors.ErrorCodes.Connection.InvalidEnvironmentUrl);
+            .Where(ex => ex.ErrorCode == PPDS.Cli.Infrastructure.Errors.ErrorCodes.Connection.InvalidEnvironmentUrl
+                && ex.Message.Contains("--allow-other-environment")
+                && ex.Message.Contains("pulled from 'https://org-A.crm.dynamics.com'. Connect to the environment the folder was pulled from, or use --allow-other-environment")
+                && ex.Message.Contains("The conflict check still runs against the connected environment")
+                && !ex.Message.Contains("--overwrite-conflicts")
+                && !ex.Message.Contains("--force"));
+    }
+
+    /// <summary>#1716 review: a tracking file without an environment URL is refused with wording that says so.</summary>
+    [Fact]
+    public async Task PushErrorsOnEnvironmentMismatch_WhenTrackingRecordsNoEnvironment()
+    {
+        _fake.AddText("new_/scripts/app.js", "v1");
+        await _service.PullAsync(PullOpts(envUrl: ""), null);
+        await File.WriteAllTextAsync(Path.Combine(_folder, "new_", "scripts", "app.js"), "v2-local");
+
+        var act = async () => await _service.PushAsync(PushOpts(envUrl: "https://org-B.crm.dynamics.com"), null);
+
+        await act.Should().ThrowAsync<PPDS.Cli.Infrastructure.Errors.PpdsException>()
+            .Where(ex => ex.ErrorCode == PPDS.Cli.Infrastructure.Errors.ErrorCodes.Connection.InvalidEnvironmentUrl
+                && ex.Message.Contains("the tracking file does not record the environment the folder was pulled from")
+                && ex.Message.Contains("Pull the folder again from the environment you mean to push to")
+                && !ex.Message.Contains("Connect to the environment the folder was pulled from")
+                && !ex.Message.Contains("''")
+                && ex.Message.Contains("--allow-other-environment")
+                && !ex.Message.Contains("--overwrite-conflicts"));
+        _fake.UpdateContentCallCount.Should().Be(0);
+    }
+
+    /// <summary>#1716: overwriting conflicts does not also allow a push to another environment.</summary>
+    [Fact]
+    public async Task PushEnvironmentMismatch_OverwriteConflictsAlone_IsRefused()
+    {
+        _fake.AddText("new_/scripts/app.js", "v1");
+        await _service.PullAsync(PullOpts(envUrl: "https://org-A.crm.dynamics.com"), null);
+        await File.WriteAllTextAsync(Path.Combine(_folder, "new_", "scripts", "app.js"), "v2-local");
+
+        var act = async () => await _service.PushAsync(
+            PushOpts(overwriteConflicts: true, envUrl: "https://org-B.crm.dynamics.com"), null);
+
+        // The refusal must not claim a conflict check will protect a push that has turned it off.
+        await act.Should().ThrowAsync<PPDS.Cli.Infrastructure.Errors.PpdsException>()
+            .Where(ex => ex.ErrorCode == PPDS.Cli.Infrastructure.Errors.ErrorCodes.Connection.InvalidEnvironmentUrl
+                && ex.Message.Contains("--allow-other-environment")
+                && !ex.Message.Contains("conflict check still runs")
+                && !ex.Message.Contains("--overwrite-conflicts"));
+        _fake.UpdateContentCallCount.Should().Be(0);
+    }
+
+    /// <summary>#1716: the environment check is lifted only by AllowOtherEnvironment.</summary>
+    [Fact]
+    public async Task PushEnvironmentMismatch_AllowOtherEnvironment_Pushes()
+    {
+        _fake.AddText("new_/scripts/app.js", "v1");
+        await _service.PullAsync(PullOpts(envUrl: "https://org-A.crm.dynamics.com"), null);
+        await File.WriteAllTextAsync(Path.Combine(_folder, "new_", "scripts", "app.js"), "v2-local");
+
+        var result = await _service.PushAsync(
+            PushOpts(allowOtherEnvironment: true, envUrl: "https://org-B.crm.dynamics.com"), null);
+
+        result.Pushed.Should().ContainSingle();
+        _fake.UpdateContentCallCount.Should().Be(1);
+    }
+
+    /// <summary>#2020: a push to another environment changes nothing the tracking file records.</summary>
+    [Fact]
+    public async Task PushToOtherEnvironment_LeavesTrackingFileUnchanged()
+    {
+        _fake.AddText("new_/scripts/app.js", "v1");
+        await _service.PullAsync(PullOpts(envUrl: "https://org-A.crm.dynamics.com"), null);
+        await File.WriteAllTextAsync(Path.Combine(_folder, "new_", "scripts", "app.js"), "v2-local");
+        var trackingPath = Path.Combine(_folder, WebResourceTrackingFile.TrackingFileRelativePath);
+        var before = await File.ReadAllBytesAsync(trackingPath);
+        _fake.SetNextWriteModifiedOn("new_/scripts/app.js", new DateTime(2030, 1, 2, 3, 4, 5, DateTimeKind.Utc));
+
+        var result = await _service.PushAsync(
+            PushOpts(overwriteConflicts: true, allowOtherEnvironment: true, envUrl: "https://org-B.crm.dynamics.com"), null);
+
+        result.Pushed.Should().ContainSingle();
+        (await File.ReadAllBytesAsync(trackingPath)).Should().Equal(before);
+        _fake.GetModifiedOnCallCount.Should().Be(0);
+    }
+
+    /// <summary>#2020: the same environment, however the URL is written, is still recorded, with or without the option.</summary>
+    [Theory]
+    [InlineData("https://org-A.crm.dynamics.com", false)]
+    [InlineData("https://org-A.crm.dynamics.com", true)]
+    [InlineData("https://ORG-a.crm.dynamics.com/", true)]
+    public async Task PushToRecordedEnvironment_UpdatesTrackingFile(string connectedUrl, bool allowOtherEnvironment)
+    {
+        _fake.AddText("new_/scripts/app.js", "v1");
+        await _service.PullAsync(PullOpts(envUrl: "https://org-A.crm.dynamics.com"), null);
+        await File.WriteAllTextAsync(Path.Combine(_folder, "new_", "scripts", "app.js"), "v2-local");
+        var stamp = new DateTime(2030, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+        _fake.SetNextWriteModifiedOn("new_/scripts/app.js", stamp);
+
+        await _service.PushAsync(PushOpts(allowOtherEnvironment: allowOtherEnvironment, envUrl: connectedUrl), null);
+
+        var tracking = await WebResourceTrackingFile.ReadAsync(_folder);
+        tracking!.EnvironmentUrl.Should().Be("https://org-A.crm.dynamics.com");
+        tracking.Resources["new_/scripts/app.js"].ModifiedOn.Should().Be(stamp);
+        tracking.Resources["new_/scripts/app.js"].Hash.Should().Be(
+            await WebResourceTrackingFile.ComputeHashAsync(Path.Combine(_folder, "new_", "scripts", "app.js")));
     }
 
     [Fact]
@@ -452,6 +571,7 @@ internal sealed class FakeWebResourceService : IWebResourceService
 
     public int GetContentCallCount;
     public int UpdateContentCallCount;
+    public int GetModifiedOnCallCount;
     public int PeakConcurrency => _peak;
     public bool TrackConcurrency;
     // With TrackConcurrency, GetContentAsync waits until this many calls are in flight (0: no hold).
@@ -461,9 +581,11 @@ internal sealed class FakeWebResourceService : IWebResourceService
     public void ReleaseHeldContent() => _contentInFlight.TrySetResult();
     public List<IReadOnlyList<Guid>> PublishCalls { get; } = new();
 
-    public void AddText(string name, string content, int type = 3)
+    public void AddText(string name, string content, int type = 3) => AddText(name, content, Guid.NewGuid(), type);
+
+    /// <summary>Adds a text resource with a given id, as when the same resource exists in two environments.</summary>
+    public void AddText(string name, string content, Guid id, int type = 3)
     {
-        var id = Guid.NewGuid();
         _byName[name] = new ResourceState
         {
             Id = id,
@@ -506,6 +628,13 @@ internal sealed class FakeWebResourceService : IWebResourceService
     public void BumpModifiedOn(string name)
     {
         _byName[name].ModifiedOn = DateTime.UtcNow.AddMinutes(5);
+    }
+
+    /// <summary>Changes the content on the server side, as another user would, stamping the given time.</summary>
+    public void EditOnServer(string name, string content, DateTime modifiedOn)
+    {
+        _byName[name].Content = content;
+        _byName[name].ModifiedOn = modifiedOn;
     }
 
     public void SetNextWriteModifiedOn(string name, DateTime modifiedOn)
@@ -567,6 +696,7 @@ internal sealed class FakeWebResourceService : IWebResourceService
 
     public Task<DateTime?> GetModifiedOnAsync(Guid id, CancellationToken cancellationToken = default)
     {
+        Interlocked.Increment(ref GetModifiedOnCallCount);
         if (!_idToName.TryGetValue(id, out var name)) return Task.FromResult<DateTime?>(null);
         return Task.FromResult<DateTime?>(_byName[name].ModifiedOn);
     }

@@ -2,8 +2,8 @@
 
 **Status:** Implemented
 **Last Updated:** 2026-03-18
-**Code:** [src/PPDS.Dataverse/Services/IConnectionReferenceService.cs](../src/PPDS.Dataverse/Services/IConnectionReferenceService.cs) | [src/PPDS.Extension/src/panels/ConnectionReferencesPanel.ts](../src/PPDS.Extension/src/panels/ConnectionReferencesPanel.ts) | [src/PPDS.Cli/Tui/Screens/ConnectionReferencesScreen.cs](../src/PPDS.Cli/Tui/Screens/ConnectionReferencesScreen.cs)
-**Surfaces:** CLI, TUI, Extension, MCP
+**Code:** [src/PPDS.Dataverse/Services/IConnectionReferenceService.cs](../src/PPDS.Dataverse/Services/IConnectionReferenceService.cs) | [src/PPDS.Extension/src/panels/ConnectionReferencesPanel.ts](../src/PPDS.Extension/src/panels/ConnectionReferencesPanel.ts)
+**Surfaces:** CLI, Extension, MCP
 
 ---
 
@@ -58,7 +58,6 @@ View connection references in an environment, see which Power Platform connectio
 | `IConnectionService` | Power Platform API integration — connection status via `service.powerapps.com` |
 | `IFlowService` | Flow dependency resolution — ListAsync |
 | `ConnectionReferencesPanel.ts` | VS Code webview panel — table, detail pane, solution filter, orphan analysis |
-| `ConnectionReferencesScreen.cs` | TUI screen — data table, detail/analyze dialogs, hotkeys |
 | `ConnectionReferencesListTool.cs` | MCP tool — structured listing with connection status |
 | `ConnectionReferencesGetTool.cs` | MCP tool — full detail with flows and connection info |
 | `ConnectionReferencesAnalyzeTool.cs` | MCP tool — orphan detection |
@@ -102,12 +101,6 @@ View connection references in an environment, see which Power Platform connectio
 - **Actions:** Refresh (Ctrl+R), solution filter, analyze (orphan detection), Open in Maker, environment picker with theming
 - **Graceful degradation:** SPN auth — connection status column shows "N/A", panel otherwise fully functional
 
-### TUI Surface
-
-- **Class:** `ConnectionReferencesScreen` extending `TuiScreenBase`
-- **Hotkeys:** Ctrl+R (refresh), Enter (detail dialog), Ctrl+A (analyze), Ctrl+F (filter by solution), Ctrl+O (open in Maker)
-- **Dialogs:** `ConnectionReferenceDetailDialog`, `OrphanAnalysisDialog`
-
 ### MCP Surface
 
 | Tool | Input | Output |
@@ -129,7 +122,6 @@ View connection references in an environment, see which Power Platform connectio
 | AC-CR-05 | Solution filter persists selection to globalState with panel-specific key | TBD | 🔲 |
 | AC-CR-06 | Row click shows detail pane with connection info, dependent flows, orphan status | TBD | ✅ |
 | AC-CR-07 | Analyze action identifies orphaned references and flows | TBD | ✅ |
-| AC-CR-08 | TUI ConnectionReferencesScreen displays same data and operations | TBD | ✅ |
 | AC-CR-09 | MCP ppds_connection_references_analyze returns structured orphan analysis | TBD | ✅ |
 | AC-CR-10 | Open in Maker uses `buildMakerUrl()` (not inline URL construction) | TBD | 🔲 |
 | AC-CR-11 | Panel unit tests cover message handling, environment switching, data loading | TBD | 🔲 |

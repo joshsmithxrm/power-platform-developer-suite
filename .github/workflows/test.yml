@@ -13,25 +13,33 @@ on:
   workflow_dispatch: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: true
+  group: ${{ github.event_name == 'pull_request' && format('test-pr-{0}', github.event.pull_request.number) || format('test-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
     permissions:
       contents: read
       pull-requests: read # paths-filter lists changed files on pull requests.
+      actions: read # A push checks that the previous push passed Build and Test.
     runs-on: ubuntu-latest
+    # Anything but an explicit force_full=false selects every suite, and anything but an explicit
+    # skip_bulk=true or full_except_bulk=true selects the whole Python suite, also for a path that no
+    # filter names. full_except_bulk=true comes only with force_full=true, so every other suite runs.
     outputs:
-      code: ${{ github.event_name == 'workflow_dispatch' && 'false' || steps.filter.outputs.code }}
-      extraction: ${{ github.event_name == 'workflow_dispatch' && 'true' || steps.filter.outputs.extraction }}
-      python: ${{ github.event_name == 'workflow_dispatch' && 'true' || steps.filter.outputs.python }}
+      code: ${{ github.event_name == 'workflow_dispatch' && 'false' || steps.impact.outputs.force_full != 'false' && 'true' || steps.filter.outputs.code }}
+      extraction: ${{ github.event_name == 'workflow_dispatch' && 'true' || steps.impact.outputs.force_full != 'false' && 'true' || steps.filter.outputs.extraction }}
+      python: 'true'
+      skip_bulk: ${{ steps.impact.outputs.force_full == 'false' && steps.impact.outputs.skip_bulk == 'true' || steps.impact.outputs.force_full == 'true' && steps.impact.outputs.full_except_bulk == 'true' }}
+      full_except_bulk: ${{ steps.impact.outputs.force_full == 'true' && steps.impact.outputs.full_except_bulk == 'true' }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          fetch-depth: 2 # The tested commit and its parents.
       - uses: dorny/paths-filter@v4
         id: filter
+        continue-on-error: true # The impact step turns a failed filter into a full run.
         if: github.event_name != 'workflow_dispatch'
         with:
           # Use this branch's previous tip on pushes. PRs use their base via the GitHub API.
@@ -96,11 +104,40 @@ jobs:
               - '**/requirements*.txt'
               - 'uv.lock'
               - 'poetry.lock'
+      - name: Classify change impact
+        id: impact
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          FILTER_OUTCOME: ${{ steps.filter.outcome }}
+          FILTER_FLAGS: code=${{ steps.filter.outputs.code }},extraction=${{ steps.filter.outputs.extraction }},python=${{ steps.filter.outputs.python }}
+          GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
+        run: |
+          # Run the base revision's scripts, never the proposed ones. Any failure means a full run.
+          # The result goes to a private file and is published only as one complete, valid set.
+          flags='^code=(true|false),(extension=(true|false)|extraction=(true|false),python=(true|false))$'
+          valid=$'^force_full=(true\nskip_bulk=false|false\nskip_bulk=(true|false))\nfull_except_bulk=false$|^force_full=true\nskip_bulk=false\nfull_except_bulk=true$'
+          if ! { [[ "$FILTER_OUTCOME" == success && "$FILTER_FLAGS" =~ $flags ]] &&
+                 [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] &&
+                 trusted="$(mktemp -d "$RUNNER_TEMP/ci_impact.XXXXXX")" &&
+                 git cat-file blob "$BASE_SHA:scripts/ci/ci_impact.py" > "$trusted/ci_impact.py" &&
+                 git cat-file blob "$BASE_SHA:scripts/ci/ci_impact_gate.py" > "$trusted/ci_impact_gate.py" &&
+                 GITHUB_OUTPUT="$trusted/result" timeout 150 python3 -I -B "$trusted/ci_impact_gate.py" &&
+                 outputs="$(cat "$trusted/result")" &&
+                 [[ "$outputs" =~ $valid ]] &&
+                 printf '%s\n' "$outputs" | cmp -s - "$trusted/result"; }; then
+            echo "CI impact: full run (path filter or trusted classifier unavailable, failed or invalid)"
+            outputs=$'force_full=true\nskip_bulk=false\nfull_except_bulk=false'
+          fi
+          printf '%s\n' "$outputs" >> "$GITHUB_OUTPUT"
 
   python-tests:
     name: Python tests
     needs: changes
     if: needs.changes.outputs.python == 'true'
+    with:
+      skip_bulk: ${{ needs.changes.outputs.skip_bulk == 'true' }}
     uses: ./.github/workflows/workflow-tests.yml
 
   test:

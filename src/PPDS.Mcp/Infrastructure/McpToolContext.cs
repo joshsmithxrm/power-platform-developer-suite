@@ -69,7 +69,11 @@ public sealed partial class McpToolContext : IDisposable
         _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
     }
 
-    /// <summary>Whether DML and guarded form mutations are disabled for this session.</summary>
+    /// <summary>
+    /// Whether every writing tool is refused in this session: true unless the server was started with
+    /// <c>--allow-writes</c> (#1786). Copied from the start-up options in the constructor, so it is fixed for the life
+    /// of the server; no tool call can change it.
+    /// </summary>
     public bool IsReadOnly => _sessionOptions.ReadOnly;
 
     /// <summary>The overridden environment URL, if specified via --environment.</summary>
@@ -116,12 +120,27 @@ public sealed partial class McpToolContext : IDisposable
         try
         {
             if (_initialized) return;
-            var collection = await _profileStore.LoadAsync(cancellationToken).ConfigureAwait(false);
+            ProfileCollection collection;
+            try
+            {
+                collection = await _profileStore.LoadAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (ProfileStoreException ex)
+            {
+                // The profiles file cannot be read (#2001): the server still starts, and every tool reports this
+                // message (which names the file and says what to do), as for a missing profile.
+                _startupError = ex.Message;
+                _initialized = true;
+                return;
+            }
+
             var profile = _sessionOptions.Profile is not null
                 ? collection.GetByNameOrIndex(_sessionOptions.Profile)
                 : collection.ActiveProfile;
             if (profile is null)
-                _startupError = "No active profile configured at session startup. Run 'ppds auth create', then restart this MCP server.";
+                _startupError = _sessionOptions.Profile is not null
+                    ? $"Profile '{_sessionOptions.Profile}' given with --profile was not found at session startup. Run 'ppds auth list' to see profiles, then restart this MCP server with a listed name or index."
+                    : "No active profile configured at session startup. Run 'ppds auth create', then restart this MCP server.";
             else
             {
                 _lockedProfile = CloneProfile(profile);

@@ -618,6 +618,119 @@ public class TieredImporterTests
     }
 
     [Fact]
+    public async Task ImportAsync_PluginDisable_SkipTableOnly_DoesNotTouchPluginSteps()
+    {
+        var records = new List<Entity>
+        {
+            new Entity("account") { Id = Guid.NewGuid(), ["name"] = "Contoso" }
+        };
+
+        var entitySchema = new EntitySchema
+        {
+            LogicalName = "account",
+            PrimaryIdField = "accountid",
+            DisplayName = "Account",
+            DisablePlugins = true,
+            ObjectTypeCode = 1,
+            ImportMode = ImportMode.Skip
+        };
+
+        var data = CreateMigrationData("account", records, entitySchema);
+        var plan = CreateSingleTierPlan("account");
+
+        SetupSchemaValidatorNoMismatches();
+
+        var options = new ImportOptions { RespectDisablePluginsSetting = true };
+
+        var result = await _sut.ImportAsync(data, plan, options);
+
+        result.Success.Should().BeTrue();
+        _pluginStepManager.Verify(p => p.GetActivePluginStepsAsync(
+            It.IsAny<IEnumerable<int>>(),
+            It.IsAny<CancellationToken>()), Times.Never);
+        _pluginStepManager.Verify(p => p.DisablePluginStepsAsync(
+            It.IsAny<IEnumerable<Guid>>(),
+            It.IsAny<CancellationToken>()), Times.Never);
+        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(
+            It.IsAny<IEnumerable<Guid>>(),
+            It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ImportAsync_PluginDisable_SkipAndWrittenTables_DisablesOnlyWrittenTable()
+    {
+        var entityRecords = new Dictionary<string, List<Entity>>
+        {
+            ["account"] = new() { new Entity("account") { Id = Guid.NewGuid(), ["name"] = "Contoso" } },
+            ["contact"] = new() { new Entity("contact") { Id = Guid.NewGuid(), ["lastname"] = "Smith" } }
+        };
+
+        var schemas = new List<EntitySchema>
+        {
+            new()
+            {
+                LogicalName = "account",
+                PrimaryIdField = "accountid",
+                DisplayName = "Account",
+                DisablePlugins = true,
+                ObjectTypeCode = 1,
+                ImportMode = ImportMode.Skip
+            },
+            new()
+            {
+                LogicalName = "contact",
+                PrimaryIdField = "contactid",
+                DisplayName = "Contact",
+                DisablePlugins = true,
+                ObjectTypeCode = 2
+            }
+        };
+
+        var data = CreateMultiEntityMigrationData(entityRecords, schemas);
+        var plan = CreateSingleTierPlan("account", "contact");
+
+        SetupSchemaValidatorNoMismatches();
+        SetupBulkUpsertSuccess("contact", 1);
+
+        var pluginStepIds = new List<Guid> { Guid.NewGuid() };
+        IEnumerable<int>? requestedTypeCodes = null;
+
+        _pluginStepManager
+            .Setup(p => p.GetActivePluginStepsAsync(
+                It.IsAny<IEnumerable<int>>(),
+                It.IsAny<CancellationToken>()))
+            .Callback<IEnumerable<int>, CancellationToken>((codes, _) => requestedTypeCodes = codes.ToList())
+            .ReturnsAsync(pluginStepIds);
+        _pluginStepManager
+            .Setup(p => p.DisablePluginStepsAsync(It.IsAny<IEnumerable<Guid>>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        _pluginStepManager
+            .Setup(p => p.EnablePluginStepsAsync(It.IsAny<IEnumerable<Guid>>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        var options = new ImportOptions { RespectDisablePluginsSetting = true };
+        MigrationResult? reported = null;
+        var progress = new Mock<IProgressReporter>();
+        progress.Setup(p => p.Complete(It.IsAny<MigrationResult>()))
+            .Callback<MigrationResult>(r => reported = r);
+
+        var result = await _sut.ImportAsync(data, plan, options, progress.Object);
+
+        result.Success.Should().BeTrue();
+        result.RecordsImported.Should().Be(1);
+        reported.Should().NotBeNull();
+        reported!.SourceRecordCount.Should().Be(2);
+        reported.SkippedRecordCount.Should().Be(1, "the account record is in a table marked skip and is never written");
+        requestedTypeCodes.Should().Equal(2);
+        _pluginStepManager.Verify(p => p.DisablePluginStepsAsync(
+            It.Is<IEnumerable<Guid>>(ids => ids.Count() == 1),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(
+            It.Is<IEnumerable<Guid>>(ids => ids.Count() == 1),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
     public async Task ImportAsync_PluginDisable_ReenablesEvenOnFailure()
     {
         // Arrange
@@ -902,6 +1015,292 @@ public class TieredImporterTests
     }
 
     #endregion
+
+    [Fact]
+    public async Task IdentityConflict_SavedMappingBlocksImportUntilAcknowledged()
+    {
+        var sourceId = Guid.NewGuid();
+        var result = new PPDS.Migration.UserMapping.UserMappingResult
+        {
+            SourceUserCount = 1,
+            TargetUserCount = 1,
+            IdentityConflicts = new[]
+            {
+                new PPDS.Migration.UserMapping.UserMappingIdentityConflict
+                {
+                    Source = new PPDS.Migration.UserMapping.UserInfo { SystemUserId = sourceId, FullName = "Source" },
+                    ConflictingCandidates = new[]
+                    {
+                        new PPDS.Migration.UserMapping.UserInfo { SystemUserId = Guid.NewGuid(), FullName = "Candidate" }
+                    }
+                }
+            }
+        };
+        var path = Path.GetTempFileName();
+        try
+        {
+            await new PPDS.Migration.UserMapping.UserMappingGenerator().WriteAsync(result, path);
+            var reader = new UserMappingReader();
+            var options = new ImportOptions { CurrentUserId = Guid.NewGuid(), UserMappings = await reader.ReadAsync(path) };
+            var data = CreateMigrationData("account", new()
+            {
+                new Entity("account", Guid.NewGuid()) { ["ownerid"] = new EntityReference("systemuser", sourceId) }
+            });
+            var plan = CreateSingleTierPlan("account");
+            SetupSchemaValidatorNoMismatches();
+            SetupBulkUpsertSuccess("account", 1);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => _sut.ImportAsync(data, plan, options));
+            Assert.Empty(_bulkExecutor.Invocations);
+
+            var file = System.Xml.Linq.XDocument.Load(path);
+            var marker = file.Root!.Element("identityConflict")!;
+            marker.SetAttributeValue("sourceId", Guid.NewGuid());
+            file.Save(path);
+            await Assert.ThrowsAsync<InvalidDataException>(() => reader.ReadAsync(path));
+            marker.SetAttributeValue("sourceId", sourceId);
+            marker.SetAttributeValue("useCurrentUser", true);
+            file.Save(path);
+            options.UserMappings = await reader.ReadAsync(path);
+            _connectionPool.SetupGet(p => p.SourceCount).Returns(1);
+            var verified = new Microsoft.Crm.Sdk.Messages.WhoAmIResponse();
+            verified.Results["UserId"] = options.CurrentUserId!.Value;
+            _connectionPool.Setup(p => p.ExecuteAsync(It.IsAny<Microsoft.Crm.Sdk.Messages.WhoAmIRequest>(),
+                It.IsAny<CancellationToken>())).ReturnsAsync(verified);
+            var imported = await _sut.ImportAsync(data, plan, options);
+            Assert.Equal(1, imported.RecordsImported);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData("SYSTEM", 0)]
+    [InlineData("INTEGRATION", 0)]
+    [InlineData("Support", 3)]
+    [InlineData("Service", 5)]
+    public async Task IdentityConflict_IgnoresDeterministicallyFilteredUser(string name, int mode)
+    {
+        var sourceId = Guid.NewGuid();
+        var options = new ImportOptions { UserMappings = await ReadConflictFile($"<identityConflict sourceId='{sourceId}'/>") };
+        var data = CreateMigrationData("systemuser", new()
+        {
+            new Entity("systemuser", Guid.NewGuid())
+            {
+                ["fullname"] = name, ["accessmode"] = new OptionSetValue(mode),
+                ["parentsystemuserid"] = new EntityReference("systemuser", sourceId)
+            }
+        });
+        SetupSchemaValidatorNoMismatches();
+        var importer = new TieredImporter(_connectionPool.Object, _bulkExecutor.Object, _dataReader.Object,
+            _graphBuilder.Object, _planBuilder.Object, _schemaValidator.Object, _deferredFieldProcessor,
+            _relationshipProcessor, _prober, recordFilters: new[] { new PPDS.Migration.Import.Handlers.SystemUserHandler() });
+
+        var result = await importer.ImportAsync(data, CreateSingleTierPlan("systemuser"), options);
+
+        Assert.Equal(0, result.RecordsImported);
+        Assert.Empty(_bulkExecutor.Invocations);
+    }
+
+    private static async Task<UserMappingCollection> ReadConflictFile(string entries, string settings = "")
+    {
+        var id = System.Xml.Linq.XElement.Parse($"<root>{entries}</root>").Element("identityConflict")!.Attribute("sourceId")!.Value;
+        using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(
+            $"<mappings identityConflictCount='1' identityConflictSources='{id}' {settings}>{entries}</mappings>"));
+        return await new UserMappingReader().ReadAsync(stream);
+    }
+
+    [Theory]
+    [InlineData("ownerid", false, false)]
+    [InlineData("ownerid", true, false)]
+    [InlineData("ownerid", true, true)]
+    [InlineData("createdby", false, false)]
+    [InlineData("new_approver", false, false)]
+    public async Task IdentityConflict_StopsBeforeAnyWrites(string field, bool strip, bool impersonate)
+    {
+        var id = Guid.NewGuid();
+        var data = CreateMigrationData("account", new()
+        {
+            new Entity("account", Guid.NewGuid()),
+            new Entity("account", Guid.NewGuid()) { [field] = new EntityReference("SystemUser", id) }
+        });
+        SetupSchemaValidatorNoMismatches();
+        var options = new ImportOptions
+        {
+            UserMappings = await ReadConflictFile($"<identityConflict sourceId=\"{id}\"/>",
+                $"defaultUserId=\"{Guid.NewGuid()}\""),
+            CurrentUserId = Guid.NewGuid(),
+            StripOwnerFields = strip,
+            ImpersonateOwners = impersonate,
+            ContinueOnError = true,
+            SkipUnresolvedLookups = true
+        };
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _sut.ImportAsync(data, CreateSingleTierPlan("account"), options));
+        Assert.Contains(id.ToString(), error.Message);
+        Assert.Contains("useCurrentUser", error.Message);
+        Assert.Empty(_pluginStepManager.Invocations);
+        Assert.Empty(_bulkExecutor.Invocations);
+        Assert.Empty(_connectionPool.Invocations);
+    }
+
+    [Theory]
+    [InlineData("explicit")]
+    [InlineData("acknowledged")]
+    [InlineData("copy")]
+    [InlineData("team")]
+    [InlineData("unrelated")]
+    public async Task IdentityConflict_OnlyAffectedUsersRequireResolution(string choice)
+    {
+        var source = Guid.NewGuid();
+        var current = Guid.NewGuid();
+        var target = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        var logicalName = choice == "team" ? "team" : "systemuser";
+        var owner = choice == "unrelated" ? other : source;
+        var data = CreateMigrationData("account", new()
+        {
+            new Entity("account", Guid.NewGuid())
+            {
+                ["ownerid"] = new EntityReference(logicalName, owner),
+                ["new_user"] = new EntityReference("systemuser", other)
+            }
+        });
+        var ack = choice is "acknowledged" or "copy" ? " useCurrentUser=\"true\"" : "";
+        var mapping = choice == "explicit" ? $"<mapping sourceId=\"{source}\" targetId=\"{target}\"/>" : "";
+        var options = new ImportOptions
+        {
+            UserMappings = await ReadConflictFile($"<identityConflict sourceId=\"{source}\"{ack}/>{mapping}"),
+            CurrentUserId = choice == "copy" ? null : current,
+            RespectDisablePluginsSetting = false
+        };
+
+        _connectionPool.SetupGet(p => p.SourceCount).Returns(1);
+        var response = new Microsoft.Crm.Sdk.Messages.WhoAmIResponse();
+        response.Results["UserId"] = current;
+        _connectionPool.Setup(p => p.ExecuteAsync(It.IsAny<Microsoft.Crm.Sdk.Messages.WhoAmIRequest>(),
+            It.IsAny<CancellationToken>())).ReturnsAsync(response);
+        SetupSchemaValidatorNoMismatches();
+        Entity? captured = null;
+        _bulkExecutor.Setup(x => x.UpsertMultipleAsync("account", It.IsAny<IEnumerable<Entity>>(),
+                It.IsAny<BulkOperationOptions>(), It.IsAny<DataverseClientOptions>(),
+                It.IsAny<IProgress<ProgressSnapshot>>(), It.IsAny<CancellationToken>()))
+            .Callback<string, IEnumerable<Entity>, BulkOperationOptions, DataverseClientOptions?, IProgress<ProgressSnapshot>?, CancellationToken>(
+                (_, entities, _, _, _, _) => captured = entities.Single())
+            .ReturnsAsync(new BulkOperationResult { SuccessCount = 1, Errors = Array.Empty<BulkOperationError>() });
+
+        var result = await _sut.ImportAsync(data, CreateSingleTierPlan("account"), options);
+
+        Assert.Equal(1, result.RecordsImported);
+        var actual = Assert.IsType<EntityReference>(captured!["ownerid"]);
+        Assert.Equal(logicalName, actual.LogicalName);
+        Assert.Equal(choice switch { "explicit" => target, "team" => source, _ => current }, actual.Id);
+        Assert.Equal(choice == "copy" ? other : current, ((EntityReference)captured["new_user"]).Id);
+        _connectionPool.Verify(p => p.ExecuteAsync(It.IsAny<Microsoft.Crm.Sdk.Messages.WhoAmIRequest>(),
+            It.IsAny<CancellationToken>()), choice is "copy" or "acknowledged" ? Times.Once() : Times.Never());
+        if (choice == "copy")
+        {
+            Assert.Null(options.CurrentUserId);
+            Assert.Empty(options.UserMappings.Mappings);
+        }
+    }
+
+    [Theory]
+    [InlineData("metadata")]
+    [InlineData("stripped")]
+    [InlineData("stripAck")]
+    [InlineData("metadataAck")]
+    [InlineData("staleCaller")]
+    [InlineData("zeroSources")]
+    [InlineData("deferred")]
+    [InlineData("multiple")]
+    [InlineData("unknown")]
+    [InlineData("party")]
+    [InlineData("membershipSource")]
+    [InlineData("membershipTarget")]
+    public async Task IdentityConflict_RefusesWhenTheChoiceCannotBeHonored(string scenario)
+    {
+        var id = Guid.NewGuid();
+        var record = new Entity("account", Guid.NewGuid());
+        var owner = new EntityReference("systemuser", id);
+        var data = CreateMigrationData("account", new() { record });
+        var plan = CreateSingleTierPlan("account");
+        SetupSchemaValidatorNoMismatches();
+        if (scenario == "party")
+        {
+            var party = new Entity("activityparty") { ["partyid"] = owner };
+            record["to"] = new EntityCollection(new[] { party });
+        }
+        else if (scenario.StartsWith("membership", StringComparison.Ordinal))
+        {
+            var source = scenario == "membershipSource" ? "systemuser" : "team";
+            data.RelationshipData = new Dictionary<string, IReadOnlyList<ManyToManyRelationshipData>>
+            {
+                [source] = new[]
+                {
+                    new ManyToManyRelationshipData
+                    {
+                        SourceEntityName = source, SourceId = id, TargetIds = new() { id },
+                        TargetEntityName = source == "team" ? "systemuser" : "team"
+                    }
+                }
+            };
+        }
+        else
+        {
+            record["ownerid"] = owner;
+        }
+
+        if (scenario is "metadata" or "metadataAck")
+        {
+            _schemaValidator.Setup(v => v.ShouldIncludeField("ownerid", ImportMode.Upsert,
+                It.IsAny<IReadOnlyDictionary<string, FieldValidity>?>(), out It.Ref<string?>.IsAny)).Returns(false);
+        }
+        if (scenario == "deferred")
+        {
+            plan.DeferredFields = new Dictionary<string, IReadOnlyList<string>> { ["account"] = new[] { "ownerid" } };
+        }
+
+        _connectionPool.SetupGet(p => p.SourceCount).Returns(scenario switch { "multiple" => 2, "zeroSources" => 0, _ => 1 });
+        var verified = new Microsoft.Crm.Sdk.Messages.WhoAmIResponse();
+        verified.Results["UserId"] = Guid.NewGuid();
+        _connectionPool.Setup(p => p.ExecuteAsync(It.IsAny<Microsoft.Crm.Sdk.Messages.WhoAmIRequest>(),
+            It.IsAny<CancellationToken>())).ReturnsAsync(verified);
+        var entries = scenario is "multiple" or "unknown" or "stripAck" or "metadataAck" or "staleCaller" or "zeroSources"
+            ? $"<identityConflict sourceId='{id}' useCurrentUser='true'/>"
+            : $"<identityConflict sourceId='{id}'/><mapping sourceId='{id}' targetId='{Guid.NewGuid()}'/>";
+        var options = new ImportOptions
+        {
+            UserMappings = await ReadConflictFile(entries),
+            CurrentUserId = scenario switch { "unknown" => Guid.Empty, "staleCaller" => Guid.NewGuid(), _ => verified.UserId },
+            StripOwnerFields = scenario is "stripped" or "stripAck",
+            SkipMissingColumns = true
+        };
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => _sut.ImportAsync(data, plan, options));
+        Assert.Contains("user", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(_pluginStepManager.Invocations);
+        Assert.Empty(_bulkExecutor.Invocations);
+    }
+
+    [Fact]
+    public async Task IdentityConflict_SkippedEntityDoesNotRequireDecision()
+    {
+        var id = Guid.NewGuid();
+        var data = CreateMigrationData("account", new()
+        {
+            new Entity("account", Guid.NewGuid()) { ["ownerid"] = new EntityReference("systemuser", id) }
+        }, new EntitySchema { LogicalName = "account", ImportMode = ImportMode.Skip });
+        var options = new ImportOptions { UserMappings = await ReadConflictFile($"<identityConflict sourceId='{id}'/>") };
+        SetupSchemaValidatorNoMismatches();
+
+        var result = await _sut.ImportAsync(data, CreateSingleTierPlan("account"), options);
+
+        Assert.Equal(0, result.RecordsImported);
+        Assert.Empty(_bulkExecutor.Invocations);
+    }
 
     #region RemapEntityReference_UsesUserMapping_WhenAvailable
 

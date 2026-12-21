@@ -10,9 +10,9 @@ A new-contributor walkthrough of the **core libraries** of the Power Platform De
 
 ## 1. Project Overview
 
-**PPDS (Power Platform Developer Suite)** is a multi-surface .NET platform for Microsoft Power Platform and Dataverse. It ships a CLI, a TUI, a VS Code extension, an MCP server, and NuGet libraries — each surface independently consumable.
+**PPDS (Power Platform Developer Suite)** is a multi-surface .NET platform for Microsoft Power Platform and Dataverse. It ships a CLI, a a VS Code extension, an MCP server, and NuGet libraries — each surface independently consumable.
 
-The governing rule of the whole codebase (see `specs/CONSTITUTION.md` and `AGENTS.md`):
+The [constitution](../specs/CONSTITUTION.md) and [contribution guide](../CONTRIBUTING.md#code-standards) share this rule.
 
 > **All business logic lives in Application Services — never in UI code.**
 
@@ -34,7 +34,7 @@ The core libraries decompose into eight cohesive layers. Dependencies generally 
 | **Authentication & Profiles** | `PPDS.Auth` | The credential backbone every surface shares: all MSAL/Azure.Identity flows (device code, client secret, certificate, managed identity, OIDC federation, interactive browser), OS-native credential stores via P/Invoke (Windows DPAPI, macOS Keychain, Linux libsecret), profile storage, multi-cloud endpoint resolution, and environment discovery. |
 | **Dataverse Connectivity & Bulk Operations** | `PPDS.Dataverse` | The performance core: multi-strategy connection pooling, bulk CRUD with degree-of-parallelism control, metadata services, resilience/throttle policies, plugin-trace diagnostics, and DI registration. |
 | **Generated Dataverse Entities** | `PPDS.Dataverse/Generated` | Auto-generated early-bound entity and option-set classes from the Dataverse schema, giving compile-time column type safety. **Do not hand-edit** — regenerated via `pac modelbuilder`. |
-| **SQL Query Engine** | `PPDS.Query` + `PPDS.Dataverse/Query` | The crown jewel: T‑SQL → Dataverse translation. ScriptDom parsing, a Volcano-model physical plan, FetchXML transpilation, TDS execution, a full ADO.NET provider, and SQL IntelliSense. Split across two projects by dependency direction (library API vs. Dataverse-coupled execution). |
+| **SQL Query Engine** | `PPDS.Query` + `PPDS.Dataverse/Query` | The crown jewel: T‑SQL → Dataverse translation. ScriptDom parsing, a Volcano-model physical plan, FetchXML transpilation, TDS execution, and SQL IntelliSense. Split across two projects by dependency direction (library API vs. Dataverse-coupled execution). |
 | **Data Migration Engine** | `PPDS.Migration` | Parallel export and tiered import for moving data between environments: CMT-format adapters, dependency-ordered import, schema generation, user mapping, and progress reporting. |
 | **MCP Server** | `PPDS.Mcp` | A .NET global tool exposing 40+ Dataverse capabilities as Model Context Protocol tools for AI assistants. The most self-contained **runnable** surface in scope — and a textbook example of the surface→service pattern. |
 | **Roslyn Analyzers** | `PPDS.Analyzers` | 15 compile-time rules covering the platform's architecture (Application-Service boundaries, async hygiene, Dataverse performance patterns, structured exceptions, CLI and MCP descriptions). Applied to PPDS.Cli and PPDS.Mcp. |
@@ -48,9 +48,9 @@ These patterns recur everywhere. Learn them once, recognize them everywhere.
 - **Application Services hold all logic.** A surface handler (CLI command, MCP tool, extension panel) only maps parameters and translates errors; it resolves an `I…Service` from DI and delegates. If you find business logic in a handler, that's a bug.
 - **Connection pooling is the performance primitive.** `IDataverseConnectionPool` hands out pooled `ServiceClient`s for parallel workloads. **The critical rule:** never reuse a single checked-out client across multiple concurrent awaited calls — each parallel branch checks out its own. Analyzer **PPDS007** (`PoolClientInParallelAnalyzer`) flags it, at suggestion severity, so the build will not stop you.
 - **Errors are wrapped, never raw.** Application Services wrap exceptions in `PpdsException` with an `ErrorCode` (flagged by analyzer **PPDS004**, `UseStructuredExceptionsAnalyzer`).
-- **`stdout` is reserved for data.** Services never write status to `stdout`; use `Console.Error` / an injected writer (flagged by **PPDS002**, `NoConsoleInServicesAnalyzer`). Note the auth library's injectable `Action<string>` writer pattern instead of direct console access.
+- **`stdout` is reserved for data.** Services report progress through the caller. The CLI renders status on stderr. **PPDS002** (`NoConsoleInServicesAnalyzer`) flags direct console access in services. Note the auth library's injectable `Action<string>` writer pattern instead of direct console access.
 - **Strongly-typed everywhere.** Metadata comes back as DTOs (`EntityMetadataDto`, `AttributeMetadataDto`, …), not raw SDK objects; columns are accessed through generated early-bound entities, not string keys.
-- **`IProgressReporter` for anything slow.** Long-running operations thread progress events through so CLI/TUI/MCP all get live feedback.
+- **`IProgressReporter` for anything slow.** Long-running operations thread progress events through so CLI/MCP all get live feedback.
 - **PPDS.Auth's public API is tracked.** `src/PPDS.Auth/PublicAPI.Shipped.txt` / `PublicAPI.Unshipped.txt` record its exported surface; RS0016/RS0017 are build errors there. Don't hand-merge them during a rebase (see CONTRIBUTING.md).
 
 ---
@@ -77,13 +77,13 @@ A 14-stop path from the simplest library to the full request flow. Each stop nam
 
 **9. SQL Query Engine — Transpilation & Execution — `PPDS.Query/Transpilation/` + `PPDS.Dataverse/Query/Execution/`.** `FetchXmlGenerator` transpiles parsed T‑SQL into FetchXML. `PlanExecutor` drives the plan tree to a `QueryResult`; `QueryExecutor` does the Dataverse page-walking and value conversion for scan leaves. `TdsQueryExecutor` is the parallel path over the Dataverse TDS endpoint.
 
-**10. ADO.NET Provider — `PPDS.Query/Provider/`.** A full ADO.NET provider so any `DbConnection`-speaking tool (SSMS add-ins, LINQPad) can query Dataverse with standard SQL. `PpdsDbConnection` manages state and DML confirmation events (PreInsert/PreUpdate/PreDelete); `PpdsDbCommand` wraps execution; `PpdsDbProviderFactory` is the registered factory. This is how `QuerySqlTool` ultimately submits queries.
+**10. MCP SQL reads — `PPDS.Mcp/Tools/QuerySqlTool.cs`.** The tool uses `FetchXmlGenerator` to translate SQL and calls `IQueryExecutor.ExecuteFetchXmlAsync` to retrieve records.
 
 **11. Data Migration Engine — `PPDS.Migration/`.** `TieredImporter` is the orchestration heart: it reads CMT-format data, uses `DependencyGraphBuilder` to compute import order (resolving circular lookups via strongly-connected-component analysis), then runs multi-phase parallel imports (create → deferred-fields → relationship → state-transition). `ParallelExporter` handles GUID-partitioned outbound reads. `IProgressReporter` threads progress throughout.
 
 **12. MCP Server — Entry Point & Composition Root — `PPDS.Mcp/Program.cs` + `Infrastructure/`.** `Program.cs` is the only runnable entry point in scope: it configures the DI host, registers the Auth/Dataverse/Query/Migration services, and wires `McpConnectionPoolManager` for per-session pool lifecycle. `McpToolBase.CreateScopeAsync` creates a per-request DI scope and resolves the target service — the surface→service pattern in action.
 
-**13. MCP Tool Handlers in Practice — `PPDS.Mcp/Tools/`.** 40+ `McpToolBase` subclasses, one capability each. `QuerySqlTool` → ADO.NET provider (stop 10); `MetadataCreateTableTool` → metadata authoring (stop 7); `PluginsListTool` → generated entities (stop 7). **Trace one tool end-to-end** — e.g. `QuerySqlTool → PpdsDbCommand → PlanExecutor → QueryExecutor → FetchXML → Dataverse` — and you've connected every layer in this tour.
+**13. MCP Tool Handlers in Practice — `PPDS.Mcp/Tools/`.** 40+ `McpToolBase` subclasses, one capability each. `QuerySqlTool` → FetchXML execution (stop 10); `MetadataCreateTableTool` → metadata authoring (stop 7); `PluginsListTool` → generated entities (stop 7). **Trace one tool end-to-end** — e.g. `QuerySqlTool → FetchXmlGenerator → IQueryExecutor.ExecuteFetchXmlAsync → Dataverse` — and you've connected every layer in this tour.
 
 **14. Roslyn Analyzers — `PPDS.Analyzers/Rules/`.** 15 compile-time rules. `DiagnosticIds.cs` is the rule registry; `NoConsoleInServicesAnalyzer` (PPDS002), `PoolClientInParallelAnalyzer` (PPDS007), and `UseStructuredExceptionsAnalyzer` (PPDS004) encode the conventions from §3. PPDS001–PPDS013 are at suggestion severity in `.editorconfig`, so they appear in the IDE but do not fail the build; PPDS015 and PPDS016 are warnings, which PPDS.Cli and PPDS.Mcp treat as errors. In the four libraries (Dataverse, Migration, Auth, Plugins), undocumented public API fails the build through the compiler's CS1591, which `.editorconfig` makes an error there. Their tests are in `tests/PPDS.Analyzers.Tests`.
 
@@ -110,7 +110,7 @@ Beyond these, the **`PPDS.Dataverse/Query/Planning/Nodes/`** and **`PPDS.Query/P
 
 ## 6. First-Day Checklist
 
-1. Read `AGENTS.md` and Part 1 of `specs/CONSTITUTION.md` (the architecture principles).
+1. Read the [contribution guide](../CONTRIBUTING.md#code-standards) and Part 1 of `specs/CONSTITUTION.md` (the architecture principles).
 2. Read `PPDS.Mcp/README.md` and `PPDS.Dataverse/README.md`.
 3. Walk tour stops 1–7 in code; skim 8–14.
 4. Internalize the pool-parallelism rule and the `PpdsException` convention — reviewers will hold you to them, and the analyzers only suggest.
