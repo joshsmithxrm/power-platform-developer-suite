@@ -9,11 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.3.0] - Unreleased
 
-### Fixed
-
-- `ppds_forms_add_field` checks the draft immediately before saving. Its conditional update guards against an intervening publish. Avoid concurrent draft editors (#1652).
-- `ppds_forms_add_field` writes the field label in the organization's base language (#1758).
-
 ### Added
 
 - **Bounded Main-form authoring** - `ppds_forms_list`, `ppds_forms_get`, `ppds_forms_add_field` and `ppds_forms_publish` add inspection, an existing column in an existing section, verified draft saves and explicit table-scoped publication. Stable IDs and a fresh unpublished draft fingerprint support write-free preview and stale-draft preflight; results retain completed and uncertain phases. The catalog grows from 41 to 45 tools (#1215, partial).
@@ -37,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `ppds_forms_add_field` compares the form draft again right before it writes, and Dataverse refuses the save if the form was published in between. Dataverse does not check for another draft save, so avoid editing the same form at the same moment (#1652).
+- `ppds_forms_add_field` writes the field label in the organization's base language instead of always English (#1758).
 - **Breaking:** `ppds_plugin_traces_delete` refuses unrestricted filters, undeclared argument names, and invalid record IDs before connecting. Supply exactly one deletion mode, omit unused text filters, and use nonzero hyphenated IDs, optionally in braces. Tool validation errors reach the client with a code and message. Protected targets still require `confirmEnvironment` on every call (#1823, #1939).
 - **Breaking for `olderThanDays` outside 1 to 36500:** `ppds_plugin_traces_delete` with `olderThanDays` deletes only traces created strictly before the cut-off (now in UTC less the age, floored to the whole second), compared with `lt` on the full date and time instead of `on-or-before`, which Microsoft documents as comparing with a date. A value outside 1 to 36500 is refused with the structured `Validation.InvalidValue` error before the tool connects; a value below 1 used to be refused with a plain argument error, and one above the range was accepted, or failed with an unhandled error when too large to convert (#1920).
 - **Breaking for step and image names that match more than one record:** `ppds_plugins_get` with type `step` or `image` and a name returned whichever matching record Dataverse sent first. Now it reads the first page of matches and, when there is more than one, fails with the structured `Validation.InvalidValue` error, as the CLI does: the message lists up to 20 candidate ids (with each step's message, table and plugin type, or each image's parent step) and how many others there are, and `context` carries `candidateIds` (the listed ids, comma-separated), `matchCount` and `moreMatches`. The name is matched by Dataverse's equality condition, so case, accents and trailing spaces follow the environment's comparison rules. A name that matches one record or none, and an id, behave as before (#1714).

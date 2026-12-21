@@ -9,18 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [2.0.0] - Unreleased
 
-### Fixed
-
-- PPDS checks the form draft immediately before saving. Dataverse rejects the conditional save only if the form was published in between. View and sitemap updates reject concurrent saves (#1652, #1717).
-- Web resource push detects concurrent saves during upload and reports which resources were pushed (#2248).
-- Form labels use the organization's base language and renames preserve translations (#1758).
-
 ### Removed
 
 - **Breaking:** Removed the terminal UI and the `ppds interactive` command. Running `ppds` now prints help. Use the VS Code extension for visual exploration or `ppds query --help` for command-line queries. Existing profiles and environment settings are preserved.
 
 ### Fixed
 
+- **Form, view and sitemap saves no longer overwrite a change someone else made first.** If the view or sitemap was saved by someone else after PPDS read it, the save is refused, nothing is written, and the command says to run it again (`View.StaleDraft`, `ModelDrivenApp.StaleDraft`). Forms do the same (`Forms.StaleDraft`), but Dataverse itself only checks for a publish in between, so PPDS compares the form draft again right before it writes; avoid editing the same form at the same moment (#1652, #1717).
+- `webresources push` refuses to overwrite a resource that changed on the server while the push was running, and reports which resources were pushed and which were not (#2248).
+- Form labels are written in the organization's base language instead of always English, and a rename keeps the translations in other languages (#1758).
 - Plug-in trace deletes by filter refuse a filter that cannot restrict the selection. The daemon also rejects unknown, repeated, blank or invalid filter fields before connecting, and validates targeted record IDs before dispatch. Use a restrictive filter or the explicit CLI delete-all command (#1939, #1823).
 
 ## [1.5.0] - Unreleased
