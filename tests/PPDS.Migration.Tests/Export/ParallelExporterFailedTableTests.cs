@@ -360,6 +360,11 @@ public sealed class ParallelExporterFailedTableTests : IDisposable
             var repeated = first is { Count: > 0 } && last != null && last.Count > first.Count &&
                 last.Count % first.Count == 0 &&
                 Enumerable.Range(0, last.Count).All(i => first[i % first.Count].Equals(last[i]));
+            var originalPrefix = first != null && last != null && last.Count >= first.Count &&
+                Enumerable.Range(0, first.Count).All(i => first[i].Equals(last[i]));
+            _output.WriteLine($"Original entries retained in order at start={originalPrefix}; " +
+                $"inherited entries: {first?.Cast<GenericAce>().Count(ace => ace.IsInherited)}" +
+                $"->{last?.Cast<GenericAce>().Count(ace => ace.IsInherited)}.");
             _output.WriteLine($"Replacement comparison: ownerEqual={Equals(before.Owner, after.Owner)}, " +
                 $"groupEqual={Equals(before.Group, after.Group)}, flagsEqual={before.ControlFlags == after.ControlFlags}, " +
                 $"entries={first?.Count}->{last?.Count}, sizes={first?.BinaryLength}->{last?.BinaryLength}, " +
