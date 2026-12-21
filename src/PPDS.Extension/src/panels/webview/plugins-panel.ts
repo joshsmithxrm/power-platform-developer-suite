@@ -2101,6 +2101,11 @@ window.addEventListener('message', (event: MessageEvent<PluginsPanelHostToWebvie
         case 'endpointWriteFinished':
             selection.detailState = endpointWriteFinished(selection.detailState, msg.nodeId, msg.seq);
             break;
+        case 'endpointEditCancelled': {
+            const read = recoverEndpointUpdate(selection, msg.endpoint);
+            if (read) vscode.postMessage(read);
+            break;
+        }
         case 'detailLoaded':
             handleDetailLoaded(msg);
             break;

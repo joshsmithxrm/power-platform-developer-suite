@@ -771,6 +771,10 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
     private async handleUpdate(message: Extract<PluginsPanelWebviewToHost, { command: 'updateEntity' }>): Promise<void> {
         const { entityType, id, fields } = message;
         const sameEnvironment = this.captureEnvironment();
+        // The webview dropped the endpoint's record when it posted the edit, and reads it again on this.
+        const endpointRead = () => isServiceEndpointEntityType(entityType)
+            ? { nodeId: serviceEndpointNodeId(id), seq: this.nextDetailSeq(), retry: sameEnvironment() }
+            : undefined;
 
         if (entityType === 'assembly' || entityType === 'package') {
             await this.handleBinaryUpload(entityType, id, fields);
@@ -790,13 +794,17 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
                 requireEndpointUpdateTarget(readFrom, this.environmentUrl, this.profileName);
             } catch (error) {
                 const msg = error instanceof Error ? error.message : String(error);
-                this.postMessage({ command: 'error', message: `Failed to update ${entityType}: ${msg}` });
+                this.postMessage({ command: 'error', message: `Failed to update ${entityType}: ${msg}`, endpoint: endpointRead() });
                 return;
             }
         }
         const target = await this.confirmWrite(`Update ${nodeLabel(entityType)} "${formName(fields, id)}"?`, 'Update',
             readFrom && { environmentUrl: readFrom.environmentUrl, profileName: readFrom.profileName });
-        if (!target) return;
+        if (!target) {
+            const endpoint = endpointRead();
+            if (endpoint) this.postMessage({ command: 'endpointEditCancelled', endpoint });
+            return;
+        }
 
         try {
             await vscode.window.withProgress(
@@ -825,10 +833,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
         } catch (error) {
             // The outcome of a write is always reported, even after an environment switch.
             const msg = error instanceof Error ? error.message : String(error);
-            const endpoint = isServiceEndpointEntityType(entityType)
-                ? { nodeId: serviceEndpointNodeId(id), seq: this.nextDetailSeq(), retry: sameEnvironment() }
-                : undefined;
-            this.postMessage({ command: 'error', message: `Failed to update ${entityType}: ${msg}`, endpoint });
+            this.postMessage({ command: 'error', message: `Failed to update ${entityType}: ${msg}`, endpoint: endpointRead() });
             return;
         }
 

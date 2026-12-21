@@ -517,6 +517,8 @@ export type PluginsPanelHostToWebview =
     | { command: 'nodeUpdated'; node: PluginTreeNode }
     | { command: 'nodeRemoved'; nodeId: string }
     | { command: 'endpointWriteFinished'; nodeId: string; seq: number }
+    /** The confirmation was dismissed, so nothing was sent. */
+    | { command: 'endpointEditCancelled'; endpoint: { nodeId: string; seq: number; retry: boolean } }
     /** nodeId: the tree node the detail belongs to; seq: when its read started (see plugin-detail-state.ts). */
     | { command: 'detailLoaded'; target: PluginDetailTarget; detail: Record<string, unknown>; nodeId?: string; seq?: number }
     | { command: 'messagesLoaded'; messages: string[] }
