@@ -7,6 +7,13 @@ namespace PPDS.Migration.Models
     /// </summary>
     public class FieldSchema
     {
+        internal FieldSchema AsRequired()
+        {
+            var copy = (FieldSchema)MemberwiseClone();
+            copy.IsRequired = true;
+            return copy;
+        }
+
         /// <summary>
         /// Gets or sets the field logical name.
         /// </summary>

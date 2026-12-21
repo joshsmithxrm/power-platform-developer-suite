@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text;
 using System.Xml.Linq;
 using FluentAssertions;
@@ -115,6 +116,67 @@ public class CmtSchemaWriterTests
         var lookupField = fieldElements[1];
         lookupField.Attribute("name")!.Value.Should().Be("parentaccountid");
         lookupField.Attribute("lookupType")!.Value.Should().Be("account");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WriteAsync_RequiredLookupRoundTripsWithoutChangingLegacyOptionalFields(bool archive)
+    {
+        var schema = new MigrationSchema
+        {
+            Entities = new[]
+            {
+                new EntitySchema
+                {
+                    LogicalName = "contact",
+                    PrimaryIdField = "contactid",
+                    Fields = new[]
+                    {
+                        new FieldSchema
+                        {
+                            LogicalName = "parentcustomerid", Type = "customer",
+                            LookupEntity = "account|contact", IsRequired = true
+                        },
+                        new FieldSchema { LogicalName = "managerid", Type = "lookup", LookupEntity = "contact" },
+                        new FieldSchema { LogicalName = "lastname", Type = "string", IsRequired = true }
+                    }
+                }
+            }
+        };
+        using var stream = new MemoryStream();
+        var reader = new CmtSchemaReader();
+        XDocument xml;
+        MigrationSchema restored;
+        if (archive)
+        {
+            await new CmtDataWriter().WriteAsync(new MigrationData { Schema = schema }, stream);
+            stream.Position = 0;
+            using (var zip = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true))
+            using (var entry = zip.GetEntry("data_schema.xml")!.Open())
+            {
+                xml = XDocument.Load(entry);
+            }
+            stream.Position = 0;
+            restored = (await new CmtDataReader(reader).ReadAsync(stream)).Schema;
+        }
+        else
+        {
+            await new CmtSchemaWriter().WriteAsync(schema, stream);
+            stream.Position = 0;
+            xml = XDocument.Load(stream);
+            stream.Position = 0;
+            restored = await reader.ReadAsync(stream);
+        }
+
+        var fields = xml.Descendants("field").ToDictionary(e => e.Attribute("name")!.Value);
+        fields["parentcustomerid"].Attribute("isrequired")!.Value.Should().Be("true");
+        fields["managerid"].Attribute("isrequired").Should().BeNull();
+        var result = restored.Entities.Single().Fields.ToDictionary(field => field.LogicalName);
+        result["parentcustomerid"].IsRequired.Should().BeTrue();
+        result["parentcustomerid"].LookupEntity.Should().Be("account|contact");
+        result["managerid"].IsRequired.Should().BeFalse();
+        result["lastname"].IsRequired.Should().BeTrue();
     }
 
     [Fact]

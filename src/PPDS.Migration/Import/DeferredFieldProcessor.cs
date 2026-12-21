@@ -108,6 +108,9 @@ namespace PPDS.Migration.Import
                     {
                         if (record.Contains(fieldName) && record[fieldName] is EntityReference er)
                         {
+                            if (context.Lookups?.HandledFirst(entityName, record.Id, fieldName) == true)
+                                continue;
+
                             if (context.TryGetWrittenId(er.LogicalName, er.Id, out var mappedId))
                             {
                                 update[fieldName] = new EntityReference(er.LogicalName, mappedId);

@@ -169,6 +169,8 @@ The system achieves full parity with Microsoft's Configuration Migration Tool wh
 4. **Resolve entity-specific handlers**: Match registered handlers to entities in the import data
 5. **Phase 1 — Entity Import** (sequential tiers, parallel within tier):
    - Validate schema against target environment
+   - Combine declared required lookups with target requirements. Rebuild an archive plan if the target adds a requirement. Refuse an incompatible caller-supplied plan or a concrete required cycle before writes.
+   - Schedule each table once. Within a table, submit parents before dependent children and require confirmation before sending the child's first payload. Keep source IDs and indices when grouping.
    - Before any target writes, refuse a shared plug-in disable request on an active table. Skipped tables have no effect. Run with normal logic by removing `disableplugins=true` or explicitly ignoring it in the SDK.
    - For each tier (sequential):
      - For each entity (parallel, default 4):
@@ -177,13 +179,13 @@ The system achieves full parity with Microsoft's Configuration Migration Tool wh
        - Apply `IRecordTransformer` handlers (remap root BU, remap duplicate rule ETCs, strip state/status for state machine entities)
        - Apply generic state/status stripping for all entities; collect `StateTransitionData` (default `SetStateRequest` path or handler-provided SDK message)
        - Apply date shifting based on schema field `dateMode` and elapsed time since export
-       - Remap lookups through the ID mapping (records imported in this run) and the user mapping. Lookups to records outside the imported data are not resolved by name and are handled by the other import rules (see [External Lookup Resolution](#external-lookup-resolution))
+       - Use confirmed writes or independently authorized and verified external targets. A user mapping file alone cannot verify a reviewer. Owner assignment is separate. Withhold any row with an unresolved required parent even when optional omission is enabled.
        - If `ImpersonateOwners=true`, group records by owner and clone client with `CallerAADObjectId` per group
        - Execute via bulk API with probe fallback
        - Track ID mappings (source -> target)
 6. **Phase 2 — Deferred Fields**:
    - For each entity with deferred fields:
-     - Build update batch using Phase 1 ID mappings
+     - Only update pending optional links on confirmed source rows. Resolve each target again and exclude links handled on the first write. A caller may explicitly schedule undeclared fields for the second phase when it supplies no field schema.
      - Execute updates (records still in Active/default state — mutable)
 7. **Phase 3 — State Transitions**:
    - Consume `StateTransitionCollection` populated in Phase 1
