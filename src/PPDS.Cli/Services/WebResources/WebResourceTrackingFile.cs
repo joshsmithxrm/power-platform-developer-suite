@@ -29,6 +29,13 @@ public sealed record WebResourceTrackingFile(
     /// <summary>Current schema version.</summary>
     public const int CurrentVersion = 1;
 
+    /// <summary>
+    /// Schema version written while any entry carries a <see cref="TrackedResource.Pending"/> write. A CLI that
+    /// only knows version 1 refuses such a file ("newer than supported") instead of ignoring the pending write.
+    /// Once no entry is pending the file is written as <see cref="CurrentVersion"/> again.
+    /// </summary>
+    public const int PendingWriteVersion = 2;
+
     private static readonly JsonSerializerOptions SerializerOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -68,11 +75,11 @@ public sealed record WebResourceTrackingFile(
             return null;
         }
 
-        if (deserialized.Version > CurrentVersion)
+        if (deserialized.Version > PendingWriteVersion)
         {
             throw new PpdsException(
                 ErrorCodes.Validation.SchemaInvalid,
-                $"Tracking file schema version {deserialized.Version} is newer than supported version {CurrentVersion}. Update the PPDS CLI.");
+                $"Tracking file schema version {deserialized.Version} is newer than supported version {PendingWriteVersion}. Update the PPDS CLI.");
         }
 
         if (deserialized.Version < 1)
@@ -99,6 +106,10 @@ public sealed record WebResourceTrackingFile(
             Directory.CreateDirectory(directory);
         }
 
+        // The version follows the content: a pending write must not be readable by a CLI that would ignore it.
+        var hasPending = trackingFile.Resources.Values.Any(r => r.Pending is not null);
+        var toWrite = trackingFile with { Version = hasPending ? PendingWriteVersion : CurrentVersion };
+
         // Atomic write: serialize to a sibling .tmp file then rename, so a crash
         // mid-serialize cannot leave the canonical tracking file truncated or corrupt.
         var tempPath = path + ".tmp";
@@ -106,7 +117,7 @@ public sealed record WebResourceTrackingFile(
         {
             await using (var stream = File.Create(tempPath))
             {
-                await JsonSerializer.SerializeAsync(stream, trackingFile, SerializerOptions, cancellationToken);
+                await JsonSerializer.SerializeAsync(stream, toWrite, SerializerOptions, cancellationToken);
             }
 
             File.Move(tempPath, path, overwrite: true);
@@ -129,14 +140,25 @@ public sealed record WebResourceTrackingFile(
         var hash = await sha.ComputeHashAsync(stream, cancellationToken);
         return "sha256:" + Convert.ToHexString(hash).ToLowerInvariant();
     }
+
+    /// <summary>
+    /// Computes a SHA256 hash of the given bytes in the same <c>sha256:&lt;hex&gt;</c> format as
+    /// <see cref="ComputeHashAsync"/>, so a hash of bytes already read compares with a hash of the file.
+    /// </summary>
+    public static string ComputeHash(byte[] bytes)
+    {
+        ArgumentNullException.ThrowIfNull(bytes);
+        return "sha256:" + Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+    }
 }
 
 /// <summary>
 /// Per-resource tracking entry recorded by pull and consumed by push.
 /// </summary>
 /// <param name="Id">The Dataverse web resource GUID.</param>
-/// <param name="ModifiedOn">The server's <c>modifiedon</c> at pull time. Conflict-detection baseline.</param>
-/// <param name="Hash">SHA256 hash of the local file content at pull time, in <c>sha256:&lt;hex&gt;</c> format.</param>
+/// <param name="ModifiedOn">The server's <c>modifiedon</c> at the last verified baseline (pull, or a push whose
+/// content was read back from the draft). Conflict-detection baseline.</param>
+/// <param name="Hash">SHA256 hash of the local file bytes at the last verified baseline, in <c>sha256:&lt;hex&gt;</c> format.</param>
 /// <param name="LocalPath">Path relative to the folder root (may differ from <c>name</c> if prefix stripped).</param>
 /// <param name="WebResourceType">The Dataverse web resource type code (1-12).</param>
 public sealed record TrackedResource(
@@ -144,4 +166,31 @@ public sealed record TrackedResource(
     DateTime? ModifiedOn,
     string Hash,
     string LocalPath,
-    int WebResourceType);
+    int WebResourceType)
+{
+    /// <summary>
+    /// SHA256 of the UTF-8 encoding of the server draft text at the last verified baseline (the text pulled, or the
+    /// text a confirmed push sent), in <c>sha256:&lt;hex&gt;</c> format. Recorded alongside <see cref="Hash"/> and
+    /// <see cref="ModifiedOn"/>, because the file bytes can differ from the text (a byte-order mark, invalid UTF-8),
+    /// so <see cref="Hash"/> cannot prove what the server held. Null when not recorded (an entry written before
+    /// this field existed, or a binary entry): the baseline text is then unknown, and an unconfirmed push is never
+    /// retried automatically on the strength of a matching modified time alone.
+    /// </summary>
+    public string? ContentHash { get; init; }
+
+    /// <summary>
+    /// A push to the recorded environment that was sent (or may have been sent) but whose result has not yet been
+    /// confirmed by reading the draft back. Null when there is none. While set, <see cref="Hash"/> and
+    /// <see cref="ModifiedOn"/> stay at the last verified baseline, and the next push reconciles the entry with the
+    /// server before it uploads anything for this resource.
+    /// </summary>
+    public PendingWrite? Pending { get; init; }
+}
+
+/// <summary>
+/// The content of an unconfirmed push. Two hashes are kept because the text sent is decoded from the file
+/// (a byte-order mark is dropped, invalid UTF-8 is replaced), so the file bytes and the sent text can differ.
+/// </summary>
+/// <param name="FileHash">SHA256 of the local file bytes that were read and sent (local change detection).</param>
+/// <param name="ContentHash">SHA256 of the UTF-8 encoding of the text that was sent (compared with the server draft).</param>
+public sealed record PendingWrite(string FileHash, string ContentHash);
