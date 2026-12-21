@@ -790,7 +790,8 @@ namespace PPDS.Dataverse.BulkOperations
                 }
                 // A transport or authentication detail nested under a dispatched timeout
                 // does not establish that the server rejected the write. Never resend it here.
-                catch (TimeoutException) when (dispatched && batch is List<Entity> interrupted)
+                catch (Exception ex) when (dispatched && batch is List<Entity> interrupted &&
+                    ex is TimeoutException or OperationCanceledException)
                 {
                     return UnconfirmedEntityWrites(interrupted);
                 }
@@ -927,10 +928,6 @@ namespace PPDS.Dataverse.BulkOperations
                     await Task.Delay(delay, cancellationToken);
 
                     // Continue to next iteration of while(true) loop - pool will eventually have capacity
-                }
-                catch (OperationCanceledException) when (dispatched && batch is List<Entity> interrupted)
-                {
-                    return UnconfirmedEntityWrites(interrupted);
                 }
                 catch (Exception ex) when (ex is TaskCanceledException or OperationCanceledException)
                 {

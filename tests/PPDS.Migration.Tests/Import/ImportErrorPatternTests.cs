@@ -261,6 +261,30 @@ public class ImportErrorPatternTests : IDisposable
     }
 
     [Fact]
+    public async Task CallerCancellation_DuringBulkWriteWithNestedTransportError_IsNotResent()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var fake = new FakeBulkDataverse
+        {
+            BeforeAnswer = (_, _) =>
+            {
+                cancellation.Cancel();
+                throw new TaskCanceledException("Caller stopped", new HttpRequestException(), cancellation.Token);
+            }
+        };
+        var options = new ImportOptions
+        {
+            RespectDisablePluginsSetting = false,
+            Mode = ImportMode.Update,
+            UseBulkApis = true
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => CreateImporter(fake)
+            .ImportAsync(Data(Records(1)), Plan(), options, cancellationToken: cancellation.Token));
+        fake.Requests.Should().ContainSingle();
+    }
+
+    [Fact]
     public async Task IndividualFault_CancellationIsNotReportedAsAWriteFailure()
     {
         using var cancellation = new CancellationTokenSource();

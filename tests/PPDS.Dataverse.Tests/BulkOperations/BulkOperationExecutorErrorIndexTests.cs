@@ -47,16 +47,22 @@ public class BulkOperationExecutorErrorIndexTests
     }
 
     [Theory]
-    [InlineData(null)]
-    [InlineData("Connection interrupted")]
-    [InlineData("401 Unauthorized")]
-    public async Task DispatchedTimeout_WithInnerTransportException_IsNotResent(string? httpMessage)
+    [InlineData(null, false)]
+    [InlineData("Connection interrupted", false)]
+    [InlineData("401 Unauthorized", false)]
+    [InlineData(null, true)]
+    [InlineData("Connection interrupted", true)]
+    [InlineData("401 Unauthorized", true)]
+    public async Task DispatchedTimeout_WithInnerTransportException_IsNotResent(string? httpMessage, bool sdkCancellation)
     {
         Exception inner = httpMessage == null ? new System.Net.Sockets.SocketException() : new HttpRequestException(httpMessage);
+        Exception timeout = sdkCancellation
+            ? new TaskCanceledException("No response", inner)
+            : new TimeoutException("No response", inner);
         var fake = new FakeBulkDataverse
         {
             BeforeAnswer = (_, attempt) => attempt == 1
-                ? throw new TimeoutException("No response", inner)
+                ? throw timeout
                 : Task.CompletedTask
         };
 
@@ -68,15 +74,19 @@ public class BulkOperationExecutorErrorIndexTests
         result.Errors.Should().OnlyContain(error => error.IsUnconfirmed);
     }
 
-    [Fact]
-    public async Task TimeoutBeforeDispatch_WithInnerTransportException_KeepsConnectionRetry()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TimeoutBeforeDispatch_WithInnerTransportException_KeepsConnectionRetry(bool sdkCancellation)
     {
         var fake = new FakeBulkDataverse();
         var client = await fake.Pool.Object.GetClientAsync();
         fake.Pool.SetupSequence(pool => pool.GetClientAsync(
                 It.IsAny<DataverseClientOptions>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(client) // pool information
-            .ThrowsAsync(new TimeoutException("Acquiring client", new HttpRequestException()))
+            .ThrowsAsync(sdkCancellation
+                ? new TaskCanceledException("Acquiring client", new HttpRequestException())
+                : new TimeoutException("Acquiring client", new HttpRequestException()))
             .ReturnsAsync(client);
 
         var result = await fake.CreateExecutor().UpdateMultipleAsync(Entity, Records(2));
