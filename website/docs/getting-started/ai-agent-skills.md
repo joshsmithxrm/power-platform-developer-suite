@@ -25,13 +25,7 @@ configure authentication, or connect an MCP server for you. The CLI works
 without MCP; see the [MCP reference](../reference/mcp/index.md) if your host
 needs that integration.
 
-The [maintenance release](../reference/releases/maintenance-2026-10.md)
-includes skills 0.1.2, recaptured from the published CLI 1.4.2 / MCP 1.2.2
-packages. The commands below use the original repository for this release.
-That repository is frozen for retirement. Check the installed skill's tested versions
-and use your installed CLI's live `--help` if they differ.
-[Public capture provenance](https://github.com/joshsmithxrm/ppds-skills/blob/v0.1.2/skills/ppds-core/references/candidate-provenance.json)
-is included with copied skill folders.
+Use the installation source below for the published skills. Each skill includes a record of the CLI and MCP inputs used to write its references. Check the installed CLI's `--help` if your tools differ.
 
 ## Claude Code
 
