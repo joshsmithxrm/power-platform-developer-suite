@@ -4,7 +4,7 @@ import type * as Preset from '@docusaurus/preset-classic';
 
 const config: Config = {
   title: 'Power Platform Developer Suite',
-  tagline: 'Pro-grade tooling for Power Platform developers',
+  tagline: 'One Power Platform toolkit for you and your AI agent.',
   favicon: 'img/ppds-favicon.svg',
 
   url: 'https://joshsmithxrm.github.io',

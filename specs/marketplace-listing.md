@@ -82,7 +82,7 @@ The marketplace listing is the public-facing narrative for PPDS on the VS Code M
 | `src/PPDS.Extension/README.md` | Marketplace listing body. Extension-centric hero, Features, CLI section, AI section, platform signpost. | Exists; must be rewritten to conform to Specification. |
 | `src/PPDS.Extension/package.json` marketplace fields | `displayName`, `description`, `categories`, `keywords`, `galleryBanner`, `preview`, `qna`, `icon`, `repository`, `bugs`, `homepage`. | Partial: `displayName`, `description`, `categories` (non-conformant), `keywords` (non-conformant), `icon`, `repository`, `bugs`, `homepage` present. **`galleryBanner`, `preview`, `qna` must be added.** |
 | `src/PPDS.Extension/CHANGELOG.md` | Release notes. Each release's version block may carry a "please rate" CTA. | Exists; must be updated to add CTA line. |
-| `src/PPDS.Extension/media/*.png` | Three reviewed screenshots of the extension with synthetic content. | **All three files are solid-color placeholders. Replace them before release.** |
+| `src/PPDS.Extension/media/*.png` | Three reviewed screenshots of the extension with synthetic content. | The Duplex overview banner is published in the README. The three product screenshots are placeholders until verified captures are available. |
 | `README.md` (repo root) | GitHub landing page. Platform-centric pitch; separate audience from extension README. | Exists at 370 lines; polish pass per Surface-Specific Behavior. |
 | `.github/workflows/extension-publish.yml` | Packages and publishes the 4 platform-specific VSIX files. Packaging pins `--baseImagesUrl` to the tag SHA; publishing uses the exact validated archive through `--packagePath`. | Implemented; pre-upload identity gates are specified in `release-cycle.md`. |
 
@@ -110,7 +110,7 @@ The marketplace listing is the public-facing narrative for PPDS on the VS Code M
 10. The extension README MUST NOT reference SVG image files in its body (Marketplace rejects SVG for security, except from whitelisted badge providers).
 11. `package.json` `categories` MUST equal `["AI", "Notebooks", "Data Science", "Other"]`. Values outside the VS Code Marketplace enum are forbidden.
 12. `package.json` `keywords` MUST be 10–14 entries, MUST include `dataverse`, `dynamics-365`, `power-platform`, `pac`, `mcp`, and MUST NOT include redundant variants (`d365` + `dynamics 365`, `powerapps` + `power apps`, etc.).
-13. `package.json` MUST include `galleryBanner: { "color": "#25c2a0", "theme": "dark" }`.
+13. `package.json` MUST include `galleryBanner: { "color": "#171922", "theme": "dark" }`.
 14. `package.json` MUST set `"preview": false` explicitly.
 15. `package.json` MUST set `"qna": false` (routes Marketplace Q&A to the GitHub Issues tracker via the existing `bugs.url`).
 16. `package.json` `description` MUST align with the extension README hero: mentions the platform, bundled CLI, and AI/MCP integration. MUST NOT lead with generic phrasing like "comprehensive toolkit."
@@ -118,7 +118,7 @@ The marketplace listing is the public-facing narrative for PPDS on the VS Code M
 18. The `src/PPDS.Extension/media/` directory MUST contain the three release-gated PNGs: `notebook-hero.png`, `metadata-browser.png`, `plugin-traces.png`. PNG format only; dimensions uniform across the three.
 19. Each PNG MUST show the actual extension running with synthetic content. A reviewer MUST approve the three final images and their provenance before tagging a release. Placeholders and mockups do not qualify.
 20. The `CHANGELOG.md` version block for any stable release MAY include a single "please rate" CTA line as the first line of the version block (before any prose). For v1.0.0 specifically, this CTA MUST be present.
-21. The packaging step MUST invoke `vsce package --target <matrix.target> --baseImagesUrl https://raw.githubusercontent.com/joshsmithxrm/power-platform-developer-suite/<release-tag-commit-sha>/src/PPDS.Extension/media/`, pinning images to the release commit. The publish step uploads that validated archive via `vsce publish --packagePath`; it MUST NOT repackage different bytes. The tag MUST exist before packaging; the SHA in `--baseImagesUrl` MUST match the tag commit.
+21. The packaging step MUST invoke `vsce package --target <matrix.target> --baseImagesUrl https://raw.githubusercontent.com/joshsmithxrm/power-platform-developer-suite/<release-tag-commit-sha>/src/PPDS.Extension/`, pinning images to the release commit. The publish step uploads that validated archive via `vsce publish --packagePath`; it MUST NOT repackage different bytes. The tag MUST exist before packaging; the SHA in `--baseImagesUrl` MUST match the tag commit.
 22. The repo-root `README.md` MUST lead with a platform-centric hero (not extension-centric), MUST include a Marketplace-install link near the top, and MUST NOT duplicate extension-specific feature documentation.
 23. Marketing claims in both READMEs MUST align with verified capabilities. Specifically: the auth-methods claim reads "covers every `pac auth create` method, plus stateless env-var auth for CI/CD"; ALM framing reads "provides the pipeline building blocks — stateless env-var authentication, PAC-compatible deployment settings, multi-profile bulk data — complements `pac solution` for packaging, does not replace it." Phrases "PAC parity", "full ALM replacement", and "superset of PAC" are forbidden.
 24. The publish workflow's target matrix MUST equal exactly the four platform-specific values `win32-x64`, `linux-x64`, `darwin-x64`, `darwin-arm64`. Adding a generic target would invalidate Core Requirement 2 (self-contained install) because generic-target VSIX files do not bundle the CLI.
@@ -156,7 +156,7 @@ The listing tests in `tests/extension_listing/` check the extension README again
 [badges: version · installs · license · build]
 
 <hero sentence — Option 2>
-![Notebook hero](media/notebook-hero.png)
+![PPDS for VS Code](media/marketplace-overview.png)
 
 ## Zero-config install
 Short paragraph: extension is self-contained; ppds CLI bundled per platform
@@ -279,7 +279,7 @@ See Core Requirements for the normative `package.json` field rules; the table be
 |-------|------|-------|
 | `package.json.categories` | All values in VS Code Marketplace enum | "`<value>` is not a valid Marketplace category. Allowed: Programming Languages, Snippets, Linters, Themes, Debuggers, Formatters, Keymaps, SCM Providers, Other, Extension Packs, Language Packs, Data Science, Machine Learning, Visualization, Notebooks, Education, Testing, AI, Chat (plus newer additions)." |
 | `package.json.keywords` | 10–14 entries; no redundant variants (see table below) | "Keywords count out of bounds" / "Redundant variant pair detected: `<a>` + `<b>`" |
-| `package.json.galleryBanner.color` | Hex string | "Banner color must be a hex string (e.g. `#25c2a0`)" |
+| `package.json.galleryBanner.color` | Hex string | "Banner color must be a hex string (e.g. `#171922`)" |
 | `package.json.galleryBanner.theme` | `"dark"` or `"light"` | "Banner theme must be 'dark' or 'light'" |
 | README image refs (README body only; excludes `package.json.icon`) | Relative paths, no SVG | "Absolute URL or SVG reference detected in README body" |
 | `media/*.png` | PNG magic bytes; uniform dimensions across the three | "Image format / dimensions mismatch" |
@@ -323,7 +323,7 @@ Scripts under `tests/extension_listing/` verify AC-01 through AC-29. AC-30 requi
 | AC-11 | `src/PPDS.Extension/package.json` `categories` equals `["AI", "Notebooks", "Data Science", "Other"]` (order-sensitive equality). | `tests/extension_listing/test_package_json.py` | ✅ |
 | AC-12 | `src/PPDS.Extension/package.json` `keywords` array length is in `[10, 14]` inclusive AND contains all of: `dataverse`, `dynamics-365`, `power-platform`, `pac`, `mcp`. | `tests/extension_listing/test_package_json.py` | ✅ |
 | AC-13 | For every row in the redundant-variant-pairs table (Specification → Validation Rules), at most one of the canonical or any listed variant appears in `package.json` `keywords`. | `tests/extension_listing/test_package_json.py` | ✅ |
-| AC-14 | `src/PPDS.Extension/package.json` `galleryBanner` deep-equals `{"color":"#25c2a0","theme":"dark"}`. | `tests/extension_listing/test_package_json.py` | ✅ |
+| AC-14 | `src/PPDS.Extension/package.json` `galleryBanner` deep-equals `{"color":"#171922","theme":"dark"}`. | `tests/extension_listing/test_package_json.py` | ✅ |
 | AC-15 | `src/PPDS.Extension/package.json` `preview` field is present and equals `false`. | `tests/extension_listing/test_package_json.py` | ✅ |
 | AC-16 | `src/PPDS.Extension/package.json` `qna` field is present and equals `false`. | `tests/extension_listing/test_package_json.py` | ✅ |
 | AC-17 | `src/PPDS.Extension/package.json` `description` (case-insensitive) contains "Power Platform" AND "Dataverse" AND at least one of "MCP" / "AI" AND does NOT contain "comprehensive toolkit". | `tests/extension_listing/test_package_json.py` | ✅ |
@@ -333,11 +333,11 @@ Scripts under `tests/extension_listing/` verify AC-01 through AC-29. AC-30 requi
 | AC-21 | All three files begin with the PNG magic bytes `89 50 4E 47 0D 0A 1A 0A`; none are SVG or JPEG. | `tests/extension_listing/test_media_assets.py` | ✅ |
 | AC-22 | In `src/PPDS.Extension/CHANGELOG.md`, the v1.0.0 version block (content between `## [1.0.0]` and the next `## [...]` header) contains a Markdown link whose URL matches the regex `https://marketplace\.visualstudio\.com/items\?itemName=JoshSmithXRM\.power-platform-developer-suite.*review`. The link appears before any H3 subheader (`### `) within the block. | `tests/extension_listing/test_changelog_cta.py` | ✅ |
 | AC-23 | Neither `src/PPDS.Extension/README.md` nor `README.md` (repo root) contains any of the forbidden phrases (case-insensitive): "PAC parity", "full ALM replacement", "superset of PAC". | `tests/extension_listing/test_forbidden_claims.py` | ✅ |
-| AC-24 | Both packaging steps of `.github/workflows/extension-publish.yml` include `--baseImagesUrl` whose URL value matches the regex `https://raw\.githubusercontent\.com/joshsmithxrm/power-platform-developer-suite/[0-9a-f]{40}/src/PPDS\.Extension/media/`; publishing uses that validated VSIX via `--packagePath`. The SHA MUST be resolved from the release tag at runtime. | `tests/extension_listing/test_publish_workflow.py`, `tests/ci/test_verify_release_inputs.py::TestPublisherOrdering` | ✅ |
+| AC-24 | Both packaging steps of `.github/workflows/extension-publish.yml` include `--baseImagesUrl` whose URL value matches the regex `https://raw\.githubusercontent\.com/joshsmithxrm/power-platform-developer-suite/[0-9a-f]{40}/src/PPDS\.Extension/`; publishing uses that validated VSIX via `--packagePath`. The SHA MUST be resolved from the release tag at runtime. | `tests/extension_listing/test_publish_workflow.py`, `tests/ci/test_verify_release_inputs.py::TestPublisherOrdering` | ✅ |
 | AC-25 | The workflow's target matrix equals exactly the set `{win32-x64, linux-x64, darwin-x64, darwin-arm64}` — no additions, no omissions. | `tests/extension_listing/test_publish_workflow.py` | ✅ |
 | AC-26 | `README.md` (repo root) contains, within its first paragraph (content between H1 and first H2 `## `), a link to `https://marketplace.visualstudio.com/items?itemName=JoshSmithXRM.power-platform-developer-suite`. | `tests/extension_listing/test_repo_readme.py` | ✅ |
 | AC-27 | `README.md` (repo root) does NOT contain any of the extension-specific panel-descriptor phrases that belong to the extension README: "Five-tab entity explorer", "Timeline waterfall with trace-level management", "Virtual-scrolled results", "Notebook cell · SQL and FetchXML", "Maker Portal buttons on Solutions and Plugin Traces". (Exact, case-insensitive substring match.) | `tests/extension_listing/test_repo_readme.py` | ✅ |
-| AC-28 | `src/PPDS.Extension/package.json` `icon` file exists on disk, is a PNG (magic bytes), and has exactly 128×128 pixel dimensions (PNG IHDR chunk). | `tests/extension_listing/test_package_json.py` | ✅ |
+| AC-28 | `src/PPDS.Extension/package.json` `icon` file exists on disk, is a PNG (magic bytes), and has exactly 256×256 pixel dimensions (PNG IHDR chunk). | `tests/extension_listing/test_package_json.py` | ✅ |
 | AC-29 | A `release-validation` gate exists (CI job or script invocable pre-publish) that runs AC-01 through AC-28 and fails the release if any AC is not green. | `tests/extension_listing/test_release_gate.py` | ✅ |
 | AC-30 | All three screenshots match the shipping UI and have documented provenance and privacy approval for the exact PNGs in the release commit. | Manual review before tagging. Follow the image refresh flow. AC-19 through AC-21 check file structure only. | 🔲 |
 
@@ -363,13 +363,13 @@ Status key: ✅ covered by passing test · ⚠️ test exists but failing · ❌
 |---------|----------|------|----------|---------|-------------|
 | `categories` | `src/PPDS.Extension/package.json` | array | Yes | `["AI","Notebooks","Data Science","Other"]` | Marketplace filter categories. |
 | `keywords` | `src/PPDS.Extension/package.json` | array | Yes | 12 targeted terms (see AC-12) | Marketplace search terms. |
-| `galleryBanner.color` | `src/PPDS.Extension/package.json` | string (hex) | Yes | `#25c2a0` | Banner background color. |
+| `galleryBanner.color` | `src/PPDS.Extension/package.json` | string (hex) | Yes | `#171922` | Banner background color. |
 | `galleryBanner.theme` | `src/PPDS.Extension/package.json` | `"dark"` or `"light"` | Yes | `"dark"` | Banner text theme. |
 | `preview` | `src/PPDS.Extension/package.json` | boolean | Yes | `false` | Marketplace Preview badge off for stable releases. |
 | `qna` | `src/PPDS.Extension/package.json` | boolean or URL | Yes | `false` | Q&A routing (redirects to `bugs.url`). |
 | `description` | `src/PPDS.Extension/package.json` | string | Yes | (see AC-17) | Marketplace subtitle. |
 | `displayName` | `src/PPDS.Extension/package.json` | string | Yes | "Power Platform Developer Suite" | Marketplace title. |
-| `icon` | `src/PPDS.Extension/package.json` | path | Yes | `images/icon.png` (placeholder for v1; #302 for v1.1) | 128×128 PNG icon. |
+| `icon` | `src/PPDS.Extension/package.json` | path | Yes | `images/icon.png` | 256×256 PNG icon. |
 
 ---
 

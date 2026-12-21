@@ -1,13 +1,11 @@
 # Power Platform Developer Suite
 
-[![Version](https://img.shields.io/visual-studio-marketplace/v/JoshSmithXRM.power-platform-developer-suite)](https://marketplace.visualstudio.com/items?itemName=JoshSmithXRM.power-platform-developer-suite)
-[![Installs](https://img.shields.io/visual-studio-marketplace/i/JoshSmithXRM.power-platform-developer-suite)](https://marketplace.visualstudio.com/items?itemName=JoshSmithXRM.power-platform-developer-suite)
+![PPDS for VS Code. Dataverse notebooks, plug-ins, and traces.](media/marketplace-overview.png)
+
 [![License](https://img.shields.io/github/license/joshsmithxrm/power-platform-developer-suite)](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/LICENSE)
 [![Build](https://github.com/joshsmithxrm/power-platform-developer-suite/actions/workflows/build.yml/badge.svg)](https://github.com/joshsmithxrm/power-platform-developer-suite/actions/workflows/build.yml)
 
 **Power Platform Developer Suite (PPDS)** is a developer platform for Microsoft Power Platform and Dataverse. This extension puts SQL/FetchXML notebooks, plugin registration, metadata browsing, and 7 other panels into VS Code — self-contained, with the `ppds` CLI daemon bundled — and an MCP server that makes your environments queryable by AI agents.
-
-![Notebook mid-execution](media/notebook-hero.png)
 
 ## Zero-config install
 
@@ -32,13 +30,9 @@ The first run on Production or an Unknown environment asks for an acknowledgemen
 
 ### Metadata Browser
 
-![Metadata Browser](media/metadata-browser.png)
-
 Five-tab entity explorer with split-pane layout: entity list on the left, details on the right across Attributes, Relationships, Keys, Privileges, and Choices. Global option-set aggregation shows which entities share a choice list so you can refactor confidently. The environment picker supports search, filter, and pinned favorites.
 
 ### Plugin Traces
-
-![Plugin Traces](media/plugin-traces.png)
 
 Timeline waterfall over the plugin-trace log with trace-level management built in. A volume-warning banner flags when a run generated enough traces to trip the retention limit. The filter bar narrows by entity, message, or status, and the age-based cleanup action clears the backlog in one click. Deep links jump straight to the Maker Portal when you need to pivot.
 
