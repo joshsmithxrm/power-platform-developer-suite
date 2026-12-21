@@ -10,7 +10,6 @@ using PPDS.Cli.Commands.Data;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Tests.TestHelpers;
-using PPDS.Cli.Tui.Screens;
 using PPDS.Dataverse.Client;
 using PPDS.Dataverse.Pooling;
 using PPDS.Migration.Export;
@@ -259,7 +258,7 @@ public sealed class ExportCommandFailureTests
             ExportCommand.WriteFailure(ExportCommand.BuildFailure(result, path), OutputFormat.Json, stdout);
             using var doc = JsonDocument.Parse(stdout.ToString());
             Assert.False(doc.RootElement.GetProperty("success").GetBoolean());
-            foreach (var output in new[] { stderr.ToString(), stdout.ToString(), MigrationScreen.FormatExportResults(result) })
+            foreach (var output in new[] { stderr.ToString(), stdout.ToString() })
             {
                 Assert.Contains(name, output);
                 Assert.Contains(reason, output);
@@ -327,13 +326,4 @@ public sealed class ExportCommandFailureTests
         Assert.Equal(string.Empty, stdout.ToString());
     }
 
-    [Fact]
-    [Trait("Category", "TuiUnit")]
-    public void MigrationScreenSaysNoFileWasWritten()
-    {
-        var text = MigrationScreen.FormatExportResults(FailedResult());
-
-        Assert.StartsWith("Export failed: no file was written", text);
-        Assert.Contains("account: account.revenue refused", text);
-    }
 }

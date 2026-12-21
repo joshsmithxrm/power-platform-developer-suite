@@ -8,7 +8,7 @@ Each package has its own version line and its own tag prefix. Versions follow Se
 
 | Package | Tag prefix | Notes |
 |---|---|---|
-| PPDS.Cli (CLI, TUI, daemon) | `Cli-v` | |
+| PPDS.Cli (CLI, daemon) | `Cli-v` | |
 | PPDS.Mcp | `Mcp-v` | |
 | VS Code extension | `Extension-v` | Bundles exactly one CLI |
 | PPDS.Query | `Query-v` | |
@@ -33,7 +33,7 @@ Each package has its own version line and its own tag prefix. Versions follow Se
 
 | Surface | Contract | Not contract |
 |---|---|---|
-| CLI | Command paths; long option names; short aliases; exit codes and their meanings; for JSON output: the envelope, field names and types, and error codes | Wording of messages; the layout of text output; anything on stderr other than the error code; TUI layout and key bindings |
+| CLI | Command paths; long option names; short aliases; exit codes and their meanings; for JSON output: the envelope, field names and types, and error codes | Wording of messages; the layout of text output; anything on stderr other than the error code |
 | MCP server | Tool names; input schemas; result field names and types; error codes; server arguments | Tool descriptions |
 | Extension | Command identifiers; settings keys; the notebook file format; the URI scheme of its editors | Panel layout |
 | Daemon protocol | None. It is private to an extension and the CLI it bundles, and carries a protocol version that both sides check | |
@@ -53,6 +53,8 @@ Each package has its own version line and its own tag prefix. Versions follow Se
 Rules 3.1 to 3.3 are applied to every pull request: its description carries the required "Breaking" line, a pull request that is breaking carries the `breaking-change` label, and the release-plan check refuses a patch or minor version of a package whose release contains a pull request with that label.
 
 3.4 A data-safety fix is the exception to 3.1 to 3.3. A change that stops PPDS writing wrong data, changing rows the statement did not select, writing to the wrong environment, or returning a silently wrong result may ship in any release, even when it refuses something that was accepted before. It always comes with an advisory (section 6).
+
+Rule 3.4 applies to the refusals that keep PPDS from losing or mixing up saved profiles, such as keeping an unreadable `profiles.json` unchanged when all profiles are cleared. They are a data-safety fix and need an advisory at release ([maintainer decision](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/2001#issuecomment-7651924258)).
 
 3.5 Raising a floor (dropping a target framework, raising the minimum VS Code version or the minimum C library version) is a breaking change, with one exception: a target framework that its vendor no longer supports may be dropped in a minor release, if the release before it announced the drop. Adding a target framework is a minor change. PPDS.Auth, PPDS.Dataverse, PPDS.Query, PPDS.Migration, PPDS.Cli and PPDS.Mcp keep net8.0 and net9.0 beside net10.0 in PPDS 2.0 and drop them in a later release under this rule ([maintainer decision](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1739#issuecomment-7020932723): "Keep in 2.0; drop later").
 

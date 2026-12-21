@@ -4,7 +4,7 @@ Every job must resolve to an explicit `permissions` map on the job or its
 workflow. Avoid `read-all`, `write-all`, and implicit repository defaults.
 A job-level map replaces the workflow map; omitted scopes become `none`.
 
-Build, test, docs smoke, Marketplace listing, TUI E2E, Python regression, and
+Build, test, website and skill packages, docs smoke, Marketplace listing, Python regression, and
 reference-cache trust workflows use `contents: read`. Native extraction and
 cache-trust jobs retain that read-only scope. Their `dorny/paths-filter` jobs additionally
 need `pull-requests: read` to list changed files on PR events. In Build and Test
@@ -46,8 +46,7 @@ an update to the test allowlist and this table.
 | Workflow / job | Elevated scope | Purpose |
 | --- | --- | --- |
 | `codeql.yml` / `analyze` | `security-events: write` | Upload CodeQL results; retain its existing read scopes. |
-| `dependabot-label.yml` / `label-major-updates` | `issues: write`, `pull-requests: write` | Apply labels to Dependabot PRs using trusted base automation. |
-| `docs-release.yml` / `release` | `contents: write`, `pull-requests: write` | Push the primary repository's baseline rollover branch and create its PR. |
+| `dependabot-label.yml` / `label-major-updates` | `issues: write`, `pull-requests: write` | Reconcile the evaluation label on open, same-repository Dependabot PRs using scheduled default-branch code. |
 | `publish-nuget.yml` / `publish` | `id-token: write` | Proposed trusted publishing for canonical repository component-tag pushes; activation requires the reviewed NuGet policy and confirmed individual creator configuration. |
 | `milestone-release-check.yml` / `check-milestone-completion` | `issues: write` | Maintain release-tracking issues. |
 | `post-merge-release-check.yml` / `patch-release-detection`, `extension-corelease-detection` | `issues: write` | Maintain release-tracking issues. |
@@ -62,9 +61,9 @@ artifact-provided code never run with OIDC authority. The existing Plugins priva
 signing key is still exposed to MSBuild/package targets in the separate build job;
 this separation does not resolve that signing-key or build-output trust risk.
 
-Marketplace publication and the docs companion PR retain their own credentials.
-The `GITHUB_TOKEN` permission map does not limit those credentials.
-Keep the docs App installation and its token scoped to `ppds-docs`.
+Marketplace publication retains its own credentials. The manual docs-release
+preview uses only `contents: read`, disables checkout credential persistence
+and needs no GitHub App or repository writer.
 
 ## Repository default and rollout
 
@@ -74,17 +73,10 @@ depend on inherited permissions before reducing the repository default. Verify
 the setting by reading the Actions workflow-permissions API after changing it.
 This document describes policy, not a live settings snapshot.
 
-Keep `can_approve_pull_request_reviews: true` while `docs-release.yml` uses
-`GITHUB_TOKEN` to create the primary rollover PR. GitHub's setting controls
-both PR **creation** and approval; turning it off blocks that writer even
-with explicit `pull-requests: write`. Neither docs writer approves a PR.
-Issue #1231 remains partially addressed until a separately reviewed migration
-allows this toggle to be disabled and the remaining writer validation is complete.
-
-Do not test this migration by publishing a release or creating a probe PR.
-Use nonempty offline fixtures with mocked Git/GitHub write boundaries for the
-writer scripts. These checks verify script behavior, not live credential or
-repository-policy enforcement.
+The preview no longer needs `can_approve_pull_request_reviews`. Before any
+separate settings change for #1231, verify promotion and audit remaining
+writers on all active refs. Older workflows may still create PRs. Do not
+publish releases or create probe PRs to test the migration.
 
 ## Validation
 

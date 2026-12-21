@@ -1,6 +1,6 @@
 # Contributing to PPDS
 
-PPDS provides a CLI, TUI, RPC daemon, MCP server, VS Code extension and .NET
+PPDS provides a CLI, RPC daemon, MCP server, VS Code extension and .NET
 libraries for Microsoft Dataverse. You can build, test and submit a fix using
 your own tools without a Dataverse account. Start with the [project
 structure](#project-structure) or jump to [build and test](#build-and-test).
@@ -16,9 +16,8 @@ Install only what the surface you are changing needs:
 
 | You are changing | You need |
 |------------------|----------|
-| CLI, TUI, MCP server or a NuGet library | .NET SDK 10.0.115 or a later 10.0.1xx patch (selected by `global.json`), plus the .NET 8 and 9 runtimes to run the test commands below |
+| CLI, MCP server or a NuGet library | .NET SDK 10.0.115 or a later 10.0.1xx patch (selected by `global.json`), plus the .NET 8 and 9 runtimes to run the test commands below |
 | VS Code extension | The .NET SDK above, Node.js 26 (the version in `.nvmrc`) and VS Code |
-| TUI snapshot tests | The .NET SDK and Node.js |
 | Python scripts under `scripts/` or `tests/` | Python 3 with `pytest` and `pyyaml` |
 | PowerShell scripts under `scripts/` | PowerShell 7 |
 
@@ -61,6 +60,18 @@ Inside the volume, keep the clone URL above as `origin` and add your fork
 as a separate remote. Even `shell root` requires that exact origin and a
 tracked `PPDS.sln` in the main checkout. This does not constrain your
 host checkout.
+
+### Worktree dashboard
+
+The optional `dev` shortcut shows local Git status for checkouts under
+`.worktrees`. Use Tab to complete a checkout name or `dev status <name>`
+for details. Ahead and behind counts use each checkout’s local tracking ref
+for `origin/main` or, if absent, `origin/master`. A question mark means
+the comparison is unavailable. The dashboard no longer
+reads personal workflow files or reports pipeline and PR state. The
+`dev pr` shortcut and `scripts/workflow-state.py` have been retired.
+To inspect a pull request, run `gh pr view --web` in its worktree or use GitHub.
+Existing ignored `.workflow` files stay local and are left untouched.
 
 ### Working with existing container changes
 
@@ -155,7 +166,6 @@ in the new container to verify your work. No volume deletion is required.
 
 | Debug configuration (F5) | Purpose |
 |--------------------------|---------|
-| `.NET: Debug TUI` | Launch the interactive TUI |
 | `.NET: Debug CLI` | Debug the CLI with custom arguments |
 | `.NET: Debug Daemon` | Run the RPC daemon the extension talks to |
 | `Extension: Run` | Launch the extension development host |
@@ -167,7 +177,7 @@ After restoring dependencies, start with a local test for the surface you change
 Unit tests need no Dataverse environment or credentials. Isolate temporary test
 homes and configuration so a test cannot change the user's real settings.
 
-### .NET (CLI, TUI, MCP, libraries)
+### .NET (CLI, MCP, libraries)
 
 ```bash
 dotnet build PPDS.sln -v q
@@ -176,15 +186,12 @@ dotnet test PPDS.sln --filter "Category!=Integration" -v q
 # One test project, which is much faster
 dotnet test tests/PPDS.Cli.Tests/PPDS.Cli.Tests.csproj --filter "Category!=Integration"
 
-# TUI logic only
-dotnet test PPDS.sln --filter "Category=TuiUnit"
-```
 
 To try your build as the installed `ppds` tool, run `pwsh scripts/Install-LocalCli.ps1`.
 It packs the CLI and reinstalls it as a global tool.
 
 If a Windows build fails with "used by another process", something (often a
-running `ppds` daemon, TUI or VS Code window) holds files under `bin/`. Close it,
+running `ppds` daemon, or VS Code window) holds files under `bin/`. Close it,
 or build only the projects you changed, for example
 `dotnet build src/PPDS.Cli/PPDS.Cli.csproj -v q`.
 
@@ -211,18 +218,6 @@ To install a dev-versioned build into your own VS Code, run `npm run ext:local`.
 See [src/PPDS.Extension/DEVELOPMENT.md](src/PPDS.Extension/DEVELOPMENT.md) for how
 the extension is put together and how to add panels and daemon methods.
 
-### TUI snapshot tests
-
-```bash
-npm install --prefix tests/PPDS.Tui.E2eTests
-dotnet build src/PPDS.Cli/PPDS.Cli.csproj -f net10.0
-npm run tui:test
-```
-
-Snapshots in `tests/PPDS.Tui.E2eTests/tests/__snapshots__/` are committed
-baselines. After an intentional visual change, regenerate them with
-`npm run tui:test:update` and commit them with the code that changed them.
-
 ### Python scripts and CI policy
 
 ```bash
@@ -233,7 +228,7 @@ python -m pytest tests/ -q
 ### Checking a running surface
 
 The [verification guide](docs/runbooks/verification.md) covers the CLI,
-TUI, extension and MCP server. The tools can use your active profile.
+extension and MCP server. The tools can use your active profile.
 Use the isolated offline setup and leave connected checks to an authorized
 maintainer. See [Phase 0](docs/SAFE-SHAKEDOWN.md#phase-0) before any live read.
 
@@ -265,7 +260,6 @@ check, which does not prove cold creation.
 | Dataverse SDK behaviour | FakeXrmEasy | none needed | In `tests/PPDS.Dataverse.IntegrationTests`, based on `FakeXrmEasyTestsBase`; runs in the unit filter |
 | Query engine | Unit, pure functions | `Unit` | Deterministic transforms |
 | CLI commands and MCP tools | Unit, mocked services | `Unit` | Handlers are thin; test the service, plus parameter validation |
-| TUI logic | Unit | `TuiUnit` | Extracted logic, not Terminal.Gui rendering |
 | Extension panels | Vitest | n/a | Message contracts and handler behaviour |
 | Live Dataverse | Integration | `Integration` | In `tests/PPDS.LiveTests` |
 
@@ -364,8 +358,8 @@ phantom API-drift conflicts.
 - Open an issue before starting a new feature, a new command or panel, a change
   to public library API, or anything that changes behaviour across surfaces, so
   we can agree on the approach before you invest time.
-- Keep each PR focused on one fix or feature. The size report helps reviewers
-  plan. Split independently testable changes when that makes them easier to review.
+- Keep each PR focused on one fix or feature. Split independently testable
+  changes when that makes them easier to review.
 
 ### Do I need a spec?
 
@@ -386,7 +380,7 @@ GitHub requires `build-status`, `test-status` and resolved conversations on
 which jobs ran. A passing aggregate alone cannot show that a particular test ran.
 
 Before merging, maintainers also check independent review of the final revision,
-code scanning, the Pre-Merge Gate, changelog and any required live results.
+code scanning, changelog and any required live results.
 They review Codecov, applicable end-to-end tests and automated comments.
 See [who merges](docs/MERGE-POLICY.md#who-merges) for the additional safeguards
 on outside contributions.
@@ -430,7 +424,7 @@ Follow the [architecture principles](specs/CONSTITUTION.md). Trace a request
 from its surface through the shared Application Service and back.
 
 - Keep business logic and persistent state in Application Services. Let
-  services and libraries handle file I/O and SDK calls. CLI commands, TUI screens, RPC handlers, MCP tools and
+  services and libraries handle file I/O and SDK calls. CLI commands, RPC handlers, MCP tools and
   extension panels share that path. Check for duplicated logic and races.
 - Use `IDataverseConnectionPool`. Acquire and dispose a client per operation
   inside each parallel branch. Never share a checkout across requests or
@@ -493,12 +487,12 @@ power-platform-developer-suite/
 │   ├── PPDS.Dataverse/    # Connection pooling, bulk operations, metadata
 │   ├── PPDS.Migration/    # Data migration engine
 │   ├── PPDS.Auth/         # Authentication profiles and credential storage
-│   ├── PPDS.Query/        # SQL query engine and ADO.NET provider
-│   ├── PPDS.Cli/          # CLI, TUI, RPC daemon and Application Services (command: ppds)
+│   ├── PPDS.Query/        # SQL query engine
+│   ├── PPDS.Cli/          # CLI, RPC daemon and Application Services (command: ppds)
 │   ├── PPDS.Mcp/          # MCP server
 │   ├── PPDS.Analyzers/    # Roslyn analyzers for the project's rules
 │   └── PPDS.Extension/    # VS Code extension
-├── tests/                 # Test projects, TUI snapshot tests, Python CI tests
+├── tests/                 # Test projects, Python CI tests
 ├── scripts/               # Build, install and CI helper scripts
 ├── specs/                 # Feature specifications and the constitution
 └── docs/                  # Maintainer and process documentation

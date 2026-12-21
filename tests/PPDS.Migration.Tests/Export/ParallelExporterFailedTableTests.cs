@@ -4,6 +4,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Security.AccessControl;
+using System.Security.Principal;
 using System.ServiceModel;
 using System.Threading;
 using System.Threading.Tasks;
@@ -321,7 +322,12 @@ public sealed class ParallelExporterFailedTableTests : IDisposable
         Assert.Equal(OutputPath, result.OutputPath);
         Assert.Equal(new[] { OutputPath }, Directory.GetFiles(_directory));
         if (OperatingSystem.IsWindows())
+        {
             AssertWindowsReplacement(originalPermissions!);
+            var once = new FileInfo(OutputPath).GetAccessControl().GetSecurityDescriptorBinaryForm();
+            Assert.True((await harness.Exporter.ExportAsync(Schema(Entity("account")), OutputPath)).Success);
+            Assert.Equal(once, new FileInfo(OutputPath).GetAccessControl().GetSecurityDescriptorBinaryForm());
+        }
         using var archive = ZipFile.OpenRead(OutputPath);
         Assert.Contains(archive.Entries, e => e.FullName == "data.xml");
     }
@@ -360,6 +366,8 @@ public sealed class ParallelExporterFailedTableTests : IDisposable
             var repeated = first is { Count: > 0 } && last != null && last.Count > first.Count &&
                 last.Count % first.Count == 0 &&
                 Enumerable.Range(0, last.Count).All(i => first[i % first.Count].Equals(last[i]));
+            // Aggregate structure only. The original descriptor and native-control assertions
+            // below remain authoritative, even when Windows itself adds redundant entries.
             var originalPrefix = first != null && last != null && last.Count >= first.Count &&
                 Enumerable.Range(0, first.Count).All(i => first[i].Equals(last[i]));
             _output.WriteLine($"Original entries retained in order at start={originalPrefix}; " +
@@ -371,6 +379,43 @@ public sealed class ParallelExporterFailedTableTests : IDisposable
                 $"revisionEqual={first?.Revision == last?.Revision}, orderedRepetition={repeated}.");
         }
         Assert.Equal(bytes, actual);
+    }
+
+    private sealed class WindowsFactAttribute : FactAttribute
+    {
+        public WindowsFactAttribute()
+        {
+            if (!OperatingSystem.IsWindows()) Skip = "Windows file access control only.";
+        }
+    }
+
+    [WindowsFact]
+    public async Task WindowsReplacementPreservesProtectedOwnerOnlyAccess()
+    {
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+        using var identity = WindowsIdentity.GetCurrent();
+        var security = new FileSecurity();
+        security.SetAccessRuleProtection(true, false);
+        security.AddAccessRule(new FileSystemAccessRule(identity.User!, FileSystemRights.FullControl, AccessControlType.Allow));
+        var file = new FileInfo(OutputPath);
+        using (file.Create(FileMode.CreateNew, FileSystemRights.Write, FileShare.None, 4096, FileOptions.None, security)) { }
+        var original = file.GetAccessControl();
+        Assert.True(original.AreAccessRulesProtected);
+        var rule = Assert.Single(original.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>());
+        Assert.Equal(identity.User, rule.IdentityReference);
+        var before = new RawSecurityDescriptor(original.GetSecurityDescriptorBinaryForm(), 0);
+
+        var result = await new Harness(entity => Rows(entity, 1)).Exporter.ExportAsync(Schema(Entity("account")), OutputPath);
+
+        Assert.True(result.Success);
+        var after = new RawSecurityDescriptor(file.GetAccessControl().GetSecurityDescriptorBinaryForm(), 0);
+        Assert.True(after.ControlFlags.HasFlag(ControlFlags.DiscretionaryAclProtected));
+        Assert.Equal(before.Owner, after.Owner);
+        Assert.Equal(before.Group, after.Group);
+        Assert.Equal(before.DiscretionaryAcl![0], Assert.Single(after.DiscretionaryAcl!.Cast<GenericAce>()));
+        Assert.Equal(new[] { OutputPath }, Directory.GetFiles(_directory));
+        using var zip = ZipFile.OpenRead(OutputPath);
+        Assert.Contains(zip.Entries, e => e.FullName == "data.xml");
     }
 
     [Fact]

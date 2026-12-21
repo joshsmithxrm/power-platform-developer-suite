@@ -9,7 +9,7 @@ namespace PPDS.Cli.Services.Environment;
 /// </summary>
 /// <remarks>
 /// This service encapsulates environment discovery and selection logic shared between
-/// CLI, TUI, and RPC interfaces.
+/// CLI and RPC interfaces.
 /// </remarks>
 public interface IEnvironmentService
 {

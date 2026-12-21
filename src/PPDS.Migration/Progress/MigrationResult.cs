@@ -83,6 +83,13 @@ namespace PPDS.Migration.Progress
         public int? UnresolvedLookupsSkipped { get; set; }
 
         /// <summary>
+        /// Gets or sets the number of source records in tables marked <c>importMode="skip"</c>:
+        /// read from the data file and counted in <see cref="SourceRecordCount"/>, but never written.
+        /// Only populated for import operations when such a table has records; null otherwise.
+        /// </summary>
+        public int? SkippedRecordCount { get; set; }
+
+        /// <summary>
         /// Gets or sets the connection pool statistics at the end of the operation.
         /// </summary>
         public PoolStatistics? PoolStatistics { get; set; }

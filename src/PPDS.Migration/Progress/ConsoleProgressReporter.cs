@@ -200,15 +200,18 @@ namespace PPDS.Migration.Progress
 
             // Source vs imported comparison when there are failures
             // Only show when failures exist to avoid confusion from deferred field/M2M counts inflating SuccessCount
-            if (result.SourceRecordCount.HasValue && result.FailureCount > 0)
+            // Also shown when tables marked skip had records, so those are not read as imported.
+            var skippedCount = result.SkippedRecordCount.GetValueOrDefault();
+            if (result.SourceRecordCount.HasValue && (result.FailureCount > 0 || skippedCount > 0))
             {
                 // Exclude M2M relationship failures — SourceRecordCount only covers entity records.
                 // Exclude unresolved-lookup failures too: those records were written, without their deferred lookups.
                 var entityFailureCount = result.FailureCount
                     - result.RelationshipsFailed.GetValueOrDefault()
                     - result.UnresolvedLookupFailures.GetValueOrDefault();
-                var importedCount = result.SourceRecordCount.Value - entityFailureCount;
-                Console.Error.WriteLine($"        Source: {result.SourceRecordCount.Value:N0} | Imported: {importedCount:N0} | Failed: {entityFailureCount:N0}");
+                var importedCount = result.SourceRecordCount.Value - entityFailureCount - skippedCount;
+                var skippedPart = skippedCount > 0 ? $" | Skipped (table marked skip): {skippedCount:N0}" : "";
+                Console.Error.WriteLine($"        Source: {result.SourceRecordCount.Value:N0} | Imported: {importedCount:N0}{skippedPart} | Failed: {entityFailureCount:N0}");
             }
 
             if (result.UnresolvedLookupFailures.GetValueOrDefault() > 0)

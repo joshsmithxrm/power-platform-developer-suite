@@ -238,7 +238,7 @@ PPDS uses **two layers of git tags** with distinct purposes:
 | Tag type | Pattern | Purpose | Trigger |
 |----------|---------|---------|---------|
 | Per-package | `{Package}-v{version}` | Source of truth for package versions (MinVer); triggers publishing workflows | `publish-nuget.yml`, `release-cli.yml`, `extension-publish.yml` |
-| Unified | `v{version}` | Trigger for docs generation; marks the coordinated release point | `docs-release.yml` |
+| Unified | `v{version}` | Coordinated release marker on hold | No docs preview |
 
 **Per-package tags** are pushed for reviewed release targets, any same-commit
 delivery prerequisites, and any stable same-commit MinVer prerequisites.
@@ -248,7 +248,7 @@ from MSBuild XML; they are not maintained as a hard-coded closure. These tags
 drive MinVer version resolution and trigger the appropriate CI publishing
 workflows.
 
-**Unified tags** are pushed only for coordinated releases (minor/stable). They trigger `docs-release.yml` which regenerates reference documentation and opens a paired PR in ppds-docs. Patches do not push unified tags because docs don't regenerate for single-package fixes.
+**Unified tags** remain on hold. The revised docs preview runs only on manual dispatch.
 
 **Examples:**
 
@@ -324,7 +324,7 @@ lookup failures stop for review; there is no automated rollback or repair.
 | AC-12 | The release model identifies and explains multiple direct/downstream surfaces when a patch spans the product graph | `tests/ci/test_release_model.py::TestImpactAnalysis::test_pr_1402_fixture_yields_seven_surfaces_excluding_plugins` | ✅ |
 | AC-13 | The release runbook enforces security review gate for stable releases — `docs/qa/security-review-*.md` must exist before tagging `vX.Y.0`; patches and prereleases are exempt | `tests/test_release_runbook_content.py::test_security_review_gate_documented` | ✅ |
 | AC-14 | `extension-publish.yml` auto-dispatches on `Extension-v*` tag push with channel inferred from odd/even minor convention | `tests/ci/test_extension_publish_workflow.py::test_tag_push_trigger` | ✅ |
-| AC-15 | `docs-release.yml` uses `actions/create-github-app-token@v2` with documented manual setup steps for GitHub App provisioning | Manual verification — secrets require repo admin | ✅ |
+| AC-15 | `docs-release.yml` is manual and read-only with no App or PR writer | `tests/ci/test_docs_release_workflow.py::test_manual_preview_only` | ✅ |
 | AC-16 | Unified `v*` tag convention documented alongside per-package tags in the release runbook and `specs/release-cycle.md` | `tests/test_release_runbook_content.py::test_unified_tag_convention_documented` | ✅ |
 | AC-17 | NuGet publication is polled at a bounded two-minute cadence, restored/installed from a clean nuget.org-only configuration, and public CLI/MCP tool releases execute with the exact tagged version | `test_polling_retries_at_two_minute_intervals_then_succeeds`, `test_nuget_library_restore_uses_only_clean_public_feed`, `test_public_cli_is_installed_to_temp_and_version_checked`, `test_public_mcp_launcher_exits_zero_and_reports_exact_version` | ✅ |
 | AC-18 | Public CLI GitHub Releases contain all five binaries and a complete checksum manifest; downloaded checksums and CLI version must match | `test_checksum_parser_requires_exact_binary_coverage`, `test_github_release_checksum_mismatch_fails_before_execution` | ✅ |
@@ -587,7 +587,7 @@ clear a preexisting gate merely because it introduced no new finding.
 | AC-50 | Generate status retaining category, required/optional classification, next action and provenance without granting authority | `test_status_preserves_holds_and_observation_identity`, `test_optional_work_does_not_silently_become_a_release_blocker` | ✅ |
 | AC-51 | Reuse only passing, unexpired evidence with equal relevant-input/toolchain/definition/platform bindings; explain each invalidation | `test_ancestry_only_change_reuses_scoped_evidence_without_authorizing_head`, `test_reuse_reports_each_changed_input_dimension`, `test_expired_evidence_is_retained_but_cannot_clear_or_reuse` | ✅ |
 | AC-52 | Require complete review contracts and cleared prerequisites before a gate is marked clear | `test_review_contract_cannot_promote_delta_or_unresolved_blocker`, `test_prerequisites_cannot_be_skipped_or_cyclic` | ✅ |
-| AC-53 | Marking a PR ready for review preserves active pre-merge evaluation; source synchronization and policy-changing edits may cancel obsolete runs while all existing rule events and aggregate requirements remain | `test_ready_for_review_preserves_running_gate`, `test_required_events_and_rules_remain_enforced`, `test_aggregate_requires_success_from_both_rules` | ✅ |
+| AC-53 | Retired with the standalone dependency workflow | — | Retired |
 | AC-54 | Documentation-only release edits select Python contracts without native/VSIX builds; relevant input or workflow changes still select both matrices, and manual exact-ref qualification selects both matrices plus Python without a live executor. Automatic SDK/configuration, build props/targets and Test workflow changes select the full .NET lane and cannot pass with that lane skipped; extension npm-only and documentation changes do not select .NET | `test_release_documentation_selects_python_without_artifact_matrix`, `test_native_inputs_route_to_all_native_and_vsix_lanes`, `test_manual_artifact_qualification_is_exact_ref_read_only_and_bounded`, `test_docs_and_manual_routes_preserve_fail_closed_aggregate`, `test_manual_skipped_dotnet_cannot_replace_real_dependency_evidence`, `test_build_and_restore_inputs_require_full_dotnet_suite`, `test_omitting_dotnet_input_selector_reopens_coverage_gap`, `test_extension_dependencies_and_docs_do_not_select_dotnet` | ✅ |
 
 Ordinary documentation-only edits do not rebuild native payloads. Final-candidate
@@ -659,7 +659,7 @@ claim. This change does not certify every installed component against all adviso
 
 ## Related Specs
 
-- [docs-generation.md](./docs-generation.md) - Release tags trigger docs generation via `docs-release.yml`
+- [docs-generation.md](./docs-generation.md) - Manual preview via `docs-release.yml`
 
 ---
 
