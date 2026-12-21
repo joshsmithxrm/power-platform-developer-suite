@@ -3,8 +3,10 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.WebResources;
+using PPDS.Dataverse.Models;
 
 namespace PPDS.Cli.Commands.WebResources;
 
@@ -13,12 +15,18 @@ namespace PPDS.Cli.Commands.WebResources;
 /// </summary>
 public static class GetCommand
 {
+    /// <summary>
+    /// Test seam: when set, replaces the profile connection so the command can be run offline through the real
+    /// parser against fake services. Async-local, so a value set by one test does not reach another.
+    /// </summary>
+    internal static readonly AsyncLocal<Func<CancellationToken, Task<ServiceProvider>>?> ConnectOverride = new();
+
     public static Command Create()
     {
-        var nameArgument = new Argument<string>("name")
+        var nameArgument = RecordIdValues.IdOrName(new Argument<string>("name")
         {
             Description = "Web resource name, partial name, or GUID"
-        };
+        });
 
         var unpublishedOption = new Option<bool>("--unpublished")
         {
@@ -69,13 +77,15 @@ public static class GetCommand
 
         try
         {
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
-                profile,
-                environment,
-                globalOptions.Verbose,
-                globalOptions.Debug,
-                ProfileServiceFactory.DefaultDeviceCodeCallback,
-                cancellationToken);
+            await using var serviceProvider = ConnectOverride.Value is { } connect
+                ? await connect(cancellationToken)
+                : await ProfileServiceFactory.CreateFromProfilesAsync(
+                    profile,
+                    environment,
+                    globalOptions.Verbose,
+                    globalOptions.Debug,
+                    ProfileServiceFactory.DefaultDeviceCodeCallback,
+                    cancellationToken);
 
             var webResourceService = serviceProvider.GetRequiredService<IWebResourceService>();
 
@@ -86,9 +96,18 @@ public static class GetCommand
                 Console.Error.WriteLine();
             }
 
-            // Resolve name to ID
-            var resources = (await webResourceService.ListAsync(cancellationToken: cancellationToken)).Items;
-            var resolveResult = WebResourceNameResolver.Resolve(name, resources);
+            // Resolve name to ID. A failed lookup is reported with its own code, like a failed content read (#2010).
+            ListResult<WebResourceInfo> lookup;
+            try
+            {
+                lookup = await webResourceService.ListAsync(cancellationToken: cancellationToken);
+            }
+            catch (Exception ex) when (WebResourceReadFailure.Translate(ex, "the list of web resources", cancellationToken) is { } failure)
+            {
+                throw failure;
+            }
+
+            var resolveResult = WebResourceNameResolver.Resolve(name, lookup.Items);
 
             if (!resolveResult.IsSuccess)
             {
@@ -136,15 +155,24 @@ public static class GetCommand
                 published: !unpublished,
                 cancellationToken: cancellationToken);
 
-            if (content?.Content == null)
+            // Only an absent resource is not found. A resource that exists but came back without its text is a
+            // failed read, whichever service implementation answered (#2084): nothing is printed or written.
+            if (content is null)
             {
                 var error = new StructuredError(
                     ErrorCodes.WebResource.NotFound,
-                    $"Web resource '{resource.Name}' has no content.",
+                    $"Web resource '{resource.Name}' not found.",
                     null,
                     resource.Name);
                 writer.WriteError(error);
                 return ExitCodes.NotFoundError;
+            }
+
+            if (content.Content is null)
+            {
+                throw new PpdsException(
+                    ErrorCodes.External.ServiceUnavailable,
+                    $"Dataverse returned web resource '{resource.Name}' without its content. Retry the read.");
             }
 
             if (globalOptions.IsJsonMode)

@@ -10,6 +10,12 @@ CASCADE_DOC = (
     "configure-entity-relationship-cascading-behavior"
 )
 COLUMN_DOC = "https://learn.microsoft.com/en-us/power-apps/developer/data-platform/entity-attribute-metadata"
+PUBLISH_DOC = "https://learn.microsoft.com/en-us/power-apps/developer/model-driven-apps/publish-customizations"
+UNPUBLISHED_DOC = (
+    "https://learn.microsoft.com/en-us/dotnet/api/microsoft.crm.sdk.messages.retrieveunpublishedrequest"
+    "?view=dataverse-sdk-latest"
+)
+WEB_RESOURCE = "Example with a temporary web resource"
 
 
 def section(document, heading):
@@ -17,6 +23,16 @@ def section(document, heading):
     assert document.count(marker) == 1
     body = document.split(marker)[1].split("\n## ", 1)[0]
     return " ".join(body.split())
+
+
+def raw_subsection(document, heading):
+    marker = f"### {heading}\n"
+    assert document.count(marker) == 1
+    return document.split(marker)[1].split("\n### ", 1)[0].split("\n## ", 1)[0]
+
+
+def subsection(document, heading):
+    return " ".join(raw_subsection(document, heading).split())
 
 
 def test_data_integrity_requires_a_verified_fix_before_release():
@@ -166,10 +182,6 @@ def test_live_test_design_has_worked_examples_evidence_and_escalation():
     design = section(RUNBOOK, "Live test design")
     assert "### Example with a temporary web resource" in RUNBOOK
     assert "### Example with a deferred lookup update" in RUNBOOK
-    assert "Create a JavaScript web resource whose content is only a comment" in design
-    assert "Do not publish it." in design
-    assert "returns unpublished content, such as the RetrieveUnpublished message" in design
-    assert "confirm a benign successful edit" in design
     assert "Do not assume the delete itself can be made conditional on the version." in design
     assert "Create dedicated synthetic parent and dependent tables" in design
     assert "cancel it before its deferred update" in design
@@ -185,3 +197,65 @@ def test_live_test_design_has_worked_examples_evidence_and_escalation():
     assert "### Escalation" in RUNBOOK
     assert "distinct from an access denial. Record it without escalating." in design
     assert "Do not retry through another route." in design
+
+
+def test_web_resource_example_cites_auto_publish_as_documented():
+    example = subsection(RUNBOOK, WEB_RESOURCE)
+    assert example.count("**documented.**") == 2
+    assert f"({PUBLISH_DOC})" in example
+    assert f"({UNPUBLISHED_DOC})" in example
+    assert "New and deleted customizations are published automatically." in example
+    assert "They differ only after an unpublished update." in example
+    assert "does not keep a new web resource unpublished" in example
+    assert "from the create onwards" in example
+    assert "**observed.**" not in example
+    assert "Do not publish it." not in RUNBOOK
+    assert "Publishing would make the content available to apps" not in RUNBOOK
+
+
+def test_web_resource_example_states_the_expected_comment_pair_at_each_step():
+    raw = raw_subsection(RUNBOOK, WEB_RESOURCE)
+    rows = [[cell.strip() for cell in line.strip().strip("|").split("|")]
+            for line in raw.splitlines() if line.startswith("| ")]
+    header, *steps = rows
+    assert "RetrieveUnpublished" in header[1] and "standard Retrieve" in header[2]
+    assert [step[1:] for step in steps] == [["A", "A"], ["B", "A"], ["B", "A"]]
+    assert "Only a recorded run can make them observed." in " ".join(raw.split())
+
+
+def test_web_resource_example_preflights_and_redesigns_before_creating():
+    example = subsection(RUNBOOK, WEB_RESOURCE)
+    preflight = "Before requesting permission, trace the whole lifecycle in the teardown plan:"
+    create = "1. Only after that coverage, create a JavaScript web resource"
+    assert example.count(preflight) == 1
+    assert example.count(create) == 1
+    for effect in ("anything it adds implicitly", "each edit", "the delete and cleanup",
+                   "who can see the content and when", "automation that the operations can trigger",
+                   "exposure of the name and content", "retention of anything left behind",
+                   "failure and recovery at each step"):
+        assert example.index(preflight) < example.index(effect) < example.index(create)
+    for rule in ("cannot show a safe teardown, do not create anything",
+                 "Put every reserved decision known at that point into one request.",
+                 "P7 applies to the create and to the delete.",
+                 "affected owner's permission must cover both before the create",
+                 "this preflight grants nothing",
+                 "Preparing a request never delays a required stop or notice."):
+        assert example.index(preflight) < example.index(rule) < example.index(create)
+
+
+def test_web_resource_example_keeps_guards_and_stops_on_unexpected_effects():
+    example = subsection(RUNBOOK, WEB_RESOURCE)
+    assert "Never send a publish request, such as PublishXml or PublishAllXml." in example
+    assert "do not reference it from anything" in example
+    assert "two separate SDK calls, each independent of PPDS" in example
+    assert "rather than inferring it from the missing publish request" in example
+    assert "Do not assume the delete itself can be made conditional on the version." in example
+    assert "only if the P7 coverage of the delete is still current" in example
+    assert "If teardown cannot be shown safe after the create, do not delete it." in example
+    assert "Holding is not approval to keep it." in example
+    assert "needs its own decision" in example
+    stop = "An unexpected effect stops the affected operations before their next step"
+    assert stop in example
+    assert "including further edits and the delete" in example
+    assert "Escalate at once" in example
+    assert "never delete it by its marker alone" in example

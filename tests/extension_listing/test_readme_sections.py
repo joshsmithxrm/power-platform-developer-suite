@@ -13,8 +13,8 @@ def _read() -> str:
 def test_zero_config_install_between_hero_image_and_features() -> None:
     """AC-02: `## Zero-config install` lives between the hero image ref and `## Features`."""
     text = _read()
-    hero_match = re.search(r"!\[[^\]]*\]\(media/notebook-hero\.png\)", text)
-    assert hero_match, "Hero image reference media/notebook-hero.png not found"
+    hero_match = re.search(r"!\[[^\]]*\]\(media/marketplace-overview\.png\)", text)
+    assert hero_match, "Hero image reference media/marketplace-overview.png not found"
     hero_offset = len(text[: hero_match.start()].encode("utf-8"))
 
     sections = markdown_sections(EXT_README)

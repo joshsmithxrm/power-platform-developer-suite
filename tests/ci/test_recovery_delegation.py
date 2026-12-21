@@ -12,6 +12,25 @@ GUIDE = ROOT / "AGENTS.md"
 SCOPE = ["joshsmithxrm/power-platform-developer-suite", "develop", "ppds-agent", "approved CI optimization and delivery policy, including their initial changes, the approved pilot and in-scope 2.0 backlog repairs"]
 
 
+def test_claude_imports_shared_instructions():
+    assert (ROOT / "CLAUDE.md").read_text(encoding="utf-8").splitlines()[:1] == ["@AGENTS.md"]
+    for link in re.findall(r"\]\(([^ )]+)\)", GUIDE.read_text(encoding="utf-8")):
+        target = link.partition("#")[0]
+        if target and ":" not in target:
+            assert (ROOT / target).is_file(), f"Missing project reference in AGENTS.md: {target}"
+
+
+@pytest.mark.parametrize(("file", "heading"), [
+    ("specs/test-gates.md", "Proof before merge"),
+    ("docs/MERGE-POLICY.md", "Who merges"),
+    ("docs/MERGE-POLICY.md", "Recovery delegation"),
+])
+def test_shared_guide_links_to_policy_sections(file, heading):
+    fragment = heading.lower().replace(" ", "-")
+    assert f"]({file}#{fragment})" in GUIDE.read_text(encoding="utf-8")
+    assert f"## {heading}" in (ROOT / file).read_text(encoding="utf-8").splitlines()
+
+
 @pytest.fixture
 def section():
     matches = re.findall(

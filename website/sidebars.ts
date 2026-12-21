@@ -5,7 +5,7 @@ const sidebars: SidebarsConfig = {
     {
       type: 'category',
       label: 'Getting Started',
-      items: ['getting-started/installation', 'getting-started/ai-agent-skills'],
+      items: ['getting-started/first-query', 'getting-started/installation', 'getting-started/ai-agent-skills'],
       collapsed: false,
     },
     {
@@ -13,6 +13,7 @@ const sidebars: SidebarsConfig = {
       label: 'Guides',
       items: [
         'guides/authentication',
+        'guides/investigate-plugin',
         'guides/consumption-patterns',
         'guides/metadata-editing',
         'guides/plugin-packages',

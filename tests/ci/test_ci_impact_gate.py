@@ -327,7 +327,8 @@ def push_env(before, after, branch="develop"):
 
 def read_outputs(path):
     pairs = [line.split("=", 1) for line in path.read_text(encoding="utf-8").splitlines()]
-    assert [pair[0] for pair in pairs] == list(FULL_RUN)  # Each output is published exactly once.
+    keys = [pair[0] for pair in pairs]
+    assert keys in (list(FULL_RUN), [*FULL_RUN, "instructions_only"])
     return dict(pairs)
 
 
@@ -755,6 +756,32 @@ def test_a_push_to_main_is_always_full(monkeypatch, tmp_path):
     assert run_main(monkeypatch, tmp_path, repo, push_env(before, after, "main")) == FULL_RUN
 
 
+# The original #2257 diff edited the guide and added the Claude import.
+@pytest.mark.parametrize("changes, pilot", [
+    ({"AGENTS.md": "updated", "CLAUDE.md": "@AGENTS.md"}, True),
+    ({"AGENTS.md": "updated"}, True),
+    ({"CLAUDE.md": "@AGENTS.md"}, True),
+    ({"AGENTS.md": "updated", SOURCE: "edit"}, False),
+    ({"CLAUDE.md": "@AGENTS.md", "src/PPDS.Extension/src/new.ts": "edit"}, False),
+    ({"AGENTS.md": "updated", GATE: "pass"}, False),
+    ({"AGENTS.md": None, "CLAUDE.md": "moved"}, False),
+    ({"AGENTS.md": "updated", "unknown.file": "new"}, False),
+])
+def test_root_instruction_pilot(monkeypatch, tmp_path, changes, pilot):
+    repo, env = pull_request(tmp_path, changes, {**TRUSTED, "AGENTS.md": "base"})
+    result = run_main(monkeypatch, tmp_path, repo, env)
+    assert result == ({**FILTERED, "instructions_only": "true"} if pilot else FULL_RUN)
+    cli = subprocess.run([sys.executable, "-I", str(ROOT / GATE), "--instruction-pr"],
+                         cwd=repo, env={**os.environ, **env}, check=True, capture_output=True, text=True)
+    assert cli.stdout.strip() == ("instructions_only=true" if pilot else "")
+    if pilot:
+        before = env["BASE_SHA"]
+        git(repo, "reset", "-q", "--soft", before)
+        git(repo, "commit", "-qm", "squash")
+        fake_api(monkeypatch, green(before))
+        assert run_main(monkeypatch, tmp_path, repo, push_env(before, git(repo, "rev-parse", "HEAD"))) == FULL_RUN
+
+
 # --- The workflow step ---------------------------------------------------------------------------
 
 def steps(workflow):
@@ -773,6 +800,24 @@ def run_step(tmp_path, repo, env, raw=False):
         "FILTER_OUTCOME": "success", "FILTER_FLAGS": "code=false,extraction=false,python=true", **env})
     assert not (repo / "proposed-code-ran").exists()
     return output.read_text(encoding="utf-8") if raw else read_outputs(output)
+
+
+@pytest.mark.parametrize("changes, expected", [
+    ({"AGENTS.md": "rules", "CLAUDE.md": "@AGENTS.md"}, True),
+    ({"AGENTS.md": "rules", SOURCE: "code"}, False),
+    ({"AGENTS.md": "rules", CLASSIFIER: "bad source"}, False),
+])
+def test_codeql_workflow_step_uses_the_base_proof(tmp_path, changes, expected):
+    if not sys.platform.startswith("linux"):
+        pytest.skip("hosted CodeQL classifier uses Linux bash and GNU timeout")
+    repo, env = pull_request(tmp_path, changes)
+    workflow = yaml.safe_load((ROOT / ".github/workflows/codeql.yml").read_text(encoding="utf-8"))
+    step = workflow["jobs"]["instruction-pr"]["steps"][-1]
+    output = tmp_path / "codeql-output"
+    output.touch()
+    subprocess.run(["bash", "-e", "-c", step["run"]], cwd=repo, check=True,
+                   env={**os.environ, **env, "GITHUB_OUTPUT": str(output)})
+    assert output.read_text() == ("instructions_only=true\n" if expected else "")
 
 
 def test_the_step_publishes_the_decision_of_the_base_scripts(tmp_path):
@@ -837,6 +882,7 @@ ACCEPTED = {
     "full": "force_full=true\nskip_bulk=false\nfull_except_bulk=false\n",
     "filtered": "force_full=false\nskip_bulk=false\nfull_except_bulk=false\n",
     "reduced": VALID, "except-bulk": EXCEPT,
+    "instruction-only": "force_full=false\nskip_bulk=false\nfull_except_bulk=false\ninstructions_only=true\n",
 }
 # A base from before full_except_bulk writes only the first two lines, so its first run is full.
 LEGACY = {
@@ -859,6 +905,7 @@ def test_the_step_publishes_each_exact_result(tmp_path, text):
 @pytest.mark.parametrize("text, code", [
     ("", 0), ("skip_bulk=true\n", 0), ("force_full=false\n", 0), ("force_full=true\nskip_bulk=true\n", 0),
     (VALID.replace("true", "True"), 0), (VALID.replace("\n", "\r\n"), 0), (VALID.rstrip("\n"), 0),
+    (VALID + "instructions_only=true\n", 0),
     (VALID + "\n", 0), (VALID + "extra=1\n", 0), (VALID + VALID, 0), (VALID, 1),
     # full_except_bulk=true only with force_full=true and skip_bulk=false, in this order, once
     ("force_full=true\nskip_bulk=true\nfull_except_bulk=true\n", 0),
@@ -915,12 +962,15 @@ def test_the_changes_job_classifies_with_read_only_permissions(workflow):
 def test_only_an_explicit_result_can_leave_work_out():
     forced = "steps.impact.outputs.force_full != 'false' && 'true' || "
     assert WORKFLOWS["build"]["jobs"]["changes"]["outputs"] == {
-        name: "${{ " + forced + f"steps.filter.outputs.{name}" + " }}" for name in ("code", "extension")}
+        **{name: "${{ " + forced + f"steps.filter.outputs.{name}" + " }}" for name in ("code", "extension")},
+        "instructions_only": "${{ steps.impact.outputs.instructions_only == 'true' }}",
+    }
     manual = "github.event_name == 'workflow_dispatch' && "
     assert WORKFLOWS["test"]["jobs"]["changes"]["outputs"] == {
         "code": "${{ " + manual + "'false' || " + forced + "steps.filter.outputs.code }}",
         "extraction": "${{ " + manual + "'true' || " + forced + "steps.filter.outputs.extraction }}",
-        "python": "true",  # Every run needs the Python suite; only its bulk tests can be left out.
+        "python": "${{ steps.impact.outputs.instructions_only != 'true' }}",
+        "instructions_only": "${{ steps.impact.outputs.instructions_only == 'true' }}",
         # full_except_bulk=true comes only with force_full=true, which selects every other suite.
         "skip_bulk": "${{ steps.impact.outputs.force_full == 'false' && steps.impact.outputs.skip_bulk == 'true'"
                      " || steps.impact.outputs.force_full == 'true' && steps.impact.outputs.full_except_bulk == 'true' }}",
