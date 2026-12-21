@@ -14,7 +14,7 @@ SQL run through PPDS can return rows the statement did not ask for, and an UPDAT
 
 A November 2026 audit compared 436 SELECT statements against Dataverse. 129 returned wrong rows, values, order or columns without an error, and 7 crashed.
 
-This applies to `ppds query sql`, `ppds query history execute`, the terminal UI, Data Explorer and notebooks in VS Code, and the `ppds_query_sql` MCP tool.
+This applies to `ppds query sql`, `ppds query history execute`, the terminal UI, Data Explorer and notebooks in VS Code, and the `ppds_query_sql` MCP tool, which runs only SELECT.
 
 ## Statements known to be affected
 
@@ -22,10 +22,10 @@ This applies to `ppds query sql`, `ppds query history execute`, the terminal UI,
 - `<>`, `!=`, `NOT IN` and `NOT LIKE`, which also match rows where the column is NULL
 - `NOT IN (subquery)`, which can return every row
 - A WHERE condition on an expression, a variable, or a column of a joined table
-- `UPDATE TOP (n)` and `DELETE TOP (n)`, which change every row the WHERE selects
+- `UPDATE TOP (n)` and `DELETE TOP (n)`, which ignore the limit and can change every row the WHERE selects
 - `INSERT ... SELECT ... WHERE`, which ignores the WHERE
 - `MERGE`, which reports inserts that were not made
-- The `BYPASS_PLUGINS` and `BYPASS_FLOWS` hints, which are reported as applied but are not
+- The `BYPASS_PLUGINS` and `BYPASS_FLOWS` hints, which are reported as applied but are not applied to writes
 
 The full list is in [#1608](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1608) and [#1610](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1610).
 
