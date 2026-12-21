@@ -203,9 +203,10 @@ public class WebResourceServiceTests
     }
 
     [Fact]
-    public async Task GetContentAsync_ReturnsNull_WhenNoContent()
+    public async Task GetContentAsync_TextResourceWithoutContent_IsServiceUnavailable_NotEmptyOrMissing()
     {
-        // Arrange
+        // #2084 changes this contract: an existing text resource whose reply lacks the requested content used to
+        // come back with Content == null, which callers showed as empty or reported as not found.
         var id = Guid.NewGuid();
 
         var entity = new Entity(WebResource.EntityLogicalName, id);
@@ -219,12 +220,50 @@ public class WebResourceServiceTests
 
         var service = CreateService();
 
-        // Act
-        var result = await service.GetContentAsync(id, published: true);
+        var act = () => service.GetContentAsync(id, published: true);
 
-        // Assert
+        var error = await act.Should().ThrowAsync<PpdsException>();
+        error.Which.ErrorCode.Should().Be(ErrorCodes.External.ServiceUnavailable);
+        error.Which.UserMessage.Should().NotContain(id.ToString());
+    }
+
+    [Fact]
+    public async Task GetContentAsync_EmptyBase64_IsEmptyText()
+    {
+        var id = Guid.NewGuid();
+        var entity = new Entity(WebResource.EntityLogicalName, id);
+        entity[WebResource.Fields.Content] = "";
+        entity[WebResource.Fields.Name] = "new_empty.js";
+        entity[WebResource.Fields.WebResourceType] = new OptionSetValue(3);
+
+        _client
+            .Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection(new List<Entity> { entity }));
+
+        var result = await CreateService().GetContentAsync(id, published: true);
+
         result.Should().NotBeNull();
-        result!.Content.Should().BeNull();
+        result!.Content.Should().Be(string.Empty);
+    }
+
+    [Fact]
+    public async Task GetContentAsync_BinaryResourceWithoutContent_KeepsItsMetadata()
+    {
+        var id = Guid.NewGuid();
+        var entity = new Entity(WebResource.EntityLogicalName, id);
+        entity[WebResource.Fields.Name] = "new_logo.png";
+        entity[WebResource.Fields.WebResourceType] = new OptionSetValue(5);
+
+        _client
+            .Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection(new List<Entity> { entity }));
+
+        var result = await CreateService().GetContentAsync(id, published: true);
+
+        result.Should().NotBeNull();
+        result!.Name.Should().Be("new_logo.png");
+        result.WebResourceType.Should().Be(5);
+        result.Content.Should().BeNull();
     }
 
     #endregion
@@ -294,8 +333,9 @@ public class WebResourceServiceTests
         var act = () => service.UpdateContentAsync(id, "some content");
 
         // Assert
-        await act.Should().ThrowAsync<InvalidOperationException>()
-            .WithMessage("*cannot be edited*");
+        (await act.Should().ThrowAsync<PpdsException>()
+            .WithMessage("*cannot be edited*"))
+            .Which.ErrorCode.Should().Be(ErrorCodes.WebResource.NotEditable);
     }
 
     [Fact]
