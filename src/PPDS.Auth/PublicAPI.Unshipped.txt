@@ -28,3 +28,15 @@ PPDS.Auth.Profiles.ProfileStoreLockException
 override PPDS.Auth.Profiles.ProfileStoreLockException.ErrorCode.get -> string!
 const PPDS.Auth.Profiles.ProfileStoreLockException.Code = "Profile.Locked" -> string!
 PPDS.Auth.Profiles.ProfileStore.UpdateProfileAsync(PPDS.Auth.Profiles.AuthProfile! expected, System.Action<PPDS.Auth.Profiles.AuthProfile!>! updateAction, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
+PPDS.Auth.Profiles.DurableProfileStore
+PPDS.Auth.Profiles.DurableProfileStore.DurableProfileStore(string! destinationPath) -> void
+PPDS.Auth.Profiles.DurableProfileStore.ImportAsync(string! legacyPath, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
+PPDS.Auth.Profiles.DurableProfileStore.InitializeAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+PPDS.Auth.Profiles.DurableProfileStore.LoadAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Auth.Profiles.ProfileStoreSnapshot!>!
+PPDS.Auth.Profiles.DurableProfileStore.SaveAsync(PPDS.Auth.Profiles.ProfileStoreSnapshot! snapshot, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+PPDS.Auth.Profiles.ProfileStoreSnapshot
+PPDS.Auth.Profiles.ProfileStoreSnapshot.ActiveProfileId.get -> System.Guid?
+PPDS.Auth.Profiles.ProfileStoreSnapshot.ActiveProfileId.set -> void
+PPDS.Auth.Profiles.ProfileStoreSnapshot.Add(PPDS.Auth.Profiles.AuthProfile! metadata) -> System.Guid
+PPDS.Auth.Profiles.ProfileStoreSnapshot.Profiles.get -> System.Collections.Generic.IReadOnlyDictionary<System.Guid, PPDS.Auth.Profiles.AuthProfile!>!
+PPDS.Auth.Profiles.ProfileStoreSnapshot.Remove(System.Guid profileId) -> bool

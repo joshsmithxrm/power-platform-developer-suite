@@ -83,7 +83,7 @@ public sealed class ProfileStore : IDisposable
     /// </summary>
     public const int CurrentVersion = 2;
 
-    private static readonly JsonSerializerOptions JsonOptions = new()
+    internal static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
@@ -716,7 +716,7 @@ public sealed class ProfileStore : IDisposable
     /// What makes valid JSON unsafe to read as profiles of any version, or null. Reading it would keep only one of two
     /// fields with the same name, and text with a broken escape has no value at all.
     /// </summary>
-    private static JsonException? FindFault(JsonElement root)
+    internal static JsonException? FindFault(JsonElement root)
     {
         try
         {
@@ -1189,7 +1189,7 @@ public sealed class ProfileStore : IDisposable
         return result;
     }
 
-    private JsonNode? MergeProfile(JsonObject? baseline, JsonObject? mine, JsonObject? theirs)
+    internal JsonNode? MergeProfile(JsonObject? baseline, JsonObject? mine, JsonObject? theirs)
     {
         if (baseline == null)
             return mine ?? theirs; // added on one side (an add on both under one index was renumbered before)
@@ -1241,7 +1241,7 @@ public sealed class ProfileStore : IDisposable
     /// (apart from the cached account fields) that both have set differs. A field one side has not filled in yet (a
     /// sign-in fills in the user name, for example) does not make them different.
     /// </summary>
-    private static bool SameProfile(JsonObject first, JsonObject second)
+    internal static bool SameProfile(JsonObject first, JsonObject second)
     {
         if (!JsonNode.DeepEquals(first["createdAt"], second["createdAt"]))
             return false;
@@ -1381,7 +1381,7 @@ public sealed class ProfileStore : IDisposable
     /// the lock, the read and the write. Deleting still works on <see cref="FilePath"/>, so it only removes the link. A
     /// link that cannot be followed throws, because another path would mean another lock or a replaced link.
     /// </summary>
-    private string ResolveTarget()
+    internal string ResolveTarget()
     {
         if (!Directory.Exists(DirectoryOf(_filePath)))
             return _filePath;
@@ -1480,14 +1480,14 @@ public sealed class ProfileStore : IDisposable
     /// (5 ms doubling to 25 ms), so a process that saved without pause could keep another waiting; PPDS processes save
     /// once per user action.
     /// </summary>
-    private async Task<FileStream> AcquireFileLockAsync(string target, CancellationToken cancellationToken)
+    internal async Task<FileStream> AcquireFileLockAsync(string target, CancellationToken cancellationToken, bool readExisting = false)
     {
         var started = Stopwatch.StartNew();
         var delay = TimeSpan.FromMilliseconds(5);
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var stream = TryOpenFileLock(target + ".lock", started, out var timedOut);
+            var stream = TryOpenFileLock(target + ".lock", started, out var timedOut, readExisting);
             if (stream != null)
                 return stream;
             if (timedOut != null)
@@ -1514,12 +1514,13 @@ public sealed class ProfileStore : IDisposable
         }
     }
 
-    private FileStream? TryOpenFileLock(string lockPath, Stopwatch started, out ProfileStoreLockException? timedOut)
+    private FileStream? TryOpenFileLock(string lockPath, Stopwatch started, out ProfileStoreLockException? timedOut, bool readExisting = false)
     {
         timedOut = null;
-        Directory.CreateDirectory(DirectoryOf(lockPath));
+        if (!readExisting) Directory.CreateDirectory(DirectoryOf(lockPath));
         try
         {
+            if (readExisting) return new FileStream(lockPath, FileMode.Open, FileAccess.Read, FileShare.Read);
             return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None,
                 bufferSize: 1, FileOptions.None);
         }
@@ -1540,7 +1541,7 @@ public sealed class ProfileStore : IDisposable
         }
     }
 
-    private async Task WriteAsync(string text, string target, CancellationToken cancellationToken)
+    internal async Task WriteAsync(string text, string target, CancellationToken cancellationToken)
     {
         var temp = WriteTemporaryFile(text, target);
         try
@@ -1575,18 +1576,19 @@ public sealed class ProfileStore : IDisposable
     /// and macOS it is created with the target's permissions (never wider), so the content is never readable by more
     /// users than the target allows. A temporary file the write fails part-way through is removed.
     /// </summary>
-    private static string WriteTemporaryFile(string text, string target)
+    internal static string WriteTemporaryFile(string text, string target, UnixFileMode? maximumMode = null)
     {
         var directory = DirectoryOf(target);
         Directory.CreateDirectory(directory);
         var temp = Path.Combine(directory, $".{Path.GetFileName(target)}.{Guid.NewGuid():N}.tmp");
 
-        UnixFileMode? targetMode = null;
+        UnixFileMode? targetMode = maximumMode;
         if (!OperatingSystem.IsWindows() && File.Exists(target))
         {
             try
             {
-                targetMode = File.GetUnixFileMode(target);
+                var existingMode = File.GetUnixFileMode(target);
+                targetMode = maximumMode is { } limit ? existingMode & limit : existingMode;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -1639,7 +1641,7 @@ public sealed class ProfileStore : IDisposable
         }
     }
 
-    private static void DeleteQuietly(string path)
+    internal static void DeleteQuietly(string path)
     {
         try
         {
