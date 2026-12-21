@@ -60,7 +60,8 @@ public class BulkOperationExecutorErrorIndexTests
 
         result.TotalCount.Should().Be(RecordCount);
         result.SuccessCount.Should().Be(RecordCount - BatchSize);
-        result.FailureCount.Should().Be(0);
+        result.FailureCount.Should().Be(BatchSize, "CSV loading and DML use this count to detect unsuccessful writes");
+        (result.SuccessCount + result.FailureCount).Should().Be(RecordCount);
         result.Errors.Should().HaveCount(BatchSize).And.OnlyContain(error => error.IsUnconfirmed);
         result.Errors.Select(error => error.Index).Should().Equal(2, 3);
         result.Errors.Select(error => error.RecordId).Should().Equal(IdFor(2), IdFor(3));

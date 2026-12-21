@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Text.Json.Serialization;
 
 namespace PPDS.Dataverse.BulkOperations
@@ -16,7 +15,7 @@ namespace PPDS.Dataverse.BulkOperations
         public int SuccessCount { get; init; }
 
         /// <summary>
-        /// Gets the number of confirmed failed operations. Unconfirmed writes are reported separately in Errors.
+        /// Gets the number of unsuccessful operations, including writes marked unconfirmed in Errors.
         /// </summary>
         public int FailureCount { get; init; }
 
@@ -33,15 +32,12 @@ namespace PPDS.Dataverse.BulkOperations
         /// <summary>
         /// Gets a value indicating whether all operations succeeded.
         /// </summary>
-        public bool IsSuccess => FailureCount == 0 && InterruptedCount == 0;
-
-        // Keep missing responses distinct from definite failures when combining batches.
-        private int InterruptedCount => Errors.Count(error => error.IsUnconfirmed);
+        public bool IsSuccess => FailureCount == 0;
 
         /// <summary>
         /// Gets the total number of operations attempted, including unconfirmed entity writes.
         /// </summary>
-        public int TotalCount => SuccessCount + FailureCount + InterruptedCount;
+        public int TotalCount => SuccessCount + FailureCount;
 
         /// <summary>
         /// Gets the IDs of successfully created records from CreateMultiple operations.

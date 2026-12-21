@@ -9,6 +9,7 @@ using PPDS.Dataverse.Client;
 using PPDS.Migration.Analysis;
 using PPDS.Migration.Formats;
 using PPDS.Migration.Import;
+using PPDS.Migration.Import.Handlers;
 using PPDS.Migration.Models;
 using PPDS.Migration.Progress;
 using PPDS.Tests.Shared;
@@ -971,12 +972,52 @@ public class ImportErrorPatternTests : IDisposable
         writes.MarkWritten(Entity, records, new BulkOperationResult
         {
             SuccessCount = 1,
+            FailureCount = 1,
             Errors = new[] { new BulkOperationError { Index = 1, RecordId = records[1].Id, IsUnconfirmed = true } }
         });
 
         writes.Contains(Entity, records[0].Id).Should().BeTrue();
         writes.Contains(Entity, records[1].Id).Should().BeFalse();
         writes.IsUnknown(Entity, records[1].Id).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Console_UsesConfirmedImportsWhenSystemUserIsFilteredAndAnotherWriteTimesOut()
+    {
+        var users = new[]
+        {
+            new Entity("systemuser", Guid.NewGuid()) { ["fullname"] = "SYSTEM" },
+            new Entity("systemuser", Guid.NewGuid()) { ["fullname"] = "Test User" }
+        };
+        var plan = new ExecutionPlan
+        {
+            Tiers = new List<ImportTier> { new() { TierNumber = 0, Entities = new List<string> { "systemuser" } } },
+            DeferredFields = new Dictionary<string, IReadOnlyList<string>>()
+        };
+        var fake = new FakeBulkDataverse { BeforeAnswer = (_, _) => throw new TimeoutException("Response lost") };
+        var options = new ImportOptions
+        {
+            Mode = ImportMode.Update,
+            UseBulkApis = false,
+            ContinueOnError = true,
+            RespectDisablePluginsSetting = false
+        };
+        var original = Console.Error;
+        using var captured = new StringWriter();
+        try
+        {
+            Console.SetError(captured);
+            var result = await CreateImporter(fake, new SystemUserHandler()).ImportAsync(
+                MultiEntityData(users), plan, options, new ConsoleProgressReporter());
+            result.RecordsImported.Should().Be(0);
+            result.Errors.Should().ContainSingle().Which.RecordId.Should().Be(users[1].Id);
+        }
+        finally
+        {
+            Console.SetError(original);
+        }
+        captured.ToString().Should().Contain("Source: 2 | Imported: 0").And.Contain("1 write(s) unconfirmed");
+        fake.Requests.Should().ContainSingle();
     }
 
     private static MigrationData MultiEntityData(params IReadOnlyList<Entity>[] groups) => new()
@@ -1078,7 +1119,7 @@ public class ImportErrorPatternTests : IDisposable
         DeferredFields = new Dictionary<string, IReadOnlyList<string>>()
     };
 
-    private static TieredImporter CreateImporter(FakeBulkDataverse fake)
+    private static TieredImporter CreateImporter(FakeBulkDataverse fake, params IRecordFilter[] filters)
     {
         var executor = fake.CreateExecutor();
         var prober = new BulkOperationProber(executor);
@@ -1107,6 +1148,7 @@ public class ImportErrorPatternTests : IDisposable
             new DeferredFieldProcessor(fake.Pool.Object, prober),
             new RelationshipProcessor(fake.Pool.Object),
             prober,
+            recordFilters: filters,
             migrationOptions: null,
             pluginStepManager: new Mock<IPluginStepManager>().Object,
             logger: null);

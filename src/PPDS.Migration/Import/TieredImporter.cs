@@ -792,6 +792,7 @@ namespace PPDS.Migration.Import
             {
                 Success = result.Success,
                 SourceRecordCount = sourceRecordCount,
+                RecordsImported = result.RecordsImported,
                 RecordsProcessed = result.RecordsImported + result.RecordsUpdated + totalFailureCount
                     + relationshipResult.SuccessCount + result.Errors.Count(error => error.IsUnconfirmed),
                 SuccessCount = result.RecordsImported + result.RecordsUpdated + relationshipResult.SuccessCount,
@@ -1122,7 +1123,7 @@ namespace PPDS.Migration.Import
 
             result.RecordCount = bulkResult.TotalCount;
             result.SuccessCount = bulkResult.SuccessCount;
-            result.FailureCount = bulkResult.FailureCount;
+            result.FailureCount = ConfirmedFailures(bulkResult);
             result.CreatedCount = bulkResult.CreatedCount;
             result.UpdatedCount = bulkResult.UpdatedCount;
             if (result.Errors.Count == 0 && bulkResult.Errors.Count > 0)
@@ -1132,12 +1133,17 @@ namespace PPDS.Migration.Import
             result.Success = bulkResult.FailureCount == 0 && bulkResult.SuccessCount == preparedRecords.Count;
         }
 
+        // The shared SDK counts all unsuccessful operations. Only migration separates
+        // confirmed row failures from writes that still require target verification.
+        private static int ConfirmedFailures(BulkOperationResult result) =>
+            result.FailureCount - result.Errors.Count(error => error.IsUnconfirmed);
+
         private static void PreserveProbe(
             EntityImportResult result, ImportMode mode, BulkOperationResult probe, int inputIndex = 0)
         {
             result.RecordCount += probe.TotalCount;
             result.SuccessCount += probe.SuccessCount;
-            result.FailureCount += probe.FailureCount;
+            result.FailureCount += ConfirmedFailures(probe);
             if (probe.Errors.Count > 0)
             {
                 var errors = WriteErrors(result.EntityLogicalName, mode, probe.Errors);
@@ -1258,7 +1264,7 @@ namespace PPDS.Migration.Import
                     // at their original input positions, leaving the interrupted request unclassified.
                     if (errors.Count > 0)
                     {
-                        result.FailureCount += failureCount;
+                        result.FailureCount += errors.Count(error => !error.IsUnconfirmed);
                         result.Errors = result.Errors.Concat(errors.Select(error => WriteError(
                             entityName, effectiveMode, error, inputIndex: inputIndices?[error.Index]))).ToArray();
                     }
@@ -1289,7 +1295,7 @@ namespace PPDS.Migration.Import
                             entityName, effectiveMode, error, inputIndex: inputIndices?[i]));
                     }
 
-                    if (!unconfirmed) failureCount++;
+                    failureCount++;
                     errors.Add(error);
                 }
             }
@@ -1410,7 +1416,7 @@ namespace PPDS.Migration.Import
                 // already updated it in flight, so adding here would count the same rows twice.
                 result.RecordCount = totalAttempted;
                 result.SuccessCount = totalSuccess;
-                result.FailureCount = totalFailure;
+                result.FailureCount += ConfirmedFailures(groupResult);
                 result.CreatedCount = totalCreated;
                 result.UpdatedCount = totalUpdated;
                 if (groupResult.Errors.Count > 0)

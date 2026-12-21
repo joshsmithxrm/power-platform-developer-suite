@@ -929,6 +929,8 @@ namespace PPDS.Dataverse.BulkOperations
                     // Preserve input positions through the usual per-batch remapping.
                     return new BulkOperationResult
                     {
+                        // Existing SDK consumers rely on FailureCount to detect unsuccessful operations.
+                        FailureCount = interrupted.Count,
                         Errors = interrupted.Select((record, index) => new BulkOperationError
                         {
                             Index = index,
@@ -1667,7 +1669,7 @@ namespace PPDS.Dataverse.BulkOperations
             return new BulkOperationResult
             {
                 SuccessCount = successCount,
-                FailureCount = allErrors.Count(error => !error.IsUnconfirmed),
+                FailureCount = allErrors.Count,
                 Errors = allErrors,
                 Duration = TimeSpan.Zero,
                 CreatedIds = allCreatedIds.Count > 0 ? allCreatedIds : null,

@@ -208,7 +208,8 @@ namespace PPDS.Migration.Progress
                 var entityFailureCount = result.FailureCount
                     - result.RelationshipsFailed.GetValueOrDefault()
                     - result.UnresolvedLookupFailures.GetValueOrDefault();
-                var importedCount = result.SourceRecordCount.Value - entityFailureCount - skippedCount - unconfirmed;
+                var importedCount = result.RecordsImported
+                    ?? (result.SourceRecordCount.Value - entityFailureCount - skippedCount - unconfirmed);
                 var skippedPart = skippedCount > 0 ? $" | Skipped (table marked skip): {skippedCount:N0}" : "";
                 Console.Error.WriteLine($"        Source: {result.SourceRecordCount.Value:N0} | Imported: {importedCount:N0}{skippedPart} | Failed: {entityFailureCount:N0}");
             }

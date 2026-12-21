@@ -20,6 +20,9 @@ namespace PPDS.Migration.Progress
         /// </summary>
         public int? SourceRecordCount { get; set; }
 
+        // Source totals include filtered rows, and SuccessCount also includes later phases.
+        internal int? RecordsImported { get; set; }
+
         /// <summary>
         /// Gets or sets the total records processed.
         /// </summary>
