@@ -50,6 +50,16 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
         await AssertBindingAsync(provider, B, AppQ);
     }
 
+    [Fact]
+    public async Task SingleActiveProfile_UnattendedVariablesBindTheOtherEnvironment()
+    {
+        await SaveProfilesAsync();
+        SetAmbient(AppQ, B);
+
+        await using var provider = await ProfileServiceFactory.CreateFromProfileAsync(null, null);
+        await AssertBindingAsync(provider, B, AppQ);
+    }
+
     [Theory]
     [InlineData("p", B, AppP, "PPDS_ENVIRONMENT_URL", "--environment")]
     [InlineData("p,q", A, AppP, "PPDS_CLIENT_ID", "--profile")]
@@ -274,7 +284,7 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
         Assert.Equal(EnvironmentConfirmationErrorCodes.TargetMismatch, error.ErrorCode);
     }
 
-    private static async Task SaveProfilesAsync(string secondUrl)
+    private static async Task SaveProfilesAsync(string? secondUrl = null)
     {
         var collection = new ProfileCollection();
         void Add(string name, int index, string app, string url) =>
@@ -285,7 +295,8 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
             }, setAsActive: index == 1);
 
         Add("p", 1, AppP, A);
-        Add("q", 2, AppQ, secondUrl);
+        if (secondUrl != null)
+            Add("q", 2, AppQ, secondUrl);
         using var store = new ProfileStore();
         await store.SaveAsync(collection);
     }

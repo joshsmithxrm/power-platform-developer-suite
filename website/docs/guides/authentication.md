@@ -184,10 +184,9 @@ Azure portal and Power Platform admin center:
 
 ## Environment variable auth (CI/CD)
 
-For CI/CD, setting environment variables is cleaner than passing secrets on
-the command line (where they end up in shell history and logs). When all four
-required variables are set, PPDS auto-authenticates without reading any stored
-profile.
+Starting with CLI 2.0.0, set all four required variables and omit `--profile`
+to connect with the supplied credentials and URL. This works without a profile
+file and takes precedence over a saved active profile.
 
 | Variable                | Required | Description                        |
 |-------------------------|----------|------------------------------------|
@@ -197,9 +196,11 @@ profile.
 | `PPDS_ENVIRONMENT_URL`  | Yes      | Full Dataverse URL (`https://…`).  |
 | `PPDS_CLOUD`            | No       | `Public` (default), `UsGov`, `UsGovHigh`, `UsGovDod`, `China`. |
 
-All four required variables must be set together. Setting only one, two, or
-three produces an error rather than falling back to a stored profile — this
-prevents surprising behavior in CI.
+Setting only one to three required variables is an error. With all four set,
+an explicit `--profile` must use client-secret auth with the same application,
+tenant and cloud. Its saved target must match `PPDS_ENVIRONMENT_URL` unless
+you override it with `--environment`. If supplied, `--environment` must be
+the matching full URL. The CLI refuses conflicts before connecting.
 
 ```yaml
 # GitHub Actions
