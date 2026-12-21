@@ -44,9 +44,9 @@ the candidate before release. Static checks alone cannot establish this.
    here and never hand-edit generated pages. Preview guides, release notes,
    generated references and their provenance together. Check deep links,
    old section targets and redirects. For 2.0 verify reference against the
-   published binaries before deploying. The [legacy release workflow](../.github/workflows/docs-release.yml)
-   would write to the old site repository. Replace its publication path
-   before using a unified release tag. See the [runbook](runbooks/docs-release.md).
+   published binaries before deploying. The revised docs workflow only produces
+   preview artifacts. Hold unified tags until product publication is approved.
+   See the [runbook](runbooks/docs-release.md).
 3. For Skills, refresh captures and generated tables against published CLI
    and MCP versions. Verify a fresh install and upgrade from the previous
    marketplace and clone layouts to the product distribution. Document any

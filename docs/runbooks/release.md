@@ -490,43 +490,12 @@ reviewed version map and wait for verification between waves.
 
 #### Unified v* Tag (minor/stable releases only)
 
-**Hold unified tags.** The current `docs-release.yml` would write to the
-frozen site repository. Do not push a unified tag or dispatch a write-enabled
-docs release until the product-owned publishing path replaces that workflow.
-Per-package tags retain their independent release rules. See the
-[product distribution checklist](../CROSS-REPO.md#distribution-and-rollback).
-
-The following table records the historical behavior for reference.
-
-| Release type | Unified tag? | Example | Effect |
-|---|---|---|---|
-| Minor (coordinated) | **Yes**, `vX.Y.0` | `v1.1.0` | `docs-release.yml` regenerates reference docs and opens the ppds-docs PR |
-| Stable (coordinated) | **Yes**, `vX.Y.0` | `v1.0.0` | Same as minor |
-| Prerelease (coordinated) | **Skip**, or the maintainer dispatches a dry run | none | Pushing `v*-beta.N` runs the **real** `docs-release.yml` and opens a ppds-docs PR. For a preview the maintainer runs `gh workflow run docs-release.yml --ref <reviewed-ref> -f dry_run=true`. |
-| Patch | **No** | none | Per-package tags only; see below for a coordinated patch |
-
-How the unified tag relates to the per-package tags is in the
-[Release model](../RELEASE.md#release-model-tags-channels-and-lineage). What the
-docs workflow does next, and the order in which to
-review and merge its ppds-docs PR and its API-baseline rollover PR, is in
-[docs/runbooks/docs-release.md](docs-release.md).
-
-**Docs for a coordinated patch.** Per-product tags such as `Cli-v*` and
-`Extension-v*` do not trigger `docs-release.yml`, which listens only for `v*`
-tags and manual dispatch. Do not invent a unified version tag to trigger docs.
-After the release/docs approval, the preparer picks a co-located product tag whose
-peeled commit equals the reviewed release commit and prepares a dry-run dispatch
-against it. **Maintainer runs:**
-
-```bash
-gh workflow run docs-release.yml --ref <reviewed-product-release-tag> -f dry_run=true
-```
-
-Review the generated artifacts and stop there. The historical `dry_run=false`
-dispatch would open paired docs and API-rollover PRs. It is on hold. Check
-the rollover plan independently and recapture skills in the product repository
-against the final CLI/MCP versions. A successful product publish does not
-by itself mean the docs or skills were refreshed.
+**Hold unified tags.** Do not push a coordinated tag such as `v1.1.0` until
+product publishing is approved. Per-package release rules still apply.
+The revised `docs-release.yml` runs only by manual dispatch. Older refs may
+still write to the frozen site repository. Follow the [preview and baseline
+review](docs-release.md) for coordinated releases and patches. Recapture skills
+against the final CLI/MCP versions independently.
 
 ### 9. Monitor CI Workflow Runs
 
@@ -546,11 +515,8 @@ Expected sequence (timings are estimates; advance only after verification):
    must finish and verify before the next wave.
 3. `extension-publish.yml` runs on the `Extension-v*` tag push, about 10-15
    minutes, with the channel inferred from the minor version.
-4. The historical `docs-release.yml` runs on the unified `v*` tag. Keep this
-   trigger on hold. It would open a generated-reference PR in ppds-docs
-   and a core API-baseline rollover PR if baseline files change. Verify
-   the rollover or verified no-op in the replacement product release process.
-   See [docs-release.md](docs-release.md) before any release activity.
+4. Verify the separate [docs preview and product baseline review](docs-release.md)
+   or documented baseline no-op. Component publication does not refresh docs.
 
 Let `release-cli.yml` own the CLI GitHub release: no one pre-creates a draft or
 uses auto-generated notes. Its draft, resume and asset rules are in
