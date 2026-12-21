@@ -24,7 +24,27 @@ def failures(needs: dict) -> list[str]:
             errors.append(f"{job}: required suite did not succeed ({result})")
         elif selected == "false" and result not in ("skipped", "success"):
             errors.append(f"{job}: unexpected result for an unneeded suite ({result})")
-    return errors
+    return errors + python_errors(outputs, needs.get("python-tests", {}))
+
+
+def python_errors(outputs: dict, python: dict) -> list[str]:
+    """Every run selects the Python suite, which must prove that it ran exactly what was selected, not
+    only that it is green. Only its bulk tests can be left out."""
+    if outputs.get("python") != "true":
+        return [f"python-tests: every run needs this suite, but it is not selected ({outputs.get('python')!r})"]
+    skip_bulk = outputs.get("skip_bulk")
+    if skip_bulk not in ("true", "false"):
+        return [f"python-tests: missing or invalid bulk selection ({skip_bulk!r})"]
+    except_bulk = outputs.get("full_except_bulk")
+    if except_bulk not in ("true", "false"):
+        return [f"python-tests: missing or invalid full_except_bulk ({except_bulk!r})"]
+    # Leaving out only the bulk tests needs every other suite of a full run.
+    if except_bulk == "true" and (skip_bulk, outputs.get("code"), outputs.get("extraction")) != ("true",) * 3:
+        return ["python-tests: full_except_bulk without the bulk selection and every other suite"]
+    expected = "reduced" if skip_bulk == "true" else "full"
+    evidence = (python.get("outputs") or {}).get("evidence")
+    return [] if evidence == expected else [
+        f"python-tests: completion evidence is {evidence!r}, expected {expected!r}"]
 
 
 def main() -> int:

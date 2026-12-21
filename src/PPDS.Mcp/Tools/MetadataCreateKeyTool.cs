@@ -32,6 +32,7 @@ public sealed class MetadataCreateKeyTool : McpToolBase
     /// <param name="displayName">The display name of the key.</param>
     /// <param name="attributesJson">Comma-separated column logical names or JSON array of strings (e.g., 'col1,col2' or '["col1","col2"]').</param>
     /// <param name="dryRun">If true, validates the request without persisting changes.</param>
+    /// <param name="confirmEnvironment">URL of the session's environment, acknowledging a protected target (#1720).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Result containing the schema name of the created key.</returns>
     [McpServerTool(Name = "ppds_metadata_create_key")]
@@ -43,6 +44,7 @@ public sealed class MetadataCreateKeyTool : McpToolBase
         [Description("Display name of the key.")] string displayName,
         [Description("Comma-separated column logical names or JSON array of strings (e.g., 'col1,col2' or '[\"col1\",\"col2\"]').")] string attributesJson,
         [Description("If true, validates without persisting changes.")] bool dryRun = false,
+        [Description(ConfirmEnvironmentDescription)] string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         try
@@ -84,6 +86,8 @@ public sealed class MetadataCreateKeyTool : McpToolBase
                     "At least one key attribute must be specified.",
                     nameof(attributesJson));
             }
+
+            await ConfirmEnvironmentAsync(serviceProvider, "ppds_metadata_create_key", confirmEnvironment, dryRun, cancellationToken).ConfigureAwait(false);
 
             var service = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
