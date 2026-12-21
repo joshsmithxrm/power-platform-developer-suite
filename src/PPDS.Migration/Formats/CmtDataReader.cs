@@ -288,6 +288,12 @@ namespace PPDS.Migration.Formats
                     f.LogicalName.Equals(fieldName, StringComparison.OrdinalIgnoreCase));
 
                 var columnType = fieldType ?? schemaField?.Type;
+                // Use the same inferred type for parsing and for redacted error messages.
+                if (string.IsNullOrEmpty(columnType) && fieldElement.Attribute("lookupentity") != null)
+                {
+                    columnType = "lookup";
+                }
+
                 object? parsedValue;
                 try
                 {
@@ -317,12 +323,6 @@ namespace PPDS.Migration.Formats
             if (string.IsNullOrEmpty(value))
             {
                 return null;
-            }
-
-            // Infer lookup type from lookupentity attribute when type is missing
-            if (string.IsNullOrEmpty(type) && element.Attribute("lookupentity") != null)
-            {
-                type = "lookup";
             }
 
             type = type?.ToLowerInvariant();

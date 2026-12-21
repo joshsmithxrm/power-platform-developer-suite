@@ -271,6 +271,22 @@ public class CmtDataReaderValueFormatTests
     // without a word before; each now refuses the archive without repeating the id.
     // ---------------------------------------------------------------------------------------------
 
+    [Fact]
+    public async Task InferredLookup_WithoutSchemaField_RefusesMalformedIdWithoutEchoingIt()
+    {
+        const string id = "33333333333333333333333333333333";
+        using var stream = CreateRawArchive(
+            @"<entities><entity name=""test"" displayname=""Test""><fields /></entity></entities>",
+            $@"<entities><entity name=""test""><records><record id=""{RecordId1}""><field name=""parentid"" lookupentity=""account"">{id}</field></record></records></entity></entities>");
+
+        var act = async () => await NewReader().ReadAsync(stream);
+
+        var ex = (await act.Should().ThrowAsync<ArchiveValueFormatException>()).Which;
+        ex.Message.Should().NotContain(id).And.NotContain(RecordId1).And.Contain("8-4-4-4-12").And.Contain("lookupentity");
+        ex.ColumnType.Should().Be("lookup");
+        ex.FieldName.Should().Be("parentid");
+    }
+
     public static IEnumerable<object[]> RefusedLookups()
     {
         var badIds = new[] { "zzz", "33333333333333333333333333333333", "(33333333-3333-3333-3333-333333333333)", " 33333333-3333-3333-3333-333333333333" };
