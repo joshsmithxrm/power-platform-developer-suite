@@ -3,26 +3,59 @@ name: Website and skill packages
 on:
   pull_request:
     branches: [develop, main]
-    paths:
-      - 'website/**'
-      - 'skills/**'
-      - '.github/workflows/authoring.yml'
-      - '.gitattributes'
-      - '.nvmrc'
   push:
     branches: [develop, main]
-    paths:
-      - 'website/**'
-      - 'skills/**'
-      - '.github/workflows/authoring.yml'
-      - '.gitattributes'
-      - '.nvmrc'
 
 permissions:
   contents: read
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      website: ${{ steps.select.outputs.website }}
+      skills: ${{ steps.select.outputs.skills }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          # PRs need the merge and its parents. A push may span many commits.
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '2' }}
+      - name: Select packages from the complete Git comparison
+        id: select
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # Only an explicit false may skip a package. Missing or stale inputs run both.
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$BASE_SHA" != 0000000000000000000000000000000000000000 ]] || exit 0
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]] || exit 0
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            [[ "$(git rev-list -1 --parents HEAD)" == "$GITHUB_SHA $BASE_SHA $PR_HEAD_SHA" ]] || exit 0
+          elif [[ "$GITHUB_EVENT_NAME" != push ]]; then
+            exit 0
+          fi
+
+          # Compare trees directly, including both sides of moves between packages.
+          changed() {
+            if git diff --quiet --no-renames --no-ext-diff "$BASE_SHA" HEAD -- \
+                .github/workflows/authoring.yml .gitattributes "$@"; then
+              echo false
+            elif [[ $? == 1 ]]; then
+              echo true
+            else
+              return 1
+            fi
+          }
+          website=$(changed website .nvmrc) || exit 0
+          skills=$(changed skills) || exit 0
+          printf 'website=%s\nskills=%s\n' "$website" "$skills" >> "$GITHUB_OUTPUT"
+
   website:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.website != 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -43,6 +76,8 @@ jobs:
           npm run check
 
   skills:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.skills != 'false') }}
     strategy:
       fail-fast: false
       matrix:
