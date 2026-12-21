@@ -36,9 +36,27 @@ REFUSAL_SCRIPT = (
 # have succeeded on a pull request (skipped on a push; any other event fails).
 # The review job's comments were corrected. No job, permission, trigger or
 # secret reference changed.
+# 2026-12-01: main and develop share CI. Push paths use the previous branch tip;
+# the Codecov upload stays scoped to main and PRs targeting main.
+# The Build aggregate also rejects missing classification and skipped selected jobs.
+# 2026-12-13: both changes jobs run the base revision's impact classifier after the
+# path filter and gain actions: read, to check that the previous push passed. Every
+# suite is selected unless it reports force_full=false. Test passes skip_bulk to the
+# Python suite, which every run selects (a literal 'true'; the filters are unchanged).
+# No trigger, secret reference, concurrency or product job changed.
+# 2026-12-14: only the workflow concurrency keys and cancellation conditions changed.
+# Each push or manual run has its own group. Only runs of the same PR share one.
+# 2026-12-14: Build drops the retired Audit Capture manifest check only.
+# Integration remains a tokenless refusal. Permissions and triggers are unchanged.
+# 2026-12-16: the shared classification step requires all three lines, force_full, skip_bulk and
+# full_except_bulk, and accepts full_except_bulk=true only with force_full=true and skip_bulk=false.
+# A partial or legacy two-line result runs everything. Test passes full_except_bulk on. Build is
+# otherwise unchanged. No trigger, permission, secret reference, concurrency or suite job changed.
+# Root instruction PR pilot: add a read-only focused policy job and report its selection.
+# The integration hold, triggers, credentials and push verification remain unchanged.
 REVIEWED_WORKFLOW_HASHES = {
-    "build.yml": "1db7195c6d60974fc5c32f40fe01fe450ee164725cb380f1df9fc6658ef5e72a",
-    "test.yml": "118ec514ab73e1d4621edf4a7f692212f0fc680df49e6d17942356d08554b0e4",
+    "build.yml": "ad1fe6f1d420d4b5863b8257c8634eb685ad30fe0eaa377baee0e87d9a7faae4",
+    "test.yml": "ac0cffea20db4aaa71e1c0e669bd0e66464374e53f33fb7dc15b5440692549a9",
 }
 
 
@@ -159,13 +177,50 @@ def test_automatic_build_and_test_git_contents_match_reviewed_baselines(name, ex
 def test_automatic_events_and_required_aggregate_names_are_preserved(name, aggregate):
     workflow = load_workflow(name)
     expected_events = {
-        "push": {"branches": ["main"]}, "pull_request": {"branches": ["main"]},
+        "push": {"branches": ["main", "develop"]}, "pull_request": {"branches": ["main", "develop"]},
     }
     expected_name = aggregate
     if name == "test.yml":
         expected_events["workflow_dispatch"] = {}
         expected_name = "${{ github.event_name == 'workflow_dispatch' && 'Native candidate qualification' || 'test-status' }}"
     assert workflow[event_key(workflow)] == expected_events
+    selection = next(step for step in workflow["jobs"]["changes"]["steps"]
+                     if step.get("uses", "").startswith("dorny/paths-filter@"))
+    assert selection["with"]["base"] == "${{ github.ref }}", "push selection must use the previous tip of its own branch"
     job = workflow["jobs"][aggregate]
     assert job.get("name", aggregate) == expected_name
     assert job["if"] == "always()"
+
+
+@pytest.mark.parametrize("name,events", [
+    ("credential-store-interop.yml", ("push", "pull_request")),
+    ("reference-cache-trust.yml", ("pull_request",)),
+    ("marketplace-listing-gate.yml", ("push",)),
+])
+def test_path_scoped_checks_cover_both_branches(name, events):
+    workflow = load_workflow(name)
+    triggers = workflow[event_key(workflow)]
+    for event in events:
+        assert triggers[event]["branches"] == ["main", "develop"]
+        assert triggers[event]["paths"], "preserve the existing scope for this specialized lane"
+    if name == "marketplace-listing-gate.yml":
+        assert set(triggers["pull_request"]) == {"paths"}, "listing PRs already run on all bases"
+
+
+@pytest.mark.parametrize("name", ["build", "test", "credential-store-interop"])
+def test_only_runs_of_the_same_workflow_on_the_same_pr_can_supersede_each_other(name):
+    workflow = load_workflow(f"{name}.yml")
+    # A shared branch group can replace a pending push even with cancellation disabled.
+    assert workflow["concurrency"] == {
+        "group": "${{ github.event_name == 'pull_request' && format('" + name + "-pr-{0}', github.event.pull_request.number)"
+                 " || format('" + name + "-run-{0}', github.run_id) }}",
+        "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+    }
+    assert all("concurrency" not in job for job in workflow["jobs"].values())
+
+
+def test_coverage_token_upload_stays_on_its_original_routes():
+    workflow = load_workflow("test.yml")
+    step = next(step for step in workflow["jobs"]["test"]["steps"]
+                if step.get("uses", "").startswith("codecov/codecov-action@"))
+    assert step["if"] == "github.ref == 'refs/heads/main' || github.base_ref == 'main'"

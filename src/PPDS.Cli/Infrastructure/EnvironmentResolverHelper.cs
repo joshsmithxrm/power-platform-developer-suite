@@ -1,5 +1,6 @@
 using PPDS.Auth.Discovery;
 using PPDS.Auth.Profiles;
+using PPDS.Cli.Infrastructure.Errors;
 
 namespace PPDS.Cli.Infrastructure;
 
@@ -42,7 +43,10 @@ public static class EnvironmentResolverHelper
     /// <param name="environmentIdentifier">The environment identifier (name, ID, or URL).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The resolved environment information.</returns>
-    /// <exception cref="InvalidOperationException">If the environment cannot be resolved.</exception>
+    /// <exception cref="PpdsException">
+    /// If the identifier names no discovered environment exactly (<c>Connection.EnvironmentNotFound</c>) or more
+    /// than one (<c>Connection.AmbiguousEnvironment</c>).
+    /// </exception>
     public static async Task<ResolvedEnvironment> ResolveAsync(
         AuthProfile profile,
         string environmentIdentifier,
@@ -66,27 +70,7 @@ public static class EnvironmentResolverHelper
         using var gds = GlobalDiscoveryService.FromProfile(profile);
         var environments = await gds.DiscoverEnvironmentsAsync(cancellationToken);
 
-        DiscoveredEnvironment? resolved;
-        try
-        {
-            resolved = EnvironmentResolver.Resolve(environments, environmentIdentifier);
-        }
-        catch (AmbiguousMatchException ex)
-        {
-            throw new InvalidOperationException(ex.Message, ex);
-        }
-
-        if (resolved == null)
-        {
-            var availableEnvs = environments.Count > 0
-                ? string.Join(", ", environments.Take(5).Select(e => e.FriendlyName))
-                : "(none discovered)";
-
-            throw new InvalidOperationException(
-                $"Environment '{environmentIdentifier}' not found.\n" +
-                $"Available environments: {availableEnvs}\n" +
-                $"Use 'ppds env list' to see all available environments.");
-        }
+        var resolved = ResolveExact(environments, environmentIdentifier, label: null);
 
         return new ResolvedEnvironment
         {
@@ -164,27 +148,7 @@ public static class EnvironmentResolverHelper
             };
         }
 
-        DiscoveredEnvironment? resolved;
-        try
-        {
-            resolved = EnvironmentResolver.Resolve(environments, identifier);
-        }
-        catch (AmbiguousMatchException ex)
-        {
-            throw new InvalidOperationException($"Ambiguous {label} environment: {ex.Message}", ex);
-        }
-
-        if (resolved == null)
-        {
-            var availableEnvs = environments.Count > 0
-                ? string.Join(", ", environments.Take(5).Select(e => e.FriendlyName))
-                : "(none discovered)";
-
-            throw new InvalidOperationException(
-                $"{char.ToUpper(label[0])}{label[1..]} environment '{identifier}' not found.\n" +
-                $"Available environments: {availableEnvs}\n" +
-                $"Use 'ppds env list' to see all available environments.");
-        }
+        var resolved = ResolveExact(environments, identifier, label);
 
         return new ResolvedEnvironment
         {
@@ -193,5 +157,32 @@ public static class EnvironmentResolverHelper
             UniqueName = resolved.UniqueName,
             EnvironmentId = resolved.EnvironmentId
         };
+    }
+
+    /// <summary>
+    /// Returns the one discovered environment the identifier names exactly, or refuses before anything is sent:
+    /// <see cref="ErrorCodes.Connection.EnvironmentNotFound"/> when it names none (part of a name or URL is not
+    /// enough), <see cref="ErrorCodes.Connection.AmbiguousEnvironment"/> when it names more than one. Both
+    /// messages list the candidates by name and URL.
+    /// </summary>
+    internal static DiscoveredEnvironment ResolveExact(
+        IReadOnlyList<DiscoveredEnvironment> environments,
+        string identifier,
+        string? label)
+    {
+        var prefix = label is null ? string.Empty : $"{char.ToUpper(label[0])}{label[1..]} environment: ";
+        DiscoveredEnvironment? resolved;
+        try
+        {
+            resolved = EnvironmentResolver.Resolve(environments, identifier);
+        }
+        catch (AmbiguousMatchException ex)
+        {
+            throw new PpdsException(ErrorCodes.Connection.AmbiguousEnvironment, prefix + ex.Message, ex);
+        }
+
+        return resolved ?? throw new PpdsException(
+            ErrorCodes.Connection.EnvironmentNotFound,
+            prefix + EnvironmentResolver.DescribeNoMatch(environments, identifier));
     }
 }

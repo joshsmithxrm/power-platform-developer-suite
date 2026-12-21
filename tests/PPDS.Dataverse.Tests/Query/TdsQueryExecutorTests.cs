@@ -7,7 +7,7 @@ using Xunit;
 
 namespace PPDS.Dataverse.Tests.Query;
 
-[Trait("Category", "TuiUnit")]
+[Trait("Category", "Unit")]
 public class TdsCompatibilityCheckerTests
 {
     #region CheckCompatibility
@@ -168,7 +168,7 @@ public class TdsCompatibilityCheckerTests
     #endregion
 }
 
-[Trait("Category", "TuiUnit")]
+[Trait("Category", "Unit")]
 public class TdsQueryExecutorMappingTests
 {
     #region MapSqlValue

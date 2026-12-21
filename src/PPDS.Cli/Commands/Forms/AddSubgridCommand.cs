@@ -2,6 +2,7 @@ using System.CommandLine;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.Forms;
 
@@ -20,17 +21,17 @@ public static class AddSubgridCommand
             Required = true
         };
 
-        var formOption = new Option<string>("--form")
+        var formOption = RecordIdValues.IdOrName(new Option<string>("--form")
         {
             Description = "Name or ID of the form",
             Required = true
-        };
+        });
 
-        var sectionOption = new Option<string>("--section")
+        var sectionOption = RecordIdValues.IdOrName(new Option<string>("--section")
         {
             Description = "Label or name of the section to add the sub-grid to",
             Required = true
-        };
+        });
 
         var labelOption = new Option<string>("--label")
         {
@@ -44,11 +45,11 @@ public static class AddSubgridCommand
             Required = true
         };
 
-        var defaultViewOption = new Option<Guid>("--default-view")
+        var defaultViewOption = RecordIdValues.Id(new Option<string?>("--default-view")
         {
             Description = "GUID of the default view (savedqueries record) to display in the sub-grid",
             Required = true
-        };
+        });
 
         var relationshipOption = new Option<string?>("--relationship")
         {
@@ -115,7 +116,7 @@ public static class AddSubgridCommand
             var section = parseResult.GetValue(sectionOption)!;
             var label = parseResult.GetValue(labelOption)!;
             var targetEntity = parseResult.GetValue(targetEntityOption)!;
-            var defaultView = parseResult.GetValue(defaultViewOption);
+            var defaultView = RecordIdValues.Read(parseResult, defaultViewOption)!.Value;
             var relationship = parseResult.GetValue(relationshipOption);
             var hideLabel = parseResult.GetValue(hideLabelOption);
             var hideOnPhone = parseResult.GetValue(hideOnPhoneOption);

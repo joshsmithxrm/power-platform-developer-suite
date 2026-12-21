@@ -2,8 +2,8 @@
 
 **Status:** Implemented
 **Last Updated:** 2026-03-18
-**Code:** [src/PPDS.Dataverse/Services/IImportJobService.cs](../src/PPDS.Dataverse/Services/IImportJobService.cs) | [src/PPDS.Extension/src/panels/ImportJobsPanel.ts](../src/PPDS.Extension/src/panels/ImportJobsPanel.ts) | [src/PPDS.Cli/Tui/Screens/ImportJobsScreen.cs](../src/PPDS.Cli/Tui/Screens/ImportJobsScreen.cs)
-**Surfaces:** CLI, TUI, Extension, MCP
+**Code:** [src/PPDS.Dataverse/Services/IImportJobService.cs](../src/PPDS.Dataverse/Services/IImportJobService.cs) | [src/PPDS.Extension/src/panels/ImportJobsPanel.ts](../src/PPDS.Extension/src/panels/ImportJobsPanel.ts)
+**Surfaces:** CLI, Extension, MCP
 
 ---
 
@@ -14,7 +14,7 @@ View solution import history for an environment. Shows import status, progress, 
 ### Goals
 
 - **Import visibility:** Surface solution import history with status, progress, and duration across all PPDS surfaces
-- **Failure diagnostics:** Drill into XML import logs to troubleshoot failed imports without leaving the IDE or TUI
+- **Failure diagnostics:** Drill into XML import logs to troubleshoot failed imports without leaving the IDE
 - **Multi-surface consistency:** Same import data available via VS Code, TUI, MCP, and CLI (Constitution A1, A2)
 
 ### Non-Goals
@@ -51,7 +51,6 @@ View solution import history for an environment. Shows import status, progress, 
 |-----------|----------------|
 | `IImportJobService` | Domain service — ListAsync, GetAsync, GetDataAsync |
 | `ImportJobsPanel.ts` | VS Code webview panel — table, detail, environment picker |
-| `ImportJobsScreen.cs` | TUI screen — data table, detail dialog, hotkeys |
 | `ImportJobsListTool.cs` | MCP tool — structured import job listing |
 | `ImportJobsGetTool.cs` | MCP tool — full detail including import log |
 
@@ -86,13 +85,6 @@ View solution import history for an environment. Shows import status, progress, 
 - **Default sort:** createdOn descending
 - **Actions:** Refresh (Ctrl+R), click row for import log detail, Open in Maker (opens solutionsHistory URL), environment picker with theming
 
-### TUI Surface
-
-- **Class:** `ImportJobsScreen` extending `TuiScreenBase`
-- **Layout:** Data table with status bar
-- **Hotkeys:** Ctrl+R (refresh), Enter (detail dialog), Ctrl+O (open in Maker)
-- **Dialog:** `ImportJobDetailDialog` — scrollable XML import log
-
 ### MCP Surface
 
 | Tool | Input | Output |
@@ -111,8 +103,6 @@ View solution import history for an environment. Shows import status, progress, 
 | AC-IJ-03 | VS Code panel displays import jobs with status color coding (success=green, failure=red) | TBD | ✅ |
 | AC-IJ-04 | VS Code panel supports per-panel environment selection with environment theming | TBD | ✅ |
 | AC-IJ-05 | Click row shows XML import log | TBD | ✅ |
-| AC-IJ-06 | TUI ImportJobsScreen displays same columns and data | TBD | ✅ |
-| AC-IJ-07 | TUI Enter key opens ImportJobDetailDialog with scrollable import log | TBD | ✅ |
 | AC-IJ-08 | MCP ppds_import_jobs_list returns structured data | TBD | ✅ |
 | AC-IJ-09 | MCP ppds_import_jobs_get returns full detail including import log | TBD | ✅ |
 | AC-IJ-10 | All surfaces handle empty state (no import jobs) gracefully | TBD | ✅ |

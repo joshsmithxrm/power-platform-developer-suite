@@ -255,22 +255,11 @@ public sealed class UpdateCheckService : IUpdateCheckService
             }
         }
 
-        // Step 1: Determine target version
-        var cached = GetCachedResult();
-        if (cached is null)
-        {
-            cached = await CheckAsync(
-                ErrorOutput.Version, cancellationToken).ConfigureAwait(false);
-        }
+        // Step 1: Determine target version on the selected channel
+        var (cached, target) = await SelectUpdateTargetAsync(channel, cancellationToken)
+            .ConfigureAwait(false);
 
-        if (cached is null)
-        {
-            throw new PpdsException(
-                ErrorCodes.UpdateCheck.NetworkError,
-                "Cannot determine latest version. Check your network connection.");
-        }
-
-        if (!cached.StableUpdateAvailable && !cached.PreReleaseUpdateAvailable)
+        if (target is null)
         {
             return new UpdateResult
             {
@@ -291,19 +280,9 @@ public sealed class UpdateCheckService : IUpdateCheckService
             };
         }
 
-        // Step 3: Determine command based on channel
-        var usePreRelease = channel switch
-        {
-            UpdateChannel.Stable => false,
-            UpdateChannel.PreRelease => true,
-            UpdateChannel.Current => NuGetVersion.TryParse(
-                cached.CurrentVersion, out var cv) && cv!.IsOddMinor,
-            _ => false
-        };
-
-        var targetVersion = usePreRelease
-            ? cached.LatestPreReleaseVersion
-            : cached.LatestStableVersion;
+        // Step 3: Determine command from the shared channel decision
+        var usePreRelease = target.UsePreRelease;
+        var targetVersion = target.Version;
 
         var updateArgs = usePreRelease
             ? "tool update PPDS.Cli -g --prerelease"
@@ -326,6 +305,29 @@ public sealed class UpdateCheckService : IUpdateCheckService
             Success = true,
             InstalledVersion = targetVersion
         };
+    }
+
+    /// <summary>
+    /// Reads the cached check (or checks NuGet when there is none) and selects what an update on
+    /// <paramref name="channel"/> installs through <see cref="UpdateTrack.SelectTarget"/>.
+    /// The target is <see langword="null"/> when there is nothing to install on that channel.
+    /// No lock, install-type or process side effects.
+    /// </summary>
+    internal async Task<(UpdateCheckResult Check, UpdateTarget? Target)> SelectUpdateTargetAsync(
+        UpdateChannel channel,
+        CancellationToken cancellationToken)
+    {
+        var cached = GetCachedResult()
+            ?? await CheckAsync(ErrorOutput.Version, cancellationToken).ConfigureAwait(false);
+
+        if (cached is null)
+        {
+            throw new PpdsException(
+                ErrorCodes.UpdateCheck.NetworkError,
+                "Cannot determine latest version. Check your network connection.");
+        }
+
+        return (cached, UpdateTrack.SelectTarget(cached, channel));
     }
 
     #region Private Helpers

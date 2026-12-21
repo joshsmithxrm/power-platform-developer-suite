@@ -1,10 +1,12 @@
 using System.CommandLine;
+using System.CommandLine.Parsing;
 using System.Security;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Commands.WebResources;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Dataverse.Pooling;
 using PPDS.Cli.Services.Solutions;
@@ -48,11 +50,13 @@ public static class PublishCommandGroup
     /// </summary>
     public static Command Create()
     {
-        var namesArgument = new Argument<string[]>("names")
+        var namesArgument = RecordIdValues.IdOrName(new Argument<string[]>("names")
         {
             Description = "Web resource names, partial names, or GUIDs to publish",
             Arity = ArgumentArity.ZeroOrMore
-        };
+        }, result => !(result.Parent is CommandResult parent
+                && parent.GetResult(TypeOption) is { Tokens: { Count: 1 } tokens }
+                && string.Equals(tokens[0].Value, "entity", StringComparison.OrdinalIgnoreCase)));
 
         var command = new Command("publish", "Publish Dataverse customizations")
         {
@@ -72,7 +76,8 @@ public static class PublishCommandGroup
             var all = result.GetValue(AllOption);
             var type = result.GetValue(TypeOption);
             var solution = result.GetValue(SolutionOption);
-            var names = result.GetValue(namesArgument) ?? [];
+            // Count raw tokens: GetValue(namesArgument) would convert the argument early and cause its validator to be skipped.
+            int count = result.GetResult(namesArgument)?.Tokens.Count ?? 0;
 
             if (all)
             {
@@ -80,10 +85,10 @@ public static class PublishCommandGroup
                     result.AddError("--all publishes all customizations and cannot be combined with --type. Use --type without --all to scope by component type.");
                 if (solution != null)
                     result.AddError("--all publishes all customizations and cannot be combined with --solution. Use --solution without --all to scope by solution.");
-                if (names.Length > 0)
+                if (count > 0)
                     result.AddError("--all publishes all customizations and cannot be combined with resource names. Remove --all to publish specific resources.");
             }
-            else if (names.Length > 0 && type == null)
+            else if (count > 0 && type == null)
             {
                 result.AddError("--type is required when specifying resources. Example: ppds publish --type webresource app.js");
             }
@@ -91,7 +96,7 @@ public static class PublishCommandGroup
             {
                 result.AddError("--type is required with --solution. Supported types: webresource, entity");
             }
-            else if (names.Length == 0 && solution == null)
+            else if (count == 0 && solution == null)
             {
                 // Bare "ppds publish" with no flags — we let it through and show help in execute
             }

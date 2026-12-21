@@ -1,30 +1,11 @@
 name: docs-release
 
-# Triggered on release tags (v*). Regenerates every surface's reference
-# markdown, computes a surface-change summary, and opens paired PRs — one in
-# ppds-docs carrying the generated markdown, and one here rolling
-# PublicAPI.Unshipped.txt entries into Shipped.
-#
-# Spec: specs/docs-generation.md — Primary Flows "Release tag ships docs" +
-# AC-25, AC-26, AC-27, AC-30.
-#
-# The dry-run path (workflow_dispatch with dry_run=true) exercises every
-# generator end-to-end and uploads artifacts without opening PRs.
-
+# Generate review evidence only. Publication and baseline changes require separate review.
 on:
-  push:
-    tags:
-      - "v*"
   workflow_dispatch:
-    inputs:
-      dry_run:
-        description: "Generate and print artifacts without opening PRs."
-        type: boolean
-        default: false
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
   release:
@@ -34,14 +15,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
-
-      - name: Check for open prior rollover PR
-        id: check-open-rollover
-        if: ${{ inputs.dry_run != true }}
-        env:
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bash scripts/docs-gen/check-open-rollover.sh
+          persist-credentials: false
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
@@ -74,51 +48,25 @@ jobs:
             --package-json src/PPDS.Extension/package.json \
             --output artifacts/docs/reference/extension
 
-      - name: Compute surface-change summary
-        id: summary
-        run: bash scripts/docs-gen/compute-surface-summary.sh > artifacts/pr-body.md
-
-      - name: Dry-run print artifacts
-        if: ${{ inputs.dry_run == true }}
+      - name: Validate reference outputs
         run: |
-          echo "=== FILE TREE ==="
-          find artifacts/docs -type f | sort
-          echo ""
-          echo "=== PR BODY ==="
-          cat artifacts/pr-body.md
-          echo ""
-          echo "=== ROLLOVER DIFF ==="
-          bash scripts/docs-gen/compute-rollover-diff.sh
+          for surface in cli libraries mcp extension; do
+            test -n "$(find "artifacts/docs/reference/$surface" -type f -name '*.md' -size +0c -print -quit)"
+          done
 
-      - name: Upload dry-run artifacts
-        if: ${{ inputs.dry_run == true }}
+      - name: Prepare review evidence
+        run: |
+          bash scripts/docs-gen/compute-surface-summary.sh > artifacts/surface-summary.md
+          test -s artifacts/surface-summary.md
+          bash scripts/docs-gen/compute-rollover-diff.sh
+          git diff -- 'src/PPDS.*/PublicAPI.*.txt' > artifacts/rollover.diff
+
+      - name: Upload reference and baseline preview
         uses: actions/upload-artifact@v7
         with:
-          name: docs-release-dry-run
-          path: artifacts/
-
-      - name: Get GitHub App token
-        if: ${{ inputs.dry_run != true }}
-        id: app-token
-        uses: actions/create-github-app-token@v3
-        with:
-          app-id: ${{ vars.PPDS_DOCS_APP_ID }}
-          private-key: ${{ secrets.PPDS_DOCS_APP_PRIVATE_KEY }}
-          owner: joshsmithxrm
-          repositories: ppds-docs
-
-      - name: Open ppds-docs PR
-        if: ${{ inputs.dry_run != true && steps.app-token.outputs.token != '' }}
-        env:
-          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
-          TAG_REF: ${{ github.ref_name }}
-          RUN_ID: ${{ github.run_id }}
-          DOCS_REPO: ${{ vars.PPDS_DOCS_REPO }}
-        run: bash scripts/docs-gen/open-docs-pr.sh
-
-      - name: Open baseline rollover PR
-        if: ${{ inputs.dry_run != true }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG_REF: ${{ github.ref_name }}
-        run: bash scripts/docs-gen/open-rollover-pr.sh
+          name: docs-release-preview
+          if-no-files-found: error
+          path: |
+            artifacts/docs/reference/
+            artifacts/surface-summary.md
+            artifacts/rollover.diff

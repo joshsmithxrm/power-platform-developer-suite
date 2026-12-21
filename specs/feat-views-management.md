@@ -21,7 +21,7 @@ View management provides a CLI surface for listing, inspecting, and modifying Da
 
 ### Non-Goals
 
-- TUI, Extension, or MCP surfaces (CLI only for v1)
+- Extension, or MCP surfaces (CLI only for v1)
 - Form management (separate domain)
 - Creating or deleting `savedqueries` records
 - Bulk migration of views across entities

@@ -72,8 +72,10 @@ public class ImpersonationNodeTests
         var node = new ExecuteAsNode("user@contoso.com", session);
 
         var act = async () => await TestHelpers.CollectRowsAsync(node);
-        await act.Should().ThrowAsync<NotSupportedException>()
-            .WithMessage("*EXECUTE AS*systemuserid*");
+        // The message states only that the statement is not supported and why; it promises no future feature (#1748).
+        var ex = await act.Should().ThrowAsync<NotSupportedException>();
+        ex.Which.Message.Should().Be(
+            "EXECUTE AS USER = 'user@contoso.com' is not supported: the user's systemuserid cannot be resolved.");
     }
 
     [Fact]

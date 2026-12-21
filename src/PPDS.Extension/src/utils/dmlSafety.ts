@@ -116,7 +116,9 @@ export function dmlServerMessage(error: unknown): string | undefined {
     return typeof message === 'string' && message.trim() ? message.trim() : undefined;
 }
 
-const optionalString = (value: unknown): string | undefined => typeof value === 'string' && value.trim() ? value.trim() : undefined;
+/** Text that is not blank, exactly as received, so that every character of it can still be made visible. */
+const originalString = (value: unknown): string | undefined => typeof value === 'string' && value.trim() ? value : undefined;
+const optionalString = (value: unknown): string | undefined => originalString(value)?.trim();
 
 /** `dmlTargets` was sent but is empty or malformed: treated as not listed, and said so. */
 export const DML_TARGETS_UNREADABLE = 'unreadable';
@@ -127,6 +129,15 @@ export const DML_TARGETS_UNREADABLE = 'unreadable';
  * empty or any entry is malformed (no entry is then trusted).
  */
 export function dmlWriteTargets(error: unknown): DmlWriteTarget[] | typeof DML_TARGETS_UNREADABLE | undefined {
+    return readWriteTargets(error, optionalString);
+}
+
+/** The same targets with their text untrimmed. Only for `describePossibleWriteTargets`, never for matching. */
+export function dmlWriteTargetsForDisplay(error: unknown): ReturnType<typeof dmlWriteTargets> {
+    return readWriteTargets(error, originalString);
+}
+
+function readWriteTargets(error: unknown, read: (value: unknown) => string | undefined): ReturnType<typeof dmlWriteTargets> {
     const data = dmlErrorData(error);
     if (!data || !('dmlTargets' in data) || data.dmlTargets === undefined || data.dmlTargets === null) return undefined;
     const raw: unknown = data.dmlTargets;
@@ -135,7 +146,7 @@ export function dmlWriteTargets(error: unknown): DmlWriteTarget[] | typeof DML_T
     for (const item of raw as unknown[]) {
         if (!item || typeof item !== 'object') return DML_TARGETS_UNREADABLE;
         const entry = item as Record<string, unknown>;
-        const target = { label: optionalString(entry.label), url: optionalString(entry.url), type: optionalString(entry.type), protection: optionalString(entry.protection) };
+        const target = { label: read(entry.label), url: read(entry.url), type: read(entry.type), protection: read(entry.protection) };
         if (!target.label && !target.url) return DML_TARGETS_UNREADABLE;
         targets.push(target);
     }
@@ -173,9 +184,31 @@ export function visibleText(text: string): { text: string; changed: boolean } {
     return { text: escaped, changed: escaped !== text };
 }
 
-function visibleLine(text: string, changed: { value: boolean }): string {
+/** One line of text (a name, a label, a URL) with every hidden character, line breaks included, made visible; sets `changed.value` when any was. */
+export function visibleLine(text: string, changed: { value: boolean }): string {
     const escaped = text.replace(HIDDEN_IN_LINE, escapeChar);
     if (escaped !== text) changed.value = true;
+    return escaped;
+}
+
+/**
+ * Text for a notification in which `<U+XXXX>` always stands for one replaced character: a literal
+ * `<U+` in the text has its `<` replaced too. Sets `changed.value` when any was.
+ */
+export function unambiguousText(text: string, changed: { value: boolean }): string {
+    const escaped = text.replace(/<(?=U\+)/g, escapeChar);
+    if (escaped !== text) changed.value = true;
+    return escaped;
+}
+
+/**
+ * A whole notification message in which VS Code finds no link. VS Code turns `[text](target)` in a
+ * notification into a link, and a backslash does not prevent it; without `](` there is no link. Apply
+ * it to the finished message, so that no link can form across the parts it was put together from.
+ */
+export function withoutLinkSyntax(message: string, changed: { value: boolean }): string {
+    const escaped = message.replace(/\]\(/g, `]${escapeChar('(')}`);
+    if (escaped !== message) changed.value = true;
     return escaped;
 }
 
@@ -280,6 +313,100 @@ function writeTargetLines(target: DmlTarget, writeTargets: DmlConfirmationOption
     })];
 }
 
+/** `@`, `?` or `#` percent-encoded once or repeatedly (`%40`, `%2540`, `%252540`), in either case. */
+const ENCODED_URL_DELIMITER = /%(?:25)*(?:40|3F|23)/i;
+/** A query or fragment standing alone, as in "#token". A number, as in "Dev #2", or nothing after the mark is not one. */
+const STANDALONE_URL_PART = /(?:^|\s)[?#](?!\d*["')\].,;:!?]{0,3}(?:\s|$))/;
+
+/**
+ * Shared by reported names, URLs and daemon text, and applied to the value as received: true when it
+ * may hold a URL's secrets in a form that cannot be separated from the rest, so none of it is shown.
+ */
+function hasInseparableSecrets(value: string): boolean {
+    return ENCODED_URL_DELIMITER.test(value) || STANDALONE_URL_PART.test(value);
+}
+
+/**
+ * A reported URL as a notification and the log may show it: user information, query and fragment are
+ * left out. Undefined when they cannot be separated from the rest: `hasInseparableSecrets`, the URL does
+ * not parse, has a line break or tab inside it (the parser would drop it unseen), or has an `@` outside
+ * its user information, as when a password contains `/`, `?` or `#`. Control characters around the URL
+ * are kept for `show`.
+ */
+function urlWithoutSecrets(value: string): string | undefined {
+    if (hasInseparableSecrets(value)) return undefined;
+    if (!/[@?#]/.test(value)) return value;
+    const [address] = value.split(/[?#]/, 1);
+    const parts = /^([\u0000- ]*)([^\t\n\r]*?)([\u0000- ]*)$/.exec(address);
+    if (!parts || value.slice(address.length).includes('@')) return undefined;
+    try {
+        const url = new URL(parts[2]);
+        if (!['https:', 'http:'].includes(url.protocol) || url.pathname.includes('@')) return undefined;
+        return `${parts[1]}${`${url.origin}${url.pathname}`.replace(/\/+$/, '')}${parts[3]}`;
+    } catch {
+        return undefined;
+    }
+}
+
+/**
+ * A label that is, contains or may be a URL with or without its scheme. `@`, `?` and `#` standing
+ * apart as in "Dev #2", "R&D @ Home" or "Ready?" do not make one.
+ */
+const URL_LIKE_LABEL = /https?:|:\/\/|[^ ]@|@[^ ]|(?:^|[^ ])\?[^ ]|[^ ]#[^ ]/i;
+
+/**
+ * An environment's label as a notification and the log may show it. A label can itself be the
+ * environment's URL, so a URL-like one follows the rules of `urlWithoutSecrets`, or is not shown.
+ */
+function labelWithoutSecrets(label: string): string {
+    return hasInseparableSecrets(label) || URL_LIKE_LABEL.test(label.trim()) ? urlWithoutSecrets(label) ?? 'name not shown' : label;
+}
+
+/** Shown instead of daemon text that may hold a URL's secrets. */
+const DETAILS_NOT_SHOWN = 'Details not shown: they may contain a URL with credentials, a query or a fragment.';
+
+/**
+ * `@`, `?` or `#` placed as in a URL with or without its scheme. Those in "Dev #2", "C# team",
+ * "R&D @ Home" or "[Ready?]." are not: they stand apart or end a word.
+ */
+const URL_PART_IN_TEXT = /[^ ]@|@[^ ]|\?(?!["')\].,;:!?]{0,3}(?: |$))|[^ ]#(?!["')\].,;:!?]{0,3}(?: |$))/;
+
+/**
+ * Daemon text, untrimmed, for a message shown after its cell is gone. It can echo an environment's label
+ * or URL anywhere, so text that may hold credentials, a query or a fragment is left out whole: where a
+ * malformed URL ends in free text is not known. After a scheme, any `@`, `?` or `#` counts.
+ */
+function reportString(value: unknown): string | undefined {
+    const text = originalString(value);
+    if (text === undefined) return undefined;
+    const scheme = text.search(/https?:|:\/\//i);
+    const unsafe = hasInseparableSecrets(text) || URL_PART_IN_TEXT.test(text) || (scheme >= 0 && /[@?#]/.test(text.slice(scheme)));
+    return unsafe ? DETAILS_NOT_SHOWN : text;
+}
+
+/** The connection a confirmed statement was sent on, for a message shown after its cell is gone. */
+export function describeBoundConnection(name: string, url: string, show: (text: string) => string): string {
+    return `${show(labelWithoutSecrets(name))} (${show(urlWithoutSecrets(url) ?? 'URL not shown')})`;
+}
+
+/**
+ * Where a confirmed statement could write, for a message shown after its cell is gone: the connection
+ * it was sent on, and separately the targets the daemon reported with the confirmation request. They
+ * are possible targets, not writes that happened; when none were reported, none are inferred. `show`
+ * makes a name or URL safe to display.
+ */
+export function describePossibleWriteTargets(connection: string, writeTargets: DmlConfirmationOptions['writeTargets'], show: (text: string) => string): string {
+    const bound = `Bound connection: ${show(labelWithoutSecrets(connection))}.`;
+    if (writeTargets === DML_TARGETS_UNREADABLE) return `${bound} The daemon reported possible write targets, but they could not be read.`;
+    if (!writeTargets) return `${bound} The daemon did not report which environments the statement could write to.`;
+    const items = writeTargets.map(({ label, url }) => {
+        const name = label ? labelWithoutSecrets(label) : 'unnamed environment';
+        const address = url ? urlWithoutSecrets(url) ?? 'URL not shown' : 'no URL reported';
+        return `${show(name)} (${show(address)})`;
+    });
+    return `${bound} Possible write targets the daemon reported before confirmation: ${items.join('; ')}.`;
+}
+
 function otherTargetCount(target: DmlTarget, writeTargets: DmlConfirmationOptions['writeTargets']): number {
     if (!writeTargets || writeTargets === DML_TARGETS_UNREADABLE) return 0;
     return writeTargets.filter(item => !isBoundTarget(target, item)).length;
@@ -354,8 +481,77 @@ const DECLINED = 'Not executed: DML confirmation was declined. No records were c
 
 /** Shown when a cancel arrives after the confirmed request was sent. */
 export const DML_SUBMITTED_THEN_CANCELLED = 'Cancelled after the confirmed statement was submitted: records may already have been changed.';
+/** Reported when a confirmed request had already failed, without a cancel, before its cell was gone. */
+const DML_SUBMITTED_THEN_FAILED = 'The confirmed statement failed after it was submitted: records may already have been changed.';
 /** Shown when a confirmed request failed after it was sent. */
 export const DML_SUBMITTED_MAY_HAVE_APPLIED = 'The confirmed statement had been submitted, so it may have partly applied. Check the data before running it again.';
+
+/** Shown at once when the user cancels a request the daemon has not answered yet. States no outcome. */
+export const CANCEL_PENDING = 'Cancelling… waiting for the daemon to answer the cancelled request.';
+/** Shown at once when the user cancels a confirmed request the daemon has not answered yet. States no outcome. */
+export const CANCEL_PENDING_CONFIRMED = 'Cancelling… waiting for the daemon. The confirmed statement was submitted and may still be running; '
+    + 'what happened to it is shown when the daemon answers.';
+/** Shown at once when the user cancels while no request of the execution is with the daemon (for example during confirmation). */
+export const CANCEL_PENDING_LOCAL = 'Cancelling…';
+
+/**
+ * The daemon's code and message of an error, or the error's own message when it is not a daemon
+ * answer: trimmed, or with `reportString` as received unless it may hold a URL's secrets.
+ */
+function errorReason(error: unknown, read: (value: unknown) => string | undefined = optionalString): string {
+    const message = read(error instanceof Error ? error.message : String(error)) ?? 'no message';
+    if (!(error instanceof ResponseError)) return `Error: ${message}`;
+    const code = read(dmlErrorData(error)?.code);
+    return code ? `Daemon (${code}): ${message}` : `Daemon: ${message}`;
+}
+
+/**
+ * Safety-guard refusals the daemon raises while preparing the statement, before it executes
+ * anything: the missing-WHERE and cross-environment `Query.DmlBlocked` (DmlSafetyGuard, in
+ * SqlQueryService.PrepareExecutionAsync) and `Safety.ShakedownActive` (EnsureCanMutate, before the
+ * plan runs). `Query.DmlRowCapExceeded` is not listed: no daemon raises it, so when it would be
+ * raised is not known.
+ */
+const REFUSED_BEFORE_EXECUTION = new Set(['Query.DmlBlocked', 'Safety.ShakedownActive']);
+
+function refusedBeforeExecution(error: unknown): boolean {
+    const data = dmlErrorData(error);
+    return data?.dmlBlocked === true || (data?.code !== undefined && REFUSED_BEFORE_EXECUTION.has(data.code));
+}
+
+/**
+ * Final text when the user cancelled a confirmed request and the daemon answered that request with
+ * an error. The error is read, not assumed: an answer the daemon gives before it executes anything
+ * (a pre-execution code or a safety-guard refusal) says so and nothing about changed records; any
+ * other answer keeps "records may already have been changed". Both show the daemon's code and
+ * message. `note` is added after the first sentence. `show` prepares the daemon's text for display and
+ * gets it untrimmed, a code or message that may hold a URL's secrets left out; without `show` it is trimmed.
+ * `cancelled` is false when the error arrived before any cancel, so no cancel is claimed.
+ */
+export function describeCancelledConfirmedError(
+    error: unknown, note?: string, show?: (text: string) => string, cancelled = true,
+): string {
+    const extra = note ? ` ${note}` : '';
+    const first = dmlMayHaveApplied(error) && !refusedBeforeExecution(error)
+        ? `${cancelled ? DML_SUBMITTED_THEN_CANCELLED : DML_SUBMITTED_THEN_FAILED}${extra} Check the data before running it again.`
+        : `The daemon rejected the confirmed statement before running it.${extra}`;
+    return `${first}\n${show ? show(errorReason(error, reportString)) : errorReason(error)}`;
+}
+
+/**
+ * Text for a confirmed request whose result arrived but is not shown, because a newer execution,
+ * a target change or a closed panel took its place. The outcome is still stated, so a write that
+ * ran is never dropped without a word: the affected count, the failed rows with their reason, or
+ * that the daemon reported it did not succeed. `note` says why the result is not shown. `show`
+ * prepares the daemon's text for display and gets it untrimmed; without `show` it is trimmed.
+ */
+export function describeUnshownConfirmedResult(result: QueryResultResponse, note: string, show?: (text: string) => string): string {
+    const failure = describeDmlFailure(result, { confirmedDml: true }, show);
+    if (failure) return `The confirmed statement ran with failures. ${note}\n${failure}\nCheck the data before running it again.`;
+    if (result.success === false) return `The daemon reported that the confirmed statement did not succeed. ${note} Check the data before running it again.`;
+    const affected = dmlCounts(result, true).affected;
+    return `The confirmed statement completed${affected !== undefined ? `: ${affected} row(s) affected` : ''}. ${note}`;
+}
 
 /** Opens the full statement and runs the review prompt; `continue` means show the modal again with Execute. */
 async function openAndReview(statement: string, name: string, signal: AbortSignal | undefined): Promise<DmlConfirmation | 'continue'> {
@@ -431,11 +627,15 @@ export interface DmlFailureContext {
  * Reads the additive response fields (`success: false`, `affectedRows`, `failedRows`,
  * `dmlError`), sent only by daemons that report DML outcomes. For a confirmed DML request it
  * also reads the one-row summary (`affected_rows`, `failed_rows`) every daemon returns; that
- * form carries no reason.
+ * form carries no reason. `show` prepares the daemon's reason for display and gets it untrimmed, or
+ * left out when it may hold a URL's secrets; without `show` it is trimmed.
  */
-export function describeDmlFailure(result: QueryResultResponse, context: DmlFailureContext): string | undefined {
+export function describeDmlFailure(
+    result: QueryResultResponse, context: DmlFailureContext, show?: (text: string) => string,
+): string | undefined {
     const counts = dmlCounts(result, context.confirmedDml);
-    const reason = typeof result.dmlError === 'string' && result.dmlError.trim() ? result.dmlError.trim() : undefined;
+    const original = show ? reportString(result.dmlError) : originalString(result.dmlError);
+    const reason = original && show ? show(original) : original?.trim();
     const reportedFailure = result.success === false && (reason !== undefined || counts.failed !== undefined);
     const rowsFailed = counts.failed !== undefined && counts.failed > 0;
     if (!reportedFailure && !rowsFailed) return undefined;
