@@ -6,7 +6,7 @@ description: Command-line interface reference for PPDS
 
 # CLI Overview
 
-`ppds` is the Power Platform Developer Suite command-line tool. It packages Dataverse data operations, metadata authoring, plugin registration, solution lifecycle, query execution, and ALM utilities behind one cohesive CLI. Running `ppds` with no arguments launches the interactive TUI for profile selection and SQL querying; every operation is also available as a non-interactive subcommand for scripting. See [Installation](/docs/getting-started/installation) to get the tool on your PATH.
+`ppds` is the Power Platform Developer Suite command-line tool. It packages Dataverse data operations, metadata authoring, plugin registration, solution lifecycle, query execution, and ALM utilities behind one cohesive CLI. Run `ppds --help` to list commands or `ppds auth --help` to explore authentication options. Earlier builds opened a terminal UI (TUI) when you ran `ppds` alone. PPDS 2.0 retires the TUI and the `interactive` command. See [Installation](/docs/getting-started/installation) to get the tool on your PATH.
 
 ## Global Syntax
 
@@ -52,7 +52,6 @@ ppds <command> [subcommand] [options]
 | `deployment-settings` | Generate, sync, and validate deployment settings files |
 | `users` | Manage system users |
 | `roles` | Manage security roles |
-| `interactive` | Launch the TUI explicitly (also the default when no args given) |
 | `docs` | Open the documentation site in a browser |
 | `version` | Print version information |
 | `serve` | Run PPDS as a background daemon (JSON-RPC) |

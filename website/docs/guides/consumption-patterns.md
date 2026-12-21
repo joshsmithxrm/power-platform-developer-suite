@@ -61,10 +61,12 @@ await exporter.ExportAsync(schemaPath, outputPath, options);
 
 ```bash
 dotnet tool install -g PPDS.Cli
-ppds  # Launches interactive TUI
+ppds --help
+ppds auth --help
+ppds data export --help
 ```
 
-The TUI guides you through authentication, entity selection, and export/import workflows interactively.
+Use `ppds data --help` to list migration commands. Add `--help` to a specific command to see its required inputs and options.
 
 **Lifecycle:** Install a tool version. CLI maintains backwards-compatible flags. Library can change internally.
 
