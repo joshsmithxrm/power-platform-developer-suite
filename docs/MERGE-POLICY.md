@@ -355,17 +355,15 @@ always apply.
 
 ## Pre-Merge Gate Rules
 
-The [`pre-merge-gate.yml`](../.github/workflows/pre-merge-gate.yml) workflow runs on every PR. It evaluates one rule (Rule 3, below) and reports PR size for information. Each check is its own job in the PR Checks tab; the aggregate `Pre-Merge Gate` check succeeds iff Rule 3 passes. The aggregate is not a required status check, so GitHub does not block a merge on it: whoever merges must not merge, or enable auto-merge on, a PR whose `Pre-Merge Gate` has failed.
+The [pre-merge workflow](../.github/workflows/pre-merge-gate.yml) runs on PRs
+targeting `main` or `develop`. The aggregate `Pre-Merge Gate` check succeeds
+only when Rule 3 passes. GitHub does not require this check. If it fails,
+do not merge the PR or enable auto-merge.
 
 The gate runs again when a PR is opened, reopened, pushed to, marked ready for review, or edited (title, description or base branch: Rule 3 reads the title and description). Only one run per PR is active. A new commit cancels the run in progress, because that run evaluates a superseded head. Marking ready and editing do not cancel: the new run waits until the run in progress ends, then evaluates the PR as it is at that time, so its result is the newest. A later event replaces a run that is still waiting. Read the result of the newest run: while a run is waiting, the result shown can be from before the latest edit.
 
-Rule logic lives in `scripts/ci/`.
-
-### PR size (informational, `scripts/ci/check_pr_size.py`)
-
-Not a rule and never a merge blocker. The `PR size (informational)` job writes the PR's changed files, additions and deletions to the job log and the GitHub step summary, and marks the PR "large" when it exceeds 50 files or 2000 LoC (additions + deletions) so reviewers can plan for it. It always exits 0. If the PR data cannot be read (for example a `gh` failure) the job still succeeds and shows a `::warning::` annotation and a summary note instead of numbers. There is no bypass marker because there is nothing to bypass.
-
-Large diffs remain a review-quality concern (PR #792 merged 131 files / 7.5K LoC unreviewed): prefer splitting, and say in the description how a large diff was reviewed.
+Split large diffs where practical. If the diff is large, explain in the PR
+description how you reviewed it (see PR #792).
 
 ### Rule 3 — Major dependency evidence (`scripts/ci/check_major_bump_tested.py`)
 

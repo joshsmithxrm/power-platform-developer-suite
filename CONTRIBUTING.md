@@ -376,8 +376,8 @@ phantom API-drift conflicts.
 - Open an issue before starting a new feature, a new command or panel, a change
   to public library API, or anything that changes behaviour across surfaces, so
   we can agree on the approach before you invest time.
-- Keep each PR focused on one fix or feature. The size report helps reviewers
-  plan. Split independently testable changes when that makes them easier to review.
+- Keep each PR focused on one fix or feature. Split independently testable
+  changes when that makes them easier to review.
 
 ### Do I need a spec?
 

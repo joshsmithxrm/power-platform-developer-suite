@@ -50,7 +50,16 @@ to them. `test-status` then requires the evidence `reduced`; in every other case
 (`UNRELATED` in `ci_impact_gate.py`): Markdown in `docs/`, `specs/` (except CI, agent, hook and safety
 specs), the repository root and package README or CHANGELOG files; extension TypeScript, CSS, tests,
 `tools/*.mjs`, `package.json` and `package-lock.json`; and `.cs` files of the product test projects.
+Ordinary Markdown files under `website/docs/` and `website/blog/`, skill
+instructions and skill reference Markdown use their respective authoring
+checks. They do not need unrelated CLI packaging or .NET tests. See
+`AUTHORING_MARKDOWN` in `ci_impact.py` for the exact path rules.
 The two files under "When everything runs" that .NET tests read are excepted.
+
+Select by affected inputs regardless of file count. Check the list of changed
+names against the complete raw diff before reducing coverage. A mismatch,
+oversized Git output, missing evidence or unknown path triggers a full run.
+Changing the selection logic itself always runs the full checks.
 
 **What keeps the path filters.** Additions and edits of `.cs` files in the known product projects under
 `src/`, alone or together with unrelated files, run the bulk tests; the path filters select the other

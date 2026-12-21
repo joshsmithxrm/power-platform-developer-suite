@@ -1,16 +1,7 @@
 name: Pre-Merge Gate
 
-# Enforces one rule before any PR is merged into main or develop, per the v1-launch
-# retro (item #11), and reports PR size for information.
-#
-# Rule 3 (major dependency evidence): scripts/ci/check_major_bump_tested.py
-# selects evidence by dependency ecosystem; it does not require unrelated
-# product tests. It is ENFORCING (no soft-warn) and has no bypass marker.
-# (Rule 2 — workflow secret-ref drift — was retired; numbering preserved.)
-#
-# PR size (scripts/ci/check_pr_size.py) is INFORMATIONAL: it writes the
-# numbers to the job log and step summary, always exits 0, and is not part of
-# the aggregate result. See docs/MERGE-POLICY.md.
+# Rule 3 enforces major dependency evidence for PRs targeting main or develop.
+# See docs/MERGE-POLICY.md for the evidence required by ecosystem.
 
 on:
   pull_request:
@@ -37,20 +28,6 @@ concurrency:
   cancel-in-progress: ${{ github.event.action != 'ready_for_review' && github.event.action != 'edited' }}
 
 jobs:
-  size:
-    name: PR size (informational)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.11'
-      - name: Report PR size (never fails)
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: python scripts/ci/check_pr_size.py --pr "$PR_NUMBER"
-
   major-bump-tested:
     name: Rule 3 — Major dependency evidence
     runs-on: ubuntu-latest
@@ -65,8 +42,6 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: python scripts/ci/check_major_bump_tested.py --pr "$PR_NUMBER"
 
-  # Aggregate gate. It succeeds iff every enforcing rule passes. The size job
-  # is informational and deliberately not a dependency.
   pre-merge-gate:
     name: Pre-Merge Gate
     runs-on: ubuntu-latest

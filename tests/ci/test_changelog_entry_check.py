@@ -195,7 +195,7 @@ class TestScope:
         assert any("no package CHANGELOG" in note for note in result.notes)
 
     def test_changes_outside_src_are_not_checked(self):
-        result = run([FileChange(path="scripts/ci/check_pr_size.py"),
+        result = run([FileChange(path="scripts/ci/check_major_bump_tested.py"),
                       FileChange(path="docs/RELEASE.md")], body="")
         assert result.passed
 
