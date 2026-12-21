@@ -193,6 +193,10 @@ namespace PPDS.Migration.Progress
         /// <summary>The effective write operation, when known.</summary>
         public string? Operation { get; set; }
 
+        /// <summary>True when the target must be verified before retrying this write.</summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+        public bool IsUnconfirmed { get; init; }
+
         /// <summary>
         /// Gets or sets the error message.
         /// </summary>

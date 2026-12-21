@@ -46,6 +46,32 @@ public class BulkOperationExecutorErrorIndexTests
 
     [Theory]
     [MemberData(nameof(OperationsAndModes))]
+    public async Task InterruptedBatch_CountsDispatchedRowsWithoutInventingOutcomes(Operation operation, bool parallel)
+    {
+        var fake = new FakeBulkDataverse(parallelism: parallel ? 4 : 1)
+        {
+            BeforeAnswer = (request, _) => request.Parameters["Targets"] is EntityCollection targets
+                && targets.Entities[0].Id == IdFor(2)
+                ? throw new TaskCanceledException("Response lost")
+                : Task.CompletedTask
+        };
+
+        var result = await RunAsync(fake, operation, parallel, elastic: false);
+
+        result.TotalCount.Should().Be(RecordCount);
+        result.SuccessCount.Should().Be(RecordCount - BatchSize);
+        result.FailureCount.Should().Be(0);
+        result.Errors.Should().HaveCount(BatchSize).And.OnlyContain(error => error.IsUnconfirmed);
+        result.Errors.Select(error => error.Index).Should().Equal(2, 3);
+        result.Errors.Select(error => error.RecordId).Should().Equal(IdFor(2), IdFor(3));
+        System.Text.Json.JsonSerializer.Serialize(result.Errors[0]).Should().Contain("\"IsUnconfirmed\":true");
+        System.Text.Json.JsonSerializer.Serialize(new BulkOperationError()).Should().NotContain("IsUnconfirmed");
+        result.IsSuccess.Should().BeFalse();
+        fake.Requests.Should().HaveCount(4);
+    }
+
+    [Theory]
+    [MemberData(nameof(OperationsAndModes))]
     public async Task StandardTable_FailedBatches_ReportEveryRecordAtItsInputPosition(Operation operation, bool parallel)
     {
         var fake = CreateFake(parallel);

@@ -5,6 +5,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Moq;
 using PPDS.Dataverse.BulkOperations;
+using PPDS.Dataverse.Client;
 using PPDS.Migration.Analysis;
 using PPDS.Migration.Formats;
 using PPDS.Migration.Import;
@@ -543,24 +544,26 @@ public class ImportErrorPatternTests : IDisposable
         var row = result.EntityResults.Should().ContainSingle().Which;
         row.RecordCount.Should().Be(2);
         row.SuccessCount.Should().Be(1);
-        row.FailureCount.Should().Be(1);
+        row.FailureCount.Should().Be(timeout ? 0 : 1);
         row.Success.Should().BeFalse();
         row.Errors.Should().ContainSingle().Which.Should().BeSameAs(result.Errors.Single());
 
         using var summary = JsonDocument.Parse(File.ReadAllText(Path.Combine(_tempDir, "import.summary.json")));
         summary.RootElement.GetProperty("sourceRecordCount").GetInt32().Should().Be(3);
         summary.RootElement.GetProperty("recordsImported").GetInt32().Should().Be(1);
-        summary.RootElement.GetProperty("recordsFailed").GetInt32().Should().Be(1);
+        summary.RootElement.GetProperty("recordsFailed").GetInt32().Should().Be(timeout ? 0 : 1);
+        summary.RootElement.TryGetProperty("recordsUnconfirmed", out _).Should().Be(timeout);
         var entity = summary.RootElement.GetProperty("entities").EnumerateArray().Single();
         entity.GetProperty("recordCount").GetInt32().Should().Be(2);
         entity.GetProperty("successCount").GetInt32().Should().Be(1);
-        entity.GetProperty("failureCount").GetInt32().Should().Be(1);
+        entity.GetProperty("failureCount").GetInt32().Should().Be(timeout ? 0 : 1);
 
         using var report = JsonDocument.Parse(File.ReadAllText(Path.Combine(_tempDir, "report.json")));
+        report.RootElement.TryGetProperty("retryManifest", out _).Should().Be(!timeout);
         var totals = report.RootElement.GetProperty("summary");
         totals.GetProperty("totalRecords").GetInt32().Should().Be(2);
         totals.GetProperty("successCount").GetInt32().Should().Be(1);
-        totals.GetProperty("failureCount").GetInt32().Should().Be(1);
+        totals.GetProperty("failureCount").GetInt32().Should().Be(timeout ? 0 : 1);
         report.RootElement.GetProperty("entitiesSummary").EnumerateArray().Single()
             .GetProperty("totalRecords").GetInt32().Should().Be(2);
     }
@@ -698,6 +701,282 @@ public class ImportErrorPatternTests : IDisposable
         totals.GetProperty("totalRecords").GetInt32().Should().Be(4);
         totals.GetProperty("successCount").GetInt32().Should().Be(2);
         totals.GetProperty("failureCount").GetInt32().Should().Be(expected.Length);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task BulkInterruption_PreservesProbeAndOnlyDispatchedRows(bool interruptedAfterDispatch, bool timeout)
+    {
+        var fake = new FakeBulkDataverse();
+        fake.BeforeAnswer = (_, attempt) =>
+        {
+            if (!interruptedAfterDispatch)
+            {
+                FailNextClientAcquisition(fake);
+            }
+            if (attempt == 2)
+            {
+                if (timeout) throw new TimeoutException("Response lost");
+                throw new TaskCanceledException("Response lost");
+            }
+            return Task.CompletedTask;
+        };
+        var (result, lines, _, _) = await ImportAsync(fake, Records(2), ImportMode.Update);
+        var attempts = interruptedAfterDispatch ? 2 : 1;
+
+        result.Success.Should().BeFalse();
+        result.RecordsImported.Should().Be(1);
+        var entity = result.EntityResults.Should().ContainSingle().Which;
+        entity.Success.Should().BeFalse();
+        entity.RecordCount.Should().Be(attempts);
+        entity.SuccessCount.Should().Be(1);
+        entity.FailureCount.Should().Be(0);
+        fake.Requests.OfType<UpdateMultipleRequest>().Should().HaveCount(attempts);
+        lines.Should().ContainSingle();
+        lines.Single().TryGetProperty("isUnconfirmed", out _).Should().Be(interruptedAfterDispatch);
+        if (interruptedAfterDispatch)
+        {
+            result.Errors.Single().IsUnconfirmed.Should().BeTrue();
+            result.Errors.Single().RecordIndex.Should().Be(1);
+        }
+
+        using var summary = JsonDocument.Parse(File.ReadAllText(Path.Combine(_tempDir, "import.summary.json")));
+        summary.RootElement.GetProperty("recordsImported").GetInt32().Should().Be(1);
+        summary.RootElement.GetProperty("recordsFailed").GetInt32().Should().Be(0);
+        summary.RootElement.GetProperty("entities")[0].GetProperty("recordCount").GetInt32().Should().Be(attempts);
+        using var report = JsonDocument.Parse(File.ReadAllText(Path.Combine(_tempDir, "report.json")));
+        var totals = report.RootElement.GetProperty("summary");
+        totals.GetProperty("totalRecords").GetInt32().Should().Be(attempts);
+        totals.GetProperty("successCount").GetInt32().Should().Be(1);
+        totals.GetProperty("failureCount").GetInt32().Should().Be(0);
+        report.RootElement.TryGetProperty("retryManifest", out _).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SiblingStop_PreservesEarlierContinuedFaultOnceAtInputIndex(bool grouped)
+    {
+        var contacts = Records(5);
+        var accounts = new[] { new Entity("account", Guid.NewGuid()), new Entity("account", Guid.NewGuid()) };
+        var owner = Guid.NewGuid();
+        foreach (var i in new[] { 1, 2, 4 })
+        {
+            contacts[i]["ownerid"] = new EntityReference("systemuser", owner);
+        }
+        var fault = contacts[2].Id;
+        var interrupted = contacts[grouped ? 4 : 3].Id;
+        var inFlight = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fake = new FakeBulkDataverse { OtherRequests = _ => new UpdateResponse() };
+        fake.BeforeAnswer = async (request, _) =>
+        {
+            if (request is UpdateMultipleRequest bulk)
+            {
+                if (bulk.Targets.EntityName == Entity)
+                {
+                    throw NotFoundFault("UpdateMultiple is not enabled on the entity contact");
+                }
+                await inFlight.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                FailNextClientAcquisition(fake);
+            }
+            if (request is UpdateRequest row && row.Target.Id == fault)
+            {
+                throw NotFoundFault($"contact With Id = {fault} Does Not Exist");
+            }
+            if (request is UpdateRequest next && next.Target.Id == interrupted)
+            {
+                var workerToken = Assert.IsType<CancellationToken>(fake.Pool.Invocations
+                    .First(call => call.Method.Name == "GetClientAsync").Arguments[2]);
+                inFlight.SetResult();
+                await Task.Delay(TimeSpan.FromSeconds(10), workerToken);
+            }
+        };
+        var plan = new ExecutionPlan
+        {
+            Tiers = new List<ImportTier> { new() { TierNumber = 0, Entities = new List<string> { Entity, "account" } } },
+            DeferredFields = new Dictionary<string, IReadOnlyList<string>>()
+        };
+        var path = Path.Combine(_tempDir, "interrupted");
+        ImportResult result;
+        await using (var output = new ImportOutputManager(path))
+        {
+            var options = new ImportOptions
+            {
+                Mode = ImportMode.Update,
+                RespectDisablePluginsSetting = false,
+                ContinueOnError = true,
+                UseBulkApis = true,
+                MaxParallelEntities = 2,
+                ImpersonateOwners = grouped,
+                UserMappings = new UserMappingCollection
+                {
+                    Mappings = new Dictionary<Guid, PPDS.Migration.Models.UserMapping>
+                    {
+                        [owner] = new() { SourceUserId = owner, TargetUserId = Guid.NewGuid() }
+                    }
+                },
+                ErrorCallback = output.LogError
+            };
+            result = await CreateImporter(fake).ImportAsync(MultiEntityData(contacts, accounts), plan, options);
+            await output.WriteSummaryAsync(result, null, null);
+        }
+
+        var attemptedContacts = grouped ? 5 : 4;
+        result.Success.Should().BeFalse();
+        result.RecordsImported.Should().Be(attemptedContacts - 1, "all but two contacts plus the account probe were confirmed");
+        var entity = result.EntityResults.Single(e => e.EntityLogicalName == Entity);
+        entity.RecordCount.Should().Be(attemptedContacts);
+        entity.FailureCount.Should().Be(1);
+        var preserved = result.Errors.Where(e => e.RecordId.HasValue).Should().ContainSingle().Which;
+        preserved.RecordId.Should().Be(fault);
+        preserved.ErrorCode.Should().Be(ObjectDoesNotExist);
+        preserved.RecordIndex.Should().Be(2);
+        entity.Errors.Should().ContainSingle().Which.Should().BeSameAs(preserved);
+        var rows = File.ReadAllLines($"{path}.errors.jsonl").Select(line => JsonDocument.Parse(line).RootElement.Clone())
+            .Where(row => row.TryGetProperty("recordId", out _));
+        rows.Should().ContainSingle().Which.GetProperty("recordIndex").GetInt32().Should().Be(2);
+        using var summary = JsonDocument.Parse(File.ReadAllText($"{path}.summary.json"));
+        summary.RootElement.GetProperty("recordsFailed").GetInt32().Should().Be(1);
+        var reportPath = Path.Combine(_tempDir, "report.json");
+        await ErrorReportWriter.WriteAsync(reportPath, result, null, null);
+        using var report = JsonDocument.Parse(File.ReadAllText(reportPath));
+        report.RootElement.GetProperty("summary").GetProperty("totalRecords").GetInt32().Should().Be(attemptedContacts + 1);
+        report.RootElement.GetProperty("summary").GetProperty("failureCount").GetInt32().Should().Be(1);
+        report.RootElement.GetProperty("retryManifest").GetProperty("failedRecordsByEntity")
+            .GetProperty(Entity).EnumerateArray().Single().GetGuid().Should().Be(fault);
+    }
+
+    private static void FailNextClientAcquisition(FakeBulkDataverse fake) =>
+        fake.Pool.Setup(pool => pool.GetClientAsync(
+                It.IsAny<DataverseClientOptions>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("Unable to acquire next client"));
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Timeout_ExcludesOnlyUnconfirmedWritesFromRetryAndRetainsDefiniteFault(bool continueOnError)
+    {
+        var records = Records(3);
+        var fake = new FakeBulkDataverse
+        {
+            OtherRequests = _ => new UpdateResponse(),
+            BeforeAnswer = (_, attempt) => attempt switch
+            {
+                1 => throw new TimeoutException("Response interrupted"),
+                2 => throw NotFoundFault("The server rejected a field named timeout"),
+                _ => Task.CompletedTask
+            }
+        };
+        var (result, lines, summary, report) = await ImportAsync(
+            fake, records, ImportMode.Update, useBulkApis: false, continueOnError: continueOnError);
+
+        result.Success.Should().BeFalse();
+        result.RecordsImported.Should().Be(continueOnError ? 1 : 0);
+        var uncertain = result.Errors.Single(error => error.IsUnconfirmed);
+        uncertain.RecordId.Should().Be(records[0].Id);
+        JsonSerializer.Serialize(uncertain).Should().Contain("\"IsUnconfirmed\":true");
+        lines[0].GetProperty("isUnconfirmed").GetBoolean().Should().BeTrue();
+        lines[0].GetProperty("pattern").GetString().Should().Be("UNCONFIRMED_WRITE");
+        summary["UNCONFIRMED_WRITE"].Should().Be(1);
+        report.Should().BeEquivalentTo(summary);
+        using var detail = JsonDocument.Parse(File.ReadAllText(Path.Combine(_tempDir, "report.json")));
+        var rows = detail.RootElement.GetProperty("errors").EnumerateArray()
+            .ToDictionary(row => row.GetProperty("recordId").GetGuid());
+        rows[records[0].Id].GetProperty("isUnconfirmed").GetBoolean().Should().BeTrue();
+        if (continueOnError)
+        {
+            lines[1].TryGetProperty("isUnconfirmed", out _).Should().BeFalse();
+            rows[records[1].Id].TryGetProperty("isUnconfirmed", out _).Should().BeFalse();
+            detail.RootElement.GetProperty("retryManifest").GetProperty("failedRecordsByEntity")
+                .GetProperty(Entity).EnumerateArray().Single().GetGuid().Should().Be(records[1].Id);
+        }
+        else
+        {
+            detail.RootElement.TryGetProperty("retryManifest", out _).Should().BeFalse();
+        }
+        fake.Requests.Should().HaveCount(continueOnError ? 3 : 1);
+    }
+
+    [Fact]
+    public async Task RetryManifest_UnconfirmedVetoesSameKeyAcrossRowsButNotDifferentTables()
+    {
+        var id = Guid.NewGuid();
+        var definite = Guid.NewGuid();
+        var result = new ImportResult
+        {
+            Errors = new[]
+            {
+                new MigrationError { EntityLogicalName = "CONTACT", RecordId = id },
+                new MigrationError { EntityLogicalName = Entity, RecordId = id, IsUnconfirmed = true },
+                new MigrationError { EntityLogicalName = Entity, RecordId = definite },
+                new MigrationError { EntityLogicalName = "account", RecordId = id }
+            }
+        };
+        var path = Path.Combine(_tempDir, "mixed.json");
+        await ErrorReportWriter.WriteAsync(path, result, null, null);
+        using var report = JsonDocument.Parse(File.ReadAllText(path));
+        var retry = report.RootElement.GetProperty("retryManifest").GetProperty("failedRecordsByEntity");
+        retry.EnumerateObject().Should().HaveCount(2);
+        retry.GetProperty(Entity).EnumerateArray().Single().GetGuid().Should().Be(definite);
+        retry.GetProperty("account").EnumerateArray().Single().GetGuid().Should().Be(id);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Timeout_ConsoleAndJsonRequireVerificationBeforeRetry(bool continueOnError)
+    {
+        var options = new ImportOptions
+        {
+            Mode = ImportMode.Update,
+            UseBulkApis = false,
+            ContinueOnError = continueOnError,
+            RespectDisablePluginsSetting = false
+        };
+        var fake = new FakeBulkDataverse { BeforeAnswer = (_, _) => throw new TimeoutException("Response lost") };
+        var original = Console.Error;
+        using var captured = new StringWriter();
+        try
+        {
+            Console.SetError(captured);
+            await CreateImporter(fake).ImportAsync(Data(Records(1)), Plan(), options, new ConsoleProgressReporter());
+        }
+        finally
+        {
+            Console.SetError(original);
+        }
+        captured.ToString().Should().Contain("Verify the target before retrying").And.NotContain("Imported: 1");
+        using var json = new StringWriter();
+        await CreateImporter(fake).ImportAsync(Data(Records(1)), Plan(), options, new JsonProgressReporter(json));
+        using var last = JsonDocument.Parse(json.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries).Last());
+        if (continueOnError)
+        {
+            last.RootElement.GetProperty("unconfirmedCount").GetInt32().Should().Be(1);
+            last.RootElement.GetProperty("failureCount").GetInt32().Should().Be(0);
+            last.RootElement.GetProperty("success").GetBoolean().Should().BeFalse();
+        }
+        else
+        {
+            last.RootElement.GetProperty("isUnconfirmed").GetBoolean().Should().BeTrue();
+        }
+    }
+
+    [Fact]
+    public void UnconfirmedWrite_IsNeverMarkedWrittenAndPreservesConfirmedSibling()
+    {
+        var records = Records(2);
+        var writes = new WrittenRecordSet();
+        writes.MarkWritten(Entity, records, new BulkOperationResult
+        {
+            SuccessCount = 1,
+            Errors = new[] { new BulkOperationError { Index = 1, RecordId = records[1].Id, IsUnconfirmed = true } }
+        });
+
+        writes.Contains(Entity, records[0].Id).Should().BeTrue();
+        writes.Contains(Entity, records[1].Id).Should().BeFalse();
+        writes.IsUnknown(Entity, records[1].Id).Should().BeTrue();
     }
 
     private static MigrationData MultiEntityData(params IReadOnlyList<Entity>[] groups) => new()

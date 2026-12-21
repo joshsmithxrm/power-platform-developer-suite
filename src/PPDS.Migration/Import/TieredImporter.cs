@@ -200,6 +200,7 @@ namespace PPDS.Migration.Import
             // Track whether we've re-enabled plugins so the finally-block fallback
             // doesn't double-run after the inline call on the happy/failure paths.
             var pluginsReenabled = false;
+            var stoppedDuringWrites = false;
 
             try
             {
@@ -212,6 +213,7 @@ namespace PPDS.Migration.Import
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
+                    stoppedDuringWrites = true;
                     // The failure result carries the warning too.
                     ReportUnwrittenTeamReferences(teamReferences, context, warnings);
                     throw;
@@ -326,7 +328,7 @@ namespace PPDS.Migration.Import
                 pluginsReenabled = true;
 
                 return BuildFailureResult(
-                    context.TiersStarted, entityResults, errors, warnings,
+                    context.TiersStarted, stoppedDuringWrites, entityResults, errors, warnings,
                     data.TotalRecordCount, stopwatch.Elapsed, ex, options, progress);
             }
             finally
@@ -644,7 +646,7 @@ namespace PPDS.Migration.Import
                             result.Success = false;
                             if (ex is ImportFailureException failure)
                             {
-                                result.FailureCount++;
+                                if (!failure.Error.IsUnconfirmed) result.FailureCount++;
                                 result.Errors = result.Errors.Append(failure.Error).ToArray();
                             }
                             if (result.RecordCount > 0)
@@ -741,7 +743,7 @@ namespace PPDS.Migration.Import
         {
             var result = new ImportResult
             {
-                Success = errors.IsEmpty,
+                Success = errors.IsEmpty && entityResults.All(entity => entity.Success),
                 TiersProcessed = plan.TierCount,
                 SourceRecordCount = sourceRecordCount,
                 RecordsImported = totalImported,
@@ -790,7 +792,8 @@ namespace PPDS.Migration.Import
             {
                 Success = result.Success,
                 SourceRecordCount = sourceRecordCount,
-                RecordsProcessed = result.RecordsImported + result.RecordsUpdated + totalFailureCount + relationshipResult.SuccessCount,
+                RecordsProcessed = result.RecordsImported + result.RecordsUpdated + totalFailureCount
+                    + relationshipResult.SuccessCount + result.Errors.Count(error => error.IsUnconfirmed),
                 SuccessCount = result.RecordsImported + result.RecordsUpdated + relationshipResult.SuccessCount,
                 FailureCount = totalFailureCount,
                 CreatedCount = totalCreated,
@@ -813,6 +816,7 @@ namespace PPDS.Migration.Import
         /// </summary>
         private ImportResult BuildFailureResult(
             int tiersStarted,
+            bool stoppedDuringWrites,
             ConcurrentBag<EntityImportResult> entityResults,
             ConcurrentBag<MigrationError> errors,
             IWarningCollector warnings,
@@ -849,6 +853,7 @@ namespace PPDS.Migration.Import
                 TiersProcessed = tiersStarted,
                 SourceRecordCount = sourceRecordCount,
                 RecordsImported = results.Sum(result => result.SuccessCount),
+                StoppedWriteFailureCount = stoppedDuringWrites ? results.Sum(result => result.FailureCount) : null,
                 UnresolvedLookupFailures = ex is UnresolvedLookupException unresolved ? unresolved.Errors.Count : 0,
                 UnresolvedLookupsSkipped = CountUnresolvedLookupsSkipped(warnings),
                 Duration = duration,
@@ -1070,7 +1075,8 @@ namespace PPDS.Migration.Import
                         null,
                         async (_, recs) => await ExecuteIndividualOperationsAsync(entityName, recs.ToList(), effectiveMode, options, result, null, cancellationToken).ConfigureAwait(false),
                         progressAdapter,
-                        cancellationToken).ConfigureAwait(false);
+                        cancellationToken,
+                        probe => PreserveProbe(result, effectiveMode, probe)).ConfigureAwait(false);
                 }
 
                 // Emit warning if bulk fallback occurred during this call (not previously known)
@@ -1123,7 +1129,21 @@ namespace PPDS.Migration.Import
             {
                 result.Errors = WriteErrors(entityName, effectiveMode, bulkResult.Errors);
             }
-            result.Success = bulkResult.FailureCount == 0;
+            result.Success = bulkResult.FailureCount == 0 && bulkResult.SuccessCount == preparedRecords.Count;
+        }
+
+        private static void PreserveProbe(
+            EntityImportResult result, ImportMode mode, BulkOperationResult probe, int inputIndex = 0)
+        {
+            result.RecordCount += probe.TotalCount;
+            result.SuccessCount += probe.SuccessCount;
+            result.FailureCount += probe.FailureCount;
+            if (probe.Errors.Count > 0)
+            {
+                var errors = WriteErrors(result.EntityLogicalName, mode, probe.Errors);
+                foreach (var error in errors) error.RecordIndex = inputIndex;
+                result.Errors = result.Errors.Concat(errors).ToArray();
+            }
         }
 
         private static List<MigrationError> WriteErrors(
@@ -1168,6 +1188,7 @@ namespace PPDS.Migration.Import
                 Phase = MigrationPhase.Importing,
                 EntityLogicalName = entityName,
                 RecordIndex = inputIndex ?? error.Index,
+                IsUnconfirmed = error.IsUnconfirmed,
                 RecordId = error.RecordId,
                 ErrorCode = error.ErrorCode,
                 Operation = mode.ToString(),
@@ -1199,11 +1220,11 @@ namespace PPDS.Migration.Import
 
             for (var i = 0; i < records.Count; i++)
             {
-                cancellationToken.ThrowIfCancellationRequested();
                 var record = records[i];
-                result.RecordCount++;
                 try
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    result.RecordCount++;
                     Guid newId;
                     switch (effectiveMode)
                     {
@@ -1231,13 +1252,31 @@ namespace PPDS.Migration.Import
                     successCount++;
                     result.SuccessCount++;
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    // The normal group merge will not run. Preserve previously reported row faults
+                    // at their original input positions, leaving the interrupted request unclassified.
+                    if (errors.Count > 0)
+                    {
+                        result.FailureCount += failureCount;
+                        result.Errors = result.Errors.Concat(errors.Select(error => WriteError(
+                            entityName, effectiveMode, error, inputIndex: inputIndices?[error.Index]))).ToArray();
+                    }
+                    throw;
+                }
+                catch (Exception ex)
                 {
                     var detail = (ex as System.ServiceModel.FaultException<OrganizationServiceFault>)?.Detail;
                     var message = string.IsNullOrWhiteSpace(detail?.Message) ? ex.Message : detail.Message;
+                    var unconfirmed = ex is OperationCanceledException or TimeoutException;
+                    if (unconfirmed)
+                    {
+                        message = $"Write outcome unconfirmed. Verify the target before retrying. {message}";
+                    }
                     var error = new BulkOperationError
                     {
                         Index = i,
+                        IsUnconfirmed = unconfirmed,
                         RecordId = record.Id != Guid.Empty ? record.Id : null,
                         ErrorCode = detail?.ErrorCode ?? -1,
                         Message = ConnectionStringRedactor.RedactExceptionMessage(message)
@@ -1250,7 +1289,7 @@ namespace PPDS.Migration.Import
                             entityName, effectiveMode, error, inputIndex: inputIndices?[i]));
                     }
 
-                    failureCount++;
+                    if (!unconfirmed) failureCount++;
                     errors.Add(error);
                 }
             }
@@ -1304,6 +1343,7 @@ namespace PPDS.Migration.Import
             var allErrors = new List<BulkOperationError>();
             var mappedErrors = new List<MigrationError>();
             result.Errors = mappedErrors;
+            var totalAttempted = 0;
             var totalSuccess = 0;
             var totalFailure = 0;
             int? totalCreated = null;
@@ -1328,7 +1368,8 @@ namespace PPDS.Migration.Import
                         async (_, recs) => await ExecuteIndividualOperationsAsync(
                             entityName, recs.ToList(), effectiveMode, options, result, clientOptions, cancellationToken, indices).ConfigureAwait(false),
                         progress,
-                        cancellationToken).ConfigureAwait(false);
+                        cancellationToken,
+                        probe => PreserveProbe(result, effectiveMode, probe, indices[0])).ConfigureAwait(false);
                 }
                 else
                 {
@@ -1336,6 +1377,7 @@ namespace PPDS.Migration.Import
                         entityName, groupRecords, effectiveMode, options, result, clientOptions, cancellationToken, indices).ConfigureAwait(false);
                 }
 
+                totalAttempted += groupResult.TotalCount;
                 totalSuccess += groupResult.SuccessCount;
                 totalFailure += groupResult.FailureCount;
 
@@ -1345,6 +1387,7 @@ namespace PPDS.Migration.Import
                     allErrors.Add(new BulkOperationError
                     {
                         Index = error.Index < indices.Count ? indices[error.Index] : error.Index,
+                        IsUnconfirmed = error.IsUnconfirmed,
                         RecordId = error.RecordId,
                         ErrorCode = error.ErrorCode,
                         Message = error.Message,
@@ -1365,7 +1408,7 @@ namespace PPDS.Migration.Import
 
                 // Replace the snapshot with cumulative group totals. Individual fallback writes
                 // already updated it in flight, so adding here would count the same rows twice.
-                result.RecordCount = totalSuccess + totalFailure;
+                result.RecordCount = totalAttempted;
                 result.SuccessCount = totalSuccess;
                 result.FailureCount = totalFailure;
                 result.CreatedCount = totalCreated;

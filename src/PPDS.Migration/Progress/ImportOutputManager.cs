@@ -39,6 +39,7 @@ namespace PPDS.Migration.Progress
         private readonly object _progressLock = new();
         private readonly DateTime _startTime;
         private int _errorCount;
+        private int _unconfirmedCount;
         private int _disposed;
 
         private static readonly JsonSerializerOptions JsonLineOptions = new()
@@ -128,6 +129,7 @@ namespace PPDS.Migration.Progress
                 RecordIndex = error.RecordIndex,
                 ErrorCode = error.ErrorCode,
                 Operation = error.Operation,
+                IsUnconfirmed = error.IsUnconfirmed,
                 Message = error.Message,
                 Pattern = ErrorReportWriter.ClassifyError(error),
                 Timestamp = error.Timestamp,
@@ -146,6 +148,7 @@ namespace PPDS.Migration.Progress
             {
                 _errorWriter.WriteLine(json);
                 Interlocked.Increment(ref _errorCount);
+                if (error.IsUnconfirmed) Interlocked.Increment(ref _unconfirmedCount);
             }
         }
 
@@ -254,7 +257,8 @@ namespace PPDS.Migration.Progress
                 SourceRecordCount = result.SourceRecordCount,
                 RecordsImported = result.RecordsImported,
                 RecordsUpdated = result.RecordsUpdated,
-                RecordsFailed = _errorCount,
+                RecordsFailed = result.StoppedWriteFailureCount ?? (_errorCount - _unconfirmedCount),
+                RecordsUnconfirmed = _unconfirmedCount,
                 RelationshipsProcessed = result.RelationshipsProcessed > 0 ? result.RelationshipsProcessed : null,
                 RelationshipsFailed = result.RelationshipsFailed > 0 ? result.RelationshipsFailed : null,
                 RecordsPerSecond = result.RecordsPerSecond,
@@ -311,7 +315,7 @@ namespace PPDS.Migration.Progress
 
             // Log completion to progress log
             var status = result.Success ? "completed successfully" : "completed with errors";
-            LogProgress($"Import {status}. Duration: {result.Duration:hh\\:mm\\:ss}, Imported: {result.RecordsImported:N0}, Failed: {_errorCount:N0}");
+            LogProgress($"Import {status}. Duration: {result.Duration:hh\\:mm\\:ss}, Imported: {result.RecordsImported:N0}, Failed: {summary.RecordsFailed:N0}");
         }
 
         /// <summary>
@@ -374,6 +378,10 @@ namespace PPDS.Migration.Progress
             [JsonPropertyName("recordIndex")]
             public int? RecordIndex { get; set; }
 
+            [JsonPropertyName("isUnconfirmed")]
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+            public bool IsUnconfirmed { get; set; }
+
             [JsonPropertyName("operation")]
             public string? Operation { get; set; }
 
@@ -427,6 +435,10 @@ namespace PPDS.Migration.Progress
 
             [JsonPropertyName("recordsUpdated")]
             public int RecordsUpdated { get; set; }
+
+            [JsonPropertyName("recordsUnconfirmed")]
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+            public int RecordsUnconfirmed { get; set; }
 
             [JsonPropertyName("recordsFailed")]
             public int RecordsFailed { get; set; }

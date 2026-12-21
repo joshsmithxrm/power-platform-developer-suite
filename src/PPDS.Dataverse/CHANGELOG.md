@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Bulk create, update and upsert now report dispatched writes that time out or lose the response as `BulkOperationError.IsUnconfirmed`. `TotalCount` includes those attempts, `IsSuccess` is false, and neither `SuccessCount` nor `FailureCount` includes them. Check the target before resubmitting. The new JSON marker is omitted when false (#2058).
+
 ## [1.5.0] - Unreleased
 
 1.4.0 was tagged but never published to NuGet. 1.5.0 carries the 1.4.0 changes listed below plus the additions in this section. Upgrading from 1.3.2 gets both.

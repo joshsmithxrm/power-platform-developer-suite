@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -75,6 +76,7 @@ namespace PPDS.Migration.Progress
         /// <inheritdoc />
         public void Complete(MigrationResult result)
         {
+            var unconfirmed = result.Errors?.Count(error => error.IsUnconfirmed) ?? 0;
             var output = new
             {
                 phase = "complete",
@@ -83,6 +85,8 @@ namespace PPDS.Migration.Progress
                 recordsProcessed = result.RecordsProcessed,
                 successCount = result.SuccessCount,
                 failureCount = result.FailureCount,
+                unconfirmedCount = unconfirmed > 0 ? (int?)unconfirmed : null,
+                guidance = unconfirmed > 0 ? "Verify unconfirmed writes in the target before retrying." : null,
                 unresolvedLookupFailures = result.UnresolvedLookupFailures,
                 unresolvedLookupsSkipped = result.UnresolvedLookupsSkipped,
                 rps = Math.Round(result.RecordsPerSecond, 1),
@@ -103,6 +107,7 @@ namespace PPDS.Migration.Progress
             {
                 phase = "error",
                 message = safeMessage,
+                isUnconfirmed = exception is ImportFailureException { Error.IsUnconfirmed: true } ? (bool?)true : null,
                 context,
                 timestamp = DateTime.UtcNow.ToString("O")
             };

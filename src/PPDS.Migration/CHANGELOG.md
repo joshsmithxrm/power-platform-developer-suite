@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Imports retain confirmed writes and attempted row counts when a later row, owner group, tier or parallel worker stops. A connection error before the next request is reported without counting unsent rows. Interrupted writes carry `MigrationError.IsUnconfirmed` and the `UNCONFIRMED_WRITE` pattern. They count as attempted, separately from confirmed successes and failures. JSON omits the new marker when false. The retry manifest excludes any table and record ID with an unconfirmed outcome, even if another write to that key failed. Verify the target before retrying. Upgrade PPDS.Dataverse with PPDS.Migration to receive bulk timeout evidence (#2058).
+
 ## [1.3.0] - Unreleased
 
 ### Added

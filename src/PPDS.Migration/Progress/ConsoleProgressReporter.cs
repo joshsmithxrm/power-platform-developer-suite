@@ -200,16 +200,22 @@ namespace PPDS.Migration.Progress
             // Only show when failures exist to avoid confusion from deferred field/M2M counts inflating SuccessCount
             // Also shown when tables marked skip had records, so those are not read as imported.
             var skippedCount = result.SkippedRecordCount.GetValueOrDefault();
-            if (result.SourceRecordCount.HasValue && (result.FailureCount > 0 || skippedCount > 0))
+            var unconfirmed = result.Errors.Count(error => error.IsUnconfirmed);
+            if (result.SourceRecordCount.HasValue && (result.FailureCount > 0 || skippedCount > 0 || unconfirmed > 0))
             {
                 // Exclude M2M relationship failures — SourceRecordCount only covers entity records.
                 // Exclude unresolved-lookup failures too: those records were written, without their deferred lookups.
                 var entityFailureCount = result.FailureCount
                     - result.RelationshipsFailed.GetValueOrDefault()
                     - result.UnresolvedLookupFailures.GetValueOrDefault();
-                var importedCount = result.SourceRecordCount.Value - entityFailureCount - skippedCount;
+                var importedCount = result.SourceRecordCount.Value - entityFailureCount - skippedCount - unconfirmed;
                 var skippedPart = skippedCount > 0 ? $" | Skipped (table marked skip): {skippedCount:N0}" : "";
                 Console.Error.WriteLine($"        Source: {result.SourceRecordCount.Value:N0} | Imported: {importedCount:N0}{skippedPart} | Failed: {entityFailureCount:N0}");
+            }
+
+            if (unconfirmed > 0)
+            {
+                Console.Error.WriteLine($"    {unconfirmed:N0} write(s) unconfirmed. Verify the target before retrying.");
             }
 
             if (result.UnresolvedLookupFailures.GetValueOrDefault() > 0)
@@ -237,7 +243,7 @@ namespace PPDS.Migration.Progress
 
                 // Show per-entity breakdown
                 var byEntity = result.Errors
-                    .Where(e => !string.IsNullOrEmpty(e.EntityLogicalName))
+                    .Where(e => !e.IsUnconfirmed && !string.IsNullOrEmpty(e.EntityLogicalName))
                     .GroupBy(e => e.EntityLogicalName!)
                     .OrderByDescending(g => g.Count())
                     .Take(5)
@@ -378,6 +384,7 @@ namespace PPDS.Migration.Progress
         /// </summary>
         private static string GetPatternDescription(string patternKey) => patternKey switch
         {
+            ImportErrorClassifier.UnconfirmedWrite => "Write outcome unconfirmed. Verify the target before retrying.",
             "MISSING_USER" => "Referenced systemuser does not exist in target environment",
             "MISSING_TEAM" => "Referenced team does not exist in target environment",
             "MISSING_REFERENCE" => "Referenced record does not exist in target environment",

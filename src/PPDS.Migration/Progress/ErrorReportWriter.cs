@@ -56,6 +56,8 @@ namespace PPDS.Migration.Progress
         {
             var errors = result.Errors ?? Array.Empty<MigrationError>();
             var patterns = DetectErrorPatterns(errors);
+            var unconfirmedCount = errors.Count(error => error.IsUnconfirmed);
+            var failedRows = result.StoppedWriteFailureCount ?? (errors.Count - unconfirmedCount);
 
             var report = new ImportErrorReport
             {
@@ -68,9 +70,9 @@ namespace PPDS.Migration.Progress
                     // A sibling may have started a write when another entity stopped the tier.
                     // Count that attempt without inventing a success or a retryable failure.
                     TotalRecords = Math.Max(result.EntityResults?.Sum(entity => entity.RecordCount) ?? 0,
-                        result.RecordsImported + result.RecordsUpdated + errors.Count),
+                        result.RecordsImported + result.RecordsUpdated + failedRows + unconfirmedCount),
                     SuccessCount = result.RecordsImported + result.RecordsUpdated,
-                    FailureCount = errors.Count,
+                    FailureCount = failedRows,
                     Duration = result.Duration,
                     ErrorPatterns = patterns
                 }
@@ -100,7 +102,7 @@ namespace PPDS.Migration.Progress
                 {
                     EntityLogicalName = group.Key,
                     TotalRecords = entityResult?.RecordCount ?? group.Count(),
-                    FailureCount = group.Count(),
+                    FailureCount = group.Count(error => !error.IsUnconfirmed),
                     TopErrors = topErrors
                 });
             }
@@ -116,6 +118,7 @@ namespace PPDS.Migration.Progress
                     RecordIndex = error.RecordIndex,
                     ErrorCode = error.ErrorCode,
                     Operation = error.Operation,
+                    IsUnconfirmed = error.IsUnconfirmed,
                     Message = error.Message,
                     Pattern = !string.IsNullOrEmpty(pattern) ? pattern : null,
                     Timestamp = error.Timestamp,
@@ -123,10 +126,14 @@ namespace PPDS.Migration.Progress
                 });
             }
 
-            // Build retry manifest
+            // The manifest retries by table and ID, not by input position. An uncertain write
+            // vetoes a retry for that key even if another row for it failed definitively.
             var failedByEntity = errors
                 .Where(e => e.RecordId.HasValue && !string.IsNullOrEmpty(e.EntityLogicalName))
-                .GroupBy(e => e.EntityLogicalName!)
+                .GroupBy(e => (Table: e.EntityLogicalName!.ToUpperInvariant(), Id: e.RecordId!.Value))
+                .Where(group => !group.Any(error => error.IsUnconfirmed))
+                .Select(group => group.First())
+                .GroupBy(e => e.EntityLogicalName!, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(
                     g => g.Key,
                     g => g.Select(e => e.RecordId!.Value).Distinct().ToList());

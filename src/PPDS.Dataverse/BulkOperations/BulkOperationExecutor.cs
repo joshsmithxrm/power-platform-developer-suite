@@ -720,6 +720,7 @@ namespace PPDS.Dataverse.BulkOperations
             var infraRaceAttempts = 0;
             var deadlockAttempts = 0;
             var poolExhaustionAttempts = 0;
+            var dispatched = false;
             var maxRetries = _options.Pool.MaxConnectionRetries;
 
             // Loop indefinitely for service protection errors - only CancellationToken stops us.
@@ -766,6 +767,8 @@ namespace PPDS.Dataverse.BulkOperations
                         connectionName = client.ConnectionName;
                     }
 
+                    // Count logical rows once across retries, only after acquisition and preflight.
+                    dispatched = true;
                     var result = await executeBatch(client, batch, cancellationToken);
 
                     // Record successful batch execution for adaptive parallelism recovery
@@ -919,6 +922,23 @@ namespace PPDS.Dataverse.BulkOperations
 
                     // Continue to next iteration of while(true) loop - pool will eventually have capacity
                 }
+                catch (Exception ex) when (dispatched && batch is List<Entity> interrupted &&
+                    ex is OperationCanceledException or TimeoutException)
+                {
+                    // Do not turn a missing response into either confirmed writes or retryable failures.
+                    // Preserve input positions through the usual per-batch remapping.
+                    return new BulkOperationResult
+                    {
+                        Errors = interrupted.Select((record, index) => new BulkOperationError
+                        {
+                            Index = index,
+                            RecordId = record.Id == Guid.Empty ? null : record.Id,
+                            ErrorCode = -1,
+                            IsUnconfirmed = true,
+                            Message = "Write outcome unconfirmed. Verify the target before retrying."
+                        }).ToList()
+                    };
+                }
                 catch (Exception ex) when (ex is TaskCanceledException or OperationCanceledException)
                 {
                     // Cancellation is expected when Parallel.ForEachAsync cancels remaining operations
@@ -927,7 +947,6 @@ namespace PPDS.Dataverse.BulkOperations
                         "{Operation} batch canceled. Entity: {Entity}, BatchSize: {BatchSize}",
                         operationName, entityLogicalName, batch.Count);
 
-                    // Return empty result - the batch wasn't processed, not failed
                     return new BulkOperationResult
                     {
                         SuccessCount = 0,
@@ -1648,7 +1667,7 @@ namespace PPDS.Dataverse.BulkOperations
             return new BulkOperationResult
             {
                 SuccessCount = successCount,
-                FailureCount = allErrors.Count,
+                FailureCount = allErrors.Count(error => !error.IsUnconfirmed),
                 Errors = allErrors,
                 Duration = TimeSpan.Zero,
                 CreatedIds = allCreatedIds.Count > 0 ? allCreatedIds : null,
@@ -1849,6 +1868,7 @@ namespace PPDS.Dataverse.BulkOperations
             return batchErrors.Select(e => new BulkOperationError
             {
                 Index = e.Index + inputOffset,
+                IsUnconfirmed = e.IsUnconfirmed,
                 RecordId = e.RecordId,
                 ErrorCode = e.ErrorCode,
                 Message = e.Message,

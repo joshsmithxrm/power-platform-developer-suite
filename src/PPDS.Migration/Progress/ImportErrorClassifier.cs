@@ -26,6 +26,7 @@ namespace PPDS.Migration.Progress
         internal const string MissingRecord = "MISSING_RECORD";
         internal const string MissingRecordInBatch = "MISSING_RECORD_IN_BATCH";
         internal const string DuplicateRecord = "DUPLICATE_RECORD";
+        internal const string UnconfirmedWrite = "UNCONFIRMED_WRITE";
         internal const string PermissionDenied = "PERMISSION_DENIED";
         internal const string BulkNotSupported = "BULK_NOT_SUPPORTED";
 
@@ -96,6 +97,9 @@ namespace PPDS.Migration.Progress
         /// </summary>
         internal static string Classify(MigrationError error)
         {
+            if (error.IsUnconfirmed)
+                return UnconfirmedWrite;
+
             if (!string.IsNullOrEmpty(error.Pattern))
                 return error.Pattern!;
 

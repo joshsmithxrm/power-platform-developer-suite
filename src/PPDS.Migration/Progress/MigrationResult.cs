@@ -108,6 +108,10 @@ namespace PPDS.Migration.Progress
     /// </summary>
     public class MigrationError
     {
+        /// <summary>True if the write outcome must be verified in the target before retrying.</summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+        public bool IsUnconfirmed { get; init; }
+
         /// <summary>
         /// Gets or sets the phase where the error occurred.
         /// </summary>

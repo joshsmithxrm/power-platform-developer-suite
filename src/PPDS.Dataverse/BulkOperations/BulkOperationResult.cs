@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json.Serialization;
 
 namespace PPDS.Dataverse.BulkOperations
 {
@@ -14,7 +16,7 @@ namespace PPDS.Dataverse.BulkOperations
         public int SuccessCount { get; init; }
 
         /// <summary>
-        /// Gets the number of failed operations.
+        /// Gets the number of confirmed failed operations. Unconfirmed writes are reported separately in Errors.
         /// </summary>
         public int FailureCount { get; init; }
 
@@ -31,12 +33,15 @@ namespace PPDS.Dataverse.BulkOperations
         /// <summary>
         /// Gets a value indicating whether all operations succeeded.
         /// </summary>
-        public bool IsSuccess => FailureCount == 0;
+        public bool IsSuccess => FailureCount == 0 && InterruptedCount == 0;
+
+        // Keep missing responses distinct from definite failures when combining batches.
+        private int InterruptedCount => Errors.Count(error => error.IsUnconfirmed);
 
         /// <summary>
-        /// Gets the total number of operations attempted.
+        /// Gets the total number of operations attempted, including unconfirmed entity writes.
         /// </summary>
-        public int TotalCount => SuccessCount + FailureCount;
+        public int TotalCount => SuccessCount + FailureCount + InterruptedCount;
 
         /// <summary>
         /// Gets the IDs of successfully created records from CreateMultiple operations.
@@ -62,6 +67,12 @@ namespace PPDS.Dataverse.BulkOperations
     /// </summary>
     public class BulkOperationError
     {
+        /// <summary>
+        /// Gets whether a dispatched write lacked a confirmed response. Verify the target before retrying.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool IsUnconfirmed { get; init; }
+
         /// <summary>
         /// Gets the zero-based index of the record in the input collection passed to the bulk operation,
         /// counted across all batches (not the record's position within its own batch).
