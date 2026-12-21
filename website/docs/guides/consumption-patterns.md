@@ -21,7 +21,7 @@ PPDS gives developers and AI agents tools to inspect and change Dataverse. Start
 
 ### From your editor or terminal {#cli-tool-dotnet-tool-install}
 
-**PPDS for VS Code** sends requests to its bundled daemon over a local RPC connection. **PPDS CLI** exposes operations to a terminal, script, or CI job. The application services resolve the identity and environment and check the scope and protection for the operation. Reads use FetchXML or native read-only SQL. Changes go through the Dataverse SDK or Web API.
+**PPDS for VS Code** sends requests to its bundled daemon over a local RPC connection. **PPDS CLI** exposes operations to a terminal, script, or CI job. The application services resolve the identity and environment and check the scope and protection for the operation. Record queries use FetchXML or native read-only SQL. Metadata Browser uses Dataverse SDK metadata requests to inspect tables and columns. Changes go through the Dataverse SDK or Web API.
 
 [Run a query from either tool](../getting-started/first-query.md)
 
