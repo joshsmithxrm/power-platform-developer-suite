@@ -27,4 +27,4 @@
 .prism-code { font-size: .9rem; }
 .navbar__title { font-weight: 600; }
 .footer__link-item { line-height: 2; }
-.architecture-flow { width: 100%; display: block; background: #171922; border-radius: .45rem; }
+.architecture-flow { width: 100%; height: auto; display: block; background: #171922; border-radius: .45rem; }

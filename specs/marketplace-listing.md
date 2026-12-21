@@ -28,7 +28,7 @@ The marketplace listing is the public-facing narrative for PPDS on the VS Code M
 ### Non-Goals
 
 - Rebranding the project. "Power Platform Developer Suite" / PPDS is the retained brand (trademark risk accepted).
-- Logo or icon design (tracked in #302; deferred to v1.1).
+- Logo design is maintained in the [Duplex brand guide](../docs/BRAND.md).
 - Demo GIF production (tracked in #832; deferred to v1.1).
 - Publisher verification flow itself (tracked in #786; runs in parallel, not blocking).
 - The Marketplace publish mechanics beyond image-URL pinning (owned by `.github/workflows/extension-publish.yml`).
@@ -80,7 +80,7 @@ The marketplace listing is the public-facing narrative for PPDS on the VS Code M
 | Component | Responsibility | v1.0.0 implementation state |
 |-----------|----------------|-----------------------------|
 | `src/PPDS.Extension/README.md` | Marketplace listing body. Extension-centric hero, Features, CLI section, AI section, platform signpost. | Exists; must be rewritten to conform to Specification. |
-| `src/PPDS.Extension/package.json` marketplace fields | `displayName`, `description`, `categories`, `keywords`, `galleryBanner`, `preview`, `qna`, `icon`, `repository`, `bugs`, `homepage`. | Partial: `displayName`, `description`, `categories` (non-conformant), `keywords` (non-conformant), `icon`, `repository`, `bugs`, `homepage` present. **`galleryBanner`, `preview`, `qna` must be added.** |
+| `src/PPDS.Extension/package.json` marketplace fields | `displayName`, `description`, `categories`, `keywords`, `galleryBanner`, `preview`, `qna`, `icon`, `repository`, `bugs`, `homepage`. | Implemented. The manifest uses the Duplex icon and dark banner and links to the public docs. |
 | `src/PPDS.Extension/CHANGELOG.md` | Release notes. Each release's version block may carry a "please rate" CTA. | Exists; must be updated to add CTA line. |
 | `src/PPDS.Extension/media/*.png` | Three reviewed screenshots of the extension with synthetic content. | The Duplex overview banner is published in the README. The three product screenshots are placeholders until verified captures are available. |
 | `README.md` (repo root) | GitHub landing page. Platform-centric pitch; separate audience from extension README. | Exists at 370 lines; polish pass per Surface-Specific Behavior. |
@@ -422,7 +422,6 @@ Status key: ✅ covered by passing test · ⚠️ test exists but failing · ❌
 
 ## Roadmap
 
-- **Logo / icon swap (#302, v1.1):** replace placeholder `images/icon.png`; update `galleryBanner` if a companion color emerges.
 - **Publisher verification (#786):** verified-publisher badge lands; no spec change; trust signal improves.
 - **Demo GIF (#832, v1.1):** add a short Notebook GIF inline (kept under 10 MB per Marketplace guidance); AC added for size and duration at that time.
 - **Brand-fallback trigger:** if Microsoft Legal ever contacts the project, rename candidates to consider (in preference order): "PPDS — Tools for Power Platform", "PPDS for Power Platform", distinctive coined name. Repo/package-ID migration plan would be a separate spec at that time.

@@ -12,10 +12,9 @@ PPDS gives developers and AI agents tools to inspect and change Dataverse. Start
 
 ## Architecture {#architecture-layers}
 
-<svg className="architecture-flow" viewBox="0 155 1672 786" role="img" aria-labelledby="ppds-flow-title">
-  <title id="ppds-flow-title">Paths from VS Code, terminals, agents, and .NET applications to Dataverse. Each path is described below.</title>
-  <image href={useBaseUrl('/img/ppds-architecture.png')} width="1672" height="941" />
-</svg>
+<img className="architecture-flow" src={useBaseUrl('/img/ppds-architecture.png')} width="1672" height="786" alt="Paths from VS Code, terminals, agents, and .NET applications to Dataverse. Each path is described below." />
+
+<a href={useBaseUrl('/img/ppds-architecture.png')}>Open the full-size diagram</a>
 
 ## Choose how to connect {#when-to-use-each-layer}
 
