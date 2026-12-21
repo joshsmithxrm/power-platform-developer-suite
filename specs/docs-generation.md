@@ -56,7 +56,7 @@ ppds monorepo                                                      ppds-docs rep
 │                                                             │    │                        │
 │  .github/workflows/                                         │    │                        │
 │    docs-smoke.yml    (PR gate + tag trigger)                │◀── │ (workflow_call)        │
-│    docs-release.yml  (tag → cross-repo PR via GitHub App)   │──▶ │ (pull_request)         │
+│    docs-release.yml  (manual → review artifact)             │    │                        │
 └─────────────────────────────────────────────────────────────┘    └────────────────────────┘
 ```
 
@@ -75,7 +75,7 @@ ppds monorepo                                                      ppds-docs rep
 | `scripts/docs-gen/smoke` | C# console tool: extracts fenced `csharp` blocks from a ppds-docs checkout and `dotnet build`s them against current assemblies |
 | `scripts/docs-gen/lint-extension-contributions.js` | Extension lint checks each `contributes.commands[]` entry for `command`, `title` and `category` |
 | `.github/workflows/docs-smoke.yml` | Runs `smoke` on ppds-docs PRs and on this repo's release tags |
-| `.github/workflows/docs-release.yml` | On `v*` tag: runs all four generators, opens cross-repo PR via GitHub App installation token |
+| `.github/workflows/docs-release.yml` | Manual reference preview with downloadable evidence |
 
 ### Dependencies
 
@@ -83,7 +83,6 @@ ppds monorepo                                                      ppds-docs rep
 - Depends on: [cli.md](./cli.md) — the command tree cli-reflect walks
 - Depends on: [mcp.md](./mcp.md) — the tool registry mcp-reflect enumerates
 - Uses: [Microsoft.CodeAnalysis.PublicApiAnalyzers](https://www.nuget.org/packages/Microsoft.CodeAnalysis.PublicApiAnalyzers/) — vendored public-surface detection
-- Uses: GitHub App (PPDS Docs Bot) installed on both `ppds` and `ppds-docs` — short-lived installation tokens for cross-repo PR
 
 Note on Constitution A1/A2: generators are tooling, not Application Services. They contain no business logic, never connect to Dataverse, and are out of the service-pattern's scope by construction.
 
@@ -104,7 +103,7 @@ this coverage change does not expand or claim completion of that rollout.
 5. **Extension contribution annotation.** Each `contributes.commands` entry in `src/PPDS.Extension/package.json` must supply nonempty `command`, `title` and `category` strings. The extension's `npm run lint` checks the manifest before ESLint, including in the CI extension build.
 6. **Reference generation.** Four generators emit markdown into a well-defined output tree matching the ppds-docs layout under `docs/reference/`.
 7. **Code-sample smoke test.** A CI job compiles every fenced `csharp` code block in ppds-docs against current product assemblies. A failure fails the ppds-docs PR and fails this repo's release pipeline.
-8. **Cross-repo release PR.** On each `v*` tag in this repo, a GitHub Actions workflow runs all four generators, commits the output to a branch in ppds-docs, and opens a pull request. Authentication uses a GitHub App installation token. No auto-merge; human approval gates the merge.
+8. **Manual preview.** Generate review artifacts only. Keep unified tags and publication on hold.
 9. **MDX-safe output.** Generated markdown must parse under Docusaurus strict MDX. Normative escape rule applied uniformly across all four generators:
    - **Every type reference in body text renders as inline code** (single-backtick), produced via `MdxEscape.InlineCode`. Inline code blocks are parsed verbatim by MDX, so `` `Task<T>` `` is safe.
    - **Only free-form prose from XML-doc `<summary>` bodies** goes through `MdxEscape.Prose`, which HTML-entity-encodes `<` and `>` outside code fences.
@@ -123,29 +122,14 @@ this coverage change does not expand or claim completion of that rollout.
 6. Build passes; `Do()` member without summary still fails CS1591 — developer adds summary
 7. PR diff shows the Unshipped.txt addition — reviewer sees exactly what public surface is growing
 
-**Release tag ships docs:**
+**Release preview:**
 
-1. Maintainer tags `v1.1.0`
-2. `docs-release.yml` fires on tag push
+1. Follow the [runbook](../docs/runbooks/docs-release.md) to verify a reviewed ref with the manual-only workflow.
+2. A maintainer dispatches the preview with read-only repository permissions.
 3. The existing workflow builds CLI and MCP at net10.0 into one assembly directory. This is not the complete thirteen-framework library route.
 4. Workflow runs `cli-reflect`, ordinary single-directory `libs-reflect`, `mcp-reflect` and `ext-reflect` sequentially. A complete stable library handoff separately uses the reviewed opt-in coverage manifest described below; this change does not activate that route in the workflow.
-5. Workflow obtains GitHub App installation token
-6. **Ppds-docs PR:** Clones `ppds-docs main`; writes generated output under `docs/reference/`; commits on branch `release/v1.1.0-ref-{run_id}` (run-id suffix makes each branch unique, avoiding stale-branch collisions); opens PR: `chore(reference): regenerate for v1.1.0`. PR body includes surface-change summary from `PublicAPI.Shipped.txt` diff (added/removed/changed counts + first 20 entries of each).
-7. **Baseline rollover PR:** In this repo, workflow creates a second branch `release/v1.1.0-baseline-rollover`, moves all entries from each library's `PublicAPI.Unshipped.txt` into its `PublicAPI.Shipped.txt` (sorted, deduplicated), clears Unshipped to empty, opens PR: `chore(release): v1.1.0 baseline rollover`.
-8. Human reviews both PRs and merges.
-
-**Rollover race safety:** If a new `v*` tag fires before the previous rollover PR merges, the new rollover PR will contain the accumulated Unshipped entries from both releases. This is correct (the contract is "Unshipped is empty after rollover PR merges," not "after tag fires"). The release workflow detects and fails if the current `main` of this repo has an open rollover PR from a prior tag — the maintainer must merge or close it before proceeding.
-
-**Release workflow dry-run mode:**
-
-Triggered by `workflow_dispatch` with input `dry_run=true`. Runs steps 3-4 normally, but instead of opening PRs:
-
-- Prints the generated file tree to the job log (relative paths, byte counts)
-- Prints the PR body that would be sent (surface-change summary)
-- Prints the baseline rollover diff that would be applied
-- Uploads the generated output as a workflow artifact so a human can inspect before the real run
-
-Dry-run does not require the GitHub App token (no cross-repo writes). Used for CI-side validation and by `AC-19`.
+5. Check for Markdown on all four surfaces and upload the reference tree, surface summary and local rollover diff.
+6. Separately check for prior rollovers and review the product baseline PR or verify a no-op. The preview never writes to either repository.
 
 **Docs guide PR modifies a code sample:**
 
@@ -286,9 +270,9 @@ Test projects follow the convention `tests/PPDS.DocsGen.{Surface}.Tests/` for ge
 | AC-22 | `smoke` honors `// ignore-smoke` marker on the opening fence line and excludes that block from compilation | `PPDS.DocsGen.Smoke.Tests/SmokeTests.HonorsIgnoreMarker` | 🔲 |
 | AC-23 | Generated markdown parses under Docusaurus strict MDX for fixture inputs covering (a) simple generics (`Task<T>`, `List<int>`, `Dictionary<K, V>`), (b) deeply-nested generics (`List<Dictionary<string, Task<T>>>`), and (c) a `<see cref="..."/>` inside prose whose target is a generic type, rendered as inline code within a surrounding sentence — all four generators' outputs tested | `PPDS.DocsGen.Workflow.Tests/MdxParseTests.StrictMdxAcceptsGeneratedReference` | 🔲 |
 | AC-24 | Generated output does not contain the bare word "SDK" in prose or headings outside of quoted Microsoft references or code fences (enforces Core Requirement 10) | `PPDS.DocsGen.Workflow.Tests/TerminologyTests.NoSdkInProse` | 🔲 |
-| AC-25 | `docs-release.yml` in dry-run mode (workflow_dispatch with `dry_run=true`) produces the expected file tree, a PR body summary, and a baseline rollover diff — all visible as workflow artifacts, without opening any PR | `PPDS.DocsGen.Workflow.Tests/DocsReleaseWorkflowTests.DryRunProducesExpectedArtifacts` | 🔲 |
+| AC-25 | `docs-release.yml` on manual dispatch produces the expected file tree, a surface summary, and a baseline rollover diff — all visible as workflow artifacts, without opening any PR | `PPDS.DocsGen.Workflow.Tests/DocsReleaseWorkflowTests.DryRunProducesExpectedArtifacts` | 🔲 |
 | AC-26 | `docs-release.yml` rollover logic moves all entries from each library's `PublicAPI.Unshipped.txt` into `PublicAPI.Shipped.txt` (sorted, deduplicated) and clears Unshipped to empty | `PPDS.DocsGen.Workflow.Tests/DocsReleaseWorkflowTests.RolloverMovesUnshippedEntries` | 🔲 |
-| AC-27 | `docs-release.yml` checks every page of open PRs and aborts when a prior baseline rollover PR exists, listing the matching PRs. GitHub/API failures or malformed responses also abort; only a successful complete query without matching PRs permits continuation. | `PPDS.DocsGen.Workflow.Tests/DocsReleaseWorkflowTests.AbortsOnOpenPriorRolloverPr`; `tests/ci/test_rollover_guard.py::test_blocks_rollover_beyond_first_hundred`, `test_allows_only_after_all_pages_are_checked`, `test_empty_success_is_clean`, `test_api_failures_fail_closed`, `test_late_page_failure_fails_closed`, `test_invalid_api_responses_fail_closed`, `test_malformed_later_page_fails_closed`, `test_non_200_success_status_fails_closed` | ✅ |
+| AC-27 | The separate `check-open-rollover.sh` preflight checks every page of open PRs and aborts when a prior baseline rollover PR exists, listing the matching PRs. GitHub/API failures or malformed responses also abort; only a successful complete query without matching PRs permits continuation. | `PPDS.DocsGen.Workflow.Tests/DocsReleaseWorkflowTests.AbortsOnOpenPriorRolloverPr`; `tests/ci/test_rollover_guard.py::test_blocks_rollover_beyond_first_hundred`, `test_allows_only_after_all_pages_are_checked`, `test_empty_success_is_clean`, `test_api_failures_fail_closed`, `test_late_page_failure_fails_closed`, `test_invalid_api_responses_fail_closed`, `test_malformed_later_page_fails_closed`, `test_non_200_success_status_fails_closed` | ✅ |
 | AC-28 | After Phase 0 completes, `dotnet build` of each of the four library projects produces zero errors with CS1591 as an error (all four, via `.editorconfig`) and RS0016/RS0017 as errors (via `WarningsAsErrors` in each library that references PublicApiAnalyzers; today only PPDS.Auth) | No automated test yet; checked by building each library (the CS1591 part was clean for all four on 2026-11-19, see Phase 0 Rollout Status) | 🔲 |
 | AC-29 | `Microsoft.CodeAnalysis.PublicApiAnalyzers` returns zero RS0016/RS0017 diagnostics against the committed source of each of the four library projects — gated by Phase 0 completion across all four libs (Phase 0 is currently pilot-only: PPDS.Auth has baselines; PPDS.Dataverse / PPDS.Migration / PPDS.Plugins baselines are pending). AC tracked at 🔲 until all four libs reach zero-diagnostic state. | No automated test yet | 🔲 |
 | AC-30 | `docs-smoke.yml` runs as `workflow_call` from a caller repository, accepts the caller's docs path as input, and fails the check with stdout pointing at the offending block when compilation fails | `PPDS.DocsGen.Workflow.Tests/DocsSmokeWorkflowTests.FailsOnBadBlockViaWorkflowCall` | 🔲 |
@@ -326,7 +310,7 @@ The full-checkout generator run on 2026-11-12 passed all 19 tests, including the
 | Library with no documented public types | Public types lack summaries | Emit customer-facing pages with explicit unavailable-summary notes. Hidden types stay out of pages. Ordinary reflection may produce an empty index if no visible types exist; complete manifest mode still requires a nonempty exported-type inventory. |
 | Command Description assigned on a separate statement after `new Command(name)` | `var c = new Command("foo"); c.Description = "...";` | PPDS015 inspects the creation expression only; separate-statement assignment is not tracked. The PPDS CLI convention is to pass Description in the 2-arg ctor or object initializer, and no current factory uses the separate-statement pattern. |
 | Positional record parameter without a `<param>` tag | `public sealed record R(string Name);` with only a `<summary>` | Not mechanically checked: CS1591 does not report positional record parameters. Document each with a `<param>` tag on the record; reviewers enforce it |
-| PR moves Unshipped entries to Shipped without tagging | Developer manually edits Shipped in a non-release PR | Not mechanically prevented — treated as a code-review concern. The release workflow is the conventional mover; manual moves are discouraged but legal. |
+| PR moves Unshipped entries to Shipped without tagging | Developer manually edits Shipped in a non-release PR | Not mechanically prevented — treated as a code-review concern. Require a separately reviewed release baseline PR. |
 
 ---
 
@@ -386,9 +370,7 @@ foreach (var file in result.Files) File.WriteAllText(Path.Combine(input.OutputRo
 | Library summary unavailable | Customer-facing type/member has no usable XML summary | Emit an explicit unavailable-summary note and diagnostic; fix authoring separately |
 | Library coverage input/identity/path failure | Complete manifest contract cannot be established | Exit nonzero before generated output; correct the supplied inputs or choose a fresh output path without weakening the contract |
 | Smoke compile failure | Fenced block doesn't compile | Fix the sample or the product surface it references |
-| Release: app-token acquisition failure | GitHub App installation revoked or network error | Retry; rotate the app installation if persistent |
-| Release: cross-repo push failure | Unique branch name collision (extremely rare — run_id suffix) | Re-run; if recurring, check for workflow retries spawning same run_id |
-| Release: open prior rollover PR on main | Previous release's rollover PR not yet merged | Merge or close the open rollover PR, then re-run the release workflow (AC-27) |
+| Release: open prior rollover PR on main | Previous release's rollover PR not yet merged | Merge or close the open rollover PR, then repeat the separate preflight (AC-27) |
 | Release: rollover query cannot complete | API error, later-page failure, or malformed response | Abort with a diagnostic; never report an unverified result as no open rollover PRs (AC-27) |
 | MDX parse failure in generated output | Generator emitted unescaped angle-bracket type reference in prose | Fix the generator — regression of AC-23; the MDX test fixture should reproduce |
 
@@ -402,7 +384,7 @@ foreach (var file in result.Files) File.WriteAllText(Path.Combine(input.OutputRo
 
 | Scenario | Expected Behavior |
 |----------|-------------------|
-| Empty `PublicAPI.Unshipped.txt` on main between releases | Expected state; release workflow empties it after moving entries to Shipped |
+| Empty `PublicAPI.Unshipped.txt` on main between releases | Expected state; the reviewed rollover PR clears it after moving entries to Shipped |
 | Generator called with missing source assembly | Exit code 2 with clear message: `error: {assembly} not found — run 'dotnet build' first` |
 | Reflection encounters a type loaded from a referenced assembly | Skip; generator only documents types in its target assembly |
 | Docs site builds with `strict` disabled temporarily | Smoke test still enforces strict; this is a build-time-only concern |
@@ -486,7 +468,7 @@ foreach (var file in result.Files) File.WriteAllText(Path.Combine(input.OutputRo
 - Positive: smoke works on in-flight changes in either repo via `workflow_call`
 - Negative: slightly harder to run locally than a test project; mitigation is `scripts/docs-gen/smoke` runnable standalone with a repo path argument
 
-### Why GitHub App over Fine-Grained PAT?
+### Historical GitHub App decision (superseded by artifact-only preview)
 
 **Context:** Cross-repo PR from ppds → ppds-docs requires credentials.
 
@@ -583,8 +565,6 @@ public class TuiReferenceGenerator : IReferenceGenerator
 
 | Setting | Type | Required | Default | Description |
 |---------|------|----------|---------|-------------|
-| `PPDS_DOCS_APP_ID` | string | Yes (release workflow only) | — | GitHub App ID for cross-repo PR |
-| `PPDS_DOCS_APP_PRIVATE_KEY` | secret | Yes (release workflow only) | — | PEM-encoded private key for the App |
 | `PPDS_DOCS_OUTPUT_ROOT` | path | No | `docs/reference/` | Override generator output root (for local dev) |
 | `PPDS_DOCS_SMOKE_PPDS_SHA` | string | No | `main` | Git ref of ppds that `smoke` checks out and builds against. Set by `ppds-docs`'s caller workflow via `workflow_call` inputs: PR-triggered smokes pass `main` (latest product surface); release-triggered smokes pass the release tag SHA. |
 | `dotnet_diagnostic.CS1591.severity` | string | No | `error` for `src/{PPDS.Dataverse,PPDS.Migration,PPDS.Auth,PPDS.Plugins}/**.cs` and `none` for `**/Generated/**.cs`, both in the root `.editorconfig` | Set in `.editorconfig`, not via `<WarningsAsErrors>CS1591`, because a command-line `/warnaserror:CS1591` overrides the Generated section's `none`; the spec expects the four libs to keep it as error |
@@ -603,19 +583,7 @@ The .NET SDK version is pinned in `global.json` at the repository root with `rol
 
 ## Operations
 
-### GitHub App (PPDS Docs Bot)
-
-| Property | Value |
-|----------|-------|
-| Owner | Josh Smith (repo admin) |
-| App installed on | `power-platform-developer-suite` and `ppds-docs` |
-| Scope | Pull-request write on `ppds-docs` only; nothing else |
-| App ID storage | GitHub Actions secret `PPDS_DOCS_APP_ID` in `power-platform-developer-suite` |
-| Private key storage | GitHub Actions secret `PPDS_DOCS_APP_PRIVATE_KEY` in `power-platform-developer-suite` |
-| Token lifetime | Installation tokens auto-rotate per workflow run (no long-lived secret material leaves the App) |
-| Rotation policy | Annual rotation; immediate rotation on any suspicion of compromise |
-| Revocation playbook | GitHub App settings page → Generate new private key → update `PPDS_DOCS_APP_PRIVATE_KEY` in Actions secrets → previous key invalidated immediately by GitHub (no workflow downtime because the new key starts being used on the next run) |
-| Audit trail | GitHub App installation's audit log + per-PR commit attribution (`ppds-docs-bot[bot]` author) |
+See the [manual preview runbook](../docs/runbooks/docs-release.md).
 
 ### Phase 0 Rollout Status (as of 2026-11-19)
 
