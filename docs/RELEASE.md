@@ -31,9 +31,10 @@ workflow; there is no single `v`-prefix-for-everything scheme.
   packages version from their own `<MinVerTagPrefix>` (`Auth-v`, `Cli-v`,
   `Dataverse-v`, `Mcp-v`, `Migration-v`, `Plugins-v`, `Query-v`), so no csproj
   carries a `<Version>`.
-- **The unified tag** is pushed once per coordinated release and only triggers
-  docs generation. It does not version any package. Per-product tags do not
-  trigger `docs-release.yml`.
+- **The unified tag is on hold.** It does not version any package. The legacy
+  docs workflow would open a PR in the frozen site repository. Do not push a
+  unified tag or dispatch write-enabled docs generation until publication has
+  moved to the product. Per-product tags do not trigger `docs-release.yml`.
 - `post-merge-release-check.yml` also runs on `Cli-v*` and `Extension-v*` tags
   for [co-release reconciliation](#cli-extension-co-release-reconciliation).
 
