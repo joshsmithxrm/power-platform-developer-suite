@@ -344,7 +344,17 @@ public static class TruncateCommand
         _ => ExitCodes.PartialSuccess
     };
 
-    internal static string? DescribeStop(DataTruncateResult result) => result.StopReason switch
+    internal static string? DescribeStop(DataTruncateResult result)
+    {
+        var stop = DescribeStopReason(result);
+        // A completed run already says this. On any other stop, do not let "remain" cover deletes with no answer.
+        return stop == null || result.StopReason == DataTruncateStopReason.Completed || result.UnconfirmedCount == 0
+            ? stop
+            : $"{stop} Dataverse did not answer for {result.UnconfirmedCount:N0} record(s), which may or may not have been " +
+              "deleted. Verify the target before retrying.";
+    }
+
+    private static string? DescribeStopReason(DataTruncateResult result) => result.StopReason switch
     {
         DataTruncateStopReason.Completed when result.IsSuccess => null,
         DataTruncateStopReason.Completed when result.UnconfirmedCount > 0 =>

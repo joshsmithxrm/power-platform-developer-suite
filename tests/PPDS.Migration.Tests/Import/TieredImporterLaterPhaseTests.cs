@@ -66,6 +66,11 @@ public class TieredImporterLaterPhaseTests
     /// </summary>
     private bool _shortUpsertResult;
 
+    /// <summary>Requests of these names are refused by the target.</summary>
+    private readonly HashSet<string> _rejectedRequests = new();
+
+    private const string RejectionReason = "Refused by a rule. Password=do-not-print;";
+
     public TieredImporterLaterPhaseTests()
     {
         _pool.Setup(p => p.Statistics).Returns(new PoolStatistics());
@@ -164,6 +169,11 @@ public class TieredImporterLaterPhaseTests
         }
 
         _writes.Enqueue((request.RequestName, IdsIn(request).ToArray()));
+        if (_rejectedRequests.Contains(request.RequestName))
+        {
+            throw new System.ServiceModel.FaultException<OrganizationServiceFault>(
+                new OrganizationServiceFault { ErrorCode = -2147220891, Message = RejectionReason }, new System.ServiceModel.FaultReason(RejectionReason));
+        }
 
         switch (request)
         {
@@ -631,6 +641,92 @@ public class TieredImporterLaterPhaseTests
         result.Success.Should().BeTrue();
         _creates.First().Id.Should().Be(contact);
         _creates.First().GetAttributeValue<EntityReference>("parentcustomerid").Id.Should().Be(account);
+    }
+
+    [Theory]
+    [InlineData("SetState")]
+    [InlineData("Associate")]
+    public async Task RejectedLaterWrite_FailsTheImportAndIsInEveryReport(string request)
+    {
+        // Every record is written. The state change or the link is then refused.
+        _rejectedRequests.Add(request);
+        var account = Guid.NewGuid();
+        var contact = Guid.NewGuid();
+        var data = AccountsAndContact(account, Guid.NewGuid(), contact, association: request == "Associate");
+        if (request == "SetState")
+        {
+            data.EntityData["account"][0]["statecode"] = new OptionSetValue(1);
+            data.EntityData["account"][0]["statuscode"] = new OptionSetValue(2);
+        }
+        var expectedPhase = request == "SetState" ? MigrationPhase.ProcessingStateTransitions : MigrationPhase.ProcessingRelationships;
+        MigrationResult? completed = null;
+        var progress = new Mock<IProgressReporter>();
+        progress.Setup(p => p.Complete(It.IsAny<MigrationResult>())).Callback<MigrationResult>(r => completed = r);
+        var dir = Directory.CreateTempSubdirectory("ppds-later-phase-");
+        try
+        {
+            using var output = new ImportOutputManager(Path.Combine(dir.FullName, "run"));
+            var result = await CreateImporter().ImportAsync(data, TwoTiers(), new ImportOptions
+            {
+                Mode = ImportMode.Create, ContinueOnError = true, OutputManager = output, ErrorCallback = output.LogError
+            }, progress.Object);
+            await output.WriteSummaryAsync(result, null, null);
+
+            result.Success.Should().BeFalse();
+            result.RecordsImported.Should().Be(3, "every record was written");
+            var error = result.Errors.Should().ContainSingle().Subject;
+            error.Phase.Should().Be(expectedPhase);
+            error.RecordId.Should().NotBeNull();
+            error.EntityLogicalName.Should().NotBeNullOrEmpty();
+            error.Message.Should().Contain("Refused by a rule").And.NotContain("do-not-print");
+            if (request == "Associate")
+            {
+                error.Message.Should().Contain("contact_account").And.Contain(account.ToString());
+                error.RecordId.Should().Be(contact);
+            }
+            else
+            {
+                error.RecordId.Should().Be(account);
+            }
+
+            output.Dispose();
+            var line = File.ReadAllLines(Path.Combine(dir.FullName, "run.errors.jsonl")).Should().ContainSingle().Subject;
+            line.Should().Contain(error.RecordId.ToString()).And.Contain("Refused by a rule").And.NotContain("do-not-print");
+            using var summary = System.Text.Json.JsonDocument.Parse(File.ReadAllText(output.SummaryPath));
+            summary.RootElement.GetProperty("success").GetBoolean().Should().BeFalse();
+            // A rejected link is not a failed record. It has its own count.
+            summary.RootElement.GetProperty("recordsFailed").GetInt32().Should().Be(request == "SetState" ? 1 : 0);
+            completed!.FailureCount.Should().Be(request == "SetState" ? 1 : 0);
+            (completed.RelationshipsFailed ?? 0).Should().Be(request == "Associate" ? 1 : 0);
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task RefusedRow_IsNotCountedInTheTeamWarning()
+    {
+        // Both contacts name a team that is not in the data. The first is refused, because its parent failed.
+        var parent = Guid.NewGuid();
+        var team = Guid.NewGuid();
+        _failing.Add(parent);
+        var data = AccountsAndContact(parent, Guid.NewGuid(), Guid.NewGuid(), association: false);
+        // The team comes first, so it has been read when the parent lookup refuses the row.
+        var refused = new Entity("contact", Guid.NewGuid())
+        {
+            ["new_teamid"] = new EntityReference("team", team) { Name = "Sales" },
+            ["parentcustomerid"] = new EntityReference("account", parent)
+        };
+        var sent = new Entity("contact", Guid.NewGuid()) { ["new_otherteamid"] = new EntityReference("team", team) { Name = "Sales" } };
+        data.EntityData = new Dictionary<string, IReadOnlyList<Entity>>(data.EntityData) { ["contact"] = new[] { refused, sent } };
+
+        var result = await CreateImporter().ImportAsync(data, TwoTiers(), new ImportOptions { Mode = ImportMode.Create, ContinueOnError = true });
+
+        _creates.Where(e => e.LogicalName == "contact").Should().ContainSingle().Which.Id.Should().Be(sent.Id);
+        var warning = result.Warnings.Should().ContainSingle(w => w.Code == ImportWarningCodes.TeamReferenceNotImported).Subject;
+        warning.Message.Should().Contain("1 record").And.Contain("new_otherteamid").And.NotContain("new_teamid");
     }
 
     [Theory]

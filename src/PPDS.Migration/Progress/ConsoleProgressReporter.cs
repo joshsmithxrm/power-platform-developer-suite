@@ -251,10 +251,13 @@ namespace PPDS.Migration.Progress
             }
 
             // Error count if any
-            if (result.FailureCount > 0)
+            // With an entity failure count, failed links are not part of FailureCount.
+            var errorCount = result.FailureCount +
+                (result.EntityFailureCount.HasValue ? result.RelationshipsFailed.GetValueOrDefault() : 0);
+            if (errorCount > 0)
             {
                 Console.ForegroundColor = ConsoleColor.Red;
-                Console.Error.WriteLine($"    {result.FailureCount:N0} Error(s)");
+                Console.Error.WriteLine($"    {errorCount:N0} Error(s)");
                 Console.ResetColor();
 
                 // Show per-entity breakdown

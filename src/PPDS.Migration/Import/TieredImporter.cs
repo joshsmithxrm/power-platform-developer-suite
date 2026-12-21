@@ -258,6 +258,17 @@ namespace PPDS.Migration.Import
                 });
             }
 
+            // Keep every error of the phase before a callback can fail.
+            void ReportPhaseErrors(PhaseResult phase)
+            {
+                foreach (var error in phase.Errors)
+                    errors.Add(error);
+                if (options.ErrorCallback is not { } callback)
+                    return;
+                foreach (var error in phase.Errors)
+                    observers.Observe(() => callback(error), ObserverSource.ErrorCallback);
+            }
+
             ImportResult InterruptedResult(Exception exception, bool streamFailed, bool observerFailed = false)
             {
                 // Recover the file errors when cancellation, a broken stream or an observer failure after
@@ -377,8 +388,7 @@ namespace PPDS.Migration.Import
                     stateTransitionResult = PhaseResult.Skipped();
                 }
 
-                foreach (var error in stateTransitionResult.Errors)
-                    errors.Add(error);
+                ReportPhaseErrors(stateTransitionResult);
 
                 // Run post-import handlers after state transitions
                 foreach (var handler in _postImportHandlers)
@@ -412,8 +422,7 @@ namespace PPDS.Migration.Import
                 relationshipResult = await _relationshipProcessor.ProcessAsync(context, cancellationToken)
                     .ConfigureAwait(false);
                 var phase4Duration = relationshipResult.Duration;
-                foreach (var error in relationshipResult.Errors)
-                    errors.Add(error);
+                ReportPhaseErrors(relationshipResult);
 
                 stopwatch.Stop();
 
@@ -438,7 +447,7 @@ namespace PPDS.Migration.Import
                 // like any other observer failure after a file rejection.
                 return BuildImportResult(
                     plan, entityResults, errors, warnings,
-                    totalImported, data.TotalRecordCount, CountSkipTableRecords(data), deferredResult, relationshipResult,
+                    totalImported, data.TotalRecordCount, CountSkipTableRecords(data), deferredResult, stateTransitionResult, relationshipResult,
                     stopwatch.Elapsed, phase1Duration, phase2Duration, phase4Duration,
                     options, context.TrackedProgress);
             }
@@ -812,6 +821,7 @@ namespace PPDS.Migration.Import
             int sourceRecordCount,
             int skippedRecordCount,
             PhaseResult deferredResult,
+            PhaseResult stateTransitionResult,
             PhaseResult relationshipResult,
             TimeSpan duration,
             TimeSpan phase1Duration,
@@ -892,7 +902,7 @@ namespace PPDS.Migration.Import
                 (r.CreatedCount == null || r.UpdatedCount == null));
             var totalCreated = hasCreated && !incompleteSplit ? (int?)createdAgg : null;
             var totalUpdated = hasUpdated && !incompleteSplit ? (int?)updatedAgg : null;
-            var totalFailureCount = recordFailureCount + deferredResult.FailureCount;
+            var totalFailureCount = recordFailureCount + deferredResult.FailureCount + stateTransitionResult.FailureCount;
 
             progress.Complete(new MigrationResult
             {
@@ -1218,9 +1228,12 @@ namespace PPDS.Migration.Import
 
                 try
                 {
+                    var teams = new List<(string Field, EntityReference Team)>();
                     var prepared = PrepareRecordForImport(
-                        transformed, deferredSet, fieldMetadata, context, options, effectiveMode,
-                        teamsNotImported, preparedRecords.Count);
+                        transformed, deferredSet, fieldMetadata, context, options, effectiveMode, teams);
+                    // A row refused above is not sent, so its team references are not counted.
+                    foreach (var (field, team) in teams)
+                        teamsNotImported.Add(preparedRecords.Count, field, team);
                     preparedRecords.Add(prepared);
                 }
                 catch (ImportFailureException rejection) when (rejection.Error.Pattern == UnresolvedLookupException.ErrorPattern)
@@ -1789,8 +1802,7 @@ namespace PPDS.Migration.Import
             ImportContext context,
             ImportOptions options,
             ImportMode effectiveMode,
-            TeamReferenceTally teamsNotImported,
-            int recordOrdinal)
+            List<(string Field, EntityReference Team)> teamsNotImported)
         {
             var prepared = new Entity(record.LogicalName);
             prepared.Id = record.Id; // Keep original ID for mapping
@@ -1857,7 +1869,7 @@ namespace PPDS.Migration.Import
                     }
                     if (IsTeamReference(er.LogicalName) && mappedRef?.Id == er.Id)
                     {
-                        teamsNotImported.Add(recordOrdinal, attr.Key, er);
+                        teamsNotImported.Add((attr.Key, er));
                     }
                     if (mappedRef != null)
                     {
