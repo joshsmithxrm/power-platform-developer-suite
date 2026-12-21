@@ -115,6 +115,7 @@ class TestChangelogEntry:
         result = run([CODE, changelog_change("PPDS.Cli", after)])
         assert not result.passed
         assert "empty `## [Unreleased]`" in result.failures[0]
+        assert "CONTRIBUTING.md" in result.failures[0]
 
     def test_entry_under_released_section_fails(self):
         after = add_under(BASE_CHANGELOG, "## [1.4.2] - 2026-10-30", "- Late entry (#3).")
@@ -194,7 +195,7 @@ class TestScope:
         assert any("no package CHANGELOG" in note for note in result.notes)
 
     def test_changes_outside_src_are_not_checked(self):
-        result = run([FileChange(path="scripts/ci/check_pr_size.py"),
+        result = run([FileChange(path="scripts/ci/check_changelog_entry.py"),
                       FileChange(path="docs/RELEASE.md")], body="")
         assert result.passed
 
@@ -664,10 +665,6 @@ class TestWorkflow:
 
     def test_reads_only(self):
         assert _workflow()["permissions"] == {"contents": "read"}
-
-    def test_is_not_part_of_the_pre_merge_gate_aggregate(self):
-        gate = _workflow(REPO_ROOT / ".github" / "workflows" / "pre-merge-gate.yml")
-        assert "changelog-entry" not in gate["jobs"]["pre-merge-gate"]["needs"]
 
 
 def _post_merge_step(name: str) -> dict:

@@ -37,7 +37,7 @@ public sealed class SqlQueryService : ISqlQueryService
 
     /// <summary>
     /// Optional factory that resolves a profile label to a remote <see cref="IQueryExecutor"/>.
-    /// Set by the TUI's <c>InteractiveSession</c> to enable cross-environment queries
+    /// Enables cross-environment queries
     /// like <c>SELECT * FROM [QA].account</c>.
     /// </summary>
     public Func<string, IQueryExecutor?>? RemoteExecutorFactory { get; set; }

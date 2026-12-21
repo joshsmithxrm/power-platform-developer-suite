@@ -25,6 +25,30 @@ Add the following to your Claude Code MCP settings (`.claude/settings.json` or g
 
 Once configured, Claude Code can query your Dataverse environment using natural language. The MCP server reads authentication from your PPDS profile (see [Authentication](#authentication) below).
 
+The server is **read-only by default**: every tool that writes (metadata authoring,
+`ppds_environment_variables_set`, `ppds_plugin_traces_delete`, `ppds_web_resources_publish`,
+`ppds_forms_add_field` and `ppds_forms_publish`, and SQL DML in `ppds_query_sql`) is refused
+with the error code `Environment.ReadOnly` and nothing is sent to Dataverse. To let an agent
+write, add `--allow-writes` to `args` on purpose (`ppds_query_sql` runs only SELECT either way):
+
+```json
+"args": ["--profile", "Dev", "--allow-writes"]
+```
+
+Every tool that writes also takes `confirmEnvironment`: the URL of the environment the
+session writes to, as `ppds_auth_who` reports it. The first write in a session to an
+environment whose protection is not Development (type Production, an explicit Production or
+Test protection, or no saved type) is refused with `Environment.ConfirmationRequired`
+without it, and a URL that is not the session's environment is refused with
+`Environment.ConfirmationTargetMismatch`; either way nothing is sent to Dataverse. The
+acknowledgement then lasts for that environment for the rest of the session; an environment
+chosen later with `ppds_env_select` needs its own. A `dryRun=true` preview needs none and
+checks none: a value passed with it is not compared. Three tools need it on every call to
+such an environment, because they delete or write many records or components at once:
+`ppds_plugin_traces_delete` (every mode: by ID, by age and by filter),
+`ppds_web_resources_publish` and `ppds_forms_publish`. For them, an earlier acknowledgement
+in the session does not count.
+
 ## Quick Start - Other MCP Clients
 
 PPDS.Mcp uses stdio transport. Launch the server and communicate over stdin/stdout:
@@ -40,6 +64,12 @@ and `--environment <url>` to select them explicitly. Global profile changes do
 not redirect an existing server. Switching is disabled unless a destination is
 listed with `--allowed-env <url>`; permitted switches affect future calls in this
 session only. Calls already running retain their captured target.
+
+The server also accepts `--allow-writes`, `--read-only`, `--log-level <level>` and
+`--version`. Without `--allow-writes` the session is read-only; `--read-only` states
+that default explicitly, and giving both is refused. These are the only arguments it
+accepts, spelled exactly; any other argument, such as `--readonly`, `--allow-writes=true`
+or `--Allow-Writes`, stops the server at start-up with a message on stderr and exit code 3.
 
 ## Available Tools
 
@@ -81,10 +111,11 @@ supports row-version concurrency it is enforced; otherwise the result reports
 `preflight-only` protection, so avoid simultaneous editors. Managed forms can
 accept an unmanaged-layer edit only when their managed properties allow it.
 
-Protected form writes require `confirmEnvironment` equal to the exact resolved
+Protected form writes, like every other write, require `confirmEnvironment` equal to the exact resolved
 URL. Acknowledgements remain in memory for that session, identity, target and
-policy. `--allowed-env` is independent of write acknowledgement, and `--read-only`
-rejects mutations. Draft saves never publish. Publication additionally requires
+policy. Form writes also need a server started with `--allow-writes`; without it
+they are refused (a `dryRun=true` preview still runs). `--allowed-env` is independent
+of write acknowledgement. Draft saves never publish. Publication additionally requires
 `confirmPublishEntity` equal to the table logical name because it publishes other
 pending customizations for that table too. Inspect phase results after a partial
 failure; an error does not prove that an earlier write was undone.

@@ -615,10 +615,27 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         string name,
         CancellationToken cancellationToken = default)
     {
+        if (string.IsNullOrWhiteSpace(name))
+            throw new PpdsException(ErrorCodes.Validation.InvalidValue, "An assembly name is required.");
+
         // Use IncludeMicrosoft: true to search all assemblies including Microsoft.* when looking up by exact name
-        var assemblies = await ListAssembliesAsync(name, new PluginListOptions(IncludeMicrosoft: true), cancellationToken);
-        if (assemblies.Count <= 1)
-            return assemblies.FirstOrDefault();
+        var assemblies = await ListAssembliesAsync(name, new PluginListOptions(IncludeHidden: true, IncludeMicrosoft: true), cancellationToken);
+        if (assemblies.Count == 0)
+            return null;
+
+        if (assemblies.Count == 1)
+        {
+            // Retain the ordinary visibility filter for selection. A hidden assembly contributes to ambiguity
+            // but must never become a writable target solely because it was counted.
+            var visible = await ListAssembliesAsync(name, new PluginListOptions(IncludeMicrosoft: true), cancellationToken);
+            if (visible.Count == 0)
+                return null;
+            if (visible.Count == 1 && visible[0].Id == assemblies[0].Id)
+                return visible[0];
+
+            throw new PpdsException(ErrorCodes.Validation.InvalidValue,
+                $"Assembly name '{name}' changed during lookup. Retry before selecting an assembly.");
+        }
 
         // Every page was read, so the list is complete.
         throw PluginNameAmbiguity.Create(
@@ -1288,10 +1305,18 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
     /// <param name="typeName">The fully qualified type name.</param>
     /// <param name="assemblyName">When set, only types in an assembly of this name are considered.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    public async Task<PluginTypeInfo?> GetPluginTypeByNameAsync(
+    public Task<PluginTypeInfo?> GetPluginTypeByNameAsync(
         string typeName,
         string? assemblyName,
         CancellationToken cancellationToken)
+        => FindPluginTypeAsync(typeName, assemblyName, null, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<PluginTypeInfo?> GetPluginTypeByNameAsync(string typeName, Guid assemblyId, CancellationToken cancellationToken)
+        => FindPluginTypeAsync(typeName, null, assemblyId, cancellationToken);
+
+    private async Task<PluginTypeInfo?> FindPluginTypeAsync(
+        string typeName, string? assemblyName, Guid? assemblyId, CancellationToken cancellationToken)
     {
         var assemblyLink = new LinkEntity(PluginType.EntityLogicalName, PluginAssembly.EntityLogicalName, PluginType.Fields.PluginAssemblyId, PluginAssembly.Fields.PluginAssemblyId,
             assemblyName is null ? JoinOperator.LeftOuter : JoinOperator.Inner)
@@ -1317,6 +1342,9 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             },
             LinkEntities = { assemblyLink }
         };
+
+        if (assemblyId is Guid owner)
+            query.Criteria.AddCondition(PluginType.Fields.PluginAssemblyId, ConditionOperator.Equal, owner);
 
         await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
         var results = await RetrieveMultipleAsync(query, client, cancellationToken);

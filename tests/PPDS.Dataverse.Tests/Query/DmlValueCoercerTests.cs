@@ -12,7 +12,7 @@ namespace PPDS.Dataverse.Tests.Query;
 /// values from SQL DML into Dataverse SDK types. Regression coverage for issue #787
 /// ("ppds query sql DML does not coerce lookup or choice values into Dataverse types").
 /// </summary>
-[Trait("Category", "TuiUnit")]
+[Trait("Category", "Unit")]
 public class DmlValueCoercerTests
 {
     private static AttributeMetadataDto Attr(

@@ -10,6 +10,7 @@ using Moq;
 using PPDS.Auth.Credentials;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Services.Metadata.Authoring;
 using PPDS.Dataverse.Metadata.Authoring;
 using PPDS.Dataverse.Pooling;
@@ -207,6 +208,29 @@ public sealed class MetadataValidationErrorMappingTests
         Assert.Empty(column.GetProperty("validationMessages").EnumerateArray());
     }
 
+    /// <summary>
+    /// #1761: a label write that was committed but whose confirmation did not run (the operation was cancelled after the
+    /// write) reaches MCP clients as WRITE_NOT_CONFIRMED with the service's message, on every authoring tool, never as a
+    /// plain cancellation. A characterisation test: MCP already passed coded errors through before #1761 (the service is
+    /// mocked); it pins that the new wording keeps reaching clients.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(AuthoringTools))]
+    public async Task EveryAuthoringTool_ReportsACommittedWriteWhoseConfirmationDidNotRun(string tool)
+    {
+        var committed = new PpdsException(MetadataErrorCodes.WriteNotConfirmed,
+            "Column 'new_col' was updated on 'new_table'. Its display name could not be confirmed: the operation was cancelled before the " +
+            "confirmation read was sent, so the confirmation did not run. Check the column before re-running the command.",
+            new OperationCanceledException());
+        using var fixture = await ToolFixture.CreateAsync(ThrowingAuthoringService.Create(committed));
+
+        var ex = await Assert.ThrowsAsync<McpException>(() => fixture.InvokeAsync(tool));
+
+        using var payload = JsonDocument.Parse(ex.Message);
+        Assert.Equal(MetadataErrorCodes.WriteNotConfirmed, payload.RootElement.GetProperty("errorCode").GetString());
+        Assert.Equal(committed.UserMessage, payload.RootElement.GetProperty("userMessage").GetString());
+    }
+
     /// <summary>An authoring service whose every method fails with the given exception.</summary>
     public class ThrowingAuthoringService : DispatchProxy
     {
@@ -246,9 +270,11 @@ public sealed class MetadataValidationErrorMappingTests
             Directory.CreateDirectory(_directory);
             _store = new ProfileStore(Path.Combine(_directory, "profiles.json"));
             _context = new McpToolContext(new Mock<IMcpConnectionPoolManager>(MockBehavior.Strict).Object, _store,
-                new Mock<ISecureCredentialStore>(MockBehavior.Strict).Object, new McpSessionOptions())
+                new Mock<ISecureCredentialStore>(MockBehavior.Strict).Object, new McpSessionOptions { ReadOnly = false })
             {
-                ServiceProviderFactory = (_, _, _, _) => new ServiceCollection().AddSingleton(service).BuildServiceProvider()
+                // The environment gate passes here; WriteToolEnvironmentConfirmationTests covers it (#1720).
+                ServiceProviderFactory = (_, _, _, _) => new ServiceCollection().AddSingleton(service)
+                    .AddSingleton(Mock.Of<IEnvironmentConfirmationService>()).BuildServiceProvider()
             };
         }
 

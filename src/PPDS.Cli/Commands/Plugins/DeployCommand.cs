@@ -202,7 +202,7 @@ public static class DeployCommand
             // Root-level APIs can intentionally target an already registered type. APIs nested
             // under an assembly are owned by that deployment and must not bind to a stale
             // Dataverse type when the corresponding preflight or deployment failed.
-            var allCustomApis = new List<CustomApiConfig>(config.CustomApis ?? []);
+            var allCustomApis = (config.CustomApis ?? []).Select(api => (Api: api, AssemblyId: (Guid?)null)).ToList();
             allCustomApis.AddRange(SelectAssemblyCustomApisForDeployment(config.Assemblies, results));
 
             // Deploy custom APIs
@@ -212,7 +212,6 @@ public static class DeployCommand
                     registrationService,
                     customApiService,
                     allCustomApis,
-                    OwningAssemblyNames(config.Assemblies),
                     dryRun,
                     globalOptions,
                     cancellationToken);
@@ -1007,7 +1006,7 @@ public static class DeployCommand
     /// The lists are positional because <see cref="ExecuteAsync"/> records one result for each
     /// configured assembly in order.
     /// </summary>
-    internal static IReadOnlyList<CustomApiConfig> SelectAssemblyCustomApisForDeployment(
+    internal static IReadOnlyList<(CustomApiConfig Api, Guid? AssemblyId)> SelectAssemblyCustomApisForDeployment(
         IReadOnlyList<PluginAssemblyConfig>? assemblies,
         IReadOnlyList<DeploymentResult> results)
     {
@@ -1021,37 +1020,22 @@ public static class DeployCommand
                 nameof(results));
         }
 
-        return assemblies
-            .Zip(results)
-            .Where(pair => pair.Second.Success)
-            .SelectMany(pair => pair.First.CustomApis ?? [])
-            .ToList();
-    }
-
-    /// <summary>
-    /// Maps each Custom API nested under an assembly in the configuration to that assembly's name
-    /// (by reference), so its plug-in type is looked up in its own assembly (GH #2018).
-    /// </summary>
-    private static IReadOnlyDictionary<CustomApiConfig, string> OwningAssemblyNames(
-        IReadOnlyList<PluginAssemblyConfig>? assemblies)
-    {
-        var owners = new Dictionary<CustomApiConfig, string>(ReferenceEqualityComparer.Instance);
-        foreach (var assembly in assemblies ?? [])
+        var selected = new List<(CustomApiConfig Api, Guid? AssemblyId)>();
+        foreach (var (assembly, result) in assemblies.Zip(results))
         {
-            if (string.IsNullOrWhiteSpace(assembly.Name))
+            if (!result.Success || assembly.CustomApis is not { Count: > 0 } apis)
                 continue;
-            foreach (var api in assembly.CustomApis ?? [])
-                owners[api] = assembly.Name;
+            var owner = result.TargetIdentity ?? throw new InvalidOperationException("A deployed Custom API requires its assembly ID.");
+            foreach (var api in apis)
+                selected.Add((api, owner.AssemblyId));
         }
-
-        return owners;
+        return selected;
     }
 
     private static async Task DeployCustomApisAsync(
         IPluginRegistrationService registrationService,
         ICustomApiService customApiService,
-        List<CustomApiConfig> customApis,
-        IReadOnlyDictionary<CustomApiConfig, string> owningAssemblyNames,
+        List<(CustomApiConfig Api, Guid? AssemblyId)> customApis,
         bool dryRun,
         GlobalOptionValues globalOptions,
         CancellationToken cancellationToken)
@@ -1059,7 +1043,7 @@ public static class DeployCommand
         if (!globalOptions.IsJsonMode)
             Console.Error.WriteLine($"Deploying {customApis.Count} custom API(s)...");
 
-        foreach (var apiConfig in customApis)
+        foreach (var (apiConfig, assemblyId) in customApis)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -1067,7 +1051,7 @@ public static class DeployCommand
             // looks only in that assembly, so a type name shared with another assembly (or another
             // version) does not make it ambiguous; a root-level Custom API searches every assembly
             // and is refused when the name matches more than one type (GH #2018).
-            var pluginType = owningAssemblyNames.TryGetValue(apiConfig, out var owningAssembly)
+            var pluginType = assemblyId is Guid owningAssembly
                 ? await registrationService.GetPluginTypeByNameAsync(apiConfig.PluginTypeName, owningAssembly, cancellationToken)
                 : await registrationService.GetPluginTypeByNameAsync(apiConfig.PluginTypeName, cancellationToken);
 

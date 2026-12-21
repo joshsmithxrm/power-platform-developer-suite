@@ -13,7 +13,7 @@ namespace PPDS.Cli.Tests.Services.Query;
 /// DML safety options (confirm, dry-run, no-limit, row cap) work correctly.
 /// Uses ScriptDom types parsed via <see cref="QueryParser"/>.
 /// </summary>
-[Trait("Category", "TuiUnit")]
+[Trait("Category", "Unit")]
 public class DmlSafetyGuardTests
 {
     private readonly DmlSafetyGuard _guard = new();

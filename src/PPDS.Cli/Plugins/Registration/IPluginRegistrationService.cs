@@ -261,6 +261,9 @@ public interface IPluginRegistrationService
         string? assemblyName,
         CancellationToken cancellationToken);
 
+    /// <summary>Gets the only type with this name in the selected assembly.</summary>
+    Task<PluginTypeInfo?> GetPluginTypeByNameAsync(string typeName, Guid assemblyId, CancellationToken cancellationToken);
+
     /// <summary>
     /// Gets a processing step by its display name.
     /// </summary>

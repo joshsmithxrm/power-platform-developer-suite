@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """Classify dependabot PRs into Group A / B / C per docs/MERGE-POLICY.md.
 
-The /dependabot-triage skill calls this module either as a CLI (one PR's JSON
-on stdin, single classification on stdout) or imports `classify_pr()` directly.
+Read a PR object or an array of PRs from standard input and return an array
+of classifications. Python callers can use classify_pr(). See
+docs/runbooks/dependency-review.md for review and verification steps.
 
-Group A — routine: one short fresh review, then an agent merges it on green CI:
+Group A — routine updates requiring independent review and all merge gates:
   - Patch bumps on non-critical paths
   - Tooling/test bumps regardless of patch/minor (eslint, knip, vitest, esbuild,
     @types/*, @playwright/test, Microsoft.NET.Test.Sdk)
   - Lockfile-only diffs
   (Never a github-actions bump: see Group C.)
 
-Group B — verify-then-merge (run package-specific tests locally first):
+Group B — run package-specific tests before review:
   - Minor bumps on user-visible runtime libraries (Terminal.Gui, etc.)
   - Bumps to auth-critical packages (Microsoft.Identity.Client, Azure.Identity,
     Microsoft.PowerPlatform.Dataverse.Client) at any non-major version,
@@ -22,7 +23,7 @@ Group B — verify-then-merge (run package-specific tests locally first):
   - Bumps that touch src/PPDS.Auth/** at any version. These are maintainer
     first too (category 5).
 
-Group C — maintainer first: no agent merges it until the maintainer has answered:
+Group C — maintainer decision required before integration:
   - ANY major-version bump (universal exclusion per v1-prelaunch retro)
   - Bumps with "Breaking" / "BREAKING CHANGE" / removed APIs in the changelog
   - EVERY github-actions bump (patch, minor, major, grouped or single). These
@@ -38,7 +39,7 @@ Group C — maintainer first: no agent merges it until the maintainer has answer
     github-actions rule, after the version rules.
   - Anything the rules cannot classify (for example an unparseable title)
 
-No agent enables auto-merge. The group does not settle who merges: a PR in any
+Classification gives no merge permission. A PR in any
 maintainer-first category of docs/MERGE-POLICY.md "Who merges" is maintainer
 first whatever its group, and this module does not check those categories.
 
@@ -128,7 +129,7 @@ DEPENDENCY_UPDATE_AUTHORS = frozenset({
 # Manifest/workflow paths used only as a fallback when labels and the branch
 # name do not identify the dependency ecosystem (for example, a human-authored
 # dependency PR carrying the ``dependencies`` label). Multiple ecosystems are
-# deliberately left ambiguous so the enforcement gate fails closed.
+# deliberately left ambiguous to avoid guessing the ecosystem.
 _NPM_DEPENDENCY_FILES = frozenset({
     "package.json",
     "package-lock.json",
@@ -399,12 +400,7 @@ def is_dependency_update(pr: dict) -> bool:
 
 
 def requires_major_evaluation(classification: Classification) -> bool:
-    """Return whether an update needs major-version evidence and review.
-
-    ``unknown`` is intentionally included. An unparseable dependency update
-    must not escape the gate simply because its version could not be proven to
-    be non-major.
-    """
+    """Return whether the update needs the evaluation label, including unknown versions."""
     return classification.update_type in {"major", "unknown"}
 
 
@@ -625,8 +621,8 @@ def classify_pr(pr: dict) -> Classification:
     maintainer goes first on those, so no other property of the PR can leave it
     in Group A or B. Every other PR keeps the version rules' result. For a
     PR moved to Group C only ``group`` and ``reason`` change; ``update_type`` and
-    ``ecosystem`` stay as the version rules found them, because scripts/ci/
-    uses them to decide whether major-version evidence is required.
+    ``ecosystem`` stay as the version rules found them. The Dependabot label
+    workflow uses the update type independently of the review group.
     """
     classification = _classify_by_version(pr)
     files = [f.get("path", "") for f in pr.get("files", [])]
@@ -766,7 +762,7 @@ def _classify_by_version(pr: dict) -> Classification:
         return Classification(
             pr_number=number,
             group="A",
-            reason=f"tooling/test package {pkg} {update_type} — routine: one fresh review, then an agent merges on green",
+            reason=f"tooling/test package {pkg} {update_type} — routine update requiring independent review and merge checks",
             ecosystem=ecosystem,
             update_type=update_type,
             package=pkg,
@@ -779,7 +775,7 @@ def _classify_by_version(pr: dict) -> Classification:
         return Classification(
             pr_number=number,
             group="A",
-            reason="lockfile-only diff — routine: one fresh review, then an agent merges on green",
+            reason="lockfile-only diff — routine update requiring independent review and merge checks",
             ecosystem=ecosystem,
             update_type=update_type,
             package=pkg,
@@ -792,7 +788,7 @@ def _classify_by_version(pr: dict) -> Classification:
         return Classification(
             pr_number=number,
             group="A",
-            reason=f"patch bump on non-critical path ({pkg} {from_v} -> {to_v}) — routine: one fresh review, then an agent merges on green",
+            reason=f"patch bump on non-critical path ({pkg} {from_v} -> {to_v}) — routine update requiring independent review and merge checks",
             ecosystem=ecosystem,
             update_type=update_type,
             package=pkg,
@@ -806,7 +802,7 @@ def _classify_by_version(pr: dict) -> Classification:
         return Classification(
             pr_number=number,
             group="B",
-            reason=f"minor bump ({pkg} {from_v} -> {to_v}) — verify-then-merge for runtime change",
+            reason=f"minor bump ({pkg} {from_v} -> {to_v}) — runtime change requiring focused tests and independent review",
             ecosystem=ecosystem,
             update_type=update_type,
             package=pkg,

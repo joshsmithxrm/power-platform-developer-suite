@@ -329,6 +329,31 @@ public sealed class PluginsGetToolTests
     }
 
     [Fact]
+    public async Task GetPackageAsync_PagedDisplayNamesDoNotHideAnExactUniqueName()
+    {
+        var executor = new Mock<IQueryExecutor>(MockBehavior.Strict);
+        var calls = new List<string>();
+        executor.Setup(e => e.ExecuteFetchXmlAsync(It.IsAny<string>(), null, null, false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string xml, int? _, string? cookie, bool count, CancellationToken ct) =>
+            {
+                var conditions = System.Xml.Linq.XDocument.Parse(xml).Descendants("condition").ToArray();
+                Assert.All(conditions, condition => Assert.Equal("Contoso", (string?)condition.Attribute("value")));
+                var uniqueOnly = conditions.Length == 1 && (string?)conditions[0].Attribute("attribute") == "uniquename";
+                calls.Add(uniqueOnly ? "unique" : "combined");
+                return new PPDS.Dataverse.Query.QueryResult
+                {
+                    EntityLogicalName = "pluginpackage", Columns = [], Count = 1, MoreRecords = !uniqueOnly,
+                    Records = [uniqueOnly ? PackageRecord(FirstId, "another", "Contoso") : PackageRecord(SecondId, "Contoso", "other")]
+                };
+            });
+
+        var result = await PluginsGetTool.GetPackageAsync("Contoso", executor.Object, CancellationToken.None);
+
+        result.Package!.Id.Should().Be(FirstId);
+        Assert.Equal(new[] { "combined", "unique" }, calls);
+    }
+
+    [Fact]
     public async Task GetPackageAsync_NameMatchingOneOrNoPackage_ReturnsItOrNotFound()
     {
         (await PluginsGetTool.GetPackageAsync("Contoso", ExecutorReturning(out _, PackageRecord(FirstId, "Contoso", "contoso_A")), CancellationToken.None))

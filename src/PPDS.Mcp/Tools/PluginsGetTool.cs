@@ -139,7 +139,7 @@ public sealed class PluginsGetTool : McpToolBase
                 </filter>";
 
         // A name lookup reads the first page of matches (no top="1") so that an ambiguous name is refused (GH #2018).
-        var fetchXml = $@"
+        string FetchXml(string filter) => $@"
             <fetch{(isGuid ? @" top=""1""" : string.Empty)}>
                 <entity name=""pluginpackage"">
                     <attribute name=""pluginpackageid"" />
@@ -150,12 +150,20 @@ public sealed class PluginsGetTool : McpToolBase
                     <attribute name=""createdon"" />
                     <attribute name=""modifiedon"" />
                     <filter type=""and"">
-                        {condition}
+                        {filter}
                     </filter>
                 </entity>
             </fetch>";
 
-        var result = await queryExecutor.ExecuteFetchXmlAsync(fetchXml, null, null, false, cancellationToken).ConfigureAwait(false);
+        var result = await queryExecutor.ExecuteFetchXmlAsync(FetchXml(condition), null, null, false, cancellationToken).ConfigureAwait(false);
+        // A display-name page can hide the one exact unique-name choice. Resolve that tier directly.
+        if (!isGuid && result.MoreRecords)
+        {
+            var uniqueFilter = $@"<condition attribute=""uniquename"" operator=""eq"" value=""{QueryValueExtensions.EscapeXml(nameOrId)}"" />";
+            var exact = await queryExecutor.ExecuteFetchXmlAsync(FetchXml(uniqueFilter), null, null, false, cancellationToken).ConfigureAwait(false);
+            if (exact.Records.Count > 0 || exact.MoreRecords)
+                result = exact;
+        }
         var record = isGuid ? result.Records.FirstOrDefault() : SelectSinglePackageMatch(result, nameOrId);
 
         if (record == null)

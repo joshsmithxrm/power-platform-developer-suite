@@ -76,6 +76,114 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
         AssertOnlyReads(client);
     }
 
+    [Fact]
+    public async Task UnregisterAssembly_SecondPageContainsAnotherMatch_RefusesWithoutWriting()
+    {
+        var client = ClientReturning();
+        var pages = new List<(int Number, string? Cookie)>();
+        client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryBase query, CancellationToken _) =>
+            {
+                var assemblyQuery = Assert.IsType<QueryExpression>(query);
+                Assert.Equal(PluginAssembly.EntityLogicalName, assemblyQuery.EntityName);
+                Assert.Contains(assemblyQuery.Criteria.Conditions, condition =>
+                    condition.AttributeName == PluginAssembly.Fields.Name &&
+                    condition.Operator == ConditionOperator.Equal && condition.Values.Contains(AssemblyName));
+                var page = assemblyQuery.PageInfo;
+                pages.Add((page.PageNumber, page.PagingCookie));
+                return page.PageNumber switch
+                {
+                    1 => new EntityCollection([Assembly(AssemblyV1, "1.0")]) { MoreRecords = true, PagingCookie = "next" },
+                    2 => new EntityCollection([Assembly(AssemblyV2, "2.0")]),
+                    _ => throw new InvalidOperationException("Unexpected page")
+                };
+            });
+        using var output = new StringWriter();
+
+        var exit = await RunAssemblyCommandAsync("unregister assembly", AssemblyName, Provider(client), output);
+
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
+        var message = AssertError(output, ErrorCodes.Validation.InvalidValue);
+        Assert.Contains(AssemblyV1.ToString(), message);
+        Assert.Contains(AssemblyV2.ToString(), message);
+        Assert.Equal(new (int, string?)[] { (1, null), (2, "next") }, pages);
+        AssertOnlyReads(client);
+    }
+
+    [Theory]
+    [InlineData("register step")]
+    [InlineData("service-endpoints update")]
+    public async Task OneMatchWithMoreRecords_RefusesWithoutWriting(string command)
+    {
+        var isType = command == "register step";
+        var row = isType ? Type(First, AssemblyV1, "1.0") : Endpoint(First);
+        var client = ClientReturning();
+        client.Setup(c => c.RetrieveMultipleAsync(
+                It.Is<QueryBase>(q => q is QueryExpression && ((QueryExpression)q).EntityName == row.LogicalName),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection([row]) { MoreRecords = true });
+        using var output = new StringWriter();
+
+        var exit = isType
+            ? await RunTypeCommandAsync(command, TypeName, client, output)
+            : await RunEndpointCommandAsync(command, EndpointName,
+                new ServiceEndpointService(Pool(client).Object, new InactiveFakeShakedownGuard(),
+                    NullLogger<ServiceEndpointService>.Instance), output);
+
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
+        var message = AssertError(output, ErrorCodes.Validation.InvalidValue);
+        Assert.Contains("more than 1", message);
+        Assert.Contains(First.ToString(), message);
+        AssertOnlyReads(client);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task HiddenAssembly_CountsTowardAmbiguityButRemainsUnavailableByName(bool hasVisibleSibling)
+    {
+        var client = ClientReturning();
+        client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryBase query, CancellationToken _) =>
+            {
+                var assemblyQuery = Assert.IsType<QueryExpression>(query);
+                var onlyVisible = assemblyQuery.Criteria.Conditions.Any(c =>
+                    c.AttributeName == PluginAssembly.Fields.IsHidden && c.Values.Contains(false));
+                var matches = new EntityCollection();
+                if (!onlyVisible) matches.Entities.Add(Assembly(AssemblyV1, "1.0"));
+                if (hasVisibleSibling) matches.Entities.Add(Assembly(AssemblyV2, "2.0"));
+                return matches;
+            });
+        using var output = new StringWriter();
+
+        var exit = await RunAssemblyCommandAsync("unregister assembly", AssemblyName, Provider(client), output);
+
+        if (hasVisibleSibling)
+        {
+            Assert.Equal(ExitCodes.InvalidArguments, exit);
+            var message = AssertError(output, ErrorCodes.Validation.InvalidValue);
+            Assert.Contains(AssemblyV1.ToString(), message);
+            Assert.Contains(AssemblyV2.ToString(), message);
+        }
+        else
+        {
+            Assert.Equal(ExitCodes.NotFoundError, exit);
+        }
+        AssertOnlyReads(client);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("  ")]
+    public async Task BlankAssemblySelector_RefusesBeforeAnyDataverseCall(string selector)
+    {
+        var client = ClientReturning(Assembly(AssemblyV1, "1.0"));
+        var ex = await Assert.ThrowsAsync<PpdsException>(() =>
+            RealRegistration(client).UpsertAssemblyAsync(selector, [1, 2, 3]));
+        Assert.Equal(ErrorCodes.Validation.InvalidValue, ex.ErrorCode);
+        Assert.Empty(client.Invocations);
+    }
+
     public static TheoryData<string> AssemblyLookupCommands => new()
     {
         "unregister assembly", "get assembly", "download assembly", "update assembly", "register type", "custom-apis register"
@@ -255,23 +363,41 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
 
     // GH #2018: a Custom API nested under an assembly looks its plug-in type up in that assembly only, so the
     // same type name in another assembly or version does not make it ambiguous; a root-level one searches all.
-    [Fact]
-    public async Task Deploy_CustomApis_NestedApiLooksUpItsTypeInItsOwnAssembly_RootApiSearchesAll()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Deploy_NestedApiUsesOnlyItsAssemblyId_WhenASameNamedSiblingHasTheType(bool ownerHasType)
     {
         var registration = new Mock<IPluginRegistrationService>(MockBehavior.Loose);
         registration.Setup(s => s.UpsertAssemblyAsync(AssemblyName, It.IsAny<byte[]>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(AssemblyV1);
         registration.Setup(s => s.ListTypesForAssemblyAsync(AssemblyV1, It.IsAny<CancellationToken>())).ReturnsAsync([]);
-        registration.Setup(s => s.UpsertPluginTypeAsync(AssemblyV1, TypeName, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+        registration.Setup(s => s.UpsertPluginTypeAsync(AssemblyV1, "Contoso.Unrelated", It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(First);
+        var rows = new List<Entity> { Type(Second, AssemblyV2, "2.0") };
+        if (ownerHasType) rows.Add(Type(First, AssemblyV1, "1.0"));
+        var client = ClientReturning();
+        client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryBase query, CancellationToken _) =>
+            {
+                var typeQuery = Assert.IsType<QueryExpression>(query);
+                Assert.Equal(PluginType.EntityLogicalName, typeQuery.EntityName);
+                var owner = typeQuery.Criteria.Conditions.SingleOrDefault(c => c.AttributeName == PluginType.Fields.PluginAssemblyId);
+                return new EntityCollection(rows.Where(r => owner == null ||
+                    r.GetAttributeValue<EntityReference>(PluginType.Fields.PluginAssemblyId).Id.Equals(owner.Values.Single())).ToList());
+            });
+        var lookup = RealRegistration(client);
+        registration.Setup(s => s.GetPluginTypeByNameAsync(TypeName, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Returns((string name, Guid id, CancellationToken ct) => lookup.GetPluginTypeByNameAsync(name, id, ct));
         registration.Setup(s => s.GetPluginTypeByNameAsync(TypeName, AssemblyName, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new PluginTypeInfo { Id = First, TypeName = TypeName });
+            .Returns((string name, string owner, CancellationToken ct) => lookup.GetPluginTypeByNameAsync(name, owner, ct));
         registration.Setup(s => s.GetPluginTypeByNameAsync("Contoso.Root.Plugin", It.IsAny<CancellationToken>()))
             .ReturnsAsync(new PluginTypeInfo { Id = Second, TypeName = "Contoso.Root.Plugin" });
         var customApis = new Mock<ICustomApiService>(MockBehavior.Loose);
         customApis.Setup(s => s.RegisterAsync(It.IsAny<CustomApiRegistration>(), It.IsAny<PPDS.Cli.Infrastructure.Progress.IProgressReporter?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Guid.NewGuid());
         var assembly = AssemblyConfig();
+        assembly.Types = [new PluginTypeConfig { TypeName = "Contoso.Unrelated" }];
         assembly.CustomApis = [new CustomApiConfig { UniqueName = "contoso_Nested", PluginTypeName = TypeName }];
         var config = new PluginRegistrationConfig
         {
@@ -285,13 +411,14 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
             Provider(registration.Object, customApis.Object), outputWriter: new JsonOutputWriter(output));
 
         Assert.True(exit == ExitCodes.Success, output.ToString());
-        registration.Verify(s => s.GetPluginTypeByNameAsync(TypeName, AssemblyName, It.IsAny<CancellationToken>()), Times.Once);
+        registration.Verify(s => s.GetPluginTypeByNameAsync(TypeName, AssemblyV1, It.IsAny<CancellationToken>()), Times.Once);
         registration.Verify(s => s.GetPluginTypeByNameAsync(TypeName, It.IsAny<CancellationToken>()), Times.Never);
         registration.Verify(s => s.GetPluginTypeByNameAsync("Contoso.Root.Plugin", It.IsAny<CancellationToken>()), Times.Once);
-        customApis.Verify(s => s.RegisterAsync(It.Is<CustomApiRegistration>(r => r.PluginTypeId == First),
+        customApis.Verify(s => s.RegisterAsync(It.Is<CustomApiRegistration>(r => r.UniqueName == "contoso_Nested" && r.PluginTypeId == First),
+            It.IsAny<PPDS.Cli.Infrastructure.Progress.IProgressReporter?>(), It.IsAny<CancellationToken>()), ownerHasType ? Times.Once() : Times.Never());
+        customApis.Verify(s => s.RegisterAsync(It.Is<CustomApiRegistration>(r => r.UniqueName == "contoso_Root" && r.PluginTypeId == Second),
             It.IsAny<PPDS.Cli.Infrastructure.Progress.IProgressReporter?>(), It.IsAny<CancellationToken>()), Times.Once);
-        customApis.Verify(s => s.RegisterAsync(It.Is<CustomApiRegistration>(r => r.PluginTypeId == Second),
-            It.IsAny<PPDS.Cli.Infrastructure.Progress.IProgressReporter?>(), It.IsAny<CancellationToken>()), Times.Once);
+        customApis.VerifyNoOtherCalls();
     }
 
     // GH #2018: the custom API's type lookup refuses a type name its assembly holds twice; deploy reports the

@@ -32,7 +32,37 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  instruction-pr:
+    if: github.event_name == 'pull_request' && github.base_ref == 'develop'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      instructions_only: ${{ steps.classify.outputs.instructions_only }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: classify
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # Run the same base-owned proof as Build/Test. Missing proof keeps both scans.
+          trusted=$(mktemp -d)
+          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] &&
+             git cat-file blob "$BASE_SHA:scripts/ci/ci_impact.py" > "$trusted/ci_impact.py" &&
+             git cat-file blob "$BASE_SHA:scripts/ci/ci_impact_gate.py" > "$trusted/ci_impact_gate.py" &&
+             proof=$(GITHUB_OUTPUT=/dev/null timeout 150 python3 -I -B "$trusted/ci_impact_gate.py" --instruction-pr) &&
+             [[ "$proof" == instructions_only=true ]]; then
+            echo instructions_only=true >> "$GITHUB_OUTPUT"
+            echo "Skipping C# and TypeScript scans for root instruction files only."
+          fi
+
   analyze:
+    needs: instruction-pr
+    if: ${{ !cancelled() && (needs.instruction-pr.result != 'success' || needs.instruction-pr.outputs.instructions_only != 'true') }}
     name: Analyze ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: ${{ matrix.timeout }}

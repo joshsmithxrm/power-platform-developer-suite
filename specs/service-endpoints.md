@@ -13,7 +13,7 @@ Service endpoints enable event-driven integration by delivering Dataverse pipeli
 
 ### Goals
 
-- **Register and manage**: Full CRUD for service endpoints and webhooks across all surfaces (CLI, TUI, Extension, MCP)
+- **Register and manage**: Full CRUD for service endpoints and webhooks across all surfaces (CLI, Extension, MCP)
 - **Full transparency**: Show all endpoints — no hiding, no artificial gatekeeping on managed components
 
 ### Non-Goals
@@ -57,7 +57,6 @@ Service endpoints share the Plugins panel container defined in [plugins.md](./pl
 | `IServiceEndpointService` | CRUD operations for `serviceendpoint` entity |
 | `ServiceEndpointCommands` | CLI command group under `ppds service-endpoints` |
 | `PluginsPanel` | Shared Extension webview — renders endpoint nodes alongside assemblies |
-| `PluginRegistrationScreen` | Shared TUI screen — renders endpoint nodes in tree |
 
 ### Dependencies
 
@@ -372,35 +371,6 @@ For Service Bus:
 **Detail panel:**
 
 Selecting an endpoint node shows its properties in the detail panel. Webhook detail shows Name, Description, URL, Auth Type (auth values are write-only — not displayed). Service Bus detail shows Name, Description, Contract, Namespace, Path, Message Format, User Claim, Connection Mode.
-
-#### TUI Surface
-
-Service endpoints and webhooks appear as root-level nodes in the `PluginRegistrationScreen` tree, loaded alongside packages and standalone assemblies.
-
-**Tree display:**
-
-```
-├─ Package A
-│  └─ Assembly A1
-│     └─ ...
-├─ Assembly B
-├─ 🌐 My Webhook
-│  └─ Step S1
-├─ 📡 Order Queue
-│  ├─ Step S2
-│  └─ Step S3
-└─ 📡 Audit Topic
-```
-
-**Interactions:**
-
-| Hotkey | Action |
-|--------|--------|
-| Delete | Open `ConfirmDestructiveActionDialog` with cascade preview |
-| Enter | Show detail panel for selected endpoint |
-| F5 | Refresh tree (reloads endpoints alongside assemblies) |
-
-No creation from TUI — use CLI or Extension to register new endpoints. Update and unregister are available.
 
 #### MCP Surface
 
@@ -745,7 +715,6 @@ Response:
 | AC-17 | RPC: `serviceEndpoints/list` returns all endpoints with child step counts | `ServiceEndpointRpcTests.List_ReturnsEndpoints` | 🔲 |
 | AC-18 | RPC: `serviceEndpoints/register` creates endpoint and returns ID | `ServiceEndpointRpcTests.Register_CreatesAndReturnsId` | 🔲 |
 | AC-19 | RPC: `serviceEndpoints/unregister` with force deletes endpoint and children | `ServiceEndpointRpcTests.Unregister_CascadeDeletes` | 🔲 |
-| AC-20 | TUI: Service endpoints appear as root nodes alongside packages and assemblies | `PluginRegistrationScreenTests.TreeShowsServiceEndpoints` | 🔲 |
 | AC-21 | MCP: `serviceEndpoints_list` returns all endpoints (read-only) | `McpServiceEndpointTests.List_ReturnsAll` | 🔲 |
 | AC-22 | No managed component gatekeeping — all operations available on managed endpoints; no IsManaged check before update/unregister. Dataverse is the authority. | `ServiceEndpointServiceTests.ManagedEndpoint_OperationsNotBlocked` | 🔲 |
 | AC-23 | `get`, `update` and `unregister` refuse an endpoint name that matches more than one endpoint with `Validation.InvalidValue` (exit 3) and the candidate ids, before any write; one match acts on it, none is not found; a name already used twice still refuses registration as `ServiceEndpoint.NameInUse` (#2018) | `AssemblyTypeEndpointNameResolutionTests` (endpoint commands with two, one and no matches; `RegisterWebhook_WithANameAlreadyUsedTwice_StillReportsNameInUse`) | ✅ |
