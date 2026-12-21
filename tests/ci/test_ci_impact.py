@@ -119,6 +119,11 @@ def addition(path=b"docs/guide.md", status=b"A", old_blob=ZERO_BLOB, new_blob=NE
     b"CHANGELOG.md",
     b"docs/guide.md",
     b"docs/release-1.2.md",
+    b"website/docs/guides/authentication.md",
+    b"website/docs/reference/libraries/Dataverse/Models/ListResult`1.md",
+    b"website/blog/2026-01-07-welcome.md",
+    b"skills/skills/ppds-query/SKILL.md",
+    b"skills/skills/ppds-query/references/sql-dialect.md",
     b"src/PPDS.Extension/src/extension.ts",
     b"src/PPDS.Extension/src/panels/styles/main.css",
     b"src/PPDS.Extension/src/__tests__/fixtures/sample.ts",
@@ -204,6 +209,12 @@ def test_every_csharp_project(project):
     b"specs/query.json",
     b"specs/.hidden.md",
     b"specs/../README.md",
+    b"website/docs/../README.md",
+    b"website/docs/guides/setup.mdx",
+    b"website/blog/authors.yml",
+    b"website/blog/draft`1.md",
+    b"skills/skills/ppds-core/references/candidate-provenance.json",
+    b"skills/skills/ppds-core/scripts/notes.md",
     # Specs describing enforced CI, agent or hook behavior
     b"specs/ci-gate.md",
     b"specs/CI.md",
@@ -284,7 +295,6 @@ def test_dotnet_test_inputs_force_full(path, others):
     (addition(old_blob=OLD_BLOB), "malformed_diff"),
     (addition(new_blob=ZERO_BLOB), "malformed_diff"),
     (entry() + entry(path=b"mystery.bin"), "unrecognized_path"),
-    pytest.param(entry() * (ci_impact.MAX_FILES + 1), "too_many_files", id="too_many_files"),
 ])
 def test_rejected_diffs(raw, reason):
     with pytest.raises(ci_impact.ForceFull) as caught:
@@ -304,6 +314,21 @@ def test_rejected_diffs(raw, reason):
 def test_accepted_diffs(raw, paths, decision):
     assert ci_impact.parse_diff(raw) == paths
     assert ci_impact.classify(raw) == decision
+
+
+def test_large_diff_inspects_every_record_within_the_byte_budget():
+    docs = b"".join(addition(b"docs/page-%04d.md" % i) for i in range(1000))
+    assert ci_impact.classify(docs) == ci_impact.FAST
+    assert ci_impact.classify(docs + addition(b"website/docs/new.md")) == ci_impact.FAST
+    assert ci_impact.classify(docs + entry(b"src/PPDS.Cli/Program.cs")) == ci_impact.KNOWN
+    for last, reason in (
+        (entry(b"Directory.Build.props"), "unrecognized_path"),
+        (entry(new=b"100755"), "non_plain_edit"),
+        (entry()[:-1], "malformed_diff"),
+    ):
+        with pytest.raises(ci_impact.ForceFull) as caught:
+            ci_impact.classify(docs + last)
+        assert caught.value.reason == reason
 
 
 def test_oversize_git_output(repo, monkeypatch):

@@ -49,6 +49,7 @@ EXTENSION = rb"src/PPDS\.Extension/"
 UNRELATED = re.compile(b"|".join((
     rb"(?:README|CHANGELOG|CONTRIBUTING)\.md",
     rb"docs/" + DIRS + DOTTED_NAME + rb"\.md",
+    impact.AUTHORING_MARKDOWN,
     rb"specs/" + DOTTED_NAME + rb"\.md",  # Except the specs that SAFETY_SPEC_WORDS names.
     rb"src/(?:" + PROJECT + rb"|PPDS\.Extension)/(?:README|CHANGELOG)\.md",
     EXTENSION + DIRS + NAME + rb"(?:(?:\.(?:test|spec|e2e|d))*\.ts|\.css)",
@@ -238,6 +239,9 @@ def decide(env, token: str) -> tuple[bool, bool, bool, str]:
         raise impact.ForceFull("selection_input_changed")
     # parse_diff raises ForceFull for a deletion, rename, link, submodule or mode change.
     paths = impact.parse_diff(impact.git(*diff, "--raw", "--no-abbrev", base, head, "--"))
+    # Even a prefix ending at a complete raw record must not narrow the run.
+    if names != [*paths, b""]:
+        raise impact.ForceFull("inconsistent_diff")
     if leaves_only_bulk_out(paths):
         if DOCS_TEST in paths and not all(
                 plain_docs_test(impact.git("cat-file", "blob", f"{commit}:{DOCS_TEST.decode()}"))

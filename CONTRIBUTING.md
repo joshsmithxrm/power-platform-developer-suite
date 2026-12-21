@@ -358,8 +358,8 @@ phantom API-drift conflicts.
 - Open an issue before starting a new feature, a new command or panel, a change
   to public library API, or anything that changes behaviour across surfaces, so
   we can agree on the approach before you invest time.
-- Keep each PR focused on one fix or feature. The size report helps reviewers
-  plan. Split independently testable changes when that makes them easier to review.
+- Keep each PR focused on one fix or feature. Split independently testable
+  changes when that makes them easier to review.
 
 ### Do I need a spec?
 
@@ -380,7 +380,7 @@ GitHub requires `build-status`, `test-status` and resolved conversations on
 which jobs ran. A passing aggregate alone cannot show that a particular test ran.
 
 Before merging, maintainers also check independent review of the final revision,
-code scanning, the Pre-Merge Gate, changelog and any required live results.
+code scanning, changelog and any required live results.
 They review Codecov, applicable end-to-end tests and automated comments.
 See [who merges](docs/MERGE-POLICY.md#who-merges) for the additional safeguards
 on outside contributions.
