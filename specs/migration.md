@@ -828,7 +828,7 @@ data.zip
 - **Schema mismatch**: Set `SkipMissingColumns=true` to warn and continue
 - **Record failure**: Set `ContinueOnError=true` to process remaining records
 - **User reference missing**: Provide `UserMappings` or enable `UseCurrentUserAsDefault`
-- **State transition failure**: Record exists in default state; transition logged as error; can be retried manually
+- **State transition failure**: Record exists in default state; the error, with the record and reason, is in `ImportResult.Errors` and sent to `ErrorCallback`; the import is not a success; can be retried manually
 - **Deferred lookup unresolved**: by default the record fails and none of its deferred lookups is set (with `ContinueOnError=false` the run stops after Phase 1, so state transitions, file uploads, post-import handlers and M2M associations are not applied either); fix the data or set `SkipUnresolvedLookups=true` (which leaves that lookup unset and lists it as a warning) and re-run in `Upsert` mode
 - **Product parent failure**: Children automatically skipped; re-import after fixing parent
 

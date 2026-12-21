@@ -11,6 +11,8 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Metadata;
 using PPDS.Dataverse.Pooling;
+using PPDS.Dataverse.Security;
+using PPDS.Migration.Models;
 using PPDS.Migration.Progress;
 
 namespace PPDS.Migration.Import
@@ -106,6 +108,7 @@ namespace PPDS.Migration.Import
 
             // Track all exceptions for non-ContinueOnError mode
             var exceptions = new ConcurrentBag<Exception>();
+            var errors = new ConcurrentQueue<MigrationError>();
             var shouldStop = false;
 
             // The first tracked reporting interruption of this run, captured where the tick throws it (#2218).
@@ -213,9 +216,11 @@ namespace PPDS.Migration.Import
                     };
                     request.ApplyBypassOptions(context.Options);
 
+                    var accepted = false;
                     try
                     {
                         await client.ExecuteAsync(request).ConfigureAwait(false);
+                        accepted = true;
                         var newSuccess = Interlocked.Add(ref successCount, mappedTargetIds.Count);
                         // Settled before the notice, so an interrupted import still reports it.
                         context.RelationshipOutcomes?.AddSucceeded(mappedTargetIds.Count);
@@ -277,6 +282,9 @@ namespace PPDS.Migration.Import
                                 sourceNewId, mappedTargetIds.Count, m2mData.RelationshipName);
                             Interlocked.Increment(ref failureCount);
                             context.RelationshipOutcomes?.AddFailed();
+                            // A progress observer can also fail here, after the target accepted the link.
+                            if (!accepted)
+                                errors.Enqueue(DescribeFailure(entityName, m2mData, mappedTargetIds, ex));
 
                             if (!context.Options.ContinueOnError)
                             {
@@ -349,7 +357,26 @@ namespace PPDS.Migration.Import
                 RecordsProcessed = successCount + failureCount,
                 SuccessCount = successCount,
                 FailureCount = failureCount,
-                Duration = stopwatch.Elapsed
+                Duration = stopwatch.Elapsed,
+                Errors = errors.ToArray()
+            };
+        }
+
+        // One request can carry many links. Name the first few so the row stays readable.
+        private static MigrationError DescribeFailure(
+            string entityName, ManyToManyRelationshipData link, IReadOnlyList<Guid> targetIds, Exception ex)
+        {
+            const int maxIdsShown = 5;
+            var ids = string.Join(", ", targetIds.Take(maxIdsShown));
+            var more = targetIds.Count > maxIdsShown ? $" and {targetIds.Count - maxIdsShown} more" : "";
+            return new MigrationError
+            {
+                Phase = MigrationPhase.ProcessingRelationships,
+                EntityLogicalName = entityName,
+                RecordId = link.SourceId,
+                ErrorCode = (ex as System.ServiceModel.FaultException<OrganizationServiceFault>)?.Detail?.ErrorCode,
+                Message = $"Link request for {link.RelationshipName} to {link.TargetEntityName} {ids}{more} failed: " +
+                    ConnectionStringRedactor.RedactExceptionMessage(ex.Message)
             };
         }
 
