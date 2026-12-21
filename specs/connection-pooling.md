@@ -30,7 +30,7 @@ The connection pooling system manages Dataverse client lifecycle with intelligen
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
 │                         Application Layer                                 │
-│                  (CLI, TUI, RPC, MCP, Migration)                         │
+│                  (CLI, RPC, MCP, Migration)                         │
 └────────────────────────────────┬─────────────────────────────────────────┘
                                  │
                                  ▼

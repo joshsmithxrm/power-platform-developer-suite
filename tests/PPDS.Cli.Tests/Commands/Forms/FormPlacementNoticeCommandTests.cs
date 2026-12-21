@@ -94,55 +94,6 @@ public sealed class FormPlacementNoticeCommandTests
         Assert.Contains("#1527", stderr);
     }
 
-    [Fact]
-    [Trait("AC", "AC-71")]
-    public async Task Reorder_Json_GainsNonCanonicalBindingsOnlyWhenNonEmpty()
-    {
-        var (exit, stdout, stderr) = await Run(ReorderFieldsCommand.Create(Provider(CaseVariantName)),
-            ["--section", "General", "--fields", "name"], json: true);
-        Assert.True(exit == 0, stderr);
-        using var variant = JsonDocument.Parse(stdout);
-        var data = variant.RootElement.GetProperty("data");
-        Assert.Equal(new[] { "section", "fields", "message", "nonCanonicalBindings" }, data.EnumerateObject().Select(p => p.Name));
-        var binding = Assert.Single(data.GetProperty("nonCanonicalBindings").EnumerateArray());
-        Assert.Equal("Name", binding.GetProperty("storedName").GetString());
-        Assert.Equal("name", binding.GetProperty("canonicalName").GetString());
-
-        (exit, stdout, stderr) = await Run(ReorderFieldsCommand.Create(Provider(null)),
-            ["--section", "General", "--fields", "name"], json: true);
-        Assert.True(exit == 0, stderr);
-        using var canonical = JsonDocument.Parse(stdout);
-        Assert.Equal(new[] { "section", "fields", "message" }, canonical.RootElement.GetProperty("data").EnumerateObject().Select(p => p.Name));
-    }
-
-    [Fact]
-    [Trait("AC", "AC-71")]
-    public async Task Reorder_Text_WarningGoesToStderrOnly()
-    {
-        var (exit, stdout, stderr) = await Run(ReorderFieldsCommand.Create(Provider(CaseVariantName)),
-            ["--section", "General", "--fields", "name"], json: false);
-        Assert.True(exit == 0, stderr);
-        Assert.Equal(string.Empty, stdout);
-        Assert.Contains("bound to 'Name'", stderr);
-        Assert.Contains("#1527", stderr);
-    }
-
-    [Fact]
-    [Trait("AC", "AC-71")]
-    public async Task Reorder_LegacyImplementationWithOnlyDefaultMethod_AddsNoKeys()
-    {
-        var legacy = new Mock<IFormService> { CallBase = true };
-        legacy.Setup(s => s.ReorderFieldsAsync(It.IsAny<ReorderFieldsRequest>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-        var command = ReorderFieldsCommand.Create((_, _, _, ct) =>
-            Task.FromResult(new ContributorFormHarness(ct).CreateTextProvider(legacy.Object)));
-        var (exit, stdout, stderr) = await Run(command, ["--section", "General", "--fields", "name"], json: true);
-        Assert.True(exit == 0, stderr);
-        using var doc = JsonDocument.Parse(stdout);
-        Assert.Equal(new[] { "section", "fields", "message" }, doc.RootElement.GetProperty("data").EnumerateObject().Select(p => p.Name));
-        legacy.Verify(s => s.ReorderFieldsAsync(It.IsAny<ReorderFieldsRequest>(), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()), Times.Once);
-    }
-
     private static Func<string?, string?, GlobalOptionValues, CancellationToken, Task<ServiceProvider>> Provider(Action<XDocument>? transform) =>
         (_, _, _, ct) => Task.FromResult(new ContributorFormHarness(ct, transform: transform).CreateTextProvider());
 

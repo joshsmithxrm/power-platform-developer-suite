@@ -1,3 +1,4 @@
+using PPDS.Auth;
 using PPDS.Auth.Discovery;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Services.Environment;
@@ -58,9 +59,22 @@ public sealed partial class McpToolContext
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        var resolved = ResolveUniqueEnvironment(environments, identifier);
+        // Exact matches only (#1834): part of a name or URL selects nothing, and a name that more than one
+        // environment carries is refused, both before the allowlist check and before anything is sent.
+        DiscoveredEnvironment? resolved;
+        try
+        {
+            resolved = EnvironmentResolver.Resolve(environments, identifier);
+        }
+        catch (AmbiguousMatchException ex)
+        {
+            return EnvironmentResolutionResult.Failed(ex.Message, AuthErrorCodes.EnvironmentAmbiguous);
+        }
+
         if (resolved is null)
-            return EnvironmentResolutionResult.Failed($"Environment '{identifier}' not found. Use ppds_env_list to see available environments.");
+            return EnvironmentResolutionResult.Failed(
+                EnvironmentResolver.DescribeNoMatch(environments, identifier) + "\nUse ppds_env_list to see all environments.",
+                AuthErrorCodes.EnvironmentNotFound);
         var resolvedUrl = EnvironmentConfirmationService.NormalizeUrl(resolved.ApiUrl);
         ValidateSelectionTarget(profile, resolvedUrl);
         return EnvironmentResolutionResult.Succeeded(new EnvironmentInfo
@@ -80,27 +94,5 @@ public sealed partial class McpToolContext
         if (profile.Environment is null
             || !string.Equals(EnvironmentConfirmationService.NormalizeUrl(profile.Environment.Url), target, StringComparison.Ordinal))
             ValidateEnvironmentSwitch(target);
-    }
-
-    private static DiscoveredEnvironment? ResolveUniqueEnvironment(
-        IReadOnlyList<DiscoveredEnvironment> environments, string identifier)
-    {
-        var isId = Guid.TryParse(identifier, out var id);
-        Func<DiscoveredEnvironment, bool>[] exactMatches =
-        [
-            environment => isId && environment.Id == id,
-            environment => string.Equals(environment.ApiUrl.TrimEnd('/'), identifier.TrimEnd('/'), StringComparison.OrdinalIgnoreCase)
-                || string.Equals(environment.Url?.TrimEnd('/'), identifier.TrimEnd('/'), StringComparison.OrdinalIgnoreCase),
-            environment => string.Equals(environment.UniqueName, identifier, StringComparison.OrdinalIgnoreCase),
-            environment => string.Equals(environment.FriendlyName, identifier, StringComparison.OrdinalIgnoreCase)
-        ];
-        foreach (var predicate in exactMatches)
-        {
-            var matches = environments.Where(predicate).ToList();
-            if (matches.Count > 1)
-                throw new AmbiguousMatchException($"Multiple environments match '{identifier}'. Use an unambiguous environment URL or ID.");
-            if (matches.Count == 1) return matches[0];
-        }
-        return EnvironmentResolver.Resolve(environments, identifier);
     }
 }

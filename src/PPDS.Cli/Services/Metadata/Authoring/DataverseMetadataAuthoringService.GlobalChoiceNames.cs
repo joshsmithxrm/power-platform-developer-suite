@@ -86,11 +86,12 @@ public partial class DataverseMetadataAuthoringService
 
     /// <summary>Retrieves a global choice by name, falling back to canonical resolution (#1535).</summary>
     private Task<(string Name, RetrieveOptionSetResponse Response)> RetrieveGlobalChoiceAsync(
-        string name, string field, bool retrieveAsIfPublished, CancellationToken ct)
+        string name, string field, bool retrieveAsIfPublished, CancellationToken ct, PostWriteRequest? confirmation = null)
         => WithGlobalChoiceNameAsync(name, field, async candidate =>
         {
             var request = new RetrieveOptionSetRequest { Name = candidate, RetrieveAsIfPublished = retrieveAsIfPublished };
             await using var client = await _connectionPool.GetClientAsync(cancellationToken: ct).ConfigureAwait(false);
+            confirmation?.BeforeSend();
             return (RetrieveOptionSetResponse)await client.ExecuteAsync(request, ct).ConfigureAwait(false);
         }, response => response?.OptionSetMetadata?.Name, ct);
 

@@ -167,6 +167,10 @@ public partial class RpcMethodHandler
         {
             throw MapPpdsToRpcException(ex);
         }
+        catch (ProfileStoreException ex)
+        {
+            throw ToRpcException(ex);
+        }
     }
 
     /// <summary>
@@ -217,6 +221,10 @@ public partial class RpcMethodHandler
         {
             throw MapPpdsToRpcException(ex);
         }
+        catch (ProfileStoreException ex)
+        {
+            throw ToRpcException(ex);
+        }
     }
 
     /// <summary>
@@ -266,6 +274,10 @@ public partial class RpcMethodHandler
         catch (PpdsException ex)
         {
             throw MapPpdsToRpcException(ex);
+        }
+        catch (ProfileStoreException ex)
+        {
+            throw ToRpcException(ex);
         }
     }
 

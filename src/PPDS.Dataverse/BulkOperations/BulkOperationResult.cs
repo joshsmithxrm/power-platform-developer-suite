@@ -63,7 +63,8 @@ namespace PPDS.Dataverse.BulkOperations
     public class BulkOperationError
     {
         /// <summary>
-        /// Gets the index of the record in the input collection.
+        /// Gets the zero-based index of the record in the input collection passed to the bulk operation,
+        /// counted across all batches (not the record's position within its own batch).
         /// </summary>
         public int Index { get; init; }
 

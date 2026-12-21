@@ -62,7 +62,34 @@ public static class EntityCommand
         command.Subcommands.Add(CreateUpdateStatusReasonCommand(serviceProviderFactory));
         command.Subcommands.Add(CreateRemoveStatusReasonCommand(serviceProviderFactory));
 
+        foreach (var verb in command.Subcommands)
+        {
+            AddNameBeforeVerbValidator(verb, entityArgument);
+        }
+
         return command;
+    }
+
+    /// <summary>
+    /// Refuses 'entity &lt;name&gt; &lt;verb&gt;' at parse time (#1651). The name binds to this
+    /// command's read-lookup argument, which no verb reads, so without this check it is silently
+    /// ignored and the verb acts on whatever its own arguments name.
+    /// </summary>
+    private static void AddNameBeforeVerbValidator(Command verb, Argument<string> lookupArgument)
+    {
+        verb.Validators.Add(result =>
+        {
+            if (result.GetResult(lookupArgument) is not { Tokens.Count: > 0 } misplaced)
+            {
+                return;
+            }
+
+            var supported = verb.Name == "create"
+                ? "Name the new table with --name: 'entity create --name <schema name> ...'"
+                : $"Put it after the verb ('entity {verb.Name} <entity>') or pass --entity <entity>";
+            result.AddError(
+                $"A name placed before the verb ('entity {misplaced.Tokens[0].Value} {verb.Name}') is not supported. {supported}.");
+        });
     }
 
     // -------------------------------------------------------------------------

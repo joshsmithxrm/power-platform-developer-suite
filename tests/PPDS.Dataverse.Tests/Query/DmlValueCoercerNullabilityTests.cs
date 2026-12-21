@@ -34,7 +34,7 @@ namespace PPDS.Dataverse.Tests.Query;
 /// SET revenue = NULL</c>. These tests lock in whatever the current behavior is so
 /// regressions surface immediately.
 /// </remarks>
-[Trait("Category", "TuiUnit")]
+[Trait("Category", "Unit")]
 public class DmlValueCoercerNullabilityTests
 {
     // --- helpers --------------------------------------------------------
@@ -400,6 +400,15 @@ public class DmlValueCoercerNullabilityTests
             int? pageNumber = null,
             string? pagingCookie = null,
             bool includeCount = false,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(QueryResult.Empty(""));
+
+        public Task<QueryResult> ExecuteFetchXmlAsync(
+            string fetchXml,
+            int? pageNumber,
+            string? pagingCookie,
+            bool includeCount,
+            QueryExecutionOptions? executionOptions,
             CancellationToken cancellationToken = default)
             => Task.FromResult(QueryResult.Empty(""));
 

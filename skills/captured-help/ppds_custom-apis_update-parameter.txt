@@ -1,0 +1,22 @@
+Description:
+  Update display name or description of a Custom API parameter
+
+Usage:
+  ppds custom-apis update-parameter <api-name> <param-name> [options]
+
+Arguments:
+  <api-name>    Custom API unique name or GUID
+  <param-name>  Parameter unique name to update
+
+Options:
+  --display-name <display-name>      New display name for the parameter
+  --description <description>        New description for the parameter
+  -p, --profile <profile>            Authentication profile name
+  -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  -q, --quiet                        Show only warnings and errors
+  -v, --verbose                      Show detailed output including debug messages
+  --debug                            Show trace-level diagnostic output
+  --correlation-id <correlation-id>  Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>    Output format [default: Text]
+  -?, -h, --help                     Show help and usage information
+

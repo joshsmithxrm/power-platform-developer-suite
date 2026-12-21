@@ -191,7 +191,8 @@ public sealed partial class FormService
         catch (PpdsException) { throw; }
         catch (Exception ex)
         {
-            throw new PpdsException("Forms.PublicationFailed", "Could not prepare table publication.", ex);
+            throw new PpdsException(FormErrorCodes.PublicationPreparationFailed,
+                "Could not prepare table publication; nothing was written or published.", ex);
         }
     }
 

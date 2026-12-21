@@ -13,6 +13,14 @@ import _shellparse as sp  # noqa: E402
 D = sp.DYN
 
 
+def test_work_checkpoint_stops_at_deadline(monkeypatch):
+    monkeypatch.setattr(sp.time, "monotonic", lambda: 40.0)
+    assert sp._Ctx(sp.Result(), 40.5).tick(1024)
+    reader = sp._Ctx(sp.Result(), 40.0)
+    assert not reader.tick(1024)
+    assert reader.stopped and reader.result.capped and not reader.result.complete
+
+
 def code(text, dialect):
     return [s.texts for s in sp.read(text, dialect).statements if s.code and s.level == 0]
 

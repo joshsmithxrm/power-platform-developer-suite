@@ -25,6 +25,7 @@ public sealed class EnvironmentVariablesSetTool : McpToolBase
     /// </summary>
     /// <param name="schemaName">The schema name of the environment variable.</param>
     /// <param name="value">The new value to set.</param>
+    /// <param name="confirmEnvironment">URL of the session's environment, acknowledging a protected target (#1720).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Result indicating success or failure.</returns>
     [McpServerTool(Name = "ppds_environment_variables_set")]
@@ -34,28 +35,33 @@ public sealed class EnvironmentVariablesSetTool : McpToolBase
         string schemaName,
         [Description("New value to set")]
         string value,
+        [Description(ConfirmEnvironmentDescription)]
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         try
         {
             if (Context.IsReadOnly)
             {
-                throw new InvalidOperationException(
+                throw ReadOnlyRefusal(
                     "Cannot set environment variable value: this MCP session is read-only.");
             }
 
             await using var serviceProvider = await CreateScopeAsync(cancellationToken, (nameof(schemaName), schemaName), (nameof(value), value)).ConfigureAwait(false);
+            await ConfirmEnvironmentAsync(serviceProvider, "ppds_environment_variables_set", confirmEnvironment, dryRun: false, cancellationToken).ConfigureAwait(false);
             var service = serviceProvider.GetRequiredService<IEnvironmentVariableService>();
 
             var success = await service.SetValueAsync(schemaName, value, cancellationToken).ConfigureAwait(false);
 
+            // A variable that does not exist is an error, with the code the CLI reports for it (#1719).
+            if (!success)
+                throw new PpdsException(ErrorCodes.Operation.NotFound, $"Environment variable '{schemaName}' not found.");
+
             return new EnvironmentVariablesSetResult
             {
-                Success = success,
+                Success = true,
                 SchemaName = schemaName,
-                Message = success
-                    ? $"Environment variable '{schemaName}' value updated successfully."
-                    : $"Environment variable '{schemaName}' not found."
+                Message = $"Environment variable '{schemaName}' value updated successfully."
             };
         }
         catch (PpdsException ex)
