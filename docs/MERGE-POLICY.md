@@ -256,8 +256,7 @@ Group C always takes precedence.
 - **Group C.** The maintainer decides major, breaking, uncertain and GitHub
   Actions updates. The classifier also escalates dependency changes under
   `.github/`. Record the group and reason. Treat a break found during review
-  as Group C even if the classifier missed it. Preserve
-  [major dependency evidence](#pre-merge-gate-rules).
+  as Group C even if the classifier missed it.
 
 ## Auth-Critical Packages
 
@@ -281,7 +280,7 @@ Both `develop` and `main` require `build-status`, `test-status` and resolved
 conversations. Protection does not require a positive review or a branch update
 on every base change. The policy still requires independent review and current
 integration evidence. Check the actual affected jobs and the latest results,
-including CodeQL, Codecov, applicable end-to-end tests, the Pre-Merge Gate and
+including CodeQL, Codecov, applicable end-to-end tests and
 the Changelog Check. Advisory status describes GitHub enforcement only.
 
 ## Maintainer merge checklist
@@ -327,9 +326,12 @@ The no-contribution route adds no credit or consent requirements. Other approval
 
 One operator owns final verification through the post-merge checkpoint.
 Verify current authority, rights and any required contributor consent. Confirm
-both required checks, every affected job and the latest Pre-Merge Gate passed.
+both required checks and every affected job passed.
 Wait for code scanning and confirm no new alerts. Investigate failures in
-release or security checks.
+release or security checks. For the [root instruction PR pilot](../specs/test-gates.md#root-instruction-pr-pilot),
+verify the CodeQL classifier succeeded on the reviewed head, reported the instruction-only
+decision and intentionally skipped both language scans. Confirm the full landed scans
+completed with no new alerts at the post-merge checkpoint.
 Resolve applicable changelog failures. Never bypass checks or supersede a
 queued or running suite on the same ref.
 
@@ -353,37 +355,12 @@ failure once with sanitized log evidence. Investigate a repeat and obtain
 maintainer authorization for other reruns. Release and signing restrictions
 always apply.
 
-## Pre-Merge Gate Rules
+## Dependabot labels
 
-The [`pre-merge-gate.yml`](../.github/workflows/pre-merge-gate.yml) workflow runs on every PR. It evaluates one rule (Rule 3, below) and reports PR size for information. Each check is its own job in the PR Checks tab; the aggregate `Pre-Merge Gate` check succeeds iff Rule 3 passes. The aggregate is not a required status check, so GitHub does not block a merge on it: whoever merges must not merge, or enable auto-merge on, a PR whose `Pre-Merge Gate` has failed.
-
-The gate runs again when a PR is opened, reopened, pushed to, marked ready for review, or edited (title, description or base branch: Rule 3 reads the title and description). Only one run per PR is active. A new commit cancels the run in progress, because that run evaluates a superseded head. Marking ready and editing do not cancel: the new run waits until the run in progress ends, then evaluates the PR as it is at that time, so its result is the newest. A later event replaces a run that is still waiting. Read the result of the newest run: while a run is waiting, the result shown can be from before the latest edit.
-
-Rule logic lives in `scripts/ci/`.
-
-### PR size (informational, `scripts/ci/check_pr_size.py`)
-
-Not a rule and never a merge blocker. The `PR size (informational)` job writes the PR's changed files, additions and deletions to the job log and the GitHub step summary, and marks the PR "large" when it exceeds 50 files or 2000 LoC (additions + deletions) so reviewers can plan for it. It always exits 0. If the PR data cannot be read (for example a `gh` failure) the job still succeeds and shows a `::warning::` annotation and a summary note instead of numbers. There is no bypass marker because there is nothing to bypass.
-
-Large diffs remain a review-quality concern (PR #792 merged 131 files / 7.5K LoC unreviewed): prefer splitting, and say in the description how a large diff was reviewed.
-
-### Rule 3 — Major dependency evidence (`scripts/ci/check_major_bump_tested.py`)
-
-For dependency PRs (label `dependencies` OR author `app/dependabot` / `dependabot[bot]`), the shared classifier in `scripts/dependabot/classify.py` determines both update type and ecosystem. Major-version updates require passing evidence from the affected surface. Unclassifiable versions are treated like majors so ambiguity cannot silently bypass the gate.
-
-| Ecosystem | Required workflow / job | Evidence |
-|-----------|-------------------------|----------|
-| NuGet | `Test / test` | The real .NET unit-test job ran |
-| npm | `Build / extension` | Extension typecheck, lint, build, and tests ran |
-| GitHub Actions | `Test / Python tests / workflow-tests` | Executable workflow-policy regression tests ran |
-
-The gate matches both workflow and job name, so an unrelated generic `test` check cannot satisfy the rule. It evaluates only the newest matching GitHub Actions attempt, ordered by start time, workflow-run ID, run-attempt number, and job ID; an older success cannot mask a newer failure or in-progress rerun. It blocks when the required job is `SKIPPED`, failed, still pending, absent, or missing unambiguous ordering metadata. If the ecosystem cannot be determined from labels, Dependabot branch naming, or a single dependency-manifest/workflow surface, the gate also blocks rather than choosing an unrelated test.
-
-`.github/workflows/dependabot-label.yml` is scheduled twice daily at 00:37 and 12:37 UTC from the default branch. It uses the same classifier to reconcile `status:needs-evaluation` on open, same-repository Dependabot PRs across base branches. Major or unclassifiable updates receive the label. Other updates lose it. Scheduling delays and missing labels have no effect on Rule 3. Do not duplicate version heuristics in workflow YAML.
-
-**No bypass marker.** A major update without relevant executable evidence is unverified — fix the cause or re-run the relevant workflow after it passes; don't wave it through.
-
-Catches the failure mode from PR #806 (`vite 5 → 8` — two major-version jumps, auto-merged after only `check-changes` ran).
+The [label workflow](../.github/workflows/dependabot-label.yml) runs twice daily
+on the default branch. It uses the shared classifier to apply
+`status:needs-evaluation` to major or unclassifiable same-repository Dependabot
+updates across base branches and remove it from other updates.
 
 ## Squash Policy
 
@@ -449,7 +426,7 @@ section, with HTML comments and a trailing "Generated with …" footer removed.
 **Not checked:**
 - Pull requests a maintainer has labelled `internal` (nothing user-visible changed).
   `internal` together with `breaking-change` fails.
-- Dependabot pull requests, by author; major updates are covered by Rule 3.
+- Dependabot pull requests, by author.
 - These files under `src/`, which the check knows by location:
   - `src/PPDS.Extension/src/**/__tests__/`;
   - `src/PPDS.Extension/e2e/`;

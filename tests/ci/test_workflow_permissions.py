@@ -18,11 +18,12 @@ WORKFLOW_NAMES = sorted(
     if path.suffix in {".yml", ".yaml"}
 )
 UNPRIVILEGED_WORKFLOWS = (
+    "authoring.yml",
     "build.yml",
     "test.yml",
     "docs-smoke.yml",
+    "docs-release.yml",
     "marketplace-listing-gate.yml",
-    "tui-e2e.yml",
     "workflow-tests.yml",
     "reference-cache-trust.yml",
     "changelog-check.yml",
@@ -39,10 +40,6 @@ WRITE_PERMISSION_REASONS = {
         "Maintain dependency labels using the trusted base workflow.",
     ("dependabot-label.yml", "label-major-updates", "pull-requests"):
         "Apply labels to Dependabot pull requests.",
-    ("docs-release.yml", "release", "contents"):
-        "Preserve the existing documentation release write grant.",
-    ("docs-release.yml", "release", "pull-requests"):
-        "Preserve the existing documentation release PR write grant.",
     ("publish-nuget.yml", "publish", "id-token"):
         "Exchange the reviewed component-tag publisher identity for a temporary NuGet key.",
     ("milestone-release-check.yml", "check-milestone-completion", "issues"):

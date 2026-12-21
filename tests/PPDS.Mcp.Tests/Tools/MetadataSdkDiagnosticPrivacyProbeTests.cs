@@ -9,6 +9,7 @@ using PPDS.Auth.Credentials;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Safety;
+using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Services.Metadata.Authoring;
 using PPDS.Dataverse.Metadata.Authoring;
 using PPDS.Dataverse.Pooling;
@@ -245,7 +246,9 @@ public sealed class MetadataSdkDiagnosticPrivacyProbeTests
                 {
                     Assert.Equal("https://fixture.example.test", connection.EnvironmentUrl);
                     _scopeCount++;
-                    return new ServiceCollection().AddSingleton(_service.Object).BuildServiceProvider();
+                    // The environment gate passes here; WriteToolEnvironmentConfirmationTests covers it (#1720).
+                    return new ServiceCollection().AddSingleton(_service.Object)
+                        .AddSingleton(Mock.Of<IEnvironmentConfirmationService>()).BuildServiceProvider();
                 }
             };
             _tool = new MetadataAddOptionValueTool(_context);
@@ -273,7 +276,7 @@ public sealed class MetadataSdkDiagnosticPrivacyProbeTests
 
         public Task<MetadataAddOptionValueResult> InvokeAsync(CancellationToken token)
             => _tool.ExecuteAsync("FixtureSolution", "fixture_choice", "Changed", 77,
-                "Description", "#123456", token);
+                "Description", "#123456", cancellationToken: token);
 
         public void AssertCalledOnce(CancellationToken token)
         {

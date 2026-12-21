@@ -20,12 +20,12 @@ def jobs() -> dict:
 
 def run_gate(
     event: str, review: str, others: str = "success", *, code: str = "true",
-    extension: str = "true", results: dict | None = None, classifier: str = "success",
+    extension: str = "true", instructions_only: str = "false", results: dict | None = None, classifier: str = "success",
 ) -> subprocess.CompletedProcess:
     """Run the real gate script with the workflow expressions filled in."""
     step = next(step for step in jobs()["build-status"]["steps"] if step.get("name") == "Check build status")
     values = {"github.event_name": event, "needs.dependency-review.result": review, "needs.changes.result": classifier,
-              "needs.changes.outputs.code": code, "needs.changes.outputs.extension": extension}
+              "needs.changes.outputs.instructions_only": instructions_only, "needs.changes.outputs.code": code, "needs.changes.outputs.extension": extension}
     values.update({f"needs.{name}.result": value for name, value in (results or {}).items()})
     rendered = re.sub(r"\$\{\{([^}]*)\}\}", lambda match: values.get(match.group(1).strip(), others), step["run"])
     assert "${{" not in rendered
@@ -55,6 +55,14 @@ def test_pull_request_is_blocked_unless_dependency_review_succeeded(review):
     result = run_gate("pull_request", review)
     assert result.returncode == 1
     assert "Dependency review did not succeed on a pull request" in result.stdout
+
+
+def test_instruction_pilot_reports_why_product_jobs_skipped():
+    result = run_gate("pull_request", "success", "skipped", code="false", extension="false", instructions_only="true")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "dependency-review: success" in result.stdout
+    for job in ("build", "extension", "extension-node22", "extension-e2e"):
+        assert f"{job}: skipped (root instruction PR; product suite selected=false)" in result.stdout
 
 
 def test_push_passes_with_dependency_review_skipped_by_design():
@@ -150,7 +158,7 @@ def test_source_path_selects_the_intended_jobs(path, dotnet, extension):
     # The path filters decide only after an explicit force_full=false; anything else selects every job.
     assert changes["outputs"] == {
         name: "${{ steps.impact.outputs.force_full != 'false' && 'true' || steps.filter.outputs." + name + " }}"
-        for name in ("code", "extension")}
+        for name in ("code", "extension")} | {"instructions_only": "${{ steps.impact.outputs.instructions_only == 'true' }}"}
     assert {name: any(fnmatchcase(path, glob) for glob in globs) for name, globs in filters.items()} == {
         "code": dotnet, "extension": extension}
     code_if = "needs.changes.outputs.code == 'true'"

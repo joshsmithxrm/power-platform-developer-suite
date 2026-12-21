@@ -18,7 +18,6 @@ def workflow(name: str) -> dict:
 
 def test_tooling_jobs_share_the_declared_runtime():
     assert (ROOT / ".nvmrc").read_text().strip() == "26"
-    assert (ROOT / "tests/PPDS.Tui.E2eTests/.nvmrc").read_text().strip() == "26"
     package = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
     lock = json.loads((ROOT / "package-lock.json").read_text(encoding="utf-8"))
     assert package["engines"] == lock["packages"][""]["engines"]
@@ -27,7 +26,7 @@ def test_tooling_jobs_share_the_declared_runtime():
     assert "ARG NODE_MAJOR=" + (ROOT / ".nvmrc").read_text().strip() in container
     assert "setup_${NODE_MAJOR}.x" in container
 
-    for filename in ("build.yml", "test.yml", "tui-e2e.yml", "extension-publish.yml"):
+    for filename in ("build.yml", "test.yml", "extension-publish.yml"):
         for name, job in workflow(filename)["jobs"].items():
             for step in job.get("steps", []):
                 if not step.get("uses", "").startswith("actions/setup-node@"):
@@ -47,8 +46,6 @@ def test_runtime_changes_trigger_validation():
     assert {".nvmrc", "package.json", "package-lock.json"} <= set(extension_paths)
     assert "needs.changes.outputs.extension == 'true'" in build["extension"]["if"]
     assert build["extension"]["if"] == build["extension-node22"]["if"]
-    for event in ("push", "pull_request"):
-        assert ".nvmrc" in workflow("tui-e2e.yml")["on"][event]["paths"]
     tests = workflow("test.yml")["jobs"]
     test_filter = next(step for step in tests["changes"]["steps"] if step.get("id") == "filter")
     test_paths = yaml.load(test_filter["with"]["filters"], Loader=yaml.BaseLoader)
@@ -99,36 +96,9 @@ def test_extension_typecheck_all_covers_every_typescript_project():
         assert any("npm run typecheck:all" in run for run in runs), filename
 
 
-def test_tui_dependency_composition_preserves_native_and_glob_overrides():
-    def unique_keys(pairs):
-        result = {}
-        for key, value in pairs:
-            assert key not in result, f"Duplicate package key: {key}"
-            result[key] = value
-        return result
-
-    tui = ROOT / "tests/PPDS.Tui.E2eTests"
-    package = json.loads(
-        (tui / "package.json").read_text(encoding="utf-8"),
-        object_pairs_hook=unique_keys,
-    )
-    lock = json.loads((tui / "package-lock.json").read_text(encoding="utf-8"))
-    overrides = package["overrides"]["@microsoft/tui-test"]
-    assert overrides["@homebridge/node-pty-prebuilt-multiarch"] == "0.14.1"
-    assert overrides["glob"] == "^14.0.2"
-    assert lock["packages"]["node_modules/@homebridge/node-pty-prebuilt-multiarch"]["version"] == "0.14.1"
-    assert lock["packages"]["node_modules/glob"]["version"].startswith("14.")
-    extension_lock = json.loads(
-        (ROOT / "src/PPDS.Extension/package-lock.json").read_text(encoding="utf-8")
-    )
-    playwright = extension_lock["packages"]["node_modules/@playwright/test"]["version"]
-    assert package["devDependencies"]["@playwright/test"] == playwright
-    assert lock["packages"]["node_modules/@playwright/test"]["version"] == playwright
-
-
 def test_compatibility_is_blocking():
     jobs = workflow("build.yml")["jobs"]
-    assert "extension" in jobs  # Stable name required by the dependency evidence gate.
+    assert "extension" in jobs
     compatibility = jobs["extension-node22"]
     assert "continue-on-error" not in compatibility
     test_step = next(step for step in compatibility["steps"] if step.get("run") == "npm test")

@@ -87,7 +87,7 @@ def classifications(workflow, changed_paths, event="pull_request"):
         assert all(isinstance(pattern, str) for pattern in filters[name])
         flags[name] = (forced == "true") if event == "workflow_dispatch" else any(
             fnmatchcase(path, pattern) for path in changed_paths for pattern in filters[name])
-    assert changes["outputs"]["python"] == "true", "Every run needs the Python suite"
+    assert changes["outputs"]["python"] == "${{ steps.impact.outputs.instructions_only != 'true' }}"
     return {**flags, "python": True}
 
 
@@ -106,7 +106,7 @@ def extraction_routes(workflow, changed_paths, event="pull_request"):
 
 def aggregate_needs(aggregate, flags):
     """The needs context of a green run with these selections; the Python suite is complete."""
-    outputs = {**{k: str(v).lower() for k, v in flags.items()}, "skip_bulk": "false"}
+    outputs = {**{k: str(v).lower() for k, v in flags.items()}, "skip_bulk": "false", "full_except_bulk": "false"}
     needs = {"changes": {"result": "success", "outputs": outputs}}
     for flag, job in aggregate.SUITES:
         needs[job] = {"result": "success" if flags[flag] else "skipped"}
@@ -253,7 +253,7 @@ def test_distribution_inputs_are_coherent_and_candidate_route_is_no_publish():
     (PATHS[3], "'obj', 'Release', CLI_TARGET_FRAMEWORK, rid", "'obj', 'Release', 'net8.0', rid"),
     (PATHS[2], "dotnet-version: '10.0.115'", "dotnet-version: '8.0.x'"),
     (PATHS[1], "    permissions:\n      contents: read\n    runs-on: ${{ matrix.os }}", "    permissions:\n      contents: write\n    runs-on: ${{ matrix.os }}"),
-    (PATHS[1], "needs: [changes, test, test-linux, single-file-extraction, vsix-artifacts, python-tests]", "needs: [changes, test, test-linux, single-file-extraction, python-tests]"),
+    (PATHS[1], "needs: [changes, test, test-linux, single-file-extraction, vsix-artifacts, python-tests, instruction-policy]", "needs: [changes, test, test-linux, single-file-extraction, python-tests, instruction-policy]"),
 ])
 def test_stale_or_unsafe_runtime_input_fails(path, old, new):
     value = sources()
@@ -442,19 +442,6 @@ def test_docs_and_manual_routes_preserve_fail_closed_aggregate():
                     needs[job]["result"] = result
                     assert aggregate.failures(needs), (event, job, result)
                 needs[job]["result"] = "success"
-
-
-def test_manual_skipped_dotnet_cannot_replace_real_dependency_evidence():
-    from scripts.ci import check_major_bump_tested as major
-
-    real = {"workflow": "Test", "name": "test", "state": "SUCCESS", "startedAt": "2026-01-01T00:00:00Z",
-            "runId": 1, "runAttempt": 1, "jobId": 1}
-    manual = {**real, "name": ".NET tests not selected for artifact qualification", "state": "SKIPPED",
-              "startedAt": "2026-01-02T00:00:00Z", "runId": 2, "jobId": 2}
-    evidence = major.REQUIRED_EVIDENCE_BY_ECOSYSTEM["nuget"]
-    assert major.check_required_evidence([real, manual], evidence)[0]
-    assert not major.check_required_evidence([{**real, "state": "FAILURE"}, manual], evidence)[0]
-    assert not major.check_required_evidence([manual], evidence)[0]
 
 
 @pytest.mark.parametrize("mutation", ["vsix-binary", "repo-path", "name", "action", "condition", "matrix"])

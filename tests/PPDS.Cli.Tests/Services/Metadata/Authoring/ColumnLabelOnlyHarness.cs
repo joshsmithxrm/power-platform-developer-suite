@@ -52,6 +52,7 @@ internal sealed class ColumnLabelHarness : IDisposable
     internal string? AttributeResponseFault { get; set; }
     internal string? FaultOperation { get; set; }
     internal Exception? Fault { get; set; }
+    internal Action? BeforeFault { get; set; }
     internal Action<string>? AfterAcknowledgement { get; set; }
     internal CancellationToken Token => _cancel.Token;
 
@@ -152,7 +153,11 @@ internal sealed class ColumnLabelHarness : IDisposable
                     response = new PublishXmlResponse(); break;
                 default: throw new InvalidOperationException("Unexpected synthetic SDK request.");
             }
-            if (request.RequestName == FaultOperation) throw Fault!;
+            if (request.RequestName == FaultOperation)
+            {
+                BeforeFault?.Invoke();
+                throw Fault!;
+            }
             AfterAcknowledgement?.Invoke(request.RequestName);
             return Task.FromResult(response);
         });

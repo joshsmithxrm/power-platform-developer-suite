@@ -137,9 +137,8 @@ internal static class Program
 
     private static JsonNode Cli(string[] argv)
     {
-        // Program.Main: no arguments at all launches the TUI before any parse.
         if (argv.Length == 0)
-            return new JsonObject { ["tui"] = true, ["runs"] = true, ["path"] = new JsonArray(), ["errors"] = new JsonArray() };
+            argv = ["--help"];
 
         ParseResult pr;
         try
@@ -152,7 +151,7 @@ internal static class Program
             // that throws) is caught and rendered as an error, and no command runs.
             return new JsonObject
             {
-                ["tui"] = false, ["runs"] = false, ["path"] = new JsonArray(),
+                ["runs"] = false, ["path"] = new JsonArray(),
                 ["errors"] = new JsonArray((JsonNode)("parse threw " + ex.GetType().Name + ": " + ex.Message)),
             };
         }
@@ -199,7 +198,6 @@ internal static class Program
         var own = pr.CommandResult.Command.Action;
         var answer = new JsonObject
         {
-            ["tui"] = false,
             ["path"] = new JsonArray(path.Select(p => (JsonNode)p).ToArray()),
             ["errors"] = new JsonArray(pr.Errors.Select(e => (JsonNode)e.Message).ToArray()),
             ["action"] = action?.GetType().Name,

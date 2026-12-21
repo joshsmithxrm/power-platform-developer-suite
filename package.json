@@ -1,6 +1,6 @@
 {
   "private": true,
-  "description": "PPDS workspace — root proxy scripts for extension and TUI",
+  "description": "PPDS workspace — root proxy scripts for extension",
   "engines": {
     "node": ">=26 <27"
   },
@@ -23,9 +23,6 @@
     "ext:package:linux-x64": "npm run package:linux-x64 --prefix src/PPDS.Extension",
     "ext:package:darwin-x64": "npm run package:darwin-x64 --prefix src/PPDS.Extension",
     "ext:package:darwin-arm64": "npm run package:darwin-arm64 --prefix src/PPDS.Extension",
-    "ext:dev:webview": "npm run dev:webview --prefix src/PPDS.Extension",
-    "tui:test": "npm test --prefix tests/PPDS.Tui.E2eTests",
-    "tui:test:update": "npm run test:update --prefix tests/PPDS.Tui.E2eTests",
-    "tui:test:headed": "npm run test:headed --prefix tests/PPDS.Tui.E2eTests"
+    "ext:dev:webview": "npm run dev:webview --prefix src/PPDS.Extension"
   }
 }

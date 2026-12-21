@@ -15,7 +15,7 @@ spec.loader.exec_module(gate)
 def needs(selected="true", result="success"):
     return {
         "changes": {"result": "success", "outputs": {"code": "false", "extraction": "false", "python": selected,
-                                                     "skip_bulk": "false"}},
+                                                     "skip_bulk": "false", "full_except_bulk": "false"}},
         "test": {"result": "skipped"},
         "test-linux": {"result": "skipped"},
         "single-file-extraction": {"result": "skipped"},
@@ -67,6 +67,41 @@ def test_python_suite_must_prove_that_it_ran_what_was_selected(python, skip_bulk
     payload["changes"]["outputs"]["skip_bulk"] = skip_bulk
     payload["python-tests"]["outputs"] = {} if evidence is None else {"evidence": evidence}
     assert (not gate.failures(payload)) == passes
+
+
+def full_except_bulk():
+    """A green run that left out only the bulk tests."""
+    payload = needs()
+    payload["changes"]["outputs"].update(code="true", extraction="true", skip_bulk="true", full_except_bulk="true")
+    for job in ("test", "test-linux", "single-file-extraction", "vsix-artifacts"):
+        payload[job]["result"] = "success"
+    payload["python-tests"]["outputs"]["evidence"] = "reduced"
+    return payload
+
+
+def test_leaving_out_only_the_bulk_tests_needs_every_other_suite():
+    assert gate.failures(full_except_bulk()) == []
+    for job in ("test", "test-linux", "single-file-extraction", "vsix-artifacts", "python-tests"):
+        for result in ("failure", "cancelled", "skipped", "missing"):
+            payload = full_except_bulk()
+            payload[job]["result"] = result
+            assert gate.failures(payload), (job, result)
+
+
+@pytest.mark.parametrize("change", [
+    {"code": "false"}, {"extraction": "false"}, {"skip_bulk": "false"}, {"full_except_bulk": None},
+    {"full_except_bulk": ""}, {"full_except_bulk": "True"}, {"evidence": "full"}, {"evidence": None},
+])
+def test_full_except_bulk_rejects_anything_else(change):
+    payload = full_except_bulk()
+    outputs = payload["changes"]["outputs"]
+    for name, value in change.items():
+        target = payload["python-tests"]["outputs"] if name == "evidence" else outputs
+        target.pop(name) if value is None else target.update({name: value})
+    if change.get("code") == "false" or change.get("extraction") == "false":
+        for job in ("test", "test-linux", "single-file-extraction", "vsix-artifacts"):
+            payload[job]["result"] = "skipped"  # Even when the unselected suites skip as allowed.
+    assert gate.failures(payload)
 
 
 @pytest.mark.parametrize("result", ["failure", "cancelled", "skipped", "missing"])
@@ -136,6 +171,15 @@ def test_selected_vsix_matrix_must_succeed(result):
     assert any("vsix-artifacts" in error for error in gate.failures(payload))
 
 
+@pytest.mark.parametrize("status", ["success", "skipped", "failure", "cancelled", None])
+def test_instruction_pr_requires_policy_job(status):
+    payload = needs("false", "skipped")
+    payload["changes"]["outputs"]["instructions_only"] = "true"
+    if status:
+        payload["instruction-policy"] = {"result": status}
+    assert (not gate.failures(payload)) == (status == "success")
+
+
 def test_reusable_python_suite_feeds_always_reporting_gate():
     workflow = yaml.safe_load((ROOT / ".github/workflows/test.yml").read_text())
     trigger = workflow.get("on", workflow.get(True))
@@ -143,8 +187,10 @@ def test_reusable_python_suite_feeds_always_reporting_gate():
     jobs = workflow["jobs"]
     assert jobs["python-tests"]["uses"] == "./.github/workflows/workflow-tests.yml"
     assert jobs["python-tests"]["if"] == "needs.changes.outputs.python == 'true'"
-    assert jobs["changes"]["outputs"]["python"] == "true"
-    assert "python-tests" in jobs["test-status"]["needs"]
+    assert jobs["changes"]["outputs"]["python"] == "${{ steps.impact.outputs.instructions_only != 'true' }}"
+    assert {"python-tests", "instruction-policy"} <= set(jobs["test-status"]["needs"])
+    assert jobs["instruction-policy"]["if"] == "needs.changes.outputs.instructions_only == 'true'"
+    assert jobs["instruction-policy"]["steps"][-1]["run"] == "python -m pytest tests/ci/test_recovery_delegation.py -q"
     assert jobs["test-status"]["if"] == "always()"
     step = jobs["test-status"]["steps"][-1]
     assert step["env"]["TEST_NEEDS_JSON"] == "${{ toJSON(needs) }}"

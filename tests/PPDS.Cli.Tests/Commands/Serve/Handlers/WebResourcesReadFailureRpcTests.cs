@@ -219,6 +219,7 @@ public sealed class WebResourcesReadFailureRpcTests
         var response = await rpc.Handler.WebResourcesGetAsync(Id, published: true);
 
         Assert.Null(response.Resource);
+        Assert.Equal("{}", System.Text.Json.JsonSerializer.Serialize(response));
     }
 
     [Theory]

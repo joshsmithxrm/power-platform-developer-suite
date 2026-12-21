@@ -29,16 +29,22 @@ type UpdateStatus = 'confirmed' | 'rejected' | 'uncertain';
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-/** Null resource: FileNotFound. Missing content: Unavailable. Empty string: valid. */
-export function requireText(result: WebResourceGetResult, uri: vscode.Uri, filename: string): string {
-    const resource = result?.resource;
-    if (resource === null) {
-        throw vscode.FileSystemError.FileNotFound(uri);
+/** A missing resource serializes as {}. A missing response or absent content is a failed read. */
+export function optionalText(result: WebResourceGetResult, filename: string): string | undefined {
+    if (result && typeof result === 'object' && !Array.isArray(result)
+        && (result.resource === null || Object.keys(result).length === 0)) {
+        return undefined;
     }
-    if (resource === undefined || typeof resource.content !== 'string') {
+    if (typeof result?.resource?.content !== 'string') {
         throw vscode.FileSystemError.Unavailable(`The content of "${filename}" is not available from the server.`);
     }
-    return resource.content;
+    return result.resource.content;
+}
+
+export function requireText(result: WebResourceGetResult, uri: vscode.Uri, filename: string): string {
+    const text = optionalText(result, filename);
+    if (text === undefined) throw vscode.FileSystemError.FileNotFound(uri);
+    return text;
 }
 
 /** As requireText, and the server's modifiedOn must also be present (needed for conflict detection). */
@@ -51,12 +57,6 @@ export function requireEditable(result: WebResourceGetResult, uri: vscode.Uri, f
         );
     }
     return { content: encoder.encode(text), modifiedOn };
-}
-
-/** Published text if there is one; undefined when never published or not readable. */
-export function optionalText(result: WebResourceGetResult): string | undefined {
-    const content = result?.resource?.content;
-    return typeof content === 'string' ? content : undefined;
 }
 
 /** Only an explicit boolean `success` is trusted; a missing or invalid result is uncertain. */

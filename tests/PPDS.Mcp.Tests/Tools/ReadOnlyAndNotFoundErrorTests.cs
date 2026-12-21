@@ -12,6 +12,7 @@ using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Services.ConnectionReferences;
 using PPDS.Cli.Services.Solutions;
+using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Services.EnvironmentVariables;
 using PPDS.Cli.Services.ImportJobs;
 using PPDS.Cli.Services.PluginTraces;
@@ -46,7 +47,7 @@ public sealed class ReadOnlyAndNotFoundErrorTests
         "web-resources-publish", "forms-add-field", "forms-publish"
     };
 
-    private static readonly string[] WritingTools =
+    internal static readonly string[] WritingTools =
     {
         "ppds_metadata_add_column", "ppds_metadata_add_option_value", "ppds_metadata_create_choice", "ppds_metadata_create_key",
         "ppds_metadata_create_relationship", "ppds_metadata_create_table", "ppds_metadata_update_choice", "ppds_metadata_update_column",
@@ -180,12 +181,15 @@ public sealed class ReadOnlyAndNotFoundErrorTests
     private static McpSessionOptions StartUp(string arguments)
         => McpSessionOptions.Parse(arguments.Length == 0 ? [] : arguments.Split(' '));
 
+    // An environment gate that lets the write through; WriteToolEnvironmentConfirmationTests covers the gate (#1720).
+    private static IEnvironmentConfirmationService PassingGate => Mock.Of<IEnvironmentConfirmationService>();
+
     [Fact]
     public async Task EnvironmentVariablesSet_UnknownVariable_IsOperationNotFound_AfterTheSameRequest()
     {
         var service = new Mock<IEnvironmentVariableService>(MockBehavior.Strict);
         service.Setup(s => s.SetValueAsync("new_Missing", "v", It.IsAny<CancellationToken>())).ReturnsAsync(false);
-        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(service.Object));
+        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(service.Object).AddSingleton(PassingGate));
 
         var ex = await Assert.ThrowsAsync<McpException>(
             () => new EnvironmentVariablesSetTool(fixture.Context).ExecuteAsync("new_Missing", "v"));
@@ -203,7 +207,7 @@ public sealed class ReadOnlyAndNotFoundErrorTests
     {
         var service = new Mock<IEnvironmentVariableService>(MockBehavior.Strict);
         service.Setup(s => s.SetValueAsync("new_Known", "v", It.IsAny<CancellationToken>())).ReturnsAsync(true);
-        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(service.Object));
+        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(service.Object).AddSingleton(PassingGate));
 
         var result = await new EnvironmentVariablesSetTool(fixture.Context).ExecuteAsync("new_Known", "v");
 
@@ -218,7 +222,7 @@ public sealed class ReadOnlyAndNotFoundErrorTests
         var service = new Mock<IEnvironmentVariableService>(MockBehavior.Strict);
         service.Setup(s => s.SetValueAsync("new_Var", "v", It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("synthetic server detail"));
-        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(service.Object));
+        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(service.Object).AddSingleton(PassingGate));
 
         var ex = await Assert.ThrowsAsync<McpException>(
             () => new EnvironmentVariablesSetTool(fixture.Context).ExecuteAsync("new_Var", "v"));

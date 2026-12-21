@@ -282,7 +282,7 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
         // The draft must exist and be editable; a missing published version is fine.
         const draft = requireEditable(unpublishedResult, draftUri, name);
         const draftText = this.decoder.decode(draft.content);
-        const publishedText = optionalText(publishedResult);
+        const publishedText = optionalText(publishedResult, name);
 
         let mode: WebResourceContentMode = 'unpublished';
 

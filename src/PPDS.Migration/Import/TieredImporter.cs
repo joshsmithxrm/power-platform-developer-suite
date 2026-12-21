@@ -304,7 +304,7 @@ namespace PPDS.Migration.Import
 
                 return BuildImportResult(
                     plan, entityResults, errors, warnings,
-                    totalImported, data.TotalRecordCount, deferredResult, relationshipResult,
+                    totalImported, data.TotalRecordCount, CountSkipTableRecords(data), deferredResult, relationshipResult,
                     stopwatch.Elapsed, phase1Duration, phase2Duration, phase4Duration,
                     options, progress);
             }
@@ -453,8 +453,10 @@ namespace PPDS.Migration.Import
                 return Array.Empty<Guid>();
             }
 
+            // A table marked importMode="skip" is never written, so its plugin steps
+            // are left alone even when the schema sets disableplugins on it.
             var entitiesToDisablePlugins = data.Schema.Entities
-                .Where(e => e.DisablePlugins && e.ObjectTypeCode.HasValue)
+                .Where(e => e.DisablePlugins && e.ObjectTypeCode.HasValue && e.ImportMode != ImportMode.Skip)
                 .Select(e => e.ObjectTypeCode!.Value)
                 .ToList();
 
@@ -681,6 +683,25 @@ namespace PPDS.Migration.Import
         }
 
         /// <summary>
+        /// Counts the source records of tables marked <c>importMode="skip"</c>, which the
+        /// entity phase never writes.
+        /// </summary>
+        private static int CountSkipTableRecords(MigrationData data)
+        {
+            var count = 0;
+            foreach (var entity in data.Schema.Entities)
+            {
+                if (entity.ImportMode == ImportMode.Skip
+                    && data.EntityData.TryGetValue(entity.LogicalName, out var records))
+                {
+                    count += records.Count;
+                }
+            }
+
+            return count;
+        }
+
+        /// <summary>
         /// Builds the successful import result.
         /// </summary>
         private ImportResult BuildImportResult(
@@ -690,6 +711,7 @@ namespace PPDS.Migration.Import
             IWarningCollector warnings,
             int totalImported,
             int sourceRecordCount,
+            int skippedRecordCount,
             PhaseResult deferredResult,
             PhaseResult relationshipResult,
             TimeSpan duration,
@@ -759,6 +781,7 @@ namespace PPDS.Migration.Import
                 RelationshipsFailed = relationshipResult.FailureCount > 0 ? relationshipResult.FailureCount : null,
                 UnresolvedLookupFailures = result.UnresolvedLookupFailures > 0 ? result.UnresolvedLookupFailures : null,
                 UnresolvedLookupsSkipped = result.UnresolvedLookupsSkipped > 0 ? result.UnresolvedLookupsSkipped : null,
+                SkippedRecordCount = skippedRecordCount > 0 ? skippedRecordCount : null,
                 PoolStatistics = _connectionPool.Statistics,
                 Duration = result.Duration,
                 Errors = errors.ToArray()

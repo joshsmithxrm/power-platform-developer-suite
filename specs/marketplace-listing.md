@@ -260,7 +260,7 @@ Skip rating (0 reviews), sponsors, stars for v1. Revisit at v1.1 once the number
 | MCP install and capabilities | Short section + link | ✅ |
 | Development / contributing | ❌ | ✅ |
 
-#### CLI / TUI / MCP Surfaces
+#### CLI / MCP Surfaces
 
 Not applicable — this spec governs public-facing documentation of the Extension surface plus the cross-cutting GitHub repo landing page. Other surfaces' docs live in their respective specs.
 

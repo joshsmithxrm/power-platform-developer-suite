@@ -125,11 +125,11 @@ public partial class RpcMethodHandler
             }
             catch (PpdsException ex)
             {
-                // A failed read keeps its code (throttled, permission, connection...), never "resource: null" (#2010).
+                // A failed read keeps its code (throttled, permission, connection...), never an empty result (#2010).
                 throw MapPpdsToRpcException(ex);
             }
 
-            // "resource: null" means the resource does not exist. A resource that exists but came back without
+            // A null Resource is omitted from the response and means the resource does not exist. A resource that exists but came back without
             // content is a failed read unless it is a known binary type (metadata only), whichever service
             // implementation answered; otherwise the editor would open it empty (#2084).
             if (content is { Content: null } && !WebResourceInfoModel.IsBinaryType(content.WebResourceType))

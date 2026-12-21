@@ -177,7 +177,7 @@ class FakeWebResourceService {
     private stamp = 1;
     private gate: Promise<void> | undefined;
 
-    readonly webResourcesGet = vi.fn(async (_id: string, published: boolean, _url?: string) => {
+    readonly webResourcesGet = vi.fn(async (_id: string, published: boolean, _url?: string): Promise<{ resource?: Layer | null }> => {
         // The server answers with the state at request time; delivery may be held.
         const layer = published ? this.published : this.draft;
         const snapshot = layer === null ? null : { ...layer };
@@ -186,7 +186,7 @@ class FakeWebResourceService {
             this.gate = undefined;
             await gate;
         }
-        return { resource: snapshot };
+        return snapshot === null ? {} : { resource: snapshot };
     });
 
     readonly webResourcesUpdate = vi.fn(async (_id: string, content: string, _url?: string) => {
@@ -1436,6 +1436,15 @@ describe('WebResourceFileSystemProvider', () => {
 
             await expect(fsp.openWebResource('env-1', ENV_URL, 'wr-1', 'file.js', 3)).rejects.toThrow('FileNotFound');
             expect(mockOpenTextDocument).not.toHaveBeenCalled();
+        });
+
+        it('rejects a published reply without content before opening the healthy draft', async () => {
+            const { fake, fsp } = setup();
+            fake.published = { modifiedOn: 'T1' };
+
+            await expect(fsp.openWebResource('env-1', ENV_URL, 'wr-1', 'file.js', 3)).rejects.toThrow('Unavailable');
+            expect(mockOpenTextDocument).not.toHaveBeenCalled();
+            expect(fake.webResourcesUpdate).not.toHaveBeenCalled();
         });
 
         it('does not set the save baseline by itself', async () => {

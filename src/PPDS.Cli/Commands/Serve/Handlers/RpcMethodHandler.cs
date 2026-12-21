@@ -406,6 +406,13 @@ public partial class RpcMethodHandler : IDisposable
     internal static RpcException ToRpcException(EnvironmentConfigFileException ex)
         => new(ex.ErrorCode, ex.Message, new RpcErrorData { Code = ex.ErrorCode, Message = ex.Message });
 
+    /// <summary>
+    /// The profile store refused: the profiles file cannot be read (#2001) or another process changed the profile
+    /// (#1828). Nothing was written; the message names the file and says what to do, so it is passed on with its code.
+    /// </summary>
+    internal static RpcException ToRpcException(ProfileStoreException ex)
+        => new(ex.ErrorCode, ex.Message, new RpcErrorData { Code = ex.ErrorCode, Message = ex.Message });
+
     // The workspace root used to constrain RPC-exposed filesystem paths. Captured once at daemon
     // startup because the extension launches ppds serve with the workspace folder as the working
     // directory. Using a snapshot avoids TOCTOU issues if code elsewhere mutates CurrentDirectory.
@@ -472,6 +479,18 @@ public partial class RpcMethodHandler : IDisposable
                 Environment.TickCount64 - startTicks,
                 fileEx.ErrorCode);
             throw ToRpcException(fileEx);
+        }
+        catch (ProfileStoreException profilesEx)
+        {
+            // The profiles file cannot be read (#2001), or a change was refused because another process changed the
+            // profile (#1828): the message names the file and says what to do, so it is passed on.
+            _logger.LogDebug(
+                "rpc.end method={Method} correlationId={CorrelationId} durationMs={DurationMs} outcome=rpc-error code={Code}",
+                methodName,
+                correlationId,
+                Environment.TickCount64 - startTicks,
+                profilesEx.ErrorCode);
+            throw ToRpcException(profilesEx);
         }
         catch (OperationCanceledException)
         {
