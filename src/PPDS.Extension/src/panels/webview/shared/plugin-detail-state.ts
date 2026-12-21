@@ -19,9 +19,42 @@ export interface PluginDetailState {
     readonly detail: Record<string, unknown> | null;
     /** Sequence number of the held detail's read (0: none). */
     readonly seq: number;
+    /** Earliest allowed read per edited endpoint; Infinity while the write is in progress. */
+    readonly readFloor?: ReadonlyMap<string, number>;
 }
 
 export const EMPTY_DETAIL_STATE: PluginDetailState = { nodeId: null, target: null, detail: null, seq: 0 };
+
+export interface PluginSelection {
+    selectedNodeId: string | null;
+    detailState: PluginDetailState;
+}
+
+export function clearDetailSelection(selection: PluginSelection): void {
+    selection.selectedNodeId = null;
+    selection.detailState = EMPTY_DETAIL_STATE;
+}
+
+/** Disable editing until the endpoint has been read after the write settles. */
+export function endpointEditPosted(state: PluginDetailState, nodeId: string): PluginDetailState {
+    const readFloor = new Map(state.readFloor).set(nodeId, Infinity);
+    return state.nodeId === nodeId
+        ? { ...EMPTY_DETAIL_STATE, seq: state.seq, readFloor }
+        : { ...state, readFloor };
+}
+
+export function endpointWriteFinished(state: PluginDetailState, nodeId: string, seq: number): PluginDetailState {
+    return { ...state, readFloor: new Map(state.readFloor).set(nodeId, seq) };
+}
+
+export function recoverEndpointUpdate(selection: PluginSelection, error: { nodeId: string; seq: number; retry: boolean }) {
+    if (!error.retry) return undefined;
+    selection.detailState = endpointWriteFinished(selection.detailState, error.nodeId, error.seq);
+    if (selection.selectedNodeId === error.nodeId) {
+        return { command: 'selectNode', nodeId: error.nodeId, nodeType: 'serviceEndpoint' } as const;
+    }
+    return undefined;
+}
 
 export interface DetailMessage {
     target: PluginDetailTarget;
@@ -40,9 +73,15 @@ export function receiveDetail(
     message: DetailMessage,
 ): PluginDetailState | undefined {
     if (message.nodeId !== undefined && message.nodeId !== selectedNodeId) return undefined;
+    const nodeId = message.nodeId ?? selectedNodeId;
+    const floor = nodeId === null ? undefined : state.readFloor?.get(nodeId);
+    if (floor !== undefined && (message.seq ?? 0) < floor) return undefined;
     if (message.seq !== undefined && message.seq <= state.seq) return undefined;
+    const readFloor = new Map(state.readFloor);
+    if (nodeId !== null) readFloor.delete(nodeId);
     return {
-        nodeId: message.nodeId ?? selectedNodeId,
+        nodeId,
+        readFloor,
         detail: message.detail,
         target: message.target,
         seq: message.seq ?? state.seq,

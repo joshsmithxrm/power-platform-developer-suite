@@ -517,6 +517,7 @@ export type PluginsPanelHostToWebview =
     | { command: 'childrenLoaded'; parentId: string; children: PluginTreeNode[] }
     | { command: 'nodeUpdated'; node: PluginTreeNode }
     | { command: 'nodeRemoved'; nodeId: string }
+    | { command: 'endpointWriteFinished'; nodeId: string; seq: number }
     /** nodeId: the tree node the detail belongs to; seq: when its read started (see plugin-detail-state.ts). */
     | { command: 'detailLoaded'; target: PluginDetailTarget; detail: Record<string, unknown>; nodeId?: string; seq?: number }
     | { command: 'messagesLoaded'; messages: string[] }
@@ -526,7 +527,7 @@ export type PluginsPanelHostToWebview =
     | { command: 'showUpdateForm'; formType: 'webhook' | 'serviceendpoint'; target: PluginDetailTarget; id: string; data: Record<string, unknown>; contract?: string }
     | { command: 'showUpdateForm'; formType: 'step' | 'image' | 'assembly' | 'package' | 'customapi' | 'dataprovider'; id: string; data: Record<string, unknown>; contract?: string }
     | { command: 'loading' }
-    | { command: 'error'; message: string }
+    | { command: 'error'; message: string; endpoint?: { nodeId: string; seq: number; retry: boolean } }
     | { command: 'detailError'; message: string }
     | { command: 'daemonReconnected' };
 

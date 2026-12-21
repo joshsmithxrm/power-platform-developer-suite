@@ -36,7 +36,11 @@ import {
     EMPTY_DETAIL_STATE,
     receiveDetail,
     serviceEndpointEditSource,
-    type PluginDetailState,
+    clearDetailSelection,
+    endpointEditPosted,
+    endpointWriteFinished,
+    recoverEndpointUpdate,
+    type PluginSelection,
 } from '../../panels/webview/shared/plugin-detail-state.js';
 
 const host = vi.hoisted(() => ({ panels: [] as any[] }));
@@ -539,10 +543,36 @@ describe('Webhook edit credentials', () => {
 
     it.each(['HttpHeader', 'HttpQueryString'])('rejects a value without a key on create and edit for %s', authType => {
         const input = { ...values, authType, pairs: [{ key: '  ', value: 'secret' }] };
-        expect(() => webhookFormMessage(input)).toThrow(/key for each pair/);
-        expect(() => webhookFormMessage(input, { ...edit, storedAuthType: authType })).toThrow(/key for each pair/);
+        expect(() => webhookFormMessage(input)).toThrow(/key and a value/);
+        expect(() => webhookFormMessage(input, { ...edit, storedAuthType: authType })).toThrow(/key and a value/);
         expect(webhookSecretFields(authType, authType).pairHint).toMatch(/not shown.*empty.*replace them all/i);
         expect(webhookSecretFields(authType, 'WebhookKey').pairHint).toBe('');
+    });
+
+    it.each(['HttpHeader', 'HttpQueryString'])('rejects an incomplete %s row even alongside a complete pair', async authType => {
+        const ctx = open();
+        const pairs = [{ key: 'one', value: 'secret' }, { key: 'two', value: '  ' }];
+        const input = { ...values, authType, pairs };
+        for (const source of [undefined, edit, { ...edit, storedAuthType: authType }]) {
+            expect.soft(() => webhookFormMessage(input, source)).toThrow(/key and a value/);
+        }
+        const fields = { name: input.name, url: input.url, authType, keyValuePairs: pairs };
+        await ctx.panel.handleMessage({ command: 'registerEntity', entityType: 'webhook', fields });
+        await ctx.panel.handleMessage({ command: 'updateEntity', entityType: 'webhook', id: ENDPOINT_ID, target: TARGET, fields });
+        expect(ctx.errors()).toEqual([
+            'Failed to register webhook: Enter a key and a value for each pair.',
+            'Failed to update webhook: Enter a key and a value for each pair.',
+        ]);
+        expect(ctx.daemon.serviceEndpointsRegister).not.toHaveBeenCalled();
+        expect(ctx.daemon.serviceEndpointsUpdate).not.toHaveBeenCalled();
+    });
+
+    it('refuses an update carrying a secret without its auth type', async () => {
+        const ctx = open();
+        await ctx.panel.handleMessage({ command: 'updateEntity', entityType: 'webhook', id: ENDPOINT_ID,
+            target: TARGET, fields: { name: values.name, value: 'new key' } });
+        expect(ctx.errors()).toEqual(['Failed to update webhook: Select the auth type for the new secret.']);
+        expect(ctx.daemon.serviceEndpointsUpdate).not.toHaveBeenCalled();
     });
 
     it('keeps an unlisted auth type on rename', () => {
@@ -559,14 +589,14 @@ describe('Webhook edit credentials', () => {
         expect(webhookSecretFields('HttpHeader', 'WebhookKey').keyPlaceholder).toBe('');
     });
 
-    it('replaces an unchanged type’s key without posting authType', async () => {
+    it('replaces an unchanged type’s key with its authType', async () => {
         const ctx = open();
         const message = webhookFormMessage({ ...values, authType: 'WebhookKey', webhookKey: 'new key' },
             { ...edit, storedAuthType: 'WebhookKey' });
-        expect(message.fields).not.toHaveProperty('authType');
+        expect(message.fields.authType).toBe('WebhookKey');
         await ctx.panel.handleMessage(message);
         expect(ctx.daemon.serviceEndpointsUpdate).toHaveBeenCalledWith(ENDPOINT_ID,
-            { name: values.name, url: values.url, authValue: 'new key' }, ENV, undefined);
+            { name: values.name, url: values.url, authType: 'WebhookKey', authValue: 'new key' }, ENV, undefined);
     });
 });
 
@@ -636,8 +666,9 @@ async function openWithStore() {
         assemblies: [], packages: [], customApis: [], dataSources: [], serviceEndpoints: [...store.values()].map(r => ({ ...r })),
     }));
     opened.daemon.serviceEndpointsGet.mockImplementation(async (id: string) => {
+        const endpoint = { ...store.get(id)! };
         if (held && held.id === id) { const { gate } = held; held = null; await gate; }
-        return { endpoint: { ...store.get(id)! } };
+        return { endpoint };
     });
     opened.daemon.serviceEndpointsUpdate.mockImplementation(async (id: string, fields: Record<string, unknown>) => {
         const record = store.get(id)!;
@@ -657,8 +688,8 @@ async function openWithStore() {
  * plugins-panel.ts calls (receiveDetail for detailLoaded; serviceEndpointEditSource for the Update action).
  */
 function webview(ctx: Awaited<ReturnType<typeof openWithStore>>) {
-    let selected: string | null = null;
-    let state: PluginDetailState = EMPTY_DETAIL_STATE;
+    const selection: PluginSelection = { selectedNodeId: null, detailState: EMPTY_DETAIL_STATE };
+    let recovery: Promise<void> | undefined;
     let delivered = 0;
     const treeNames = new Map<string, string>();
     const nodes = new Map<string, any>();
@@ -670,8 +701,13 @@ function webview(ctx: Awaited<ReturnType<typeof openWithStore>>) {
                 for (const n of m.data.serviceEndpoints) { treeNames.set(n.id, n.name); nodes.set(n.name, n); }
             } else if (m.command === 'nodeUpdated' && treeNames.has(m.node.id)) {
                 treeNames.set(m.node.id, m.node.name);
+            } else if (m.command === 'endpointWriteFinished') {
+                selection.detailState = endpointWriteFinished(selection.detailState, m.nodeId, m.seq);
+            } else if (m.command === 'error' && m.endpoint) {
+                const read = recoverEndpointUpdate(selection, m.endpoint);
+                if (read) recovery = ctx.panel.handleMessage(read);
             } else if (m.command === 'detailLoaded') {
-                state = receiveDetail(state, selected, m) ?? state;
+                selection.detailState = receiveDetail(selection.detailState, selection.selectedNodeId, m) ?? selection.detailState;
             }
         }
     };
@@ -679,14 +715,24 @@ function webview(ctx: Awaited<ReturnType<typeof openWithStore>>) {
     return {
         node: (name: string) => { deliver(); return nodes.get(name); },
         /** The user clicks a tree node: the webview marks it selected and posts selectNode. */
-        click(node: any): Promise<void> { deliver(); selected = node.id; return ctx.panel.handleMessage(selectMessage(node)); },
+        click(node: any): Promise<void> { deliver(); selection.selectedNodeId = node.id; return ctx.panel.handleMessage(selectMessage(node)); },
         /** As click, but the selectNode message has not reached the host yet; call the result to send it. */
-        clickNotYetSent(node: any): () => Promise<void> { deliver(); selected = node.id; return () => ctx.panel.handleMessage(selectMessage(node)); },
+        clickNotYetSent(node: any): () => Promise<void> { deliver(); selection.selectedNodeId = node.id; return () => ctx.panel.handleMessage(selectMessage(node)); },
         /** The user presses Update: what the form opens with (undefined: no Update action). */
-        openEdit() { deliver(); return serviceEndpointEditSource(state, selected); },
+        openEdit() { deliver(); return serviceEndpointEditSource(selection.detailState, selection.selectedNodeId); },
         /** The user presses Save on the form: the message it posts goes to the host. */
-        save(message: unknown): Promise<void> { deliver(); return ctx.panel.handleMessage(message); },
-        shownDetail() { deliver(); return state.detail; },
+        async save(message: ReturnType<typeof webhookFormMessage>): Promise<void> {
+            deliver();
+            if (message.command !== 'updateEntity') throw new Error('Expected an edit');
+            selection.detailState = endpointEditPosted(selection.detailState, serviceEndpointNodeIdOf(message.id));
+            await ctx.panel.handleMessage(message);
+            deliver();
+            await recovery;
+        },
+        changeEnvironment() { clearDetailSelection(selection); },
+        selectedNode() { return selection.selectedNodeId; },
+        detailSeq() { deliver(); return selection.detailState.seq; },
+        shownDetail() { deliver(); return selection.detailState.detail; },
         treeName(nodeId: string) { deliver(); return treeNames.get(nodeId); },
     };
 }
@@ -703,13 +749,96 @@ function serviceBusEditValues(detail: Record<string, unknown>, changes: Partial<
 }
 
 describe('Plugins panel service endpoint detail after a save (#1860 round 3)', () => {
-    it('ignores a pre-save read of the selected node delivered after its read-back', () => {
-        const nodeId = serviceEndpointNodeIdOf(QUEUE_ID);
-        const before = { nodeId, target: TARGET, seq: 1, detail: QUEUE_DTO };
-        const after = { ...before, seq: 2, detail: { ...QUEUE_DTO, name: 'renamed' } };
-        const saved = receiveDetail(EMPTY_DETAIL_STATE, nodeId, after)!;
-        expect(saved.detail).toEqual(after.detail);
-        expect(receiveDetail(saved, nodeId, before)).toBeUndefined();
+    it('ignores a pre-save read of the selected node delivered after its read-back', async () => {
+        const ctx = await openWithStore();
+        const ui = webview(ctx);
+        const node = ui.node('orders');
+        await ui.click(node);
+        const first = ui.openEdit()!;
+        const seq = ui.detailSeq();
+        const release = ctx.hold(QUEUE_ID);
+        const reading = ui.click(node);
+        const saving = ui.save(serviceBusFormMessage('queue', serviceBusEditValues(first.detail, { name: 'renamed' }),
+            { id: QUEUE_ID, target: first.readTarget }));
+        expect(ui.openEdit()).toBeUndefined();
+        expect(ui.detailSeq()).toBe(seq);
+        await saving;
+        expect(ui.openEdit()?.detail.name).toBe('renamed');
+        release();
+        await reading;
+        expect(ctx.posted().at(-1)).toMatchObject({ command: 'detailLoaded', detail: { name: 'orders' } });
+        expect(ui.openEdit()?.detail.name).toBe('renamed');
+    });
+
+    it('ignores a same-node detail arriving while the write is pending', async () => {
+        const ctx = await openWithStore();
+        const ui = webview(ctx);
+        const node = ui.node('hook');
+        await ui.click(node);
+        const first = ui.openEdit()!;
+        const release = ctx.hold(ENDPOINT_ID);
+        const reading = ui.click(node);
+        const write = deferred<{ id: string }>();
+        ctx.daemon.serviceEndpointsUpdate.mockReturnValueOnce(write.promise);
+        const saving = ui.save(webhookFormMessage({
+            name: 'saved', url: String(first.detail.url), authType: 'WebhookKey', webhookKey: '', pairs: [],
+        }, { id: ENDPOINT_ID, target: first.readTarget, storedAuthType: 'WebhookKey' }));
+        release();
+        await reading;
+        expect(ui.openEdit()).toBeUndefined();
+        ctx.store.get(ENDPOINT_ID)!.name = 'saved';
+        write.resolve({ id: ENDPOINT_ID });
+        await saving;
+        expect(ui.openEdit()?.detail.name).toBe('saved');
+    });
+
+    it('clears the selection and edit source on environment change until another read completes', async () => {
+        const ctx = await openWithStore();
+        const ui = webview(ctx);
+        const node = ui.node('orders');
+        await ui.click(node);
+        expect(ui.openEdit()?.detail.name).toBe('orders');
+        ui.changeEnvironment();
+        expect(ui.selectedNode()).toBeNull();
+        expect(ui.shownDetail()).toBeNull();
+        expect(ui.openEdit()).toBeUndefined();
+        ctx.store.get(QUEUE_ID)!.name = 'new environment';
+        const reading = ui.click(node);
+        expect(ui.openEdit()).toBeUndefined();
+        await reading;
+        expect(ui.openEdit()?.detail.name).toBe('new environment');
+    });
+
+    it.each(['refused', 'write failed'] as const)('restores the edit action from a fresh read when the update is %s', async outcome => {
+        const ctx = await openWithStore();
+        const ui = webview(ctx);
+        await ui.click(ui.node('orders'));
+        const first = ui.openEdit()!;
+        ctx.store.get(QUEUE_ID)!.name = 'current name';
+        ctx.daemon.serviceEndpointsUpdate.mockRejectedValueOnce(new Error('write error'));
+        const target = outcome === 'refused' ? { environmentUrl: 'https://elsewhere.test' } : first.readTarget;
+        await ui.save(serviceBusFormMessage('queue', serviceBusEditValues(first.detail, { name: 'changed' }), { id: QUEUE_ID, target }));
+        expect(ctx.daemon.serviceEndpointsUpdate).toHaveBeenCalledTimes(outcome === 'refused' ? 0 : 1);
+        expect(ctx.errors()[0]).toMatch(outcome === 'refused' ? /another environment/ : /write error/);
+        expect(ui.openEdit()?.detail.name).toBe('current name');
+    });
+
+    it('reports a saved change when only the read-back fails and reopens it after reselection', async () => {
+        const ctx = await openWithStore();
+        const ui = webview(ctx);
+        const node = ui.node('orders');
+        await ui.click(node);
+        const first = ui.openEdit()!;
+        const release = ctx.hold(QUEUE_ID);
+        const reading = ui.click(node);
+        ctx.daemon.serviceEndpointsGet.mockRejectedValueOnce(new Error('read error'));
+        await ui.save(serviceBusFormMessage('queue', serviceBusEditValues(first.detail, { name: 'saved' }), { id: QUEUE_ID, target: first.readTarget }));
+        expect(ctx.errors()).toEqual(['The change was saved, but the record could not be read again: read error. Select it again.']);
+        release();
+        await reading;
+        expect(ui.openEdit()).toBeUndefined();
+        await ui.click(node);
+        expect(ui.openEdit()?.detail.name).toBe('saved');
     });
 
     it('a second edit of a queue starts from the saved record: rename, reopen, change only the description', async () => {
@@ -790,6 +919,8 @@ describe('Plugins panel service endpoint detail after a save (#1860 round 3)', (
         const saving = ui.save(serviceBusFormMessage('queue', serviceBusEditValues(a.detail, { name: 'orders-v2' }), { id: QUEUE_ID, target: a.readTarget }));
         await new Promise(resolve => setTimeout(resolve, 0));
         expect(ctx.daemon.serviceEndpointsUpdate).toHaveBeenCalledTimes(1);
+
+        expect(ui.openEdit()).toBeUndefined();
 
         // Select B before A's read-back resolves; B's detail arrives.
         await ui.click(ui.node('hook'));
