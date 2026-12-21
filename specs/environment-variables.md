@@ -2,8 +2,8 @@
 
 **Status:** Implemented
 **Last Updated:** 2026-03-18
-**Code:** [src/PPDS.Dataverse/Services/IEnvironmentVariableService.cs](../src/PPDS.Dataverse/Services/IEnvironmentVariableService.cs) | [src/PPDS.Extension/src/panels/EnvironmentVariablesPanel.ts](../src/PPDS.Extension/src/panels/EnvironmentVariablesPanel.ts) | [src/PPDS.Cli/Tui/Screens/EnvironmentVariablesScreen.cs](../src/PPDS.Cli/Tui/Screens/EnvironmentVariablesScreen.cs)
-**Surfaces:** CLI, TUI, Extension, MCP
+**Code:** [src/PPDS.Dataverse/Services/IEnvironmentVariableService.cs](../src/PPDS.Dataverse/Services/IEnvironmentVariableService.cs) | [src/PPDS.Extension/src/panels/EnvironmentVariablesPanel.ts](../src/PPDS.Extension/src/panels/EnvironmentVariablesPanel.ts)
+**Surfaces:** CLI, Extension, MCP
 
 ---
 
@@ -92,12 +92,6 @@ View environment variable definitions and their current values, update values wi
 - **Visual indicators:** Override highlight (current differs from default), missing value warning (required + no value + no default)
 - **Edit flow:** Edit action, type-aware input validation (boolean toggle, numeric validation, JSON syntax validation), calls `environmentVariables/set`, refreshes row
 - **Actions:** Refresh, solution filter, edit value, export deployment settings (`.deploymentsettings.json`), Open in Maker, environment picker with theming
-
-### TUI Surface
-
-- **Class:** `EnvironmentVariablesScreen` extending `TuiScreenBase`
-- **Hotkeys:** Ctrl+R (refresh), Enter (detail/edit dialog), Ctrl+E (export deployment settings), Ctrl+F (filter by solution), Ctrl+O (open in Maker)
-- **Dialogs:** `EnvironmentVariableDetailDialog` — type-aware edit with validation
 
 ### MCP Surface
 

@@ -173,7 +173,7 @@ def test_every_conditional_path_blocks_without_its_condition(path):
 
 
 @pytest.mark.parametrize("argv,blocked", [
-    (["ppds"], True),                                   # starts the TUI
+    (["ppds"], True),                                   # can launch older interactive clients
     (["ppds.exe"], True),
     (["ppds", "--help"], False), (["ppds", "-h"], False), (["ppds", "--version"], False),
     (["ppds", "-?"], False), (["ppds", "/?"], False), (["ppds", "/h"], False),
@@ -646,7 +646,7 @@ GATE_CASES = [
     ("listed", f'{P} query sql "SELECT name FROM account"', 0),
     ("listed", f"{P} query sql --file q.sql", 2),
     ("listed", f"{P} query history execute 3", 2),
-    # bare start: the TUI against the active env
+    # bare start: legacy clients use the active env
     ("listed", f"{P}", 0),
     ("unlisted", f"{P}", 2),
     ("unlisted", f"PPDS_FORCE_TUI=1 {P}", 2),

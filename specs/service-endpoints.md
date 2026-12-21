@@ -13,7 +13,7 @@ Service endpoints enable event-driven integration by delivering Dataverse pipeli
 
 ### Goals
 
-- **Register and manage**: Full CRUD for service endpoints and webhooks across all surfaces (CLI, TUI, Extension, MCP)
+- **Register and manage**: Full CRUD for service endpoints and webhooks across all surfaces (CLI, Extension, MCP)
 - **Full transparency**: Show all endpoints — no hiding, no artificial gatekeeping on managed components
 
 ### Non-Goals
@@ -364,35 +364,6 @@ For Service Bus:
 **Detail panel:**
 
 Selecting an endpoint node shows its properties in the detail panel. Webhook detail shows Name, Description, URL, Auth Type (auth values are write-only — not displayed). Service Bus detail shows Name, Description, Contract, Namespace, Path, Message Format, User Claim, Connection Mode.
-
-#### TUI Surface
-
-Service endpoints and webhooks appear as root-level nodes in the `PluginRegistrationScreen` tree, loaded alongside packages and standalone assemblies.
-
-**Tree display:**
-
-```
-├─ Package A
-│  └─ Assembly A1
-│     └─ ...
-├─ Assembly B
-├─ 🌐 My Webhook
-│  └─ Step S1
-├─ 📡 Order Queue
-│  ├─ Step S2
-│  └─ Step S3
-└─ 📡 Audit Topic
-```
-
-**Interactions:**
-
-| Hotkey | Action |
-|--------|--------|
-| Delete | Open `ConfirmDestructiveActionDialog` with cascade preview |
-| Enter | Show detail panel for selected endpoint |
-| F5 | Refresh tree (reloads endpoints alongside assemblies) |
-
-No creation from TUI — use CLI or Extension to register new endpoints. Update and unregister are available.
 
 #### MCP Surface
 

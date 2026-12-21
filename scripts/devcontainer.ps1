@@ -9,8 +9,8 @@
     .\scripts\devcontainer.ps1 up                       # build + start + ready to go
     .\scripts\devcontainer.ps1 shell                    # bash shell (prompts for worktree)
     .\scripts\devcontainer.ps1 shell query-engine-v3    # bash shell in worktree
-    .\scripts\devcontainer.ps1 ppds                     # launch TUI (prompts for worktree, builds if needed)
-    .\scripts\devcontainer.ps1 ppds query-engine-v3     # launch TUI in worktree
+    .\scripts\devcontainer.ps1 ppds                     # launch CLI help (prompts for worktree, builds if needed)
+    .\scripts\devcontainer.ps1 ppds query-engine-v3     # launch CLI help in worktree
     .\scripts\devcontainer.ps1 down                     # remove container, keep named volumes
     .\scripts\devcontainer.ps1 sync                      # sync origin git state into container
 #>
@@ -244,7 +244,7 @@ switch ($Command) {
             Write-Host ''
             Write-Host '  Next steps:' -ForegroundColor Yellow
             Write-Host '    .\scripts\devcontainer.ps1 shell     # bash shell'
-            Write-Host '    .\scripts\devcontainer.ps1 ppds      # launch TUI'
+            Write-Host '    .\scripts\devcontainer.ps1 ppds      # launch CLI help'
             Write-Host ''
         }
         else { Write-Err 'Failed to start container.'; exit 1 }
@@ -273,9 +273,9 @@ switch ($Command) {
             exit 1
         }
 
-        Write-Step 'Launching TUI...'
-        devcontainer exec --workspace-folder $WorkspaceFolder bash -c 'cd "$1" && PPDS_FORCE_TUI=1 dotnet src/PPDS.Cli/bin/Debug/net10.0/ppds.dll' _ $workdir
-        if ($LASTEXITCODE -ne 0) { throw "Container TUI exited with code $LASTEXITCODE." }
+        Write-Step 'Launching CLI help...'
+        devcontainer exec --workspace-folder $WorkspaceFolder bash -c 'cd "$1" && dotnet src/PPDS.Cli/bin/Debug/net10.0/ppds.dll' _ $workdir
+        if ($LASTEXITCODE -ne 0) { throw "Container CLI help exited with code $LASTEXITCODE." }
     }
 
     'down' {
@@ -308,14 +308,14 @@ switch ($Command) {
         Write-Host '  Commands:' -ForegroundColor White
         Write-Host '    up                    Build + clone into volume + start'
         Write-Host '    shell [worktree]      Open bash shell (prompts for worktree if any exist)'
-        Write-Host '    ppds [worktree]       Launch PPDS TUI (builds if needed, prompts for worktree)'
+        Write-Host '    ppds [worktree]       Launch PPDS CLI help (builds if needed, prompts for worktree)'
         Write-Host '    down                  Remove the container and keep named volumes'
         Write-Host '    status                Check if container is running'
         Write-Host '    sync                  Fetch public origin refs only (requires network access)'
         Write-Host ''
         Write-Host '  Examples:' -ForegroundColor White
-        Write-Host '    .\scripts\devcontainer.ps1 ppds                      # build + launch TUI'
-        Write-Host '    .\scripts\devcontainer.ps1 ppds query-engine-v3      # TUI from worktree'
+        Write-Host '    .\scripts\devcontainer.ps1 ppds                      # build + launch CLI help'
+        Write-Host '    .\scripts\devcontainer.ps1 ppds query-engine-v3      # CLI help from worktree'
         Write-Host '    .\scripts\devcontainer.ps1 shell main               # shell at repo root'
         Write-Host '    .\scripts\devcontainer.ps1 sync                      # sync origin refs into container'
         Write-Host ''

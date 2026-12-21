@@ -2,8 +2,8 @@
 
 **Status:** Implemented (pull/push: Draft)
 **Last Updated:** 2026-06-10
-**Code:** [src/PPDS.Dataverse/Services/IWebResourceService.cs](../src/PPDS.Dataverse/Services/IWebResourceService.cs) | [src/PPDS.Extension/src/panels/WebResourcesPanel.ts](../src/PPDS.Extension/src/panels/WebResourcesPanel.ts) | [src/PPDS.Cli/Tui/Screens/WebResourcesScreen.cs](../src/PPDS.Cli/Tui/Screens/WebResourcesScreen.cs) | [src/PPDS.Cli/Commands/WebResources/](../src/PPDS.Cli/Commands/WebResources/) | [src/PPDS.Cli/Services/WebResources/IWebResourceSyncService.cs](../src/PPDS.Cli/Services/WebResources/IWebResourceSyncService.cs)
-**Surfaces:** CLI, TUI, Extension, MCP
+**Code:** [src/PPDS.Dataverse/Services/IWebResourceService.cs](../src/PPDS.Dataverse/Services/IWebResourceService.cs) | [src/PPDS.Extension/src/panels/WebResourcesPanel.ts](../src/PPDS.Extension/src/panels/WebResourcesPanel.ts) | [src/PPDS.Cli/Commands/WebResources/](../src/PPDS.Cli/Commands/WebResources/) | [src/PPDS.Cli/Services/WebResources/IWebResourceSyncService.cs](../src/PPDS.Cli/Services/WebResources/IWebResourceSyncService.cs)
+**Surfaces:** CLI, Extension, MCP
 
 ---
 
@@ -358,12 +358,6 @@ Upload modified web resources from a local folder back to Dataverse with conflic
 - **Auto-refresh:** Panel subscribes to onDidSaveWebResource event, updates row without full reload
 - **Language detection:** Maps file extension to VS Code language ID (js->javascript, css->css, html->html, xml->xml, etc.)
 - **Binary protection:** NonEditableWebResourceError for binary types (PNG/JPG/GIF/ICO/XAP)
-
-### TUI Surface
-
-- **Class:** `WebResourcesScreen` extending `TuiScreenBase`
-- **Hotkeys:** Ctrl+R (refresh), Enter (view content dialog for text types), Ctrl+P (publish selected), Ctrl+F (filter by solution), Ctrl+T (toggle text-only/all), Ctrl+O (open in Maker)
-- **Dialogs:** `WebResourceContentDialog` (read-only text view), `PublishConfirmDialog`
 
 ### MCP Surface
 

@@ -2,8 +2,8 @@
 
 **Status:** Draft
 **Last Updated:** 2026-03-25
-**Surfaces:** CLI, TUI
-**Code:** [src/PPDS.Migration/](../src/PPDS.Migration/), TUI: [src/PPDS.Cli/Tui/Screens/MigrationScreen.cs](../src/PPDS.Cli/Tui/Screens/MigrationScreen.cs)
+**Surfaces:** CLI
+**Code:** [src/PPDS.Migration/](../src/PPDS.Migration/)
 
 ---
 
@@ -378,46 +378,6 @@ New and modified flags for `ppds data import`:
 | `--include-file-data` | bool | false | Export: include file column binary data |
 
 Per-entity import mode and date shifting are schema-level attributes — configured in the schema XML, not via CLI flags.
-
-#### TUI Surface
-
-The `MigrationScreen` provides an interactive Terminal.Gui interface for configuring and monitoring export/import operations. It lives under **Tools > Data Migration** in TuiShell.
-
-**Key components:**
-
-| Component | Responsibility |
-|-----------|----------------|
-| `MigrationScreen` | Main screen: mode selection, configuration panel, real-time progress, results display |
-| `ExecutionPlanPreviewDialog` | Modal showing tier ordering, deferred fields, state transitions, and M2M relationships before import starts |
-| `TuiMigrationProgressReporter` | Adapts `IProgressReporter` to TUI by marshaling all callbacks via `Application.MainLoop.Invoke()` |
-
-**Layout:** RadioGroup (Export/Import) at top; configuration panel below (file paths, options per mode including new options); progress area with phase label (now 4 phases), entity progress bars, rate/ETA; results area showing per-entity success/failure/warning/skip counts.
-
-**Hotkeys:**
-
-| Key | Action |
-|-----|--------|
-| Ctrl+Enter | Start export or import operation |
-| Ctrl+P | Open ExecutionPlanPreviewDialog (import mode only) |
-| Escape | Cancel running operation (with confirmation) |
-
-**Core types:**
-
-- `MigrationScreen` — implements `ITuiScreen` and `ITuiStateCapture<MigrationScreenState>`; title is "Data Migration - {environment}"
-- `MigrationScreenState` — captures mode, operation state, paths, current phase/entity, record counts, rate, ETA, elapsed, error/warning/skip counts
-- `MigrationMode` — `Export` | `Import`
-- `MigrationOperationState` — `Idle` | `Configuring` | `PreviewingPlan` | `Running` | `Completed` | `Failed` | `Cancelled`
-- `ExecutionPlanPreviewDialog` — extends `TuiDialog`, implements `ITuiStateCapture<ExecutionPlanPreviewDialogState>`; `IsApproved` indicates proceed vs. cancel; now shows state transition summary
-- `ExecutionPlanPreviewDialogState` — captures tier count, entity count, deferred field count, state transition count, M2M relationship count, tier summaries
-- `TuiMigrationProgressReporter` — implements `IProgressReporter`; all `Report()`, `Complete()`, and `Error()` calls dispatched to UI thread
-
-**Key TUI constraints:**
-
-- Only one operation (export or import) may run at a time; UI blocks Start while running
-- All migration work runs on a background thread; UI updates are marshaled via `Application.MainLoop.Invoke()`
-- File paths are validated before the Start button is enabled
-- Import options cannot be modified while an operation is running
-- Cancellation fires the `CancellationToken`; the operation completes its current batch then stops; partial results are displayed
 
 ### Constraints
 

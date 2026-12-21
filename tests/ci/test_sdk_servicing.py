@@ -25,7 +25,6 @@ CHECKOUT_JOBS = (
     ("test.yml", "test"),
     ("test.yml", "single-file-extraction"),
     ("test.yml", "vsix-artifacts"),
-    ("tui-e2e.yml", "tui-e2e"),
 )
 # Microsoft advisory CVE-2026-105544, fixed SDK feature bands used by this repo.
 FIXED_SDK_FLOORS = {(8, 0, 4): 428, (9, 0, 3): 321,

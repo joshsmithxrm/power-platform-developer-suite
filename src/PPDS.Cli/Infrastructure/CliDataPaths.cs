@@ -27,9 +27,6 @@ internal static class CliDataPaths
     /// <summary>Name of the query-history folder under <see cref="DataDirectory"/>.</summary>
     public const string HistoryDirectoryName = "history";
 
-    /// <summary>File name of the TUI debug log.</summary>
-    public const string TuiDebugLogFileName = "tui-debug.log";
-
     /// <summary>File name of the update-check cache.</summary>
     public const string UpdateCheckFileName = "update-check.json";
 
@@ -66,9 +63,6 @@ internal static class CliDataPaths
 
     /// <summary>Folder holding one query-history file per environment.</summary>
     public static string HistoryDirectory => Path.Combine(DataDirectory, HistoryDirectoryName);
-
-    /// <summary>Full path of the TUI debug log.</summary>
-    public static string TuiDebugLogFile => Path.Combine(DataDirectory, TuiDebugLogFileName);
 
     /// <summary>Full path of the update-check cache.</summary>
     public static string UpdateCheckFile => Path.Combine(DataDirectory, UpdateCheckFileName);

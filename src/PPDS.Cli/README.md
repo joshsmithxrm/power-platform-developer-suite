@@ -46,8 +46,7 @@ automatically. This boundary does not protect against processes running as the s
 account or administrators/root.
 
 ```
-ppds                       (default: launches TUI)
-├── interactive            Launch interactive TUI mode (also: -i, --interactive)
+ppds                       (default: shows help)
 ├── auth                   Authentication profile management
 ├── env                    Environment discovery and selection
 ├── data                   Data operations (export, import, copy, load, update, delete, schema, users)
@@ -73,26 +72,15 @@ ppds                       (default: launches TUI)
 
 ---
 
-## Interactive Mode (Default)
+## Moving from the TUI
 
-Bare `ppds` launches the interactive TUI - this is the primary user experience:
+Running `ppds` now shows help. The interactive command has been removed. Existing authentication profiles and environment settings are preserved. Use the VS Code extension for a graphical workspace or explore the CLI commands below.
 
-```bash
-ppds                # Default - launches TUI
-ppds interactive    # Explicit subcommand (same result)
-ppds -i             # Short flag (same result)
-```
-
-**Features:**
-- **Profile & Environment Selection** - Browse and switch profiles, discover environments via Global Discovery
-- **SQL Query Wizard** - Write SQL queries with results displayed in an interactive table
-- **Keyboard Navigation** - Arrow keys to navigate results, `O` to open in browser, `C` to copy URL
-- **Query History** - Use up/down arrows to recall previous queries
-- **Session Connection Pooling** - Fast subsequent queries within the same session
-
-**Note:** Requires a TTY terminal. Use standard CLI commands in CI/CD pipelines.
-
----
+~~~sh
+ppds auth list
+ppds env --help
+ppds query --help
+~~~
 
 ## Authentication
 

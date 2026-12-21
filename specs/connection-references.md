@@ -2,8 +2,8 @@
 
 **Status:** Implemented
 **Last Updated:** 2026-03-18
-**Code:** [src/PPDS.Dataverse/Services/IConnectionReferenceService.cs](../src/PPDS.Dataverse/Services/IConnectionReferenceService.cs) | [src/PPDS.Extension/src/panels/ConnectionReferencesPanel.ts](../src/PPDS.Extension/src/panels/ConnectionReferencesPanel.ts) | [src/PPDS.Cli/Tui/Screens/ConnectionReferencesScreen.cs](../src/PPDS.Cli/Tui/Screens/ConnectionReferencesScreen.cs)
-**Surfaces:** CLI, TUI, Extension, MCP
+**Code:** [src/PPDS.Dataverse/Services/IConnectionReferenceService.cs](../src/PPDS.Dataverse/Services/IConnectionReferenceService.cs) | [src/PPDS.Extension/src/panels/ConnectionReferencesPanel.ts](../src/PPDS.Extension/src/panels/ConnectionReferencesPanel.ts)
+**Surfaces:** CLI, Extension, MCP
 
 ---
 
@@ -99,12 +99,6 @@ View connection references in an environment, see which Power Platform connectio
 - **Detail view (on row click):** Connection details (status, owner, shared/personal), dependent flows (clickable), orphan indicator
 - **Actions:** Refresh (Ctrl+R), solution filter, analyze (orphan detection), Open in Maker, environment picker with theming
 - **Graceful degradation:** SPN auth — connection status column shows "N/A", panel otherwise fully functional
-
-### TUI Surface
-
-- **Class:** `ConnectionReferencesScreen` extending `TuiScreenBase`
-- **Hotkeys:** Ctrl+R (refresh), Enter (detail dialog), Ctrl+A (analyze), Ctrl+F (filter by solution), Ctrl+O (open in Maker)
-- **Dialogs:** `ConnectionReferenceDetailDialog`, `OrphanAnalysisDialog`
 
 ### MCP Surface
 

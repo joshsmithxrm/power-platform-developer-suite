@@ -31,7 +31,7 @@ The authentication system provides secure credential management, multi-method au
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
 │                         Application Layer                                 │
-│                  (CLI, TUI, RPC, MCP, Migration)                         │
+│                  (CLI, RPC, MCP, Migration)                         │
 └────────────────────────────────┬─────────────────────────────────────────┘
                                  │
                                  ▼

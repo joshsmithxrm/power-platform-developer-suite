@@ -14,7 +14,7 @@ Custom APIs let developers define new Dataverse messages backed by plugin implem
 ### Goals
 
 - **Code-First Registration**: Define Custom APIs via `CustomApiAttribute` and `CustomApiParameterAttribute` annotations, following the same philosophy as `PluginStepAttribute`
-- **Full CRUD**: Create, read, update, and delete Custom APIs across all surfaces (CLI, TUI, Extension, MCP)
+- **Full CRUD**: Create, read, update, and delete Custom APIs across all surfaces (CLI, Extension, MCP)
 - **Extract/Deploy Workflow**: Integrate with `ppds plugins extract` and `ppds plugins deploy` for configuration-driven deployment
 
 ### Non-Goals
@@ -403,38 +403,6 @@ Custom APIs appear alongside standard SDK messages. Each custom API is a message
 | Is Optional | Checkbox | No | Enabled only when Direction = Input |
 | Logical Entity Name | Autocomplete | Conditional | Enabled only when Type is Entity, EntityCollection, or EntityReference |
 | Description | Text | No | |
-
-#### TUI Surface
-
-Custom APIs appear as root-level nodes in the `PluginRegistrationScreen` tree, loaded alongside packages, standalone assemblies, and service endpoints.
-
-**Tree display:**
-
-```
-├─ Package A
-│  └─ Assembly A1
-│     └─ ...
-├─ Assembly B
-├─ 🌐 My Webhook
-│  └─ Step S1
-├─ 📨 myorg_ApproveInvoice
-│  ├─ → ApproverNote (String, optional)
-│  └─ ← ApprovalId (Guid)
-└─ 📨 myorg_CalculateDiscount
-```
-
-**Interactions:**
-
-| Hotkey | Action |
-|--------|--------|
-| Enter | Show detail panel for selected custom API or parameter |
-| F5 | Refresh tree (reloads custom APIs alongside assemblies and endpoints) |
-
-Read-only browsing — detail panel shows API info and parameters. No creation or modification from TUI; use CLI or Extension.
-
-**Detail panel (Custom API selected):**
-
-Displays UniqueName, DisplayName, Name, Description, BindingType, BoundEntityLogicalName, AllowedCustomProcessingStepType, IsFunction, IsPrivate, ExecutePrivilegeName, PluginTypeName, IsManaged, request parameter count, response property count.
 
 #### MCP Surface
 

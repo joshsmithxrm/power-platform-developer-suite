@@ -4,7 +4,7 @@ PPDS is spread over six repositories under `joshsmithxrm`. This page says what e
 
 | Repository | Purpose | Consumes from the main repo |
 |------------|---------|-----------------------------|
-| `power-platform-developer-suite` | This repo: CLI, TUI, VS Code extension, MCP server, NuGet libraries | n/a |
+| `power-platform-developer-suite` | This repo: CLI, VS Code extension, MCP server, NuGet libraries | n/a |
 | `ppds-docs` | Documentation site | Generated reference markdown (CLI, MCP tools, libraries, extension) from `scripts/docs-gen`; release notes |
 | `ppds-skills` | Agent skills package for using the `ppds` CLI and MCP server | Captured `ppds <command> --help` output from the published CLI and MCP packages |
 | `ppds-alm` | Reusable CI/CD workflow templates for Power Platform ALM | The published `PPDS.Cli` tool, which its workflows run |

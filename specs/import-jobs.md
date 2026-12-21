@@ -2,8 +2,8 @@
 
 **Status:** Implemented
 **Last Updated:** 2026-03-18
-**Code:** [src/PPDS.Dataverse/Services/IImportJobService.cs](../src/PPDS.Dataverse/Services/IImportJobService.cs) | [src/PPDS.Extension/src/panels/ImportJobsPanel.ts](../src/PPDS.Extension/src/panels/ImportJobsPanel.ts) | [src/PPDS.Cli/Tui/Screens/ImportJobsScreen.cs](../src/PPDS.Cli/Tui/Screens/ImportJobsScreen.cs)
-**Surfaces:** CLI, TUI, Extension, MCP
+**Code:** [src/PPDS.Dataverse/Services/IImportJobService.cs](../src/PPDS.Dataverse/Services/IImportJobService.cs) | [src/PPDS.Extension/src/panels/ImportJobsPanel.ts](../src/PPDS.Extension/src/panels/ImportJobsPanel.ts)
+**Surfaces:** CLI, Extension, MCP
 
 ---
 
@@ -14,7 +14,7 @@ View solution import history for an environment. Shows import status, progress, 
 ### Goals
 
 - **Import visibility:** Surface solution import history with status, progress, and duration across all PPDS surfaces
-- **Failure diagnostics:** Drill into XML import logs to troubleshoot failed imports without leaving the IDE or TUI
+- **Failure diagnostics:** Drill into XML import logs to troubleshoot failed imports without leaving the IDE
 - **Multi-surface consistency:** Same import data available via VS Code, TUI, MCP, and CLI (Constitution A1, A2)
 
 ### Non-Goals
@@ -85,13 +85,6 @@ View solution import history for an environment. Shows import status, progress, 
 - **Table columns:** Solution Name, Status (color-coded), Progress, Created By, Created On, Duration
 - **Default sort:** createdOn descending
 - **Actions:** Refresh (Ctrl+R), click row for import log detail, Open in Maker (opens solutionsHistory URL), environment picker with theming
-
-### TUI Surface
-
-- **Class:** `ImportJobsScreen` extending `TuiScreenBase`
-- **Layout:** Data table with status bar
-- **Hotkeys:** Ctrl+R (refresh), Enter (detail dialog), Ctrl+O (open in Maker)
-- **Dialog:** `ImportJobDetailDialog` — scrollable XML import log
 
 ### MCP Surface
 

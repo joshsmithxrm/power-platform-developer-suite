@@ -2,8 +2,8 @@
 
 **Status:** Implemented (extending — #1159/#1160/#1161 ratified, in implementation; AC-37–AC-60 reach ✅ as their tests land; #1208 positional `<entity>` shipped, AC-61/AC-62)
 **Last Updated:** 2026-12-14
-**Code:** [src/PPDS.Dataverse/Metadata/](../src/PPDS.Dataverse/Metadata/) | [src/PPDS.Cli/Commands/Metadata/](../src/PPDS.Cli/Commands/Metadata/) | [src/PPDS.Cli/Services/Metadata/](../src/PPDS.Cli/Services/Metadata/) | [src/PPDS.Mcp/Tools/](../src/PPDS.Mcp/Tools/) | [src/PPDS.Cli/Tui/Screens/](../src/PPDS.Cli/Tui/Screens/) | [src/PPDS.Extension/src/panels/](../src/PPDS.Extension/src/panels/)
-**Surfaces:** CLI, TUI, Extension, MCP
+**Code:** [src/PPDS.Dataverse/Metadata/](../src/PPDS.Dataverse/Metadata/) | [src/PPDS.Cli/Commands/Metadata/](../src/PPDS.Cli/Commands/Metadata/) | [src/PPDS.Cli/Services/Metadata/](../src/PPDS.Cli/Services/Metadata/) | [src/PPDS.Mcp/Tools/](../src/PPDS.Mcp/Tools/) | [src/PPDS.Extension/src/panels/](../src/PPDS.Extension/src/panels/)
+**Surfaces:** CLI, Extension, MCP
 
 ---
 
@@ -17,7 +17,7 @@ Create, modify, and delete Dataverse schema objects — tables, columns, relatio
 - **SDK superset:** Expose all SDK-settable properties, including capabilities the Maker UI cannot access (BigInt columns, individual cascade control, managed properties, AutoNumber format strings)
 - **Solution-aware:** Every authoring operation targets an explicit solution — no accidental Default Solution pollution
 - **Safe by default:** Dry-run validation, interactive delete confirmation (mirroring truncate safety pattern), and explicit publish step
-- **Multi-surface consistency:** Same `IMetadataAuthoringService` powers CLI, TUI, Extension, and MCP (Constitution A1, A2)
+- **Multi-surface consistency:** Same `IMetadataAuthoringService` powers CLI, Extension, and MCP (Constitution A1, A2)
 - **Canonical, SDK-aligned command surface:** One canonical noun per schema object — `entity`, `attribute`, `optionset` — matching the SDK's singular `*Metadata` naming (`EntityMetadata`, `AttributeMetadata`, `OptionSetMetadata`), consistent with the already-canonical `relationship` and `key`. Redundant legacy nouns (`table`, `column`, `choice`) keep working as deprecation shims (#1159).
 - **Status reason management:** First-class add/list/remove/update of `statuscode` (status reason) option values on an entity — no more raw `InsertStatusValue` POSTs (#1160).
 - **Local choice columns:** `attribute create --type Choice` creates a column-scoped (local) option set by default, plus local option add/remove/update (#1161).
@@ -460,17 +460,6 @@ ppds metadata publish <entity>... [--solution <name>]
 **Shared flags where exposed by the verb:** `--dry-run`, `--force` (delete/remove only), `--publish` (authoring verbs that change live metadata), `--profile`, `--environment`, `--json`
 
 **Output:** Text mode writes status (including deprecation warnings) to stderr, structured results to stdout (Constitution I1). JSON mode returns full result objects on stdout.
-
-#### TUI Surface
-
-Authoring actions integrated into the existing `MetadataExplorerScreen`:
-
-- **Action bar:** Add/Edit/Delete buttons context-sensitive to the active tab (Attributes, Relationships, Keys, Choices)
-- **Create flows:** Dialog-based forms for each schema object type (fields, validation, type-specific options)
-- **Edit flows:** Pre-populated dialog with current values
-- **Delete flows:** Confirmation dialog showing dependency summary
-- **Hotkeys:** Ctrl+N (new), Ctrl+E (edit selected), Ctrl+D (delete selected)
-- **Progress:** Status bar feedback during SDK operations (Constitution A3)
 
 #### Extension Surface
 
