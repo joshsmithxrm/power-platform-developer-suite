@@ -87,7 +87,7 @@ def classifications(workflow, changed_paths, event="pull_request"):
         assert all(isinstance(pattern, str) for pattern in filters[name])
         flags[name] = (forced == "true") if event == "workflow_dispatch" else any(
             fnmatchcase(path, pattern) for path in changed_paths for pattern in filters[name])
-    assert changes["outputs"]["python"] == "true", "Every run needs the Python suite"
+    assert changes["outputs"]["python"] == "${{ steps.impact.outputs.instructions_only != 'true' }}"
     return {**flags, "python": True}
 
 
@@ -253,7 +253,7 @@ def test_distribution_inputs_are_coherent_and_candidate_route_is_no_publish():
     (PATHS[3], "'obj', 'Release', CLI_TARGET_FRAMEWORK, rid", "'obj', 'Release', 'net8.0', rid"),
     (PATHS[2], "dotnet-version: '10.0.115'", "dotnet-version: '8.0.x'"),
     (PATHS[1], "    permissions:\n      contents: read\n    runs-on: ${{ matrix.os }}", "    permissions:\n      contents: write\n    runs-on: ${{ matrix.os }}"),
-    (PATHS[1], "needs: [changes, test, test-linux, single-file-extraction, vsix-artifacts, python-tests]", "needs: [changes, test, test-linux, single-file-extraction, python-tests]"),
+    (PATHS[1], "needs: [changes, test, test-linux, single-file-extraction, vsix-artifacts, python-tests, instruction-policy]", "needs: [changes, test, test-linux, single-file-extraction, python-tests, instruction-policy]"),
 ])
 def test_stale_or_unsafe_runtime_input_fails(path, old, new):
     value = sources()

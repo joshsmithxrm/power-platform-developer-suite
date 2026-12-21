@@ -21,7 +21,13 @@ updates:
       microsoft-extensions:
         patterns:
           - "Microsoft.Extensions.*"
+      msal:
+        patterns:
+          - "Microsoft.Identity.Client"
+          - "Microsoft.Identity.Client.Extensions.Msal"
       test-infrastructure:
+        # Major updates to unrelated test tools need separate compatibility decisions.
+        update-types: ["minor", "patch"]
         patterns:
           - "Microsoft.NET.Test.Sdk"
           - "xunit*"
@@ -34,11 +40,6 @@ updates:
       fakexrmeasy:
         patterns:
           - "FakeXrmEasy*"
-      # Major version updates grouped separately for manual evaluation
-      major-version-updates:
-        applies-to: version-updates
-        update-types:
-          - "major"
 
   # GitHub Actions
   - package-ecosystem: "github-actions"
@@ -50,7 +51,6 @@ updates:
     open-pull-requests-limit: 5
     labels:
       - "dependencies"
-      - "github-actions"
     commit-message:
       prefix: "ci"
     groups:
@@ -71,7 +71,7 @@ updates:
     open-pull-requests-limit: 5
     labels:
       - "dependencies"
-      - "npm"
+      - "javascript"
     commit-message:
       prefix: "deps(extension)"
     ignore:
@@ -81,3 +81,31 @@ updates:
         update-types:
           - "version-update:semver-minor"
           - "version-update:semver-major"
+
+  # Website (npm)
+  - package-ecosystem: "npm"
+    directory: "/website"
+    target-branch: "develop"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "javascript"
+    commit-message:
+      prefix: "deps(website)"
+
+  # Hosted signing artifact helper (npm)
+  - package-ecosystem: "npm"
+    directory: "/scripts/ci/hosted-signing-artifacts"
+    target-branch: "develop"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "javascript"
+    commit-message:
+      prefix: "deps(signing)"
