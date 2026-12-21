@@ -422,9 +422,9 @@ namespace PPDS.Migration.Export
         /// </summary>
         /// <remarks>
         /// A symbolic link at the output path is followed: the temporary file is written beside the link's final
-        /// target and replaces that target, so the link stays. A file being replaced keeps its permissions: on Unix
-        /// the temporary file gets the existing file's mode before any data is written; on Windows
-        /// <see cref="File.Replace(string, string, string)"/> keeps the existing file's access control. A new file is
+        /// target and replaces that target, so the link stays. On Unix the temporary file gets the existing file's
+        /// mode before any data is written. On Windows <see cref="File.Replace(string, string, string)"/> carries
+        /// forward the existing DACL and folder inheritance can produce duplicate access rules. A new file is
         /// created as before, with the process's default permissions. Errors name the output path or its folder,
         /// never the temporary file.
         /// </remarks>

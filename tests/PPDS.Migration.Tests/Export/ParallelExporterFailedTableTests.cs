@@ -21,7 +21,6 @@ using PPDS.Migration.Import;
 using PPDS.Migration.Models;
 using PPDS.Migration.Progress;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace PPDS.Migration.Tests.Export;
 
@@ -34,11 +33,8 @@ public sealed class ParallelExporterFailedTableTests : IDisposable
 
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "ppds-export-" + Guid.NewGuid().ToString("N"));
 
-    private readonly ITestOutputHelper _output;
-
-    public ParallelExporterFailedTableTests(ITestOutputHelper output)
+    public ParallelExporterFailedTableTests()
     {
-        _output = output;
         Directory.CreateDirectory(_directory);
     }
 
@@ -323,17 +319,17 @@ public sealed class ParallelExporterFailedTableTests : IDisposable
         Assert.Equal(new[] { OutputPath }, Directory.GetFiles(_directory));
         if (OperatingSystem.IsWindows())
         {
-            AssertWindowsReplacement(originalPermissions!);
-            var once = new FileInfo(OutputPath).GetAccessControl().GetSecurityDescriptorBinaryForm();
+            var once = AssertWindowsReplacement(originalPermissions!);
             Assert.True((await harness.Exporter.ExportAsync(Schema(Entity("account")), OutputPath)).Success);
-            Assert.Equal(once, new FileInfo(OutputPath).GetAccessControl().GetSecurityDescriptorBinaryForm());
+            var twice = new FileInfo(OutputPath).GetAccessControl().GetSecurityDescriptorBinaryForm();
+            AssertSameWindowsAccess(new RawSecurityDescriptor(once, 0), new RawSecurityDescriptor(twice, 0));
         }
         using var archive = ZipFile.OpenRead(OutputPath);
         Assert.Contains(archive.Entries, e => e.FullName == "data.xml");
     }
 
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-    private void AssertWindowsReplacement(byte[] original)
+    private byte[] AssertWindowsReplacement(byte[] original)
     {
         // Windows can mark an existing DACL as auto-inherited during ReplaceFile.
         // Require the same transition on a separate replacement in the same folder.
@@ -341,44 +337,93 @@ public sealed class ParallelExporterFailedTableTests : IDisposable
         var incoming = Path.Combine(_directory, "incoming.tmp");
         File.WriteAllText(control, "before");
         File.WriteAllText(incoming, "after");
-        Assert.Equal(original, new FileInfo(control).GetAccessControl().GetSecurityDescriptorBinaryForm());
+        var controlBefore = new FileInfo(control).GetAccessControl().GetSecurityDescriptorBinaryForm();
+        Assert.True(original.AsSpan().SequenceEqual(controlBefore), "Original and control descriptors differ.");
         File.Replace(incoming, control, null);
         Assert.Equal("after", File.ReadAllText(control));
         var reference = new FileInfo(control).GetAccessControl().GetSecurityDescriptorBinaryForm();
         var actual = new FileInfo(OutputPath).GetAccessControl().GetSecurityDescriptorBinaryForm();
-        Assert.Equal(reference, actual);
+        Assert.True(reference.AsSpan().SequenceEqual(actual), "Exporter and native replacement descriptors differ.");
+        AssertSameWindowsAccess(new RawSecurityDescriptor(original, 0), new RawSecurityDescriptor(actual, 0));
+        return actual;
+    }
 
-        // Even a matching native replacement must preserve the owner, group, ordered
-        // access entries and protection flags. Compare without changing either file.
-        var before = new RawSecurityDescriptor(original, 0);
-        var after = new RawSecurityDescriptor(actual, 0);
+    private readonly record struct AccessRule(AceType Type, SecurityIdentifier Trustee, int Mask, AceFlags Flags);
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static Dictionary<AccessRule, int> FirstRulePositions(RawAcl? acl)
+    {
+        Assert.NotNull(acl);
+        var positions = new Dictionary<AccessRule, int>();
+        for (var i = 0; i < acl.Count; i++)
+        {
+            var ace = acl[i];
+            Assert.True(ace is CommonAce && ace.AceType is AceType.AccessAllowed or AceType.AccessDenied,
+                $"Unsupported ACE type {ace.AceType} at position {i}.");
+            var common = (CommonAce)ace;
+            var rule = new AccessRule(common.AceType, common.SecurityIdentifier, common.AccessMask,
+                common.AceFlags & ~AceFlags.Inherited);
+            positions.TryAdd(rule, i);
+        }
+        return positions;
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static void AssertSameWindowsAccess(RawSecurityDescriptor before, RawSecurityDescriptor after)
+    {
+        Assert.True(Equals(before.Owner, after.Owner), "Owner changed.");
+        Assert.True(Equals(before.Group, after.Group), "Group changed.");
         if (after.ControlFlags != before.ControlFlags)
             Assert.Equal(before.ControlFlags | ControlFlags.DiscretionaryAclAutoInherited, after.ControlFlags);
-        var expected = new RawSecurityDescriptor(after.ControlFlags, before.Owner, before.Group,
-            before.SystemAcl, before.DiscretionaryAcl);
-        var bytes = new byte[expected.BinaryLength];
-        expected.GetBinaryForm(bytes, 0);
-        if (!bytes.AsSpan().SequenceEqual(actual))
+
+        var original = FirstRulePositions(before.DiscretionaryAcl);
+        var replacement = FirstRulePositions(after.DiscretionaryAcl);
+        var removed = original.Keys.Except(replacement.Keys).Count();
+        var added = replacement.Keys.Except(original.Keys).Count();
+        Assert.True(removed == 0 && added == 0, $"Distinct access rules changed: removed {removed}, added {added}.");
+
+        // Different trustees can match the same token. For each allow/deny pair, the
+        // first occurrence of each rule determines which one gets to act first.
+        foreach (var deny in original.Keys.Where(rule => rule.Type == AceType.AccessDenied))
         {
-            // Report only structural differences. A repeated entry still fails the comparison.
-            var first = before.DiscretionaryAcl;
-            var last = after.DiscretionaryAcl;
-            var repeated = first is { Count: > 0 } && last != null && last.Count > first.Count &&
-                last.Count % first.Count == 0 &&
-                Enumerable.Range(0, last.Count).All(i => first[i % first.Count].Equals(last[i]));
-            // Aggregate structure only. The original descriptor and native-control assertions
-            // below remain authoritative, even when Windows itself adds redundant entries.
-            var originalPrefix = first != null && last != null && last.Count >= first.Count &&
-                Enumerable.Range(0, first.Count).All(i => first[i].Equals(last[i]));
-            _output.WriteLine($"Original entries retained in order at start={originalPrefix}; " +
-                $"inherited entries: {first?.Cast<GenericAce>().Count(ace => ace.IsInherited)}" +
-                $"->{last?.Cast<GenericAce>().Count(ace => ace.IsInherited)}.");
-            _output.WriteLine($"Replacement comparison: ownerEqual={Equals(before.Owner, after.Owner)}, " +
-                $"groupEqual={Equals(before.Group, after.Group)}, flagsEqual={before.ControlFlags == after.ControlFlags}, " +
-                $"entries={first?.Count}->{last?.Count}, sizes={first?.BinaryLength}->{last?.BinaryLength}, " +
-                $"revisionEqual={first?.Revision == last?.Revision}, orderedRepetition={repeated}.");
+            foreach (var allow in original.Keys.Where(rule => rule.Type == AceType.AccessAllowed))
+            {
+                Assert.True((original[deny] < original[allow]) == (replacement[deny] < replacement[allow]),
+                    "Relative order of a deny and an allow rule changed.");
+            }
         }
-        Assert.Equal(bytes, actual);
+    }
+
+    [WindowsFact]
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public void ReplacementComparisonAcceptsDuplicateInheritedRules()
+    {
+        const string inherited = "(D;ID;0x1;;;WD)(A;ID;0x1;;;BA)(A;ID;0x2;;;SY)";
+        const string explicitRules = "(D;;0x1;;;WD)(A;;0x1;;;BA)(A;;0x2;;;SY)";
+        AssertSameWindowsAccess(new RawSecurityDescriptor("D:" + inherited),
+            new RawSecurityDescriptor("D:" + explicitRules + inherited));
+    }
+
+    [WindowsFact]
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public void ReplacementComparisonRejectsChangedRulesAndPrecedence()
+    {
+        const string deny = "(D;;0x1;;;WD)";
+        const string allow = "(A;;0x1;;;BA)";
+        var before = new RawSecurityDescriptor("D:" + deny + allow);
+
+        void AssertRejected(string entries, string expectedMessage)
+        {
+            var after = new RawSecurityDescriptor("D:" + entries);
+            var failure = Assert.Throws<Xunit.Sdk.TrueException>(() => AssertSameWindowsAccess(before, after));
+            Assert.Contains(expectedMessage, failure.Message);
+        }
+
+        AssertRejected(deny + allow + "(A;;0x1;;;SY)", "removed 0, added 1");
+        AssertRejected(deny, "removed 1, added 0");
+        AssertRejected(deny + "(A;;0x3;;;BA)", "removed 1, added 1");
+        AssertRejected(deny + "(D;;0x1;;;BA)", "removed 1, added 1");
+        AssertRejected(allow + deny, "Relative order");
     }
 
     private sealed class WindowsFactAttribute : FactAttribute
