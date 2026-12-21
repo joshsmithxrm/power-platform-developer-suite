@@ -166,17 +166,42 @@ def test_merge_reset_apply_am_do_not_ask_but_rebase_does():
             assert any(r.startswith(f"{tool}({text}:") for r in ask), (tool, text)
 
 
-def test_allow_list_is_bash_only_and_unchanged_in_kind():
-    """The allow list is not mirrored (no permission is widened)."""
-    allow = _settings()["permissions"]["allow"]
-    assert not [r for r in allow if r.startswith("PowerShell(")]
+def test_project_grants_no_tool_permissions():
+    assert _settings()["permissions"]["allow"] == []
 
 
-# The rule lists as reviewed for #1780. Any change to them (an allow rule
-# added or widened, a deny or ask rule removed in both forms) must change
-# these lists in the same pull request. `git merge` is absent from the ask
+def test_safety_defaults_and_hook_registrations_are_pinned():
+    settings = _settings()
+    assert settings["safety"] == {
+        "shakedown_safe_envs": [],
+        "readonly_env_var": "PPDS_SHAKEDOWN",
+    }
+    assert settings["hooks"]["PreToolUse"] == [
+        {
+            "matcher": "Edit|Write",
+            "hooks": [{
+                "type": "command",
+                "command": 'python "$CLAUDE_PROJECT_DIR/.claude/hooks/snk-protect.py"',
+                "timeout": 5,
+            }],
+        },
+        {
+            "matcher": "Bash|PowerShell",
+            "hooks": [{
+                "type": "command",
+                "command": 'python "$CLAUDE_PROJECT_DIR/.claude/hooks/shakedown-safety-launcher.py" || exit 2',
+                "timeout": 10,
+            }],
+        },
+    ]
+
+
+# Keep both forms of each deny and ask rule under review together.
+# `git merge` is absent from the ask
 # list by the maintainer's decision of 2026-11-20; `git reset`, `git apply`,
 # `git am` and `gh pr merge` were removed on main by #1861 and #1862.
+# `gh issue close` was removed after that: a closed issue can be reopened,
+# and closing a pull request (`gh pr close`) still asks.
 EXPECTED_DENY_COMMANDS = [
     "git push --force",
     "git push -f",
@@ -204,86 +229,9 @@ EXPECTED_ASK_COMMANDS = [
     "git tag -d",
     "git tag -fa",
     "gh pr close",
-    "gh issue close",
     "gh release create",
     "gh repo create",
     "gh repo delete",
-]
-EXPECTED_ALLOW = [
-    "Bash(ls:*)",
-    "Bash(dir:*)",
-    "Bash(cd:*)",
-    "Bash(pwd:*)",
-    "Bash(cat:*)",
-    "Bash(head:*)",
-    "Bash(tail:*)",
-    "Bash(less:*)",
-    "Bash(more:*)",
-    "Bash(echo:*)",
-    "Bash(printf:*)",
-    "Bash(which:*)",
-    "Bash(where:*)",
-    "Bash(grep:*)",
-    "Bash(findstr:*)",
-    "Bash(sort:*)",
-    "Bash(uniq:*)",
-    "Bash(wc:*)",
-    "Bash(test:*)",
-    "Bash([:*)",
-    "Bash(git status:*)",
-    "Bash(git diff:*)",
-    "Bash(git log:*)",
-    "Bash(git show:*)",
-    "Bash(git ls-files:*)",
-    "Bash(git ls-tree:*)",
-    "Bash(git rev-parse:*)",
-    "Bash(git rev-list:*)",
-    "Bash(git describe:*)",
-    "Bash(git fetch:*)",
-    "Bash(git worktree list:*)",
-    "Bash(dotnet build:*)",
-    "Bash(dotnet test:*)",
-    "Bash(dotnet restore:*)",
-    "Bash(dotnet clean:*)",
-    "Bash(npm ci)",
-    "Bash(npm run compile --prefix src/PPDS.Extension)",
-    "Bash(npm run typecheck:all --prefix src/PPDS.Extension)",
-    "Bash(npm run lint --prefix src/PPDS.Extension)",
-    "Bash(npm run lint:css --prefix src/PPDS.Extension)",
-    "Bash(npm run dead-code --prefix src/PPDS.Extension)",
-    "Bash(npm run test --prefix src/PPDS.Extension)",
-    "Bash(npm run compile)",
-    "Bash(npm run typecheck)",
-    "Bash(npm run typecheck:all)",
-    "Bash(npm run lint)",
-    "Bash(npm run lint:css)",
-    "Bash(npm run test)",
-    "Bash(npm run ext:compile)",
-    "Bash(npm run ext:test)",
-    "Bash(npm run ext:test:e2e)",
-    "Bash(npm run tui:test)",
-    "Bash(npm test:*)",
-    "Bash(tsc:*)",
-    "Bash(gh pr list:*)",
-    "Bash(gh pr view:*)",
-    "Bash(gh pr status:*)",
-    "Bash(gh pr diff:*)",
-    "Bash(gh pr checks:*)",
-    "Bash(gh issue list:*)",
-    "Bash(gh issue view:*)",
-    "Bash(gh issue status:*)",
-    "Bash(gh repo view:*)",
-    "Bash(gh run list:*)",
-    "Bash(gh run view:*)",
-    "Bash(gh workflow list:*)",
-    "Bash(gh workflow view:*)",
-    "Bash(gh auth status)",
-    "Bash(gh release list:*)",
-    "Bash(gh release view:*)",
-    "Bash(gh label list:*)",
-    "Bash(actionlint:*)",
-    "Bash(yamllint:*)",
-    "WebSearch",
 ]
 
 
@@ -296,17 +244,15 @@ def test_deny_and_ask_rules_are_pinned_in_both_forms(kind, commands):
     assert sorted(_settings()["permissions"][kind]) == sorted(_both_forms(commands))
 
 
-def test_allow_rules_are_pinned():
-    assert sorted(_settings()["permissions"]["allow"]) == sorted(EXPECTED_ALLOW)
-
-
 def test_git_merge_is_not_pinned_as_an_ask_rule():
     assert "git merge" not in EXPECTED_ASK_COMMANDS
 
 
 @pytest.mark.parametrize("change", [
-    ("allow", "add", "Bash(git push:*)"),
-    ("allow", "widen", None),
+    ("allow", "add", "Bash(git status:*)"),
+    ("allow", "add", "Bash(git:*)"),
+    ("allow", "add", "PowerShell(git status:*)"),
+    ("allow", "add", "WebSearch"),
     ("deny", "remove-both", "git push --force"),
     ("ask", "remove-both", "gh pr close"),
 ])
@@ -316,11 +262,8 @@ def test_the_pins_catch_a_change(change):
     perms = json.loads(json.dumps(_settings()["permissions"]))
     if action == "add":
         perms[kind].append(item)
-    elif action == "widen":
-        narrow = next(r for r in perms[kind] if r.endswith(":*)") and " " in r)
-        perms[kind][perms[kind].index(narrow)] = narrow.split(" ", 1)[0] + ":*)"
     else:
         perms[kind] = [r for r in perms[kind] if f"({item}:" not in r]
-    expected = {"allow": sorted(EXPECTED_ALLOW), "deny": sorted(_both_forms(EXPECTED_DENY_COMMANDS)),
+    expected = {"allow": [], "deny": sorted(_both_forms(EXPECTED_DENY_COMMANDS)),
                 "ask": sorted(_both_forms(EXPECTED_ASK_COMMANDS))}
     assert sorted(perms[kind]) != expected[kind]

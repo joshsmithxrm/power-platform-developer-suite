@@ -6,7 +6,7 @@ namespace PPDS.Cli.Infrastructure.Safety;
 /// Domain-layer safety primitive that refuses mutations while a shakedown
 /// session is active. Every mutation-owning Application Service injects this
 /// and calls <see cref="EnsureCanMutate"/> at the top of every mutation
-/// method — CLI, TUI, Extension daemon RPC, and MCP all traverse the same
+/// method — CLI, Extension daemon RPC, and MCP all traverse the same
 /// gate (constitution A2).
 /// </summary>
 /// <remarks>

@@ -3,6 +3,7 @@ using System.Xml.Linq;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.Views;
 
@@ -27,10 +28,10 @@ public static class SetFilterCommand
     internal static Command Create(
         Func<string?, string?, GlobalOptionValues, CancellationToken, Task<ServiceProvider>>? providerFactory)
     {
-        var viewOption = new Option<string>("--view", "-v")
+        var viewOption = RecordIdValues.IdOrName(new Option<string>("--view", "-v")
         {
             Description = "[Required] View name or ID"
-        };
+        });
 
         var filterFileOption = new Option<string?>("--filter-file")
         {

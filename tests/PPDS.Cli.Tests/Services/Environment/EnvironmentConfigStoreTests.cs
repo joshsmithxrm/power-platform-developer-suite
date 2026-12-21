@@ -3,7 +3,7 @@ using Xunit;
 
 namespace PPDS.Cli.Tests.Services.Environment;
 
-[Trait("Category", "TuiUnit")]
+[Trait("Category", "Unit")]
 public class EnvironmentConfigStoreTests : IDisposable
 {
     private readonly string _tempDir;

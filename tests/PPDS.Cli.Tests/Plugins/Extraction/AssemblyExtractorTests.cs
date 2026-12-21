@@ -874,6 +874,137 @@ public sealed class AssemblyExtractorTests : IDisposable
 
     #endregion
 
+    #region Modern .NET target resolver ordering (#1331)
+
+    /// <summary>
+    /// Compiles a plug-in snippet against the Microsoft.NETCore.App targeting pack this test
+    /// build used, so the fixture references <c>System.Runtime</c> at the running runtime's
+    /// version, exactly as an SDK build of a modern .NET class library does.
+    /// </summary>
+    private string CompileModernTestAssembly(string pluginClassSource)
+    {
+        var pluginsAssemblyPath = typeof(PPDS.Plugins.PluginStepAttribute).Assembly.Location;
+        var sdkAssemblyPath = Path.Combine(AppContext.BaseDirectory, "TestAssets", "Microsoft.Xrm.Sdk.net462.dll");
+        var targetingPackDir = Path.Combine(AppContext.BaseDirectory, "TestAssets", "NetCoreAppRef");
+        Assert.True(File.Exists(Path.Combine(targetingPackDir, "System.Runtime.dll")),
+            "The build must copy the Microsoft.NETCore.App targeting pack into TestAssets/NetCoreAppRef.");
+
+        var fullSource = $$"""
+            using System;
+            using Microsoft.Xrm.Sdk;
+            using PPDS.Plugins;
+
+            {{pluginClassSource}}
+            """;
+
+        var references = Directory.GetFiles(targetingPackDir, "*.dll")
+            .Select(path => (MetadataReference)MetadataReference.CreateFromFile(path))
+            .Append(MetadataReference.CreateFromFile(pluginsAssemblyPath))
+            .Append(MetadataReference.CreateFromFile(sdkAssemblyPath))
+            .ToList();
+
+        var compilation = CSharpCompilation.Create(
+            assemblyName: $"ModernTestPlugins_{Guid.NewGuid():N}",
+            syntaxTrees: [CSharpSyntaxTree.ParseText(fullSource)],
+            references: references,
+            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        var tempDir = Path.Combine(Path.GetTempPath(), $"ppds-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        _tempFiles.Add(tempDir);
+        File.Copy(pluginsAssemblyPath, Path.Combine(tempDir, Path.GetFileName(pluginsAssemblyPath)), overwrite: true);
+        File.Copy(sdkAssemblyPath, Path.Combine(tempDir, "Microsoft.Xrm.Sdk.dll"), overwrite: true);
+
+        var dllPath = Path.Combine(tempDir, "ModernTestPlugin.dll");
+        using (var stream = File.Create(dllPath))
+        {
+            var result = compilation.Emit(stream);
+            if (!result.Success)
+            {
+                var errors = string.Join("\n", result.Diagnostics
+                    .Where(d => d.Severity == DiagnosticSeverity.Error)
+                    .Select(d => d.GetMessage()));
+                throw new InvalidOperationException($"Test assembly compilation failed:\n{errors}");
+            }
+        }
+
+        return dllPath;
+    }
+
+    private const string ModernPluginUsingPostNet462Surface = """
+        // SupportedOSPlatformAttribute (System.Runtime, .NET 5) does not exist in .NET Framework 4.6.2.
+        [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+        [PluginStep(Message = "Create", EntityLogicalName = "account", Stage = PluginStage.PostOperation)]
+        public class ModernPlugin : IPlugin
+        {
+            public void Execute(IServiceProvider serviceProvider) { }
+        }
+        """;
+
+    [Fact]
+    public void TargetsModernDotNet_DistinguishesModernFromNetFrameworkTargets()
+    {
+        var modernPath = CompileModernTestAssembly(ModernPluginUsingPostNet462Surface);
+        var net462Path = CompileTestAssembly("""
+            [PluginStep(Message = "Create", EntityLogicalName = "account", Stage = PluginStage.PostOperation)]
+            public class TestPlugin { }
+            """);
+
+        Assert.True(AssemblyExtractor.TargetsModernDotNet(modernPath));
+        Assert.False(AssemblyExtractor.TargetsModernDotNet(net462Path));
+    }
+
+    [Fact]
+    public void BuildResolverPaths_ModernTarget_PrefersRuntimeDirectoryOverEmbeddedFacades()
+    {
+        var modernPath = CompileModernTestAssembly(ModernPluginUsingPostNet462Surface);
+        var runtimeDir = Path.GetFullPath(System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory());
+
+        var paths = AssemblyExtractor.BuildResolverPaths(modernPath, referenceDirs: null, includeRuntimeDirectory: true);
+
+        var systemRuntime = Assert.Single(paths, p => Path.GetFileName(p).Equals("System.Runtime.dll", StringComparison.OrdinalIgnoreCase));
+        Assert.StartsWith(runtimeDir, Path.GetFullPath(systemRuntime), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuildResolverPaths_NetFrameworkTarget_KeepsEmbeddedFacadesAheadOfRuntimeDirectory()
+    {
+        var net462Path = CompileTestAssembly("""
+            [PluginStep(Message = "Create", EntityLogicalName = "account", Stage = PluginStage.PostOperation)]
+            public class TestPlugin { }
+            """);
+        var net462Dir = AssemblyExtractor.GetNet462ReferenceAssemblyDirectory();
+        Assert.NotNull(net462Dir);
+
+        var paths = AssemblyExtractor.BuildResolverPaths(net462Path, referenceDirs: null, includeRuntimeDirectory: true);
+
+        foreach (var name in new[] { "mscorlib.dll", "System.Runtime.dll" })
+        {
+            var path = Assert.Single(paths, p => Path.GetFileName(p).Equals(name, StringComparison.OrdinalIgnoreCase));
+            Assert.StartsWith(Path.GetFullPath(net462Dir!), Path.GetFullPath(path), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void Extract_ModernTargetReferencingPostNet462Surface_Succeeds()
+    {
+        // Before #1331 the embedded net462 System.Runtime facade shadowed the runtime directory,
+        // so the .NET 5 attribute on this type could not be resolved and extraction failed.
+        var dllPath = CompileModernTestAssembly(ModernPluginUsingPostNet462Surface);
+
+        using var extractor = AssemblyExtractor.Create(dllPath);
+        var config = extractor.Extract();
+
+        var type = Assert.Single(config.Types);
+        Assert.Equal("ModernPlugin", type.TypeName);
+        var step = Assert.Single(type.Steps);
+        Assert.Equal("Create", step.Message);
+        Assert.Equal("account", step.Entity);
+        Assert.Equal("PostOperation", step.Stage);
+    }
+
+    #endregion
+
     #region Cache self-healing tests (#1326)
 
     [Fact]

@@ -5,6 +5,7 @@ using Microsoft.Xrm.Sdk.Metadata;
 using Moq;
 using PPDS.Auth.Credentials;
 using PPDS.Auth.Profiles;
+using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Services.Metadata.Authoring;
 using PPDS.Dataverse.Metadata.Authoring;
 using PPDS.Dataverse.Pooling;
@@ -224,9 +225,12 @@ public sealed class MetadataUpdateRelationshipCascadeTests
                 Profiles = [new AuthProfile { Index = 1, Name = "fixture", Environment = new() { Url = "https://fixture.example.test" } }]
             });
             Context = new McpToolContext(new Mock<IMcpConnectionPoolManager>(MockBehavior.Strict).Object, _store,
-                new Mock<ISecureCredentialStore>(MockBehavior.Strict).Object, new McpSessionOptions())
+                new Mock<ISecureCredentialStore>(MockBehavior.Strict).Object, new McpSessionOptions { ReadOnly = false })
             {
-                ServiceProviderFactory = (_, _, _, _) => new ServiceCollection().AddSingleton<IMetadataAuthoringService>(service).BuildServiceProvider()
+                ServiceProviderFactory = (_, _, _, _) => new ServiceCollection()
+                    .AddSingleton<IMetadataAuthoringService>(service)
+                    .AddSingleton(Mock.Of<IEnvironmentConfirmationService>())
+                    .BuildServiceProvider()
             };
             await Context.InitializeAsync();
         }

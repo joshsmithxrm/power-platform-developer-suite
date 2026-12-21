@@ -24,6 +24,22 @@ namespace PPDS.Cli.Services.Metadata.Authoring;
 /// </summary>
 public partial class DataverseMetadataAuthoringService
 {
+    /// <summary>
+    /// Tracks one confirmation or publish after a committed write. A lease alone does not mean a
+    /// request was sent. Once handed to the client, cancellation cannot rule out server execution.
+    /// </summary>
+    private sealed class PostWriteRequest(CancellationToken token)
+    {
+        public CancellationToken Token => token;
+        public bool Sent { get; private set; }
+
+        public void BeforeSend()
+        {
+            token.ThrowIfCancellationRequested();
+            Sent = true;
+        }
+    }
+
     /// <summary>One label to confirm: what it is called, the text that was sent, and where it is on the read target.</summary>
     private readonly record struct LabelExpectation<T>(string Noun, string? Expected, Func<T, Label?> Select);
 
@@ -31,26 +47,28 @@ public partial class DataverseMetadataAuthoringService
     /// Reads <paramref name="target"/> once and confirms every expectation whose text was sent. Sends nothing when no
     /// label was sent.
     /// </summary>
-    private async Task ConfirmLabelsAsync<T>(
+    /// <returns>True when a label was sent and confirmed; false when no label was sent.</returns>
+    private async Task<bool> ConfirmLabelsAsync<T>(
         string targetNoun, string written, bool publishRequested, int baseLanguage,
-        Func<CancellationToken, Task<T>> target, CancellationToken ct, params LabelExpectation<T>[] labels)
+        Func<PostWriteRequest, Task<T>> target, CancellationToken ct, params LabelExpectation<T>[] labels)
     {
         var sent = labels.Where(l => l.Expected != null).ToArray();
         if (sent.Length == 0)
-            return;
+            return false;
 
         var notPublished = publishRequested ? " Publication (--publish) was not attempted." : "";
         T read;
+        var confirmation = new PostWriteRequest(ct);
         try
         {
             // The write is committed: a cancellation from here on is "written, not confirmed", never a bare cancellation.
             ct.ThrowIfCancellationRequested();
-            read = await target(ct).ConfigureAwait(false);
+            read = await target(confirmation).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             throw new PpdsException(MetadataErrorCodes.WriteNotConfirmed,
-                $"{written} Its {string.Join(" and ", sent.Select(l => l.Noun))} could not be confirmed: {ConfirmationReadFailure(ex)}.{notPublished} " +
+                $"{written} Its {string.Join(" and ", sent.Select(l => l.Noun))} could not be confirmed: {ConfirmationReadFailure(ex, confirmation.Sent)}.{notPublished} " +
                 $"Check the {targetNoun} before re-running the command.",
                 ReauthenticationContext(ex), ex);
         }
@@ -64,6 +82,7 @@ public partial class DataverseMetadataAuthoringService
             throw new PpdsException(MetadataErrorCodes.WriteNotConfirmed,
                 $"{written} Dataverse did not store its {string.Join("; its ", mismatches)}.{notPublished} Check the {targetNoun} before re-running the command.");
         _logger?.LogInformation("Confirmed {Count} label(s) on {Target}", sent.Length, targetNoun);
+        return true;
     }
 
     /// <summary>
@@ -91,16 +110,17 @@ public partial class DataverseMetadataAuthoringService
         if (hasColor) parts.Add($"color '{color}'");
 
         OptionMetadata stored;
+        var confirmation = new PostWriteRequest(ct);
         try
         {
             ct.ThrowIfCancellationRequested(); // committed: a cancellation from here on is "written, not confirmed"
-            stored = await ReadStoredOptionAsync(optionSetName, entityLogicalName, attributeLogicalName, value, ct).ConfigureAwait(false);
+            stored = await ReadStoredOptionAsync(optionSetName, entityLogicalName, attributeLogicalName, value, confirmation).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             // Only fixed, service-authored text is quoted: PPDS errors carry no provider diagnostics in their message.
             throw new PpdsException(MetadataErrorCodes.WriteNotConfirmed,
-                $"{written} Its {string.Join(" and ", parts)} could not be confirmed: {ConfirmationReadFailure(ex)}.{notPublished} Check the option before re-running the command.",
+                $"{written} Its {string.Join(" and ", parts)} could not be confirmed: {ConfirmationReadFailure(ex, confirmation.Sent)}.{notPublished} Check the option before re-running the command.",
                 ReauthenticationContext(ex), ex);
         }
 
@@ -125,8 +145,13 @@ public partial class DataverseMetadataAuthoringService
     private static bool BaseTextMatches(string? stored, string requested)
         => requested.Length == 0 ? string.IsNullOrEmpty(stored) : string.Equals(stored, requested, StringComparison.Ordinal);
 
-    private static string ConfirmationReadFailure(Exception ex) => ex switch
+    /// <summary>
+    /// Why the confirmation failed. <paramref name="readSent"/> is false when the operation was cancelled after the write
+    /// was acknowledged and before the confirmation read started (#1761): no read was sent, so none is said to be cancelled.
+    /// </summary>
+    private static string ConfirmationReadFailure(Exception ex, bool readSent) => ex switch
     {
+        OperationCanceledException when !readSent => "the operation was cancelled before the confirmation read was sent, so the confirmation did not run",
         TaskCanceledException => "the read timed out or was cancelled",
         OperationCanceledException => "the read was cancelled",
         // #1759: a PpdsNotFoundException here (the choice vanished between the write and the read-back) is quoted as
@@ -137,29 +162,43 @@ public partial class DataverseMetadataAuthoringService
     };
 
     /// <summary>Reads one table's entity-level metadata as-if-published, to confirm a label write.</summary>
-    private Task<EntityMetadata> ReadTableForConfirmationAsync(string entityLogicalName, CancellationToken ct)
+    private Task<EntityMetadata> ReadTableForConfirmationAsync(string entityLogicalName, PostWriteRequest confirmation)
         => ReadForConfirmationAsync(new RetrieveEntityRequest { LogicalName = entityLogicalName, EntityFilters = EntityFilters.Entity, RetrieveAsIfPublished = true },
-            r => (r as RetrieveEntityResponse)?.EntityMetadata, $"table '{entityLogicalName}'", ct);
+            r => (r as RetrieveEntityResponse)?.EntityMetadata, $"table '{entityLogicalName}'", confirmation);
 
     /// <summary>Reads one column as-if-published, to confirm a label write.</summary>
-    private Task<AttributeMetadata> ReadColumnForConfirmationAsync(string entityLogicalName, string columnLogicalName, CancellationToken ct)
+    private Task<AttributeMetadata> ReadColumnForConfirmationAsync(string entityLogicalName, string columnLogicalName, PostWriteRequest confirmation)
         => ReadForConfirmationAsync(new RetrieveAttributeRequest { EntityLogicalName = entityLogicalName, LogicalName = columnLogicalName, RetrieveAsIfPublished = true },
-            r => (r as RetrieveAttributeResponse)?.AttributeMetadata, $"column '{entityLogicalName}.{columnLogicalName}'", ct);
+            r => (r as RetrieveAttributeResponse)?.AttributeMetadata, $"column '{entityLogicalName}.{columnLogicalName}'", confirmation);
 
     /// <summary>Reads one global choice under its stored name as-if-published, to confirm a label write.</summary>
-    private Task<OptionSetMetadataBase> ReadChoiceForConfirmationAsync(string name, CancellationToken ct)
+    private Task<OptionSetMetadataBase> ReadChoiceForConfirmationAsync(string name, PostWriteRequest confirmation)
         => ReadForConfirmationAsync(new RetrieveOptionSetRequest { Name = name, RetrieveAsIfPublished = true },
-            r => (r as RetrieveOptionSetResponse)?.OptionSetMetadata, $"global choice '{name}'", ct);
+            r => (r as RetrieveOptionSetResponse)?.OptionSetMetadata, $"global choice '{name}'", confirmation);
 
-    private async Task<T> ReadForConfirmationAsync<T>(OrganizationRequest request, Func<OrganizationResponse, T?> pick, string what, CancellationToken ct)
+    /// <summary>
+    /// Reads a created global choice as-if-published by the caller's spelling of its name when the create returned no id
+    /// (#1761). The name is resolved to its stored spelling the same way the other global choice reads are (#1535): the
+    /// exact spelling first, then a single stored case variant, so a name Dataverse stored in lower case is still found.
+    /// </summary>
+    private async Task<OptionSetMetadataBase> ReadCreatedChoiceByNameForConfirmationAsync(string name, PostWriteRequest confirmation)
+    {
+        var (stored, response) = await RetrieveGlobalChoiceAsync(name, nameof(CreateGlobalChoiceRequest.SchemaName), retrieveAsIfPublished: true, confirmation.Token, confirmation)
+            .ConfigureAwait(false);
+        return response?.OptionSetMetadata
+            ?? throw new PpdsException(MetadataErrorCodes.SdkOperationFailed, $"Dataverse returned no metadata for global choice '{stored}'.");
+    }
+
+    private async Task<T> ReadForConfirmationAsync<T>(OrganizationRequest request, Func<OrganizationResponse, T?> pick, string what, PostWriteRequest confirmation)
         where T : class
     {
         OrganizationResponse response;
-        await using (var client = await GetMetadataClientAsync(ct).ConfigureAwait(false))
+        await using (var client = await GetMetadataClientAsync(confirmation.Token).ConfigureAwait(false))
         {
             try
             {
-                response = await client.ExecuteAsync(request, ct).ConfigureAwait(false);
+                confirmation.BeforeSend();
+                response = await client.ExecuteAsync(request, confirmation.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {

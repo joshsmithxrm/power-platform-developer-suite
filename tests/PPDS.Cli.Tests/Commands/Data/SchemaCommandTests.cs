@@ -46,7 +46,7 @@ public class SchemaCommandTests
         var writer = new Mock<IOutputWriter>();
 
         var result = SchemaCommand.ParseAndTranspileFilters(
-            new[] { "account:statecode = 0", "contact:createdon > '2024-01-01'" },
+            new[] { "account:statecode = 0", "contact:createdon > '2024-01-01T00:00:00Z'" },
             entitySet, writer.Object);
 
         result.Should().NotBeNull();
@@ -146,6 +146,59 @@ public class SchemaCommandTests
         writer.Verify(w => w.WriteError(It.Is<StructuredError>(e =>
             e.Code == ErrorCodes.Validation.InvalidValue &&
             e.Message.Contains("Duplicate"))), Times.Once);
+    }
+
+    /// <summary>
+    /// The issue's examples (#1923): a filter with a part that cannot be stored exactly is refused, naming the part,
+    /// before the command connects or writes the schema file; before, the part was dropped or the NOT lost.
+    /// </summary>
+    [Theory]
+    [InlineData("account:statecode = 0 AND UPPER(name) = 'X'", "UPPER(name) = 'X'")]
+    [InlineData("account:statecode = 0 AND 1 = 0", "1 = 0")]
+    [InlineData("account:statecode = 0 OR LEN(name) = 3", "LEN(name) = 3")]
+    public void ParseAndTranspileFilters_UntranslatablePart_IsRefusedAndNamed(string filter, string part)
+    {
+        var entitySet = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "account" };
+        var writer = new Mock<IOutputWriter>();
+
+        var result = SchemaCommand.ParseAndTranspileFilters(new[] { filter }, entitySet, writer.Object);
+
+        result.Should().BeNull();
+        writer.Verify(w => w.WriteError(It.Is<StructuredError>(e =>
+            e.Code == ErrorCodes.Validation.InvalidValue &&
+            e.Target == "--filter" &&
+            e.Message.Contains(part) &&
+            e.Message.Contains("cannot be stored exactly"))), Times.Once);
+    }
+
+    [Fact]
+    public void ParseAndTranspileFilters_Not_IsKept()
+    {
+        var entitySet = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "account" };
+        var writer = new Mock<IOutputWriter>();
+
+        var result = SchemaCommand.ParseAndTranspileFilters(
+            new[] { "account:NOT (statecode = 0)" }, entitySet, writer.Object);
+
+        result.Should().NotBeNull();
+        result!["account"].Should().Be(
+            "<filter type=\"and\"><condition attribute=\"statecode\" operator=\"ne\" value=\"0\" />" +
+            "<condition attribute=\"statecode\" operator=\"not-null\" /></filter>");
+    }
+
+    [Fact]
+    public void ParseAndTranspileFilters_NotEqual_IsPairedWithNotNull()
+    {
+        var entitySet = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "account" };
+        var writer = new Mock<IOutputWriter>();
+
+        var result = SchemaCommand.ParseAndTranspileFilters(
+            new[] { "account:name <> 'x'" }, entitySet, writer.Object);
+
+        result.Should().NotBeNull();
+        result!["account"].Should().Be(
+            "<filter type=\"and\"><condition attribute=\"name\" operator=\"ne\" value=\"x\" />" +
+            "<condition attribute=\"name\" operator=\"not-null\" /></filter>");
     }
 
     #endregion

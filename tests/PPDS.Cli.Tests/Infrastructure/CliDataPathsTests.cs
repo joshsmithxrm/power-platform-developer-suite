@@ -7,7 +7,6 @@ using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Services.History;
 using PPDS.Cli.Services.UpdateCheck;
 using PPDS.Cli.Tests.TestHelpers;
-using PPDS.Cli.Tui.Infrastructure;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Infrastructure;
@@ -98,11 +97,9 @@ public sealed class CliDataPathsTests : IDisposable
         // <user profile>/.ppds on every platform, including Windows (not %LOCALAPPDATA%\PPDS).
         Assert.Equal(DefaultFolder, CliDataPaths.DataDirectory);
         Assert.Equal(Path.Combine(DefaultFolder, "history"), CliDataPaths.HistoryDirectory);
-        Assert.Equal(Path.Combine(DefaultFolder, "tui-debug.log"), CliDataPaths.TuiDebugLogFile);
         Assert.Equal(Path.Combine(DefaultFolder, "update-check.json"), CliDataPaths.UpdateCheckFile);
         Assert.Equal(Path.Combine(DefaultFolder, "update-status.json"), CliDataPaths.UpdateStatusFile);
         Assert.Equal(Path.Combine(DefaultFolder, "update.lock"), CliDataPaths.UpdateLockFile);
-        Assert.Equal(Path.Combine(DefaultFolder, "tui-debug.log"), TuiDebugLog.LogPath);
         Assert.Equal(DefaultFolder, LogsTailCommand.GetPpdsDirectory());
     }
 
@@ -122,10 +119,8 @@ public sealed class CliDataPathsTests : IDisposable
         Assert.Equal(_configDir, CliDataPaths.DataDirectory);
         Assert.Equal(ProfilePaths.DataDirectory, CliDataPaths.DataDirectory);
         Assert.Equal(Path.Combine(_configDir, "history"), CliDataPaths.HistoryDirectory);
-        Assert.Equal(Path.Combine(_configDir, "tui-debug.log"), CliDataPaths.TuiDebugLogFile);
         Assert.Equal(Path.Combine(_configDir, "update-check.json"), CliDataPaths.UpdateCheckFile);
         Assert.Equal(Path.Combine(_configDir, "update-status.json"), CliDataPaths.UpdateStatusFile);
-        Assert.Equal(Path.Combine(_configDir, "tui-debug.log"), TuiDebugLog.LogPath);
         Assert.Equal(_configDir, LogsTailCommand.GetPpdsDirectory());
     }
 
@@ -200,19 +195,7 @@ public sealed class CliDataPathsTests : IDisposable
     }
 
     [Fact]
-    public void TuiDebugLogPath_FollowsVariableWithoutRestart()
-    {
-        var other = Path.Combine(_root, "other");
-
-        Environment.SetEnvironmentVariable(ProfilePaths.ConfigDirEnvVar, _configDir);
-        Assert.Equal(Path.Combine(_configDir, "tui-debug.log"), TuiDebugLog.LogPath);
-
-        Environment.SetEnvironmentVariable(ProfilePaths.ConfigDirEnvVar, other);
-        Assert.Equal(Path.Combine(other, "tui-debug.log"), TuiDebugLog.LogPath);
-    }
-
-    [Fact]
-    public async Task VariableSet_HistoryUpdateCheckDebugLogAndUpdateStatus_TouchOnlyConfigFolder()
+    public async Task VariableSet_HistoryUpdateCheckAndUpdateStatus_TouchOnlyConfigFolder()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -237,12 +220,6 @@ public sealed class CliDataPathsTests : IDisposable
         Assert.NotNull(await updateCheck.CheckAsync("1.0.0"));
         Assert.True(File.Exists(Path.Combine(_configDir, "update-check.json")));
         Assert.NotNull(updateCheck.GetCachedResult());
-
-        // TUI debug log: written, then cleared as PpdsApplication.Run does at start.
-        TuiDebugLog.Log("isolation test");
-        Assert.True(File.Exists(Path.Combine(_configDir, "tui-debug.log")));
-        TuiDebugLog.Clear();
-        Assert.False(File.Exists(Path.Combine(_configDir, "tui-debug.log")));
 
         // Post-update status: read and deleted from the configured folder at CLI start.
         var statusFile = Path.Combine(_configDir, "update-status.json");

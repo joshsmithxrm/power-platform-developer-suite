@@ -341,6 +341,13 @@ namespace PPDS.Migration.Formats
                 await writer.WriteAttributeStringAsync(null, "primarynamefield", null, entity.PrimaryNameField).ConfigureAwait(false);
                 await writer.WriteAttributeStringAsync(null, "disableplugins", null, entity.DisablePlugins.ToString().ToLowerInvariant()).ConfigureAwait(false);
 
+                // Write importMode if set
+                var importModeStr = CmtSchemaWriter.ToImportModeAttributeValue(entity.ImportMode);
+                if (importModeStr != null)
+                {
+                    await writer.WriteAttributeStringAsync(null, "importMode", null, importModeStr).ConfigureAwait(false);
+                }
+
                 // Write fields
                 await writer.WriteStartElementAsync(null, "fields", null).ConfigureAwait(false);
                 foreach (var field in entity.Fields)

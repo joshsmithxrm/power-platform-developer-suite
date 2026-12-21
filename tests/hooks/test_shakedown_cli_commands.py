@@ -105,13 +105,13 @@ def _argv(text: str) -> list:
     "forms add-field --form f", "views set-filter --view v", "model-driven-app add-table --app a",
     "custom-apis set-plugin --name n", "flows enable --name n", "query history execute 3",
     "deployment-settings sync --file f", "env config --label x", "auth select --name p", "api request --path x",
-    "serve", "interactive", "publish --type entity",
+    "serve", "publish --type entity",
 ])
 def test_writes_are_blocked(text):
     assert hook.is_mutation(_argv(text))[0], text
 
 
-@pytest.mark.parametrize("text", ["frobnicate", "data frobnicate", "metadata optionset-x", "logs anything",
+@pytest.mark.parametrize("text", ["interactive", "frobnicate", "data frobnicate", "metadata optionset-x", "logs anything",
                                   "plugins download frobnicate", "--verbose data list", "data $x",
                                   "env current", "env switch x", "help"])
 def test_unknown_commands_are_blocked(text):
@@ -144,7 +144,7 @@ def test_unknown_commands_are_blocked(text):
     ("env config", False),                            # shows the active env's settings
     ("env type --list", False),
     ("env type --remove x", True),
-    ("", True),                                       # no arguments: starts the TUI
+    ("", True),                                       # no arguments: can launch older interactive clients
 ])
 def test_conditions(text, blocked):
     assert hook.is_mutation(_argv(text))[0] is blocked, text

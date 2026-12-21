@@ -46,7 +46,7 @@ def test_no_release_trigger(workflow: dict) -> None:
 
 
 def test_workflow_dispatch_still_available(workflow: dict) -> None:
-    """Manual dispatch remains available for dry-run and channel override."""
+    """Manual dispatch keeps dry-run and channel inputs. The VSIX verifier checks channel parity."""
     on = workflow.get("on") or workflow.get(True)
     assert "workflow_dispatch" in on, "workflow_dispatch trigger must be preserved"
     inputs = on["workflow_dispatch"].get("inputs", {})
