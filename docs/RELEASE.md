@@ -228,12 +228,6 @@ does not establish full .NET or Extension-suite qualification. Its distinct
 required checks and active runs. This prepares a route; it does not dispatch it.
 A reused artifact keeps its original compiled Git/MinVer identity.
 
-The pre-merge gate preserves an active evaluation when a draft becomes ready
-because readiness is not a rule input. Title/body/base edits and source
-synchronization still cancel obsolete evaluations. Every resulting run evaluates
-both rules; the default pending slot can coalesce events. This reduces one source
-of cancellation and does not cache or substitute a previous required check.
-
 ## Release Scope Analysis
 
 Before CHANGELOGs are prepared or versions chosen, `scripts/ci/release_plan.py`

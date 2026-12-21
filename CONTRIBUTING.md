@@ -398,7 +398,7 @@ GitHub requires `build-status`, `test-status` and resolved conversations on
 which jobs ran. A passing aggregate alone cannot show that a particular test ran.
 
 Before merging, maintainers also check independent review of the final revision,
-code scanning, the Pre-Merge Gate, changelog and any required live results.
+code scanning, changelog and any required live results.
 They review Codecov, applicable end-to-end tests and automated comments.
 See [who merges](docs/MERGE-POLICY.md#who-merges) for the additional safeguards
 on outside contributions.

@@ -128,7 +128,7 @@ def test_tui_dependency_composition_preserves_native_and_glob_overrides():
 
 def test_compatibility_is_blocking():
     jobs = workflow("build.yml")["jobs"]
-    assert "extension" in jobs  # Stable name required by the dependency evidence gate.
+    assert "extension" in jobs
     compatibility = jobs["extension-node22"]
     assert "continue-on-error" not in compatibility
     test_step = next(step for step in compatibility["steps"] if step.get("run") == "npm test")
