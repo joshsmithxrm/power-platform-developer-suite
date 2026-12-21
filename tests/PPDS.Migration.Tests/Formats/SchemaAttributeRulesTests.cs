@@ -151,7 +151,12 @@ public class SchemaAttributeRulesTests
         ex.Message.Should().Contain("table 'account'")
             .And.Contain(writtenName)
             .And.Contain("create, update, upsert, skip");
-        if (writtenName != "importMode")
+        if (writtenName == "importMode")
+        {
+            ex.Message.Should().Contain("Set importMode to 'skip'").And.Contain("Upsert unless overridden")
+                .And.NotContain("Correct or remove");
+        }
+        else
         {
             ex.Message.Should().Contain("'importMode'");
         }
