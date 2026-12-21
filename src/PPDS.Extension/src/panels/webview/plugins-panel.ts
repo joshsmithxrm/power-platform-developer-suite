@@ -14,6 +14,7 @@ import type {
 import { assertNever } from './shared/assert-never.js';
 import { pluginFormFields, pluginImageChecks, pluginStepConfiguration } from './shared/plugin-form-fields.js';
 import {
+    serviceEndpointNodeId,
     webhookAuthSelect,
     webhookSecretFields,
     serviceBusFieldAccess,
@@ -29,7 +30,11 @@ import {
     receiveDetail,
     serviceEndpointEditSource,
     type DetailMessage,
-    type PluginDetailState,
+    clearDetailSelection,
+    endpointEditPosted,
+    recoverEndpointUpdate,
+    endpointWriteFinished,
+    type PluginSelection,
 } from './shared/plugin-detail-state.js';
 
 const vscode = getVsCodeApi<PluginsPanelWebviewToHost>();
@@ -38,9 +43,7 @@ installErrorHandler((msg) => vscode.postMessage(msg));
 // ── State ────────────────────────────────────────────────────────────────────
 let treeData: PluginTreeData | null = null;
 let flatNodes: FlatNode[] = [];
-let selectedNodeId: string | null = null;
-/** The detail held for the selected node (see shared/plugin-detail-state.ts). */
-let detailState: PluginDetailState = EMPTY_DETAIL_STATE;
+const selection: PluginSelection = { selectedNodeId: null, detailState: EMPTY_DETAIL_STATE };
 let hideHidden = false;
 let hideMicrosoft = false;
 let searchText = '';
@@ -463,7 +466,7 @@ function renderTree(): void {
     for (let i = firstVisible; i <= lastVisible && i < flatNodes.length; i++) {
         const flatNode = flatNodes[i];
         const row = renderNode(flatNode);
-        if (flatNode.node.id === selectedNodeId) {
+        if (flatNode.node.id === selection.selectedNodeId) {
             row.classList.add('selected');
         }
         fragment.appendChild(row);
@@ -621,8 +624,11 @@ function toggleNode(flatNode: FlatNode): void {
     }
 }
 
+const endpointError = document.getElementById('endpoint-error') as HTMLElement;
+
 function selectNode(flatNode: FlatNode): void {
-    selectedNodeId = flatNode.node.id;
+    endpointError.hidden = true;
+    selection.selectedNodeId = flatNode.node.id;
     removeDetailActions();
     // Re-render to reflect selection highlight
     renderTree();
@@ -1210,6 +1216,16 @@ interface EndpointEditSource {
     readTarget: PluginDetailTarget;
 }
 
+function postEndpointForm(message: ReturnType<typeof webhookFormMessage>): void {
+    if (message.command === 'updateEntity') {
+        const nodeId = serviceEndpointNodeId(message.id);
+        selection.detailState = endpointEditPosted(selection.detailState, nodeId);
+        if (selection.selectedNodeId === nodeId) clearDetailPanel();
+        endpointError.hidden = true;
+    }
+    vscode.postMessage(message);
+}
+
 function showWebhookForm(source?: EndpointEditSource): void {
     const existing = source?.detail;
     const storedAuthType = existing && String(existing['authType'] ?? '');
@@ -1295,7 +1311,7 @@ function showWebhookForm(source?: EndpointEditSource): void {
             pairs.push({ key: inputs[0]?.value ?? '', value: inputs[1]?.value ?? '' });
         });
         try {
-            vscode.postMessage(webhookFormMessage(
+            postEndpointForm(webhookFormMessage(
                 { name, url, authType: authTypeSelect.value, webhookKey: webhookKeyInput.value, pairs },
                 source ? { id: String(source.detail['id']), target: source.readTarget, storedAuthType: storedAuthType ?? '' } : undefined,
             ));
@@ -1436,7 +1452,7 @@ function showServiceBusForm(contract: ServiceBusContract, source?: EndpointEditS
         if (access('path') === 'editable' && !path) { pathInput.focus(); return; }
 
         // Locked and hidden fields are dropped by the shared builder; it decides from the same rules.
-        vscode.postMessage(serviceBusFormMessage(contract, {
+        postEndpointForm(serviceBusFormMessage(contract, {
             name, namespaceAddress, path,
             authType: authTypeSelect.value,
             sasKeyName: sasKeyNameInput.value,
@@ -1818,29 +1834,29 @@ function buildRegisterDropdown(): void {
         {
             label: 'Register Step',
             action: () => {
-                const nodeId = selectedNodeId ?? undefined;
+                const nodeId = selection.selectedNodeId ?? undefined;
                 showStepForm(nodeId);
             },
         },
         {
             label: 'Register Image',
             action: () => {
-                if (!selectedNodeId) return;
-                showImageForm(selectedNodeId);
+                if (!selection.selectedNodeId) return;
+                showImageForm(selection.selectedNodeId);
             },
         },
         {
             label: 'Update Assembly Binary',
             action: () => {
-                if (!selectedNodeId) return;
-                showBinaryUpdateForm('assembly', selectedNodeId);
+                if (!selection.selectedNodeId) return;
+                showBinaryUpdateForm('assembly', selection.selectedNodeId);
             },
         },
         {
             label: 'Update Package Binary',
             action: () => {
-                if (!selectedNodeId) return;
-                showBinaryUpdateForm('package', selectedNodeId);
+                if (!selection.selectedNodeId) return;
+                showBinaryUpdateForm('package', selection.selectedNodeId);
             },
         },
         {
@@ -1896,7 +1912,7 @@ function handleTreeLoaded(data: PluginTreeData): void {
     treeData = data;
     // Collapse all nodes on full reload
     expandedIds.clear();
-    selectedNodeId = null;
+    selection.selectedNodeId = null;
     clearDetailPanel();
     rebuildAndRender();
 }
@@ -1933,8 +1949,8 @@ function handleNodeRemoved(nodeId: string): void {
     removeNodeFromArray(treeData.customApis, nodeId);
     removeNodeFromArray(treeData.dataSources, nodeId);
     expandedIds.delete(nodeId);
-    if (selectedNodeId === nodeId) {
-        selectedNodeId = null;
+    if (selection.selectedNodeId === nodeId) {
+        selection.selectedNodeId = null;
         clearDetailPanel();
     }
     rebuildAndRender();
@@ -2005,9 +2021,9 @@ function renderDetail(detail: Record<string, unknown> | null | undefined): void 
 function handleDetailLoaded(message: DetailMessage): void {
     if (!detailPanel) return;
     // Kept only if it is for the node selected now and newer than the detail held (a late response is dropped).
-    const next = receiveDetail(detailState, selectedNodeId, message);
+    const next = receiveDetail(selection.detailState, selection.selectedNodeId, message);
     if (!next) return;
-    detailState = next;
+    selection.detailState = next;
     detailPanel.classList.add('visible');
     renderDetail(message.detail);
     renderServiceEndpointUpdateAction();
@@ -2019,9 +2035,9 @@ function handleDetailLoaded(message: DetailMessage): void {
  * a copy taken when the button was drawn.
  */
 function renderServiceEndpointUpdateAction(): void {
-    const node = selectedNodeId ? findNodeInTree(selectedNodeId) : null;
+    const node = selection.selectedNodeId ? findNodeInTree(selection.selectedNodeId) : null;
     if (node?.nodeType !== 'serviceEndpoint') return;
-    const source = serviceEndpointEditSource(detailState, selectedNodeId);
+    const source = serviceEndpointEditSource(selection.detailState, selection.selectedNodeId);
     if (!source) return;
 
     const actions = document.createElement('div');
@@ -2030,7 +2046,7 @@ function renderServiceEndpointUpdateAction(): void {
     updateBtn.className = 'form-btn form-btn-primary';
     updateBtn.textContent = source.target.form === 'webhook' ? 'Update Webhook\u2026' : 'Update Endpoint\u2026';
     updateBtn.addEventListener('click', () => {
-        const current = serviceEndpointEditSource(detailState, selectedNodeId);
+        const current = serviceEndpointEditSource(selection.detailState, selection.selectedNodeId);
         if (!current) return;
         if (current.target.form === 'webhook') showWebhookForm(current);
         else showServiceBusForm(current.target.contract, current);
@@ -2082,6 +2098,9 @@ window.addEventListener('message', (event: MessageEvent<PluginsPanelHostToWebvie
         case 'nodeRemoved':
             handleNodeRemoved(msg.nodeId);
             break;
+        case 'endpointWriteFinished':
+            selection.detailState = endpointWriteFinished(selection.detailState, msg.nodeId, msg.seq);
+            break;
         case 'detailLoaded':
             handleDetailLoaded(msg);
             break;
@@ -2092,11 +2111,18 @@ window.addEventListener('message', (event: MessageEvent<PluginsPanelHostToWebvie
             showLoading();
             break;
         case 'error':
-            showError(msg.message);
+            if (msg.endpoint) {
+                endpointError.textContent = msg.message;
+                endpointError.hidden = false;
+                const read = recoverEndpointUpdate(selection, msg.endpoint);
+                if (read) vscode.postMessage(read);
+            } else {
+                showError(msg.message);
+            }
             break;
         case 'updateEnvironment':
-            selectedNodeId = null;
-            detailState = EMPTY_DETAIL_STATE;
+            clearDetailSelection(selection);
+            endpointError.hidden = true;
             clearDetailPanel();
             updateEnvironment(msg);
             break;
@@ -2159,8 +2185,8 @@ window.addEventListener('message', (event: MessageEvent<PluginsPanelHostToWebvie
 // ── Keyboard shortcuts ────────────────────────────────────────────────────────
 document.addEventListener('keydown', (e: KeyboardEvent) => {
     // Escape = clear selection and hide detail panel
-    if (e.key === 'Escape' && selectedNodeId !== null) {
-        selectedNodeId = null;
+    if (e.key === 'Escape' && selection.selectedNodeId !== null) {
+        selection.selectedNodeId = null;
         clearDetailPanel();
         renderTree();
     }

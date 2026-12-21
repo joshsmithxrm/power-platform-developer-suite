@@ -825,7 +825,10 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
         } catch (error) {
             // The outcome of a write is always reported, even after an environment switch.
             const msg = error instanceof Error ? error.message : String(error);
-            this.postMessage({ command: 'error', message: `Failed to update ${entityType}: ${msg}` });
+            const endpoint = isServiceEndpointEntityType(entityType)
+                ? { nodeId: serviceEndpointNodeId(id), seq: this.nextDetailSeq(), retry: sameEnvironment() }
+                : undefined;
+            this.postMessage({ command: 'error', message: `Failed to update ${entityType}: ${msg}`, endpoint });
             return;
         }
 
@@ -838,6 +841,9 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
         const isCurrent = this.beginRequest(`refresh:${id}`);
         // Taken before the read-back starts, so it outranks any detail read that began before the save.
         const seq = this.nextDetailSeq();
+        if (isServiceEndpointEntityType(entityType) && sameEnvironment()) {
+            this.postMessage({ command: 'endpointWriteFinished', nodeId: serviceEndpointNodeId(id), seq });
+        }
         try {
             // Reload detail for the updated node, routing through the correct endpoint
             let updatedEntity: Record<string, unknown> | null;
@@ -871,7 +877,12 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
         } catch (error) {
             if (!sameEnvironment() || !isCurrent()) return;
             const msg = error instanceof Error ? error.message : String(error);
-            this.postMessage({ command: 'error', message: `Failed to update ${entityType}: ${msg}` });
+            if (isServiceEndpointEntityType(entityType)) {
+                this.postMessage({ command: 'error', endpoint: { nodeId: serviceEndpointNodeId(id), seq, retry: false },
+                    message: `The change was saved, but the record could not be read again: ${msg}. Select it again.` });
+            } else {
+                this.postMessage({ command: 'error', message: `Failed to update ${entityType}: ${msg}` });
+            }
         }
     }
 
@@ -923,6 +934,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
     ${getEnvironmentPickerHtml()}
 </div>
 
+<div id="endpoint-error" role="alert" hidden></div>
 <div class="content">
     <div id="tree-container" class="tree-pane">
         <div class="empty-state" id="empty-state">Loading plugin registrations...</div>

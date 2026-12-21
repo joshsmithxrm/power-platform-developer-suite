@@ -198,15 +198,28 @@ export interface WebhookFormValues {
     pairs: { key: string; value: string }[];
 }
 
+function completePairs(pairs: WebhookFormValues['pairs']): WebhookFormValues['pairs'] {
+    const complete = [];
+    for (const pair of pairs) {
+        if (!pair || typeof pair.key !== 'string' || typeof pair.value !== 'string') {
+            throw new Error('Enter a key and a value for each pair.');
+        }
+        const key = pair.key.trim();
+        const value = pair.value.trim();
+        if (!key && !value) continue;
+        if (!key || !value) throw new Error('Enter a key and a value for each pair.');
+        complete.push({ key, value });
+    }
+    return complete;
+}
+
 /** Builds the message the webhook form posts on save. */
 export function webhookFormMessage(values: WebhookFormValues, edit?: EndpointEdit & { storedAuthType: string }): EntityMessage {
     const isUpdate = !!edit;
     const { showKey, showPairs } = webhookSecretFields(values.authType, edit?.storedAuthType);
     const changed = isUpdate && values.authType !== edit.storedAuthType;
-    if (showPairs && values.pairs.some(pair => !pair.key.trim() && pair.value !== '')) {
-        throw new Error('Enter a key for each pair with a value.');
-    }
-    const hasSecret = showKey ? !!values.webhookKey.trim() : showPairs && values.pairs.some(pair => pair.key.trim());
+    const pairs = showPairs ? completePairs(values.pairs) : [];
+    const hasSecret = showKey ? !!values.webhookKey.trim() : pairs.length > 0;
     if (changed && !hasSecret) {
         throw new Error('Enter a secret for the new auth type.');
     }
@@ -215,14 +228,12 @@ export function webhookFormMessage(values: WebhookFormValues, edit?: EndpointEdi
         url: values.url.trim(),
         authType: values.authType,
         value: values.webhookKey,
-        keyValuePairs: values.pairs
-            .map(p => ({ key: p.key.trim(), value: p.value.trim() }))
-            .filter(p => p.key),
+        keyValuePairs: pairs,
     };
     // Only the secret input that belongs to the chosen auth type is sent.
     if (!showPairs) delete all.keyValuePairs;
     if (!showKey) delete all.value;
-    if (isUpdate && !changed) delete all.authType;
+    if (isUpdate && !hasSecret) delete all.authType;
 
     const fields: Record<string, unknown> = {};
     for (const [field, value] of Object.entries(all)) {
@@ -307,13 +318,10 @@ function webhookAuthValue(fields: Record<string, unknown>): string | undefined {
     const pairs = Array.isArray(fields['keyValuePairs'])
         ? (fields['keyValuePairs'] as { key: string; value: string }[])
         : [];
-    if (pairs.some(p => !p || typeof p.key !== 'string' || (!p.key.trim() && p.value))) {
-        throw new Error('Enter a key for each pair with a value.');
-    }
-    const keyedPairs = pairs.filter(p => p.key.trim());
+    const keyedPairs = completePairs(pairs);
     if (keyedPairs.length === 0) return undefined;
     const settings = keyedPairs
-        .map(p => `<setting name="${escapeXmlAttribute(String(p.key))}" value="${escapeXmlAttribute(String(p.value ?? ''))}" />`)
+        .map(p => `<setting name="${escapeXmlAttribute(p.key)}" value="${escapeXmlAttribute(p.value)}" />`)
         .join('');
     return `<settings>${settings}</settings>`;
 }
@@ -342,6 +350,9 @@ export function serviceEndpointRpcFields(
             if (editable(field)) setIfPresent(result, WEBHOOK_FORM_FIELDS[field], fields[field]);
         }
         if (editable('value') && editable('keyValuePairs')) setIfPresent(result, 'authValue', webhookAuthValue(fields));
+        if (isUpdate && result['authValue'] && !result['authType']) {
+            throw new Error('Select the auth type for the new secret.');
+        }
         if (isUpdate && 'authType' in fields && !result['authValue']) {
             throw new Error('Enter a secret for the new auth type.');
         }
