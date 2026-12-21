@@ -154,7 +154,11 @@ namespace PPDS.Migration.Formats
                 ? $"{subject} has an attribute named '{attributeName}', which PPDS reads only when spelled '{expectedAttributeName}' (attribute names are case-sensitive). " +
                   $"Rename it to '{expectedAttributeName}' in {where}; its value must be {accepted}."
                 : $"{subject} has {attributeName} with {(string.IsNullOrWhiteSpace(value) ? "an empty value" : $"the value \"{value}\"")}, " +
-                  $"which is not {accepted}. Correct or remove the attribute in {where}.";
+                  $"which is not {accepted}. " +
+                  (expectedAttributeName == "importMode"
+                      ? $"Correct importMode in {where}. Set importMode to 'skip' to exclude this table. " +
+                        "Omitting importMode uses the import's default mode (Upsert unless overridden)."
+                      : $"Correct or remove the attribute in {where}.");
 
             return $"The migration schema cannot be read: {problem}{archiveAdvice} Then run the command again; nothing is exported or imported until then.";
         }

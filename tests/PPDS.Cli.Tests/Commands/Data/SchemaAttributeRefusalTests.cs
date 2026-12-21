@@ -151,6 +151,9 @@ public sealed class SchemaAttributeRefusalTests : IDisposable
         var output = (stdout + stderr).Replace("\\u0027", "'");
         Assert.Contains("table 'account'", output);
         Assert.Contains("skipp", output);
+        Assert.Contains("Set importMode to 'skip'", output);
+        Assert.Contains("Upsert unless overridden", output);
+        Assert.DoesNotContain("Correct or remove", output);
         Assert.Contains(fileNamed, output);
         if (format == "json")
         {
