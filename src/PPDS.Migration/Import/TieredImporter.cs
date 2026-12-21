@@ -806,9 +806,8 @@ namespace PPDS.Migration.Import
             IProgressReporter progress)
         {
             var safeMessage = ConnectionStringRedactor.RedactExceptionMessage(ex.Message);
-            progress.Error(ex, "Import failed");
 
-            var exceptionError = new MigrationError
+            var exceptionError = (ex as ImportFailureException)?.Error ?? new MigrationError
             {
                 Phase = MigrationPhase.Importing,
                 Message = safeMessage,
@@ -817,6 +816,7 @@ namespace PPDS.Migration.Import
                 Pattern = ex is UnresolvedLookupException ? UnresolvedLookupException.ErrorPattern : null
             };
 
+            progress.Error(new ImportFailureException(exceptionError), "Import failed");
             options.ErrorCallback?.Invoke(exceptionError);
 
             return new ImportResult
@@ -1098,40 +1098,28 @@ namespace PPDS.Migration.Import
             // to a record that was filtered out or whose write failed is treated as unresolved.
             context.WrittenRecords?.MarkWritten(entityName, preparedRecords, bulkResult);
 
-            // Convert BulkOperationErrors to MigrationErrors. In Update mode, a "Does Not Exist" error that names
-            // a record being updated is that record missing from the target, not a missing lookup target:
-            // Dataverse uses the same text for both, so the importer classifies it here.
-            var idsSentForUpdate = effectiveMode == ImportMode.Update
-                ? new HashSet<Guid>(preparedRecords.Select(r => r.Id))
-                : null;
-            // A failed batch shares one diagnostics list across its rows. Project it once
-            // rather than allocating a copy of every reference for every failed row.
+            // Only the failed request can establish that the named target was in its batch.
+            // The prepared input also contains other probes, batches and impersonated groups.
+            // Project the shared batch evidence once, before discarding unsupported advice.
             IReadOnlyList<BatchFailureDiagnostic>? lastBatch = null;
             IReadOnlyList<BatchFailureDiagnostic>? evidence = null;
-            IReadOnlyList<BatchFailureDiagnostic>? BatchEvidence(IReadOnlyList<BatchFailureDiagnostic>? diagnostics)
+            HashSet<Guid>? confirmedSiblingIds = null;
+            var allErrors = new List<MigrationError>(bulkResult.Errors.Count);
+            foreach (var error in bulkResult.Errors)
             {
-                if (!ReferenceEquals(lastBatch, diagnostics))
+                if (!ReferenceEquals(lastBatch, error.Diagnostics))
                 {
-                    lastBatch = diagnostics;
-                    evidence = ImportErrorClassifier.ReferenceEvidence(diagnostics);
+                    lastBatch = error.Diagnostics;
+                    evidence = ImportErrorClassifier.ReferenceEvidence(lastBatch);
+                    confirmedSiblingIds = lastBatch?
+                        .Where(d => d.Pattern == "SAME_BATCH_REFERENCE" &&
+                            string.Equals(d.ReferencedEntityName, entityName, StringComparison.OrdinalIgnoreCase))
+                        .Select(d => d.ReferencedId)
+                        .ToHashSet();
                 }
-                return evidence;
-            }
 
-            var allErrors = bulkResult.Errors.Select(e => new MigrationError
-            {
-                Phase = MigrationPhase.Importing,
-                EntityLogicalName = entityName,
-                RecordIndex = e.Index,
-                RecordId = e.RecordId,
-                ErrorCode = e.ErrorCode,
-                Operation = effectiveMode.ToString(),
-                Message = e.Message,
-                Diagnostics = BatchEvidence(e.Diagnostics),
-                Pattern = idsSentForUpdate != null
-                    ? ImportErrorClassifier.MissingRecordPatternFor(e.ErrorCode, e.Message, entityName, e.RecordId, idsSentForUpdate)
-                    : null
-            }).ToList();
+                allErrors.Add(WriteError(entityName, effectiveMode, error, confirmedSiblingIds, evidence));
+            }
 
             entityStopwatch.Stop();
 
@@ -1150,13 +1138,39 @@ namespace PPDS.Migration.Import
             };
         }
 
+        private static MigrationError WriteError(
+            string entityName,
+            ImportMode mode,
+            BulkOperationError error,
+            ISet<Guid>? confirmedSiblingIds = null,
+            IReadOnlyList<BatchFailureDiagnostic>? diagnostics = null,
+            int? inputIndex = null)
+        {
+            return new MigrationError
+            {
+                Phase = MigrationPhase.Importing,
+                EntityLogicalName = entityName,
+                RecordIndex = inputIndex ?? error.Index,
+                RecordId = error.RecordId,
+                ErrorCode = error.ErrorCode,
+                Operation = mode.ToString(),
+                Message = error.Message,
+                Diagnostics = diagnostics,
+                Pattern = mode == ImportMode.Update
+                    ? ImportErrorClassifier.MissingRecordPatternFor(
+                        error.ErrorCode, error.Message, entityName, error.RecordId, confirmedSiblingIds)
+                    : null
+            };
+        }
+
         private async Task<BulkOperationResult> ExecuteIndividualOperationsAsync(
             string entityName,
             List<Entity> records,
             ImportMode effectiveMode,
             ImportOptions options,
             DataverseClientOptions? clientOptions,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            IReadOnlyList<int>? inputIndices = null)
         {
             var createdIds = new List<Guid>();
             var errors = new List<BulkOperationError>();
@@ -1196,24 +1210,27 @@ namespace PPDS.Migration.Import
                     createdIds.Add(newId);
                     successCount++;
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
                 {
-                    failureCount++;
-                    errors.Add(new BulkOperationError
+                    var detail = (ex as System.ServiceModel.FaultException<OrganizationServiceFault>)?.Detail;
+                    var message = string.IsNullOrWhiteSpace(detail?.Message) ? ex.Message : detail.Message;
+                    var error = new BulkOperationError
                     {
                         Index = i,
                         RecordId = record.Id != Guid.Empty ? record.Id : null,
-                        ErrorCode = ex is System.ServiceModel.FaultException<OrganizationServiceFault> fault
-                            && fault.Detail != null
-                            ? fault.Detail.ErrorCode
-                            : -1,
-                        Message = ConnectionStringRedactor.RedactExceptionMessage(ex.Message)
-                    });
+                        ErrorCode = detail?.ErrorCode ?? -1,
+                        Message = ConnectionStringRedactor.RedactExceptionMessage(message)
+                    };
 
                     if (!options.ContinueOnError)
                     {
-                        throw;
+                        // A stopped owner group never reaches the normal index remapping step.
+                        throw new ImportFailureException(WriteError(
+                            entityName, effectiveMode, error, inputIndex: inputIndices?[i]));
                     }
+
+                    failureCount++;
+                    errors.Add(error);
                 }
             }
 
@@ -1285,14 +1302,14 @@ namespace PPDS.Migration.Import
                         bulkOptions,
                         clientOptions,
                         async (_, recs) => await ExecuteIndividualOperationsAsync(
-                            entityName, recs.ToList(), effectiveMode, options, clientOptions, cancellationToken).ConfigureAwait(false),
+                            entityName, recs.ToList(), effectiveMode, options, clientOptions, cancellationToken, indices).ConfigureAwait(false),
                         progress,
                         cancellationToken).ConfigureAwait(false);
                 }
                 else
                 {
                     groupResult = await ExecuteIndividualOperationsAsync(
-                        entityName, groupRecords, effectiveMode, options, clientOptions, cancellationToken).ConfigureAwait(false);
+                        entityName, groupRecords, effectiveMode, options, clientOptions, cancellationToken, indices).ConfigureAwait(false);
                 }
 
                 totalSuccess += groupResult.SuccessCount;

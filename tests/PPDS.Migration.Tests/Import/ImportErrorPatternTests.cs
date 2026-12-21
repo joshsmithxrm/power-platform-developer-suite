@@ -21,6 +21,7 @@ namespace PPDS.Migration.Tests.Import;
 /// Runs the importer over the real bulk executor and an in-process fake.
 /// </summary>
 [Trait("Category", "Unit")]
+[Collection("Migration console output")]
 public class ImportErrorPatternTests : IDisposable
 {
     private const string Entity = "contact";
@@ -45,6 +46,7 @@ public class ImportErrorPatternTests : IDisposable
         // r1 is not in the target. UpdateMultiple fails its batch [r1, r2] with the text Dataverse gives.
         var records = Records(3);
         var missingId = records[1].Id;
+        records[2]["parentcustomerid"] = new EntityReference(Entity, missingId);
         var fake = new FakeBulkDataverse();
         fake.BeforeAnswer = FailUpdatesContaining(missingId, $"Entity '{Entity}' With Id = {missingId} Does Not Exist");
 
@@ -147,6 +149,276 @@ public class ImportErrorPatternTests : IDisposable
         evidence.Suggestion.Should().BeNull();
     }
 
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    public async Task IndividualFault_PreservesRowAndRedactedDetailInEveryOutput(
+        bool continueOnError, bool hasDetail)
+    {
+        var records = Records(3);
+        var missingId = records[1].Id;
+        var message = $"Entity '{Entity}' With Id = {missingId} Does Not Exist. Password=fixture-value;";
+        var fault = new OrganizationServiceFault
+        {
+            ErrorCode = ObjectDoesNotExist,
+            Message = hasDetail ? message : " "
+        };
+        var reason = new FaultReason(hasDetail ? "Generic service failure" : message);
+        var fake = new FakeBulkDataverse
+        {
+            OtherRequests = _ => new UpdateResponse(),
+            BeforeAnswer = (request, _) => request is UpdateRequest update && update.Target.Id == missingId
+                ? throw new FaultException<OrganizationServiceFault>(fault, reason)
+                : Task.CompletedTask
+        };
+
+        var (result, lines, summary, report) = await ImportAsync(
+            fake, records, ImportMode.Update, useBulkApis: false, continueOnError: continueOnError);
+
+        fake.Requests.OfType<UpdateRequest>().Select(r => r.Target.Id)
+            .Should().Equal(records.Take(continueOnError ? 3 : 2).Select(r => r.Id));
+        result.Success.Should().BeFalse();
+        var error = result.Errors.Should().ContainSingle().Which;
+        error.RecordId.Should().Be(missingId);
+        error.RecordIndex.Should().Be(1);
+        error.EntityLogicalName.Should().Be(Entity);
+        error.ErrorCode.Should().Be(ObjectDoesNotExist);
+        error.Message.Should().Contain("Does Not Exist").And.NotContain("fixture-value");
+        using var json = JsonDocument.Parse(File.ReadAllText(Path.Combine(_tempDir, "report.json")));
+        foreach (var row in new[] { lines.Single(), json.RootElement.GetProperty("errors").EnumerateArray().Single() })
+        {
+            row.GetProperty("operation").GetString().Should().Be("Update");
+            row.GetProperty("recordId").GetGuid().Should().Be(missingId);
+            row.GetProperty("recordIndex").GetInt32().Should().Be(1);
+            row.GetProperty("errorCode").GetInt32().Should().Be(ObjectDoesNotExist);
+            row.GetProperty("message").GetString().Should().Be(error.Message);
+            row.GetProperty("pattern").GetString().Should().Be("MISSING_RECORD");
+        }
+        summary.Should().Equal(new Dictionary<string, int> { ["MISSING_RECORD"] = 1 });
+        report.Should().BeEquivalentTo(summary);
+    }
+
+    [Fact]
+    public async Task IndividualFault_ImpersonationPreservesEntityIndexOnStop()
+    {
+        var records = Records(4);
+        var owner = Guid.NewGuid();
+        records[1]["ownerid"] = new EntityReference("systemuser", owner);
+        var missingId = records[2].Id;
+        var fake = new FakeBulkDataverse
+        {
+            OtherRequests = _ => new UpdateResponse(),
+            BeforeAnswer = (request, _) => request is UpdateRequest update && update.Target.Id == missingId
+                ? throw NotFoundFault($"contact With Id = {missingId} Does Not Exist")
+                : Task.CompletedTask
+        };
+        var options = new ImportOptions
+        {
+            Mode = ImportMode.Update,
+            RespectDisablePluginsSetting = false,
+            ContinueOnError = false,
+            UseBulkApis = false,
+            ImpersonateOwners = true,
+            UserMappings = new UserMappingCollection
+            {
+                Mappings = new Dictionary<Guid, PPDS.Migration.Models.UserMapping>
+                {
+                    [owner] = new() { SourceUserId = owner, TargetUserId = Guid.NewGuid() }
+                }
+            }
+        };
+
+        var result = await CreateImporter(fake).ImportAsync(Data(records), Plan(), options);
+
+        var error = result.Errors.Should().ContainSingle().Which;
+        error.RecordId.Should().Be(missingId);
+        error.RecordIndex.Should().Be(2, "the failing row is at index 1 of the unowned group but index 2 of the input");
+        fake.Requests.OfType<UpdateRequest>().Select(r => r.Target.Id).Should().Equal(records[0].Id, missingId);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task IndividualFault_OtherInputIdIsNotASiblingInAnIndividualRequest(bool continueOnError)
+    {
+        var records = Records(2);
+        var fake = new FakeBulkDataverse
+        {
+            OtherRequests = _ => new UpdateResponse(),
+            BeforeAnswer = (request, _) => request is UpdateRequest update && update.Target.Id == records[0].Id
+                ? throw NotFoundFault($"contact With Id = {records[1].Id} Does Not Exist")
+                : Task.CompletedTask
+        };
+
+        var (_, lines, _, _) = await ImportAsync(
+            fake, records, ImportMode.Update, useBulkApis: false, continueOnError: continueOnError);
+
+        lines.Single().GetProperty("pattern").GetString().Should().Be("MISSING_REFERENCE");
+    }
+
+    [Fact]
+    public async Task IndividualFault_CancellationIsNotReportedAsAWriteFailure()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var fake = new FakeBulkDataverse
+        {
+            BeforeAnswer = (_, _) =>
+            {
+                cancellation.Cancel();
+                throw new OperationCanceledException(cancellation.Token);
+            }
+        };
+        var errors = new List<MigrationError>();
+        var options = new ImportOptions
+        {
+            RespectDisablePluginsSetting = false,
+            Mode = ImportMode.Update,
+            ContinueOnError = false,
+            UseBulkApis = false,
+            ErrorCallback = errors.Add
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => CreateImporter(fake)
+            .ImportAsync(Data(Records(2)), Plan(), options, cancellationToken: cancellation.Token));
+
+        errors.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("account")]
+    public async Task UpdateFault_RequiresSameRequestAndTableEvidenceForSibling(string? referencedTable)
+    {
+        var records = Records(3);
+        var missingId = records[1].Id;
+        if (referencedTable != null)
+            records[2]["parentcustomerid"] = new EntityReference(referencedTable, missingId);
+
+        var fake = new FakeBulkDataverse
+        {
+            BeforeAnswer = FailUpdatesContaining(missingId, $"contact With Id = {missingId} Does Not Exist")
+        };
+
+        var (_, lines, summary, report) = await ImportAsync(fake, records, ImportMode.Update);
+
+        var row = lines.Single(e => e.GetProperty("recordId").GetGuid() == records[2].Id);
+        row.GetProperty("pattern").GetString().Should().Be("MISSING_REFERENCE");
+        summary.Should().NotContainKey("MISSING_RECORD_IN_BATCH");
+        report.Should().BeEquivalentTo(summary);
+    }
+
+    [Theory]
+    [InlineData(0)] // probe
+    [InlineData(1)] // first full batch
+    public async Task UpdateFault_NamingALaterBatch_DoesNotImplicateASibling(int failingIndex)
+    {
+        var records = Records(102);
+        var laterId = records[101].Id;
+        records[failingIndex]["parentcustomerid"] = new EntityReference(Entity, laterId);
+        var fake = new FakeBulkDataverse
+        {
+            BeforeAnswer = FailUpdatesContaining(records[failingIndex].Id, $"contact With Id = {laterId} Does Not Exist")
+        };
+
+        var (result, lines, summary, report) = await ImportAsync(fake, records, ImportMode.Update);
+
+        result.Errors.Should().NotBeEmpty().And.NotContain(e => e.RecordId == laterId);
+        lines.Should().OnlyContain(row => row.GetProperty("pattern").GetString() == "MISSING_REFERENCE");
+        summary.Should().NotContainKey("MISSING_RECORD_IN_BATCH");
+        report.Should().BeEquivalentTo(summary);
+    }
+
+    [Fact]
+    public async Task UpdateFault_AnotherOwnerIsNotASibling()
+    {
+        var records = Records(2);
+        var owner = Guid.NewGuid();
+        records[1]["ownerid"] = new EntityReference("systemuser", owner);
+        records[0]["parentcustomerid"] = new EntityReference(Entity, records[1].Id);
+        var fake = new FakeBulkDataverse
+        {
+            BeforeAnswer = FailUpdatesContaining(records[0].Id, $"contact With Id = {records[1].Id} Does Not Exist")
+        };
+        var options = new ImportOptions
+        {
+            Mode = ImportMode.Update,
+            RespectDisablePluginsSetting = false,
+            ContinueOnError = true,
+            ImpersonateOwners = true,
+            UserMappings = new UserMappingCollection
+            {
+                Mappings = new Dictionary<Guid, PPDS.Migration.Models.UserMapping>
+                {
+                    [owner] = new() { SourceUserId = owner, TargetUserId = Guid.NewGuid() }
+                }
+            }
+        };
+
+        var result = await CreateImporter(fake).ImportAsync(Data(records), Plan(), options);
+
+        var error = result.Errors.Should().ContainSingle().Which;
+        ErrorReportWriter.ClassifyError(error).Should().Be("MISSING_REFERENCE");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task IndividualFault_SdkTimeoutWithoutCallerCancellation_IsReported(bool continueOnError)
+    {
+        var records = Records(2);
+        var fake = new FakeBulkDataverse
+        {
+            OtherRequests = _ => new UpdateResponse(),
+            BeforeAnswer = (request, _) => request is UpdateRequest update && update.Target.Id == records[0].Id
+                ? throw new TaskCanceledException("SDK request timed out")
+                : Task.CompletedTask
+        };
+
+        var (result, lines, _, _) = await ImportAsync(
+            fake, records, ImportMode.Update, useBulkApis: false, continueOnError: continueOnError);
+
+        result.Errors.Should().ContainSingle().Which.RecordId.Should().Be(records[0].Id);
+        lines.Single().GetProperty("message").GetString().Should().Contain("timed out");
+        fake.Requests.OfType<UpdateRequest>().Should().HaveCount(continueOnError ? 2 : 1);
+    }
+
+    [Fact]
+    public async Task IndividualFault_ConsoleOnStopSharesDiagnosisWithoutCompletionCounts()
+    {
+        var records = Records(2);
+        var fake = new FakeBulkDataverse
+        {
+            BeforeAnswer = (_, _) => throw NotFoundFault(
+                $"contact With Id = {records[0].Id} Does Not Exist. Password=fixture-value;")
+        };
+        var options = new ImportOptions
+        {
+            Mode = ImportMode.Update,
+            ContinueOnError = false,
+            UseBulkApis = false,
+            RespectDisablePluginsSetting = false
+        };
+        var original = Console.Error;
+        using var captured = new StringWriter();
+        try
+        {
+            Console.SetError(captured);
+            var result = await CreateImporter(fake).ImportAsync(
+                Data(records), Plan(), options, new ConsoleProgressReporter { OperationName = "Import" });
+            ErrorReportWriter.ClassifyError(result.Errors.Single()).Should().Be("MISSING_RECORD");
+        }
+        finally
+        {
+            Console.SetError(original);
+        }
+
+        var output = captured.ToString();
+        output.Should().Contain("Record to update does not exist").And.Contain("Verify the target ID");
+        output.Should().NotContain("fixture-value").And.NotContain("completed with errors").And.NotContain("record(s) in");
+    }
+
     [Fact]
     public async Task ErrorWriters_TheExamplesOf2058_GetTheirPatternOrNone()
     {
@@ -238,7 +510,7 @@ public class ImportErrorPatternTests : IDisposable
     }
 
     private async Task<(ImportResult Result, List<JsonElement> ErrorLines, Dictionary<string, int> SummaryPatterns, Dictionary<string, int> ReportPatterns)>
-        ImportAsync(FakeBulkDataverse fake, List<Entity> records, ImportMode mode, bool useBulkApis = true)
+        ImportAsync(FakeBulkDataverse fake, List<Entity> records, ImportMode mode, bool useBulkApis = true, bool continueOnError = true)
     {
         var basePath = Path.Combine(_tempDir, "import");
         var importer = CreateImporter(fake);
@@ -251,7 +523,7 @@ public class ImportErrorPatternTests : IDisposable
                 RespectDisablePluginsSetting = false,
                 Mode = mode,
                 UseBulkApis = useBulkApis,
-                ContinueOnError = true,
+                ContinueOnError = continueOnError,
                 ErrorCallback = output.LogError
             };
 

@@ -6,6 +6,7 @@ using Xunit;
 
 namespace PPDS.Migration.Tests.Progress;
 
+[Collection("Migration console output")]
 public class ConsoleProgressReporterTests : IDisposable
 {
     private readonly TextWriter _originalStdErr;
@@ -273,7 +274,7 @@ public class ConsoleProgressReporterTests : IDisposable
 
         var output = GetOutput();
         output.Should().Contain("Referenced parent record does not exist");
-        output.Should().Contain("Lookup fields: parentaccountid");
+        output.Should().Contain("Candidate lookup fields: parentaccountid");
     }
 
     [Fact]
@@ -315,6 +316,27 @@ public class ConsoleProgressReporterTests : IDisposable
         var output = GetOutput();
         output.Should().Contain("parentaccountid");
         output.Should().Contain("primarycontactid");
+    }
+
+    [Fact]
+    public void Complete_MixedFaults_OnlyNamesCandidateFieldsFromTheDisplayedPattern()
+    {
+        var errors = Enumerable.Range(0, 4).Select(_ => new MigrationError
+        {
+            ErrorCode = unchecked((int)0x80040217),
+            Message = $"account With Id = {Guid.NewGuid()} Does Not Exist",
+            Diagnostics = new[] { new BatchFailureDiagnostic { FieldName = "parentaccountid" } }
+        }).Append(new MigrationError
+        {
+            ErrorCode = unchecked((int)0x80040220),
+            Message = "Access denied",
+            Diagnostics = new[] { new BatchFailureDiagnostic { FieldName = "ownerid" } }
+        });
+
+        var output = CompleteWithErrors(errors);
+
+        output.Should().NotContain("ownerid");
+        output.Should().Contain("Candidate lookup fields: parentaccountid");
     }
 
     [Fact]
@@ -366,7 +388,7 @@ public class ConsoleProgressReporterTests : IDisposable
     }
 
     [Fact]
-    public void Complete_PrivilegeErrorNamingADuplicateRulePrivilege_SuggestsSecurityRoles()
+    public void Complete_PrivilegeErrorNamingADuplicateRulePrivilege_IdentifiesCallerAndPrivilege()
     {
         var output = CompleteWithErrors(Enumerable.Range(0, 3).Select(_ => new MigrationError
         {
@@ -376,9 +398,24 @@ public class ConsoleProgressReporterTests : IDisposable
         }));
 
         output.Should().Contain("Insufficient permissions");
-        output.Should().Contain("security role");
+        output.Should().Contain("effective caller").And.Contain("prvReadDuplicateRule");
+        output.Should().NotContain("System Administrator").And.NotContain("service principal").And.NotContain("create/update");
         output.Should().NotContain("duplicate detected");
         output.Should().NotContain("--mode Update");
+    }
+
+    [Theory]
+    [InlineData("SecLib::CheckPrivilege failed. PrivilegeName: prvReadContact", "prvReadContact")]
+    [InlineData("Accès refusé.", "reported operation")]
+    public void Complete_ReadOrUnspecifiedPrivilege_DoesNotAssumeAnIdentity(string message, string expected)
+    {
+        var output = CompleteWithErrors(new[]
+        {
+            new MigrationError { ErrorCode = unchecked((int)0x80040220), Message = message }
+        });
+
+        output.Should().Contain("effective caller").And.Contain(expected);
+        output.Should().NotContain("System Administrator").And.NotContain("service principal").And.NotContain("create/update");
     }
 
     [Theory]

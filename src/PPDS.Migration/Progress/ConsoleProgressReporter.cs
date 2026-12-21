@@ -274,7 +274,6 @@ namespace PPDS.Migration.Progress
             {
                 // Detect patterns in errors for actionable suggestions
                 var patterns = DetectErrorPatterns(result.Errors);
-                var suggestions = GetActionableSuggestions(patterns);
 
                 Console.Error.WriteLine();
                 Console.ForegroundColor = ConsoleColor.Red;
@@ -291,10 +290,10 @@ namespace PPDS.Migration.Progress
                         // Keep available field diagnostics without guessing the relationship type.
                         if (topPattern.Key is "MISSING_PARENT" or "MISSING_REFERENCE")
                         {
-                            var fieldNames = ExtractDiagnosticFieldNames(result.Errors);
+                            var fieldNames = ExtractDiagnosticFieldNames(result.Errors, topPattern.Key);
                             if (fieldNames.Count > 0)
                             {
-                                Console.Error.WriteLine($"  Lookup fields: {string.Join(", ", fieldNames)}");
+                                Console.Error.WriteLine($"  Candidate lookup fields: {string.Join(", ", fieldNames)}");
                             }
                         }
                     }
@@ -331,18 +330,7 @@ namespace PPDS.Migration.Progress
                 }
                 Console.ResetColor();
 
-                // Show actionable suggestions
-                if (suggestions.Count > 0)
-                {
-                    Console.Error.WriteLine();
-                    Console.ForegroundColor = ConsoleColor.Cyan;
-                    Console.Error.WriteLine("Suggested fixes:");
-                    foreach (var suggestion in suggestions.Take(MaxSuggestionsToDisplay))
-                    {
-                        Console.Error.WriteLine($"  -> {suggestion}");
-                    }
-                    Console.ResetColor();
-                }
+                WriteSuggestions(patterns.Keys, result.Errors);
             }
 
             // Show API call statistics if available
@@ -397,7 +385,7 @@ namespace PPDS.Migration.Progress
             "MISSING_RECORD" => "Record to update does not exist in target environment",
             "MISSING_RECORD_IN_BATCH" => "The update error names another input record. Verify each outcome separately",
             "DUPLICATE_RECORD" => "Record already exists (duplicate detected)",
-            "PERMISSION_DENIED" => "Insufficient permissions to create/update records",
+            "PERMISSION_DENIED" => "Insufficient permissions for the reported operation",
             "REQUIRED_FIELD" => "Required field is missing or null",
             "POOL_EXHAUSTION" => "No connection was available from the connection pool",
             "BULK_NOT_SUPPORTED" => "The table does not support bulk operations",
@@ -405,14 +393,31 @@ namespace PPDS.Migration.Progress
             _ => "Unknown error pattern"
         };
 
+        private static void WriteSuggestions(IEnumerable<string> patterns, IReadOnlyList<MigrationError> errors)
+        {
+            var suggestions = GetActionableSuggestions(patterns, errors);
+            if (suggestions.Count == 0)
+                return;
+
+            Console.Error.WriteLine();
+            Console.ForegroundColor = ConsoleColor.Cyan;
+            Console.Error.WriteLine("Suggested fixes:");
+            foreach (var suggestion in suggestions.Take(MaxSuggestionsToDisplay))
+            {
+                Console.Error.WriteLine($"  -> {suggestion}");
+            }
+            Console.ResetColor();
+        }
+
         /// <summary>
         /// Gets actionable suggestions based on detected error patterns.
         /// </summary>
-        private static List<string> GetActionableSuggestions(Dictionary<string, int> patterns)
+        private static List<string> GetActionableSuggestions(
+            IEnumerable<string> patterns, IReadOnlyList<MigrationError> errors)
         {
             var suggestions = new List<string>();
 
-            foreach (var pattern in patterns.Keys)
+            foreach (var pattern in patterns)
             {
                 switch (pattern)
                 {
@@ -447,8 +452,15 @@ namespace PPDS.Migration.Progress
                         break;
 
                     case "PERMISSION_DENIED":
-                        suggestions.Add("Verify the service principal has sufficient privileges in the target environment");
-                        suggestions.Add("Check System Administrator or appropriate security role assignment");
+                        var privileges = errors
+                            .Where(e => ImportErrorClassifier.Classify(e) == ImportErrorClassifier.PermissionDenied)
+                            .Select(e => ImportErrorClassifier.NamedPrivilege(e.Message))
+                            .Where(name => !string.IsNullOrEmpty(name))
+                            .Distinct(StringComparer.OrdinalIgnoreCase);
+                        var named = string.Join(", ", privileges);
+                        suggestions.Add(named.Length == 0
+                            ? "Check the effective caller's access for the reported operation in the target environment"
+                            : $"Check the effective caller's privileges in the target environment ({named})");
                         break;
 
                     case "REQUIRED_FIELD":
@@ -465,10 +477,10 @@ namespace PPDS.Migration.Progress
         /// <summary>
         /// Extracts unique field names from error diagnostics.
         /// </summary>
-        private static List<string> ExtractDiagnosticFieldNames(IReadOnlyList<MigrationError> errors)
+        private static List<string> ExtractDiagnosticFieldNames(IReadOnlyList<MigrationError> errors, string pattern)
         {
             return errors
-                .Where(e => e.Diagnostics != null)
+                .Where(e => e.Diagnostics != null && ImportErrorClassifier.Classify(e) == pattern)
                 .SelectMany(e => e.Diagnostics!)
                 .Where(d => !string.IsNullOrEmpty(d.FieldName))
                 .Select(d => d.FieldName)
@@ -488,6 +500,15 @@ namespace PPDS.Migration.Progress
                 Console.Error.WriteLine($"Context: {context}");
             }
             Console.ResetColor();
+            if (exception is ImportFailureException failure)
+            {
+                var pattern = ImportErrorClassifier.Classify(failure.Error);
+                if (pattern.Length > 0)
+                {
+                    Console.Error.WriteLine($"Error Pattern: {GetPatternDescription(pattern)}");
+                    WriteSuggestions(new[] { pattern }, new[] { failure.Error });
+                }
+            }
         }
 
         /// <inheritdoc />

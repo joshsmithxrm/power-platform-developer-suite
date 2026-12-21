@@ -57,6 +57,13 @@ namespace PPDS.Migration.Progress
             @"\bis missing prv\w+ privilege\b|\bSecLib::\w+ failed\b",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+        private static readonly Regex PrivilegeNameRegex = new(
+            @"\b(?:is missing\s+|PrivilegeName:\s*)(?<privilege>prv[a-z0-9_]+)\b",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        internal static string NamedPrivilege(string? message) =>
+            PrivilegeNameRegex.Match(message ?? string.Empty).Groups["privilege"].Value;
+
         // "A record with these values already exists", "A record that has the attribute values ... already exists",
         // "Cannot insert duplicate key", "... a duplicate of the current record already exists".
         private static readonly Regex DuplicateRegex = new(
@@ -130,14 +137,15 @@ namespace PPDS.Migration.Progress
         /// standard table one missing record fails its whole batch with that one message), otherwise null.
         /// Applies to a "Does Not Exist" error naming the written table, with the ObjectDoesNotExist code or no
         /// Dataverse code. Dataverse gives a missing lookup target the same text, so only the importer, which
-        /// knows the operation and the records sent, can tell the two apart.
+        /// knows the operation and the failed request, can tell the two apart. The optional set
+        /// contains only IDs confirmed by same-request diagnostics for this table.
         /// </summary>
         internal static string? MissingRecordPatternFor(
             int? errorCode,
             string? message,
             string entityLogicalName,
             Guid? recordId,
-            ISet<Guid> recordIdsSent)
+            ISet<Guid>? confirmedSiblingIds)
         {
             if (errorCode != ObjectDoesNotExistCode && IsDataverseFaultCode(errorCode))
                 return null;
@@ -148,12 +156,15 @@ namespace PPDS.Migration.Progress
             if (!string.Equals(table, entityLogicalName, StringComparison.OrdinalIgnoreCase))
                 return null;
 
-            if (recordId.HasValue && recordIdsSent.Contains(recordId.Value) && ids.Contains(recordId.Value))
+            if (recordId.HasValue && ids.Contains(recordId.Value))
                 return MissingRecord;
+
+            if (confirmedSiblingIds == null)
+                return null;
 
             foreach (var id in ids)
             {
-                if (recordIdsSent.Contains(id))
+                if (confirmedSiblingIds.Contains(id))
                     return MissingRecordInBatch;
             }
 
@@ -175,14 +186,16 @@ namespace PPDS.Migration.Progress
             // Without a code, conflicting fault phrases do not justify a specific repair.
             var permission = PermissionRegex.IsMatch(message);
             var duplicate = DuplicateRegex.IsMatch(message);
-            if ((permission && duplicate) || ((permission || duplicate) && DoesNotExistRegex.IsMatch(message)))
+            if (permission && duplicate)
                 return string.Empty;
 
-            if (permission)
-                return PermissionDenied;
+            if (permission || duplicate)
+            {
+                if (DoesNotExistRegex.IsMatch(message))
+                    return string.Empty;
 
-            if (duplicate)
-                return DuplicateRecord;
+                return permission ? PermissionDenied : DuplicateRecord;
+            }
 
             var doesNotExist = ClassifyDoesNotExist(message);
             if (doesNotExist.Length > 0)
