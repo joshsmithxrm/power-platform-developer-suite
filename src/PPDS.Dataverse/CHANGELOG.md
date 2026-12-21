@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Bulk create, update and upsert now report dispatched writes that time out or lose the response as `BulkOperationError.IsUnconfirmed`. `TotalCount` includes those attempts, `IsSuccess` is false, and `FailureCount` includes them so count-based consumers can detect an unsuccessful operation. This count does not prove that a write was rejected. Check the target before resubmitting. The new JSON marker is omitted when false (#2058).
+- Bulk create, update and upsert now report dispatched writes that time out or lose the response as `BulkOperationError.IsUnconfirmed`. `TotalCount` includes those attempts, `IsSuccess` is false, and `FailureCount` includes them so count-based consumers can detect an unsuccessful operation. This count does not prove that a write was rejected. A dispatched entity write that times out is no longer retried based on its inner network exception. Check the target before resubmitting. The new JSON marker is omitted when false (#2058).
 
 ## [1.5.0] - Unreleased
 

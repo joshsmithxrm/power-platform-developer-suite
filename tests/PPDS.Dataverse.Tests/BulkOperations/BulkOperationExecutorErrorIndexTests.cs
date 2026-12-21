@@ -2,6 +2,8 @@ using System.Net.Http;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using Moq;
+using PPDS.Dataverse.Client;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Tests.Shared;
 using Xunit;
@@ -42,6 +44,46 @@ public class BulkOperationExecutorErrorIndexTests
         }
 
         return data;
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Connection interrupted")]
+    [InlineData("401 Unauthorized")]
+    public async Task DispatchedTimeout_WithInnerTransportException_IsNotResent(string? httpMessage)
+    {
+        Exception inner = httpMessage == null ? new System.Net.Sockets.SocketException() : new HttpRequestException(httpMessage);
+        var fake = new FakeBulkDataverse
+        {
+            BeforeAnswer = (_, attempt) => attempt == 1
+                ? throw new TimeoutException("No response", inner)
+                : Task.CompletedTask
+        };
+
+        var result = await fake.CreateExecutor().UpdateMultipleAsync(Entity, Records(2));
+
+        fake.Requests.Should().ContainSingle();
+        result.IsSuccess.Should().BeFalse();
+        result.FailureCount.Should().Be(2);
+        result.Errors.Should().OnlyContain(error => error.IsUnconfirmed);
+    }
+
+    [Fact]
+    public async Task TimeoutBeforeDispatch_WithInnerTransportException_KeepsConnectionRetry()
+    {
+        var fake = new FakeBulkDataverse();
+        var client = await fake.Pool.Object.GetClientAsync();
+        fake.Pool.SetupSequence(pool => pool.GetClientAsync(
+                It.IsAny<DataverseClientOptions>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(client) // pool information
+            .ThrowsAsync(new TimeoutException("Acquiring client", new HttpRequestException()))
+            .ReturnsAsync(client);
+
+        var result = await fake.CreateExecutor().UpdateMultipleAsync(Entity, Records(2));
+
+        fake.Requests.Should().ContainSingle();
+        result.SuccessCount.Should().Be(2);
+        result.IsSuccess.Should().BeTrue();
     }
 
     [Theory]

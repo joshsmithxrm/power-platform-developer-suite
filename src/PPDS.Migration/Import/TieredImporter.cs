@@ -1077,7 +1077,7 @@ namespace PPDS.Migration.Import
                         async (_, recs) => await ExecuteIndividualOperationsAsync(entityName, recs.ToList(), effectiveMode, options, result, null, cancellationToken).ConfigureAwait(false),
                         progressAdapter,
                         cancellationToken,
-                        probe => PreserveProbe(result, effectiveMode, probe)).ConfigureAwait(false);
+                        partial => PreservePartial(result, effectiveMode, partial)).ConfigureAwait(false);
                 }
 
                 // Emit warning if bulk fallback occurred during this call (not previously known)
@@ -1138,16 +1138,28 @@ namespace PPDS.Migration.Import
         private static int ConfirmedFailures(BulkOperationResult result) =>
             result.FailureCount - result.Errors.Count(error => error.IsUnconfirmed);
 
-        private static void PreserveProbe(
-            EntityImportResult result, ImportMode mode, BulkOperationResult probe, int inputIndex = 0)
+        private static void PreservePartial(
+            EntityImportResult result, ImportMode mode, BulkOperationResult completed, IReadOnlyList<int>? indices = null)
         {
-            result.RecordCount += probe.TotalCount;
-            result.SuccessCount += probe.SuccessCount;
-            result.FailureCount += ConfirmedFailures(probe);
-            if (probe.Errors.Count > 0)
+            result.RecordCount += completed.TotalCount;
+            result.SuccessCount += completed.SuccessCount;
+            result.FailureCount += ConfirmedFailures(completed);
+            if (completed.CreatedCount is int created) result.CreatedCount = (result.CreatedCount ?? 0) + created;
+            if (completed.UpdatedCount is int updated) result.UpdatedCount = (result.UpdatedCount ?? 0) + updated;
+
+            if (completed.Errors.Count > 0)
             {
-                var errors = WriteErrors(result.EntityLogicalName, mode, probe.Errors);
-                foreach (var error in errors) error.RecordIndex = inputIndex;
+                var errors = WriteErrors(result.EntityLogicalName, mode, completed.Errors);
+                if (indices != null)
+                {
+                    foreach (var error in errors)
+                    {
+                        if (error.RecordIndex is int index && index >= 0 && index < indices.Count)
+                        {
+                            error.RecordIndex = indices[index];
+                        }
+                    }
+                }
                 result.Errors = result.Errors.Concat(errors).ToArray();
             }
         }
@@ -1375,7 +1387,7 @@ namespace PPDS.Migration.Import
                             entityName, recs.ToList(), effectiveMode, options, result, clientOptions, cancellationToken, indices).ConfigureAwait(false),
                         progress,
                         cancellationToken,
-                        probe => PreserveProbe(result, effectiveMode, probe, indices[0])).ConfigureAwait(false);
+                        partial => PreservePartial(result, effectiveMode, partial, indices)).ConfigureAwait(false);
                 }
                 else
                 {

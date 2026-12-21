@@ -93,7 +93,7 @@ namespace PPDS.Migration.Import
             Func<string, IReadOnlyList<Entity>, Task<BulkOperationResult>> fallbackExecutor,
             IProgress<ProgressSnapshot>? progress,
             CancellationToken cancellationToken,
-            Action<BulkOperationResult>? preserveProbe)
+            Action<BulkOperationResult>? preservePartial)
         {
             if (records == null || records.Count == 0)
             {
@@ -130,16 +130,20 @@ namespace PPDS.Migration.Import
             if (records.Count > 1)
             {
                 var remainingRecords = records.Skip(1).ToList();
+                var capture = preservePartial == null ? null : new BatchProgress(progress);
                 BulkOperationResult remainingResult;
                 try
                 {
                     remainingResult = await ExecuteBulkOperationAsync(
-                        entityName, remainingRecords, operationType, options, clientOptions, progress, cancellationToken).ConfigureAwait(false);
+                        entityName, remainingRecords, operationType, options, clientOptions, capture ?? progress, cancellationToken).ConfigureAwait(false);
                 }
                 catch
                 {
-                    // A probe is a real write. Retain its outcome if no merged result will reach the importer.
-                    preserveProbe?.Invoke(probeResult);
+                    // Preserve all completed parts without counting an unstarted batch or losing
+                    // the probe offset. The original exception remains the reason the import stops.
+                    preservePartial?.Invoke(capture?.Completed is { } completed
+                        ? MergeBulkResults(probeResult, completed)
+                        : probeResult);
                     throw;
                 }
 
@@ -149,6 +153,17 @@ namespace PPDS.Migration.Import
 
             // Only had 1 record, probe was the entire batch
             return probeResult;
+        }
+
+        // The executor publishes a partial result synchronously only if a batch sequence throws.
+        // Ordinary progress and successful return values continue along their existing paths.
+        private sealed class BatchProgress(IProgress<ProgressSnapshot>? progress)
+            : IProgress<ProgressSnapshot>, IProgress<BulkOperationResult>
+        {
+            public BulkOperationResult? Completed { get; private set; }
+
+            public void Report(ProgressSnapshot value) => progress?.Report(value);
+            public void Report(BulkOperationResult value) => Completed = value;
         }
 
         /// <summary>

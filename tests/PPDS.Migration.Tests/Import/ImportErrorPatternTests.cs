@@ -1020,6 +1020,61 @@ public class ImportErrorPatternTests : IDisposable
         fake.Requests.Should().ContainSingle();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LaterAcquisitionFailure_RetainsCompletedBatchesAndUnconfirmedRetryVeto(bool parallel)
+    {
+        // Probe + four equal batches. The final acquisition fails before any request is sent.
+        // Duplicate the first ID of each batch so the uncertain result vetoes that key even
+        // when a different batch has a definite fault for it. Parallel order is immaterial.
+        var records = Records(401);
+        var repeated = Guid.NewGuid();
+        for (var i = 1; i < records.Count; i += 100) records[i].Id = repeated;
+        var fake = new FakeBulkDataverse(parallelism: parallel ? 2 : 1);
+        var client = await fake.Pool.Object.GetClientAsync();
+        var acquisitions = 0;
+        fake.Pool.Setup(pool => pool.GetClientAsync(
+                It.IsAny<DataverseClientOptions>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => Interlocked.Increment(ref acquisitions) <= 6
+                ? client  // two pool-info calls, probe, three batches
+                : throw new HttpRequestException("Cannot acquire another client"));
+        fake.BeforeAnswer = (_, attempt) => attempt switch
+        {
+            3 => throw new TimeoutException("Response lost"),
+            4 => throw NotFoundFault("Missing target"),
+            _ => Task.CompletedTask
+        };
+
+        var (result, lines, _, _) = await ImportAsync(fake, records, ImportMode.Update);
+
+        result.Success.Should().BeFalse();
+        fake.Requests.OfType<UpdateMultipleRequest>().Should().HaveCount(4);
+        result.RecordsImported.Should().Be(101);
+        var entity = result.EntityResults.Should().ContainSingle().Which;
+        entity.RecordCount.Should().Be(301);
+        entity.SuccessCount.Should().Be(101);
+        entity.FailureCount.Should().Be(100);
+        result.Errors.Where(error => error.RecordId == null).Should().ContainSingle()
+            .Which.Message.Should().Contain("Connection failure after 3 attempts");
+        entity.Errors.Should().HaveCount(200);
+        entity.Errors.Count(error => error.IsUnconfirmed).Should().Be(100);
+        entity.Errors.Should().OnlyContain(error => error.RecordIndex.HasValue
+            && records[error.RecordIndex.Value].Id == error.RecordId);
+        lines.Should().HaveCount(201);
+        using var summary = JsonDocument.Parse(File.ReadAllText(Path.Combine(_tempDir, "import.summary.json")));
+        summary.RootElement.GetProperty("recordsImported").GetInt32().Should().Be(101);
+        summary.RootElement.GetProperty("recordsFailed").GetInt32().Should().Be(100);
+        summary.RootElement.GetProperty("recordsUnconfirmed").GetInt32().Should().Be(100);
+        using var report = JsonDocument.Parse(File.ReadAllText(Path.Combine(_tempDir, "report.json")));
+        report.RootElement.GetProperty("summary").GetProperty("totalRecords").GetInt32().Should().Be(301);
+        var retry = report.RootElement.GetProperty("retryManifest").GetProperty("failedRecordsByEntity")
+            .GetProperty(Entity).EnumerateArray().Select(row => row.GetGuid()).ToArray();
+        retry.Should().HaveCount(99).And.NotContain(repeated);
+        retry.Should().BeEquivalentTo(entity.Errors.Where(e => !e.IsUnconfirmed && e.RecordId != repeated)
+            .Select(e => e.RecordId!.Value));
+    }
+
     private static MigrationData MultiEntityData(params IReadOnlyList<Entity>[] groups) => new()
     {
         Schema = new MigrationSchema
