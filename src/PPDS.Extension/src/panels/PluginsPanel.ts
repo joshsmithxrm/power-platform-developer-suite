@@ -10,6 +10,7 @@ import { getEnvironmentPickerHtml } from './environmentPicker.js';
 import type {
     PluginsPanelWebviewToHost,
     PluginsPanelHostToWebview,
+    EndpointRead,
     PluginDetailTarget,
     PluginTreeData,
     PluginTreeNode,
@@ -772,7 +773,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
         const { entityType, id, fields } = message;
         const sameEnvironment = this.captureEnvironment();
         // The webview dropped the endpoint's record when it posted the edit, and reads it again on this.
-        const endpointRead = () => isServiceEndpointEntityType(entityType)
+        const endpointRead = (): EndpointRead | undefined => isServiceEndpointEntityType(entityType)
             ? { nodeId: serviceEndpointNodeId(id), seq: this.nextDetailSeq(), retry: sameEnvironment() }
             : undefined;
 
