@@ -652,7 +652,6 @@ namespace PPDS.Migration.Import
                         context.Data.EntityData.TryGetValue(entityName, out var records);
                         if (entitySchema?.ImportMode == ImportMode.Skip || records == null || records.Count == 0)
                         {
-                            context.FinishTable(entityName);
                             PublishResult(new EntityImportResult
                             {
                                 EntityLogicalName = entityName,
@@ -821,7 +820,8 @@ namespace PPDS.Migration.Import
             ImportOptions options,
             IProgressReporter progress)
         {
-            var skippedLinks = warnings.GetWarnings().Count(w => w.Code is ImportWarningCodes.ReferencesNotSent or ImportWarningCodes.RoleMappingSkipped);
+            var unexpectedSkips = warnings.GetWarnings().Count(w => w.Code is ImportWarningCodes.ReferencesNotSent or ImportWarningCodes.RoleMappingSkipped);
+            var skippedLinks = unexpectedSkips + warnings.GetWarnings().Count(w => w.Code == ImportWarningCodes.SourceSkipped);
             var recordsNotAttempted = entityResults.Sum(r => r.NotAttemptedCount);
             var deferredNotAttempted = deferredResult.NotAttemptedCount;
             // Both streams are checked. A report write failure that did not stop the import (for example,
@@ -839,7 +839,7 @@ namespace PPDS.Migration.Import
 
             var result = new ImportResult
             {
-                Success = errors.IsEmpty && !reportIncomplete && skippedLinks == 0 && relationshipResult.FailureCount == 0
+                Success = errors.IsEmpty && !reportIncomplete && unexpectedSkips == 0 && relationshipResult.FailureCount == 0
                     && deferredResult.FailureCount == 0 && entityResults.All(r => r.Success)
                     && recordsNotAttempted == 0 && deferredNotAttempted == 0 && deferredResult.UnconfirmedCount == 0,
                 TiersProcessed = plan.TierCount,
@@ -1004,7 +1004,7 @@ namespace PPDS.Migration.Import
                 RecordsUpdated = deferredResult?.SuccessCount ?? 0,
                 RelationshipsProcessed = relationshipResult?.SuccessCount ?? 0,
                 RelationshipsFailed = relationshipResult?.FailureCount ?? 0,
-                RelationshipsSkipped = warnings.GetWarnings().Count(w => w.Code is ImportWarningCodes.ReferencesNotSent or ImportWarningCodes.RoleMappingSkipped),
+                RelationshipsSkipped = warnings.GetWarnings().Count(w => w.Code is ImportWarningCodes.ReferencesNotSent or ImportWarningCodes.RoleMappingSkipped or ImportWarningCodes.SourceSkipped),
                 UnresolvedLookupFailures = ex is UnresolvedLookupException unresolved
                     ? unresolved.Errors.Count : deferredResult?.Errors.Count(e => !e.IsUnconfirmed) ?? 0,
                 UnresolvedLookupsSkipped = CountUnresolvedLookupsSkipped(warnings),
@@ -1027,8 +1027,10 @@ namespace PPDS.Migration.Import
             // Keep the import failure separate from any failure delivering the report.
             // A throwing ErrorCallback still propagates to the SDK caller.
             // Preserve the original cleanup/observer exception and the primary row's uncertainty count.
+            var immediateStop = ex is ImportFailureException && exceptionError.Pattern == UnresolvedLookupException.ErrorPattern;
             var reported = ex is ImportFailureException || (stoppedDuringWrites && result.RecordsUnconfirmed > 0)
-                ? new ImportFailureException(exceptionError, result.Errors.Count(e => e.IsUnconfirmed))
+                ? new ImportFailureException(exceptionError, result.Errors.Count(e => e.IsUnconfirmed),
+                    immediateStop ? result.StoppedWriteFailureCount : null, immediateStop ? result.RecordsNotAttempted : null)
                 : ex;
             TryNotify(() => progress.Error(reported, "Import failed"));
             // The reporter can break a report stream while being told of the failure.
@@ -1131,7 +1133,7 @@ namespace PPDS.Migration.Import
                 }
                 if (shouldSkip)
                 {
-                    context.WrittenRecords!.Exclude(entityName, source.Id);
+                    context.WrittenRecords!.MarkFiltered(entityName, source.Id);
                     result.SkippedCount++;
                     continue;
                 }
@@ -1221,10 +1223,18 @@ namespace PPDS.Migration.Import
                         teamsNotImported, preparedRecords.Count);
                     preparedRecords.Add(prepared);
                 }
-                catch (UnresolvedLookupException unresolved) when (options.ContinueOnError)
+                catch (ImportFailureException rejection) when (rejection.Error.Pattern == UnresolvedLookupException.ErrorPattern)
                 {
-                    context.WrittenRecords!.Exclude(entityName, source.Id);
-                    result.RejectedBeforeWrite.AddRange(unresolved.Errors);
+                    context.WrittenRecords!.MarkUnconfirmed(entityName, source.Id);
+                    if (!options.ContinueOnError)
+                    {
+                        var error = rejection.Error;
+                        result.PlannedWrites = records.Count - result.SkippedCount - 1;
+                        error.Message += $" Import stopped before sending any {entityName} rows. " +
+                            $"1 rejected, {result.PlannedWrites} not attempted in this table.";
+                        throw new ImportFailureException(error);
+                    }
+                    result.RejectedBeforeWrite.Add(rejection.Error);
                     if (ownerMappingList != null)
                         ownerMappingList.RemoveAt(ownerMappingList.Count - 1);
                 }
@@ -1238,7 +1248,6 @@ namespace PPDS.Migration.Import
 
             if (preparedRecords.Count == 0)
             {
-                context.FinishTable(entityName);
                 return;
             }
 
@@ -1334,10 +1343,10 @@ namespace PPDS.Migration.Import
             {
                 if (written.Contains(entityName, row.Id))
                     idMappings.AddMapping(entityName, row.Id, row.Id);
-                else if (written.IsUnknown(entityName, row.Id) || written.IsExcluded(entityName, row.Id))
+                else if (written.IsUnknown(entityName, row.Id) || written.IsFiltered(entityName, row.Id) ||
+                    written.HasConfirmedOccurrence(entityName, row.Id))
                     result.LaterPhasesSkipped = true;
             }
-            context.FinishTable(entityName);
             foreach (var (id, transition) in pendingStates)
             {
                 if (written.Contains(entityName, id))
@@ -1807,12 +1816,9 @@ namespace PPDS.Migration.Import
                     var mappedRef = RemapUser(er, options);
                     if (mappedRef == null)
                     {
-                        // An immediate reference can precede its target in a parallel tier.
-                        var passThrough = !context.ContainsInputRecord(er.LogicalName, er.Id) ||
-                            context.IsPending(er.LogicalName, er.Id);
                         if (context.TryGetWrittenId(er.LogicalName, er.Id, out var referencedId))
                             mappedRef = new EntityReference(er.LogicalName, referencedId);
-                        else if (passThrough)
+                        else if (!context.WrittenRecords!.HasUnconfirmedAttempt(er.LogicalName, er.Id))
                             mappedRef = new EntityReference(er.LogicalName, er.Id);
                     }
                     if (mappedRef == null)
@@ -1823,12 +1829,12 @@ namespace PPDS.Migration.Import
                         var message = $"Unresolved lookup {record.LogicalName}.{attr.Key} on {record.Id}: " +
                             $"{er.LogicalName}/{er.Id} has no confirmed write in this import.";
                         if (required || !options.SkipUnresolvedLookups)
-                            throw new UnresolvedLookupException(new[] { new MigrationError
+                            throw new ImportFailureException(new MigrationError
                             {
                                 EntityLogicalName = record.LogicalName, RecordId = record.Id,
                                 Phase = MigrationPhase.Importing, Pattern = UnresolvedLookupException.ErrorPattern,
                                 Message = message
-                            } });
+                            });
                         context.Warnings.AddWarning(new ImportWarning
                         {
                             Code = ImportWarningCodes.UnresolvedLookupSkipped, Entity = record.LogicalName,

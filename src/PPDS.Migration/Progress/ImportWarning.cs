@@ -46,6 +46,9 @@ namespace PPDS.Migration.Progress
         /// <summary>Later writes withheld for unconfirmed rows.</summary>
         public const string LaterPhasesSkipped = "LATER_PHASES_SKIPPED";
 
+        /// <summary>The source of an association was filtered or its table was skipped.</summary>
+        public const string SourceSkipped = "LINK_SOURCE_SKIPPED";
+
         /// <summary>A requested association had an unresolved endpoint.</summary>
         public const string ReferencesNotSent = "REFERENCES_NOT_SENT";
 

@@ -517,15 +517,17 @@ public class TieredImporterLaterPhaseTests
         var missing = Guid.NewGuid();
         if (!filtered)
         {
-            data.Schema.Entities = data.Schema.Entities.Append(new EntitySchema { LogicalName = "team", ImportMode = ImportMode.Skip }).ToArray();
+            data.Schema.Entities = data.Schema.Entities.Append(new EntitySchema { LogicalName = "team" }).ToArray();
+            _failing.Add(missing);
             omitted["missingid"] = new EntityReference("team", missing);
         }
         var accepted = new Entity("account", duplicate) { ["name"] = "Accepted" };
         var siblingRows = excludedFirst ? new[] { omitted, accepted } : new[] { accepted, omitted };
+        var referencingDuplicate = new Entity("contact", Guid.NewGuid()) { ["parentcustomerid"] = accepted.ToEntityReference() };
         data.EntityData = new Dictionary<string, IReadOnlyList<Entity>>
         {
             ["account"] = new[] { data.EntityData["account"][0] }.Concat(siblingRows).ToList(),
-            ["contact"] = data.EntityData["contact"],
+            ["contact"] = data.EntityData["contact"].Append(referencingDuplicate).ToList(),
             ["team"] = new[] { new Entity("team", missing) }
         };
         data.RelationshipData["contact"][0].TargetIds = new List<Guid> { duplicate };
@@ -537,13 +539,20 @@ public class TieredImporterLaterPhaseTests
                 MimeType = "text/plain", Data = new byte[] { 1 }
             } }
         };
+        var plan = TwoTiers();
+        if (!filtered)
+            plan.Tiers = new[] { new ImportTier { Entities = new[] { "team" } } }.Concat(plan.Tiers).ToList();
         var result = await CreateImporter(filtered ? new[] { new ExcludeMarkedOccurrence() } : null)
-            .ImportAsync(data, TwoTiers(), new ImportOptions { Mode = ImportMode.Create, ContinueOnError = true });
+            .ImportAsync(data, plan, new ImportOptions { Mode = ImportMode.Create, ContinueOnError = true });
 
         var table = result.EntityResults.Single(e => e.EntityLogicalName == "account");
         table.SuccessCount.Should().Be(2, "both the parent and accepted sibling were created");
         table.SkippedCount.Should().Be(filtered ? 1 : 0);
         table.FailureCount.Should().Be(filtered ? 0 : 1);
+        if (filtered)
+            _creates.Should().Contain(e => e.Id == referencingDuplicate.Id);
+        else
+            result.Errors.Should().ContainSingle(e => e.RecordId == referencingDuplicate.Id && e.Message.Contains("parentcustomerid"));
         WritesTo(duplicate).Should().ContainSingle().Which.What.Should().StartWith("Create");
         result.RelationshipsSkipped.Should().Be(1);
         result.Warnings.Should().Contain(w => w.Entity == "account" && w.Code == ImportWarningCodes.LaterPhasesSkipped);
@@ -625,6 +634,58 @@ public class TieredImporterLaterPhaseTests
     }
 
     [Theory]
+    [InlineData("systemuser")]
+    [InlineData("activitypointer")]
+    public async Task FilteredLookup_SendsSourceId(string table)
+    {
+        var target = new Entity(table, Guid.NewGuid()) { ["fullname"] = "SYSTEM" };
+        var source = new Entity("contact", Guid.NewGuid()) { ["new_lookup"] = target.ToEntityReference() };
+        var data = new MigrationData
+        {
+            Schema = new MigrationSchema { Entities = new[] { new EntitySchema { LogicalName = table }, new EntitySchema { LogicalName = "contact" } } },
+            EntityData = new Dictionary<string, IReadOnlyList<Entity>> { [table] = new[] { target }, ["contact"] = new[] { source } }
+        };
+        var plan = TwoTiers();
+        plan.Tiers[0].Entities = new[] { table };
+        var importer = CreateImporter(new IRecordFilter[] { new SystemUserHandler(), new ActivityPointerHandler() });
+        var result = await importer.ImportAsync(data, plan, new ImportOptions { Mode = ImportMode.Create });
+
+        result.EntityResults.Single(e => e.EntityLogicalName == table).SkippedCount.Should().Be(1);
+        _creates.Should().ContainSingle().Subject.GetAttributeValue<EntityReference>("new_lookup").Id.Should().Be(target.Id);
+        result.Success.Should().BeTrue();
+        result.Warnings.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WithheldRoleLink_ReportsFilteredOrRejectedSource(bool filtered)
+    {
+        var user = new Entity("systemuser", Guid.NewGuid()) { ["fullname"] = filtered ? "SYSTEM" : "User" };
+        if (!filtered) _failing.Add(user.Id);
+        var data = new MigrationData
+        {
+            Schema = new MigrationSchema { Entities = new[] { new EntitySchema { LogicalName = "systemuser" } } },
+            EntityData = new Dictionary<string, IReadOnlyList<Entity>> { ["systemuser"] = new[] { user } },
+            RelationshipData = new Dictionary<string, IReadOnlyList<ManyToManyRelationshipData>>
+            {
+                ["systemuser"] = new[] { new ManyToManyRelationshipData { RelationshipName = "systemuserroles",
+                    SourceEntityName = "systemuser", SourceId = user.Id, TargetEntityName = "role", TargetIds = new List<Guid> { Guid.NewGuid() } } }
+            }
+        };
+        var result = await CreateImporter(new[] { new SystemUserHandler() }).ImportAsync(data,
+            Plan(tables: "systemuser"), new ImportOptions { Mode = ImportMode.Create, ContinueOnError = true });
+
+        result.Success.Should().Be(filtered);
+        result.RelationshipsSkipped.Should().Be(1);
+        result.RelationshipsProcessed.Should().Be(0);
+        result.Warnings.Should().ContainSingle(w => w.Message.Contains(user.Id.ToString()))
+            .Subject.Message.Should().Contain(filtered ? "filtered" : "not confirmed");
+        _existenceQueries.Should().BeEmpty();
+        _writes.Should().NotContain(w => w.What == "Associate");
+    }
+
+    [Theory]
     [InlineData("skipped", false)]
     [InlineData("skipped", true)]
     [InlineData("filtered", false)]
@@ -654,7 +715,14 @@ public class TieredImporterLaterPhaseTests
             Mode = ImportMode.Create, ContinueOnError = true, SkipUnresolvedLookups = skipLookup
         });
 
-        if (skipLookup)
+        if (outcome != "failed")
+        {
+            var sent = _creates.Should().ContainSingle(e => e.Id == contact).Subject;
+            sent.GetAttributeValue<EntityReference>("parentcustomerid").Id.Should().Be(parent);
+            result.Warnings.Should().NotContain(w => w.Code == ImportWarningCodes.UnresolvedLookupSkipped
+                && w.Message.Contains("parentcustomerid"));
+        }
+        else if (skipLookup)
         {
             var sent = _creates.Should().ContainSingle(e => e.Id == contact).Subject;
             sent.Contains("parentcustomerid").Should().BeFalse();
@@ -702,7 +770,8 @@ public class TieredImporterLaterPhaseTests
     [InlineData(true)]
     [InlineData(false)]
     [InlineData(false, true)]
-    public async Task ExternalRole_IsAssociatedOnlyWhenFound(bool exists, bool readFails = false)
+    [InlineData(true, false, true)]
+    public async Task ExternalRole_IsAssociatedOnlyWhenFound(bool exists, bool readFails = false, bool skippedTable = false)
     {
         var role = Guid.NewGuid();
         var source = Guid.NewGuid();
@@ -720,7 +789,12 @@ public class TieredImporterLaterPhaseTests
                 }
             }
         };
-        var result = await CreateImporter().ImportAsync(data, Plan(tables: "account"), new ImportOptions());
+        if (skippedTable)
+        {
+            data.Schema.Entities = data.Schema.Entities.Append(new EntitySchema { LogicalName = "role", ImportMode = ImportMode.Skip }).ToArray();
+            data.EntityData = new Dictionary<string, IReadOnlyList<Entity>>(data.EntityData) { ["role"] = new[] { new Entity("role", role) } };
+        }
+        var result = await CreateImporter().ImportAsync(data, Plan(tables: data.Schema.Entities.Select(e => e.LogicalName).ToArray()), new ImportOptions());
         _existenceQueries.Should().Equal("role");
         var links = _client.Invocations.SelectMany(i => i.Arguments).OfType<AssociateRequest>().ToList();
         if (exists)
@@ -771,9 +845,7 @@ public class TieredImporterLaterPhaseTests
             },
             RelationshipData = new Dictionary<string, IReadOnlyList<ManyToManyRelationshipData>>
             {
-                // Both ways: the skipped table as source, and as the target of another table's association.
-                ["account"] = new[] { new ManyToManyRelationshipData { RelationshipName = "account_contact", SourceEntityName = "account", SourceId = skipped, TargetEntityName = "contact", TargetIds = new List<Guid> { contact } } },
-                ["contact"] = new[] { new ManyToManyRelationshipData { RelationshipName = "contact_account", SourceEntityName = "contact", SourceId = contact, TargetEntityName = "account", TargetIds = new List<Guid> { skipped } } }
+                ["account"] = new[] { new ManyToManyRelationshipData { RelationshipName = "account_contact", SourceEntityName = "account", SourceId = skipped, TargetEntityName = "contact", TargetIds = new List<Guid> { contact } } }
             },
             FileData = new Dictionary<string, IReadOnlyList<FileColumnData>>
             {
@@ -788,9 +860,8 @@ public class TieredImporterLaterPhaseTests
         WritesTo(parent).Should().BeEmpty();
         WritesTo(contact).Should().NotBeEmpty("the other table is imported");
         result.EntityResults.Sum(e => e.SkippedCount).Should().Be(2);
-        result.Success.Should().BeFalse();
-        result.RelationshipsSkipped.Should().Be(2);
-        result.Warnings.Count(w => w.Code == ImportWarningCodes.ReferencesNotSent).Should().Be(2);
+        result.Success.Should().BeTrue();
+        result.RelationshipsSkipped.Should().Be(1);
     }
 
     #endregion
@@ -832,7 +903,7 @@ public class TieredImporterLaterPhaseTests
         var expected=scenario=="confirmed";
         Assert.False(queried);
         Assert.Equal(expected ? 0 : 1, result.RelationshipsSkipped);
-        Assert.True(attempted && unresolved==(scenario=="unknown"||scenario=="short") && immediate==(expected || omit) && deferred==expected && link==expected,line);
+        Assert.True(attempted && unresolved==(scenario=="unknown"||scenario=="short") && immediate==(expected || omit || scenario is "filtered" or "skipped") && deferred==expected && link==expected,line);
     }
 
     [Theory]

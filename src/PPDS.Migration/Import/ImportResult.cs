@@ -67,7 +67,7 @@ namespace PPDS.Migration.Import
         /// </summary>
         public int RelationshipsFailed { get; set; }
 
-        /// <summary>Requested links withheld because an endpoint could not be resolved.</summary>
+        /// <summary>All withheld links, including expected skips for filtered sources and skipped source tables.</summary>
         public int RelationshipsSkipped { get; set; }
 
         /// <summary>
