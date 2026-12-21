@@ -10,18 +10,21 @@
  * The webview and the tests both call these functions.
  */
 import { serviceEndpointEditTarget } from './service-endpoint-form.js';
+import type { PluginDetailTarget } from './message-types.js';
 
 export interface PluginDetailState {
     /** Tree node id the held detail belongs to. */
     readonly nodeId: string | null;
+    readonly target: PluginDetailTarget | null;
     readonly detail: Record<string, unknown> | null;
     /** Sequence number of the held detail's read (0: none). */
     readonly seq: number;
 }
 
-export const EMPTY_DETAIL_STATE: PluginDetailState = { nodeId: null, detail: null, seq: 0 };
+export const EMPTY_DETAIL_STATE: PluginDetailState = { nodeId: null, target: null, detail: null, seq: 0 };
 
 export interface DetailMessage {
+    target: PluginDetailTarget;
     detail: Record<string, unknown>;
     nodeId?: string;
     seq?: number;
@@ -41,6 +44,7 @@ export function receiveDetail(
     return {
         nodeId: message.nodeId ?? selectedNodeId,
         detail: message.detail,
+        target: message.target,
         seq: message.seq ?? state.seq,
     };
 }
@@ -60,8 +64,8 @@ export function detailForSelection(
 export function serviceEndpointEditSource(
     state: PluginDetailState,
     selectedNodeId: string | null,
-): { detail: Record<string, unknown>; target: NonNullable<ReturnType<typeof serviceEndpointEditTarget>> } | undefined {
+): { detail: Record<string, unknown>; readTarget: PluginDetailTarget; target: NonNullable<ReturnType<typeof serviceEndpointEditTarget>> } | undefined {
     const detail = detailForSelection(state, selectedNodeId);
     const target = serviceEndpointEditTarget(detail);
-    return detail && target ? { detail, target } : undefined;
+    return detail && target && state.target ? { detail, target, readTarget: state.target } : undefined;
 }

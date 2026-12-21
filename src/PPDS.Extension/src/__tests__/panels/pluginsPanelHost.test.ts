@@ -84,7 +84,7 @@ describe('PluginsPanel message types', () => {
                 { command: 'childrenLoaded', parentId: 'assembly:MyAssembly', children: [] },
                 { command: 'nodeUpdated', node: sampleNode },
                 { command: 'nodeRemoved', nodeId: 'step:step-1' },
-                { command: 'detailLoaded', detail: { id: 'step-1', name: 'Create Account' } },
+                { command: 'detailLoaded', target: { environmentUrl: 'https://example.test' }, detail: { id: 'step-1', name: 'Create Account' } },
                 { command: 'messagesLoaded', messages: ['Create', 'Update', 'Delete'] },
                 { command: 'entitiesLoaded', entities: ['account', 'contact'] },
                 { command: 'attributesLoaded', attributes: [] },
@@ -127,6 +127,7 @@ describe('PluginsPanel message types', () => {
             ];
             const messages: PluginsPanelHostToWebview[] = formTypes.map(formType => ({
                 command: 'showUpdateForm' as const,
+                target: { environmentUrl: 'https://example.test' },
                 formType,
                 id: 'entity-id',
                 data: { name: 'Entity Name' },
