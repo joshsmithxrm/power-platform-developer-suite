@@ -93,7 +93,11 @@ export function isConfirmedSql(entry: PeerLogEntry): boolean {
 export function readPeerLog(stateDir: string): PeerLogEntry[] {
     const file = path.join(stateDir, PEER_LOG_FILE);
     if (!fs.existsSync(file)) return [];
-    return fs.readFileSync(file, 'utf8').split('\n').filter(line => line.trim()).map(line => JSON.parse(line) as PeerLogEntry);
+    // The peer appends newline-terminated JSON in another process. If the snapshot
+    // ends mid-append, read it again. Never drop a request or swallow a parse error.
+    let log = fs.readFileSync(file, 'utf8');
+    if (log && !log.endsWith('\n')) log = fs.readFileSync(file, 'utf8');
+    return log.split('\n').filter(line => line.trim()).map(line => JSON.parse(line) as PeerLogEntry);
 }
 
 export function writePeerControl(stateDir: string, control: Partial<PeerControl>): PeerControl {
