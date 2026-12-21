@@ -216,6 +216,14 @@ public static class ErrorCodes
         /// The message names the file and says what to do; the file is left unchanged, never deleted (#2001).
         /// </summary>
         public const string ProfilesFileInvalid = PPDS.Auth.Profiles.ProfilesFileException.Code;
+
+        /// <summary>
+        /// A migration schema file, or the schema inside a data archive, holds a per-table or per-field setting
+        /// (<c>importMode</c>, <c>disableplugins</c>, <c>etc</c>, <c>dateMode</c>) that PPDS cannot read exactly: a value
+        /// that is not accepted, or a name that differs from the known one only by case. The message names the table,
+        /// the attribute as written and the accepted values; nothing is exported or imported (#2081).
+        /// </summary>
+        public const string SchemaAttributeInvalid = PPDS.Migration.Formats.SchemaAttributeException.Code;
     }
 
     /// <summary>
