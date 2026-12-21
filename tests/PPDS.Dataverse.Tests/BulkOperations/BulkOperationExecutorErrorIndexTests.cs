@@ -5,6 +5,7 @@ using Microsoft.Xrm.Sdk.Messages;
 using Moq;
 using PPDS.Dataverse.Client;
 using PPDS.Dataverse.BulkOperations;
+using PPDS.Dataverse.Progress;
 using PPDS.Tests.Shared;
 using Xunit;
 
@@ -94,6 +95,58 @@ public class BulkOperationExecutorErrorIndexTests
         fake.Requests.Should().ContainSingle();
         result.SuccessCount.Should().Be(2);
         result.IsSuccess.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AcquisitionFailure_WithoutPartialResults_CountsUnsentRows(bool parallel)
+    {
+        // Select the parallel executor via options, but limit its pool to one worker
+        // so the failed acquisition deterministically belongs to the second input batch.
+        var fake = new FakeBulkDataverse();
+        await FailSecondBatchAcquisition(fake);
+        IProgress<ProgressSnapshot>? progress = parallel ? Mock.Of<IProgress<object>>() : null;
+
+        var result = await fake.CreateExecutor().UpdateMultipleAsync(
+            Entity, Records(6), Options(parallel, elastic: false), progress: progress);
+
+        result.SuccessCount.Should().Be(4);
+        result.FailureCount.Should().Be(2);
+        result.Errors.Select(error => error.Index).Should().Equal(2, 3);
+        result.Errors.Should().OnlyContain(error => !error.IsUnconfirmed);
+        fake.Requests.OfType<UpdateMultipleRequest>().SelectMany(request => request.Targets.Entities)
+            .Select(entity => entity.Id).Should().Equal(IdFor(0), IdFor(1), IdFor(4), IdFor(5));
+    }
+
+    [Fact]
+    public async Task AcquisitionFailure_WithPartialResults_ReportsCompletedBatchAndRethrows()
+    {
+        var fake = new FakeBulkDataverse();
+        var failure = await FailSecondBatchAcquisition(fake);
+        var progress = new Mock<IProgress<ProgressSnapshot>>();
+        var partial = progress.As<IProgress<BulkOperationResult>>();
+
+        Func<Task> act = () => fake.CreateExecutor().UpdateMultipleAsync(
+            Entity, Records(6), Options(parallel: false, elastic: false), progress: progress.Object);
+
+        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Should().BeSameAs(failure);
+        partial.Verify(sink => sink.Report(It.Is<BulkOperationResult>(
+            result => result.SuccessCount == 2 && result.FailureCount == 0)), Times.Once);
+        fake.Requests.Should().ContainSingle();
+    }
+
+    private static async Task<InvalidOperationException> FailSecondBatchAcquisition(FakeBulkDataverse fake)
+    {
+        var client = await fake.Pool.Object.GetClientAsync();
+        var failure = new InvalidOperationException("Batch client unavailable");
+        fake.Pool.SetupSequence(pool => pool.GetClientAsync(
+                It.IsAny<DataverseClientOptions>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(client) // pool information
+            .ReturnsAsync(client)
+            .ThrowsAsync(failure)
+            .ReturnsAsync(client);
+        return failure;
     }
 
     [Theory]
