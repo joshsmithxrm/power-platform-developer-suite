@@ -6,7 +6,7 @@ A job-level map replaces the workflow map; omitted scopes become `none`.
 
 Build and Test use read-only checkout credentials. Path filters also read pull requests.
 Both status jobs have empty permissions. Full verification grants read access per job.
-Its callers delegate the scopes listed below. No job persists checkout credentials.
+Its callers delegate the scopes listed below. No job in these workflows persists checkout credentials.
 
 The reusable docs-smoke caller must grant `contents: read`; a called workflow
 cannot elevate its caller's permissions.

@@ -25,6 +25,7 @@ without asking, up to and including the merge. The maintainer decides:
 
 - releases and publishing, repository settings and secrets
 - any live environment other than the development environment set aside for testing
+- signing, and the dependency updates the [dependency runbook](runbooks/dependency-review.md) reserves
 - product behavior or a breaking change that is not already on an approved issue
 - an outside contributor's pull request, and closing or rewriting anyone else's work
 - anything that cannot be undone

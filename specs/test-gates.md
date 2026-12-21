@@ -13,7 +13,7 @@ run unit tests on .NET 10, plus the single-framework test projects on their own 
 The test filter excludes the Integration category.
 
 Changes to .NET or extension inputs run extension checks. Extension inputs also run end-to-end
-tests on stable VS Code. Python tests run on every change. Changes to `.claude/` or the hook tests also run
+tests on stable VS Code. Python tests run on every change. Changes to `.claude/`, the hook tests or the CLI also run
 the non-differential hook suites. Dependency review must pass on every pull request. The changelog check and
 TypeScript CodeQL run separately. See the [operating rules](../docs/MERGE-POLICY.md).
 
@@ -25,8 +25,9 @@ Windows tool tests, Node 22 compatibility, minimum and stable VS Code, and C# Co
 Windows collects coverage on main and pull requests to main.
 
 It runs nightly on develop, on pushes and pull requests to main, and on pull requests that
-edit the workflow itself. A failed night opens or updates one issue. For release qualification,
-dispatch Full verification on the release commit.
+edit the workflow itself. A failed night opens or updates one issue. For release qualification
+outside a pull request, dispatch it on a branch or tag that points at the release commit. Schedules and dispatches
+work only once the workflow is on `main`.
 
 ## Live Integration hold
 

@@ -23,8 +23,8 @@ bundle explicitly targets Node 22.22.1; extension API typings remain on Node 22
 through the separate typings alignment. Browser bundles retain their own target.
 
 The primary extension build/check job keeps its `extension` name because the
-major-dependency merge gate requires that evidence. Full verification runs the extension tests on Node 22. Both minimum and stable VS Code E2E
-lanes remain blocking and build with the selected tooling runtime before running
+major-dependency merge gate requires that evidence. Full verification runs the extension tests on Node 22. The stable VS Code
+E2E lane blocks extension pull requests; Full verification runs both the minimum and stable lanes. Both build with the selected tooling runtime before running
 the resulting extension in VS Code's own host.
 
 ## Acceptance criteria

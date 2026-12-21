@@ -280,7 +280,8 @@ strong-name key change forces a major. Both rules are in the
 
 ### 6. Pre-Merge Verification
 
-Dispatch Full verification on the release commit. Confirm the resolved SHA and check every job.
+The pull request to `main` runs Full verification. To run it separately, dispatch it on a branch or tag that points at
+the release commit; this works once `full-verification.yml` is on `main`. Confirm the resolved SHA and check every job.
 
 Run every gate below locally. Build and Test check PRs and pushes on both
 `develop` and `main`. A push of a short-lived release branch alone does not

@@ -120,5 +120,5 @@ The rules above are the policy. The checks below are not built yet; until one is
 | 5.2 | The daemon has no protocol version, and the extension still falls back to `ppds` on PATH | [#1729](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1729) |
 | 5.3 | The release-input verifier checks that each internal package dependency matches that package's tag on the same commit; it does not check that the version is published | None yet |
 | 6.3 | The extension's one-time notice is not built | [#1665](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1665) |
-| 7.2 | The security policy states no targets for releasing a merged fix. | [#1791](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1791) |
+| 7.2 | The security policy states no targets for releasing a merged fix, and nothing opens the check-in issue | [#1791](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1791) |
 | Section 2 (Libraries), 8.1, 8.2 | Only PPDS.Auth has API baseline files and the analyzer; PPDS.Dataverse, PPDS.Query, PPDS.Migration and PPDS.Plugins have none | [#1219](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1219) |

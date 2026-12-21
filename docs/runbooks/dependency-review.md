@@ -82,7 +82,8 @@ and obtain the required decision before proceeding.
 A failed check or conflict stops that proposal. Do not retry during triage. Handle any
 separately authorized recovery under the merge policy outside triage.
 A new head, including an automatic rebase, needs fresh review and checks. Wait for code scanning,
-resolve every review thread and verify that no new alert was introduced. Use the approved
+resolve every review thread and [check the pull request's alerts](../../.github/CODE_SCANNING.md#codeql-configuration).
+The CodeQL check is neutral on `develop` and does not show them. Use the approved
 squash procedure with the reviewed head pinned. Do not enable auto-merge for this procedure.
 
 Record the PR, group, reason, review verdict, reviewed head, checks,

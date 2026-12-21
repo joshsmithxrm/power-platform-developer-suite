@@ -45,13 +45,25 @@ jobs:
             test_inputs:
               - '{.claude/hooks/shakedown-safety.py,src/PPDS.Extension/src/daemonProtocol.ts,src/PPDS.Dataverse/CHANGELOG.md,tests/**/[Ff]ixtures/**}'
             hooks:
-              - '{.claude/**,tests/hooks/**}'
+              - '{.claude/**,tests/hooks/**,src/PPDS.Cli/**}'
 
   test-linux:
+    name: test-linux (${{ matrix.part }})
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # The slowest CLI tests run alone. The two filters are exact opposites, so every test runs in one of the legs.
+        include:
+          - part: cli-infrastructure
+            target: tests/PPDS.Cli.Tests/PPDS.Cli.Tests.csproj
+            filter: FullyQualifiedName~PPDS.Cli.Tests.Infrastructure.
+          - part: rest
+            target: PPDS.sln
+            filter: FullyQualifiedName!~PPDS.Cli.Tests.Infrastructure.
 
     env:
       TestTargetFrameworks: net10.0
@@ -79,13 +91,13 @@ jobs:
           nuget-${{ runner.os }}-
 
     - name: Restore dependencies
-      run: dotnet restore
+      run: dotnet restore ${{ matrix.target }}
 
     - name: Build
-      run: dotnet build --configuration Release --no-restore
+      run: dotnet build ${{ matrix.target }} --configuration Release --no-restore
 
     - name: Test
-      run: dotnet test --configuration Release --no-build --verbosity normal --filter "Category!=Integration"
+      run: dotnet test ${{ matrix.target }} --configuration Release --no-build --verbosity normal --filter "Category!=Integration&${{ matrix.filter }}"
 
   python:
     if: ${{ !cancelled() }}

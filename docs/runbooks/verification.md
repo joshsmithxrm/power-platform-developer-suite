@@ -349,7 +349,7 @@ Use this section to plan live Dataverse tests for
 [live proof](../../specs/test-gates.md#live-proof). It grants
 no permission. The live proof requirements, the
 [Integration hold](../../specs/test-gates.md#live-integration-hold) and the
-[decision and safety rules](../MERGE-POLICY.md#who-decides) stay in
+[decision and safety rules](../MERGE-POLICY.md#every-change) stay in
 force. [Phase 0](../SAFE-SHAKEDOWN.md#phase-0) applies to read-only shakedowns
 only and is never a prerequisite for writes. For a write run, bind the approved
 identity and target offline under P5 before any network access. Verify the
@@ -578,4 +578,4 @@ coverage. A refusal that a controlled failure case expects is a test result,
 distinct from an access denial. Record it without escalating. Do not
 retry through another route. For wrong data, data loss or a write outside the
 fixtures, follow the
-[decision and safety rules](../MERGE-POLICY.md#who-decides).
+[decision and safety rules](../MERGE-POLICY.md#every-change).

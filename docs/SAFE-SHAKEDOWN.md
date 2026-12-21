@@ -117,7 +117,7 @@ before relying on any path.
   differences, independent expected results, severity, unresolved failures
   and untested cells with reasons. Keep raw evidence private. Obtain
   maintainer disposition for gaps. No waiver replaces required evidence.
-  Stop affected work and report serious risks under [merge policy](MERGE-POLICY.md#who-decides).
+  Stop affected work and report serious risks under [merge policy](MERGE-POLICY.md#every-change).
 - On completion, failure or cancellation, stop and verify shutdown of
   only this run's clients and daemons. Check residual state. Disarm last.
   In the still-exclusive root, verify the same file, timestamp and session
