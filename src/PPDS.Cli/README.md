@@ -218,9 +218,11 @@ Options:
 ppds data import --data data.zip --mode Upsert
 ```
 
+If import or copy returns exit code 12, verify unconfirmed writes in the target before retrying. A confirmed primary write alone does not establish that its later updates or relationships succeeded.
+
 Options:
 - `--data`, `-d` (required) - Path to data.zip
-- `--mode`, `-m` - Import mode: Create, Update, Upsert (default: Upsert)
+- `--mode`, `-m` - Named modes are Create, Update and Upsert (default). Use `importMode="skip"` only on individual tables.
 - `--profile`, `-p` - Profile name(s), comma-separated for pooling
 - `--environment`, `-env` - Override environment URL
 - `--user-mapping`, `-u` - User mapping XML file
@@ -267,7 +269,7 @@ Options:
 - `--entities` (required) - Entity logical names (comma-separated). `-e` still works but is deprecated for entities and prints a notice on stderr; use `--entities`
 - `--output`, `-o` (required) - Output schema file path
 - `--include-audit-fields` - Include createdon, createdby, etc.
-- `--disable-plugins` - Set disableplugins=true on all entities
+- `--disable-plugins` - Emit the legacy `disableplugins=true` attribute. For PPDS import and copy, regenerate without this option or set the attribute to false on each active table. PPDS leaves shared plug-in registrations untouched.
 - `--include-attributes`, `-a` - Whitelist specific attributes
 - `--exclude-attributes` - Blacklist specific attributes
 - `--output-format`, `-f` - Output format (Text or Json)
@@ -294,7 +296,7 @@ Options:
 
 A login may have changed hands. Check **both** the exit code and the generated file. The command includes disabled source users and considers only enabled target users. It prefers an exact Entra object ID. A unique domain match can still work when either ID is missing or all zeros.
 
-An ambiguous match or conflicting known IDs returns exit code `1`. The file still contains the valid mappings unless you ran `--analyze`. The JSON fields `identityConflicts` and `ambiguousUsers` can include the same source. `notMappedCount` counts each source once. `defaultToImporterCount` counts the subset whose references default to the importing user with `data import --user-mapping` under the generated settings. This count describes sources, even if the archive references only some of them. For ordinary unmapped references, `data copy` retains the source user ID. Both commands require a decision for conflicted references. It excludes every identity conflict. For example, if four sources have no mapping and one has an identity conflict, three would default to the importing user. Resolve the conflict before importing affected records.
+An ambiguous match or conflicting known IDs returns exit code `1`. The file still contains the valid mappings unless you ran `--analyze`. The JSON fields `identityConflicts` and `ambiguousUsers` can include the same source. `notMappedCount` counts each source once. `defaultToImporterCount` counts the subset whose references default to the importing user with `data import --user-mapping` under the generated settings. This count describes sources, even if the archive references only some of them. Without a configured mapping or fallback, an external user owner is omitted. New rows take the effective caller and updates retain the existing owner. Other unresolved references fail the affected row unless omission is explicitly enabled for optional fields. Both commands require a decision for conflicted references. It excludes every identity conflict. For example, if four sources have no mapping and one has an identity conflict, three would default to the importing user. Resolve the conflict before importing affected records.
 
 **Regenerate existing files and upgrade import and copy together.** Older files can contain an incorrect match. Older importers ignore conflict markers. For each affected source, keep its `identityConflict` entry and choose one of the following.
 

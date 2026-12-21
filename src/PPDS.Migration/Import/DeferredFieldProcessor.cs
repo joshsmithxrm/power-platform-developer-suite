@@ -76,6 +76,10 @@ namespace PPDS.Migration.Import
                 }
 
                 var fieldList = string.Join(", ", fields);
+                var required = context.Data.Schema.Entities
+                    .FirstOrDefault(table => table.LogicalName.Equals(entityName, StringComparison.OrdinalIgnoreCase))?
+                    .Fields.Where(field => field.IsRequired).Select(field => field.LogicalName)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
                 var updates = new List<Entity>();
                 var sourceIds = new List<Guid>();
@@ -98,20 +102,22 @@ namespace PPDS.Migration.Import
                     var update = new Entity(entityName, newId);
                     var hasUpdates = false;
                     List<string>? unresolved = null;
+                    var requiredMissing = false;
 
                     foreach (var fieldName in fields)
                     {
                         if (record.Contains(fieldName) && record[fieldName] is EntityReference er)
                         {
-                            // Resolved only if the referenced record was written by this import's entity
-                            // phase: not filtered out, and its write did not fail.
-                            if (context.TryGetWrittenId(er.LogicalName, er.Id, out var mappedId))
+                            // The row being updated must be written. Its target can instead be an
+                            // explicitly authorized external identity verified for this import.
+                            if (context.TryGetReferenceId(er.LogicalName, er.Id, out var mappedId))
                             {
                                 update[fieldName] = new EntityReference(er.LogicalName, mappedId);
                                 hasUpdates = true;
                             }
                             else
                             {
+                                requiredMissing |= required?.Contains(fieldName) == true;
                                 (unresolved ??= new List<string>()).Add(
                                     $"{fieldName} -> {er.LogicalName} {er.Id}");
                             }
@@ -120,7 +126,7 @@ namespace PPDS.Migration.Import
 
                     if (unresolved != null)
                     {
-                        if (skipUnresolved)
+                        if (skipUnresolved && !requiredMissing)
                         {
                             foreach (var lookup in unresolved)
                             {
@@ -145,8 +151,9 @@ namespace PPDS.Migration.Import
                                           $"{NotWrittenReason}. None of the record's " +
                                           $"deferred lookups ({fieldList}) was set; they are not part of the record's " +
                                           "entity-phase write. " +
-                                          "To leave unresolved lookups unset instead, enable SkipUnresolvedLookups " +
-                                          "(--skip-unresolved-lookups)."
+                                          (requiredMissing
+                                              ? "A required lookup cannot be skipped."
+                                              : "To leave unresolved lookups unset instead, enable SkipUnresolvedLookups (--skip-unresolved-lookups).")
                             };
                             unresolvedErrors.Add(unresolvedError);
 

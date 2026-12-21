@@ -95,7 +95,7 @@ The system achieves full parity with Microsoft's Configuration Migration Tool wh
 | `BulkOperationProber` | Detects per-entity bulk API support |
 | `CmtDataReader/Writer` | CMT format serialization including file column data |
 | `CmtSchemaReader/Writer` | CMT schema XML handling with date mode and import mode attributes |
-| `PluginStepManager` | Disable/enable plugin steps during import |
+| `PluginStepManager` | Retained SDK service. The importer never changes shared registrations. |
 | `FileColumnTransferHelper` | Chunked upload/download for file column data (4MB blocks) |
 | `DateShifter` | Applies date offset based on schema `dateMode` and export timestamp |
 
@@ -169,7 +169,7 @@ The system achieves full parity with Microsoft's Configuration Migration Tool wh
 4. **Resolve entity-specific handlers**: Match registered handlers to entities in the import data
 5. **Phase 1 — Entity Import** (sequential tiers, parallel within tier):
    - Validate schema against target environment
-   - Optionally disable plugins
+   - Before any target writes, refuse a shared plug-in disable request on an active table. Skipped tables have no effect. Run with normal logic by removing `disableplugins=true` or explicitly ignoring it in the SDK.
    - For each tier (sequential):
      - For each entity (parallel, default 4):
        - Resolve per-entity import mode (schema attribute -> global fallback)
@@ -196,8 +196,7 @@ The system achieves full parity with Microsoft's Configuration Migration Tool wh
      - Map source/target IDs
      - Execute associate requests
      - Handle duplicates as idempotent success
-9. **Re-enable plugins** if disabled
-10. **Upload file column data**: For records with file fields, execute chunked upload via `InitializeFileBlocksUploadRequest` / `UploadBlockRequest` / `CommitFileBlocksUploadRequest`
+9. Report entity, deferred and link outcomes separately. Uploads run before state transitions and require a confirmed entity write.
 
 ### State Machine Entity Handling
 
@@ -240,7 +239,7 @@ Entity-specific match fields override the default primary name field:
 
 Within `EntityReferenceMapper`, `ImportOptions.ResolveExternalLookups` (default: `false`) gates strategies 2 and 3; when `false`, only strategy 1 runs.
 
-**Unresolved lookups (`ImportOptions.SkipUnresolvedLookups`, default `false`).** The entity phase sends every lookup with the referenced record's ID (remapped when it was imported in this run); it does not check the target, so a reference to a record that does not exist there is rejected by Dataverse and the record fails, whatever the option. A deferred lookup (Phase 2) is resolved only when the entity phase of this import wrote the record it references; it is unresolved when that record is not in the data, was skipped by a record filter, belongs to an entity with `importMode="skip"`, or its first write failed, even if that record already exists in the target (the importer does not query the target). A failure is attributed to a record only by an error whose record ID names a record that was sent. The outcome of a write is known only when all three hold: (1) `FailureCount` is at most the number of attributed errors, so no failure is left that could belong to any record; (2) `SuccessCount + FailureCount` is at least the number of records sent, so every send has an outcome; (3) `SuccessCount` is at least the sum, over each distinct record sent, of the times it was sent minus the failures attributed to it (never below zero), so a failure attributed more than once cannot stand in for another record's missing success. Otherwise no record of that write counts as written. A record the entity phase did not write itself gets no deferred update, whatever the option: a filtered record is left out by design, and a record whose first write failed has that failure in `ImportResult.Errors`. A record whose write could not be attributed (it may or may not have been written) also gets no deferred update; each deferred lookup it carries is listed as an `UNRESOLVED_LOOKUP_SKIPPED` warning naming the record, the lookup, the referenced ID and the reason, and counted in `UnresolvedLookupsSkipped`, whatever the option. It is not an error, so a record whose write failed is not counted as failed twice, and it does not count toward `UnresolvedLookupFailures`. For a written record with an unresolved deferred lookup:
+**Unresolved lookups (`ImportOptions.SkipUnresolvedLookups`, default `false`).** A matching ID alone cannot authorize a lookup. An in-run target needs a confirmed write. An external one requires independent verification of the authorized target. An unresolved immediate lookup blocks its row before dispatch. With continue-on-error, other eligible rows still run. An explicit skip can omit an optional field without clearing the target value. Required fields cannot be skipped. The same rule applies to deferred fields. Later writes, including files, state changes, duplicate-rule publishing and outgoing associations, require a confirmed source write. For a written record with an unresolved deferred lookup:
 
 - `false` (default): the record fails. No deferred update is sent for it, so none of its deferred lookups is set; its entity-phase write (which never includes deferred lookups) is not undone and stays counted in `RecordsImported`. One `MigrationError` per record (phase `ProcessingDeferredFields`, the record ID in `RecordId`, each unresolved field and referenced ID in the message) goes to `ImportResult.Errors`; the CLI console shows the message, not the record ID, which is in the `--error-report` error file. `ImportResult.UnresolvedLookupFailures` counts them, `Success` is `false` and the CLI exits 2 (`ExitCodes.Failure`, as for any failed record). With `ContinueOnError = false` all deferred lookups are checked before any is written, and the run stops after Phase 1 with one further error giving the number of failed records and the first one's message (the console shows that error and no completion summary; the error report classifies it `UNRESOLVED_LOOKUP`): no deferred lookup is set, no file column is uploaded, no state transition is applied (records inactive in the source stay active in the target), no post-import handler runs (imported duplicate rules are not published) and no M2M association is created; plugins are re-enabled. The user fixes the data or sets the option and imports again: in `Upsert` mode the records are written again by their IDs without duplicates, existing associations count as success and records already in their target state are skipped; in `Create` mode a second run fails on records already created and can fail the other records of the same bulk batch.
 - `true`: the unresolved lookup is not written (the field is left as the entity phase left it; no null is sent); the record's other deferred lookups are written. Each skipped lookup is one `UNRESOLVED_LOOKUP_SKIPPED` warning in `ImportResult.Warnings` (and the `--error-report` summary), and `ImportResult.UnresolvedLookupsSkipped` and the completion summary count them.
@@ -322,7 +321,7 @@ Accepted values: `importMode` `create`, `update`, `upsert`, `skip`; `disableplug
 
 Generated XML records the count and a sorted index of conflicted source IDs to detect accidental edits. Keep both attributes on the root. Place each `identityConflict` and `mapping` directly under the root. Reject nested decisions or misplaced markers. Keep one `identityConflict` per conflicted source. Keep the element when adding a sibling `mapping` with a nonempty target system user ID. Alternatively, set `useCurrentUser="true"` on that element to accept the importing identity for this source. This choice takes precedence over general defaults. Regenerate older files and use an importer that understands these markers.
 
-After reading target metadata and before changing plugin steps or writing data, validate source references in the planned entities. Skip entities marked for exclusion in the loaded schema. This depends on the archive preserving that setting. Reject unresolved or contradictory choices. Both an explicit mapping and an acknowledgement require a writable owner field when deciding ownership. Refuse either choice if owner stripping would discard it. For an acknowledgement, verify the current user against the single target connection and refuse a mismatch with any supplied importer ID. Scope that verified identity to this operation alone. Preserve ordinary fallback behavior for unrelated references.
+After reading target metadata and before writing data, validate source references in the planned entities. Skip entities marked for exclusion in the loaded schema. This depends on the archive preserving that setting. Reject unresolved or contradictory choices. Both an explicit mapping and an acknowledgement require a writable owner field when deciding ownership. Refuse either choice if owner stripping would discard it. For an acknowledgement, verify the current user against the single target connection and refuse a mismatch with any supplied importer ID. Scope that verified identity to this operation alone. Preserve ordinary fallback behavior for unrelated references.
 
 The reference mapping cannot apply a decision to a deferred lookup, a nested activity party or a many-to-many membership. Reject those conflicted references when present in the loaded data. An archive that has already lost a recipient list cannot be repaired from the mapping file. A team reference with the same ID as a conflicted user remains a team.
 
@@ -339,7 +338,7 @@ When `ImportOptions.ImpersonateOwners = true` and `UserMappings` is provided:
 3. Records whose owner cannot be mapped fall back to the import service principal
 4. A record owned by a team is not impersonated: it is written as the import identity, with `ownerid` still the team
 
-**User and team references.** For sources without an identity conflict, only a `systemuser` reference goes through `UserMappings`: an explicit mapping, then `DefaultUserId`, then the current user when `UseCurrentUserAsDefault` is true and `CurrentUserId` is set, otherwise unchanged. A `team` reference, in `ownerid` or any other lookup, is mapped like a reference to any other record: through the ID mapping when the team is imported in the same run, otherwise with the source ID. It never takes a mapped, default or current user's ID and its type never changes. Each entity whose records reference a team the import does not write (not in the data, or not written by the entity phase by the rule deferred lookups use: skipped by a filter, its write failed, or its outcome unknown) gets one `TEAM_REFERENCE_NOT_IMPORTED` warning (record count, team names from the data, no IDs), also reported through the progress reporter; if the target has no team with that ID, Dataverse rejects the record. `ppds data import --strip-owner-fields` without `--user-mapping` passes no `UserMappings`: the owner fields are removed and every other lookup is sent as it is in the data.
+**User and team references.** Only `systemuser` references use user mappings and configured user fallback. Without either, omit an unmapped external user owner to let the effective caller own new rows and preserve existing ownership on updates. Conflicting identities still require explicit resolution. Teams never inherit a user fallback. An external team requires an authorized, verified target.
 
 **Limitation:** Within a single `CreateMultiple`/`UpdateMultiple` batch, all records execute under the same impersonation context. Records are grouped by owner before batching.
 
@@ -501,7 +500,7 @@ Per-entity import mode and date shifting are schema-level attributes — configu
 | State machine entity with state=0 | Active opportunity | No state transition needed, no SDK message |
 | Lead disqualified (state=2) | Lead with statecode=2 | `SetStateRequest`, not `QualifyLeadRequest` |
 | Product parent fails, 5 children | Parent create fails | All 5 children skipped with root cause |
-| External lookup to nonexistent record | Currency "XYZ" not in target | Not resolved by name. If the other import rules leave the lookup in the entity-phase write, it is sent with the source ID and Dataverse rejects the record whatever `SkipUnresolvedLookups` is |
+| External lookup to nonexistent record | Currency "XYZ" missing | Block the row by default. Only an explicitly optional omission may proceed with a warning. |
 | Deferred lookup to a record the import did not write | `parentaccountid` -> account not exported, filtered out, in a skipped entity, or whose first write failed (even if it exists in the target) | Record fails, none of its deferred lookups set (default); with `SkipUnresolvedLookups=true` the lookup is left unset and listed as `UNRESOLVED_LOOKUP_SKIPPED` |
 | File column on BYOK org | 128MB limit, no chunking | Single block upload; fail if file > 128MB |
 | No dateMode attribute | Field without `dateMode` | Treated as `absolute` (default) |
@@ -836,7 +835,8 @@ Non-fatal issues are collected via `IWarningCollector` ([`Progress/IWarningColle
 | `BULK_NOT_SUPPORTED` | Entity fell back to individual operations |
 | `COLUMN_SKIPPED` | Column in source but not in target |
 | `USER_MAPPING_FALLBACK` | User reference fell back to current user |
-| `PLUGIN_REENABLE_FAILED` | Failed to re-enable plugin steps |
+| `REFERENCES_NOT_SENT` | Association withheld because an endpoint was unresolved. |
+| `LATER_PHASES_SKIPPED` | Later effects withheld pending verification of ambiguous or unconfirmed outcomes. |
 | `LOOKUP_RESOLVED_BY_NAME` | Not emitted, because the importer does not resolve external lookups by name (#2060) |
 | `UNRESOLVED_LOOKUP_SKIPPED` | Deferred lookup left unset because `SkipUnresolvedLookups=true`, or, whatever the option, because the outcome of the record's entity-phase write could not be matched to its records (one per lookup) |
 | `RECORD_SKIPPED_CASCADE` | Record skipped due to parent failure |
@@ -1042,7 +1042,7 @@ private static readonly Dictionary<string, string> MatchFields = new()
 | `StripOwnerFields` | bool | No | false | Remove owner-related fields |
 | `UserMappings` | collection | No | null | Source->target user mappings |
 | `CurrentUserId` | Guid? | No | null | Fallback for unmapped users |
-| `RespectDisablePluginsSetting` | bool | No | true | Honor schema `disableplugins` |
+| `RespectDisablePluginsSetting` | bool | No | true | Refuse active tables requesting shared step changes. False ignores the legacy attribute. |
 | `SuppressDuplicateDetection` | bool | No | false | Suppress duplicate detection rules |
 | `ResolveExternalLookups` | bool | No | false | Accepted and currently has no effect except one `RESOLVE_EXTERNAL_LOOKUPS_NOT_SUPPORTED` warning per import when true (#2060) |
 | `SkipUnresolvedLookups` | bool | No | false | Leave an unresolved deferred lookup unset and list it as a warning instead of failing the record |

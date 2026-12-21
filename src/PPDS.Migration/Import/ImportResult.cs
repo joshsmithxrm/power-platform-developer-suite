@@ -67,6 +67,9 @@ namespace PPDS.Migration.Import
         /// </summary>
         public int RelationshipsFailed { get; set; }
 
+        /// <summary>Requested links withheld because an endpoint could not be resolved.</summary>
+        public int RelationshipsSkipped { get; set; }
+
         /// <summary>
         /// Gets or sets the import duration.
         /// </summary>
@@ -134,6 +137,15 @@ namespace PPDS.Migration.Import
     /// </summary>
     public class EntityImportResult
     {
+        /// <summary>Rows excluded by table mode or a record filter, never counted as attempts.</summary>
+        public int SkippedCount { get; set; }
+
+        /// <summary>An explicit per-table skip, even when the source contains no rows.</summary>
+        public bool TableSkipped { get; set; }
+
+        /// <summary>At least one outcome was uncertain and could not authorize later writes.</summary>
+        public bool LaterPhasesSkipped { get; set; }
+
         /// <summary>
         /// Gets or sets the entity logical name.
         /// </summary>
@@ -149,7 +161,8 @@ namespace PPDS.Migration.Import
         /// </summary>
         public int RecordCount { get; set; }
 
-        // After input filtering, before dispatch. Only used for known abandoned work on a strict stop.
+        internal List<MigrationError> RejectedBeforeWrite { get; } = new();
+
         internal int PlannedWrites { get; set; }
 
         /// <summary>
@@ -166,7 +179,9 @@ namespace PPDS.Migration.Import
         public int NotAttemptedCount { get; set; }
 
         /// <summary>Submitted entity writes awaiting target verification.</summary>
-        public int UnconfirmedCount => Errors.Count(error => error.IsUnconfirmed);
+        public int UnconfirmedCount => UnansweredCount + Errors.Count(error => error.IsUnconfirmed);
+
+        internal int UnansweredCount { get; set; }
 
         /// <summary>
         /// Gets or sets the number of records created (for upsert operations).

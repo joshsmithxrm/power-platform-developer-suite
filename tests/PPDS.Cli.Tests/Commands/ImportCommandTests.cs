@@ -584,10 +584,34 @@ public class ImportCommandTests : IDisposable
     [InlineData("Create")]
     [InlineData("Update")]
     [InlineData("Upsert")]
+    [InlineData("uPdAtE")]
     public void Parse_WithValidMode_Succeeds(string mode)
     {
         var result = _command.Parse($"-d \"{_tempDataFile}\" --mode {mode}");
         Assert.Empty(result.Errors);
+    }
+
+    [Theory]
+    [InlineData("Skip")]
+    [InlineData("sKIP")]
+    public void Parse_GlobalSkip_ExplainsTableSetting(string value)
+    {
+        var parsed = _command.Parse(["--data", _tempDataFile, "--mode", value]);
+        Assert.Contains(parsed.Errors, e => e.Message.Contains("importMode=\"skip\""));
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("1")]
+    [InlineData("2")]
+    [InlineData("3")]
+    [InlineData("999")]
+    [InlineData("Create,Update")]
+    [InlineData("")]
+    public void Parse_ModeMustBeOneName(string value)
+    {
+        var parsed = _command.Parse(["--data", _tempDataFile, "-m", value]);
+        Assert.NotEmpty(parsed.Errors);
     }
 
     [Fact]

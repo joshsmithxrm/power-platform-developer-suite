@@ -123,20 +123,108 @@ public class RelationshipProcessorTests
 
     #endregion
 
+    [Fact]
+    public void ExternalReferenceProof_IsPerRun_AndCannotAuthorizeAnUnknownOrAmbiguousIdentity()
+    {
+        var id = Guid.NewGuid();
+        var destination = Guid.NewGuid();
+        var context = CreateContext();
+        context.WrittenRecords = new WrittenRecordSet();
+        context.IdMappings.AddMapping("account", id, id);
+        context.TryGetReferenceId("account", id, out _).Should().BeFalse();
+        context.AuthorizeExternalReference("account", id, destination);
+        context.TryGetReferenceId("account", id, out _).Should().BeFalse();
+        context.VerifyExternalReference("ACCOUNT", id, destination);
+        context.TryGetReferenceId("account", id, out var actual).Should().BeTrue();
+        actual.Should().Be(destination);
+        context.TryGetReferenceId("contact", id, out _).Should().BeFalse();
+        context.TryGetWrittenId("account", id, out _).Should().BeFalse();
+
+        var anotherRun = new ImportContext(context.Data, context.Plan, context.Options, context.IdMappings,
+            context.TargetFieldMetadata) { WrittenRecords = new WrittenRecordSet() };
+        anotherRun.TryGetReferenceId("account", id, out _).Should().BeFalse();
+        anotherRun.AuthorizeExternalReference("account", id, destination);
+        anotherRun.VerifyExternalReference("account", id, destination);
+        anotherRun.WrittenRecords.MarkWritten("account", new[] { new Entity("account", id) },
+            new PPDS.Dataverse.BulkOperations.BulkOperationResult());
+        anotherRun.TryGetReferenceId("account", id, out _).Should().BeFalse();
+
+        context.VerifyExternalReference("account", id, Guid.NewGuid());
+        context.VerifyExternalReference("account", id, destination);
+        context.TryGetReferenceId("account", id, out _).Should().BeFalse("conflicting evidence cannot select an identity");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ExcludedDuplicate_CannotBeReauthorizedAsAnExternalReference(bool submittedSibling)
+    {
+        var context = CreateContext();
+        var set = context.WrittenRecords = new WrittenRecordSet();
+        var id = Guid.NewGuid();
+        var verified = Guid.NewGuid();
+        set.Exclude("ACCOUNT", id);
+        context.AuthorizeExternalReference("account", id, verified);
+        context.VerifyExternalReference("account", id, verified);
+        context.TryGetReferenceId("account", id, out var target).Should().BeTrue();
+        target.Should().Be(verified);
+        if (submittedSibling)
+            set.MarkWritten("account", new[] { new Entity("account", id) },
+                new PPDS.Dataverse.BulkOperations.BulkOperationResult { SuccessCount = 1 });
+        else
+            set.Exclude("account", id);
+
+        set.IsExcluded("account", id).Should().BeTrue();
+        set.Contains("account", id).Should().BeFalse();
+        context.TryGetReferenceId("account", id, out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task MixedTargets_SendOnlyConfirmedLinksAndAccountForEveryMissingEndpoint()
+    {
+        var source = Guid.NewGuid();
+        var target = Guid.NewGuid();
+        var skipped = Guid.NewGuid();
+        var context = CreateContext(new Dictionary<string, IReadOnlyList<ManyToManyRelationshipData>>
+        {
+            ["account"] = new[] { new ManyToManyRelationshipData
+            {
+                SourceId = source, SourceEntityName = "account", TargetEntityName = "contact",
+                RelationshipName = "account_contact", TargetIds = new List<Guid> { skipped, target, Guid.NewGuid() }
+            } }
+        });
+        context.IdMappings.AddMapping("account", source, source);
+        context.IdMappings.AddMapping("contact", target, target);
+        context.IdMappings.AddMapping("contact", skipped, skipped);
+        context.WrittenRecords = new WrittenRecordSet();
+        var success = new PPDS.Dataverse.BulkOperations.BulkOperationResult { SuccessCount = 1 };
+        context.WrittenRecords.MarkWritten("account", new[] { new Entity("account", source) }, success);
+        context.WrittenRecords.MarkWritten("contact", new[] { new Entity("contact", target) }, success);
+        _client.Setup(c => c.ExecuteAsync(It.Is<OrganizationRequest>(r => r is AssociateRequest)))
+            .ReturnsAsync(new OrganizationResponse());
+
+        var result = await _sut.ProcessAsync(context, CancellationToken.None);
+
+        result.SuccessCount.Should().Be(1);
+        result.NotAttemptedCount.Should().Be(2);
+        result.FailureCount.Should().Be(0);
+        context.Warnings.GetWarnings().Count(w => w.Code == ImportWarningCodes.ReferencesNotSent).Should().Be(2);
+        var link = Assert.Single(_client.Invocations.SelectMany(i => i.Arguments).OfType<AssociateRequest>());
+        Assert.Single(link.RelatedEntities).Id.Should().Be(target);
+    }
+
     #region ProcessAsync — role entity special case
 
     [Fact]
-    public async Task ProcessAsync_HandlesRoleLookup_ById()
+    public async Task ProcessAsync_SameIdRoleWithoutMapping_IsNeverAuthorizedByExistence()
     {
-        // Arrange: role target is NOT in ID mappings, so the processor
-        // falls back to querying Dataverse for the role by ID
+        // An existing role with a matching ID is insufficient proof for role assignment.
         var sourceOldId = Guid.NewGuid();
         var sourceNewId = Guid.NewGuid();
         var roleId = Guid.NewGuid();
 
         var idMappings = new IdMappingCollection();
         idMappings.AddMapping("systemuser", sourceOldId, sourceNewId);
-        // Intentionally NOT mapping role — forces the LookupRoleByIdAsync path
 
         var m2mData = new ManyToManyRelationshipData
         {
@@ -169,9 +257,12 @@ public class RelationshipProcessorTests
         var result = await _sut.ProcessAsync(context, CancellationToken.None);
 
         // Assert
-        result.Success.Should().BeTrue();
-        result.SuccessCount.Should().Be(1);
-        _client.Verify(c => c.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryBase>()), Times.AtLeastOnce);
+        result.Success.Should().BeFalse();
+        result.SuccessCount.Should().Be(0);
+        result.NotAttemptedCount.Should().Be(1);
+        context.Warnings.GetWarnings().Should().ContainSingle(w => w.Code == ImportWarningCodes.ReferencesNotSent);
+        _client.Verify(c => c.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryBase>()), Times.Never);
+        _client.Verify(c => c.ExecuteAsync(It.Is<OrganizationRequest>(r => r is AssociateRequest)), Times.Never);
     }
 
     [Fact]
@@ -205,12 +296,6 @@ public class RelationshipProcessorTests
             },
             idMappings: idMappings);
         context.Warnings = warnings;
-
-        // LookupRoleByIdAsync runs a FetchExpression against the role table. Return
-        // an empty collection for role lookups (role not in target) but fall through
-        // for the metadata RetrieveAllEntitiesRequest set up by SetupEmptyMetadataResponse.
-        _client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryBase>()))
-            .ReturnsAsync(new EntityCollection());
 
         // Act
         await _sut.ProcessAsync(context, CancellationToken.None);

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using PPDS.Migration.Models;
 using PPDS.Migration.Progress;
@@ -100,6 +101,52 @@ namespace PPDS.Migration.Import
         internal bool TryGetWrittenId(string entityName, Guid id, out Guid newId) =>
             IdMappings.TryGetNewId(entityName, id, out newId)
             && (WrittenRecords == null || WrittenRecords.Contains(entityName, id));
+
+        // External authorization and independent verification belong to one target-bound import.
+        // Never persist the evidence on reusable options, or treat it as permission to mutate the source.
+        private readonly ConcurrentDictionary<(string Entity, Guid Source), Guid> _authorizedReferences = new();
+        private readonly ConcurrentDictionary<(string Entity, Guid Source), Guid> _verifiedReferences = new();
+
+        internal void AuthorizeExternalReference(string entityName, Guid sourceId, Guid targetId) =>
+            RecordReference(_authorizedReferences, entityName, sourceId, targetId);
+
+        // The caller must independently verify the expected identity in the destination. Existence alone
+        // is insufficient. Missing evidence (including an unsuccessful verification) remains unresolved.
+        internal void VerifyExternalReference(string entityName, Guid sourceId, Guid targetId) =>
+            RecordReference(_verifiedReferences, entityName, sourceId, targetId);
+
+        private static void RecordReference(ConcurrentDictionary<(string Entity, Guid Source), Guid> evidence,
+            string entityName, Guid sourceId, Guid targetId)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(entityName);
+            if (sourceId == Guid.Empty || targetId == Guid.Empty)
+                throw new ArgumentException("Reference evidence requires nonempty source and target IDs.");
+            // Conflicting identities must never let an arbitrary first or last match win.
+            evidence.AddOrUpdate((entityName.ToLowerInvariant(), sourceId), targetId,
+                (_, previous) => previous == targetId ? previous : Guid.Empty);
+        }
+
+        internal bool TryGetReferenceId(string entityName, Guid id, out Guid newId)
+        {
+            if (TryGetWrittenId(entityName, id, out newId))
+                return true;
+
+            newId = Guid.Empty;
+            var key = (entityName.ToLowerInvariant(), id);
+            if (WrittenRecords?.IsUnknown(entityName, id) == true ||
+                WrittenRecords?.HasExcludedSibling(entityName, id) == true ||
+                !_authorizedReferences.TryGetValue(key, out var authorized) || authorized == Guid.Empty ||
+                !_verifiedReferences.TryGetValue(key, out var verified) || verified != authorized)
+                return false;
+
+            // Mapping intent cannot establish proof or silently override a different verified user.
+            if (key.Item1 == "systemuser" && Options.UserMappings is { } users &&
+                users.Mappings.TryGetValue(id, out var mapping) && mapping.TargetUserId != verified)
+                return false;
+
+            newId = verified;
+            return true;
+        }
 
         // Set by TieredImporter. Records which exceptions this import's observers threw and whether a file
         // rejection is settled. When null (a context built without the importer), phases report and invoke

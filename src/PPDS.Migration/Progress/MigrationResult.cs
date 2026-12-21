@@ -75,6 +75,15 @@ namespace PPDS.Migration.Progress
         /// </summary>
         public int? RelationshipsFailed { get; set; }
 
+        /// <summary>Requested links withheld because a reference was not eligible.</summary>
+        public int? RelationshipsSkipped { get; set; }
+
+        /// <summary>Rows excluded by a record filter rather than by per-table skip.</summary>
+        public int? FilteredRecordCount { get; set; }
+
+        /// <summary>Rejected entity rows excluding later phases.</summary>
+        public int? EntityFailureCount { get; set; }
+
         /// <summary>
         /// Gets or sets the number of records that failed because a deferred lookup could not be resolved.
         /// They are included in <see cref="FailureCount"/>; their entity-phase write is not undone.

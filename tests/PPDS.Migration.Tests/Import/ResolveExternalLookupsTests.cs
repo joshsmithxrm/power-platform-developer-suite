@@ -38,6 +38,7 @@ public class ResolveExternalLookupsTests
     private readonly List<Entity> _sent = new();
 
     private static readonly Guid MissingCurrencyId = Guid.NewGuid();
+    private static readonly Guid TargetCurrencyId = Guid.NewGuid();
     private static readonly Guid ChildAccountId = Guid.NewGuid();
     private static readonly Guid ParentAccountId = Guid.NewGuid();
     private static readonly Guid FilteredAccountId = Guid.NewGuid();
@@ -53,6 +54,15 @@ public class ResolveExternalLookupsTests
         filter.Setup(f => f.CanHandle("account")).Returns(true);
         filter.Setup(f => f.ShouldSkip(It.Is<Entity>(e => e.Id == FilteredAccountId), It.IsAny<ImportContext>()))
             .Returns(true);
+
+        // Only this fixture's child has independent target evidence. The unsupported option cannot supply it.
+        filter.Setup(f => f.ShouldSkip(It.Is<Entity>(e => e.Id == ChildAccountId), It.IsAny<ImportContext>()))
+            .Callback<Entity, ImportContext>((_, context) =>
+            {
+                context.AuthorizeExternalReference("transactioncurrency", MissingCurrencyId, TargetCurrencyId);
+                context.VerifyExternalReference("transactioncurrency", MissingCurrencyId, TargetCurrencyId);
+            })
+            .Returns(false);
 
         var prober = new BulkOperationProber(_bulkExecutor.Object);
         _sut = new TieredImporter(
@@ -210,17 +220,13 @@ public class ResolveExternalLookupsTests
     }
 
     [Fact]
-    public async Task OptionOn_LookupNotInData_IsSentWithSourceId_AndTheRunReportsTheOptionIsNotSupported()
+    public async Task OptionOn_UnverifiedLookup_IsRefused_AndTheRunReportsTheOptionIsNotSupported()
     {
         var account = AccountWithLookupNotInData();
 
         var (result, messages) = await ImportAsync(resolveExternalLookups: true, account);
 
-        result.Success.Should().BeTrue();
-        var sent = _sent.Single(e => e.Id == account.Id);
-        var currency = sent["transactioncurrencyid"].Should().BeOfType<EntityReference>().Subject;
-        currency.LogicalName.Should().Be("transactioncurrency");
-        currency.Id.Should().Be(MissingCurrencyId, "the option does not resolve anything through the target");
+        AssertUnverifiedAccountRejected(result, account.Id);
         _connectionPool.Verify(p => p.GetClientAsync(
             It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never,
             "no retrieve or query is sent to resolve the lookup");
@@ -232,21 +238,29 @@ public class ResolveExternalLookupsTests
         warning.Message.Should().Be(NoEffectMessage);
         warning.Message.Should().NotMatchRegex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-", "no id goes into the message");
         messages.Should().ContainSingle(m => m.Contains(NoEffectMessage),
-            "the console and the TUI progress show the same report once");
+            "the progress reporter should warn exactly once");
     }
 
     [Fact]
-    public async Task OptionOff_LookupNotInData_IsSentWithSourceId_AndNothingIsReported()
+    public async Task OptionOff_UnverifiedLookup_IsRefused_WithoutUnsupportedOptionWarning()
     {
         var account = AccountWithLookupNotInData();
 
         var (result, messages) = await ImportAsync(resolveExternalLookups: false, account);
 
-        result.Success.Should().BeTrue();
-        ((EntityReference)_sent.Single(e => e.Id == account.Id)["transactioncurrencyid"]).Id
-            .Should().Be(MissingCurrencyId);
+        AssertUnverifiedAccountRejected(result, account.Id);
         result.Warnings.Should().NotContain(w => w.Code == NotSupportedCode);
         messages.Should().NotContain(m => m.Contains("--resolve-lookups") || m.Contains("no effect"));
+    }
+
+    private void AssertUnverifiedAccountRejected(ImportResult result, Guid id)
+    {
+        _sent.Should().BeEmpty("a source ID and display label do not establish a target identity");
+        result.Success.Should().BeFalse();
+        result.RecordsImported.Should().Be(0);
+        var rejection = result.Errors.Should().ContainSingle(error => error.RecordId == id).Subject;
+        rejection.Phase.Should().Be(MigrationPhase.Importing);
+        rejection.Message.Should().Contain("transactioncurrencyid");
     }
 
     [Theory]
@@ -274,11 +288,12 @@ public class ResolveExternalLookupsTests
         offWrites.Should().ContainSingle(w =>
             w.StartsWith($"UpsertMultipleAsync {ChildAccountId} ")
             && w.Contains($"ownerid=systemuser/{ImportingUserId}")
-            && w.Contains($"transactioncurrencyid=transactioncurrency/{MissingCurrencyId}")
+            && w.Contains($"transactioncurrencyid=transactioncurrency/{TargetCurrencyId}")
             && !w.Contains("parentaccountid"), "the owner is mapped and the parent is deferred");
         offWrites.Should().ContainSingle(w =>
             !w.StartsWith("UpsertMultipleAsync ") && w.Contains($"parentaccountid=account/{ParentAccountId}"),
             "the deferred phase sets the parent that is in the data");
+        offWrites.Should().NotContain(w => w.Contains(MissingCurrencyId.ToString()), "only the verified target ID can be sent");
         offWrites.Should().NotContain(w => w.Contains(MissingAccountId.ToString()), "the missing parent is never sent");
         off.Success.Should().Be(skipUnresolvedLookups);
         off.UnresolvedLookupsSkipped.Should().Be(skipUnresolvedLookups ? 1 : 0);

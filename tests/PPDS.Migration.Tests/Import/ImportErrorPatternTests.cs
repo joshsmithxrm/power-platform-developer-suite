@@ -52,7 +52,8 @@ public class ImportErrorPatternTests : IDisposable
         var fake = new FakeBulkDataverse();
         fake.BeforeAnswer = FailUpdatesContaining(missingId, $"Entity '{Entity}' With Id = {missingId} Does Not Exist");
 
-        var (result, errorLines, summaryPatterns, reportPatterns) = await ImportAsync(fake, records, ImportMode.Update);
+        var (result, errorLines, summaryPatterns, reportPatterns) = await ImportAsync(fake, records, ImportMode.Update,
+            reference: new VerifiedFixtureReference(Entity, missingId));
 
         // The record the message names is the missing one; its batch-mate exists and failed with the batch.
         result.Errors.Should().HaveCount(2);
@@ -128,7 +129,8 @@ public class ImportErrorPatternTests : IDisposable
                 ? throw new FaultException<OrganizationServiceFault>(fault, new FaultReason(message))
                 : Task.CompletedTask;
 
-        var (result, lines, _, _) = await ImportAsync(fake, records, ImportMode.Update);
+        var (result, lines, _, _) = await ImportAsync(fake, records, ImportMode.Update,
+            reference: new VerifiedFixtureReference(referencedTable, referencedId));
 
         using var report = JsonDocument.Parse(File.ReadAllText(Path.Combine(_tempDir, "report.json")));
         foreach (var errors in new[] { lines, report.RootElement.GetProperty("errors").EnumerateArray().ToList() })
@@ -359,7 +361,8 @@ public class ImportErrorPatternTests : IDisposable
         var fake = new FakeBulkDataverse { BeforeAnswer = FailUpdatesContaining(missingId, message) };
 
         var (result, lines, summary, report) = await ImportAsync(
-            fake, records, ImportMode.Update, continueOnError: continueOnError);
+            fake, records, ImportMode.Update, continueOnError: continueOnError,
+            reference: lookupTable == null ? null : new VerifiedFixtureReference(lookupTable, missingId));
 
         var requests = fake.Requests.OfType<UpdateMultipleRequest>().ToArray();
         requests.Should().HaveCount(2);
@@ -403,7 +406,8 @@ public class ImportErrorPatternTests : IDisposable
             BeforeAnswer = FailUpdatesContaining(records[failingIndex].Id, $"contact With Id = {laterId} Does Not Exist")
         };
 
-        var (result, lines, summary, report) = await ImportAsync(fake, records, ImportMode.Update);
+        var (result, lines, summary, report) = await ImportAsync(fake, records, ImportMode.Update,
+            reference: new VerifiedFixtureReference(Entity, laterId));
 
         result.Errors.Should().NotBeEmpty().And.NotContain(e => e.RecordId == laterId);
         foreach (var row in lines)
@@ -442,7 +446,8 @@ public class ImportErrorPatternTests : IDisposable
             }
         };
 
-        var result = await CreateImporter(fake).ImportAsync(Data(records), Plan(), options);
+        var result = await CreateImporter(fake, new VerifiedFixtureReference(Entity, records[1].Id))
+            .ImportAsync(Data(records), Plan(), options);
 
         var error = result.Errors.Should().ContainSingle().Which;
         ErrorReportWriter.ClassifyError(error).Should().Be("MISSING_REFERENCE");
@@ -1429,10 +1434,11 @@ public class ImportErrorPatternTests : IDisposable
     };
 
     private async Task<(ImportResult Result, List<JsonElement> ErrorLines, Dictionary<string, int> SummaryPatterns, Dictionary<string, int> ReportPatterns)>
-        ImportAsync(FakeBulkDataverse fake, List<Entity> records, ImportMode mode, bool useBulkApis = true, bool continueOnError = true)
+        ImportAsync(FakeBulkDataverse fake, List<Entity> records, ImportMode mode, bool useBulkApis = true,
+            bool continueOnError = true, IRecordFilter? reference = null)
     {
         var basePath = Path.Combine(_tempDir, "import");
-        var importer = CreateImporter(fake);
+        var importer = reference == null ? CreateImporter(fake) : CreateImporter(fake, reference);
         ImportResult result;
 
         await using (var output = new ImportOutputManager(basePath))
@@ -1549,5 +1555,19 @@ public class ImportErrorPatternTests : IDisposable
             migrationOptions: null,
             pluginStepManager: new Mock<IPluginStepManager>().Object,
             logger: null);
+    }
+}
+
+// Only the explicitly named synthetic reference is approved and checked before dispatch.
+// A later write can still fail if the target disappears or access changes after verification.
+internal sealed class VerifiedFixtureReference(string table, Guid target) : IRecordFilter
+{
+    public bool CanHandle(string entityLogicalName) => true;
+
+    public bool ShouldSkip(Entity record, ImportContext context)
+    {
+        context.AuthorizeExternalReference(table, target, target);
+        context.VerifyExternalReference(table, target, target);
+        return false;
     }
 }

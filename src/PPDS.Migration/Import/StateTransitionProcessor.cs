@@ -78,6 +78,8 @@ namespace PPDS.Migration.Import
 
                     try
                     {
+                        if (context.WrittenRecords != null && !context.TryGetWrittenId(entityName, transition.RecordId, out _))
+                            continue;
                         // Resolve mapped record ID
                         var targetId = transition.RecordId;
                         if (context.IdMappings.TryGetNewId(entityName, transition.RecordId, out var mappedId))

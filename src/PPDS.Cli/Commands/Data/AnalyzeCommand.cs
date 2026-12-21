@@ -6,6 +6,7 @@ using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Migration.Analysis;
 using PPDS.Migration.Formats;
+using PPDS.Migration.Import;
 using PPDS.Migration.Models;
 
 namespace PPDS.Cli.Commands.Data;
@@ -78,6 +79,8 @@ public static class AnalyzeCommand
             // Parse schema
             var migrationSchema = await schemaReader.ReadAsync(schema.FullName, cancellationToken);
 
+            ImportPlanGuard.ValidateSchema(migrationSchema, new ImportOptions());
+
             // Build dependency graph, and the execution plan the import builds from it
             var graph = graphBuilder.Build(migrationSchema);
             var plan = planBuilder.Build(graph, migrationSchema);
@@ -102,6 +105,10 @@ public static class AnalyzeCommand
                 ErrorCodes.Operation.Cancelled,
                 "Analysis cancelled by user."));
             return ExitCodes.Failure;
+        }
+        catch (ImportRefusedException ex)
+        {
+            return SchemaAttributeRefusal.Report(ex, outputFormat);
         }
         catch (SchemaAttributeException ex)
         {

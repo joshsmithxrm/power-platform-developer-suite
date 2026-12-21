@@ -96,6 +96,7 @@ namespace PPDS.Migration.Import
             var successCount = 0;
             var failureCount = 0;
             var skippedDuplicateCount = 0;
+            var unverifiedLinks = 0;
 
             // Get parallelism from connection pool
             var parallelism = _connectionPool.GetTotalRecommendedParallelism();
@@ -128,57 +129,38 @@ namespace PPDS.Migration.Import
 
                     var (entityName, m2mData) = operation;
 
-                    // Get mapped source ID
-                    if (!context.IdMappings.TryGetNewId(entityName, m2mData.SourceId, out var sourceNewId))
-                    {
-                        _logger?.LogDebug("Skipping M2M for unmapped source {Entity}:{Id}",
-                            entityName, m2mData.SourceId);
-                        return;
-                    }
-
-                    // Map target IDs - special handling for role entity
+                    // Only a confirmed source row may be mutated. A verified external reference
+                    // is valid as a target only. Account for each excluded endpoint exactly once.
+                    var written = context.TryGetWrittenId(entityName, m2mData.SourceId, out var sourceNewId);
                     var mappedTargetIds = new List<Guid>();
-                    var isRoleTarget = m2mData.TargetEntityName.Equals("role", StringComparison.OrdinalIgnoreCase);
-
                     foreach (var targetId in m2mData.TargetIds)
                     {
-                        Guid? mappedId = null;
-
-                        // First try direct ID mapping
-                        if (context.IdMappings.TryGetNewId(m2mData.TargetEntityName, targetId, out var directMappedId))
+                        if (written && context.TryGetReferenceId(m2mData.TargetEntityName, targetId, out var mappedId))
                         {
-                            mappedId = directMappedId;
+                            mappedTargetIds.Add(mappedId);
+                            continue;
                         }
-                        // For role entity, check if same ID exists in target
-                        else if (isRoleTarget)
-                        {
-                            mappedId = await LookupRoleByIdAsync(targetId, ct).ConfigureAwait(false);
 
-                            // F4: surface role mapping skips so users can detect silent drops
-                            // (cross-environment role mapping is a documented limitation).
-                            // Emitted here, on the role lookup path, so the guard tracks the
-                            // actual failure rather than re-testing isRoleTarget in the shared
-                            // else branch below (which CodeQL flags as a constant condition).
-                            if (!mappedId.HasValue)
+                        Interlocked.Increment(ref unverifiedLinks);
+                        Interlocked.Increment(ref processedAssociations);
+                        var reason = written ? "target identity was not confirmed" : "source write was not confirmed";
+                        context.Warnings.AddWarning(new ImportWarning
+                        {
+                            Code = ImportWarningCodes.ReferencesNotSent,
+                            Entity = entityName,
+                            Message = $"{m2mData.RelationshipName}: {entityName}:{m2mData.SourceId} to " +
+                                $"{m2mData.TargetEntityName}:{targetId} skipped because the {reason}.",
+                            Impact = "1 association skipped"
+                        });
+                        if (written && m2mData.TargetEntityName.Equals("role", StringComparison.OrdinalIgnoreCase))
+                        {
+                            context.Warnings.AddWarning(new ImportWarning
                             {
-                                context.Warnings.AddWarning(new ImportWarning
-                                {
-                                    Code = ImportWarningCodes.RoleMappingSkipped,
-                                    Entity = entityName,
-                                    Message = $"Role {targetId} could not be mapped in target environment for relationship '{m2mData.RelationshipName}' — association skipped. Cross-environment role mapping by ID requires matching role IDs; export role names to enable mapping by name.",
-                                    Impact = $"1 role association skipped for {entityName}:{m2mData.SourceId}"
-                                });
-                            }
-                        }
-
-                        if (mappedId.HasValue)
-                        {
-                            mappedTargetIds.Add(mappedId.Value);
-                        }
-                        else
-                        {
-                            _logger?.LogDebug("Could not map target {Entity}:{Id} for relationship {Relationship}",
-                                m2mData.TargetEntityName, targetId, m2mData.RelationshipName);
+                                Code = ImportWarningCodes.RoleMappingSkipped,
+                                Entity = entityName,
+                                Message = $"Role {targetId} needs an authorized and verified mapping for '{m2mData.RelationshipName}'.",
+                                Impact = "Role assignment withheld"
+                            });
                         }
                     }
 
@@ -310,7 +292,7 @@ namespace PPDS.Migration.Import
                     Phase = MigrationPhase.ProcessingRelationships,
                     Entity = "M2M",
                     Relationship = "All relationships",
-                    Current = successCount + failureCount,
+                    Current = successCount + failureCount + unverifiedLinks,
                     Total = totalTargetAssociations,
                     SuccessCount = successCount,
                     FailureCount = failureCount,
@@ -338,7 +320,8 @@ namespace PPDS.Migration.Import
 
             return new PhaseResult
             {
-                Success = failureCount == 0 && !_metadataCacheLoadFailed,
+                Success = failureCount == 0 && unverifiedLinks == 0 && !_metadataCacheLoadFailed,
+                NotAttemptedCount = unverifiedLinks,
                 RecordsProcessed = successCount + failureCount,
                 SuccessCount = successCount,
                 FailureCount = failureCount,
@@ -439,60 +422,6 @@ namespace PPDS.Migration.Import
                 }
                 return false;
             }
-        }
-
-        /// <summary>
-        /// Attempts to find a matching role in the target environment by ID.
-        /// </summary>
-        /// <remarks>
-        /// <para>
-        /// This method only succeeds when the source and target environments share the same role IDs
-        /// (e.g., same tenant or restored from backup). For cross-environment migrations where role IDs
-        /// differ, this returns null because we don't have the source role name to look up by name.
-        /// </para>
-        /// <para>
-        /// Known limitation: Proper role mapping requires exporting role names alongside IDs in the
-        /// migration schema. This is tracked for future enhancement.
-        /// </para>
-        /// </remarks>
-        private async Task<Guid?> LookupRoleByIdAsync(
-            Guid sourceRoleId,
-            CancellationToken cancellationToken)
-        {
-            // First, we need to get the role name from source environment
-            // Since we only have the source ID, we need to query for it
-            try
-            {
-                await using var client = await _connectionPool.GetClientAsync(null, cancellationToken: cancellationToken).ConfigureAwait(false);
-
-                // Try to retrieve the role by ID - if it exists in target, we can use it directly
-                var fetchXml = $@"<fetch top='1'>
-                    <entity name='role'>
-                        <attribute name='name' />
-                        <filter>
-                            <condition attribute='roleid' operator='eq' value='{sourceRoleId}' />
-                        </filter>
-                    </entity>
-                </fetch>";
-
-                var response = await client.RetrieveMultipleAsync(
-                    new Microsoft.Xrm.Sdk.Query.FetchExpression(fetchXml)).ConfigureAwait(false);
-
-                if (response.Entities.Count > 0)
-                {
-                    // Role exists with same ID in target
-                    return sourceRoleId;
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger?.LogWarning(ex, "Role lookup by ID {RoleId} failed — role may not exist in target environment", sourceRoleId);
-            }
-
-            // Role doesn't exist with source ID - this is the common case
-            // We need to find it by name, but we don't have the source name here
-            // For now, return null - proper solution requires exporting role names
-            return null;
         }
 
         /// <summary>

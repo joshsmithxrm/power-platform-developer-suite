@@ -43,6 +43,12 @@ namespace PPDS.Migration.Progress
     /// </summary>
     public static class ImportWarningCodes
     {
+        /// <summary>Later writes withheld for unconfirmed rows.</summary>
+        public const string LaterPhasesSkipped = "LATER_PHASES_SKIPPED";
+
+        /// <summary>A requested association had an unresolved endpoint.</summary>
+        public const string ReferencesNotSent = "REFERENCES_NOT_SENT";
+
         /// <summary>Entity does not support bulk operations, fell back to individual operations.</summary>
         public const string BulkNotSupported = "BULK_NOT_SUPPORTED";
 
