@@ -259,7 +259,7 @@ def decide(env, token: str) -> tuple[bool, bool, bool, str]:
     if leaves_only_bulk_out(paths):
         if DOCS_TEST in paths and not all(
                 plain_docs_test(impact.git("cat-file", "blob", f"{commit}:{DOCS_TEST.decode()}"))
-                for commit in (base, head)):
+                for commit in (env["BASE_SHA"], env["GITHUB_SHA"])):
             raise impact.ForceFull("docs_test_not_plain")
         check_filter_flags(env.get("FILTER_FLAGS", ""), paths)
         return FULL_EXCEPT_BULK

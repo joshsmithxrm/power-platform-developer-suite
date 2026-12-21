@@ -802,6 +802,24 @@ def run_step(tmp_path, repo, env, raw=False):
     return output.read_text(encoding="utf-8") if raw else read_outputs(output)
 
 
+@pytest.mark.parametrize("changes, expected", [
+    ({"AGENTS.md": "rules", "CLAUDE.md": "@AGENTS.md"}, True),
+    ({"AGENTS.md": "rules", SOURCE: "code"}, False),
+    ({"AGENTS.md": "rules", CLASSIFIER: "bad source"}, False),
+])
+def test_codeql_workflow_step_uses_the_base_proof(tmp_path, changes, expected):
+    if not sys.platform.startswith("linux"):
+        pytest.skip("hosted CodeQL classifier uses Linux bash and GNU timeout")
+    repo, env = pull_request(tmp_path, changes)
+    workflow = yaml.safe_load((ROOT / ".github/workflows/codeql.yml").read_text(encoding="utf-8"))
+    step = workflow["jobs"]["instruction-pr"]["steps"][-1]
+    output = tmp_path / "codeql-output"
+    output.touch()
+    subprocess.run(["bash", "-e", "-c", step["run"]], cwd=repo, check=True,
+                   env={**os.environ, **env, "GITHUB_OUTPUT": str(output)})
+    assert output.read_text() == ("instructions_only=true\n" if expected else "")
+
+
 def test_the_step_publishes_the_decision_of_the_base_scripts(tmp_path):
     repo, env = pull_request(tmp_path, {DOC: "edit\n"})
     assert run_step(tmp_path, repo, env) == REDUCED
@@ -864,6 +882,7 @@ ACCEPTED = {
     "full": "force_full=true\nskip_bulk=false\nfull_except_bulk=false\n",
     "filtered": "force_full=false\nskip_bulk=false\nfull_except_bulk=false\n",
     "reduced": VALID, "except-bulk": EXCEPT,
+    "instruction-only": "force_full=false\nskip_bulk=false\nfull_except_bulk=false\ninstructions_only=true\n",
 }
 # A base from before full_except_bulk writes only the first two lines, so its first run is full.
 LEGACY = {
@@ -886,6 +905,7 @@ def test_the_step_publishes_each_exact_result(tmp_path, text):
 @pytest.mark.parametrize("text, code", [
     ("", 0), ("skip_bulk=true\n", 0), ("force_full=false\n", 0), ("force_full=true\nskip_bulk=true\n", 0),
     (VALID.replace("true", "True"), 0), (VALID.replace("\n", "\r\n"), 0), (VALID.rstrip("\n"), 0),
+    (VALID + "instructions_only=true\n", 0),
     (VALID + "\n", 0), (VALID + "extra=1\n", 0), (VALID + VALID, 0), (VALID, 1),
     # full_except_bulk=true only with force_full=true and skip_bulk=false, in this order, once
     ("force_full=true\nskip_bulk=true\nfull_except_bulk=true\n", 0),
