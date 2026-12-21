@@ -25,7 +25,6 @@ Per-panel environment scoping gives each VS Code panel (Data Explorer, Solutions
 
 - Per-cell notebook environment overrides (notebook-level binding and execution isolation are covered below)
 - Rewriting the webview UI framework (we enhance the existing `WebviewPanelBase` + inline HTML pattern)
-- TUI per-tab profile switching (tracked separately in #927)
 - Panel state persistence across VS Code restart (panel profile+environment bindings are ephemeral)
 
 ---
@@ -181,7 +180,7 @@ criteria are specified in [data-explorer.md](./data-explorer.md).
    - Else → use `collection.ActiveProfile`
    - If `environmentUrl` provided → use it
    - Else → use resolved profile's saved environment
-3. `DaemonConnectionPoolManager.GetOrCreatePoolAsync` resolves the name again from the profile file, and caches/reuses a pool keyed by that profile's authentication identity and the environment; pools for identities no stored profile has any more are disposed
+3. The daemon checks a name-selected snapshot against the current store before using its pool. A rename or re-index preserves identity. Recording the profile’s own HomeAccountId also preserves the pool and requests already using or waiting for it when the new ID starts with the profile’s ObjectId and a dot. All other identity fields and certificate references must still match. A removed or replaced identity retires every pool containing it.
 4. Operation executes against the resolved profile and environment
 
 ### SPN Profile Behavior
@@ -283,9 +282,9 @@ private async Task<T> WithProfileAndEnvironmentAsync<T>(
 
     // Resolve profile: explicit name wins, else active profile
     var profile = !string.IsNullOrWhiteSpace(profileName)
-        ? collection.GetByNameOrIndex(profileName)
+        ? collection.GetByNameOrIndex(profileName)?.Clone()
             ?? throw new RpcException(ErrorCodes.Auth.ProfileNotFound, $"Profile '{profileName}' not found")
-        : collection.ActiveProfile
+        : collection.ActiveProfile?.Clone()
             ?? throw new RpcException(ErrorCodes.Auth.NoActiveProfile, "No active profile configured");
 
     // Resolve environment: explicit URL wins, else profile's saved environment
@@ -296,8 +295,8 @@ private async Task<T> WithProfileAndEnvironmentAsync<T>(
         ? profile.Environment
         : new EnvironmentInfo { Url = resolvedUrl, DisplayName = resolvedUrl };
 
-    var serviceProvider = await _poolManager.GetOrCreateServiceProviderAsync(
-        new[] { profile.Name ?? profile.DisplayIdentifier },
+    var serviceProvider = await _poolManager.GetOrCreateCurrentServiceProviderAsync(
+        profile,
         resolvedUrl, ...);
 
     return await action(serviceProvider, profile, resolvedEnvironment, cancellationToken);
@@ -510,4 +509,3 @@ No new settings. Existing settings unchanged:
 - Environment favorites/recent list in the picker
 - Panel profile+environment persistence in workspace state (optional: remember overrides across sessions)
 - Environment health indicator in panel header (connected/disconnected/throttled)
-- TUI per-tab profile switching (#927)
