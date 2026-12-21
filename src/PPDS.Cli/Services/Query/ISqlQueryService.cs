@@ -8,7 +8,7 @@ namespace PPDS.Cli.Services.Query;
 /// </summary>
 /// <remarks>
 /// This service is the single source of truth for SQL query execution logic,
-/// consumed by CLI commands, TUI wizards, and daemon RPC handlers.
+/// consumed by CLI commands and daemon RPC handlers.
 /// </remarks>
 public interface ISqlQueryService
 {

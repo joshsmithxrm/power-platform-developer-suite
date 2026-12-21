@@ -1,7 +1,7 @@
 namespace PPDS.Cli.Infrastructure;
 
 /// <summary>
-/// Abstraction over the OS-level browser launch used by CLI/TUI features.
+/// Abstraction over the OS-level browser launch used by CLI features.
 /// Enables tests to swap in a no-op implementation so test runs never spawn
 /// a real browser window (see <see cref="NoOpBrowserLauncher"/>).
 /// </summary>

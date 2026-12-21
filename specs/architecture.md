@@ -9,18 +9,17 @@
 
 ## Overview
 
-PPDS is a TUI-first multi-interface platform for Power Platform development. All business logic resides in Application Services, enabling CLI, TUI, RPC, and MCP interfaces to share identical behavior through a single code path.
+PPDS is a multi-interface platform for Power Platform development. All business logic resides in Application Services, enabling CLI, RPC, and MCP interfaces to share identical behavior through a single code path.
 
 ### Goals
 
 - **Unified Business Logic**: All interfaces delegate to Application Services; no UI-specific business logic
-- **Multi-Interface Consistency**: Login in TUI = available in CLI = available in RPC
+- **Multi-Interface Consistency**: Login in CLI = available in RPC
 - **Testability**: Services are testable in isolation; UI adapters are thin
 - **Extensibility**: New interfaces require only adapter implementation
 
 ### Non-Goals
 
-- Framework-specific optimizations (Terminal.Gui internals deferred to [tui.md](./tui.md))
 - Individual command documentation (self-documenting via `--help`)
 - Dataverse protocol details (covered in [connection-pooling.md](./connection-pooling.md))
 
@@ -36,7 +35,7 @@ ppds/
 │   ├── PPDS.Migration/       # Domain: Data export/import engine
 │   ├── PPDS.Plugins/         # Core: Plugin attributes (net462)
 │   ├── PPDS.Analyzers/       # Dev: Roslyn analyzers (netstandard2.0)
-│   ├── PPDS.Cli/             # App: CLI + TUI + RPC daemon
+│   ├── PPDS.Cli/             # App: CLI + RPC daemon
 │   └── PPDS.Mcp/             # App: MCP server for AI assistants
 └── tests/
     └── PPDS.*.Tests/         # Test projects mirror source structure
@@ -50,7 +49,7 @@ ppds/
 ├──────────────────────────┬──────────────────────────────┤
 │     PPDS.Cli (Exe)       │    PPDS.Mcp (Exe)            │
 │  • CLI (System.CmdLine)  │  • MCP Server                │
-│  • TUI (Terminal.Gui)    │  • ModelContextProtocol      │
+│                          │  • ModelContextProtocol      │
 │  • RPC (StreamJsonRpc)   │                              │
 └──────────────────────────┴──────────────────────────────┘
           │ │ │ │                    │ │ │
@@ -117,7 +116,6 @@ ppds/
 
 **PPDS.Cli** - Primary application (depends on: Auth, Dataverse, Migration, Plugins)
 - CLI commands via System.CommandLine
-- TUI via Terminal.Gui
 - RPC daemon via StreamJsonRpc
 - Application Services layer
 
@@ -142,7 +140,6 @@ All business logic lives in Application Services ([`src/PPDS.Cli/Services/`](../
 | Data export | `IExportService` | Transient | CSV/TSV/JSON export with streaming |
 | Plugin registration | `IPluginRegistrationService` | Transient | Plugin registration, extraction |
 | Connection management | `IConnectionService` | Transient | Power Apps connection API access |
-| TUI theming | `ITuiThemeService` | Singleton | Terminal UI theme management |
 
 ### Service Pattern
 
@@ -265,7 +262,6 @@ public interface IProgressReporter
 
 Each UI provides its own adapter:
 - CLI: `ConsoleProgressReporter` - writes to stderr with timestamps
-- TUI: `TuiOperationProgress` - updates ProgressBar/Spinner on main thread
 - RPC: `JsonProgressReporter` - formats as JSON for VS Code
 
 ### Output Handling
@@ -403,7 +399,7 @@ All persistent user data flows through Application Services:
     └── {env-hash-2}.json
 ```
 
-**Key guarantee:** Login from any interface (CLI/TUI/RPC/MCP) = available in all interfaces.
+**Key guarantee:** Login from any interface (CLI/RPC/MCP) = available in all interfaces.
 
 ---
 
@@ -422,7 +418,6 @@ All persistent user data flows through Application Services:
 |----------|--------|---------|
 | Unit | `--filter Category!=Integration` | Fast, isolated |
 | Integration | `--filter Category=Integration` | Live Dataverse |
-| TUI | `--filter Category=TuiUnit` | Terminal.Gui isolation |
 
 ### Test Examples
 
@@ -455,7 +450,7 @@ public void PpdsException_PreservesErrorCode()
 
 ### Why Application Services?
 
-**Context:** CLI, TUI, and RPC handlers duplicated business logic for profile management, environment discovery, query execution, and data export.
+**Context:** CLI, and RPC handlers duplicated business logic for profile management, environment discovery, query execution, and data export.
 
 **Decision:** Extract all business logic into Application Services. All UIs become thin adapters.
 
@@ -485,7 +480,7 @@ public void PpdsException_PreservesErrorCode()
 
 ### Why Persistent State Through Services Only?
 
-**Context:** Each UI could implement its own file access, creating data silos where login from TUI wouldn't be available in CLI.
+**Context:** Each UI could implement its own file access, creating data silos where login from RPC wouldn't be available in CLI.
 
 **Decision:** All file I/O flows through Application Services. UIs never read/write files directly.
 
@@ -500,7 +495,6 @@ public void PpdsException_PreservesErrorCode()
 - [connection-pooling.md](./connection-pooling.md) - Connection pool implementation details
 - [authentication.md](./authentication.md) - Credential providers and profiles
 - [cli.md](./cli.md) - Command structure and output formatting
-- [tui.md](./tui.md) - Terminal UI framework patterns
 
 ---
 

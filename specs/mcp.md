@@ -122,7 +122,7 @@ These are the only arguments the server accepts, spelled exactly as shown (#1718
 ### Session Isolation Model
 
 - Profile and environment are resolved once at first tool invocation
-- External profile changes (CLI, TUI, Extension) do not affect the MCP session
+- External profile changes (CLI, Extension) do not affect the MCP session
 - `ppds_env_select` is restricted to the `--allowed-env` allowlist (or disabled if no allowlist)
 
 See also: [CONSTITUTION.md — Session Laws](./CONSTITUTION.md#session-laws)

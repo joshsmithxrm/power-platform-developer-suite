@@ -3,17 +3,17 @@
 **Status:** Implemented
 **Last Updated:** 2026-12-14
 **Code:** [src/PPDS.Cli/Infrastructure/Safety/](../src/PPDS.Cli/Infrastructure/Safety/) | [src/PPDS.Cli/Services/](../src/PPDS.Cli/Services/) | [src/PPDS.Cli/Infrastructure/Errors/](../src/PPDS.Cli/Infrastructure/Errors/)
-**Surfaces:** CLI | TUI | Extension | MCP
+**Surfaces:** CLI | Extension | MCP
 
 ---
 
 ## Overview
 
-Application Services that call `IShakedownGuard` refuse mutations during an active shakedown. This protects guarded paths used by CLI, TUI, extension and MCP beyond command-text inspection. It does not establish complete coverage. See [safe shakedown](../docs/SAFE-SHAKEDOWN.md) for preconditions and limitations.
+Application Services that call `IShakedownGuard` refuse mutations during an active shakedown. This protects guarded paths used by CLI, extension and MCP beyond command-text inspection. It does not establish complete coverage. See [safe shakedown](../docs/SAFE-SHAKEDOWN.md) for preconditions and limitations.
 
 ### Goals
 
-- **Uniform coverage**: Every mutation path (CLI, TUI, Extension daemon, MCP) hits the same guard check before Dataverse is touched.
+- **Uniform coverage**: Every mutation path (CLI, Extension daemon, MCP) hits the same guard check before Dataverse is touched.
 - **Dual activation sources**: `PPDS_SHAKEDOWN=1` env var OR `.claude/state/shakedown-active.json` sentinel with a fresh `started_at`.
 - **Defense in depth**: The Bash hook stays in place and still catches CLI mutation attempts at the process boundary. Guarded paths must reject writes even when the hook cannot inspect them.
 - **Clean error surface**: Blocks throw `PpdsException` with `ErrorCode = Safety.ShakedownActive`, so every UI renders the refusal the same way it renders any other service failure.
@@ -181,7 +181,7 @@ Descriptors are informational — they populate `PpdsException.UserMessage` and 
 
 **Mutation attempted under active shakedown:**
 
-1. User triggers action (CLI command, TUI screen button, MCP tool call, Extension panel action).
+1. User triggers action (CLI command, MCP tool call, Extension panel action).
 2. Surface layer invokes the Application Service method.
 3. Service method's first post-validation line: `_guard.EnsureCanMutate("plugins.assembly.register")`.
 4. Guard checks cache (≤5s TTL). If cache miss:
@@ -190,7 +190,7 @@ Descriptors are informational — they populate `PpdsException.UserMessage` and 
    c. Read `{root}/.claude/state/shakedown-active.json`. If present + parseable + `started_at` within 24h, active.
    d. Else inactive.
 5. If active: construct `PpdsException` with `Safety.ShakedownActive`, UserMessage citing operation + activation source + bypass hint. Throw.
-6. Surface layer catches the exception and renders it via the surface's normal error pipeline (CLI `stderr`, TUI error toast, MCP error response, Extension webview notification).
+6. Surface layer catches the exception and renders it via the surface's normal error pipeline (CLI `stderr`, MCP error response, Extension webview notification).
 
 **Mutation attempted under no shakedown:**
 
@@ -213,11 +213,6 @@ Descriptors are informational — they populate `PpdsException.UserMessage` and 
 
 - No new CLI flags. The guard is transparent — a user running `ppds metadata entity create ...` under `PPDS_SHAKEDOWN=1` sees the usual CLI error pipeline render the `Safety.ShakedownActive` error with the user-facing message. When this exception reaches `ExceptionMapper.ToExitCode` it maps to `ExitCodes.Failure` (2). Check the actual error code and layer, since a shell refusal can also exit 2.
 - The Bash hook still fires first for `ppds` invocations — a user who hits the hook sees the hook's message, never reaches the C# process. A user who hits the guard sees the guard's message (different wording, same outcome).
-
-#### TUI Surface
-
-- Every TUI screen that invokes a mutation Application Service method already has error-rendering scaffolding for `PpdsException`. Guard errors render the same way.
-- No new TUI UI state. Screens do not pre-check guard activation to disable buttons — that would be a second code path, and the failure-on-submit UX is consistent with how every other service error is surfaced. Constitution A2. The interface deliberately exposes no `IsActive()` accessor to prevent this drift.
 
 #### Extension Surface
 
@@ -323,7 +318,6 @@ These live qualification checks remain exit criteria for the findings. Unit test
 | RV-ID | Scenario | Expected outcome |
 |-------|----------|------------------|
 | RV-01 | With sentinel file fresh, run `ppds metadata entity create ...` | Blocks with `Safety.ShakedownActive`. Finding #6 closed. |
-| RV-02 | With sentinel file fresh, open the TUI plugin-traces screen, select a trace, trigger delete | Blocks with `Safety.ShakedownActive` rendered in the TUI error pipeline. Finding #23 closed. |
 | RV-03 | With sentinel file fresh, open the Extension Plugin Traces panel, select a trace, trigger delete | Blocks with `Safety.ShakedownActive` in the Extension error toast. Finding #37 closed. |
 | RV-04 | With sentinel file fresh, open the Extension Web Resources panel, select a resource, trigger publish | Blocks with `Safety.ShakedownActive`. Second Finding #37 surface closed. |
 | RV-05 | With sentinel file fresh, run `ppds plugins register assembly ...` | Blocks at the Bash hook layer (hook's pre-spec coverage not regressed). |

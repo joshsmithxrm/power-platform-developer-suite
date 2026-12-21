@@ -18,11 +18,11 @@ WORKFLOW_NAMES = sorted(
     if path.suffix in {".yml", ".yaml"}
 )
 UNPRIVILEGED_WORKFLOWS = (
+    "authoring.yml",
     "build.yml",
     "test.yml",
     "docs-smoke.yml",
     "marketplace-listing-gate.yml",
-    "tui-e2e.yml",
     "workflow-tests.yml",
     "reference-cache-trust.yml",
     "changelog-check.yml",

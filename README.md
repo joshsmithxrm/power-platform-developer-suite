@@ -77,15 +77,16 @@ All libraries except PPDS.Plugins target net8.0, net9.0, and net10.0. Per-packag
 
 | Project | Description |
 |---------|-------------|
-| [ppds-docs](https://joshsmithxrm.github.io/ppds-docs/) | Documentation site ([source](https://github.com/joshsmithxrm/ppds-docs)) |
+| [ppds-docs](https://joshsmithxrm.github.io/ppds-docs/) | Documentation site ([authoring and preview](website/README.md)) |
 | [ppds-tools](https://github.com/joshsmithxrm/ppds-tools) | PowerShell deployment module |
 | [ppds-alm](https://github.com/joshsmithxrm/ppds-alm) | CI/CD pipeline templates |
 | [ppds-demo](https://github.com/joshsmithxrm/ppds-demo) | Reference implementation |
-| [ppds-skills](https://github.com/joshsmithxrm/ppds-skills) | Agent skills for driving the PPDS CLI and MCP server |
+| [ppds-skills](https://github.com/joshsmithxrm/ppds-skills) | Agent skills for driving the PPDS CLI and MCP server ([source and checks](skills/README.md)) |
 
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, build instructions, and guidelines.
+Propose website and skill changes here alongside the product code. See [source and distribution](docs/CROSS-REPO.md) for release boundaries.
 Versioning and deprecation rules are in [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## License

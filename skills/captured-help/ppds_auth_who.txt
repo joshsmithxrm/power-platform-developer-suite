@@ -1,0 +1,10 @@
+Description:
+  Show the current active profile
+
+Usage:
+  ppds auth who [options]
+
+Options:
+  -f, --output-format <Text|Json>  Output format [default: Text]
+  -?, -h, --help                   Show help and usage information
+

@@ -10,7 +10,7 @@ A new-contributor walkthrough of the **core libraries** of the Power Platform De
 
 ## 1. Project Overview
 
-**PPDS (Power Platform Developer Suite)** is a multi-surface .NET platform for Microsoft Power Platform and Dataverse. It ships a CLI, a TUI, a VS Code extension, an MCP server, and NuGet libraries — each surface independently consumable.
+**PPDS (Power Platform Developer Suite)** is a multi-surface .NET platform for Microsoft Power Platform and Dataverse. It ships a CLI, a a VS Code extension, an MCP server, and NuGet libraries — each surface independently consumable.
 
 The [constitution](../specs/CONSTITUTION.md) and [contribution guide](../CONTRIBUTING.md#code-standards) share this rule.
 
@@ -50,7 +50,7 @@ These patterns recur everywhere. Learn them once, recognize them everywhere.
 - **Errors are wrapped, never raw.** Application Services wrap exceptions in `PpdsException` with an `ErrorCode` (flagged by analyzer **PPDS004**, `UseStructuredExceptionsAnalyzer`).
 - **`stdout` is reserved for data.** Services report progress through the caller. The CLI renders status on stderr. **PPDS002** (`NoConsoleInServicesAnalyzer`) flags direct console access in services. Note the auth library's injectable `Action<string>` writer pattern instead of direct console access.
 - **Strongly-typed everywhere.** Metadata comes back as DTOs (`EntityMetadataDto`, `AttributeMetadataDto`, …), not raw SDK objects; columns are accessed through generated early-bound entities, not string keys.
-- **`IProgressReporter` for anything slow.** Long-running operations thread progress events through so CLI/TUI/MCP all get live feedback.
+- **`IProgressReporter` for anything slow.** Long-running operations thread progress events through so CLI/MCP all get live feedback.
 - **PPDS.Auth's public API is tracked.** `src/PPDS.Auth/PublicAPI.Shipped.txt` / `PublicAPI.Unshipped.txt` record its exported surface; RS0016/RS0017 are build errors there. Don't hand-merge them during a rebase (see CONTRIBUTING.md).
 
 ---

@@ -64,15 +64,14 @@ public static class Program
         // text output restarts it again for its import phase.
         PPDS.Migration.Progress.OperationClock.Start();
 
-        // No arguments = launch TUI directly (first-class experience)
         if (args.Length == 0)
         {
-            return InteractiveCommand.LaunchTui();
+            args = ["--help"];
         }
 
         // Explicit quiet daemon validation also skips status/cache/background update I/O.
         // Other commands retain their existing startup diagnostics behavior.
-        if (!args.Any(a => SkipVersionHeaderArgs.Contains(a)) && !IsInteractiveMode(args)
+        if (!args.Any(a => SkipVersionHeaderArgs.Contains(a))
             && !StartupUpdateNotifier.IsQuietDaemon(args))
         {
             ErrorOutput.WriteVersionHeader();
@@ -194,7 +193,6 @@ public static class Program
         rootCommand.Subcommands.Add(DocsCommand.Create());
         rootCommand.Subcommands.Add(VersionCommand.Create());
         rootCommand.Subcommands.Add(LogsCommandGroup.Create());
-        rootCommand.Subcommands.Add(InteractiveCommand.Create());
 
         // Internal/debug commands - only visible when PPDS_INTERNAL=1
         if (includeInternal)
@@ -252,19 +250,5 @@ public static class Program
         {
             // Status file read/delete failure is not fatal
         }
-    }
-
-    /// <summary>
-    /// Determines if the CLI should run in interactive mode (for version header skip).
-    /// </summary>
-    /// <param name="args">Command line arguments.</param>
-    /// <returns>True if interactive mode was requested.</returns>
-    private static bool IsInteractiveMode(string[] args)
-    {
-        if (args.Length == 0)
-            return false;
-
-        var firstArg = args[0].ToLowerInvariant();
-        return firstArg == "interactive";
     }
 }

@@ -8,7 +8,7 @@ Each package has its own version line and its own tag prefix. Versions follow Se
 
 | Package | Tag prefix | Notes |
 |---|---|---|
-| PPDS.Cli (CLI, TUI, daemon) | `Cli-v` | |
+| PPDS.Cli (CLI, daemon) | `Cli-v` | |
 | PPDS.Mcp | `Mcp-v` | |
 | VS Code extension | `Extension-v` | Bundles exactly one CLI |
 | PPDS.Query | `Query-v` | |
@@ -33,7 +33,7 @@ Each package has its own version line and its own tag prefix. Versions follow Se
 
 | Surface | Contract | Not contract |
 |---|---|---|
-| CLI | Command paths; long option names; short aliases; exit codes and their meanings; for JSON output: the envelope, field names and types, and error codes | Wording of messages; the layout of text output; anything on stderr other than the error code; TUI layout and key bindings |
+| CLI | Command paths; long option names; short aliases; exit codes and their meanings; for JSON output: the envelope, field names and types, and error codes | Wording of messages; the layout of text output; anything on stderr other than the error code |
 | MCP server | Tool names; input schemas; result field names and types; error codes; server arguments | Tool descriptions |
 | Extension | Command identifiers; settings keys; the notebook file format; the URI scheme of its editors | Panel layout |
 | Daemon protocol | None. It is private to an extension and the CLI it bundles, and carries a protocol version that both sides check | |

@@ -4,7 +4,7 @@ Every job must resolve to an explicit `permissions` map on the job or its
 workflow. Avoid `read-all`, `write-all`, and implicit repository defaults.
 A job-level map replaces the workflow map; omitted scopes become `none`.
 
-Build, test, docs smoke, Marketplace listing, TUI E2E, Python regression, and
+Build, test, website and skill packages, docs smoke, Marketplace listing, Python regression, and
 reference-cache trust workflows use `contents: read`. Native extraction and
 cache-trust jobs retain that read-only scope. Their `dorny/paths-filter` jobs additionally
 need `pull-requests: read` to list changed files on PR events. In Build and Test

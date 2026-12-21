@@ -6,7 +6,7 @@ namespace PPDS.Cli.Infrastructure;
 /// <remarks>
 /// <para>
 /// This interface enables Application Services to report progress without coupling
-/// to any specific UI framework (CLI, TUI, RPC). Each UI implements its own adapter.
+/// to any specific UI framework (CLI, RPC). Each UI implements its own adapter.
 /// </para>
 /// <para>
 /// Note: This is different from <see cref="PPDS.Migration.Progress.IProgressReporter"/>
