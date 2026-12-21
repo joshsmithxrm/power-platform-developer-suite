@@ -147,6 +147,86 @@ public class WebResourceTrackingFileTests : IDisposable
         hash1.Should().NotBe(hash2);
     }
 
+    private static WebResourceTrackingFile WithEntry(TrackedResource entry) => new(
+        Version: WebResourceTrackingFile.CurrentVersion,
+        EnvironmentUrl: "https://x",
+        Solution: null,
+        StripPrefix: false,
+        PulledAt: new DateTime(2026, 4, 25, 10, 30, 0, DateTimeKind.Utc),
+        Resources: new Dictionary<string, TrackedResource> { ["new_/a.js"] = entry });
+
+    private static TrackedResource Entry() => new(
+        Guid.Parse("11111111-1111-1111-1111-111111111111"),
+        new DateTime(2026, 4, 20, 14, 22, 0, DateTimeKind.Utc),
+        "sha256:baseline",
+        "a.js",
+        3);
+
+    /// <summary>A pending write round-trips, and the file is written as version 2 so a version-1 CLI refuses it.</summary>
+    [Fact]
+    public async Task WriteAsync_WithPendingWrite_WritesVersion2_AndRoundTripsIt()
+    {
+        var entry = Entry() with { Pending = new PendingWrite("sha256:file", "sha256:content") };
+
+        await WebResourceTrackingFile.WriteAsync(_folder, WithEntry(entry));
+
+        var json = await File.ReadAllTextAsync(Path.Combine(_folder, ".ppds", "webresources.json"));
+        json.Should().Contain("\"version\": 2").And.Contain("\"pending\"");
+        var read = await WebResourceTrackingFile.ReadAsync(_folder);
+        read!.Version.Should().Be(WebResourceTrackingFile.PendingWriteVersion);
+        read.Resources["new_/a.js"].Should().Be(entry);
+    }
+
+    /// <summary>Without a pending write the file is unchanged from version 1: same version, no pending property.</summary>
+    [Fact]
+    public async Task WriteAsync_WithoutPendingWrite_WritesVersion1_WithoutAPendingProperty()
+    {
+        await WebResourceTrackingFile.WriteAsync(_folder, WithEntry(Entry()) with { Version = WebResourceTrackingFile.PendingWriteVersion });
+
+        var json = await File.ReadAllTextAsync(Path.Combine(_folder, ".ppds", "webresources.json"));
+        json.Should().Contain("\"version\": 1").And.NotContain("pending");
+        (await WebResourceTrackingFile.ReadAsync(_folder))!.Resources["new_/a.js"].Pending.Should().BeNull();
+    }
+
+    /// <summary>The baseline text hash round-trips; an entry without one (an older file) reads back as unknown (null).</summary>
+    [Fact]
+    public async Task WriteAsync_BaselineContentHash_RoundTrips_AndIsAbsentWhenUnknown()
+    {
+        var entry = Entry() with { ContentHash = "sha256:baselinetext" };
+
+        await WebResourceTrackingFile.WriteAsync(_folder, WithEntry(entry));
+
+        var json = await File.ReadAllTextAsync(Path.Combine(_folder, ".ppds", "webresources.json"));
+        json.Should().Contain("\"contentHash\": \"sha256:baselinetext\"").And.Contain("\"version\": 1");
+        (await WebResourceTrackingFile.ReadAsync(_folder))!.Resources["new_/a.js"].Should().Be(entry);
+
+        await WebResourceTrackingFile.WriteAsync(_folder, WithEntry(Entry()));
+
+        (await File.ReadAllTextAsync(Path.Combine(_folder, ".ppds", "webresources.json"))).Should().NotContain("contentHash");
+        (await WebResourceTrackingFile.ReadAsync(_folder))!.Resources["new_/a.js"].ContentHash.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task ReadAsync_RefusesAVersionNewerThan2()
+    {
+        Directory.CreateDirectory(Path.Combine(_folder, ".ppds"));
+        await File.WriteAllTextAsync(Path.Combine(_folder, ".ppds", "webresources.json"),
+            "{\"version\":3,\"environmentUrl\":\"https://x\",\"stripPrefix\":false,\"pulledAt\":\"2026-04-25T10:30:00Z\",\"resources\":{}}");
+
+        var act = async () => await WebResourceTrackingFile.ReadAsync(_folder);
+
+        await act.Should().ThrowAsync<PPDS.Cli.Infrastructure.Errors.PpdsException>()
+            .Where(ex => ex.Message.Contains("newer than supported version 2"));
+    }
+
+    [Fact]
+    public void ComputeHash_MatchesComputeHashAsyncFormat()
+    {
+        var expected = "sha256:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("abc"))).ToLowerInvariant();
+
+        WebResourceTrackingFile.ComputeHash(Encoding.UTF8.GetBytes("abc")).Should().Be(expected);
+    }
+
     [Fact]
     public async Task WriteAsync_RespectsCancellationToken()
     {
