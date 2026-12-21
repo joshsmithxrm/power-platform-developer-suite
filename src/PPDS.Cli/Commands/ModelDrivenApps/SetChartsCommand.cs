@@ -2,6 +2,7 @@ using System.CommandLine;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.ModelDrivenApps;
 
@@ -25,12 +26,12 @@ public static class SetChartsCommand
             Description = "Include all charts (removes explicit selections, enabling include-all mode)"
         };
 
-        var chartOption = new Option<string[]>("--chart")
+        var chartOption = RecordIdValues.IdOrName(new Option<string[]>("--chart")
         {
             Description = "Chart name to include explicitly (can be specified multiple times). Requires --all or at least one --chart.",
             Arity = ArgumentArity.ZeroOrMore,
             AllowMultipleArgumentsPerToken = false
-        };
+        });
 
         var command = new Command("set-charts", "Set explicit chart visibility for a table in the app. Requires --all or at least one --chart.")
         {

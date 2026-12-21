@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services;
 
@@ -15,10 +16,10 @@ public static class UpdateCommand
 {
     public static Command Create()
     {
-        var nameOrIdArgument = new Argument<string>("name-or-id")
+        var nameOrIdArgument = RecordIdValues.IdOrName(new Argument<string>("name-or-id")
         {
             Description = "Service endpoint name or GUID"
-        };
+        });
 
         var nameOption = new Option<string?>("--name")
         {

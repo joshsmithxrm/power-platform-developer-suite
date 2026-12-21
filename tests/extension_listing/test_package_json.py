@@ -44,7 +44,7 @@ def test_keywords_no_redundant_variants() -> None:
 
 def test_gallery_banner_deep_equals() -> None:
     """AC-14."""
-    assert _pkg()["galleryBanner"] == {"color": "#25c2a0", "theme": "dark"}
+    assert _pkg()["galleryBanner"] == {"color": "#171922", "theme": "dark"}
 
 
 def test_preview_is_false() -> None:
@@ -79,15 +79,15 @@ def test_display_name() -> None:
     assert _pkg()["displayName"] == "Power Platform Developer Suite"
 
 
-def test_icon_is_128x128_png() -> None:
-    """AC-28: icon file exists, is PNG, is 128×128."""
+def test_icon_is_256x256_png() -> None:
+    """AC-28: icon file exists, is PNG, is 256×256."""
     pkg = _pkg()
     icon_rel = pkg.get("icon")
     assert icon_rel, "`icon` field missing in package.json"
     icon_path = EXT_DIR / icon_rel
     assert icon_path.exists(), f"icon file {icon_path} does not exist"
     dims = read_png_dims(icon_path)
-    assert dims == (128, 128), f"icon dimensions {dims} != (128, 128)"
+    assert dims == (256, 256), f"icon dimensions {dims} != (256, 256)"
 
 
 # ---------------------------------------------------------------------------
