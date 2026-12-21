@@ -266,6 +266,9 @@ that depend on these types must be migrated and rebuilt. There is no drop-in
 `DbConnection` replacement. Remove factory registrations, use CLI SQL for
 interactive reads or `IQueryExecutor.ExecuteFetchXmlAsync` for C# FetchXML
 reads, and review write confirmation and progress handling before migrating.
+While migrating, lock a tested 1.x dependency set. PPDS.Query 1.0.2 has no
+upper bound on PPDS.Dataverse. Restore success alone cannot establish runtime
+compatibility, and existing 1.x provider limitations remain.
 
 ```bash
 dotnet add package PPDS.Query

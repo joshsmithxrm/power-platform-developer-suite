@@ -16,6 +16,51 @@ The 2.0 release removes the entire `PPDS.Query.Provider` namespace. This breaks 
 - For C# FetchXML reads, use `IQueryExecutor.ExecuteFetchXmlAsync` from `PPDS.Dataverse`. Map result records explicitly in place of `PpdsDataReader` and verify paging, null handling and type conversions. Replace `PpdsDbParameter` and `PpdsDbParameterCollection` with structured query construction. Never interpolate untrusted values into SQL or XML.
 - For writes, review permissions, confirmation and progress handling before switching APIs. The provider events using `DmlConfirmationEventArgs` and `ProgressEventArgs` are gone. Direct execution through the query planner does not replace those checks.
 
+While migrating, lock the **tested combination** of 1.x packages, including transitive dependencies. PPDS.Query 1.0.2 accepts PPDS.Dataverse 1.3.2 or later without an upper bound. A successful restore with a newer major does not establish runtime compatibility. Keeping 1.x also retains existing provider limitations.
+
+For example, inject a configured `IQueryExecutor` and build a filter with `XElement` so the supplied name is escaped. This reads each page and maps absent or null values explicitly.
+
+```csharp
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Xml.Linq;
+using PPDS.Dataverse.Query;
+
+public static class AccountReads
+{
+    public static async IAsyncEnumerable<string?> FindNamesAsync(
+        IQueryExecutor executor, string name,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        var fetch = XElement.Parse("""
+            <fetch>
+              <entity name="account">
+                <attribute name="name" />
+                <order attribute="accountid" />
+                <filter><condition attribute="name" operator="eq" /></filter>
+              </entity>
+            </fetch>
+            """);
+        fetch.Element("entity")!.Element("filter")!.Element("condition")!
+            .SetAttributeValue("value", name);
+
+        string? cookie = null;
+        for (int page = 1; ; page++)
+        {
+            var result = await executor.ExecuteFetchXmlAsync(
+                fetch.ToString(), pageNumber: page, pagingCookie: cookie,
+                cancellationToken: cancellationToken);
+            foreach (var row in result.Records)
+                yield return row.TryGetValue("name", out var cell) ? (string?)cell.Value : null;
+
+            if (!result.MoreRecords) yield break;
+            cookie = result.PagingCookie;
+        }
+    }
+}
+```
+
 ## Quick Start - CLI
 
 ```bash
