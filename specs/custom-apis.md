@@ -14,7 +14,7 @@ Custom APIs let developers define new Dataverse messages backed by plugin implem
 ### Goals
 
 - **Code-First Registration**: Define Custom APIs via `CustomApiAttribute` and `CustomApiParameterAttribute` annotations, following the same philosophy as `PluginStepAttribute`
-- **Full CRUD**: Create, read, update, and delete Custom APIs across all surfaces (CLI, TUI, Extension, MCP)
+- **Full CRUD**: Create, read, update, and delete Custom APIs across all surfaces (CLI, Extension, MCP)
 - **Extract/Deploy Workflow**: Integrate with `ppds plugins extract` and `ppds plugins deploy` for configuration-driven deployment
 
 ### Non-Goals
@@ -66,7 +66,6 @@ Custom APIs use three Dataverse entities: `customapi` (the API definition), `cus
 | `ICustomApiService` | CRUD operations for `customapi`, `customapirequestparameter`, `customapiresponseproperty` |
 | `CustomApiCommands` | CLI command group under `ppds custom-apis` |
 | `PluginsPanel` | Shared Extension webview — renders Custom API nodes alongside assemblies |
-| `PluginRegistrationScreen` | Shared TUI screen — renders Custom API nodes in tree |
 
 ### Dependencies
 
@@ -403,38 +402,6 @@ Custom APIs appear alongside standard SDK messages. Each custom API is a message
 | Is Optional | Checkbox | No | Enabled only when Direction = Input |
 | Logical Entity Name | Autocomplete | Conditional | Enabled only when Type is Entity, EntityCollection, or EntityReference |
 | Description | Text | No | |
-
-#### TUI Surface
-
-Custom APIs appear as root-level nodes in the `PluginRegistrationScreen` tree, loaded alongside packages, standalone assemblies, and service endpoints.
-
-**Tree display:**
-
-```
-├─ Package A
-│  └─ Assembly A1
-│     └─ ...
-├─ Assembly B
-├─ 🌐 My Webhook
-│  └─ Step S1
-├─ 📨 myorg_ApproveInvoice
-│  ├─ → ApproverNote (String, optional)
-│  └─ ← ApprovalId (Guid)
-└─ 📨 myorg_CalculateDiscount
-```
-
-**Interactions:**
-
-| Hotkey | Action |
-|--------|--------|
-| Enter | Show detail panel for selected custom API or parameter |
-| F5 | Refresh tree (reloads custom APIs alongside assemblies and endpoints) |
-
-Read-only browsing — detail panel shows API info and parameters. No creation or modification from TUI; use CLI or Extension.
-
-**Detail panel (Custom API selected):**
-
-Displays UniqueName, DisplayName, Name, Description, BindingType, BoundEntityLogicalName, AllowedCustomProcessingStepType, IsFunction, IsPrivate, ExecutePrivilegeName, PluginTypeName, IsManaged, request parameter count, response property count.
 
 #### MCP Surface
 
@@ -1018,8 +985,6 @@ Custom APIs are added to the existing `registrations.json` schema (defined in [p
 | AC-21 | RPC: `customApis/register` creates API and returns ID | `CustomApiRpcTests.Register_CreatesAndReturnsId` | 🔲 |
 | AC-22 | RPC: `customApis/addParameter` creates parameter and returns ID | `CustomApiRpcTests.AddParameter_CreatesAndReturnsId` | 🔲 |
 | AC-23 | RPC: `customApis/removeParameter` deletes parameter | `CustomApiRpcTests.RemoveParameter_Deletes` | 🔲 |
-| AC-24 | TUI: Custom APIs appear as root nodes alongside packages, assemblies, and endpoints | `PluginRegistrationScreenTests.TreeShowsCustomApis` | 🔲 |
-| AC-25 | TUI: Selecting custom API node shows detail panel with API info and parameter counts | `PluginRegistrationScreenTests.CustomApiDetail_ShowsInfo` | 🔲 |
 | AC-26 | MCP: `customApis_list` returns all APIs (read-only) | `McpCustomApiTests.List_ReturnsAll` | 🔲 |
 | AC-27 | No managed component gatekeeping — all operations available on managed custom APIs; no IsManaged check before update/unregister/remove-parameter. Dataverse is the authority. | `CustomApiServiceTests.ManagedApi_OperationsNotBlocked` | 🔲 |
 | AC-28 | `ppds custom-apis set-plugin <api> --plugin <type> --assembly <name>` sets PluginTypeId on the Custom API | `CustomApiServiceTests.SetPlugin_SetsPluginTypeId` | 🔲 |

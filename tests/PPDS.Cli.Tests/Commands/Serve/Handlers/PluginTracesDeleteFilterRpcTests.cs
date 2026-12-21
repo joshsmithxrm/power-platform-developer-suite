@@ -170,6 +170,18 @@ public sealed partial class PluginTracesDeleteFilterRpcTests
     }
 
     [Fact]
+    public async Task Delete_InvalidSecondId_IsRefusedBeforeConnecting()
+    {
+        using var rpc = await RpcFixture.CreateAsync();
+
+        var act = () => rpc.Handler.PluginTracesDeleteAsync(ids: [Guid.NewGuid().ToString(), Guid.Empty.ToString()]);
+
+        (await act.Should().ThrowAsync<RpcException>()).Which.ErrorData.Should().BeOfType<RpcErrorData>()
+            .Which.ValidationErrors.Should().ContainSingle().Which.Field.Should().Be("ids");
+        rpc.AssertNothingReadOrDeleted();
+    }
+
+    [Fact]
     public async Task Delete_EmptyIdsWithAnEmptyFilter_IsRefused()
     {
         using var rpc = await RpcFixture.CreateAsync();

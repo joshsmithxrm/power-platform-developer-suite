@@ -24,7 +24,7 @@ public sealed class PluginTracesDeleteTool : McpToolBase
     // The argument names the tool declares, exactly as spelt in its schema.
     private static readonly HashSet<string> DeclaredArguments = new(StringComparer.Ordinal)
     {
-        "ids", "olderThanDays", "typeName", "messageName", "primaryEntity", "errorsOnly",
+        "ids", "olderThanDays", "typeName", "messageName", "primaryEntity", "errorsOnly", "confirmEnvironment",
     };
 
     // A refusal that reaches the MCP client with its code, its message and the field in its context.
@@ -45,6 +45,7 @@ public sealed class PluginTracesDeleteTool : McpToolBase
     /// checked so that a name the tool does not declare is refused instead of being ignored. Null when the
     /// tool is called in-process.
     /// </param>
+    /// <param name="confirmEnvironment">URL of the session's environment, acknowledging a protected target (#1720).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Result with count of deleted traces.</returns>
     [McpServerTool(Name = "ppds_plugin_traces_delete")]
@@ -63,6 +64,8 @@ public sealed class PluginTracesDeleteTool : McpToolBase
         [Description("Delete only traces that have exceptions")]
         bool? errorsOnly = null,
         RequestContext<CallToolRequestParams>? requestContext = null,
+        [Description(ConfirmEnvironmentEveryCallDescription)]
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         try
@@ -86,7 +89,7 @@ public sealed class PluginTracesDeleteTool : McpToolBase
                 {
                     throw Invalid(undeclared,
                         $"'{undeclared}' is not a parameter of this tool; nothing was deleted. " +
-                        "Parameters (exact spelling): ids, olderThanDays, typeName, messageName, primaryEntity, errorsOnly.");
+                        "Parameters (exact spelling): ids, olderThanDays, typeName, messageName, primaryEntity, errorsOnly, confirmEnvironment.");
                 }
             }
 
@@ -129,39 +132,47 @@ public sealed class PluginTracesDeleteTool : McpToolBase
 
             // An empty ids array beside another mode, or an id that is not a GUID, is refused before the
             // scope (and its connection) is created.
-            if (ids != null)
+            if (ids is { Length: 0 })
             {
-                if (ids.Length == 0)
-                {
-                    throw Invalid(nameof(ids), "The 'ids' array must contain at least one trace ID; nothing was deleted.");
-                }
+                throw Invalid(nameof(ids), "The 'ids' array must contain at least one trace ID; nothing was deleted.");
+            }
 
-                for (var i = 0; i < ids.Length; i++)
+            var parsedIds = ids == null ? null : PluginTraceDeleteFilter.ParseIds(ids);
+            PluginTraceFilter? filter = null;
+            if (hasFilter)
+            {
+                filter = new PluginTraceFilter
                 {
-                    if (!Guid.TryParse(ids[i], out _))
-                    {
-                        throw Invalid(nameof(ids), $"Entry {i + 1} of 'ids' is not a trace ID (a GUID); nothing was deleted.");
-                    }
-                }
+                    TypeName = typeName,
+                    MessageName = messageName,
+                    PrimaryEntity = primaryEntity,
+                    HasException = errorsOnly == true ? true : null
+                };
+                PluginTraceDeleteFilter.EnsureRestricts(filter, DateTime.UtcNow);
             }
 
             // Checked before the scope (and its connection) is created.
             TimeSpan? olderThan = olderThanDays.HasValue ? PluginTraceAge.FromDays(olderThanDays.Value) : null;
 
             await using var serviceProvider = await CreateScopeAsync(cancellationToken).ConfigureAwait(false);
+            await ConfirmEnvironmentEveryCallAsync(serviceProvider, "ppds_plugin_traces_delete", confirmEnvironment, cancellationToken).ConfigureAwait(false);
             var traceService = serviceProvider.GetRequiredService<IPluginTraceService>();
 
-            if (ids != null)
+            int deletedCount;
+            if (parsedIds != null)
             {
-                return await DeleteByIdsAsync(traceService, ids, cancellationToken).ConfigureAwait(false);
+                deletedCount = await traceService.DeleteByIdsAsync(parsedIds, cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
+            else if (olderThan.HasValue)
+            {
+                deletedCount = await traceService.DeleteOlderThanAsync(olderThan.Value, cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                deletedCount = await traceService.DeleteByFilterAsync(filter!, cancellationToken: cancellationToken).ConfigureAwait(false);
             }
 
-            if (olderThan != null)
-            {
-                return await DeleteOlderThanAsync(traceService, olderThan.Value, cancellationToken).ConfigureAwait(false);
-            }
-
-            return await DeleteByFilterAsync(traceService, typeName, messageName, primaryEntity, errorsOnly, cancellationToken).ConfigureAwait(false);
+            return new PluginTracesDeleteResult { DeletedCount = deletedCount };
         }
         catch (PpdsException ex)
         {
@@ -173,59 +184,6 @@ public sealed class PluginTracesDeleteTool : McpToolBase
             McpToolErrorHelper.ThrowStructuredError(ex);
             throw; // unreachable — ThrowStructuredError always throws
         }
-    }
-
-    private static async Task<PluginTracesDeleteResult> DeleteByIdsAsync(
-        IPluginTraceService traceService,
-        string[] ids,
-        CancellationToken cancellationToken)
-    {
-        // The ids were checked before the scope was created.
-        var guids = ids.Select(Guid.Parse).ToList();
-
-        var deletedCount = await traceService.DeleteByIdsAsync(guids, progress: null, cancellationToken).ConfigureAwait(false);
-
-        return new PluginTracesDeleteResult
-        {
-            DeletedCount = deletedCount
-        };
-    }
-
-    private static async Task<PluginTracesDeleteResult> DeleteOlderThanAsync(
-        IPluginTraceService traceService,
-        TimeSpan olderThan,
-        CancellationToken cancellationToken)
-    {
-        var deletedCount = await traceService.DeleteOlderThanAsync(olderThan, progress: null, cancellationToken).ConfigureAwait(false);
-
-        return new PluginTracesDeleteResult
-        {
-            DeletedCount = deletedCount
-        };
-    }
-
-    private static async Task<PluginTracesDeleteResult> DeleteByFilterAsync(
-        IPluginTraceService traceService,
-        string? typeName,
-        string? messageName,
-        string? primaryEntity,
-        bool? errorsOnly,
-        CancellationToken cancellationToken)
-    {
-        var filter = new PluginTraceFilter
-        {
-            TypeName = typeName,
-            MessageName = messageName,
-            PrimaryEntity = primaryEntity,
-            HasException = errorsOnly == true ? true : null
-        };
-
-        var deletedCount = await traceService.DeleteByFilterAsync(filter, progress: null, cancellationToken).ConfigureAwait(false);
-
-        return new PluginTracesDeleteResult
-        {
-            DeletedCount = deletedCount
-        };
     }
 }
 

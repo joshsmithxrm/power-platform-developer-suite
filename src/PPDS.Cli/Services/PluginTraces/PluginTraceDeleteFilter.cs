@@ -1,9 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
 using PPDS.Cli.Infrastructure.Errors;
-using PPDS.Cli.Services.Data;
+using PPDS.Cli.Infrastructure.InputRules;
 
 namespace PPDS.Cli.Services.PluginTraces;
 
@@ -15,6 +16,24 @@ namespace PPDS.Cli.Services.PluginTraces;
 /// </summary>
 public static class PluginTraceDeleteFilter
 {
+    /// <summary>Checks and parses the targeted trace ids before connecting.</summary>
+    public static Guid[] ParseIds(string[] ids)
+    {
+        var parsed = new Guid[ids.Length];
+        for (var i = 0; i < ids.Length; i++)
+        {
+            if (!RecordIdText.TryParse(ids[i], out parsed[i]))
+            {
+                throw new PpdsValidationException("ids", $"Entry {i + 1} of 'ids' is invalid: {RecordIdText.Rule}.")
+                {
+                    Context = new Dictionary<string, object> { ["field"] = "ids" }
+                };
+            }
+        }
+
+        return parsed;
+    }
+
     /// <summary>The field named when the filter as a whole restricts nothing.</summary>
     public const string FilterField = "filter";
 

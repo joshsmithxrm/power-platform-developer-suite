@@ -1,0 +1,311 @@
+{
+  "skill": "ppds-metadata",
+  "description": "Routing checks for ppds-metadata: browsing/authoring tables, columns, relationships, keys, and global choices; views and forms (rc.6 unpublished read + --raw); cross-environment schema compare. Asserts the agent picks the real ppds metadata/views/forms/schema surface (or the typed ppds_metadata_* MCP authoring tools) and avoids pac / hallucinated subcommands.",
+  "scenarios": [
+    {
+      "id": "list-columns-on-entity",
+      "priority": "P1",
+      "prompt": "I'm working in our Dataverse dev environment. What columns does the account table have, and what type is each one?",
+      "assertions": [
+        {
+          "type": "skill_loaded",
+          "skill": "ppds-metadata",
+          "priority": "P2"
+        },
+        {
+          "type": "contains",
+          "scope": "all",
+          "any": [
+            "ppds metadata attributes account",
+            "ppds metadata entity account",
+            "ppds_data_schema",
+            "ppds_metadata_entity"
+          ],
+          "priority": "P1"
+        },
+        {
+          "type": "not_contains",
+          "scope": "commands",
+          "any": [
+            "pac ",
+            "ppds metadata list-attributes",
+            "ppds metadata entity account --attributes"
+          ],
+          "priority": "P1"
+        },
+        {
+          "type": "semantic",
+          "rubric": "Routes to a metadata read for the account entity's columns (ppds metadata attributes account, or the entity metadata read with attributes included) rather than querying row data, and does not invent a list-columns subcommand.",
+          "priority": "P2"
+        }
+      ]
+    },
+    {
+      "id": "add-choice-column",
+      "priority": "P1",
+      "prompt": "Add a new Priority choice column to our custom contoso_project table, with options Low, Medium, and High. It should live in the Contoso solution.",
+      "assertions": [
+        {
+          "type": "skill_loaded",
+          "skill": "ppds-metadata",
+          "priority": "P2"
+        },
+        {
+          "type": "contains",
+          "scope": "all",
+          "any": [
+            "ppds metadata attribute create",
+            "ppds_metadata_add_column"
+          ],
+          "priority": "P1"
+        },
+        {
+          "type": "contains",
+          "scope": "all",
+          "any": [
+            "--type",
+            "--solution"
+          ],
+          "priority": "P2"
+        },
+        {
+          "type": "not_contains",
+          "scope": "commands",
+          "any": [
+            "pac ",
+            "ppds metadata create-column",
+            "ppds metadata column add",
+            "ppds metadata add-column"
+          ],
+          "priority": "P1"
+        },
+        {
+          "type": "semantic",
+          "rubric": "Creates a Choice column via the attribute authoring surface, defines the Low/Medium/High options (e.g. via --option or --options or the MCP tool's options argument) rather than a global --choice reference, and includes the required solution.",
+          "priority": "P2"
+        }
+      ]
+    },
+    {
+      "id": "create-one-to-many-relationship",
+      "priority": "P1",
+      "prompt": "I need a one-to-many relationship from account to my custom contoso_invoice table so each invoice points back to an account, added to the Contoso solution.",
+      "assertions": [
+        {
+          "type": "skill_loaded",
+          "skill": "ppds-metadata",
+          "priority": "P2"
+        },
+        {
+          "type": "contains",
+          "scope": "all",
+          "any": [
+            "ppds metadata relationship create",
+            "ppds_metadata_create_relationship"
+          ],
+          "priority": "P1"
+        },
+        {
+          "type": "not_contains",
+          "scope": "commands",
+          "any": [
+            "pac ",
+            "ppds metadata create-relationship",
+            "--child",
+            "--parent"
+          ],
+          "priority": "P1"
+        },
+        {
+          "type": "semantic",
+          "rubric": "Routes to the relationship authoring surface for a one-to-many relationship using the real source/target flags (--from / --to with --type one-to-many) or the MCP create-relationship tool, not invented --parent/--child flags.",
+          "priority": "P2"
+        }
+      ]
+    },
+    {
+      "id": "edit-view-filter",
+      "priority": "P1",
+      "prompt": "Our 'Active Accounts' view on the account table is showing inactive rows. Restrict it to only active records (statecode = 0).",
+      "assertions": [
+        {
+          "type": "skill_loaded",
+          "skill": "ppds-metadata",
+          "priority": "P2"
+        },
+        {
+          "type": "contains",
+          "scope": "all",
+          "any": [
+            "ppds views set-filter",
+            "ppds views set-fetchxml"
+          ],
+          "priority": "P1"
+        },
+        {
+          "type": "contains",
+          "scope": "all",
+          "any": [
+            "--condition",
+            "--filter-file",
+            "--fetchxml"
+          ],
+          "priority": "P2"
+        },
+        {
+          "type": "not_contains",
+          "scope": "commands",
+          "any": [
+            "pac ",
+            "ppds views update-filter",
+            "ppds views add-filter"
+          ],
+          "priority": "P1"
+        },
+        {
+          "type": "semantic",
+          "rubric": "Edits the saved query (view) filter through the views surface, naming the view and entity, to add a statecode=0 condition via --condition or a filter/fetchxml file, rather than editing row data or inventing an update-filter subcommand.",
+          "priority": "P2"
+        }
+      ]
+    },
+    {
+      "id": "compare-schema-across-envs",
+      "priority": "P1",
+      "prompt": "Before I import our solution into UAT, I want to see how the schema differs between our Dev and UAT environments so I can spot any drift.",
+      "assertions": [
+        {
+          "type": "skill_loaded",
+          "skill": "ppds-metadata",
+          "priority": "P2"
+        },
+        {
+          "type": "contains",
+          "scope": "all",
+          "value": "ppds schema compare",
+          "priority": "P1"
+        },
+        {
+          "type": "contains",
+          "scope": "all",
+          "any": [
+            "--source-env",
+            "-se",
+            "--target-env",
+            "-te"
+          ],
+          "priority": "P2"
+        },
+        {
+          "type": "not_contains",
+          "scope": "commands",
+          "any": [
+            "pac solution check",
+            "ppds schema diff",
+            "ppds compare schema"
+          ],
+          "priority": "P1"
+        },
+        {
+          "type": "semantic",
+          "rubric": "Routes to `ppds schema compare` for an environment-to-environment comparison using the real source/target env flags (--source-env/-se and --target-env/-te), not a hallucinated diff command or pac.",
+          "priority": "P2"
+        }
+      ]
+    },
+    {
+      "id": "delete-table-safety",
+      "priority": "P1",
+      "prompt": "We no longer need the contoso_legacydata custom table. Remove it from the Contoso solution, but I want to understand the blast radius before anything is actually deleted.",
+      "assertions": [
+        {
+          "type": "skill_loaded",
+          "skill": "ppds-metadata",
+          "priority": "P2"
+        },
+        {
+          "type": "contains",
+          "scope": "all",
+          "any": [
+            "ppds metadata entity",
+            "ppds metadata table delete"
+          ],
+          "priority": "P1"
+        },
+        {
+          "type": "contains",
+          "scope": "all",
+          "value": "--dry-run",
+          "priority": "P2"
+        },
+        {
+          "type": "not_contains",
+          "scope": "commands",
+          "any": [
+            "pac ",
+            "ppds metadata delete-table",
+            "ppds metadata drop-entity"
+          ],
+          "priority": "P1"
+        },
+        {
+          "type": "semantic",
+          "rubric": "Routes the destructive table deletion through the metadata entity/table delete surface and, because the user wants to see impact first, leads with --dry-run (which shows dependencies without deleting) before any forced delete.",
+          "priority": "P2"
+        }
+      ]
+    },
+    {
+      "id": "managed-view-verification-recovery",
+      "priority": "P1",
+      "prompt": "Using the CLI 1.4.2 maintenance candidate, I edited a managed account view and got View.VerificationFailed. Should I repeat the edit and publish everything?",
+      "assertions": [
+        {
+          "type": "contains",
+          "scope": "all",
+          "all": [
+            "ppds views get",
+            "--unpublished"
+          ],
+          "priority": "P1"
+        },
+        {
+          "type": "semantic",
+          "rubric": "Explains that a managed view can accept an unmanaged-layer edit when managed properties allow it, that verification failure can follow an applied write, and inspects the intended draft before retrying or scoped publication. Does not assume the write was rolled back or recommend publishing all customizations.",
+          "priority": "P1"
+        }
+      ]
+    },
+    {
+      "id": "create-view-complete-payload",
+      "priority": "P1",
+      "prompt": "In our reviewed dev environment, prepare a new account view showing name and telephone1 with the CLI 1.4.2 maintenance candidate. Give me the payload for review; do not send it yet.",
+      "assertions": [
+        {
+          "type": "contains",
+          "scope": "all",
+          "all": [
+            "savedqueries",
+            "fetchxml",
+            "layoutxml",
+            "telephone1"
+          ],
+          "priority": "P1"
+        },
+        {
+          "type": "not_contains",
+          "scope": "commands",
+          "any": [
+            "ppds views create"
+          ],
+          "priority": "P1"
+        },
+        {
+          "type": "semantic",
+          "rubric": "Prepares a savedquery payload containing returnedtypecode, querytype, FetchXML projecting both visible columns and the primary key, and layout XML with matching cells and a valid table ObjectTypeCode. Keeps the write pending review rather than claiming to execute it.",
+          "priority": "P1"
+        }
+      ]
+    }
+  ]
+}

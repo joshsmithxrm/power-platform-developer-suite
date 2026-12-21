@@ -3,6 +3,7 @@ using System.Xml.Linq;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using PPDS.Migration.Formats;
+using PPDS.Migration.Import;
 using PPDS.Migration.Models;
 using Xunit;
 
@@ -50,6 +51,69 @@ public class CmtDataWriterTests
         var act = async () => await writer.WriteAsync(data, string.Empty);
 
         await act.Should().ThrowAsync<ArgumentNullException>();
+    }
+
+    [Fact]
+    public async Task WriteAsync_PerTableImportMode_RoundtripsThroughDataZip()
+    {
+        // Arrange
+        var expectedModes = new Dictionary<string, ImportMode?>
+        {
+            { "skipentity", ImportMode.Skip },
+            { "createentity", ImportMode.Create },
+            { "updateentity", ImportMode.Update },
+            { "upsertentity", ImportMode.Upsert },
+            { "nullentity", null }
+        };
+
+        var entitySchemas = new List<EntitySchema>();
+        var entityData = new Dictionary<string, IReadOnlyList<Entity>>();
+        var ids = new Dictionary<string, Guid>();
+
+        foreach (var kvp in expectedModes)
+        {
+            entitySchemas.Add(new EntitySchema
+            {
+                LogicalName = kvp.Key,
+                DisplayName = kvp.Key,
+                PrimaryIdField = kvp.Key + "id",
+                ImportMode = kvp.Value,
+                Fields = new List<FieldSchema>
+                {
+                    new FieldSchema { LogicalName = "name", Type = "string" }
+                }
+            });
+
+            var id = Guid.NewGuid();
+            ids[kvp.Key] = id;
+            var record = new Entity(kvp.Key, id);
+            record["name"] = "row-" + kvp.Key;
+            entityData[kvp.Key] = new List<Entity> { record };
+        }
+
+        var data = new MigrationData
+        {
+            Schema = new MigrationSchema { Entities = entitySchemas },
+            EntityData = entityData
+        };
+
+        // Act
+        using var stream = new MemoryStream();
+        await new CmtDataWriter().WriteAsync(data, stream);
+        stream.Position = 0;
+        var result = await new CmtDataReader(new CmtSchemaReader()).ReadAsync(stream);
+
+        // Assert
+        foreach (var kvp in expectedModes)
+        {
+            var readEntity = result.Schema.Entities.Single(e => e.LogicalName == kvp.Key);
+            readEntity.ImportMode.Should().Be(kvp.Value, "importMode for {0} should roundtrip", kvp.Key);
+
+            result.EntityData.Should().ContainKey(kvp.Key);
+            var rows = result.EntityData[kvp.Key];
+            rows.Should().HaveCount(1);
+            rows[0].Id.Should().Be(ids[kvp.Key]);
+        }
     }
 
     [Theory]

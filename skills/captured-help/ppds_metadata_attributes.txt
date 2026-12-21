@@ -1,0 +1,21 @@
+Description:
+  List attributes for an entity
+
+Usage:
+  ppds metadata attributes <entity> [options]
+
+Arguments:
+  <entity>  The entity logical name (e.g., 'account')
+
+Options:
+  -p, --profile <profile>            Authentication profile name
+  -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  -t, --type <type>                  Filter by attribute type (e.g., 'Lookup', 'String', 'DateTime', 'Picklist')
+  --exclude-auxiliary                Exclude auxiliary attributes (lookup name/yomi companions marked with AttributeOf)
+  -q, --quiet                        Show only warnings and errors
+  -v, --verbose                      Show detailed output including debug messages
+  --debug                            Show trace-level diagnostic output
+  --correlation-id <correlation-id>  Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>    Output format [default: Text]
+  -?, -h, --help                     Show help and usage information
+

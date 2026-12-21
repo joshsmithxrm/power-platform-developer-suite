@@ -31,6 +31,7 @@ using PPDS.Cli.Commands.Users;
 using PPDS.Cli.Commands;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Services.UpdateCheck;
 using PPDS.Cli.Commands.Logs;
 using PPDS.Dataverse.Diagnostics;
@@ -58,15 +59,20 @@ public static class Program
         // can push nested scopes per method invocation.
         using var correlationScope = CorrelationIdScope.Push(CorrelationIdScope.NewId());
 
-        // No arguments = launch TUI directly (first-class experience)
+        // Log lines are stamped with the time elapsed on this clock. Start it with the process so
+        // the stamp shows real elapsed time (#2028). 'data export', 'data import', 'data copy' and
+        // 'data schema' restart it when they create their progress reporter, and 'data copy' with
+        // text output restarts it again for its import phase.
+        PPDS.Migration.Progress.OperationClock.Start();
+
         if (args.Length == 0)
         {
-            return InteractiveCommand.LaunchTui();
+            args = ["--help"];
         }
 
         // Explicit quiet daemon validation also skips status/cache/background update I/O.
         // Other commands retain their existing startup diagnostics behavior.
-        if (!args.Any(a => SkipVersionHeaderArgs.Contains(a)) && !IsInteractiveMode(args)
+        if (!args.Any(a => SkipVersionHeaderArgs.Contains(a))
             && !StartupUpdateNotifier.IsQuietDaemon(args))
         {
             ErrorOutput.WriteVersionHeader();
@@ -110,7 +116,7 @@ public static class Program
             CommandAliasDeprecation.WarnIfDeprecatedAliasUsed(parseResult);
             EnvironmentAliasPolicy.WarnIfDeprecatedEntityAliasUsed(parseResult);
 
-            return await parseResult.InvokeAsync();
+            return await InvokeAsync(parseResult);
         }
         catch (OperationCanceledException)
         {
@@ -138,6 +144,13 @@ public static class Program
         }
         // ────────────────────────────────────────────────────────────────────────────────
     }
+
+    /// <summary>
+    /// Runs a parsed command line. A value refused by an option value rule (a damaged record id, #1949) ends the run
+    /// with <see cref="ExitCodes.InvalidArguments"/> before any command action runs.
+    /// </summary>
+    internal static async Task<int> InvokeAsync(ParseResult parseResult)
+        => OptionValueRules.Refusal(parseResult) ?? await parseResult.InvokeAsync();
 
     /// <summary>Constructs the command tree without invoking startup or command actions.</summary>
     internal static RootCommand CreateRootCommand(bool includeInternal) =>
@@ -188,7 +201,6 @@ public static class Program
         rootCommand.Subcommands.Add(DocsCommand.Create());
         rootCommand.Subcommands.Add(VersionCommand.Create());
         rootCommand.Subcommands.Add(LogsCommandGroup.Create());
-        rootCommand.Subcommands.Add(InteractiveCommand.Create());
 
         // Internal/debug commands - only visible when PPDS_INTERNAL=1
         if (includeInternal)
@@ -204,6 +216,9 @@ public static class Program
 
         // Prepend [Required] to required option descriptions for scannability
         HelpCustomization.ApplyRequiredOptionStyle(rootCommand);
+
+        // A verb's help shows only the forms the parser accepts, not its parent's lookup argument (#2027)
+        HelpCustomization.OmitParentArgumentsFromSubcommandHelp(rootCommand);
 
         return rootCommand;
     }
@@ -243,19 +258,5 @@ public static class Program
         {
             // Status file read/delete failure is not fatal
         }
-    }
-
-    /// <summary>
-    /// Determines if the CLI should run in interactive mode (for version header skip).
-    /// </summary>
-    /// <param name="args">Command line arguments.</param>
-    /// <returns>True if interactive mode was requested.</returns>
-    private static bool IsInteractiveMode(string[] args)
-    {
-        if (args.Length == 0)
-            return false;
-
-        var firstArg = args[0].ToLowerInvariant();
-        return firstArg == "interactive";
     }
 }

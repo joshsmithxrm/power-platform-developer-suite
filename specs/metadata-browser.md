@@ -2,14 +2,14 @@
 
 **Status:** Implemented
 **Last Updated:** 2026-03-18
-**Code:** [src/PPDS.Dataverse/Metadata/IMetadataQueryService.cs](../src/PPDS.Dataverse/Metadata/IMetadataQueryService.cs) | [src/PPDS.Extension/src/panels/MetadataBrowserPanel.ts](../src/PPDS.Extension/src/panels/MetadataBrowserPanel.ts) | [src/PPDS.Cli/Tui/Screens/MetadataExplorerScreen.cs](../src/PPDS.Cli/Tui/Screens/MetadataExplorerScreen.cs)
-**Surfaces:** CLI, TUI, Extension, MCP
+**Code:** [src/PPDS.Dataverse/Metadata/IMetadataQueryService.cs](../src/PPDS.Dataverse/Metadata/IMetadataQueryService.cs) | [src/PPDS.Extension/src/panels/MetadataBrowserPanel.ts](../src/PPDS.Extension/src/panels/MetadataBrowserPanel.ts)
+**Surfaces:** CLI, Extension, MCP
 
 ---
 
 ## Overview
 
-Browse entity definitions, attributes, relationships, keys, and privileges. The schema exploration tool for understanding the Dataverse data model without leaving the IDE or TUI.
+Browse entity definitions, attributes, relationships, keys, and privileges. The schema exploration tool for understanding the Dataverse data model without leaving the IDE.
 
 ### Goals
 
@@ -57,7 +57,6 @@ Browse entity definitions, attributes, relationships, keys, and privileges. The 
 | `IMetadataQueryService` / `DataverseMetadataQueryService` | Domain service — entity list, entity detail with all sub-collections |
 | `ICachedMetadataProvider` | Caching layer — TTL-based entity list cache |
 | `MetadataBrowserPanel.ts` | VS Code webview panel — split pane with search and 5-tab detail |
-| `MetadataExplorerScreen.cs` | TUI screen — split pane, tab cycling, search dialog |
 | `MetadataEntitiesListTool.cs` | MCP tool — entity list for AI discovery |
 | `MetadataEntityTool.cs` | MCP tool — full metadata with relationships |
 
@@ -93,13 +92,6 @@ Browse entity definitions, attributes, relationships, keys, and privileges. The 
 - **Caching:** Entity list cached with configurable TTL (default 5 minutes); entity details cached on first load, invalidated on refresh
 - **Actions:** Refresh (clears cache), search, Open in Maker, environment picker with theming
 
-### TUI Surface
-
-- **Class:** `MetadataExplorerScreen` extending `TuiScreenBase`
-- **Layout:** Split pane — left: entity list, right: tabbed detail
-- **Hotkeys:** Ctrl+R (refresh), Ctrl+F (search), Tab (cycle tabs), Enter (select entity), Ctrl+O (open in Maker)
-- **Dialogs:** `EntitySearchDialog` (quick pick for large schemas), `ChoiceValuesDialog`
-
 ### MCP Surface
 
 | Tool | Input | Output |
@@ -121,7 +113,6 @@ Browse entity definitions, attributes, relationships, keys, and privileges. The 
 | AC-MB-05 | Attributes tab shows type-specific metadata | TBD | ✅ |
 | AC-MB-06 | Relationships tab shows 1:N and N:N with cascade configuration | TBD | ✅ |
 | AC-MB-07 | Entity list cached with configurable TTL; refresh clears cache | TBD | ✅ |
-| AC-MB-08 | TUI MetadataExplorerScreen provides equivalent split pane with tab cycling | TBD | ✅ |
 | AC-MB-09 | MCP ppds_metadata_entities returns entity list for AI discovery | TBD | ✅ |
 | AC-MB-10 | Handles large schemas (500+ entities) without UI lag | TBD | ✅ |
 | AC-MB-11 | `openMetadataBrowserForEnv` context menu command opens panel scoped to selected environment | TBD | 🔲 |

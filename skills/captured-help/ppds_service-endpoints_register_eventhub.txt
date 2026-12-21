@@ -1,0 +1,23 @@
+Description:
+  Register an Azure Event Hub endpoint
+
+Usage:
+  ppds service-endpoints register eventhub <name> [options]
+
+Arguments:
+  <name>  Unique display name for the endpoint
+
+Options:
+  --namespace <namespace>            [Required] Service Bus namespace address (e.g. sb://myns.servicebus.windows.net)
+  --path <path>                      [Required] EventHub name
+  --sas-key-name <sas-key-name>      [Required] SAS key name
+  --sas-key <sas-key>                [Required] SAS key value (exactly 44 characters)
+  -p, --profile <profile>            Authentication profile name
+  -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  -q, --quiet                        Show only warnings and errors
+  -v, --verbose                      Show detailed output including debug messages
+  --debug                            Show trace-level diagnostic output
+  --correlation-id <correlation-id>  Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>    Output format [default: Text]
+  -?, -h, --help                     Show help and usage information
+

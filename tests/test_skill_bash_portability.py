@@ -1,18 +1,17 @@
-r"""Regression test for #1130 and #1131 - Bash-tool portability.
+r"""Regression test for #1130 and #1131 - Bash portability.
 
-Scans every .claude/skills/**/*.md for two patterns that fail at runtime
-when Claude generates them via the Bash tool on Windows:
+Scans Bash examples in the public runbooks, shakedown, spec and contribution guides.
 
 R-01 (#1130): PowerShell cmdlets (Test-Path, etc.) inside bash code
-fences. The Bash tool's shell is Git Bash / MSYS; PowerShell cmdlets exit
+fences. In Git Bash / MSYS, PowerShell cmdlets exit
 127. Use POSIX ([ -e ... ], ls) or python -c "import os; ...".
 
 R-02 (#1131): Windows backslash paths inside inline Python literals
-(python -c "..."). The Bash tool passes the payload as Python source, so
+(python -c "..."). Bash passes the payload as Python source, so
 '\u' and '\w' become escape sequences that produce SyntaxError or wrong
 paths. Use forward slashes or raw strings (r'...').
 
-Canonical guidance: .claude/WORKFLOW.md "Bash Tool Portability".
+Canonical guidance: docs/runbooks/verification.md "Bash portability".
 """
 from __future__ import annotations
 
@@ -20,9 +19,9 @@ import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-SKILLS_DIR = REPO_ROOT / ".claude" / "skills"
+RUNBOOKS = REPO_ROOT / "docs" / "runbooks"
 
-# PowerShell cmdlets that the Bash tool's shell will not resolve.
+# PowerShell cmdlets that Bash will not resolve.
 _POWERSHELL_CMDLETS = (
     "Test-Path",
     "Get-Item",
@@ -54,33 +53,54 @@ def _has_inline_py_backslash_path(line: str) -> bool:
     return bool(_NONRAW_BACKSLASH_LITERAL_RE.search(line))
 
 
-def _iter_skill_md_files():
-    return sorted(SKILLS_DIR.rglob("*.md"))
+def _examples():
+    sources = sorted(RUNBOOKS.rglob("*.md"))
+    guides = [REPO_ROOT / "docs" / "SAFE-SHAKEDOWN.md",
+              REPO_ROOT / "specs" / "spec-governance.md",
+              REPO_ROOT / "CONTRIBUTING.md"]
+    sources.extend(guides)
+    expected = {RUNBOOKS / "verification.md", *guides}
+    assert expected <= set(sources), f"Missing public guides: {expected - set(sources)}"
+    for path in sources:
+        examples = _code_fence_lines(path.read_text(encoding="utf-8"))
+        if path in expected:
+            assert any(line.strip() and not line.lstrip().startswith("#")
+                       for _, line in examples), f"No shell examples: {path}"
+        yield path, examples
 
 
 def _code_fence_lines(text: str) -> list[tuple[int, str]]:
-    """Return (line_number, line) pairs INSIDE fenced code blocks only.
-
-    Markdown prose discussing forbidden patterns is fine; the runtime
-    hazard is code blocks Claude copies and executes.
-    """
-    inside = False
-    out: list[tuple[int, str]] = []
+    """Scan shell and unlabelled examples, excluding native PowerShell and other languages."""
+    fence = None
+    shell = False
+    out = []
     for lineno, line in enumerate(text.splitlines(), start=1):
-        if line.lstrip().startswith("```"):
-            inside = not inside
+        stripped = line.strip()
+        if fence:
+            if stripped.startswith(fence) and not stripped.strip(fence[0]):
+                fence = None
+            elif shell:
+                out.append((lineno, line))
             continue
-        if inside:
-            out.append((lineno, line))
+        opening = re.fullmatch(r"(`{3,}|~{3,})\s*(.*)", stripped)
+        if opening:
+            fence, language = opening.groups()
+            label = language.split()[0].lower() if language else ""
+            shell = label in {"", "bash", "sh", "shell", "console", "zsh"}
     return out
 
 
-def test_no_powershell_cmdlets_in_skill_code_fences():
-    """R-01 (#1130) regression - no PowerShell cmdlets inside skill code fences."""
+def test_code_fences_distinguish_bash_and_powershell():
+    sample = "```powershell\nTest-Path file\n```\n   ```bash\nTest-Path file\n   ```"
+    assert _code_fence_lines(sample) == [(5, "Test-Path file")]
+    assert _code_fence_lines("~~~sh\nls\n~~~") == [(2, "ls")]
+
+
+def test_no_powershell_cmdlets_in_runbook_code_fences():
+    """R-01 (#1130) regression - no PowerShell cmdlets inside runbook code fences."""
     offenses: list[str] = []
-    for path in _iter_skill_md_files():
-        text = path.read_text(encoding="utf-8")
-        for lineno, line in _code_fence_lines(text):
+    for path, examples in _examples():
+        for lineno, line in examples:
             for cmdlet in _POWERSHELL_CMDLETS:
                 if re.search(rf"\b{re.escape(cmdlet)}\b", line):
                     offenses.append(
@@ -88,8 +108,8 @@ def test_no_powershell_cmdlets_in_skill_code_fences():
                         f"fence - use POSIX ([ -e ... ], ls) or python -c"
                     )
     assert not offenses, (
-        "PowerShell cmdlets found in skill code fences (see "
-        ".claude/WORKFLOW.md 'Bash Tool Portability'):\n  "
+        "PowerShell cmdlets found in runbook code fences (see "
+        "docs/runbooks/verification.md 'Bash portability'):\n  "
         + "\n  ".join(offenses)
     )
 
@@ -97,9 +117,8 @@ def test_no_powershell_cmdlets_in_skill_code_fences():
 def test_no_windows_backslash_paths_in_inline_python():
     """R-02 (#1131) regression - no backslash paths in inline python -c strings."""
     offenses: list[str] = []
-    for path in _iter_skill_md_files():
-        text = path.read_text(encoding="utf-8")
-        for lineno, line in _code_fence_lines(text):
+    for path, examples in _examples():
+        for lineno, line in examples:
             if _has_inline_py_backslash_path(line):
                 offenses.append(
                     f"{path.relative_to(REPO_ROOT)}:{lineno}: backslash path in "
@@ -107,7 +126,7 @@ def test_no_windows_backslash_paths_in_inline_python():
                 )
     assert not offenses, (
         "Windows backslash paths in inline python -c literals (see "
-        ".claude/WORKFLOW.md 'Bash Tool Portability'):\n  "
+        "docs/runbooks/verification.md 'Bash portability'):\n  "
         + "\n  ".join(offenses)
     )
 
@@ -145,15 +164,15 @@ def test_detectors_catch_known_bad_samples():
         )
 
 
-def test_workflow_md_documents_portability_rules():
-    """WORKFLOW.md must document the portability rules the tests enforce."""
-    workflow = (REPO_ROOT / ".claude" / "WORKFLOW.md").read_text(encoding="utf-8")
-    assert "Bash Tool Portability" in workflow, (
-        ".claude/WORKFLOW.md must contain 'Bash Tool Portability' section"
+def test_verification_documents_portability_rules():
+    """Verification guide must document the portability rules the tests enforce."""
+    guide = (RUNBOOKS / "verification.md").read_text(encoding="utf-8")
+    assert "Bash portability" in guide, (
+        "docs/runbooks/verification.md must contain 'Bash portability' section"
     )
-    assert "Test-Path" in workflow, (
+    assert "Test-Path" in guide, (
         "Portability section must call out Test-Path as a forbidden cmdlet"
     )
-    assert "raw string" in workflow.lower() or "r'" in workflow, (
+    assert "raw string" in guide.lower() or "r'" in guide, (
         "Portability section must document raw-string fix for Windows paths"
     )

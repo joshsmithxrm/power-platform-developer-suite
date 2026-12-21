@@ -244,7 +244,25 @@ class TestDependencyPolicySignals(unittest.TestCase):
 
 
 class TestClassifyPR(unittest.TestCase):
-    # Group A — routine: one fresh review, then an agent merges on green
+    # Group A — routine review
+
+    def test_reasons_describe_checks_without_granting_merge_authority(self):
+        for name, start, end, path, group in (
+            ("knip", "6.1.0", "6.3.0", "src/PPDS.Extension/package.json", "A"),
+            ("example", "1.1.0", "1.1.1", "package-lock.json", "A"),
+            ("example", "1.1.0", "1.1.1", "package.json", "A"),
+            ("example", "1.1.0", "1.2.0", "package.json", "B"),
+            ("knip", "6.1.0", "6.3.0", ".github/dependabot.yml", "C"),
+        ):
+            with self.subTest(name=name, path=path, end=end):
+                proposal = make_pr(
+                    number=820, title=f"Bump {name} from {start} to {end}",
+                    labels=["npm", "dependencies"],
+                    head_ref=f"dependabot/npm_and_yarn/{name}-{end}", files=[path],
+                )
+                result = classify.classify_pr(proposal)
+                self.assertEqual(result.group, group)
+                self.assertNotRegex(result.reason.lower(), r"agent merges|then merge|then-merge|auto-merge")
 
     def test_patch_npm_tooling_is_group_a(self):
         pr = make_pr(
@@ -465,7 +483,7 @@ class TestClassifyPR(unittest.TestCase):
         c = classify.classify_pr(pr)
         self.assertEqual(c.group, "B")
         self.assertEqual(c.update_type, "minor")
-        self.assertIn("verify-then-merge", c.reason)
+        self.assertIn("focused tests and independent review", c.reason)
 
     def test_patch_touching_auth_path_is_group_b(self):
         pr = make_pr(

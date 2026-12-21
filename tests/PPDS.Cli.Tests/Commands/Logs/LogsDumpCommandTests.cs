@@ -39,7 +39,7 @@ public class LogsDumpCommandTests
         Directory.CreateDirectory(ppdsDir);
         Directory.CreateDirectory(outputDir);
 
-        var logPath = Path.Combine(ppdsDir, "tui-debug.log");
+        var logPath = Path.Combine(ppdsDir, "diagnostic.log");
         // Note: ConnectionStringRedactor matches 'ClientSecret=...' — ensure our secret
         // uses that exact key so the redactor picks it up.
         await File.WriteAllTextAsync(logPath,
@@ -64,7 +64,7 @@ public class LogsDumpCommandTests
 
             using var archive = ZipFile.OpenRead(zips[0]);
 
-            var logEntry = archive.Entries.FirstOrDefault(e => e.FullName == "logs/tui-debug.log");
+            var logEntry = archive.Entries.FirstOrDefault(e => e.FullName == "logs/diagnostic.log");
             Assert.NotNull(logEntry);
             using (var reader = new StreamReader(logEntry!.Open()))
             {

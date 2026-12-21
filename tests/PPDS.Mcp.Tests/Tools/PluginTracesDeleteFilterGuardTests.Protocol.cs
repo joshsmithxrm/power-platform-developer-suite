@@ -80,6 +80,7 @@ public sealed partial class PluginTracesDeleteFilterGuardTests
 
     [Theory]
     [InlineData("""{"typeName":"Contoso"}""", 2)]
+    [InlineData("""{"typeName":"Contoso","confirmEnvironment":"https://fixture.example.test"}""", 2)]
     [InlineData("""{"errorsOnly":true}""", 2)]
     [InlineData("""{"typeName":"Contoso","errorsOnly":true}""", 1)]
     public async Task Protocol_DeclaredArguments_StillDeleteOnlyTheirMatches(string arguments, int deleted)
@@ -119,7 +120,7 @@ public sealed partial class PluginTracesDeleteFilterGuardTests
 
         using var document = JsonDocument.Parse(schema);
         document.RootElement.GetProperty("properties").EnumerateObject().Select(p => p.Name)
-            .Should().BeEquivalentTo("ids", "olderThanDays", "typeName", "messageName", "primaryEntity", "errorsOnly");
+            .Should().BeEquivalentTo("ids", "olderThanDays", "typeName", "messageName", "primaryEntity", "errorsOnly", "confirmEnvironment");
     }
 
     /// <summary>
@@ -168,9 +169,9 @@ public sealed partial class PluginTracesDeleteFilterGuardTests
         /// <summary>Calls the tool with the arguments object written exactly as given.</summary>
         public async Task<(bool IsError, string Text)> CallAsync(string argumentsJson)
         {
-            using var response = await RequestAsync("tools/call",
+            var response = await RequestAsync("tools/call",
                 "{\"name\":\"ppds_plugin_traces_delete\",\"arguments\":" + argumentsJson + "}");
-            var root = response.RootElement;
+            var root = response;
             if (root.TryGetProperty("error", out var error))
             {
                 return (true, error.GetProperty("message").GetString() ?? "");
@@ -184,11 +185,11 @@ public sealed partial class PluginTracesDeleteFilterGuardTests
 
         public async Task<string> ListToolSchemaAsync()
         {
-            using var response = await RequestAsync("tools/list", "{}");
-            return response.RootElement.GetProperty("result").GetProperty("tools")[0].GetProperty("inputSchema").GetRawText();
+            var response = await RequestAsync("tools/list", "{}");
+            return response.GetProperty("result").GetProperty("tools")[0].GetProperty("inputSchema").GetRawText();
         }
 
-        private async Task<JsonDocument> RequestAsync(string method, string paramsJson)
+        private async Task<JsonElement> RequestAsync(string method, string paramsJson)
         {
             var id = _nextId++;
             await WriteLineAsync($$"""{"jsonrpc":"2.0","id":{{id}},"method":"{{method}}","params":{{paramsJson}}}""");
@@ -197,13 +198,11 @@ public sealed partial class PluginTracesDeleteFilterGuardTests
                 while (true)
                 {
                     var line = await _fromServer.ReadLineAsync(token) ?? throw new EndOfStreamException("The server closed its output.");
-                    var document = JsonDocument.Parse(line);
+                    using var document = JsonDocument.Parse(line);
                     if (document.RootElement.TryGetProperty("id", out var got) && got.ValueKind == JsonValueKind.Number && got.GetInt32() == id)
                     {
-                        return document;
+                        return document.RootElement.Clone();
                     }
-
-                    document.Dispose(); // a notification or another response
                 }
             }, $"the MCP response to '{method}'");
         }
@@ -218,10 +217,28 @@ public sealed partial class PluginTracesDeleteFilterGuardTests
         public async ValueTask DisposeAsync()
         {
             _lifetime.Cancel();
-            try { await _serverTask; } catch (OperationCanceledException) { }
-            await _server.DisposeAsync();
-            Tool.Dispose();
-            _lifetime.Dispose();
+            try
+            {
+                await _serverTask;
+            }
+            catch (OperationCanceledException ex) when (_lifetime.IsCancellationRequested)
+            {
+                _serverTask.IsCanceled.Should().BeTrue(ex.Message);
+            }
+            finally
+            {
+                try
+                {
+                    await _server.DisposeAsync();
+                }
+                finally
+                {
+                    _toServer.Dispose();
+                    _fromServer.Dispose();
+                    Tool.Dispose();
+                    _lifetime.Dispose();
+                }
+            }
         }
     }
 }

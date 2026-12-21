@@ -7,6 +7,7 @@ using Moq;
 using PPDS.Auth.Credentials;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Infrastructure.Safety;
+using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Services.PluginTraces;
 using PPDS.Dataverse.Client;
 using PPDS.Dataverse.Configuration;
@@ -63,6 +64,7 @@ public sealed partial class PluginTracesDeleteFilterGuardTests
 
         var message = (await act.Should().ThrowAsync<Exception>()).Which.Message;
         message.Should().Contain("Validation.InvalidValue");
+        fixture.ScopesCreated.Should().Be(0);
         fixture.Table.AssertUntouched();
     }
 
@@ -143,6 +145,8 @@ public sealed partial class PluginTracesDeleteFilterGuardTests
     [Theory]
     [InlineData("")]
     [InlineData("not-a-guid")]
+    [InlineData("00000000-0000-0000-0000-000000000000")]
+    [InlineData("7d5b0f7e0d5c4bb19a7e0c7f1f9d2a11")]
     public async Task Delete_AnIdThatCannotBeRead_IsRefused_AndNothingIsDeleted(string id)
     {
         using var fixture = await ToolFixture.CreateAsync();
@@ -292,12 +296,19 @@ public sealed partial class PluginTracesDeleteFilterGuardTests
             _store = new ProfileStore(Path.Combine(_directory, "profiles.json"));
             _service = Table.CreateService();
             _context = new McpToolContext(new Mock<IMcpConnectionPoolManager>(MockBehavior.Strict).Object, _store,
-                new Mock<ISecureCredentialStore>(MockBehavior.Strict).Object, new McpSessionOptions())
+                new Mock<ISecureCredentialStore>(MockBehavior.Strict).Object, new McpSessionOptions { ReadOnly = false })
             {
-                ServiceProviderFactory = (_, _, _, _) =>
+                ServiceProviderFactory = (_, target, acknowledgements, _) =>
                 {
                     Interlocked.Increment(ref _scopes);
-                    return new ServiceCollection().AddSingleton(_service).BuildServiceProvider();
+                    var config = new Mock<IEnvironmentConfigService>();
+                    config.Setup(c => c.GetConfigAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                        .ReturnsAsync(new EnvironmentConfig { Url = "https://fixture.example.test", Type = EnvironmentType.Development });
+                    return new ServiceCollection()
+                        .AddSingleton(config.Object)
+                        .AddSingleton<IEnvironmentConfirmationService>(new EnvironmentConfirmationService(target, config.Object, acknowledgements))
+                        .AddSingleton(_service)
+                        .BuildServiceProvider();
                 }
             };
             Tool = new PluginTracesDeleteTool(_context);

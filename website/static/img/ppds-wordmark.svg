@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="229" height="67" viewBox="0 0 229 67" role="img" aria-label="PPDS"><title>PPDS</title>
+<g aria-label="PPDS" transform="translate(0 0) scale(1)" fill="#D5D6D2" fill-rule="evenodd">
+  <path transform="translate(0 0)" d="M0 0h38l12 12v17L37 42H13v12L0 67V0Zm13 12v18h19l6-6v-6l-6-6Z"/>
+  <path transform="translate(58 0)" d="M0 0h38l12 12v17L37 42H13v12L0 67V0Zm13 12v18h19l6-6v-6l-6-6Z"/>
+  <path transform="translate(116 0)" d="M0 0h33l19 19v29L34 66H0V0Zm13 12v42h16l10-10V23L28 12Z"/>
+  <path transform="translate(177 0)" d="M12 0h39L39 12H17l-4 4v7l5 4h22l12 12v15L40 66H0l12-12h23l4-4v-7l-5-4H12L0 27V12Z"/>
+</g>
+</svg>

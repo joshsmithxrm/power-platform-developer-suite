@@ -171,12 +171,18 @@ public partial class RpcMethodHandler
         // Checked before connecting: 0, a negative number or more than the maximum is refused with
         // Validation.InvalidValue (a value too large for a TimeSpan included).
         TimeSpan? olderThan = null;
+        Guid[]? parsedIds = null;
         PluginTraceFilter? deleteFilter = null;
         try
         {
             if (olderThanDays != null)
             {
                 olderThan = PluginTraceAge.FromDays(olderThanDays.Value);
+            }
+
+            if (ids is { Length: > 0 })
+            {
+                parsedIds = PluginTraceDeleteFilter.ParseIds(ids);
             }
 
             // A filter value that cannot be read, or a filter that restricts nothing, is refused
@@ -197,21 +203,9 @@ public partial class RpcMethodHandler
             var traceService = sp.GetRequiredService<IPluginTraceService>();
             int deletedCount;
 
-            if (ids != null && ids.Length > 0)
+            if (parsedIds != null)
             {
-                var guids = new List<Guid>(ids.Length);
-                foreach (var idStr in ids)
-                {
-                    if (!Guid.TryParse(idStr, out var guid))
-                    {
-                        throw new RpcException(
-                            ErrorCodes.Validation.InvalidValue,
-                            $"The ID '{idStr}' is not a valid GUID");
-                    }
-                    guids.Add(guid);
-                }
-
-                deletedCount = await traceService.DeleteByIdsAsync(guids, cancellationToken: ct);
+                deletedCount = await traceService.DeleteByIdsAsync(parsedIds, cancellationToken: ct);
             }
             else if (olderThan != null)
             {
