@@ -56,8 +56,8 @@ import {
 
 // ── Fake daemon ───────────────────────────────────────────────────────────────
 
-const DEV = { url: 'https://dev.crm.dynamics.com', displayName: 'Dev Org' };
-const PROD = { url: 'https://prod.crm.dynamics.com', displayName: 'Prod Org' };
+const DEV = { url: 'https://dev.crm.dynamics.com', displayName: 'Dev Org', environmentId: null };
+const PROD = { url: 'https://prod.crm.dynamics.com', displayName: 'Prod Org', environmentId: null };
 
 function activeProfile(overrides: Partial<ProfileInfo> = {}): ProfileInfo {
     return {

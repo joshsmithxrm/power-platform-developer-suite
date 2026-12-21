@@ -984,19 +984,22 @@ def signing_fixture(monkeypatch, tmp_path, plan):
     return SimpleNamespace(args=args, plan=plan, pins=pins)
 
 
-# The build environment as it was before NuGet folders were added (commit 1524e4192). Git
-# source-identity children and every coordinator-launched driver process keep exactly this set.
+# The build environment as it was before NuGet folders were added (commit 1524e4192), plus the
+# setting that keeps .NET first use from changing the user PATH (#1750). Git source-identity
+# children and every coordinator-launched driver process keep exactly this set.
 BUILD_ENVIRONMENT = {"SYSTEMROOT", "WINDIR", "TEMP", "TMP", "ProgramFiles(x86)", "PROGRAMDATA", "ALLUSERSPROFILE",
                      "DOTNET_CLI_HOME", "NUGET_PACKAGES", "DOTNET_CLI_TELEMETRY_OPTOUT", "DOTNET_NOLOGO",
-                     "DOTNET_SKIP_FIRST_TIME_EXPERIENCE", "DOTNET_GENERATE_ASPNET_CERTIFICATE", "PATH"}
+                     "DOTNET_SKIP_FIRST_TIME_EXPERIENCE", "DOTNET_GENERATE_ASPNET_CERTIFICATE",
+                     "DOTNET_ADD_GLOBAL_TOOLS_TO_PATH", "PATH"}
 NUGET_ENVIRONMENT = BUILD_ENVIRONMENT | {"APPDATA", "LOCALAPPDATA", "DOTNET_CLI_UI_LANGUAGE"}
 
 
 @pytest.mark.parametrize("operation", ["restore", "build", "pack", "msbuild"])
 @pytest.mark.parametrize("nuget", [False, True])
 @pytest.mark.parametrize("inherited_certificate_setting", [None, "true"])
+@pytest.mark.parametrize("inherited_tools_path_setting", [None, "1"])
 def test_build_invocation_suppresses_certificate_generation_without_inheriting_environment(
-        monkeypatch, tmp_path, plan, operation, nuget, inherited_certificate_setting):
+        monkeypatch, tmp_path, plan, operation, nuget, inherited_certificate_setting, inherited_tools_path_setting):
     calls = []
 
     def capture(command, **options):
@@ -1007,6 +1010,8 @@ def test_build_invocation_suppresses_certificate_generation_without_inheriting_e
                              "APPDATA": "C:/Users/PRIVATE/AppData/Roaming"}
     if inherited_certificate_setting is not None:
         synthetic_environment["DOTNET_GENERATE_ASPNET_CERTIFICATE"] = inherited_certificate_setting
+    if inherited_tools_path_setting is not None:
+        synthetic_environment["DOTNET_ADD_GLOBAL_TOOLS_TO_PATH"] = inherited_tools_path_setting
     with monkeypatch.context() as patch:
         patch.setattr(os, "environ", synthetic_environment)
         patch.setattr(d, "pin", lambda *args: None)
@@ -1019,6 +1024,7 @@ def test_build_invocation_suppresses_certificate_generation_without_inheriting_e
     child = options["environment"]
     assert child["DOTNET_GENERATE_ASPNET_CERTIFICATE"] == "false"
     assert child["DOTNET_SKIP_FIRST_TIME_EXPERIENCE"] == "1"
+    assert child["DOTNET_ADD_GLOBAL_TOOLS_TO_PATH"] == "0"
     assert "PLUGINS_SNK_BASE64" not in child
     assert "untrusted-parent-path" not in child["PATH"]
     assert "PRIVATE" not in json.dumps(child)

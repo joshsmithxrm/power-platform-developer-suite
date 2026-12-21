@@ -5,7 +5,7 @@ namespace PPDS.Cli.Infrastructure;
 
 /// <summary>
 /// Factory for creating service providers with Dataverse connection pools.
-/// Abstracted to enable mock injection for TUI testing.
+/// Abstracted to enable mock injection for testing.
 /// </summary>
 public interface IServiceProviderFactory
 {

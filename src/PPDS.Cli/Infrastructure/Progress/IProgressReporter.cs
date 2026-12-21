@@ -5,7 +5,7 @@ namespace PPDS.Cli.Infrastructure.Progress;
 /// </summary>
 /// <remarks>
 /// Services accept this interface for operations expected to take more than ~1 second.
-/// Each UI (CLI, TUI, RPC) provides its own adapter implementation.
+/// Each UI (CLI, RPC) provides its own adapter implementation.
 /// </remarks>
 public interface IProgressReporter
 {

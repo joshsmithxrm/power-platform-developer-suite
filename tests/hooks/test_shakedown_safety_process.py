@@ -251,12 +251,22 @@ def test_the_budget_is_well_inside_the_registered_timeout():
     assert latest + 2 * startup <= timeout - 4, (latest, startup, timeout)
 
 
+def test_deadline_is_exhausted_at_equality(monkeypatch):
+    mod = _load_for_budget()
+    monkeypatch.setattr(mod.time, "monotonic", lambda: 40.0)
+    mod._tick(None)
+    mod._tick(40.5)
+    with pytest.raises(mod._Deadline):
+        mod._tick(40.0)
+
+
+@pytest.mark.parametrize("tool", ["Bash", "PowerShell"])
 @pytest.mark.parametrize("mode", ["gate", "shakedown"])
-def test_the_deadline_is_an_invocation(env_for, mode):
+def test_the_deadline_is_an_invocation(env_for, mode, tool):
     """Out of time, a read-only command counts as an invocation with an
     unknown verb (blocked during a shakedown and by the gate)."""
     for command in ("ppds env list", "git status"):
-        r = _run(_payload("PowerShell", command), env_for(mode, PPDS_HOOK_BUDGET_SECONDS="0"))
+        r = _run(_payload(tool, command), env_for(mode, PPDS_HOOK_BUDGET_SECONDS="0"))
         assert r.returncode == 2, (command, r.stderr)
 
 

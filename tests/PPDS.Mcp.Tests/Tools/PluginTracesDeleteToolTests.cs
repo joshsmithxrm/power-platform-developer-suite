@@ -73,7 +73,7 @@ public sealed class PluginTracesDeleteToolTests
         // Arrange
         var pools = new Mock<IMcpConnectionPoolManager>(MockBehavior.Strict);
         var tool = new PluginTracesDeleteTool(new McpToolContext(
-            pools.Object, new ProfileStore(), new Mock<ISecureCredentialStore>().Object, new McpSessionOptions()));
+            pools.Object, new ProfileStore(), new Mock<ISecureCredentialStore>().Object, new McpSessionOptions { ReadOnly = false }));
 
         // Act
         Func<Task> act = () => tool.ExecuteAsync(olderThanDays: days);
@@ -94,6 +94,6 @@ public sealed class PluginTracesDeleteToolTests
             new Mock<IMcpConnectionPoolManager>().Object,
             new ProfileStore(),
             new Mock<ISecureCredentialStore>().Object,
-            new McpSessionOptions());
+            new McpSessionOptions { ReadOnly = false });
     }
 }

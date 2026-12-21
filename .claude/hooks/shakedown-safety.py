@@ -102,7 +102,7 @@ inline SQL holding no write word as the T-SQL lexer splits words,
 ``version`` alone or with ``--check``, ``env select`` when an allowlist is
 configured, the read forms of ``env config`` / ``env type``,
 ``ppds-mcp-server --read-only``), each only in its recognised shape.
-``ppds`` with no arguments starts the TUI and is refused by the
+``ppds`` with no arguments can launch older interactive clients and is refused by the
 write-block.
 
 **.NET host forms.** Besides ``ppds`` / ``ppds-mcp-server`` themselves, the
@@ -612,7 +612,7 @@ class _Deadline(Exception):
 
 
 def _tick(deadline) -> None:
-    if deadline is not None and time.monotonic() > deadline:
+    if deadline is not None and time.monotonic() >= deadline:
         raise _Deadline()
 
 
@@ -2118,11 +2118,11 @@ def target_variable_problem(command: str, invocations: list, strict: bool = True
 #   ver      `version`: passes only alone or with --check (--update replaces the CLI).
 #   switch   `env select`: passes only when an allowlist is configured (the
 #            environment gate then checks the target).
-# The root itself (`ppds` with no arguments) starts the TUI: a write.
+# The root itself (`ppds` with no arguments) can launch older interactive clients: a write.
 # A path that is not listed is blocked. tests/hooks/test_shakedown_cli_commands.py
 # derives the command tree from src/PPDS.Cli and fails when a path is missing.
 _CLI_COMMANDS = """
-.: api=g auth=g connection-references=g connections=g custom-apis=g data=g data-providers=g data-sources=g deployment-settings=g docs=r env=g environment-variables=g flows=g forms=g import-jobs=g interactive=w internal=w logs=g metadata=g model-driven-app=g plugin-traces=g plugins=g publish=w query=g roles=g schema=g serve=w service-endpoints=g solutions=g users=g version=ver views=g webresources=g
+.: api=g auth=g connection-references=g connections=g custom-apis=g data=g data-providers=g data-sources=g deployment-settings=g docs=r env=g environment-variables=g flows=g forms=g import-jobs=g internal=w logs=g metadata=g model-driven-app=g plugin-traces=g plugins=g publish=w query=g roles=g schema=g serve=w service-endpoints=g solutions=g users=g version=ver views=g webresources=g
 api: request=w
 auth: clear=w create=w delete=w list=r name=w select=w update=w who=r
 connection-references: analyze=r connections=r flows=r get=r list=r
@@ -2135,7 +2135,7 @@ deployment-settings: generate=r sync=w validate=r
 env: config=list list=r select=switch type=list who=r
 environment-variables: export=r get=r list=r set=w url=r
 flows: disable=w enable=w get=r list=r url=r
-forms: add-field=w add-section=w add-subgrid=w add-tab=w find-section=r find-tab=r get=r list=r move-field=w remove-field=w remove-section=w remove-subgrid=w remove-tab=w reorder-fields=w reorder-fields-strict=w repair-bindings=w set-xml=w update-section=w update-tab=w
+forms: add-field=w add-section=w add-subgrid=w add-tab=w find-section=r find-tab=r get=r list=r move-field=w remove-field=w remove-section=w remove-subgrid=w remove-tab=w reorder-fields-strict=w repair-bindings=w set-xml=w update-section=w update-tab=w
 import-jobs: data=r get=r list=r url=r wait=r
 logs: dump=r tail=r
 metadata: attribute=g attributes=r choice=g column=g entities=r entity=r key=g keys=r optionset=r optionsets=r publish=w relationship=g relationships=r table=g
@@ -2407,7 +2407,7 @@ def is_mutation(argv: list, allowlist_configured: bool = False) -> tuple:
     there means the command is not known. So does a response file (``@x``)
     anywhere, and a child command name anywhere after its parent's path. A
     help flag passes only directly after the command path. ``ppds`` with no
-    arguments starts the TUI: a write. ``env select`` passes only when an
+    arguments can launch older interactive clients: a write. ``env select`` passes only when an
     allowlist is configured (``allowlist_configured``), because then the
     environment gate checks its target."""
     if not argv:
@@ -2441,7 +2441,7 @@ def is_mutation(argv: list, allowlist_configured: bool = False) -> tuple:
 
     args = argv[1:]
     if not args:
-        return True, "ppds with no arguments (starts the interactive TUI; treated as a write)"
+        return True, "ppds with no arguments (legacy interactive launch; treated as a write)"
     if len(args) == 1 and args[0] in _ROOT_ONLY_FLAGS:
         return False, ""
     path, rest = _command_path(args)

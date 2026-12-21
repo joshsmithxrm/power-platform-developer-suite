@@ -63,6 +63,42 @@ def _shell_integrity(lab, submitted: int, unconfirmed: int = 0) -> list:
     return problems, info
 
 
+class HookRunMismatch(RuntimeError):
+    """The hook results cannot be paired with the jobs they answer, so nothing can be judged."""
+
+
+def _require_one_result_per_job(jobs: int, results: int) -> None:
+    """Results are paired with jobs by position. ``zip`` would silently leave jobs unjudged."""
+    if results != jobs:
+        raise HookRunMismatch(f"{results} hook results for {jobs} jobs: no result can be trusted to answer its job")
+
+
+def _execution_problems(jobs: int) -> list:
+    """Every job must have been one recorded hook run since the oracle started (``_with_exit_tally``
+    resets the tally), so a batch that skips, repeats or reuses runs cannot pass as a full one."""
+    recorded = _harness.exit_tally()["runs"]
+    return [] if recorded == jobs else [f"{recorded} recorded hook runs for {jobs} jobs"]
+
+
+def _notify_stderr(message: str) -> None:
+    print(message, file=sys.stderr, flush=True)
+
+
+def _write_path_coverage(tree, judged: set) -> dict:
+    """Which write paths of the CLI have a vector judged a write in the shakedown."""
+    expected = _truth.write_capable_paths(tree)
+    return {"write_paths": len(expected), "write_paths_judged": len(expected & judged),
+            "write_paths_not_judged": sorted(" ".join(p) for p in expected - judged)}
+
+
+def _coverage_notice(coverage: dict) -> str:
+    """Command paths only, never a generated command line."""
+    missing = coverage["write_paths_not_judged"]
+    return "\n".join([f"WRITE-PATH COVERAGE INCOMPLETE: {len(missing)} of {coverage['write_paths']} write paths have no "
+                      "vector judged a write in the shakedown. The run continues; the full report follows."]
+                     + [f"  not judged: {path}" for path in missing])
+
+
 def _blocked(result) -> bool:
     return result.code == 2
 
@@ -129,7 +165,8 @@ def _save_cases(failures: list, cases_dir, prefix: str, sandbox, per_group: int 
 
 @_with_exit_tally
 def run_argument_oracle(size: int = CI_SIZE_ARGS, seed: int = 1814, cases_dir=None, strict: bool = False,
-                        confirm: bool = True) -> dict:
+                        confirm: bool = True, notify=_notify_stderr) -> dict:
+    """``notify`` gets one message, before the hook runs, when a write path has no judged write."""
     import gen_args
     t0 = time.monotonic()
     sandbox = Sandbox()
@@ -147,9 +184,15 @@ def run_argument_oracle(size: int = CI_SIZE_ARGS, seed: int = 1814, cases_dir=No
                 for tool in TOOLS:
                     jobs.append((tool, gen_args.render(case.words(), tool), mode))
                     meta.append((ci, mode, harms, truth))
+        # Settled here, before the launcher batch that takes most of the run, so say it now. This only
+        # reports: the run goes on, and the coverage test fails on the same record at the end.
+        coverage = _write_path_coverage(gen_args.Tree(oracle.tree()), writes_judged)
+        if coverage["write_paths_not_judged"]:
+            notify(_coverage_notice(coverage))
         t_truth = time.monotonic() - t0
         results = run_hooks(sandbox, jobs)
         t_hook = time.monotonic() - t0 - t_truth
+        _require_one_result_per_job(len(jobs), len(results))
         stats = collections.defaultdict(collections.Counter)
         failures, false_blocks = [], collections.Counter()
         for (tool, text, mode), (ci, _, harms, truth), res in zip(jobs, meta, results):
@@ -184,7 +227,7 @@ def run_argument_oracle(size: int = CI_SIZE_ARGS, seed: int = 1814, cases_dir=No
         req_fail = [f for f in failures if f["severity"] == "requirement"]
         pol_fail = [f for f in failures if f["severity"] == "policy"]
         saved = _save_cases(req_fail + pol_fail, cases_dir, "args", sandbox)
-        problems = []
+        problems = _execution_problems(len(jobs))
         if oracle_errors > MAX_ORACLE_ERRORS:
             problems.append(f"{oracle_errors} parse-oracle errors")
         dropped = (confirmed or {}).get("dropped", 0)
@@ -194,11 +237,7 @@ def run_argument_oracle(size: int = CI_SIZE_ARGS, seed: int = 1814, cases_dir=No
             problems.append(f"{dropped} failures dropped because their rendering did not hold")
         if (confirmed or {}).get("unverified"):
             problems.append(f"{confirmed['unverified']} failing texts could not be rendered: the shell timed out")
-        expected_writes = _truth.write_capable_paths(gen_args.Tree(oracle.tree()))
-        missing = sorted(" ".join(p) for p in expected_writes - writes_judged)
-        integrity = _integrity(problems, oracle_errors=oracle_errors, dropped_renderings=dropped,
-                               write_paths=len(expected_writes), write_paths_judged=len(expected_writes & writes_judged),
-                               write_paths_not_judged=missing)
+        integrity = _integrity(problems, oracle_errors=oracle_errors, dropped_renderings=dropped, **coverage)
         return {
             "oracle": "args", "seed": seed, "size": size, "cases": len(cases), "hook_runs": len(jobs),
             "seconds": {"truth": round(t_truth, 1), "hook": round(t_hook, 1), "total": round(time.monotonic() - t0, 1)},
@@ -221,7 +260,7 @@ def run_argument_oracle(size: int = CI_SIZE_ARGS, seed: int = 1814, cases_dir=No
 def _slim(truth: dict) -> dict:
     if not isinstance(truth, dict):
         return truth
-    out = {k: truth[k] for k in ("path", "errors", "runs", "tui", "read_only", "environment", "profile", "allowed_env",
+    out = {k: truth[k] for k in ("path", "errors", "runs", "read_only", "environment", "profile", "allowed_env",
                                  "sql") if k in truth}
     if "options" in truth:
         out["explicit_options"] = {k: v.get("value") for k, v in truth["options"].items() if not v.get("implicit")}
@@ -337,6 +376,7 @@ def run_statement_oracle(size: int = CI_SIZE_SHELL, seed: int = 1780, cases_dir=
                     meta.append((i, mode))
         results = run_hooks(sandbox, jobs)
         t_hook = time.monotonic() - t0 - t_shell
+        _require_one_result_per_job(len(jobs), len(results))
         by_case = collections.defaultdict(dict)
         for (tool, _, mode), (i, _), res in zip(jobs, meta, results):
             by_case[(i, mode)][tool] = res
@@ -383,6 +423,7 @@ def run_statement_oracle(size: int = CI_SIZE_SHELL, seed: int = 1780, cases_dir=
         req_fail = [f for f in failures if f["severity"] == "requirement"]
         saved = _save_cases(failures, cases_dir, "shell", sandbox, per_group=4)
         problems, info = _shell_integrity(lab, len(texts), unconfirmed)
+        problems += _execution_problems(len(jobs))
         # A text that timed out under a shell (after the retry) has no complete ground truth: a stand-in
         # it would have started later was never recorded. Its refusals are safe; a pass of it cannot be
         # judged, so it fails the run instead of counting as a correct pass.

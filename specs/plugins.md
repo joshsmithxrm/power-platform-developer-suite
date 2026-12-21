@@ -901,7 +901,7 @@ ppds plugins register assembly <path.dll> [--solution <name>]
 ppds plugins register package <path.nupkg> [--solution <name>]
 ppds plugins register type <assembly-id> <type-name> [--solution <name>]
 ppds plugins register step <event-handler-id> <message> <entity> <stage> [--event-handler-type pluginType|serviceEndpoint] [--mode] [--rank] [--filtering] [--config] [--secure-config]
-ppds plugins register image <step-id> <name> <image-type> [--attributes] [--entity-alias]
+ppds plugins register image <step-name-or-id> <name> <image-type> [--attributes] [--entity-alias]
 ```
 
 ### ppds plugins get
@@ -983,6 +983,27 @@ Toggles step enabled state.
 ppds plugins enable <step-name-or-id>
 ppds plugins disable <step-name-or-id>
 ```
+
+### Step and image names
+
+Every command that takes a step or an image by name (`get step`, `get image`, `update step`, `update image`,
+`unregister step`, `unregister image`, `enable`, `disable`, and the step of `register image`) also takes its id,
+and resolves a name through `IPluginRegistrationService`. A name is matched by Dataverse with an `Equal`
+condition on `name`; PPDS compares nothing itself, so case, accents and trailing spaces follow the
+environment's comparison rules (usually all ignored), and there is no partial match. One page of matches is
+read. A name that matches exactly one record selects it; a name that matches none is not found (exit 6).
+A name that matches more than one record is never resolved to the first: the command selects none, changes
+nothing and fails with `Validation.InvalidValue` (exit 3). The message lists up to 20 candidate ids, sorted,
+with each step's message, table and plugin type, or each image's parent step name and id, then how many
+others there are ("more than" when Dataverse reports more matches than the page read), so the user can retry
+with an id. The exception's `Context` carries `candidateIds` (the listed ids), `matchCount` and `moreMatches`;
+the MCP error result exposes it as `context`, while the CLI's JSON error envelope has no context field. An
+argument shaped like an id is always taken as an id. `ppds_plugins_get` applies the same rule. The daemon's step and image methods, the extension's Plugins panel and the TUI select
+by id only.
+
+| ID | Criterion | Test | Status |
+|----|-----------|------|--------|
+| AC-141 | A step or image name that matches more than one record is refused with `Validation.InvalidValue` (exit 3) and up to 20 candidate ids (and parent step for images; the rest counted, "more than" past one page; ids also in `Context`) by `get`, `update`, `unregister`, `enable`, `disable` and `register image`, before any write; one match acts on that record, none is not found (exit 6); the name lookup sends one `Equal` condition with no row limit; the daemon methods take ids only; `ppds_plugins_get` refuses the same way (#1714). | `StepImageNameResolutionTests` (each command with two, one and no matches, and `register image` with a step id); `PluginRegistrationServiceTests.GetStepByNameOrIdAsync_NameMatchingTwoSteps_IsRefusedWithEveryCandidateId`, `GetStepByNameOrIdAsync_NameLookup_SendsOneExactNameConditionWithoutRowLimit`, `GetStepByNameAsync_NameMatchingTwoSteps_IsRefusedWithEveryCandidateId`, `GetImageByNameOrIdAsync_NameMatchingImagesOnTwoSteps_IsRefusedWithIdsAndParentSteps`, `GetImageByNameOrIdAsync_NamesDifferingOnlyByCase_AreBothCandidates`, `GetImageByNameOrIdAsync_ById_IsNotSubjectToTheNameRule`, `GetImageByNameOrIdAsync_ManyMatches_ListsTwentyAndCountsTheRest`, `GetImageByNameOrIdAsync_FullPageWithMoreRecords_DoesNotStateATotal`; `PluginReconciliationWriteTests.Rpc_StepOrImageName_IsRejectedBeforeAnyLookupOrWrite`; `PluginsGetToolTests` (step and image by name with two, one and no matches; through the tool, the structured error with `context.candidateIds`) | Passed offline; live behaviour unobserved |
 
 ---
 
@@ -1171,86 +1192,6 @@ Read-only tools for AI-assisted plugin browsing. Mutation operations are intenti
 |------|-----------|---------|
 | `plugins_list` | `assembly?`, `package?`, `includeHidden?`, `includeMicrosoft?` | Full hierarchy |
 | `plugins_get` | `type`, `nameOrId` | Detailed entity info |
-
----
-
-## TUI Surface
-
-### PluginRegistrationScreen
-
-The TUI provides a hierarchical browser for Dataverse plugin registrations — the TUI equivalent of the Plugin Registration Tool. It uses a master-detail layout: a `TreeView<PluginTreeNode>` on the left navigates the Package/Assembly → Type → Step → Image hierarchy with lazy-loaded children; a `FrameView` detail panel on the right shows all properties of the selected node.
-
-The screen is accessed via Tools > Plugin Registration in the TuiShell menu.
-
-**Scope:** Browse and manage existing registrations only. Deployment from `registrations.json` and assembly extraction remain CLI-only.
-
-### Tree View Hierarchy
-
-Nodes load children lazily on first expand to handle large environments (hundreds of assemblies, thousands of types). Children are cached per session; F5 clears the cache and reloads from root.
-
-```
-├─ Package A
-│  └─ Assembly A1
-│     ├─ Type T1
-│     │  ├─ Step S1
-│     │  │  └─ Image I1
-│     │  └─ Step S2
-│     └─ Type T2
-├─ Assembly B          ← standalone (not package-deployed)
-└─ Package C
-```
-
-Root load: `ListPackagesAsync()` + `ListAssembliesAsync()` (standalone only). Managed components (IsManaged=true) display with `(managed)` label but all operations are available — Dataverse is the authority on what can be modified.
-
-### Key Hotkeys and Dialogs
-
-| Hotkey | Action |
-|--------|--------|
-| Space | Toggle step enabled/disabled (`UpdateStepAsync`) |
-| Delete | Open `ConfirmDestructiveActionDialog` with cascade preview |
-| Ctrl+D | Download assembly or package binary |
-| F5 | Refresh tree from root |
-
-`ConfirmDestructiveActionDialog` is a shared reusable dialog used across TUI screens. It has two severity modes:
-
-- `Normal` — OK/Cancel buttons
-- `High` — user must type "DELETE" to confirm (used for assembly/package unregistration)
-
-The dialog accepts a configurable `impactSummary` string populated from `UnregisterResult` counts (e.g., "Will delete: 3 types, 8 steps, 4 images").
-
-### Core TUI Types
-
-**PluginRegistrationScreen** implements `ITuiScreen` and `ITuiStateCapture<PluginRegistrationScreenState>`. Title is "Plugin Registration - {environment}".
-
-**PluginRegistrationScreenState** captures: `PackageCount`, `AssemblyCount`, `ExpandedNodeCount`, `SelectedNodeType` (nullable `PluginNodeType`), `SelectedNodeId`, `SelectedNodeName`, `IsLoading`, `IncludeHidden`, `IncludeMicrosoft`, `ErrorMessage`.
-
-**PluginTreeNode** — internal tree node with: `NodeType` (PluginNodeType enum), `Id`, `DisplayName`, `IsManaged`, `IsEnabled` (steps only), `IsLoaded` (children fetched?), `Info` (underlying Info record).
-
-**PluginNodeType** enum: `Package`, `Assembly`, `Type`, `Step`, `Image`.
-
-**ConfirmDestructiveActionDialog** — reusable across all TUI screens. Accepts `title`, `message`, `impactSummary?`, `severity`, `session?`. Exposes `IsConfirmed` and state capture.
-
-### Key Flows
-
-**Browse:** Expand nodes to lazy-load children. Selecting any node updates the detail panel immediately. Node type determines detail layout (7 properties for Package up to 22 for Step).
-
-**Toggle step:** Select step node → Space → `UpdateStepAsync(stepId, new StepUpdateRequest(...))` on background thread → tree icon and detail panel refresh.
-
-**Unregister:** Select node → Delete → `ConfirmDestructiveActionDialog` shows cascade preview → confirm → `Unregister*Async(id, force: true)` → node removed from tree. High severity (assembly/package) requires typing "DELETE".
-
-**Download binary:** Select assembly or package → Ctrl+D → save-path prompt (defaults to `{name}.dll` / `{name}.nupkg`) → `DownloadAssemblyAsync` or `DownloadPackageAsync` → progress in status line.
-
-### TUI Acceptance Criteria
-
-- [ ] Screen loads root packages and standalone assemblies on activation
-- [ ] Expanding each level lazy-loads the next (Package → Assembly → Type → Step → Image)
-- [ ] Selecting a node shows type-appropriate detail panel
-- [ ] Space on a step node toggles enabled state
-- [ ] Delete key opens `ConfirmDestructiveActionDialog` with cascade preview
-- [ ] High severity confirmation requires typing "DELETE"
-- [ ] Managed components show `(managed)` label but all operations are available (no gatekeeping)
-- [ ] F5 refreshes tree from root
-- [ ] State capture returns accurate `PluginRegistrationScreenState`
 
 ---
 
@@ -1556,10 +1497,6 @@ Constants: `MinExecutionOrder = 1`, `MaxExecutionOrder = 999999`
 | AC-14 | Extension: Filtering attributes picker loads from entity metadata | ❌ |
 | AC-15 | Extension: Virtual scrolling handles 1000+ nodes without lag | ❌ |
 | AC-16 | Extension: Search filters tree and expands matching branches | ❌ |
-| AC-17 | TUI: PluginRegistrationScreen loads root packages and standalone assemblies | ❌ |
-| AC-18 | TUI: Expanding each level lazy-loads the next | ❌ |
-| AC-19 | TUI: Space on step toggles enabled/disabled | ❌ |
-| AC-20 | TUI: Delete key opens ConfirmDestructiveActionDialog with cascade preview | ❌ |
 | AC-21 | MCP: `plugins_list` returns full hierarchy | ❌ |
 | AC-22 | MCP: `plugins_get` returns detailed entity info | ❌ |
 | AC-23 | RPC: All browsing and mutation endpoints return correct data | ❌ |

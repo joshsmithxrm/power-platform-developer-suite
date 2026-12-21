@@ -63,8 +63,6 @@ def _opt_value(opts: dict, name: str):
 
 def cli_can_write(t: dict) -> tuple:
     """(writes?, why) for a parse answer that runs."""
-    if t.get("tui"):
-        return True, "no arguments starts the TUI (same as `interactive`)"
     path = tuple(t["path"])
     opts = t.get("options", {})
     if path == ("plugins", "deploy"):

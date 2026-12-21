@@ -8,7 +8,7 @@ namespace PPDS.Cli.Services.Environment;
 /// </summary>
 public sealed class ProtectionLoweringPolicy
 {
-    /// <summary>The CLI, the TUI and the daemon: lowering is saved only with a confirmation naming the environment.</summary>
+    /// <summary>The CLI and the daemon: lowering is saved only with a confirmation naming the environment.</summary>
     public static readonly ProtectionLoweringPolicy RequireConfirmation = new(allowsConfirmedLowering: true);
 
     /// <summary>The MCP server: lowering is refused, confirmed or not.</summary>
