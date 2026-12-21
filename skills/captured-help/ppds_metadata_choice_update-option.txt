@@ -1,0 +1,21 @@
+Description:
+  Update an existing option value in an option set
+
+Usage:
+  ppds metadata choice update-option [options]
+
+Options:
+  -s, --solution <solution>          [Required] Solution unique name containing the option set
+  --name <name>                      [Required] Name of the option set
+  --value <value>                    [Required] Numeric value of the option to update
+  --label <label>                    [Required] New label for the option
+  --color <color>                    New color for the option (hex string, e.g., #FF0000)
+  -p, --profile <profile>            Authentication profile name
+  -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  -q, --quiet                        Show only warnings and errors
+  -v, --verbose                      Show detailed output including debug messages
+  --debug                            Show trace-level diagnostic output
+  --correlation-id <correlation-id>  Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>    Output format [default: Text]
+  -?, -h, --help                     Show help and usage information
+

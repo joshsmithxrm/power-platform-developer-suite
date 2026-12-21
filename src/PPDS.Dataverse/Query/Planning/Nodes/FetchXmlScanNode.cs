@@ -54,6 +54,9 @@ public sealed class FetchXmlScanNode : IQueryPlanNode
     /// <summary>The prepared FetchXML for execution (top converted to count for paging compatibility).</summary>
     private readonly string _effectiveFetchXml;
 
+    /// <summary>The FetchXML <c>top</c> that was converted to <c>count</c> for execution, if any.</summary>
+    private readonly int? _fetchTop;
+
     /// <summary>
     /// Tracks the primary key of the last parent record on the most recently fetched page.
     /// Used to detect page boundary splits when linked entities are present.
@@ -91,7 +94,7 @@ public sealed class FetchXmlScanNode : IQueryPlanNode
         IncludeCount = includeCount;
         NoLock = noLock;
         HasLinkedEntity = DetectLinkedEntities(fetchXml);
-        _effectiveFetchXml = PrepareFetchXmlForExecution(fetchXml);
+        _effectiveFetchXml = PrepareFetchXmlForExecution(fetchXml, out _fetchTop);
     }
 
     /// <summary>
@@ -175,14 +178,27 @@ public sealed class FetchXmlScanNode : IQueryPlanNode
 
             context.Statistics.IncrementPagesFetched();
 
+            // When this page fills the row limit, no further page is requested. When the rows returned
+            // reach the query's own top, the query is complete, so there is nothing to continue to
+            // (#2112). A smaller caller limit does not complete the query.
+            var rowsAfterPage = rowCount + result.Records.Count;
+            var reachesRowLimit = MaxRows.HasValue && rowsAfterPage >= MaxRows.Value;
+            var rowsReturned = reachesRowLimit ? MaxRows!.Value : rowsAfterPage;
+            var topSatisfied = _fetchTop.HasValue && rowsReturned >= _fetchTop.Value;
+
             // Store paging metadata for caller-controlled paging scenarios.
             // Suppressed during parallel execution to avoid thread-unsafe writes.
             if (!context.Statistics.SuppressPagingMetadata)
             {
-                context.Statistics.LastPagingCookie = result.PagingCookie;
-                context.Statistics.LastMoreRecords = result.MoreRecords;
+                context.Statistics.LastPagingCookie = topSatisfied ? null : result.PagingCookie;
+                context.Statistics.LastMoreRecords = !topSatisfied && result.MoreRecords;
                 context.Statistics.LastPageNumber = result.PageNumber;
                 context.Statistics.LastTotalCount = result.TotalCount;
+
+                // A client-side filter above this scan may still reject rows; PlanExecutor decides.
+                context.Statistics.TopContinuation = topSatisfied
+                    ? (_fetchTop!.Value, result.MoreRecords, result.PagingCookie)
+                    : null;
             }
 
             foreach (var record in result.Records)
@@ -197,7 +213,7 @@ public sealed class FetchXmlScanNode : IQueryPlanNode
                 context.Statistics.IncrementRowsRead();
             }
 
-            if (!AutoPage || !result.MoreRecords)
+            if (!AutoPage || !result.MoreRecords || reachesRowLimit)
             {
                 yield break;
             }
@@ -253,8 +269,10 @@ public sealed class FetchXmlScanNode : IQueryPlanNode
     /// When 'top' is present, converts it to 'count' (page size) so paging works.
     /// Client-side MaxRows limiting handles the actual row cap.
     /// </summary>
-    private static string PrepareFetchXmlForExecution(string fetchXml)
+    private static string PrepareFetchXmlForExecution(string fetchXml, out int? convertedTop)
     {
+        convertedTop = null;
+
         // Quick check to avoid XML parsing overhead for non-top queries
         if (!fetchXml.Contains("top=", StringComparison.OrdinalIgnoreCase))
             return fetchXml;
@@ -273,6 +291,7 @@ public sealed class FetchXmlScanNode : IQueryPlanNode
                 topAttr.Remove();
                 // Use the top value as count (page size), capped at 5000 (Dataverse max page size)
                 fetchElement.SetAttributeValue("count", Math.Min(topValue, 5000).ToString());
+                convertedTop = topValue;
             }
 
             return doc.ToString(SaveOptions.DisableFormatting);

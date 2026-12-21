@@ -22,6 +22,8 @@
 
   <ItemGroup>
     <PackageReference Include="FluentAssertions" />
+    <!-- Test-only draft-07 validator for the published schemas, used offline (#1747). -->
+    <PackageReference Include="JsonSchema.Net" PrivateAssets="all" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
     <PackageReference Include="Microsoft.CrmSdk.CoreAssemblies" GeneratePathProperty="true" PrivateAssets="all" ExcludeAssets="all" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net462" GeneratePathProperty="true" PrivateAssets="all" ExcludeAssets="all" />
@@ -63,6 +65,8 @@
   <ItemGroup>
     <!-- Shared hang guard for tests that wait on a completion signal (#1684). -->
     <Compile Include="..\Shared\HangBackstop.cs" Link="Shared\HangBackstop.cs" />
+    <!-- In-process Dataverse stand-in behind the real bulk executor (#1946). -->
+    <Compile Include="..\Shared\FakeBulkDataverse.cs" Link="Shared\FakeBulkDataverse.cs" />
   </ItemGroup>
 
 </Project>

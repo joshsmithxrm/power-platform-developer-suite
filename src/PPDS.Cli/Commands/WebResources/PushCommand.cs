@@ -20,14 +20,27 @@ public static class PushCommand
             Description = "Folder previously populated by 'ppds webresources pull'"
         };
 
-        var forceOption = new Option<bool>("--force")
+        var overwriteConflictsOption = new Option<bool>("--overwrite-conflicts")
         {
-            Description = "Skip safety checks: server-conflict detection (someone edited since last pull) and environment URL validation (pulled from a different env than the current connection)"
+            Description = "Push even when resources have changed on the server since the last pull, overwriting those changes. Does not allow a push to a different environment."
+        };
+
+        var allowOtherEnvironmentOption = new Option<bool>("--allow-other-environment")
+        {
+            Description = "Allow a push to the connected environment when the folder was pulled from a different one. Does not skip conflict detection: the connected environment's modification times are compared with those recorded at the pull, which usually differ, so add --overwrite-conflicts if you mean to overwrite there too."
+        };
+
+        // Removed in 2.0 (#1716). Kept hidden so a script that still passes it gets a
+        // refusal that names the two options replacing it, instead of a generic parse error.
+        var removedForceOption = new Option<bool>("--force")
+        {
+            Description = "Removed: use --overwrite-conflicts or --allow-other-environment.",
+            Hidden = true
         };
 
         var dryRunOption = new Option<bool>("--dry-run")
         {
-            Description = "Preview what would be pushed without uploading. Still authenticates and queries the server for conflict detection."
+            Description = "Preview what would be pushed without uploading. Still authenticates and, unless --overwrite-conflicts is given, queries the server for conflict detection."
         };
 
         var publishOption = new Option<bool>("--publish")
@@ -40,7 +53,9 @@ public static class PushCommand
             folderArgument,
             WebResourcesCommandGroup.ProfileOption,
             WebResourcesCommandGroup.EnvironmentOption,
-            forceOption,
+            overwriteConflictsOption,
+            allowOtherEnvironmentOption,
+            removedForceOption,
             dryRunOption,
             publishOption
         };
@@ -52,34 +67,75 @@ public static class PushCommand
             var path = parseResult.GetValue(folderArgument)!;
             var profile = parseResult.GetValue(WebResourcesCommandGroup.ProfileOption);
             var environment = parseResult.GetValue(WebResourcesCommandGroup.EnvironmentOption);
-            var force = parseResult.GetValue(forceOption);
+            var overwriteConflicts = parseResult.GetValue(overwriteConflictsOption);
+            var allowOtherEnvironment = parseResult.GetValue(allowOtherEnvironmentOption);
+            // A bool option has an implicit (default) result when it was not written, so only a
+            // non-implicit result means the user typed --force (in any spelling or value).
+            var forceGiven = parseResult.GetResult(removedForceOption) is { Implicit: false };
             var dryRun = parseResult.GetValue(dryRunOption);
             var publish = parseResult.GetValue(publishOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
-            return await ExecuteAsync(path, profile, environment, force, dryRun, publish, globalOptions, cancellationToken);
+            return await ExecuteAsync(
+                path, profile, environment, overwriteConflicts, allowOtherEnvironment, forceGiven,
+                dryRun, publish, globalOptions, cancellationToken);
         });
 
         return command;
     }
 
-    private static async Task<int> ExecuteAsync(
+    /// <summary>
+    /// Message for the removed <c>--force</c> option (#1716).
+    /// </summary>
+    internal const string ForceRemovedMessage =
+        "'--force' was removed from 'webresources push' because it turned off two different checks. " +
+        "Use --overwrite-conflicts to push over changes made on the server since the last pull, " +
+        "and --allow-other-environment to push a folder pulled from another environment to the connected one; " +
+        "pass both only if you mean both.";
+
+    /// <summary>
+    /// Status line after a push to an environment other than the one the folder was pulled from (#2020).
+    /// </summary>
+    internal const string OtherEnvironmentNotRecordedMessage =
+        "This push went to an environment other than the one this folder was pulled from; the tracking file was left unchanged.";
+
+    /// <summary>
+    /// Runs the command. <paramref name="connect"/> builds the connected service provider;
+    /// tests pass a stand-in so no sign-in can start.
+    /// </summary>
+    internal static async Task<int> ExecuteAsync(
         string path,
         string? profile,
         string? environment,
-        bool force,
+        bool overwriteConflicts,
+        bool allowOtherEnvironment,
+        bool forceGiven,
         bool dryRun,
         bool publish,
         GlobalOptionValues globalOptions,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<CancellationToken, Task<ServiceProvider>>? connect = null)
     {
         var writer = ServiceFactory.CreateOutputWriter(globalOptions);
+
+        connect ??= ct => ProfileServiceFactory.CreateFromProfilesAsync(
+            profile,
+            environment,
+            globalOptions.Verbose,
+            globalOptions.Debug,
+            ProfileServiceFactory.DefaultDeviceCodeCallback,
+            ct);
 
         // Validate filesystem preconditions before authenticating — avoids a wasted auth round-trip
         // (and a misleading "Connected as ..." banner) when the user pointed push at a folder that
         // hasn't been pulled yet.
         try
         {
+            if (forceGiven)
+            {
+                throw new PpdsException(ErrorCodes.Validation.InvalidArguments, ForceRemovedMessage);
+            }
+
             ValidatePushTarget(path);
         }
         catch (PpdsException ex)
@@ -91,13 +147,7 @@ public static class PushCommand
 
         try
         {
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
-                profile,
-                environment,
-                globalOptions.Verbose,
-                globalOptions.Debug,
-                ProfileServiceFactory.DefaultDeviceCodeCallback,
-                cancellationToken);
+            await using var serviceProvider = await connect(cancellationToken);
 
             var connectionInfo = serviceProvider.GetRequiredService<ResolvedConnectionInfo>();
 
@@ -111,7 +161,8 @@ public static class PushCommand
             var pushOptions = new PushOptions(
                 Folder: path,
                 CurrentEnvironmentUrl: connectionInfo.EnvironmentUrl,
-                Force: force,
+                OverwriteConflicts: overwriteConflicts,
+                AllowOtherEnvironment: allowOtherEnvironment,
                 DryRun: dryRun,
                 Publish: publish);
 
@@ -124,7 +175,7 @@ public static class PushCommand
                 {
                     var conflictError = new StructuredError(
                         ErrorCodes.WebResource.Conflict,
-                        $"Push blocked: {result.Conflicts.Count} resource(s) have changed on the server since last pull. Run 'ppds webresources pull {path}' to fetch latest changes, or use --force to push anyway.",
+                        $"Push blocked: {result.Conflicts.Count} resource(s) have changed on the server since last pull. Run 'ppds webresources pull {path}' to fetch latest changes, or use --overwrite-conflicts to push anyway.",
                         null,
                         path);
                     writer.WriteResult(new CommandResult<PushOutput>
@@ -145,7 +196,7 @@ public static class PushCommand
                         Console.Error.WriteLine($"    server:  {conflict.ServerModifiedOn:o}");
                     }
                     Console.Error.WriteLine();
-                    Console.Error.WriteLine($"Run 'ppds webresources pull {path}' to fetch latest changes, or use --force to push anyway.");
+                    Console.Error.WriteLine($"Run 'ppds webresources pull {path}' to fetch latest changes, or use --overwrite-conflicts to push anyway.");
                 }
                 return ExitCodes.PreconditionFailed;
             }
@@ -170,6 +221,11 @@ public static class PushCommand
                     if (publish)
                     {
                         Console.Error.WriteLine($"Published {result.PublishedCount} web resource(s)");
+                    }
+
+                    if (result.OtherEnvironment)
+                    {
+                        Console.Error.WriteLine(OtherEnvironmentNotRecordedMessage);
                     }
                 }
 
@@ -231,6 +287,7 @@ public static class PushCommand
         Folder = path,
         DryRun = result.DryRun,
         PublishedCount = result.PublishedCount,
+        OtherEnvironment = result.OtherEnvironment,
         Pushed = result.Pushed.Select(p => new PushedOutput { Name = p.Name, LocalPath = p.LocalPath }).ToList(),
         Conflicts = result.Conflicts.Select(c => new ConflictOutput
         {
@@ -254,6 +311,10 @@ public static class PushCommand
 
         [JsonPropertyName("publishedCount")]
         public int PublishedCount { get; set; }
+
+        /// <summary>True when the connected environment is not the one the folder was pulled from; the tracking file is then not updated.</summary>
+        [JsonPropertyName("otherEnvironment")]
+        public bool OtherEnvironment { get; set; }
 
         [JsonPropertyName("pushed")]
         public List<PushedOutput> Pushed { get; set; } = [];

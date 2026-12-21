@@ -106,6 +106,8 @@ public static class CopyCommand
             DefaultValueFactory = _ => false
         };
 
+        var skipUnresolvedLookupsOption = ImportCommand.CreateSkipUnresolvedLookupsOption();
+
         var userMappingOption = new Option<FileInfo?>("--user-mapping", "-u")
         {
             Description = "Path to user mapping XML file for remapping user references"
@@ -146,6 +148,7 @@ public static class CopyCommand
             skipMissingColumnsOption,
             continueOnErrorOption,
             stripOwnerFieldsOption,
+            skipUnresolvedLookupsOption,
             userMappingOption,
             outputFormatOption,
             verboseOption,
@@ -167,6 +170,7 @@ public static class CopyCommand
             var skipMissingColumns = parseResult.GetValue(skipMissingColumnsOption);
             var continueOnError = parseResult.GetValue(continueOnErrorOption);
             var stripOwnerFields = parseResult.GetValue(stripOwnerFieldsOption);
+            var skipUnresolvedLookups = parseResult.GetValue(skipUnresolvedLookupsOption);
             var userMappingFile = parseResult.GetValue(userMappingOption);
             var outputFormat = parseResult.GetValue(outputFormatOption);
             var verbose = parseResult.GetValue(verboseOption);
@@ -179,7 +183,7 @@ public static class CopyCommand
                 sourceEnv, targetEnv,
                 schema, tempDir, parallel, batchSize,
                 bypassPlugins, bypassFlows, skipMissingColumns,
-                continueOnError, stripOwnerFields, userMappingFile,
+                continueOnError, stripOwnerFields, skipUnresolvedLookups, userMappingFile,
                 outputFormat, verbose, debug, cancellationToken);
         });
 
@@ -200,6 +204,7 @@ public static class CopyCommand
         bool skipMissingColumns,
         bool continueOnError,
         bool stripOwnerFields,
+        bool skipUnresolvedLookups,
         FileInfo? userMappingFile,
         OutputFormat outputFormat,
         bool verbose,
@@ -317,6 +322,7 @@ public static class CopyCommand
                 SkipMissingColumns = skipMissingColumns,
                 ContinueOnError = continueOnError,
                 StripOwnerFields = stripOwnerFields,
+                SkipUnresolvedLookups = skipUnresolvedLookups,
                 UserMappings = userMappings
             };
 
@@ -326,7 +332,12 @@ public static class CopyCommand
                 progressReporter,
                 cancellationToken);
 
-            return importResult.Success ? ExitCodes.Success : ExitCodes.Failure;
+            if (outputFormat != OutputFormat.Json)
+            {
+                ImportCommand.WriteUnresolvedLookupWarnings(importResult);
+            }
+
+            return ImportCommand.ToExitCode(importResult);
         }
         catch (OperationCanceledException)
         {

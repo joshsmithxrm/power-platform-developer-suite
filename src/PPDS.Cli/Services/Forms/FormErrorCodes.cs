@@ -20,9 +20,6 @@ public static class FormErrorCodes
     /// <summary>The specified column does not exist on the entity.</summary>
     public const string ColumnNotFound = "Forms.ColumnNotFound";
 
-    /// <summary>A reorder would silently copy a field that is only placed in another section.</summary>
-    public const string FieldInAnotherSection = "Forms.FieldInAnotherSection";
-
     /// <summary>The order is incomplete, repeated, or has an invalid anchor.</summary>
     public const string InvalidFieldOrder = "Forms.InvalidFieldOrder";
 
@@ -68,11 +65,14 @@ public static class FormErrorCodes
     /// <summary>The organisation service answered a binding repair's form XML update with a fault; that request did not change the form.</summary>
     public const string RepairWriteRejected = "Forms.RepairWriteRejected";
 
-    /// <summary>An explicitly requested solution association failed after the form XML step.</summary>
+    /// <summary>An explicitly requested solution association failed after the form XML step (the form XML may already have been written; the message says).</summary>
     public const string SolutionAssociationFailed = "Forms.SolutionAssociationFailed";
 
-    /// <summary>An explicitly requested publication failed after the form XML step.</summary>
+    /// <summary>An explicitly requested publication failed after the form XML step (the form XML may already have been written; the message says).</summary>
     public const string PublicationFailed = "Forms.PublicationFailed";
+
+    /// <summary>A table publication could not be prepared (reading or checking the form failed); nothing was written or published.</summary>
+    public const string PublicationPreparationFailed = "Forms.PublicationPreparationFailed";
 
     /// <summary>A tab with the same generated name already exists in the form.</summary>
     public const string DuplicateTabName = "Forms.DuplicateTabName";

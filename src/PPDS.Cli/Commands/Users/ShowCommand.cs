@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.Users;
 
@@ -19,10 +20,10 @@ public static class ShowCommand
     internal static Command Create(
         Func<string?, string?, GlobalOptionValues, CancellationToken, Task<ServiceProvider>>? providerFactory)
     {
-        var userArgument = new Argument<string>("user")
+        var userArgument = RecordIdValues.IdOrName(new Argument<string>("user")
         {
             Description = "User ID (GUID) or domain name (e.g., user@domain.com)"
-        };
+        });
 
         var command = new Command("show", "Show user details")
         {

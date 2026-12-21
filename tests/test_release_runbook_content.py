@@ -126,9 +126,9 @@ def test_unified_tag_convention_documented(runbook_text: str) -> None:
     assert "Unified v* Tag" in runbook_text or "unified tag" in runbook_text.lower(), (
         "The release runbook should have a section documenting the unified v* tag"
     )
-    assert "docs-release.yml" in runbook_text, (
-        "The release runbook should reference docs-release.yml as the workflow triggered by unified tags"
-    )
+    assert "docs-release.yml" in runbook_text
+    assert "Hold unified tags" in runbook_text
+    assert "runs only by manual dispatch" in runbook_text
     assert "per-package" in runbook_text.lower(), (
         "The release runbook should contrast unified tags with per-package tags"
     )

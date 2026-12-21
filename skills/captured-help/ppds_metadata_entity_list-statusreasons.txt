@@ -1,0 +1,21 @@
+Description:
+  List all status reasons for an entity's statuscode attribute
+
+Usage:
+  ppds metadata entity <entity> list-statusreasons [<entity>] [options]
+
+Arguments:
+  <entity>  The entity logical name (e.g., 'account')
+  <entity>  Logical name of the entity (alternative to --entity)
+
+Options:
+  -e, --entity <entity>              Logical name of the entity (alternative to the positional <entity>)
+  -p, --profile <profile>            Authentication profile name
+  -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  -q, --quiet                        Show only warnings and errors
+  -v, --verbose                      Show detailed output including debug messages
+  --debug                            Show trace-level diagnostic output
+  --correlation-id <correlation-id>  Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>    Output format [default: Text]
+  -?, -h, --help                     Show help and usage information
+

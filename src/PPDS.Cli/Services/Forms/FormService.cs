@@ -157,7 +157,7 @@ public sealed partial class FormService : IFormService
                 await writeClient.UpdateAsync(entity, ct);
             }
 
-            await ApplySideEffectsAsync(formId, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
+            await ApplyRequestedSideEffectsAsync(formId, entityLogicalName, request.SolutionUniqueName, request.Publish, formXmlWritten: true, ct);
         }
         catch (OperationCanceledException) { throw; }
         catch (PpdsException) { throw; }
@@ -474,7 +474,7 @@ public sealed partial class FormService : IFormService
                 reporter?.ReportPhase("Unchanged", $"Requested fields are already present in section '{request.SectionLabel}'.");
                 ct.ThrowIfCancellationRequested();
                 // Explicit solution/publication requests keep their established effects, without an XML update.
-                await ApplySideEffectsAsync(formId, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
+                await ApplyRequestedSideEffectsAsync(formId, entityLogicalName, request.SolutionUniqueName, request.Publish, formXmlWritten: false, ct);
             }
             return new(added.ToArray(), alreadyPresent.ToArray(), duplicateRequests.ToArray(), added.Count > 0,
                 request.SolutionUniqueName is not null, request.Publish)
@@ -514,59 +514,6 @@ public sealed partial class FormService : IFormService
         {
             throw new PpdsException(FormErrorCodes.InvalidFormXml,
                 $"Failed to remove field '{request.FieldLogicalName}' from form '{request.FormName}': {ex.Message}", ex);
-        }
-    }
-
-    public async Task ReorderFieldsAsync(ReorderFieldsRequest request, IProgressReporter? reporter = null, CancellationToken ct = default)
-        => await ReorderFieldsWithResultAsync(request, reporter, ct).ConfigureAwait(false);
-
-    public async Task<ReorderFieldsResult> ReorderFieldsWithResultAsync(ReorderFieldsRequest request, IProgressReporter? reporter = null, CancellationToken ct = default)
-    {
-        await _confirmation.EnsureConfirmedAsync("forms mutation", cancellationToken: ct).ConfigureAwait(false);
-        if (request.FieldLogicalNames.Length == 0)
-            throw new PpdsValidationException("FieldLogicalNames", "At least one field is required for reorder-fields.");
-
-        try
-        {
-            reporter?.ReportPhase("Retrieving", $"Fetching form '{request.FormName}'");
-            var (entityLogicalName, formXmlStr, formId, _, _, _, _) =
-                await FetchFormRecordAsync(request.EntityLogicalName, request.FormName, requireMainForm: true, ct, requireCustomizable: true);
-
-            var attributes = await _metadataService.GetAttributesAsync(entityLogicalName, cancellationToken: ct);
-            var attributesByName = attributes.ToDictionary(a => a.LogicalName, StringComparer.OrdinalIgnoreCase);
-            (string LogicalName, string ClassId, string DisplayName) ResolveNewField(string field)
-            {
-                if (!attributesByName.TryGetValue(field, out var attribute))
-                    throw new PpdsException(FormErrorCodes.ColumnNotFound,
-                        $"Column '{field}' not found on entity '{entityLogicalName}'.");
-                return (attribute.LogicalName, ClassIdResolver.ResolveForField(attribute.AttributeType),
-                    string.IsNullOrWhiteSpace(attribute.DisplayName) ? attribute.LogicalName : attribute.DisplayName);
-            }
-
-            var doc = XDocument.Parse(formXmlStr!);
-            // Existing bindings are retained untouched; report those that differ from metadata only by case.
-            var reorderSection = FormXmlEditor.RequireSection(doc, request.SectionLabel);
-            var nonCanonical = new List<NonCanonicalBinding>();
-            foreach (var field in request.FieldLogicalNames)
-            {
-                var stored = FormXmlEditor.FindStoredBinding(reorderSection, field);
-                if (stored is not null && attributesByName.TryGetValue(stored, out var meta)
-                    && !string.Equals(stored, meta.LogicalName, StringComparison.Ordinal)
-                    && !nonCanonical.Any(n => n.StoredName == stored))
-                    nonCanonical.Add(new NonCanonicalBinding(stored, meta.LogicalName));
-            }
-            FormXmlEditor.ReorderFields(doc, request.SectionLabel, request.FieldLogicalNames, ResolveNewField, attributesByName.Keys);
-
-            reporter?.ReportPhase("Writing", $"Reordering fields in section '{request.SectionLabel}'");
-            await WriteFormXmlAsync(doc, formId, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
-            return new ReorderFieldsResult(nonCanonical.ToArray());
-        }
-        catch (OperationCanceledException) { throw; }
-        catch (PpdsException) { throw; }
-        catch (Exception ex)
-        {
-            throw new PpdsException(FormErrorCodes.InvalidFormXml,
-                $"Failed to reorder fields on form '{request.FormName}': {ex.Message}", ex);
         }
     }
 
@@ -725,7 +672,54 @@ public sealed partial class FormService : IFormService
 
         await SubmitFormXmlAsync(xml, formId, ct);
 
-        await ApplySideEffectsAsync(formId, entityLogicalName, solutionUniqueName, publish, ct);
+        await ApplyRequestedSideEffectsAsync(formId, entityLogicalName, solutionUniqueName, publish, formXmlWritten: true, ct);
+    }
+
+    /// <summary>
+    /// Runs the explicit solution association, then the explicit publication, after the form XML step of the CLI form
+    /// writers. Sends exactly what <see cref="ApplySideEffectsAsync"/> sends, in the same order. A failure of either step
+    /// other than a cancellation or a <see cref="PpdsException"/> is <see cref="FormErrorCodes.SolutionAssociationFailed"/>
+    /// or <see cref="FormErrorCodes.PublicationFailed"/>, and its message says whether the form XML was written, whether
+    /// the association completed and, for an association failure, that publication was not attempted.
+    /// </summary>
+    private async Task ApplyRequestedSideEffectsAsync(
+        Guid formId,
+        string entityLogicalName,
+        string? solutionUniqueName,
+        bool publish,
+        bool formXmlWritten,
+        CancellationToken ct)
+    {
+        var state = formXmlWritten
+            ? "The form XML was written"
+            : "The form XML needed no change and was not written";
+        if (solutionUniqueName is not null)
+        {
+            try
+            {
+                await ApplySideEffectsAsync(formId, entityLogicalName, solutionUniqueName, false, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException and not PpdsException)
+            {
+                throw new PpdsException(FormErrorCodes.SolutionAssociationFailed,
+                    $"{state}; adding the form to solution '{solutionUniqueName}' then failed: {ex.Message}" +
+                    (publish ? " Publication was not attempted." : ""), ex);
+            }
+            state += $" and the form was added to solution '{solutionUniqueName}'";
+        }
+
+        if (publish)
+        {
+            try
+            {
+                await ApplySideEffectsAsync(formId, entityLogicalName, null, true, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException and not PpdsException)
+            {
+                throw new PpdsException(FormErrorCodes.PublicationFailed,
+                    $"{state}; publishing table '{entityLogicalName}' then failed: {ex.Message}", ex);
+            }
+        }
     }
 
     /// <summary>Sends <paramref name="xml"/> verbatim as the form's <c>formxml</c>. Callers validate first.</summary>

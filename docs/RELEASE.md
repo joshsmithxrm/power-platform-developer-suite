@@ -24,16 +24,16 @@ workflow; there is no single `v`-prefix-for-everything scheme.
 |---|---|---|---|
 | `Auth-v*`, `Dataverse-v*`, `Migration-v*`, `Query-v*`, `Mcp-v*`, `Plugins-v*` | That NuGet package, via MinVer | `publish-nuget.yml` | nuget.org package |
 | `Cli-v*` | PPDS.Cli, via MinVer | `publish-nuget.yml` and `release-cli.yml` | NuGet tool package; five native binaries (win-x64, win-arm64, osx-x64, osx-arm64, linux-x64) plus `checksums.sha256` on a workflow-owned GitHub release |
-| `Extension-v*` | Nothing; the version is in `src/PPDS.Extension/package.json` | `extension-publish.yml` (runs on tag push; manual dispatch for overrides) | VS Code Marketplace, four targets (win32-x64, linux-x64, darwin-x64, darwin-arm64) |
-| `v<X.Y.Z>` (unified) | Nothing | `docs-release.yml` | Regenerated reference docs PR in ppds-docs and an API-baseline rollover PR |
+| `Extension-v*` | Nothing; the version is in `src/PPDS.Extension/package.json` | `extension-publish.yml` (tag push or manual dispatch with a matching channel) | VS Code Marketplace, four targets (win32-x64, linux-x64, darwin-x64, darwin-arm64) |
+| `v<X.Y.Z>` (unified, on hold) | Nothing | None for docs preview | Manual review only |
 
 - **Per-package tags are the source of truth for versions.** The seven NuGet
   packages version from their own `<MinVerTagPrefix>` (`Auth-v`, `Cli-v`,
   `Dataverse-v`, `Mcp-v`, `Migration-v`, `Plugins-v`, `Query-v`), so no csproj
   carries a `<Version>`.
-- **The unified tag** is pushed once per coordinated release and only triggers
-  docs generation. It does not version any package. Per-product tags do not
-  trigger `docs-release.yml`.
+- **The unified tag is on hold.** It does not version any package. Older refs may
+  still write to the frozen repository. Follow the [manual preview and separate
+  baseline review](runbooks/docs-release.md) until product publication is approved.
 - `post-merge-release-check.yml` also runs on `Cli-v*` and `Extension-v*` tags
   for [co-release reconciliation](#cli-extension-co-release-reconciliation).
 
@@ -46,7 +46,8 @@ Channels:
 - **Extension channel** is chosen by the **odd/even minor** rule, not a suffix:
   an odd minor (0.7, 1.1) publishes to the Marketplace pre-release channel and an
   even minor (0.6, 1.2) to stable. `extension-publish.yml` infers it from the tag
-  version; a manual dispatch can override it. The rule applies to the extension
+  version. A manual dispatch must select the same channel, even for a dry run.
+  The rule applies to the extension
   only ([VERSIONING.md](VERSIONING.md#1-packages-and-versions), rule 1.5).
 
 Lineage:
@@ -226,12 +227,6 @@ does not establish full .NET or Extension-suite qualification. Its distinct
 `Native candidate qualification` check and concurrency group preserve automatic
 required checks and active runs. This prepares a route; it does not dispatch it.
 A reused artifact keeps its original compiled Git/MinVer identity.
-
-The pre-merge gate preserves an active evaluation when a draft becomes ready
-because readiness is not a rule input. Title/body/base edits and source
-synchronization still cancel obsolete evaluations. Every resulting run evaluates
-both rules; the default pending slot can coalesce events. This reduces one source
-of cancellation and does not cache or substitute a previous required check.
 
 ## Release Scope Analysis
 

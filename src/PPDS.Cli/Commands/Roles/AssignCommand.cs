@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.Roles;
 using PPDS.Cli.Services.Users;
@@ -20,16 +21,16 @@ public static class AssignCommand
     internal static Command Create(
         Func<string?, string?, GlobalOptionValues, CancellationToken, Task<ServiceProvider>>? providerFactory)
     {
-        var roleArgument = new Argument<string>("role")
+        var roleArgument = RecordIdValues.IdOrName(new Argument<string>("role")
         {
             Description = "Role ID (GUID) or name. A name must match exactly one role of --business-unit when given; otherwise one role of the user's business unit with no different role of that name elsewhere, or one role of any business unit where the environment allows roles of other business units"
-        };
+        });
 
-        var userOption = new Option<string>("--user", "-u")
+        var userOption = RecordIdValues.IdOrName(new Option<string>("--user", "-u")
         {
             Description = "User ID (GUID) or domain name",
             Required = true
-        };
+        });
 
         var command = new Command("assign", "Assign a role to a user")
         {

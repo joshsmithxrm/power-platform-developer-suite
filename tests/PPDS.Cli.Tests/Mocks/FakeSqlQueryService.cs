@@ -23,6 +23,11 @@ public sealed class FakeSqlQueryService : ISqlQueryService
     public SqlQueryResult NextResult { get; set; } = CreateEmptyResult();
 
     /// <summary>
+    /// Gets or sets the result kind put on the final streaming chunk (null by default).
+    /// </summary>
+    public SqlQueryResultKind? NextResultKind { get; set; }
+
+    /// <summary>
     /// Gets or sets the FetchXML to return from TranspileSql.
     /// </summary>
     public string NextFetchXml { get; set; } = "<fetch><entity name='account'/></fetch>";
@@ -100,7 +105,8 @@ public sealed class FakeSqlQueryService : ISqlQueryService
             EntityLogicalName = NextResult.Result.EntityLogicalName,
             TotalRowsSoFar = NextResult.Result.Count,
             IsComplete = true,
-            TranspiledFetchXml = NextResult.TranspiledFetchXml
+            TranspiledFetchXml = NextResult.TranspiledFetchXml,
+            ResultKind = NextResultKind
         };
 
         await Task.CompletedTask;
@@ -113,6 +119,7 @@ public sealed class FakeSqlQueryService : ISqlQueryService
     {
         _executedQueries.Clear();
         NextResult = CreateEmptyResult();
+        NextResultKind = null;
         NextFetchXml = "<fetch><entity name='account'/></fetch>";
         ExceptionToThrow = null;
         NextExplainResult = null;
