@@ -238,7 +238,7 @@ PPDS uses **two layers of git tags** with distinct purposes:
 | Tag type | Pattern | Purpose | Trigger |
 |----------|---------|---------|---------|
 | Per-package | `{Package}-v{version}` | Source of truth for package versions (MinVer); triggers publishing workflows | `publish-nuget.yml`, `release-cli.yml`, `extension-publish.yml` |
-| Unified | `v{version}` | Trigger for docs generation; marks the coordinated release point | `docs-release.yml` |
+| Unified | `v{version}` | Coordinated release marker on hold | No docs preview |
 
 **Per-package tags** are pushed for reviewed release targets, any same-commit
 delivery prerequisites, and any stable same-commit MinVer prerequisites.
@@ -248,7 +248,7 @@ from MSBuild XML; they are not maintained as a hard-coded closure. These tags
 drive MinVer version resolution and trigger the appropriate CI publishing
 workflows.
 
-**Unified tags** are pushed only for coordinated releases (minor/stable). They trigger `docs-release.yml` which regenerates reference documentation and opens a paired PR in ppds-docs. Patches do not push unified tags because docs don't regenerate for single-package fixes.
+**Unified tags** remain on hold. The revised docs preview runs only on manual dispatch.
 
 **Examples:**
 
@@ -324,7 +324,7 @@ lookup failures stop for review; there is no automated rollback or repair.
 | AC-12 | The release model identifies and explains multiple direct/downstream surfaces when a patch spans the product graph | `tests/ci/test_release_model.py::TestImpactAnalysis::test_pr_1402_fixture_yields_seven_surfaces_excluding_plugins` | ✅ |
 | AC-13 | The release runbook enforces security review gate for stable releases — `docs/qa/security-review-*.md` must exist before tagging `vX.Y.0`; patches and prereleases are exempt | `tests/test_release_runbook_content.py::test_security_review_gate_documented` | ✅ |
 | AC-14 | `extension-publish.yml` auto-dispatches on `Extension-v*` tag push with channel inferred from odd/even minor convention | `tests/ci/test_extension_publish_workflow.py::test_tag_push_trigger` | ✅ |
-| AC-15 | `docs-release.yml` uses `actions/create-github-app-token@v2` with documented manual setup steps for GitHub App provisioning | Manual verification — secrets require repo admin | ✅ |
+| AC-15 | `docs-release.yml` is manual and read-only with no App or PR writer | `tests/ci/test_docs_release_workflow.py::test_manual_preview_only` | ✅ |
 | AC-16 | Unified `v*` tag convention documented alongside per-package tags in the release runbook and `specs/release-cycle.md` | `tests/test_release_runbook_content.py::test_unified_tag_convention_documented` | ✅ |
 | AC-17 | NuGet publication is polled at a bounded two-minute cadence, restored/installed from a clean nuget.org-only configuration, and public CLI/MCP tool releases execute with the exact tagged version | `test_polling_retries_at_two_minute_intervals_then_succeeds`, `test_nuget_library_restore_uses_only_clean_public_feed`, `test_public_cli_is_installed_to_temp_and_version_checked`, `test_public_mcp_launcher_exits_zero_and_reports_exact_version` | ✅ |
 | AC-18 | Public CLI GitHub Releases contain all five binaries and a complete checksum manifest; downloaded checksums and CLI version must match | `test_checksum_parser_requires_exact_binary_coverage`, `test_github_release_checksum_mismatch_fails_before_execution` | ✅ |
@@ -659,7 +659,7 @@ claim. This change does not certify every installed component against all adviso
 
 ## Related Specs
 
-- [docs-generation.md](./docs-generation.md) - Release tags trigger docs generation via `docs-release.yml`
+- [docs-generation.md](./docs-generation.md) - Manual preview via `docs-release.yml`
 
 ---
 

@@ -25,16 +25,15 @@ workflow; there is no single `v`-prefix-for-everything scheme.
 | `Auth-v*`, `Dataverse-v*`, `Migration-v*`, `Query-v*`, `Mcp-v*`, `Plugins-v*` | That NuGet package, via MinVer | `publish-nuget.yml` | nuget.org package |
 | `Cli-v*` | PPDS.Cli, via MinVer | `publish-nuget.yml` and `release-cli.yml` | NuGet tool package; five native binaries (win-x64, win-arm64, osx-x64, osx-arm64, linux-x64) plus `checksums.sha256` on a workflow-owned GitHub release |
 | `Extension-v*` | Nothing; the version is in `src/PPDS.Extension/package.json` | `extension-publish.yml` (tag push or manual dispatch with a matching channel) | VS Code Marketplace, four targets (win32-x64, linux-x64, darwin-x64, darwin-arm64) |
-| `v<X.Y.Z>` (unified) | Nothing | `docs-release.yml` | Regenerated reference docs PR in ppds-docs and an API-baseline rollover PR |
+| `v<X.Y.Z>` (unified, on hold) | Nothing | None for docs preview | Manual review only |
 
 - **Per-package tags are the source of truth for versions.** The seven NuGet
   packages version from their own `<MinVerTagPrefix>` (`Auth-v`, `Cli-v`,
   `Dataverse-v`, `Mcp-v`, `Migration-v`, `Plugins-v`, `Query-v`), so no csproj
   carries a `<Version>`.
-- **The unified tag is on hold.** It does not version any package. The legacy
-  docs workflow would open a PR in the frozen site repository. Do not push a
-  unified tag or dispatch write-enabled docs generation until publication has
-  moved to the product. Per-product tags do not trigger `docs-release.yml`.
+- **The unified tag is on hold.** It does not version any package. Older refs may
+  still write to the frozen repository. Follow the [manual preview and separate
+  baseline review](runbooks/docs-release.md) until product publication is approved.
 - `post-merge-release-check.yml` also runs on `Cli-v*` and `Extension-v*` tags
   for [co-release reconciliation](#cli-extension-co-release-reconciliation).
 
