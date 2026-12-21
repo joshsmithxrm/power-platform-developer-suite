@@ -1497,10 +1497,6 @@ Constants: `MinExecutionOrder = 1`, `MaxExecutionOrder = 999999`
 | AC-14 | Extension: Filtering attributes picker loads from entity metadata | ❌ |
 | AC-15 | Extension: Virtual scrolling handles 1000+ nodes without lag | ❌ |
 | AC-16 | Extension: Search filters tree and expands matching branches | ❌ |
-| AC-17 | TUI: PluginRegistrationScreen loads root packages and standalone assemblies | ❌ |
-| AC-18 | TUI: Expanding each level lazy-loads the next | ❌ |
-| AC-19 | TUI: Space on step toggles enabled/disabled | ❌ |
-| AC-20 | TUI: Delete key opens ConfirmDestructiveActionDialog with cascade preview | ❌ |
 | AC-21 | MCP: `plugins_list` returns full hierarchy | ❌ |
 | AC-22 | MCP: `plugins_get` returns detailed entity info | ❌ |
 | AC-23 | RPC: All browsing and mutation endpoints return correct data | ❌ |

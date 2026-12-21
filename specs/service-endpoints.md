@@ -57,7 +57,6 @@ Service endpoints share the Plugins panel container defined in [plugins.md](./pl
 | `IServiceEndpointService` | CRUD operations for `serviceendpoint` entity |
 | `ServiceEndpointCommands` | CLI command group under `ppds service-endpoints` |
 | `PluginsPanel` | Shared Extension webview — renders endpoint nodes alongside assemblies |
-| `PluginRegistrationScreen` | Shared TUI screen — renders endpoint nodes in tree |
 
 ### Dependencies
 
@@ -708,7 +707,6 @@ Response:
 | AC-17 | RPC: `serviceEndpoints/list` returns all endpoints with child step counts | `ServiceEndpointRpcTests.List_ReturnsEndpoints` | 🔲 |
 | AC-18 | RPC: `serviceEndpoints/register` creates endpoint and returns ID | `ServiceEndpointRpcTests.Register_CreatesAndReturnsId` | 🔲 |
 | AC-19 | RPC: `serviceEndpoints/unregister` with force deletes endpoint and children | `ServiceEndpointRpcTests.Unregister_CascadeDeletes` | 🔲 |
-| AC-20 | TUI: Service endpoints appear as root nodes alongside packages and assemblies | `PluginRegistrationScreenTests.TreeShowsServiceEndpoints` | 🔲 |
 | AC-21 | MCP: `serviceEndpoints_list` returns all endpoints (read-only) | `McpServiceEndpointTests.List_ReturnsAll` | 🔲 |
 | AC-22 | No managed component gatekeeping — all operations available on managed endpoints; no IsManaged check before update/unregister. Dataverse is the authority. | `ServiceEndpointServiceTests.ManagedEndpoint_OperationsNotBlocked` | 🔲 |
 

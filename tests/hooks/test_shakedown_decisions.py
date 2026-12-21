@@ -47,7 +47,7 @@ def _argv(text: str) -> list:
 # A copy of the write-block table. Changing a classification in the hook
 # fails this test until the copy is changed too: a deliberate act.
 TABLE = """
-.: api=g auth=g connection-references=g connections=g custom-apis=g data-providers=g data-sources=g data=g deployment-settings=g docs=r env=g environment-variables=g flows=g forms=g import-jobs=g interactive=w internal=w logs=g metadata=g model-driven-app=g plugin-traces=g plugins=g publish=w query=g roles=g schema=g serve=w service-endpoints=g solutions=g users=g version=ver views=g webresources=g
+.: api=g auth=g connection-references=g connections=g custom-apis=g data-providers=g data-sources=g data=g deployment-settings=g docs=r env=g environment-variables=g flows=g forms=g import-jobs=g internal=w logs=g metadata=g model-driven-app=g plugin-traces=g plugins=g publish=w query=g roles=g schema=g serve=w service-endpoints=g solutions=g users=g version=ver views=g webresources=g
 api: request=w
 auth: clear=w create=w delete=w list=r name=w select=w update=w who=r
 connection-references: analyze=r connections=r flows=r get=r list=r

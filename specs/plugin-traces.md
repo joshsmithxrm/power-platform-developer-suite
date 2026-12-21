@@ -63,7 +63,6 @@ VS Code panel communicates through the daemon (JSON-RPC over stdio). TUI, MCP, a
 | `TimelineHierarchyBuilder` | Static utility: builds depth-based timeline hierarchies |
 | CLI Commands (6) | list, get, related, timeline, settings, delete |
 | `PluginTracesPanel.ts` | VS Code webview panel — filter bar, split pane, 5-tab detail, auto-refresh |
-| `PluginTracesScreen.cs` | TUI screen — split pane, filter/timeline/delete/traceLevel dialogs |
 | `PluginTracesListTool.cs` | MCP tool — filtered trace listing |
 | `PluginTracesGetTool.cs` | MCP tool — full trace detail |
 | `PluginTracesTimelineTool.cs` | MCP tool — execution timeline |
@@ -185,13 +184,11 @@ VS Code panel communicates through the daemon (JSON-RPC over stdio). TUI, MCP, a
 | AC-PT-10 | Auto-refresh updates list at configured interval without losing selection | TBD | ✅ |
 | AC-PT-11 | Delete operations require confirmation and report count | TBD | ✅ |
 | AC-PT-12 | Trace level change shows warning about volume impact for "All" | TBD | ✅ |
-| AC-PT-13 | TUI PluginTracesScreen provides equivalent functionality with split pane | TBD | ✅ |
 | AC-PT-14 | Existing MCP tools continue working; delete tool supports bulk cleanup | TBD | ✅ |
 | AC-PT-15 | All surfaces handle "trace level is Off" — informational message, not empty table | TBD | ✅ |
 | AC-PT-16 | VS Code panel has export button — CSV and JSON formats, respects current filter state | TBD | 🔲 |
 | AC-PT-17 | VS Code filter bar has start date and end date inputs; quick filters update date inputs | TBD | 🔲 |
 | AC-PT-18 | Panel calls `resolveEnvironmentId()` and supports Open in Maker action | TBD | 🔲 |
-| AC-PT-19 | TUI Ctrl+E hotkey exports filtered traces to CSV/JSON file | TBD | 🔲 |
 | AC-PT-20 | Open in Maker uses `buildMakerUrl()` (not inline URL construction) | TBD | 🔲 |
 
 ---

@@ -156,7 +156,7 @@ describe('ppds.setDefaultEnvironment', () => {
             'Change the default environment for profile "work" from Dev Org (https://dev.crm.dynamics.com) '
             + 'to Prod Org (https://prod.crm.dynamics.com)?');
         expect(options.modal).toBe(true);
-        expect(options.detail).toContain('CLI and MCP server');
+        expect(options.detail).toContain('CLI, TUI and MCP server');
         expect(button).toBe(CHANGE_DEFAULT_BUTTON);
 
         expect(daemon.envSelect).toHaveBeenCalledExactlyOnceWith(PROD.url);

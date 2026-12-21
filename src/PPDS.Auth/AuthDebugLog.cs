@@ -7,6 +7,8 @@ namespace PPDS.Auth;
 /// </summary>
 /// <remarks>
 /// By default, no debug output is emitted.
+/// TUI consumers can set <see cref="Writer"/> to redirect debug messages
+/// to a file-based logger like TuiDebugLog.
 /// </remarks>
 public static class AuthDebugLog
 {
@@ -18,6 +20,9 @@ public static class AuthDebugLog
     /// </summary>
     /// <example>
     /// <code>
+    /// // Redirect to TUI debug log
+    /// AuthDebugLog.Writer = msg => TuiDebugLog.Log($"[Auth] {msg}");
+    ///
     /// // Redirect to console for CLI debugging
     /// AuthDebugLog.Writer = Console.WriteLine;
     /// </code>

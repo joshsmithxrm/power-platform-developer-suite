@@ -5,12 +5,13 @@
 [![.NET](https://img.shields.io/badge/.NET-8.0%2B-512BD4)](https://dotnet.microsoft.com/)
 [![Docs](https://img.shields.io/badge/docs-ppds--docs-blue)](https://joshsmithxrm.github.io/ppds-docs/)
 
-Developer platform for Microsoft Power Platform and Dataverse. PPDS ships a CLI, [VS Code extension](https://marketplace.visualstudio.com/items?itemName=JoshSmithXRM.power-platform-developer-suite), MCP server, and NuGet libraries — each surface independently consumable, all developed in parallel. Install only what you need.
+Developer platform for Microsoft Power Platform and Dataverse. PPDS ships a CLI, TUI, [VS Code extension](https://marketplace.visualstudio.com/items?itemName=JoshSmithXRM.power-platform-developer-suite), MCP server, and NuGet libraries — each surface independently consumable, all developed in parallel. Install only what you need.
 
 ## v1.0 Highlights
 
 - SQL query engine with an SSMS-like experience, TDS endpoint routing, and DML support
 - VS Code extension with profile/environment management, solutions browser, and `.ppdsnb` notebooks
+- Interactive TUI with menu-driven workflows for exploration and one-off tasks
 - MCP server exposing 20+ Dataverse tools to AI assistants
 - Declarative plugin registration via attributes — no Plugin Registration Tool required
 - Fast bulk data operations over pooled Dataverse connections
@@ -23,7 +24,7 @@ See [docs/whats-new-v1.md](docs/whats-new-v1.md) for the full v1.0 feature inven
 # Install the CLI tool
 dotnet tool install -g PPDS.Cli
 
-# Show CLI help
+# Launch interactive TUI
 ppds
 
 # Or run commands directly
@@ -36,7 +37,7 @@ ppds data export --schema schema.xml --output data.zip
 
 | Component | Type | Install | Requirement |
 |-----------|------|---------|-------------|
-| **ppds** | CLI | `dotnet tool install -g PPDS.Cli` | .NET 8.0+ (Windows / macOS / Linux) |
+| **ppds** | CLI + TUI | `dotnet tool install -g PPDS.Cli` | .NET 8.0+ (Windows / macOS / Linux) |
 | **VS Code Extension** | IDE Extension | [Marketplace](https://marketplace.visualstudio.com/items?itemName=JoshSmithXRM.power-platform-developer-suite) | VS Code 1.116+ |
 | **ppds-mcp-server** | MCP Server | `dotnet tool install -g PPDS.Mcp` | .NET 8.0+ |
 
@@ -55,7 +56,7 @@ framework-dependent tools. See [distribution support](docs/RELEASE.md#distribute
 | **PPDS.Migration** | [![NuGet](https://img.shields.io/nuget/v/PPDS.Migration.svg)](https://www.nuget.org/packages/PPDS.Migration/) | High-performance data migration engine |
 | **PPDS.Auth** | [![NuGet](https://img.shields.io/nuget/v/PPDS.Auth.svg)](https://www.nuget.org/packages/PPDS.Auth/) | Authentication profiles and credential management |
 | **PPDS.Query** | [![NuGet](https://img.shields.io/nuget/v/PPDS.Query.svg)](https://www.nuget.org/packages/PPDS.Query/) | SQL query engine with FetchXML transpilation and ADO.NET provider |
-| **PPDS.Cli** | [![NuGet](https://img.shields.io/nuget/v/PPDS.Cli.svg)](https://www.nuget.org/packages/PPDS.Cli/) | CLI (.NET tool) |
+| **PPDS.Cli** | [![NuGet](https://img.shields.io/nuget/v/PPDS.Cli.svg)](https://www.nuget.org/packages/PPDS.Cli/) | CLI tool with TUI (.NET tool) |
 | **PPDS.Mcp** | [![NuGet](https://img.shields.io/nuget/v/PPDS.Mcp.svg)](https://www.nuget.org/packages/PPDS.Mcp/) | MCP server for AI assistants (.NET tool) |
 
 All libraries except PPDS.Plugins target net8.0, net9.0, and net10.0. Per-package documentation lives in each package's README.

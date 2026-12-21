@@ -97,7 +97,7 @@ public sealed class ProfileStoreSharedFileSurfaceTests : IDisposable
 
         (await profileService.GetActiveProfileAsync())!.Name.Should().Be("two");
 
-        // The CLI saves an environment for profile one; the CLI's auth select stays.
+        // The profile service saves an environment for profile one; the CLI's auth select stays.
         await profileService.SetEnvironmentAsync("one", ProdUrl, "Prod");
 
         var file = FileState();
@@ -386,7 +386,10 @@ public sealed class ProfileStoreSharedFileSurfaceTests : IDisposable
         var configContent = await File.ReadAllBytesAsync(ConfigPath);
 
         var confirmed = (IConfirmedProfileService)service;
-        var refused = (await FluentActions.Awaiting(() => delete ? confirmed.DeleteProfileAsync(shown) : confirmed.RenameProfileAsync(shown, "new-name")).Should().ThrowAsync<PpdsException>()).Which;
+        var refused = (await FluentActions.Awaiting(() => delete
+            ? confirmed.DeleteProfileAsync(shown)
+            : confirmed.RenameProfileAsync(shown, "new-name"))
+            .Should().ThrowAsync<PpdsException>()).Which;
 
         refused.ErrorCode.Should().Be(ErrorCodes.Profile.ChangedElsewhere);
         refused.UserMessage.Should().Contain("[2] dev").And.NotContain("app-").And.NotContain("oid.tid");

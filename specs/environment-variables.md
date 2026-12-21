@@ -55,7 +55,6 @@ View environment variable definitions and their current values, update values wi
 |-----------|----------------|
 | `IEnvironmentVariableService` | Domain service — ListAsync, GetAsync, SetValueAsync, ExportAsync |
 | `EnvironmentVariablesPanel.ts` | VS Code webview panel — table, inline edit, solution filter, export |
-| `EnvironmentVariablesScreen.cs` | TUI screen — data table, detail/edit dialog, hotkeys |
 | `EnvironmentVariablesListTool.cs` | MCP tool — structured listing with current vs default values |
 | `EnvironmentVariablesGetTool.cs` | MCP tool — full detail including description and type |
 | `EnvironmentVariablesSetTool.cs` | MCP tool — AI agents can fix misconfigurations |
@@ -113,7 +112,6 @@ View environment variable definitions and their current values, update values wi
 | AC-EV-04 | Solution filter persists selection to globalState with panel-specific key | TBD | 🔲 |
 | AC-EV-05 | Edit action validates input by type (String/Number/Boolean/JSON) | TBD | ✅ |
 | AC-EV-06 | Export deployment settings writes correct .deploymentsettings.json format | TBD | ✅ |
-| AC-EV-07 | TUI EnvironmentVariablesScreen displays same data and supports edit via dialog | TBD | ✅ |
 | AC-EV-08 | MCP ppds_environment_variables_set can update a variable value | TBD | ✅ |
 | AC-EV-09 | Required variables with no value and no default show warning indicator | TBD | ✅ |
 | AC-EV-10 | All surfaces handle zero environment variables gracefully | TBD | ✅ |

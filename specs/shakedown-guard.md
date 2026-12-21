@@ -181,7 +181,7 @@ Descriptors are informational — they populate `PpdsException.UserMessage` and 
 
 **Mutation attempted under active shakedown:**
 
-1. User triggers action (CLI command, TUI screen button, MCP tool call, Extension panel action).
+1. User triggers action (CLI command, MCP tool call, Extension panel action).
 2. Surface layer invokes the Application Service method.
 3. Service method's first post-validation line: `_guard.EnsureCanMutate("plugins.assembly.register")`.
 4. Guard checks cache (≤5s TTL). If cache miss:
@@ -190,7 +190,7 @@ Descriptors are informational — they populate `PpdsException.UserMessage` and 
    c. Read `{root}/.claude/state/shakedown-active.json`. If present + parseable + `started_at` within 24h, active.
    d. Else inactive.
 5. If active: construct `PpdsException` with `Safety.ShakedownActive`, UserMessage citing operation + activation source + bypass hint. Throw.
-6. Surface layer catches the exception and renders it via the surface's normal error pipeline (CLI `stderr`, TUI error toast, MCP error response, Extension webview notification).
+6. Surface layer catches the exception and renders it via the surface's normal error pipeline (CLI `stderr`, MCP error response, Extension webview notification).
 
 **Mutation attempted under no shakedown:**
 

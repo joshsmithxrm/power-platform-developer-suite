@@ -77,7 +77,6 @@ Solutions management across all PPDS surfaces — browsing, component inspection
 | `ComponentNameResolver` | Maps component objectId GUIDs to names via type-specific table queries |
 | `CachedMetadataProvider` | Provides entity names for type 1 components (existing, cached) |
 | `IImportJobService` | Import job polling and progress reporting |
-| `SolutionScreen` | TUI: solution table, component panel, export/import actions |
 | `SolutionsPanel.ts` | Extension: webview panel for solution browsing and component inspection |
 
 ### Dependencies

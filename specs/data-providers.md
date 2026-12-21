@@ -62,7 +62,6 @@ Data providers share the Plugins panel container defined in [plugins.md](./plugi
 | `DataProviderCommands` | CLI command group under `ppds data-providers` |
 | `DataSourceCommands` | CLI command group under `ppds data-sources` |
 | `PluginsPanel` | Shared Extension webview — renders data source/provider nodes alongside assemblies |
-| `PluginRegistrationScreen` | Shared TUI screen — renders data source/provider nodes in tree |
 
 ### Dependencies
 
@@ -740,8 +739,6 @@ Response:
 | AC-21 | RPC: `dataProviders/register` creates provider with plugin bindings and returns ID | `DataProviderRpcTests.RegisterProvider_ReturnsId` | 🔲 |
 | AC-22 | RPC: `dataProviders/update` modifies plugin bindings | `DataProviderRpcTests.UpdateProvider_ModifiesBindings` | 🔲 |
 | AC-23 | RPC: `dataProviders/unregister` deletes provider | `DataProviderRpcTests.UnregisterProvider_Deletes` | 🔲 |
-| AC-24 | TUI: Data sources appear as root nodes alongside packages, assemblies, endpoints, and custom APIs | `PluginRegistrationScreenTests.TreeShowsDataSources` | 🔲 |
-| AC-25 | TUI: Selecting data provider node shows detail panel with all five plugin bindings | `PluginRegistrationScreenTests.DataProviderDetail_ShowsAllBindings` | 🔲 |
 | AC-26 | MCP: `dataProviders_list` returns all data sources with providers (read-only) | `McpDataProviderTests.List_ReturnsAll` | 🔲 |
 | AC-27 | No managed component gatekeeping — all operations available on managed data providers and data sources | `DataProviderServiceTests.ManagedComponents_OperationsNotBlocked` | 🔲 |
 
