@@ -1176,9 +1176,9 @@ class TestIsMutation:
         for verb in ("show", "stream", "anything"):
             assert hook.is_mutation(["ppds", "logs", verb])[0], verb
 
-    def test_bare_ppds_starts_the_tui_and_is_a_mutation(self):
+    def test_bare_ppds_keeps_legacy_guard_and_is_a_mutation(self):
         is_mut, reason = hook.is_mutation(["ppds"])
-        assert is_mut and "TUI" in reason
+        assert is_mut and "legacy" in reason
         is_mut, _ = hook.is_mutation(["ppds", "env"])
         assert not is_mut
 

@@ -30,6 +30,7 @@ public sealed class MetadataUpdateRelationshipTool : McpToolBase
     /// <param name="cascadeDelete">Cascade behavior for delete: 'Cascade', 'NoCascade', 'RemoveLink', 'Restrict'.</param>
     /// <param name="cascadeAssign">Cascade behavior for assign: 'Cascade', 'NoCascade', 'Active', 'UserOwned'.</param>
     /// <param name="dryRun">If true, validates the request without persisting changes.</param>
+    /// <param name="confirmEnvironment">URL of the session's environment, acknowledging a protected target (#1720).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Result indicating success.</returns>
     [McpServerTool(Name = "ppds_metadata_update_relationship")]
@@ -40,6 +41,7 @@ public sealed class MetadataUpdateRelationshipTool : McpToolBase
         [Description("Cascade behavior for delete: 'Cascade', 'NoCascade', 'RemoveLink', 'Restrict' (optional).")] string? cascadeDelete = null,
         [Description("Cascade behavior for assign: 'Cascade', 'NoCascade', 'Active', 'UserOwned' (optional).")] string? cascadeAssign = null,
         [Description("If true, validates without persisting changes.")] bool dryRun = false,
+        [Description(ConfirmEnvironmentDescription)] string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         try
@@ -79,6 +81,8 @@ public sealed class MetadataUpdateRelationshipTool : McpToolBase
                     cascadeConfig.Assign = assignBehavior;
                 }
             }
+
+            await ConfirmEnvironmentAsync(serviceProvider, "ppds_metadata_update_relationship", confirmEnvironment, dryRun, cancellationToken).ConfigureAwait(false);
 
             var service = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 

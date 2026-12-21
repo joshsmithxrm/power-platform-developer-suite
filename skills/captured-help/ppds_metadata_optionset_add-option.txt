@@ -1,0 +1,25 @@
+Description:
+  Add a new option value to an existing option set
+
+Usage:
+  ppds metadata optionset [<name>] add-option [options]
+
+Arguments:
+  <name>  The option set name (e.g., 'new_customstatus')
+
+Options:
+  -s, --solution <solution>          [Required] Solution unique name containing the option set
+  --name <name>                      [Required] Name of the option set
+  --label <label>                    [Required] Label for the new option
+  --value <value>                    Numeric value for the option (auto-assigned if not specified)
+  --color <color>                    Color for the option (hex string, e.g., #FF0000)
+  --dry-run                          Validate only, do not persist changes
+  -p, --profile <profile>            Authentication profile name
+  -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  -q, --quiet                        Show only warnings and errors
+  -v, --verbose                      Show detailed output including debug messages
+  --debug                            Show trace-level diagnostic output
+  --correlation-id <correlation-id>  Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>    Output format [default: Text]
+  -?, -h, --help                     Show help and usage information
+

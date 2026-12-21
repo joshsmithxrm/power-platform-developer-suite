@@ -7,7 +7,7 @@ import * as vscode from 'vscode';
 
 import type { QueryResultResponse } from '../../types.js';
 import {
-    confirmDmlExecution, describeCancelledConfirmedError, describeDmlFailure, dmlMayHaveApplied, dmlRefusalMessage, dmlWriteTargets, isDmlConfirmationRequired, previewStatement, visibleText,
+    confirmDmlExecution, describeCancelledConfirmedError, describeDmlFailure, describeUnshownConfirmedResult, dmlMayHaveApplied, dmlRefusalMessage, dmlWriteTargets, isDmlConfirmationRequired, previewStatement, visibleText,
 } from '../../utils/dmlSafety.js';
 
 function response(overrides: Partial<QueryResultResponse> = {}): QueryResultResponse {
@@ -31,6 +31,19 @@ describe('dmlSafety helpers', () => {
     it('returns no refusal message for unrelated errors', () => {
         expect(dmlRefusalMessage(new ResponseError(1, 'x', { code: 'Query.ParseError' }))).toBeUndefined();
         expect(dmlRefusalMessage(new Error('boom'))).toBeUndefined();
+    });
+
+    it('states the outcome of a confirmed result that is not shown: affected rows, failed rows, or no success', () => {
+        const note = 'Not shown.';
+        expect(describeUnshownConfirmedResult(response({ records: [{ affected_rows: 4, failed_rows: 0 }] }), note))
+            .toBe('The confirmed statement completed: 4 row(s) affected. Not shown.');
+        expect(describeUnshownConfirmedResult(response({ affectedRows: 6 }), note)).toBe('The confirmed statement completed: 6 row(s) affected. Not shown.');
+        expect(describeUnshownConfirmedResult(response(), note)).toBe('The confirmed statement completed. Not shown.');
+        expect(describeUnshownConfirmedResult(response({ records: [{ affected_rows: 1, failed_rows: 2 }] }), note))
+            .toBe('The confirmed statement ran with failures. Not shown.\nDML failed: 2 row(s) failed, 1 row(s) succeeded.\n'
+                + 'The daemon did not report a failure reason.\nCheck the data before running it again.');
+        expect(describeUnshownConfirmedResult(response({ success: false }), note))
+            .toBe('The daemon reported that the confirmed statement did not succeed. Not shown. Check the data before running it again.');
     });
 
     it('ignores successful DML and rows that merely resemble the summary', () => {

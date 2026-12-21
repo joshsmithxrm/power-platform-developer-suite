@@ -12,6 +12,7 @@ using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Services.ConnectionReferences;
 using PPDS.Cli.Services.Solutions;
+using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Services.EnvironmentVariables;
 using PPDS.Cli.Services.ImportJobs;
 using PPDS.Cli.Services.PluginTraces;
@@ -36,52 +37,159 @@ public sealed class ReadOnlyAndNotFoundErrorTests
     private const string ReadOnlyCode = "Environment.ReadOnly";
     private const string WebResourceId = "11111111-1111-1111-1111-111111111111";
 
+    // Every MCP tool that can write, by name. The completeness test below finds every [McpServerTool] in the server
+    // assembly and fails when one is in neither this list nor ReadingTools, so a new writer cannot be missed.
     public static TheoryData<string> ReadOnlyWriteTools => new()
     {
         "metadata-add-column", "metadata-add-option-value", "metadata-create-choice", "metadata-create-key",
         "metadata-create-relationship", "metadata-create-table", "metadata-update-choice", "metadata-update-column",
         "metadata-update-relationship", "metadata-update-table", "environment-variables-set", "plugin-traces-delete",
-        "web-resources-publish"
+        "web-resources-publish", "forms-add-field", "forms-publish"
     };
 
-    [Theory]
-    [MemberData(nameof(ReadOnlyWriteTools))]
-    public async Task ReadOnlySession_WriteTool_IsEnvironmentReadOnly_BeforeAnyConnection(string tool)
+    internal static readonly string[] WritingTools =
     {
-        using var fixture = await ToolFixture.CreateAsync(readOnly: true, configure: _ => { });
+        "ppds_metadata_add_column", "ppds_metadata_add_option_value", "ppds_metadata_create_choice", "ppds_metadata_create_key",
+        "ppds_metadata_create_relationship", "ppds_metadata_create_table", "ppds_metadata_update_choice", "ppds_metadata_update_column",
+        "ppds_metadata_update_relationship", "ppds_metadata_update_table", "ppds_environment_variables_set", "ppds_plugin_traces_delete",
+        "ppds_web_resources_publish", "ppds_forms_add_field", "ppds_forms_publish",
+        // Writes only through SQL DML; a SELECT is a read (tested separately).
+        "ppds_query_sql",
+    };
+
+    // Tools that only read Dataverse, or change only this session's own target (ppds_env_select). Checked by reading
+    // each tool and the service it calls.
+    private static readonly string[] ReadingTools =
+    {
+        "ppds_auth_who", "ppds_env_list", "ppds_env_select", "ppds_query_fetch", "ppds_data_analyze", "ppds_data_schema",
+        "ppds_metadata_entity", "ppds_metadata_entities", "ppds_forms_list", "ppds_forms_get", "ppds_plugins_list",
+        "ppds_plugins_get", "ppds_plugin_traces_list", "ppds_plugin_traces_get", "ppds_plugin_traces_timeline",
+        "ppds_connection_references_list", "ppds_connection_references_get", "ppds_connection_references_analyze",
+        "ppds_custom_apis_list", "ppds_data_providers_list", "ppds_environment_variables_list", "ppds_environment_variables_get",
+        "ppds_import_jobs_list", "ppds_import_jobs_get", "ppds_service_endpoints_list", "ppds_solutions_list",
+        "ppds_solutions_components", "ppds_web_resources_list", "ppds_web_resources_get",
+    };
+
+    [Fact]
+    public void EveryServerTool_IsClassifiedAsWritingOrReading()
+    {
+        var discovered = typeof(McpToolBase).Assembly.GetTypes()
+            .SelectMany(t => t.GetMethods())
+            .Select(m => m.GetCustomAttributes(typeof(ModelContextProtocol.Server.McpServerToolAttribute), false)
+                .Cast<ModelContextProtocol.Server.McpServerToolAttribute>().SingleOrDefault()?.Name)
+            .Where(n => n is not null)
+            .ToHashSet();
+
+        Assert.Equal(discovered.OrderBy(n => n), WritingTools.Concat(ReadingTools).OrderBy(n => n));
+        // No resources or prompts are served, so no route other than these tools exists.
+        Assert.DoesNotContain(typeof(McpToolBase).Assembly.GetTypes(), t =>
+            t.GetCustomAttributes(false).Any(a => a.GetType().Name is "McpServerResourceTypeAttribute" or "McpServerPromptTypeAttribute"));
+    }
+
+    public static TheoryData<string> ReadOnlyStartUps => new() { "", "--read-only" };
+
+    // The default session (no argument) and a --read-only session are the same: every writing tool is refused with
+    // Environment.ReadOnly, naming --allow-writes, before any scope or pool exists, so nothing reaches Dataverse (#1786).
+    [Theory]
+    [MemberData(nameof(WriteToolsByStartUp))]
+    public async Task ReadOnlySession_WriteTool_IsEnvironmentReadOnly_NamingAllowWrites_BeforeAnyConnection(string startUp, string tool)
+    {
+        using var fixture = await ToolFixture.CreateAsync(StartUp(startUp), configure: _ => { });
 
         var ex = await Assert.ThrowsAsync<McpException>(() => fixture.InvokeWriteAsync(tool));
 
         var (code, message) = Parse(ex);
         Assert.Equal(ReadOnlyCode, code);
         Assert.Contains("this MCP session is read-only", message);
+        Assert.EndsWith("Writes are refused unless the server is started with --allow-writes.", message);
         // The refusal still comes before any scope or connection is created: nothing reaches Dataverse.
         Assert.Equal(0, fixture.ScopesCreated);
+        Assert.Empty(fixture.PoolCalls);
     }
 
-    [Fact]
-    public async Task ReadOnlySession_SqlDml_IsEnvironmentReadOnly()
+    public static TheoryData<string, string> WriteToolsByStartUp()
     {
-        using var fixture = await ToolFixture.CreateAsync(readOnly: true, configure: _ => { });
+        var data = new TheoryData<string, string>();
+        foreach (var startUp in new[] { "", "--read-only" })
+            foreach (var tool in ReadOnlyWriteTools)
+                data.Add(startUp, tool);
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(ReadOnlyWriteTools))]
+    public async Task AllowWritesSession_WriteTool_IsNotRefused_AndReachesItsServiceScope(string tool)
+    {
+        using var fixture = await ToolFixture.CreateAsync(StartUp("--allow-writes"), configure: _ => { });
+
+        // The empty scope has no service registered, so the call fails after the guard; what matters is that it is
+        // not the read-only refusal and that the scope the write would use was created.
+        var ex = await Assert.ThrowsAnyAsync<Exception>(() => fixture.InvokeWriteAsync(tool));
+
+        if (ex is McpException mcp)
+            Assert.NotEqual(ReadOnlyCode, Parse(mcp).Code);
+        Assert.Equal(1, fixture.ScopesCreated);
+    }
+
+    [Theory]
+    [MemberData(nameof(ReadOnlyStartUps))]
+    public async Task ReadOnlySession_SqlDml_IsEnvironmentReadOnly(string startUp)
+    {
+        using var fixture = await ToolFixture.CreateAsync(StartUp(startUp), configure: _ => { });
 
         var ex = await Assert.ThrowsAsync<McpException>(
             () => new QuerySqlTool(fixture.Context).ExecuteAsync("DELETE FROM account WHERE name = 'x'"));
 
         var (code, message) = Parse(ex);
         Assert.Equal(ReadOnlyCode, code);
-        Assert.Equal("DML operations (INSERT, UPDATE, DELETE) are disabled. This MCP session was started with --read-only.", message);
+        Assert.Equal("DML operations (INSERT, UPDATE, DELETE) are disabled: this MCP session is read-only. " +
+            "Writes are refused unless the server is started with --allow-writes.", message);
         // Unchanged order: this tool creates its service scope before it parses the SQL and refuses. The connection
         // pool is registered in that scope but not opened, so no sign-in, network call or Dataverse request happens
         // before the refusal; no query executor is registered here either.
         Assert.Equal(1, fixture.ScopesCreated);
+        Assert.Empty(fixture.PoolCalls);
     }
+
+    [Fact]
+    public async Task AllowWritesSession_SqlDml_IsNotRefusedAsReadOnly()
+    {
+        using var fixture = await ToolFixture.CreateAsync(StartUp("--allow-writes"), configure: _ => { });
+
+        var ex = await Assert.ThrowsAnyAsync<Exception>(
+            () => new QuerySqlTool(fixture.Context).ExecuteAsync("DELETE FROM account WHERE name = 'x'"));
+
+        if (ex is McpException mcp)
+            Assert.NotEqual(ReadOnlyCode, Parse(mcp).Code);
+    }
+
+    [Fact]
+    public void ReadOnlyRefusalFromTheSharedService_AlsoNamesAllowWrites()
+    {
+        // The shared confirmation service's own refusal (reached by a service that checks the session itself) gets
+        // the same sentence at the MCP boundary; a refusal that already names the option is left alone.
+        var ex = Assert.Throws<McpException>(() => McpToolErrorHelper.ThrowStructuredError(
+            new PpdsException(ReadOnlyCode, "'forms mutation' is disabled because this session is read-only.")));
+        Assert.Equal("'forms mutation' is disabled because this session is read-only. " +
+            "Writes are refused unless the server is started with --allow-writes.", Parse(ex).Message);
+
+        var other = Assert.Throws<McpException>(() => McpToolErrorHelper.ThrowStructuredError(
+            new PpdsException(ErrorCodes.Operation.NotFound, "Plugin trace not found.")));
+        Assert.Equal("Plugin trace not found.", Parse(other).Message);
+    }
+
+    private static McpSessionOptions StartUp(string arguments)
+        => McpSessionOptions.Parse(arguments.Length == 0 ? [] : arguments.Split(' '));
+
+    // An environment gate that lets the write through; WriteToolEnvironmentConfirmationTests covers the gate (#1720).
+    private static IEnvironmentConfirmationService PassingGate => Mock.Of<IEnvironmentConfirmationService>();
 
     [Fact]
     public async Task EnvironmentVariablesSet_UnknownVariable_IsOperationNotFound_AfterTheSameRequest()
     {
         var service = new Mock<IEnvironmentVariableService>(MockBehavior.Strict);
         service.Setup(s => s.SetValueAsync("new_Missing", "v", It.IsAny<CancellationToken>())).ReturnsAsync(false);
-        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(service.Object));
+        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(service.Object).AddSingleton(PassingGate));
 
         var ex = await Assert.ThrowsAsync<McpException>(
             () => new EnvironmentVariablesSetTool(fixture.Context).ExecuteAsync("new_Missing", "v"));
@@ -99,7 +207,7 @@ public sealed class ReadOnlyAndNotFoundErrorTests
     {
         var service = new Mock<IEnvironmentVariableService>(MockBehavior.Strict);
         service.Setup(s => s.SetValueAsync("new_Known", "v", It.IsAny<CancellationToken>())).ReturnsAsync(true);
-        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(service.Object));
+        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(service.Object).AddSingleton(PassingGate));
 
         var result = await new EnvironmentVariablesSetTool(fixture.Context).ExecuteAsync("new_Known", "v");
 
@@ -114,7 +222,7 @@ public sealed class ReadOnlyAndNotFoundErrorTests
         var service = new Mock<IEnvironmentVariableService>(MockBehavior.Strict);
         service.Setup(s => s.SetValueAsync("new_Var", "v", It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("synthetic server detail"));
-        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(service.Object));
+        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(service.Object).AddSingleton(PassingGate));
 
         var ex = await Assert.ThrowsAsync<McpException>(
             () => new EnvironmentVariablesSetTool(fixture.Context).ExecuteAsync("new_Var", "v"));
@@ -181,13 +289,14 @@ public sealed class ReadOnlyAndNotFoundErrorTests
     {
         var client = new Mock<IPooledClient>(MockBehavior.Loose);
         client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new TimeoutException("synthetic throttling"));
+            .ThrowsAsync(new TimeoutException("synthetic timeout"));
         using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(RealWebResourceService(client)));
 
         var ex = await Assert.ThrowsAsync<McpException>(
             () => new WebResourcesGetTool(fixture.Context).ExecuteAsync(WebResourceId, published: true));
 
-        Assert.Equal(ErrorCodes.Operation.Internal, Parse(ex).Code);
+        // #2010: the read failure keeps its own code.
+        Assert.Equal(ErrorCodes.Connection.Timeout, Parse(ex).Code);
     }
 
     [Fact]
@@ -195,21 +304,79 @@ public sealed class ReadOnlyAndNotFoundErrorTests
     {
         var client = new Mock<IPooledClient>(MockBehavior.Loose);
         client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new TimeoutException("synthetic throttling"));
+            .ThrowsAsync(new TimeoutException("synthetic timeout"));
         using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(RealWebResourceService(client)));
 
         var ex = await Assert.ThrowsAsync<McpException>(
             () => new WebResourcesGetTool(fixture.Context).ExecuteAsync(WebResourceId));
 
-        Assert.Equal(ErrorCodes.Operation.Internal, Parse(ex).Code);
-        Assert.DoesNotContain("synthetic throttling", ex.Message);
+        Assert.Equal(ErrorCodes.Connection.Timeout, Parse(ex).Code);
+        Assert.DoesNotContain("synthetic timeout", ex.Message);
+    }
+
+    /// <summary>#2010: each failure kind of the unpublished read reaches the MCP client with its own code.</summary>
+    public static TheoryData<string, string> UnpublishedReadFailures => new()
+    {
+        { "throttled", ErrorCodes.Connection.Throttled },
+        { "privilege", ErrorCodes.Auth.InsufficientPermissions },
+        { "privilege denied", ErrorCodes.Auth.InsufficientPermissions },
+        { "HTTP 401", ErrorCodes.Auth.Expired },
+        { "HTTP 403", ErrorCodes.Auth.InsufficientPermissions },
+        { "expired", ErrorCodes.Auth.Expired },
+        { "connection", ErrorCodes.Connection.Failed },
+        { "other fault", ErrorCodes.External.ServiceUnavailable },
+    };
+
+    [Theory]
+    [MemberData(nameof(UnpublishedReadFailures))]
+    public async Task WebResourcesGet_Unpublished_EachFailureKind_KeepsItsCode(string kind, string expectedCode)
+    {
+        Exception failure = kind switch
+        {
+            "throttled" => new FaultException<OrganizationServiceFault>(
+                new OrganizationServiceFault { ErrorCode = -2147015902, Message = "Number of requests exceeded the limit" }, "throttled"),
+            "privilege" => new FaultException<OrganizationServiceFault>(
+                new OrganizationServiceFault { ErrorCode = -2147180286, Message = "Principal user is missing prvReadWebResource privilege" }, "denied"),
+            // Dataverse's PrivilegeDenied (0x80040220), which the shared authentication detector does not list.
+            "privilege denied" => new FaultException<OrganizationServiceFault>(
+                new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040220), Message = "Principal user is missing prvReadWebResource privilege" }, "denied"),
+            "expired" => new PPDS.Dataverse.Resilience.DataverseAuthenticationException("Your session has expired.", requiresReauthentication: true),
+            "HTTP 401" => new HttpRequestException("Request failed.", null, System.Net.HttpStatusCode.Unauthorized),
+            "HTTP 403" => new HttpRequestException("Access denied", null, System.Net.HttpStatusCode.Forbidden),
+            "connection" => new HttpRequestException("No such host is known."),
+            "other fault" => new FaultException<OrganizationServiceFault>(
+                new OrganizationServiceFault { ErrorCode = -2147220891, Message = "Generic SQL error." }, "sql"),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind))
+        };
+        var client = new Mock<IPooledClient>(MockBehavior.Loose);
+        client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>())).ThrowsAsync(failure);
+        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(RealWebResourceService(client)));
+
+        var ex = await Assert.ThrowsAsync<McpException>(
+            () => new WebResourcesGetTool(fixture.Context).ExecuteAsync(WebResourceId));
+
+        Assert.Equal(expectedCode, Parse(ex).Code);
     }
 
     [Fact]
-    public async Task WebResourcesGet_Unpublished_NoRecord_StaysInternal_BecauseTheServiceCannotTellAbsenceFromFailure()
+    public async Task WebResourcesGet_Unpublished_IncompleteReply_ReportsAServiceError()
     {
-        // The "does not exist" fault Dataverse returns for RetrieveUnpublished. The service turns it, like any other
-        // failure on this path, into null, so the tool cannot report it as not-found without being wrong for a failure.
+        var client = new Mock<IPooledClient>(MockBehavior.Loose);
+        client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Microsoft.Crm.Sdk.Messages.RetrieveUnpublishedResponse());
+        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(RealWebResourceService(client)));
+
+        var ex = await Assert.ThrowsAsync<McpException>(
+            () => new WebResourcesGetTool(fixture.Context).ExecuteAsync(WebResourceId));
+
+        Assert.Equal(ErrorCodes.External.ServiceUnavailable, Parse(ex).Code);
+    }
+
+    [Fact]
+    public async Task WebResourcesGet_Unpublished_NoRecord_IsWebResourceNotFound_WithTheIdInContext()
+    {
+        // #2010: the "does not exist" fault Dataverse returns for RetrieveUnpublished is the only failure the service
+        // turns into null, so the tool reports it as not-found.
         var notFound = new FaultException<OrganizationServiceFault>(
             new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040217), Message = "webresource With Id = x Does Not Exist" },
             "webresource With Id = x Does Not Exist");
@@ -220,7 +387,118 @@ public sealed class ReadOnlyAndNotFoundErrorTests
         var ex = await Assert.ThrowsAsync<McpException>(
             () => new WebResourcesGetTool(fixture.Context).ExecuteAsync(WebResourceId));
 
-        Assert.Equal(ErrorCodes.Operation.Internal, Parse(ex).Code);
+        var (code, message) = Parse(ex);
+        Assert.Equal(ErrorCodes.WebResource.NotFound, code);
+        Assert.Equal("Web resource not found.", message);
+        Assert.Equal(WebResourceId, Context(ex, "id"));
+    }
+
+    // ---- #2084: a text resource whose content does not come back is External.ServiceUnavailable ----
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WebResourcesGet_TextResourceWithoutContent_IsServiceUnavailable_NotAnEmptyResult(bool published)
+    {
+        var client = ClientReturning(WebResourceRow(type: 3, base64Content: null), published);
+        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(RealWebResourceService(client)));
+
+        var ex = await Assert.ThrowsAsync<McpException>(
+            () => new WebResourcesGetTool(fixture.Context).ExecuteAsync(WebResourceId, published));
+
+        Assert.Equal(ErrorCodes.External.ServiceUnavailable, Parse(ex).Code);
+    }
+
+    [Fact]
+    public async Task WebResourcesGet_Published_NullReply_IsServiceUnavailable_NotNotFound()
+    {
+        var client = new Mock<IPooledClient>(MockBehavior.Loose);
+        client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((EntityCollection)null!);
+        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(RealWebResourceService(client)));
+
+        var ex = await Assert.ThrowsAsync<McpException>(
+            () => new WebResourcesGetTool(fixture.Context).ExecuteAsync(WebResourceId, published: true));
+
+        Assert.Equal(ErrorCodes.External.ServiceUnavailable, Parse(ex).Code);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WebResourcesGet_EmptyText_ReturnsEmptyContent(bool published)
+    {
+        var client = ClientReturning(WebResourceRow(type: 3, base64Content: string.Empty), published);
+        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(RealWebResourceService(client)));
+
+        var result = await new WebResourcesGetTool(fixture.Context).ExecuteAsync(WebResourceId, published);
+
+        Assert.True(result.IsTextType);
+        Assert.Equal(string.Empty, result.Content);
+        Assert.Null(result.Note);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WebResourcesGet_BinaryWithoutContent_ReturnsMetadataOnly(bool published)
+    {
+        var client = ClientReturning(WebResourceRow(type: 5, base64Content: null), published);
+        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(RealWebResourceService(client)));
+
+        var result = await new WebResourcesGetTool(fixture.Context).ExecuteAsync(WebResourceId, published);
+
+        Assert.Equal(WebResourceId, result.Id);
+        Assert.Equal(5, result.Type);
+        Assert.False(result.IsTextType);
+        Assert.Null(result.Content);
+        Assert.NotNull(result.Note);
+    }
+
+    [Theory]
+    [InlineData(3, ErrorCodes.External.ServiceUnavailable)]
+    [InlineData(0, ErrorCodes.External.ServiceUnavailable)]
+    [InlineData(-1, ErrorCodes.WebResource.NotFound)] // the provider reports no resource
+    public async Task WebResourcesGet_AlternateProvider_DistinguishesAbsentFromNullContent(int type, string expectedCode)
+    {
+        var id = Guid.Parse(WebResourceId);
+        var service = new Mock<IWebResourceService>(MockBehavior.Strict);
+        service.Setup(s => s.GetContentAsync(id, It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(type < 0 ? null : new WebResourceContent(id, "new_/app.js", type, null, null));
+        using var fixture = await ToolFixture.CreateAsync(readOnly: false, configure: s => s.AddSingleton(service.Object));
+
+        var ex = await Assert.ThrowsAsync<McpException>(
+            () => new WebResourcesGetTool(fixture.Context).ExecuteAsync(WebResourceId));
+
+        Assert.Equal(expectedCode, Parse(ex).Code);
+    }
+
+    private static Entity WebResourceRow(int type, string? base64Content)
+    {
+        var row = new Entity("webresource", Guid.Parse(WebResourceId))
+        {
+            ["name"] = "new_/app.js",
+            ["webresourcetype"] = new Microsoft.Xrm.Sdk.OptionSetValue(type),
+        };
+        if (base64Content is not null) row["content"] = base64Content;
+        return row;
+    }
+
+    private static Mock<IPooledClient> ClientReturning(Entity row, bool published)
+    {
+        var client = new Mock<IPooledClient>(MockBehavior.Loose);
+        if (published)
+        {
+            client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new EntityCollection([row]));
+        }
+        else
+        {
+            var reply = new Microsoft.Crm.Sdk.Messages.RetrieveUnpublishedResponse();
+            reply.Results["Entity"] = row;
+            client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync(reply);
+        }
+        return client;
     }
 
     private static IWebResourceService RealWebResourceService(Mock<IPooledClient> client)
@@ -285,19 +563,21 @@ public sealed class ReadOnlyAndNotFoundErrorTests
         private readonly string _directory;
         private readonly ProfileStore _store;
         private readonly McpToolContext _context;
+        private readonly Mock<IMcpConnectionPoolManager> _pools = new(MockBehavior.Strict);
         private bool _disposed;
         private int _scopesCreated;
 
         public McpToolContext Context => _context;
         public int ScopesCreated => _scopesCreated;
+        public IReadOnlyCollection<IInvocation> PoolCalls => _pools.Invocations;
 
-        private ToolFixture(bool readOnly, Action<IServiceCollection> configure)
+        private ToolFixture(McpSessionOptions options, Action<IServiceCollection> configure)
         {
             _directory = Path.Combine(_tempRoot, "ppds-readonly-notfound-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(_directory);
             _store = new ProfileStore(Path.Combine(_directory, "profiles.json"));
-            _context = new McpToolContext(new Mock<IMcpConnectionPoolManager>(MockBehavior.Strict).Object, _store,
-                new Mock<ISecureCredentialStore>(MockBehavior.Strict).Object, new McpSessionOptions { ReadOnly = readOnly })
+            _context = new McpToolContext(_pools.Object, _store,
+                new Mock<ISecureCredentialStore>(MockBehavior.Strict).Object, options)
             {
                 ServiceProviderFactory = (_, _, _, _) =>
                 {
@@ -309,9 +589,12 @@ public sealed class ReadOnlyAndNotFoundErrorTests
             };
         }
 
-        public static async Task<ToolFixture> CreateAsync(bool readOnly, Action<IServiceCollection> configure)
+        public static Task<ToolFixture> CreateAsync(bool readOnly, Action<IServiceCollection> configure)
+            => CreateAsync(new McpSessionOptions { ReadOnly = readOnly }, configure);
+
+        public static async Task<ToolFixture> CreateAsync(McpSessionOptions options, Action<IServiceCollection> configure)
         {
-            var fixture = new ToolFixture(readOnly, configure);
+            var fixture = new ToolFixture(options, configure);
             try
             {
                 await fixture._store.SaveAsync(new ProfileCollection
@@ -344,6 +627,10 @@ public sealed class ReadOnlyAndNotFoundErrorTests
             "environment-variables-set" => new EnvironmentVariablesSetTool(_context).ExecuteAsync("new_Var", "v"),
             "plugin-traces-delete" => new PluginTracesDeleteTool(_context).ExecuteAsync(olderThanDays: 1),
             "web-resources-publish" => new WebResourcesPublishTool(_context).ExecuteAsync([WebResourceId]),
+            "forms-add-field" => new FormsTools(_context).AddFieldAsync("new_table", Guid.Parse(WebResourceId), Guid.Parse(WebResourceId),
+                "new_col", new string('a', 64), confirmEnvironment: "https://fixture.example.test"),
+            "forms-publish" => new FormsTools(_context).PublishAsync("new_table", Guid.Parse(WebResourceId), new string('a', 64),
+                "new_table", confirmEnvironment: "https://fixture.example.test"),
             _ => throw new ArgumentOutOfRangeException(nameof(tool))
         };
 

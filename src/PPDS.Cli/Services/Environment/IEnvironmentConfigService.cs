@@ -4,7 +4,7 @@ namespace PPDS.Cli.Services.Environment;
 
 /// <summary>
 /// Application service for managing environment configuration (labels, types, colors).
-/// Shared across CLI, TUI, and RPC interfaces.
+/// Shared across CLI and RPC interfaces.
 /// </summary>
 public interface IEnvironmentConfigService
 {

@@ -3,7 +3,7 @@
 **Status:** Draft | Implemented
 **Last Updated:** YYYY-MM-DD
 **Code:** [path/](../path/) | None | System-wide
-**Surfaces:** CLI | TUI | Extension | MCP | All | N/A
+**Surfaces:** CLI | Extension | MCP | All | N/A
 
 {**Code** must be grep-friendly path prefixes — not prose like "Multiple (see spec)".}
 {Every spec with an implementation must have at least one code path. See Constitution SL4.}
@@ -86,10 +86,6 @@ If a plan contains context this spec needs, absorb it into this spec. See Consti
 #### CLI Surface
 
 {CLI-specific commands, flags, output format.}
-
-#### TUI Surface
-
-{Screen layout, keyboard navigation, filter dialogs.}
 
 #### Extension Surface
 

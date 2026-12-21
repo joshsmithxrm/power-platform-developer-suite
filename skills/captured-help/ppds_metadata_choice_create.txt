@@ -1,0 +1,22 @@
+Description:
+  Create a new global choice (option set)
+
+Usage:
+  ppds metadata choice create [options]
+
+Options:
+  -s, --solution <solution>          [Required] Solution unique name to add the choice to
+  --name <name>                      [Required] Schema name for the global choice
+  --display-name <display-name>      [Required] Display name of the global choice
+  --options <options>                [Required] Option definitions: "Label1=1,Label2=2"
+  --description <description>        Description of the global choice
+  --dry-run                          Validate only, do not persist changes
+  -p, --profile <profile>            Authentication profile name
+  -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  -q, --quiet                        Show only warnings and errors
+  -v, --verbose                      Show detailed output including debug messages
+  --debug                            Show trace-level diagnostic output
+  --correlation-id <correlation-id>  Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>    Output format [default: Text]
+  -?, -h, --help                     Show help and usage information
+

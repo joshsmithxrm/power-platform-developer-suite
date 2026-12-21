@@ -167,12 +167,12 @@ jobs:
       - name: Package extension (pre-release)
         if: steps.channel.outputs.is_prerelease == 'true'
         working-directory: src/PPDS.Extension
-        run: npx vsce package --target ${{ matrix.target }} --pre-release --out ppds-${{ matrix.target }}.vsix --baseImagesUrl https://raw.githubusercontent.com/joshsmithxrm/power-platform-developer-suite/${{ steps.resolve-tag.outputs.sha }}/src/PPDS.Extension/media/
+        run: npx vsce package --target ${{ matrix.target }} --pre-release --out ppds-${{ matrix.target }}.vsix --baseImagesUrl https://raw.githubusercontent.com/joshsmithxrm/power-platform-developer-suite/${{ steps.resolve-tag.outputs.sha }}/src/PPDS.Extension/
 
       - name: Package extension (stable)
         if: steps.channel.outputs.is_prerelease != 'true'
         working-directory: src/PPDS.Extension
-        run: npx vsce package --target ${{ matrix.target }} --out ppds-${{ matrix.target }}.vsix --baseImagesUrl https://raw.githubusercontent.com/joshsmithxrm/power-platform-developer-suite/${{ steps.resolve-tag.outputs.sha }}/src/PPDS.Extension/media/
+        run: npx vsce package --target ${{ matrix.target }} --out ppds-${{ matrix.target }}.vsix --baseImagesUrl https://raw.githubusercontent.com/joshsmithxrm/power-platform-developer-suite/${{ steps.resolve-tag.outputs.sha }}/src/PPDS.Extension/
 
       - name: Validate exact packaged VSIX before upload
         run: >-
