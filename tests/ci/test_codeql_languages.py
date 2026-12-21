@@ -41,16 +41,20 @@ def test_both_languages_are_analysed_with_their_own_configuration():
         assert "if" not in steps[name] and "continue-on-error" not in steps[name]
 
 
-def test_every_pull_request_to_main_or_develop_gets_a_result_for_each_language():
+def test_scans_run_unless_the_instruction_only_proof_succeeds():
     """PRs need results on their final head, including root-only dependency edits."""
     workflow = load(".github/workflows/codeql.yml")
     triggers = workflow.get("on", workflow.get(True))
     # No paths, paths-ignore, branches-ignore or types: every opened, pushed or reopened pull request to either branch.
     assert triggers["pull_request"] == {"branches": ["main", "develop"]}
-    assert set(workflow["jobs"]) == {"analyze"}
+    proof = workflow["jobs"]["instruction-pr"]
+    assert proof["if"] == "github.event_name == 'pull_request' && github.base_ref == 'develop'"
+    assert proof["permissions"] == {"contents": "read"}
     job = workflow["jobs"]["analyze"]
-    # Nothing skips a leg for some pull requests: no job condition, and both legs come from include alone.
-    assert "if" not in job and "continue-on-error" not in job
+    assert job["needs"] == "instruction-pr"
+    assert job["if"] == ("${{ !cancelled() && (needs.instruction-pr.result != 'success' || "
+                         "needs.instruction-pr.outputs.instructions_only != 'true') }}")
+    assert "continue-on-error" not in job
     assert set(job["strategy"]["matrix"]) == {"include"}
 
 

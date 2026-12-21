@@ -462,28 +462,79 @@ Never remove a solution with unknown or unowned contents.
 This synthetic example suits a change that creates, updates and deletes web
 resources.
 
-1. Create a JavaScript web resource whose content is only a comment, in the
-   run's disposable solution, with a unique name that carries the run marker.
-   Record its receipt.
-2. Do not publish it. Do not add it to a form, site map, app or any other
-   component.
-3. Read it back with a separate SDK call that returns unpublished content, such
-   as the RetrieveUnpublished message. Compare name, type, content and solution
-   membership with independently computed values.
-4. Replace the comment with another comment and read the draft back the same
-   way to confirm a benign successful edit.
-5. For controlled failure, send one invalid update that the test expects the
-   platform to refuse. Check the error and read back the unchanged draft.
+- **documented.** New and deleted customizations are published automatically.
+  Later updates to existing user interface components follow different rules.
+  Only published customizations are included when a solution is exported. See
+  [Publish customizations](https://learn.microsoft.com/en-us/power-apps/developer/model-driven-apps/publish-customizations).
+- **documented.** Creating or deleting a component publishes it automatically.
+  While a component is published, a standard Retrieve and RetrieveUnpublished
+  return the same values. They differ only after an unpublished update. See the
+  Remarks of
+  [RetrieveUnpublishedRequest](https://learn.microsoft.com/en-us/dotnet/api/microsoft.crm.sdk.messages.retrieveunpublishedrequest?view=dataverse-sdk-latest).
+
+Not sending a publish request therefore does not keep a new web resource
+unpublished. Plan for apps and users of the target to load the content from
+the create onwards, and for the delete to take effect for them at once. A
+solution export leaves out unpublished drafts, so it is not evidence of the
+draft.
+
+Before requesting permission, trace the whole lifecycle in the teardown plan:
+the create and anything it adds implicitly, such as solution membership, each
+edit, the delete and cleanup, who can see the content and when, automation
+that the operations can trigger, exposure of the name and content, retention
+of anything left behind, and failure and recovery at each step. If the trace
+cannot show a safe teardown, do not create anything. Redesign before
+provisioning. Put every reserved decision known at that point into one
+request. P7 applies to the create and to the delete. Explicit prior maintainer
+approval and the affected owner's permission must cover both before the
+create. P5 still applies at execution, and this preflight grants nothing.
+Preparing a request never delays a required stop or notice.
+
+Write these expected comment values into the plan, with A the initial comment
+and B its replacement. They follow from the documented claims above. Only a
+recorded run can make them observed.
+
+| After | Draft (RetrieveUnpublished) | Published (standard Retrieve) |
+|---|---|---|
+| Create | A | A |
+| Edit, not published | B | A |
+| Rejected invalid update | B | A |
+
+1. Only after that coverage, create a JavaScript web resource whose content is
+   only comment A, in the run's disposable solution, with a unique name that
+   carries the run marker. Record its receipt.
+2. Never send a publish request, such as PublishXml or PublishAllXml. Do not
+   add the web resource to a form, site map, app or any other component, and
+   do not reference it from anything.
+3. Read it back with two separate SDK calls, each independent of PPDS:
+   RetrieveUnpublished for the draft and a standard Retrieve for the published
+   content. Expect A from both. Compare name, type and solution membership
+   with the planned values.
+4. Replace A with comment B. Read back the same way and expect draft B and
+   published A. Check the published value rather than inferring it from the
+   missing publish request.
+5. For controlled failure, send one invalid update that the platform should
+   refuse. Check the error, then read back the unchanged pair: draft B and
+   published A.
 6. Before cleanup, recheck the identity, target, receipt and version, and check
    the dependencies of the web resource. Do not assume the delete itself can be
    made conditional on the version. When conditional deletion is not
    supported, require enforceable protection from unnoticed changes, including
    changes by concurrent writers, between the check and the delete. Delete it
-   only if that protection holds, all match and nothing
-   depends on it. Otherwise hold it and record it.
+   only if the P7 coverage of the delete is still current, that protection
+   holds, all match and nothing depends on it.
+7. If teardown cannot be shown safe after the create, do not delete it. Leave
+   it unchanged, record it as a leftover and escalate it under P6 and P7.
+   Holding is not approval to keep it. Keeping it after that escalation needs
+   its own decision.
 
-Publishing would make the content available to apps and is outside this
-design. If it happens, stop and treat it as a persistent effect under P7.
+An unexpected effect stops the affected operations before their next step,
+including further edits and the delete. Examples are a value other than the
+expected pair, a reference or dependency that the run did not create, or
+automation outside the plan. Escalate at once and hold the item as in step 7.
+A create whose response is lost can leave a published item without a receipt.
+Locate it only with an independent read, never delete it by its marker alone,
+and escalate it.
 
 ### Example with a deferred lookup update
 

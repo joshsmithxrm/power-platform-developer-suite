@@ -8,7 +8,7 @@ This document explains how code scanning tools are configured for the PPDS repos
 |------|---------------|---------|
 | **CodeQL** (C#) | `.github/codeql/codeql-config.yml` | Security analysis (style rules disabled) |
 | **CodeQL** (TypeScript) | `.github/codeql/codeql-typescript-config.yml` | Security analysis of the VS Code extension |
-| **CodeRabbit** | `.coderabbit.yaml` | PR review |
+| **CodeRabbit** | `.coderabbit.yaml` | On-demand PR review via `@coderabbitai review` |
 | **Roslyn Analyzers** | `src/PPDS.Analyzers/` | Compile-time enforcement |
 
 ## CodeQL Configuration

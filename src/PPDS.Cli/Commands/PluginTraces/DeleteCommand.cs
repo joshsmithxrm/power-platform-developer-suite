@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.PluginTraces;
 
@@ -15,16 +16,16 @@ public static class DeleteCommand
 {
     public static Command Create()
     {
-        var traceIdArgument = new Argument<Guid?>("trace-id")
+        var traceIdArgument = RecordIdValues.Id(new Argument<Guid?>("trace-id")
         {
             Description = "The plugin trace ID to delete",
             Arity = ArgumentArity.ZeroOrOne
-        };
+        });
 
-        var idsOption = new Option<string?>("--ids")
+        var idsOption = RecordIdValues.IdList(new Option<string?>("--ids")
         {
-            Description = "Comma-separated list of trace IDs to delete"
-        };
+            Description = "Comma-separated list of trace IDs to delete (commas only, no spaces)"
+        });
 
         var olderThanOption = new Option<string?>("--older-than")
         {
