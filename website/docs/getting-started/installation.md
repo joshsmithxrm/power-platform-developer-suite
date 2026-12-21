@@ -81,7 +81,7 @@ Profile storage, credential providers, and Global Discovery Service integration.
 dotnet add package PPDS.Query
 ```
 
-SQL execution, FetchXML translation, and an ADO.NET provider for Dataverse.
+SQL execution and FetchXML translation for Dataverse. The custom ADO.NET provider in 1.x is removed in 2.0. See the [upgrade notes](/docs/reference/libraries#ppdsquery).
 
 ### Package References
 
