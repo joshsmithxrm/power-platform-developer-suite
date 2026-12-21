@@ -216,6 +216,10 @@ public static class ExportCommand
             progressReporter.Error(new OperationCanceledException(), "Export cancelled by user.");
             return ExitCodes.Failure;
         }
+        catch (ProfileBindingException ex)
+        {
+            return ex.WriteTo(ServiceFactory.CreateOutputWriter(outputFormat, debug));
+        }
         catch (Exception ex)
         {
             progressReporter.Error(ex, "Export failed");

@@ -1,7 +1,10 @@
+using System.CommandLine;
+using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Auth;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Commands;
+using PPDS.Cli.Commands.Data;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Environment;
@@ -50,13 +53,13 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
     [Theory]
     [InlineData("p", B, AppP, "PPDS_ENVIRONMENT_URL", "--environment")]
     [InlineData("p,q", A, AppP, "PPDS_CLIENT_ID", "--profile")]
-    [InlineData("p,q", B, AppQ, "PPDS_", "--profile")]
+    [InlineData("p,q", B, AppQ, "PPDS_CLIENT_ID", "--profile")]
     public async Task ConflictingAmbientInputs_RefuseFactoryCreation(
         string names, string ambientUrl, string ambientApp, string ambientSource, string explicitSource)
     {
         await SaveProfilesAsync(A);
         SetAmbient(ambientApp, ambientUrl);
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(
+        var error = await AssertRefusalAsync(
             () => ProfileServiceFactory.CreateFromProfilesAsync(names, A));
         Assert.Contains(ambientSource, error.Message);
         Assert.Contains(explicitSource, error.Message);
@@ -68,9 +71,8 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
     {
         await SaveProfilesAsync(A);
         SetAmbient(AppP, A);
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => ProfileServiceFactory.CreateFromProfilesAsync("p,absent", A));
-        Assert.Contains("absent", error.Message);
+        await AssertRefusalAsync(
+            () => ProfileServiceFactory.CreateFromProfilesAsync("p,absent", A), ErrorCodes.Auth.ProfileNotFound, ExitCodes.AuthError);
     }
 
     [Theory]
@@ -79,7 +81,7 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
     public async Task MixedSavedTargets_RequireAnExplicitCommonTarget(string names)
     {
         await SaveProfilesAsync(B);
-        await Assert.ThrowsAsync<InvalidOperationException>(
+        await AssertRefusalAsync(
             () => ProfileServiceFactory.CreateFromProfilesAsync(names, null));
         await using var provider = await ProfileServiceFactory.CreateFromProfilesAsync(names, A);
         await AssertBindingAsync(provider, A, AppP, AppQ);
@@ -107,10 +109,9 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
     {
         await SaveProfilesAsync(A);
         SetAmbient(AppP, A);
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => singleEntryPoint
+        await AssertRefusalAsync(() => singleEntryPoint
             ? ProfileServiceFactory.CreateFromProfileAsync(names, A)
             : ProfileServiceFactory.CreateFromProfilesAsync(names, A));
-        Assert.Contains("--profile", error.Message);
     }
 
     [Fact]
@@ -118,8 +119,126 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
     {
         await SaveProfilesAsync(A);
         SetAmbient(AppP, A + ":8443/org-b");
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        await AssertRefusalAsync(() =>
             ProfileServiceFactory.CreateFromProfilesAsync("p", A + ":8443/org-a"));
+    }
+
+    private static async Task<PpdsException> AssertRefusalAsync(Func<Task> bind,
+        string code = ErrorCodes.Validation.InvalidArguments, int exit = ExitCodes.InvalidArguments)
+    {
+        var error = await Assert.ThrowsAnyAsync<PpdsException>(bind);
+        Assert.Equal(code, ExceptionMapper.Map(error).Code);
+        Assert.Equal(exit, ExceptionMapper.ToExitCode(error));
+        Assert.DoesNotContain(SecretMarker, error.Message);
+        return error;
+    }
+
+    [Fact]
+    public async Task SavedTargetConflict_IdentifiesProfileAndBothUrls()
+    {
+        await SaveProfilesAsync(A);
+        SetAmbient(AppP, B);
+        var error = await AssertRefusalAsync(() => ProfileServiceFactory.CreateFromProfileAsync("p", null));
+        Assert.Contains("PPDS_ENVIRONMENT_URL", error.Message);
+        Assert.Contains("--profile", error.Message);
+        Assert.Contains(A, error.Message);
+        Assert.Contains(B, error.Message);
+    }
+
+    [Fact]
+    public async Task FriendlyNameWithUnattendedVariables_RequestsFullUrl()
+    {
+        SetAmbient(AppP, A);
+        var error = await AssertRefusalAsync(() => ProfileServiceFactory.CreateFromProfileAsync(null, "Sandbox"));
+        Assert.Contains("--environment", error.Message);
+        Assert.Contains("PPDS_ENVIRONMENT_URL", error.Message);
+        Assert.Contains(A, error.Message);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("p")]
+    [InlineData("p,q")]
+    public async Task PartialVariables_RefuseSavedProfileFallback(string? selectors)
+    {
+        await SaveProfilesAsync(A);
+        Environment.SetEnvironmentVariable(EnvironmentVariableAuth.ClientSecretVar, SecretMarker);
+        await AssertRefusalAsync(() => ProfileServiceFactory.CreateFromProfilesAsync(selectors, A),
+            "Auth.IncompleteEnvironmentConfig", ExitCodes.AuthError);
+    }
+
+    [Fact]
+    public async Task ActiveProfileAndExplicitSelector_BindTheirOwnTargets()
+    {
+        await SaveProfilesAsync(B);
+        await using var active = await ProfileServiceFactory.CreateFromProfileAsync(null, null);
+        await AssertBindingAsync(active, A, AppP);
+        await using var named = await ProfileServiceFactory.CreateFromProfileAsync("q", null);
+        await AssertBindingAsync(named, B, AppQ);
+
+        SetAmbient(AppQ, B);
+        await using var unattended = await ProfileServiceFactory.CreateFromProfileAsync(null, null);
+        await AssertBindingAsync(unattended, B, AppQ);
+        await using var matching = await ProfileServiceFactory.CreateFromProfileAsync("q", null);
+        Assert.Equal("q", matching.GetRequiredService<ResolvedConnectionInfo>().Profile.Name);
+        await AssertBindingAsync(matching, B, AppQ);
+    }
+
+    [Fact]
+    public async Task DuplicatePoolIdentity_IsRejected()
+    {
+        await SaveProfilesAsync(A);
+        await AssertRefusalAsync(() => ProfileServiceFactory.CreateFromProfilesAsync("p,[1]", A));
+    }
+
+    [Theory]
+    [InlineData("text")]
+    [InlineData("json")]
+    public async Task Copy_TargetConflictStopsBeforeExport(string format)
+    {
+        SetAmbient(AppP, A);
+        var schema = Path.Combine(_directory.FullName, "schema.xml");
+        await File.WriteAllTextAsync(schema, "<entities/>");
+        var exporterRequests = 0;
+        var command = CopyCommand.Create(_ =>
+        {
+            exporterRequests++;
+            throw new InvalidOperationException("Unexpected export");
+        });
+        var parsed = command.Parse(["--schema", schema, "--source-env", A, "--target-env", B,
+            "--temp-dir", _directory.FullName, "--output-format", format]);
+        Assert.Empty(parsed.Errors);
+
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        var previousOut = Console.Out;
+        var previousError = Console.Error;
+        try
+        {
+            Console.SetOut(stdout);
+            Console.SetError(stderr);
+            Assert.Equal(ExitCodes.InvalidArguments, await parsed.InvokeAsync());
+        }
+        finally
+        {
+            Console.SetOut(previousOut);
+            Console.SetError(previousError);
+        }
+
+        Assert.Equal(0, exporterRequests);
+        var message = stderr.ToString();
+        if (format == "json")
+        {
+            using var result = JsonDocument.Parse(stdout.ToString());
+            var error = result.RootElement.GetProperty("error");
+            Assert.Equal(ErrorCodes.Validation.InvalidArguments, error.GetProperty("code").GetString());
+            message = error.GetProperty("message").GetString()!;
+        }
+        Assert.Contains("--target-env", message);
+        Assert.Contains("PPDS_ENVIRONMENT_URL", message);
+        Assert.Contains(A, message);
+        Assert.Contains(B, message);
+        Assert.DoesNotContain(SecretMarker, stdout.ToString() + stderr.ToString());
     }
 
     private static async Task AssertBindingAsync(ServiceProvider provider, string target, params string[] actors)

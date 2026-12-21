@@ -383,6 +383,10 @@ public static class ImportCommand
             Console.Error.WriteLine(ex.Message);
             return ExitCodes.Failure;
         }
+        catch (ProfileBindingException ex)
+        {
+            return ex.WriteTo(ServiceFactory.CreateOutputWriter(outputFormat, debug));
+        }
         catch (Exception ex)
         {
             progressReporter.Error(ex, "Import failed");

@@ -274,6 +274,10 @@ public static class SchemaCommand
             progressReporter.Error(new OperationCanceledException(), "Schema generation cancelled by user.");
             return ExitCodes.Failure;
         }
+        catch (ProfileBindingException ex)
+        {
+            return ex.WriteTo(outputWriter);
+        }
         catch (Exception ex)
         {
             progressReporter.Error(ex, "Schema generation failed");

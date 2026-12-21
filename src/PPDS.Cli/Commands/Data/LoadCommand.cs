@@ -369,6 +369,10 @@ public static class LoadCommand
             Console.Error.WriteLine("Load cancelled by user.");
             return ExitCodes.Failure;
         }
+        catch (ProfileBindingException ex)
+        {
+            return ex.WriteTo(ServiceFactory.CreateOutputWriter(outputFormat, debug));
+        }
         catch (Exception ex)
         {
             Console.Error.WriteLine();

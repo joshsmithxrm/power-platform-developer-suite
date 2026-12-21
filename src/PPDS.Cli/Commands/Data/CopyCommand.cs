@@ -16,7 +16,9 @@ namespace PPDS.Cli.Commands.Data;
 /// </summary>
 public static class CopyCommand
 {
-    public static Command Create()
+    public static Command Create() => Create(provider => provider.GetRequiredService<IExporter>());
+
+    internal static Command Create(Func<IServiceProvider, IExporter> getExporter)
     {
         var schemaOption = new Option<FileInfo>("--schema", "-s")
         {
@@ -184,7 +186,7 @@ public static class CopyCommand
                 schema, tempDir, parallel, batchSize,
                 bypassPlugins, bypassFlows, skipMissingColumns,
                 continueOnError, stripOwnerFields, skipUnresolvedLookups, userMappingFile,
-                outputFormat, verbose, debug, cancellationToken);
+                outputFormat, verbose, debug, getExporter, cancellationToken);
         });
 
         return command;
@@ -209,6 +211,7 @@ public static class CopyCommand
         OutputFormat outputFormat,
         bool verbose,
         bool debug,
+        Func<IServiceProvider, IExporter> getExporter,
         CancellationToken cancellationToken)
     {
         string? tempDataFile = null;
@@ -226,23 +229,23 @@ public static class CopyCommand
             tempDataFile = Path.Combine(tempDirectory, $"ppds-copy-{Guid.NewGuid():N}.zip");
 
             // Create source service provider - factory handles environment resolution
-            await using var sourceProvider = await ProfileServiceFactory.CreateFromProfileAsync(
-                sourceProfileName,
+            await using var sourceProvider = await ProfileServiceFactory.CreateBoundProviderAsync(
+                sourceProfileName, allowList: false,
                 sourceEnv,
                 verbose,
                 debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 beforeInteractiveAuth: null,
-                cancellationToken);
+                cancellationToken, "--source-profile", "--source-env");
 
             // Target supports comma-separated profiles for parallel import scaling
-            await using var targetProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
-                targetProfileName,
+            await using var targetProvider = await ProfileServiceFactory.CreateBoundProviderAsync(
+                targetProfileName, allowList: true,
                 targetEnv,
                 verbose,
                 debug,
-                ProfileServiceFactory.DefaultDeviceCodeCallback,
-                cancellationToken);
+                ProfileServiceFactory.DefaultDeviceCodeCallback, beforeInteractiveAuth: null,
+                cancellationToken, "--target-profile", "--target-env");
 
             if (outputFormat != OutputFormat.Json)
             {
@@ -250,7 +253,7 @@ public static class CopyCommand
                 ConsoleHeader.WriteConnectedAsLabeled("Source", sourceConnectionInfo);
             }
 
-            var exporter = sourceProvider.GetRequiredService<IExporter>();
+            var exporter = getExporter(sourceProvider);
 
             var exportOptions = new ExportOptions
             {
@@ -350,6 +353,10 @@ public static class CopyCommand
             Console.Error.WriteLine();
             Console.Error.WriteLine(ex.Message);
             return ExitCodes.Failure;
+        }
+        catch (ProfileBindingException ex)
+        {
+            return ex.WriteTo(ServiceFactory.CreateOutputWriter(outputFormat, debug));
         }
         catch (Exception ex)
         {
