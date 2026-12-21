@@ -76,9 +76,9 @@ public class WebResourceSyncService : IWebResourceSyncService
 
         Directory.CreateDirectory(rootAbsolute);
 
-        // First pull into this folder: record the environment before any file is written, so a pull that is
-        // interrupted still leaves a folder whose origin is known (and a pull from another environment is refused).
-        if (existingTracking is null)
+        // Preflight allows a new folder or an empty legacy tracker without an origin to bind to this
+        // environment. Persist the binding before the first download can write an untracked file.
+        if (string.IsNullOrEmpty(existingTracking?.EnvironmentUrl))
         {
             await WebResourceTrackingFile.WriteAsync(
                 rootAbsolute,

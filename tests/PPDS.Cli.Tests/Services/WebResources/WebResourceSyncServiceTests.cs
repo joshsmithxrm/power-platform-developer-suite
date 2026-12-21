@@ -1,6 +1,7 @@
 using System.Text;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.WebResources;
@@ -670,6 +671,39 @@ public class WebResourceSyncServiceTests : IDisposable
     }
 
     /// <summary>A folder without a tracking file keeps the existing policy: existing files are skipped, not refused.</summary>
+    [Fact]
+    public async Task Pull_EmptyLegacyTracking_InterruptedAfterWritingFile_RefusesOtherEnvironmentBeforeListing()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(TrackingPath)!);
+        await File.WriteAllTextAsync(TrackingPath, """{"version":1,"resources":{}}""");
+        _fake.AddText(App, "environment A");
+        using var cancellation = new CancellationTokenSource();
+        var progress = new Mock<IOperationProgress>();
+        progress.Setup(p => p.ReportProgress(1, 1, App)).Callback(cancellation.Cancel);
+
+        var first = () => _service.PullAsync(PullOpts(envUrl: EnvA), progress.Object, cancellation.Token);
+        await first.Should().ThrowAsync<OperationCanceledException>();
+        (await File.ReadAllTextAsync(AppPath)).Should().Be("environment A");
+        var interruptedTracking = await File.ReadAllBytesAsync(TrackingPath);
+
+        var otherOrg = new FakeWebResourceService();
+        otherOrg.AddText(App, "environment B");
+        var otherService = new WebResourceSyncService(otherOrg, NullLogger<WebResourceSyncService>.Instance);
+        var second = () => otherService.PullAsync(PullOpts(envUrl: EnvB, force: true), null);
+        await second.Should().ThrowAsync<PpdsException>().Where(ex => ex.ErrorCode == ErrorCodes.Connection.InvalidEnvironmentUrl);
+        otherOrg.ListCallCount.Should().Be(0);
+        otherOrg.GetContentCallCount.Should().Be(0);
+        (await File.ReadAllTextAsync(AppPath)).Should().Be("environment A");
+        (await File.ReadAllBytesAsync(TrackingPath)).Should().Equal(interruptedTracking);
+        var marker = await WebResourceTrackingFile.ReadAsync(_folder);
+        marker!.EnvironmentUrl.Should().Be(EnvA);
+        marker.Resources.Should().BeEmpty();
+
+        var retry = await _service.PullAsync(PullOpts(envUrl: EnvA, force: true), null);
+        retry.Pulled.Should().ContainSingle(r => r.Name == App);
+        (await WebResourceTrackingFile.ReadAsync(_folder))!.Resources.Should().ContainKey(App);
+    }
+
     [Fact]
     public async Task Pull_UntrackedFolder_SkipsExistingFiles_AndRecordsTheEnvironment()
     {
