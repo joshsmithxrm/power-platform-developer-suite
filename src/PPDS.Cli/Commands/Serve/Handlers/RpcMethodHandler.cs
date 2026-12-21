@@ -71,7 +71,7 @@ public partial class RpcMethodHandler : IDisposable
     // Discovery cache for env/list — keyed by profile name so each profile's discovered
     // environments are cached independently. ConcurrentDictionary provides thread-safe
     // reads and writes without explicit locking.
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (List<EnvironmentInfo> environments, long expiry)> _envCacheByProfile = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (List<EnvironmentInfo> environments, long expiry, string identity)> _envCacheByProfile = new();
     private static readonly TimeSpan DiscoveryCacheTtl = TimeSpan.FromMinutes(5);
 
     /// <summary>

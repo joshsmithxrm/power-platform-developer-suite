@@ -118,5 +118,5 @@ internal sealed class ConnectionTargetResolver
         return new ConnectionService(tokenProvider, profile.Cloud, environmentId, logger);
     }
 
-    private static string Normalize(string url) => url.Trim().TrimEnd('/').ToLowerInvariant();
+    private static string Normalize(string url) => PPDS.Cli.Services.Environment.EnvironmentConfirmationService.NormalizeUrl(url);
 }

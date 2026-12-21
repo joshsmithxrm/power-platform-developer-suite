@@ -56,6 +56,14 @@ namespace PPDS.Cli.Commands.Serve.Handlers;
 
 public partial class RpcMethodHandler
 {
+    internal List<EnvironmentInfo>? ReadDiscoveredEnvironments(string profileKey, string identity)
+        => _envCacheByProfile.TryGetValue(profileKey, out var cached)
+            && cached.identity == identity && DateTime.UtcNow.Ticks < cached.expiry
+            ? cached.environments : null;
+
+    internal void CacheDiscoveredEnvironments(string profileKey, string identity, List<EnvironmentInfo> environments)
+        => _envCacheByProfile[profileKey] = (environments, (DateTime.UtcNow + DiscoveryCacheTtl).Ticks, identity);
+
     #region Environment Methods
 
     /// <summary>
@@ -87,14 +95,13 @@ public partial class RpcMethodHandler
 
         var selectedUrl = profile.Environment?.Url?.TrimEnd('/').ToLowerInvariant();
         var profileKey = profile.Name ?? profile.DisplayIdentifier;
+        var identity = DaemonConnectionPoolManager.CreateConnectionFingerprint(profile);
 
         // 1. Get discovered environments (cached per profile, unless forceRefresh)
         List<EnvironmentInfo> discovered;
-        if (!forceRefresh
-            && _envCacheByProfile.TryGetValue(profileKey, out var cached)
-            && DateTime.UtcNow.Ticks < cached.expiry)
+        if (!forceRefresh && ReadDiscoveredEnvironments(profileKey, identity) is { } cached)
         {
-            discovered = cached.environments;
+            discovered = cached;
         }
         else
         {
@@ -125,7 +132,7 @@ public partial class RpcMethodHandler
                 // Discovery may fail for SPNs or when offline — continue with configured only
                 _logger.LogDebug(ex, "Environment discovery failed, using configured environments only");
             }
-            _envCacheByProfile[profileKey] = (discovered, (DateTime.UtcNow + DiscoveryCacheTtl).Ticks);
+            CacheDiscoveredEnvironments(profileKey, identity, discovered);
         }
 
         // 2. Get configured environments from environments.json and tag discovered envs with profile

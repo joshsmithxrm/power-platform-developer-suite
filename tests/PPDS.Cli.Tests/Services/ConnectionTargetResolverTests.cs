@@ -26,6 +26,16 @@ public sealed class ConnectionTargetResolverTests
             (_, _) => { calls?.Add(1); return Task.FromResult(discover()); },
             (_, _, _, _) => Task.FromResult(Mock.Of<IConnectionService>()));
 
+    [Fact]
+    public async Task SameHostDifferentOrganizationPath_UsesTheRequestedOrganizationsId()
+    {
+        var profile = Profile();
+        profile.Environment!.Url = "https://org.invalid:8443/OrgA";
+        var requested = "https://org.invalid:8443/orga";
+        var resolver = Resolver(() => [new DiscoveredEnvironmentId(requested, "requested-id")]);
+        Assert.Equal("requested-id", await resolver.ResolveEnvironmentIdAsync(profile, requested, CancellationToken.None));
+    }
+
     [Theory]
     [InlineData(SavedUrl)]
     [InlineData("https://SAVED.crm.dynamics.com/")]

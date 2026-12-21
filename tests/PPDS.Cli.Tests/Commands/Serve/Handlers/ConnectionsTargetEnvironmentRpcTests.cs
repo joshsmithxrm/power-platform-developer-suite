@@ -122,8 +122,9 @@ public sealed class ConnectionsTargetEnvironmentRpcTests
     public async Task ConnectionsList_EnvironmentSelectedAfterTheProviderWasBuilt_IsServedForTheNewSelection()
     {
         var poolsBuilt = new List<string>();
+        var storedProfile = Profile();
         await using var manager = new DaemonConnectionPoolManager(
-            loadProfilesAsync: _ => Task.FromResult(new ProfileCollection { Profiles = new() { Profile() } }))
+            loadProfilesAsync: _ => Task.FromResult(new ProfileCollection { Profiles = new() { storedProfile.Clone() } }))
         {
             PoolFactory = sources =>
             {
@@ -132,7 +133,7 @@ public sealed class ConnectionsTargetEnvironmentRpcTests
                 return Mock.Of<IDataverseConnectionPool>();
             }
         };
-        using var fixture = await Fixture.CreateAsync(manager, discoveryFailure: new InvalidOperationException("offline"));
+        using var fixture = await Fixture.CreateAsync(manager, discoveryFailure: new InvalidOperationException("offline"), storedProfile: storedProfile);
         fixture.Connections.Setup(c => c.ListAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<ConnectionInfo> { Connection("target-1") });
 
@@ -260,6 +261,25 @@ public sealed class ConnectionsTargetEnvironmentRpcTests
         Assert.Empty(fixture.CreatedFor);
     }
 
+    [Fact]
+    public async Task DiscoveryCache_ReusedNameOnlyReadsTheCurrentIdentitysResults()
+    {
+        using var fixture = await Fixture.CreateAsync();
+        var original = fixture.Collection.ActiveProfile!;
+        var replacement = original.Clone();
+        replacement.TenantId = "replacement-tenant";
+
+        var originalId = DaemonConnectionPoolManager.CreateConnectionFingerprint(original);
+        var replacementId = DaemonConnectionPoolManager.CreateConnectionFingerprint(replacement);
+        fixture.Handler.CacheDiscoveredEnvironments("dev", originalId, [new() { EnvironmentId = "first" }]);
+        Assert.Equal("first", Assert.Single(fixture.Handler.ReadDiscoveredEnvironments("dev", originalId)!).EnvironmentId);
+        Assert.Null(fixture.Handler.ReadDiscoveredEnvironments("dev", replacementId));
+
+        fixture.Handler.CacheDiscoveredEnvironments("dev", replacementId, [new() { EnvironmentId = "second" }]);
+        Assert.Equal("second", Assert.Single(fixture.Handler.ReadDiscoveredEnvironments("dev", replacementId)!).EnvironmentId);
+        Assert.Null(fixture.Handler.ReadDiscoveredEnvironments("dev", originalId));
+    }
+
     private sealed class Fixture : IDisposable
     {
         private readonly string _directory;
@@ -283,7 +303,7 @@ public sealed class ConnectionsTargetEnvironmentRpcTests
                 References.Setup(r => r.GetFlowsUsingAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                     .ReturnsAsync(new List<FlowInfo>());
                 _targetServices = new ServiceCollection().AddSingleton(References.Object).BuildServiceProvider();
-                Pools.Setup(p => p.GetOrCreateServiceProviderAsync(It.IsAny<IReadOnlyList<string>>(), TargetUrl,
+                Pools.Setup(p => p.GetOrCreateCurrentServiceProviderAsync(It.IsAny<AuthProfile>(), TargetUrl,
                     It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>())).ReturnsAsync(_targetServices);
             }
             Handler = new RpcMethodHandler(manager ?? Pools.Object, _authServices)
@@ -328,13 +348,14 @@ public sealed class ConnectionsTargetEnvironmentRpcTests
         public static async Task<Fixture> CreateAsync(
             IDaemonConnectionPoolManager? manager = null,
             IReadOnlyList<DiscoveredEnvironmentId>? discovered = null,
-            Exception? discoveryFailure = null)
+            Exception? discoveryFailure = null,
+            AuthProfile? storedProfile = null)
         {
             var directory = Path.Combine(Path.GetTempPath(), "ppds-connections-target-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(directory);
             var store = new ProfileStore(Path.Combine(directory, "profiles.json"));
             var collection = await store.LoadAsync();
-            collection.Add(Profile(), setAsActive: true);
+            collection.Add(storedProfile ?? Profile(), setAsActive: true);
             return new Fixture(directory, store, collection, manager, discovered, discoveryFailure);
         }
 
