@@ -50,8 +50,7 @@ public class WebResourceSyncService : IWebResourceSyncService
         // Always read existing tracking — Force only governs the local-hash check below.
         // Skipping the read would erase out-of-scope entries on a partial pull.
         // Read before any server call: a folder tracked for another environment is refused untouched.
-        var existingTracking = await WebResourceTrackingFile.ReadAsync(rootAbsolute, cancellationToken);
-        EnsurePullMatchesTrackedEnvironment(existingTracking, options);
+        var existingTracking = await ReadPullTrackingAsync(options.Folder, options.EnvironmentUrl, cancellationToken);
 
         progress?.ReportStatus("Listing web resources...");
         var listResult = await _webResourceService.ListAsync(
@@ -782,34 +781,35 @@ public class WebResourceSyncService : IWebResourceSyncService
     /// forced one, before any server call or write. A folder without a tracking file (or with an empty one that
     /// records no environment) is not refused: as before, existing files are skipped unless --force is given.
     /// </summary>
-    private static void EnsurePullMatchesTrackedEnvironment(WebResourceTrackingFile? tracking, PullOptions options)
+    internal static async Task<WebResourceTrackingFile?> ReadPullTrackingAsync(
+        string folder, string environmentUrl, CancellationToken cancellationToken)
     {
+        var tracking = await WebResourceTrackingFile.ReadAsync(Path.GetFullPath(folder), cancellationToken);
         if (tracking is null)
-        {
-            return;
-        }
+            return null;
 
         if (string.IsNullOrEmpty(tracking.EnvironmentUrl))
         {
             if (tracking.Resources.Count == 0)
             {
-                return;
+                return tracking;
             }
 
             throw new PpdsException(
                 ErrorCodes.Connection.InvalidEnvironmentUrl,
-                $"Pull refused: the tracking file in '{options.Folder}' records {tracking.Resources.Count} resource(s) but not the environment they were pulled from, " +
-                $"so their baselines cannot be told apart from those of '{options.EnvironmentUrl}'. Pull into a new folder. Nothing was downloaded or changed.");
+                $"Pull refused: the tracking file in '{folder}' records {tracking.Resources.Count} resource(s) but not the environment they were pulled from, " +
+                $"so their baselines cannot be told apart from those of '{environmentUrl}'. Pull into a new folder. Nothing was downloaded or changed.");
         }
 
-        if (!UrlsEqual(tracking.EnvironmentUrl, options.EnvironmentUrl))
+        if (!UrlsEqual(tracking.EnvironmentUrl, environmentUrl))
         {
             throw new PpdsException(
                 ErrorCodes.Connection.InvalidEnvironmentUrl,
-                $"Pull refused: connected to '{options.EnvironmentUrl}' but the folder '{options.Folder}' was pulled from '{tracking.EnvironmentUrl}'. " +
+                $"Pull refused: connected to '{environmentUrl}' but the folder '{folder}' was pulled from '{tracking.EnvironmentUrl}'. " +
                 $"A pull from another environment, filtered or forced or not, would record that environment's files and times as those of '{tracking.EnvironmentUrl}'. " +
                 $"Connect to '{tracking.EnvironmentUrl}', or pull into a new folder. Nothing was downloaded or changed.");
         }
+        return tracking;
     }
 
     /// <summary>Reads the draft of each item in parallel; a failed read is returned, not thrown (cancellation is).</summary>
