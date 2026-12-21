@@ -1143,6 +1143,7 @@ public class ImportErrorPatternTests : IDisposable
         rows.Select(row => row.GetProperty("recordIndex").GetInt32()).Should().BeEquivalentTo(new[] { 2, unanswered.RecordIndex!.Value });
         using var summary = JsonDocument.Parse(File.ReadAllText($"{path}.summary.json"));
         summary.RootElement.GetProperty("recordsFailed").GetInt32().Should().Be(1);
+        summary.RootElement.GetProperty("recordsUnconfirmed").GetInt32().Should().Be(1);
         var reportPath = Path.Combine(_tempDir, "report.json");
         await ErrorReportWriter.WriteAsync(reportPath, result, null, null);
         using var report = JsonDocument.Parse(File.ReadAllText(reportPath));
@@ -1455,20 +1456,23 @@ public class ImportErrorPatternTests : IDisposable
     [InlineData(true, 1)]
     [InlineData(false, 2)]
     [InlineData(true, 2)]
-    public async Task TypedTransportTimeout_IsUnconfirmedWithOneSendAndNoRetryCandidate(bool bulk, int shape)
+    [InlineData(false, 3)]
+    public async Task TypedTransportFailure_IsUnconfirmedWithOneSendAndNoRetryCandidate(bool bulk, int shape)
     {
         var records = Records(1);
         var socket = new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.TimedOut);
-        Exception timeout = shape switch
+        Exception failure = shape switch
         {
             0 => new HttpRequestException("Transport interrupted", new TimeoutException()),
             1 => socket,
-            _ => new HttpRequestException("Transport interrupted", socket)
+            2 => new HttpRequestException("Transport interrupted", socket),
+            _ => new System.ServiceModel.CommunicationException("Connection lost", new HttpRequestException(
+                "Transport interrupted", new HttpIOException(HttpRequestError.ResponseEnded)))
         };
         var fake = new FakeBulkDataverse
         {
             OtherRequests = _ => new UpdateResponse(),
-            BeforeAnswer = (_, attempt) => attempt == 1 ? throw timeout : Task.CompletedTask
+            BeforeAnswer = (_, attempt) => attempt == 1 ? throw failure : Task.CompletedTask
         };
         var (result, lines, _, _) = await ImportAsync(fake, records, ImportMode.Update, useBulkApis: bulk);
 
