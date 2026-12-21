@@ -75,6 +75,41 @@ public class SchemaAttributeRulesTests
         return data.Schema;
     }
 
+    private static string TwoTables(string firstMode, string secondMode, string secondName = "account") =>
+        $@"<entities><entity name=""account"" {firstMode}/><entity name=""{secondName}"" {secondMode}/></entities>";
+
+    [Theory]
+    [InlineData("", "", "account")]
+    [InlineData(@"importMode=""create""", @"importMode=""create""", "account")]
+    [InlineData(@"importMode=""upsert""", @"importMode=""skip""", "account")]
+    [InlineData(@"importMode=""skip""", @"importMode=""upsert""", "account")]
+    [InlineData("", @"importMode=""skip""", "Account")]
+    [InlineData(@"importMode=""skip""", "", "ACCOUNT")]
+    public async Task DuplicateTables_AreRefusedInSchemaAndArchive(string firstMode, string secondMode, string secondName)
+    {
+        var xml = TwoTables(firstMode, secondMode, secondName);
+        var standalone = await Assert.ThrowsAsync<SchemaAttributeException>(() => ReadSchemaAsync(xml));
+        var archive = await Assert.ThrowsAsync<SchemaAttributeException>(() => ReadArchiveSchemaAsync(xml));
+
+        foreach (var ex in new[] { standalone, archive })
+        {
+            ex.ErrorCode.Should().Be("Validation.SchemaAttributeInvalid");
+            ex.AttributeName.Should().Be("name");
+            ex.EntityName.Should().Be(secondName);
+            ex.Message.Should().Contain($"table '{secondName}'").And.Contain("only one");
+        }
+        archive.ArchiveEntry.Should().Be("data_schema.xml");
+    }
+
+    [Fact]
+    public async Task DistinctTables_CanUseDifferentModes()
+    {
+        var xml = TwoTables(@"importMode=""upsert""", @"importMode=""skip""", "contact");
+        var schema = await ReadArchiveSchemaAsync(xml);
+        schema.GetEntity("account")!.ImportMode.Should().Be(ImportMode.Upsert);
+        schema.GetEntity("contact")!.ImportMode.Should().Be(ImportMode.Skip);
+    }
+
     public static TheoryData<string, ImportMode> AcceptedImportModes => new()
     {
         // The rows of the issue that were read, plus the forms that plainly mean a mode
@@ -475,17 +510,27 @@ public class SchemaAttributeRulesTests
         read.Entities[0].Fields[0].DateMode.Should().Be(dateMode);
     }
 
-    /// <summary>
-    /// End to end: an archive whose table is marked "skipp" (meant: skip) is refused by the real importer before it
-    /// touches the connection pool, so no request is sent for the table or any other.
-    /// </summary>
     [Fact]
     public async Task Import_ArchiveWithMisspelledSkip_SendsNoRequest()
+    {
+        var ex = await AssertRefusedBeforeRequestAsync(Schema(@"importMode=""skipp"""));
+        ex.Value.Should().Be("skipp");
+    }
+
+    [Fact]
+    public async Task Import_DuplicateTableWithSecondModeSkip_SendsNoRequest()
+    {
+        var ex = await AssertRefusedBeforeRequestAsync(TwoTables("", @"importMode=""skip"""));
+        ex.AttributeName.Should().Be("name");
+        ex.Message.Should().Contain("data_schema.xml");
+    }
+
+    private static async Task<SchemaAttributeException> AssertRefusedBeforeRequestAsync(string schema)
     {
         var path = Path.Combine(Path.GetTempPath(), $"ppds-2081-{Guid.NewGuid():N}.zip");
         try
         {
-            using (var archive = Archive(Schema(@"importMode=""skipp""")))
+            using (var archive = Archive(schema))
             {
                 await File.WriteAllBytesAsync(path, archive.ToArray());
             }
@@ -511,9 +556,9 @@ public class SchemaAttributeRulesTests
 
             var ex = (await act.Should().ThrowAsync<SchemaAttributeException>()).Which;
             ex.EntityName.Should().Be("account");
-            ex.Value.Should().Be("skipp");
             pool.Invocations.Should().BeEmpty();
             bulk.Invocations.Should().BeEmpty();
+            return ex;
         }
         finally
         {

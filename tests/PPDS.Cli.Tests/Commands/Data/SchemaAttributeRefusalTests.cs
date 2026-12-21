@@ -174,12 +174,41 @@ public sealed class SchemaAttributeRefusalTests : IDisposable
         Assert.Contains("export again", stderr);
     }
 
-    private string WritePackage(string entityAttributes, string fileName = "package.zip")
+    [Theory]
+    [InlineData("import")]
+    [InlineData("export")]
+    public async Task DuplicateTables_AreRefusedBeforeSignIn(string command)
+    {
+        const string xml = """<entities><entity name="account"/><entity name="Account" importMode="skip"/></entities>""";
+        var schema = Path.Combine(_dir, "schema.xml");
+        var output = Path.Combine(_dir, "output.zip");
+        await File.WriteAllTextAsync(schema, xml);
+        string[] args = command == "import"
+            ? ["data", "import", "--data", WritePackageXml(xml, "data.zip"), "--output-format", "json"]
+            : ["data", "export", "--schema", schema, "--output", output, "--output-format", "json"];
+        var parsed = PPDS.Cli.Program.CreateRootCommand(includeInternal: true).Parse(args);
+        Assert.Empty(parsed.Errors);
+
+        var (exit, stdout, stderr) = await InvokeCaptured(parsed);
+
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
+        var message = stdout + stderr;
+        Assert.Contains("Validation.SchemaAttributeInvalid", message);
+        Assert.Contains("Account", message);
+        Assert.Contains(command == "import" ? "data_schema.xml" : "schema.xml", message);
+        Assert.DoesNotContain("Connected", message);
+        Assert.False(File.Exists(output));
+    }
+
+    private string WritePackage(string entityAttributes, string fileName = "package.zip") =>
+        WritePackageXml(Schema(entityAttributes), fileName);
+
+    private string WritePackageXml(string xml, string fileName)
     {
         var package = Path.Combine(_dir, fileName);
         using var zip = ZipFile.Open(package, ZipArchiveMode.Create);
         using var writer = new StreamWriter(zip.CreateEntry("data_schema.xml").Open());
-        writer.Write(Schema(entityAttributes));
+        writer.Write(xml);
         return package;
     }
 

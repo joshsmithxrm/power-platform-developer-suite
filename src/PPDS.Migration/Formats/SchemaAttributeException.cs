@@ -7,7 +7,7 @@ namespace PPDS.Migration.Formats
     /// A schema file, or the schema inside a data archive, holds a per-table or per-field setting that PPDS cannot read
     /// exactly: a value that is not one of the accepted values (an empty value included, except for <c>etc</c>), or an
     /// attribute whose name differs from a known attribute only by case (for example <c>importmode</c> for
-    /// <c>importMode</c>).
+    /// <c>importMode</c>). A repeated table name also makes the settings ambiguous.
     /// </summary>
     /// <remarks>
     /// <see cref="CmtSchemaReader"/> throws it while reading, so nothing is exported or imported with a mode PPDS
@@ -20,10 +20,12 @@ namespace PPDS.Migration.Formats
         /// <summary>The error code every surface reports (<c>ErrorCodes.Validation.SchemaAttributeInvalid</c> in the CLI).</summary>
         public const string Code = "Validation.SchemaAttributeInvalid";
 
-        private readonly bool _misspelledName;
+        private enum Problem { UnreadableValue, MisspelledName, DuplicateTable }
+
+        private readonly Problem _problem;
 
         private SchemaAttributeException(
-            bool misspelledName,
+            Problem kind,
             string entityName,
             string? fieldName,
             string attributeName,
@@ -34,10 +36,10 @@ namespace PPDS.Migration.Formats
             string? archiveEntry,
             string? archiveFile,
             Exception? inner)
-            : base(Compose(misspelledName, entityName, fieldName, attributeName, expectedAttributeName, value, acceptedValues,
+            : base(Compose(kind, entityName, fieldName, attributeName, expectedAttributeName, value, acceptedValues,
                 schemaFile, archiveEntry, archiveFile), inner)
         {
-            _misspelledName = misspelledName;
+            _problem = kind;
             EntityName = entityName;
             FieldName = fieldName;
             AttributeName = attributeName;
@@ -67,7 +69,7 @@ namespace PPDS.Migration.Formats
         /// <summary>The attribute's value as written in the file.</summary>
         public string? Value { get; }
 
-        /// <summary>The values the attribute accepts (any case, surrounding white space ignored).</summary>
+        /// <summary>The accepted values, or an empty list when the table name must be unique.</summary>
         public IReadOnlyList<string> AcceptedValues { get; }
 
         /// <summary>The path of the schema file that was read; null when the schema came from a stream or an archive.</summary>
@@ -82,18 +84,21 @@ namespace PPDS.Migration.Formats
         /// <summary>Builds the exception for a value that is not one of <paramref name="acceptedValues"/>.</summary>
         internal static SchemaAttributeException UnreadableValue(
             string entityName, string? fieldName, string attributeName, string value, IReadOnlyList<string> acceptedValues) =>
-            new(false, entityName, fieldName, attributeName, attributeName, value, acceptedValues, null, null, null, null);
+            new(Problem.UnreadableValue, entityName, fieldName, attributeName, attributeName, value, acceptedValues, null, null, null, null);
 
         /// <summary>Builds the exception for an attribute named <paramref name="writtenName"/> where PPDS reads only <paramref name="expectedName"/>.</summary>
         internal static SchemaAttributeException MisspelledName(
             string entityName, string? fieldName, string writtenName, string expectedName, string value, IReadOnlyList<string> acceptedValues) =>
-            new(true, entityName, fieldName, writtenName, expectedName, value, acceptedValues, null, null, null, null);
+            new(Problem.MisspelledName, entityName, fieldName, writtenName, expectedName, value, acceptedValues, null, null, null, null);
+
+        internal static SchemaAttributeException DuplicateTable(string entityName) =>
+            new(Problem.DuplicateTable, entityName, null, "name", "name", entityName, Array.Empty<string>(), null, null, null, null);
 
         /// <summary>The same refusal, naming the schema file that was read.</summary>
         /// <param name="schemaFile">The path of the schema file, as the caller gave it.</param>
         /// <returns>A new exception with the same details whose message names the file; this one is its inner exception.</returns>
         public SchemaAttributeException InSchemaFile(string schemaFile) =>
-            new(_misspelledName, EntityName, FieldName, AttributeName, ExpectedAttributeName, Value, AcceptedValues,
+            new(_problem, EntityName, FieldName, AttributeName, ExpectedAttributeName, Value, AcceptedValues,
                 schemaFile, null, null, this);
 
         /// <summary>The same refusal, naming the schema entry of a data archive and, when known, the archive.</summary>
@@ -101,11 +106,11 @@ namespace PPDS.Migration.Formats
         /// <param name="archiveFile">The path of the archive, as the caller gave it; null when not known.</param>
         /// <returns>A new exception with the same details whose message names the entry and the archive; this one is its inner exception.</returns>
         public SchemaAttributeException InArchive(string archiveEntry, string? archiveFile) =>
-            new(_misspelledName, EntityName, FieldName, AttributeName, ExpectedAttributeName, Value, AcceptedValues,
+            new(_problem, EntityName, FieldName, AttributeName, ExpectedAttributeName, Value, AcceptedValues,
                 null, archiveEntry, archiveFile, this);
 
         private static string Compose(
-            bool misspelledName,
+            Problem kind,
             string entityName,
             string? fieldName,
             string attributeName,
@@ -139,7 +144,13 @@ namespace PPDS.Migration.Formats
                 where = "the schema";
             }
 
-            var problem = misspelledName
+            if (kind == Problem.DuplicateTable)
+            {
+                return $"The migration schema lists {subject} more than once in {where}. " +
+                    $"Keep only one definition of this table and verify its import mode.{archiveAdvice}";
+            }
+
+            var problem = kind == Problem.MisspelledName
                 ? $"{subject} has an attribute named '{attributeName}', which PPDS reads only when spelled '{expectedAttributeName}' (attribute names are case-sensitive). " +
                   $"Rename it to '{expectedAttributeName}' in {where}; its value must be {accepted}."
                 : $"{subject} has {attributeName} with {(string.IsNullOrWhiteSpace(value) ? "an empty value" : $"the value \"{value}\"")}, " +
