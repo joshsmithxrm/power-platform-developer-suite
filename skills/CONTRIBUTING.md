@@ -12,9 +12,9 @@ The package started from [ppds-skills at cc3c8355](https://github.com/joshsmithx
 The import retained the [MIT license](LICENSE), [release history](CHANGELOG.md),
 manifests, seven skill folders, captured help, evaluation suite and tools.
 The standalone repository's workflows, project settings, release skill and
-governance files stay outside the package. The product repository owns authoring.
+governance files stay outside the package.
 [joshsmithxrm/ppds-skills](https://github.com/joshsmithxrm/ppds-skills)
-remains the installation source.
+is frozen for retirement. Its installation instructions cover the released 0.1.2 package.
 
 ## Edit a skill
 
@@ -82,9 +82,8 @@ fields in `.claude-plugin/marketplace.json` together. Use a major version for
 skill renames or removals, a minor version for additions and a patch version
 for fixes. Update [CHANGELOG.md](CHANGELOG.md) and rerun the checks.
 
-A product merge alone does not distribute the package. Follow the
-[cross-repository handoff](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/develop/docs/CROSS-REPO.md)
-to stage the reviewed package contents at the distribution repository root.
-Preserve `ppds@ppds-skills`, plugin source `./` and `skills/ppds-*/` there.
-Merging to the distribution repository's `main` can reach users before any
-tag or release. Publication requires separate approval.
+Prepare future packages and [distribution](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/develop/docs/CROSS-REPO.md)
+from the reviewed `skills/` directory in the product repository.
+Preserve `ppds@ppds-skills`, plugin source `./` and the `skills/ppds-*/` paths
+inside the package. A merge does not publish the package. Publication requires
+separate approval.

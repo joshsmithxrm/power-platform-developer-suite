@@ -27,9 +27,10 @@ needs that integration.
 
 The [maintenance release](../reference/releases/maintenance-2026-10.md)
 includes skills 0.1.2, recaptured from the published CLI 1.4.2 / MCP 1.2.2
-packages. The install commands below select the public repository. Check the
-installed skill's tested versions and use your installed CLI's live `--help`
-if they differ. [Public capture provenance](https://github.com/joshsmithxrm/ppds-skills/blob/v0.1.2/skills/ppds-core/references/candidate-provenance.json)
+packages. The commands below use the original repository for this release.
+That repository is frozen for retirement. Check the installed skill's tested versions
+and use your installed CLI's live `--help` if they differ.
+[Public capture provenance](https://github.com/joshsmithxrm/ppds-skills/blob/v0.1.2/skills/ppds-core/references/candidate-provenance.json)
 is included with copied skill folders.
 
 ## Claude Code
@@ -86,5 +87,6 @@ the core skill and refer to PPDS commands. This checks discovery without
 requiring a live environment.
 
 When you are ready to connect, follow the [authentication guide](../guides/authentication.md).
-For skill corrections and reference updates, use the
-[PPDS Skills repository](https://github.com/joshsmithxrm/ppds-skills).
+For skill corrections and reference updates, edit
+[`skills/` in the product repository](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/develop/skills)
+and open a pull request against `develop`.

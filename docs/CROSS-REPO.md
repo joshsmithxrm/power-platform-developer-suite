@@ -2,21 +2,22 @@
 
 Edit the [website](../website/README.md) and [skills](../skills/CONTRIBUTING.md)
 on `develop` here. Include related changes in the same product pull request.
-Keep engineering guides in `docs/`. The public site and marketplace continue to
-use their existing repositories. Merging into `develop` publishes neither.
+Keep engineering guides in `docs/`. The old site and marketplace repositories
+are frozen for retirement. Keep changes and release preparation here. Merging
+into `develop` publishes neither package.
 
 | Repository | Purpose | Consumes from the main repo |
 |------------|---------|-----------------------------|
 | `power-platform-developer-suite` | CLI, TUI, VS Code extension, MCP server, NuGet libraries, website and agent skills | n/a |
-| `ppds-docs` | [Published site](https://joshsmithxrm.github.io/ppds-docs/) | Reviewed site from `website/` plus verified generated reference |
-| `ppds-skills` | [Marketplace and clone installs](https://github.com/joshsmithxrm/ppds-skills) | Reviewed package from `skills/` with help captured from released tools |
+| `ppds-docs` | [Existing site](https://joshsmithxrm.github.io/ppds-docs/) | Frozen. Verify old URLs against the product site. |
+| `ppds-skills` | [Existing installations](https://github.com/joshsmithxrm/ppds-skills) | Frozen. Test upgrades from this distribution. |
 | `ppds-alm` | Reusable CI/CD workflow templates for Power Platform ALM | The published `PPDS.Cli` tool, which its workflows run |
 | `ppds-tools` | PowerShell module (`PPDS.Tools`) for plugin deployment and data migration | The published `PPDS.Cli` tool, which its cmdlets wrap |
 | `ppds-demo` | Reference Dataverse solution that shows the extension and ecosystem in use | The `PPDS.Plugins` NuGet package and the published tools |
 
 ## Verify a distribution snapshot
 
-Record the reviewed product commit and the current destination commit. Run
+Record the reviewed product commit and the versions currently in use. Run
 these commands from the product root in a clean checkout at that revision.
 Use new output paths. Git archives contain tracked files only, including
 dotfiles, and strip the authoring prefix.
@@ -36,30 +37,25 @@ the candidate before release. Static checks alone cannot establish this.
 
 ## Distribution and rollback
 
-1. Compare each extracted tree to the last distributed tree. Reconcile any
-   intervening fixes and open contributions in the product first. Keep their
-   attribution. Preserve destination history, settings, policies, automation
-   and unowned files. Review deletions explicitly, including obsolete pages.
-2. For Docs, change generator inputs here and never hand-edit generated
-   pages. The [docs release workflow](../.github/workflows/docs-release.yml)
-   proposes generated reference and an API rollover. It does **not** export
-   guides or prove parity with shipped binaries. Review the authored site
-   and the generated reference together in one distribution change. Reconcile
-   stale paths, index pages and provenance before building the final preview.
-   The distribution workflows at import used Node 20. Before transferring the
-   site, align both the preview and deployment runners with the site's Node 26
-   pin in a separately reviewed companion change. Verify the preview builds
-   there before any deployment.
-   Follow the [release runbook](runbooks/docs-release.md). For 2.0 verify
-   the reference against published packages before the Pages deployment.
-3. For Skills, refresh captures and generated tables against published
-   CLI and MCP versions. Check the plugin version, marketplace version and
-   changelog together. Keep independent package versions.
-4. Distribution needs separate maintainer approval. Record the source and
-   destination revisions, checks and previous known-good release in each
-   distribution PR. Recheck both revisions before merge. To recover, revert
-   the distribution change through review and verify the previous site or
-   skill package. Preserve released tags and published history.
+1. Compare each product snapshot with the last release. Retain contributor
+   credit and reconcile removed pages or files. Neither frozen repository
+   receives pull requests, mirrored content or release updates.
+2. Build the Node 26 site from the product revision. Change generator inputs
+   here and never hand-edit generated pages. Preview guides, release notes,
+   generated references and their provenance together. Check deep links,
+   old section targets and redirects. For 2.0 verify reference against the
+   published binaries before deploying. The [legacy release workflow](../.github/workflows/docs-release.yml)
+   would write to the old site repository. Replace its publication path
+   before using a unified release tag. See the [runbook](runbooks/docs-release.md).
+3. For Skills, refresh captures and generated tables against published CLI
+   and MCP versions. Verify a fresh install and upgrade from the previous
+   marketplace and clone layouts to the product distribution. Document any
+   migration and test rollback. Keep independent package versions.
+4. Before cutover, verify product-owned publishing and recovery from the
+   previous known-good artifacts. Record revisions and results. Publishing
+   and archiving each require separate maintainer approval. Preserve released
+   tags, contributor history and the ability to recover without a write to
+   either old repository.
 
 ## Import history
 

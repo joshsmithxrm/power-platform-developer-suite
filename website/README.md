@@ -29,8 +29,9 @@ Use `npm run serve` to inspect a production build locally.
   Refresh the provenance with the reviewed generated files, preserving curated pages.
 - For optional visual checks, see [audit capture](specs/audit-capture.md).
 
-The [distribution instructions](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/develop/docs/CROSS-REPO.md)
-cover export to `ppds-docs`. Building or merging a product change does not publish the site.
+Prepare future site builds and [distribution](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/develop/docs/CROSS-REPO.md)
+from this product directory. The standalone `ppds-docs` repository is frozen for retirement.
+Building or merging a product change does not publish the site.
 
 ## Source and license
 

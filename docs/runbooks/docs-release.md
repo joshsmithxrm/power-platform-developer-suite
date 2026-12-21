@@ -1,6 +1,14 @@
 # Docs Release Runbook
 
-Step-by-step for cutting a docs release — triggers the auto-generated reference update in ppds-docs.
+**Retirement hold.** The old site repository is frozen. The current unified
+tag workflow still attempts to open a pull request there. Do not push a
+unified tag or run a write-enabled docs release until the product repository
+owns publication. Use the [product preview and rollback checklist](../CROSS-REPO.md#distribution-and-rollback)
+for release preparation. A successful preview does not authorize deployment.
+
+## Historical procedure
+
+The steps below describe the previous cross-repository release for reference.
 
 Governing spec: [`specs/docs-generation.md`](../../specs/docs-generation.md). Generators and helpers: [`scripts/docs-gen/README.md`](../../scripts/docs-gen/README.md).
 
@@ -64,11 +72,6 @@ Expected steps (in order):
 
 ### 4. Review the ppds-docs PR
 
-- Follow the [distribution checklist](../CROSS-REPO.md#distribution-and-rollback).
-  The workflow only copies generated files. Compare the full site with the
-  reviewed product `website/` snapshot, reconcile removed pages and verify
-  reference provenance. Include authored changes in the same preview before
-  accepting the distribution PR. A merge to the site repository deploys it.
 
 - Docusaurus CI should have auto-built a preview — click through a handful of generated pages
 - Verify the summary baseline independently before relying on the PR body.

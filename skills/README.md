@@ -11,9 +11,12 @@ workflows and safety rules. The reference tables come directly from
 captured `ppds <command> --help` output.
 
 [Contribute changes](CONTRIBUTING.md) under `skills/` in the product
-repository. Install released skills from
-[joshsmithxrm/ppds-skills](https://github.com/joshsmithxrm/ppds-skills)
-using the commands below. The package contains Markdown and reference files.
+repository. The installation commands below cover **0.1.2** from
+[joshsmithxrm/ppds-skills](https://github.com/joshsmithxrm/ppds-skills),
+which is frozen for retirement. Future packages will come from the product repository.
+
+The package contains Markdown and reference files.
+
 How prompts and results are processed depends on the agent host you choose.
 
 ## The skills

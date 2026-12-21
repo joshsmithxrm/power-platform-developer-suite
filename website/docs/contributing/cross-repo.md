@@ -51,7 +51,6 @@ describes features people can install.
 
 <span id="out-of-scope-decided-not-done" className="anchor" />
 
-Start in the product repository. The [published site](https://joshsmithxrm.github.io/ppds-docs/)
-still uses `ppds-docs` for distribution. Maintainers handle
-[export and publication](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/develop/docs/CROSS-REPO.md)
-separately.
+Start in the product repository. Maintainers prepare [site releases](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/develop/docs/CROSS-REPO.md)
+from `website/`. The standalone `ppds-docs` repository is frozen for retirement.
+The [published site](https://joshsmithxrm.github.io/ppds-docs/) keeps its current address.
