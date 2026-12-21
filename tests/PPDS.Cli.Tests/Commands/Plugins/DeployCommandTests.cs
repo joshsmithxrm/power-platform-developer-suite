@@ -1913,7 +1913,11 @@ public class DeployCommandTests : IDisposable
 
         Assert.Equal(expectedCount, selected.Count);
         if (assemblySucceeded)
-            Assert.Equal((customApi, (Guid?)result.TargetIdentity!.AssemblyId), Assert.Single(selected));
+        {
+            var selection = Assert.Single(selected);
+            Assert.Equal(customApi, selection.Api);
+            Assert.Equal(result.TargetIdentity!.AssemblyId, selection.AssemblyId);
+        }
     }
 
     [Fact]

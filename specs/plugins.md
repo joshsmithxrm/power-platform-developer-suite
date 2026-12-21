@@ -997,9 +997,9 @@ nothing and fails with `Validation.InvalidValue` (exit 3). The message lists up 
 with each step's message, table and plugin type, or each image's parent step name and id, then how many
 others there are ("more than" when Dataverse reports more matches than the page read), so the user can retry
 with an id. The exception's `Context` carries `candidateIds` (the listed ids), `matchCount` and `moreMatches`;
-the MCP error result exposes it as `context`, while the CLI's JSON error envelope has no context field. An
-argument shaped like an id is always taken as an id. `ppds_plugins_get` applies the same rule. The daemon's step and image methods, the extension's Plugins panel and the TUI select
-by id only.
+the MCP error result exposes it as `context`, while the CLI's JSON error envelope has no context field.
+The CLI refuses damaged record ids before looking up a step or image. The daemon's step and image methods
+and the extension's Plugins panel select by id only.
 
 | ID | Criterion | Test | Status |
 |----|-----------|------|--------|
@@ -1014,8 +1014,8 @@ in `Context`, before any further read or write. This covers `get`, `download`, `
 for an assembly or type, the assembly of `register type` and of `custom-apis register --assembly`, the type
 of `register step`, `data-providers register` and `update`, and `custom-apis set-plugin`, and the daemon's
 `plugins/registerAssembly` and `customApis/setPlugin`. `register type`, `register step`,
-`custom-apis register --assembly` and `custom-apis set-plugin --plugin` also take an id. `custom-apis
-set-plugin --assembly` narrows the type lookup to types in that assembly, in the query itself. A Custom API
+`custom-apis register --assembly` and `custom-apis set-plugin --plugin` also take an exact record id and refuse damaged ids before lookup.
+`custom-apis set-plugin --assembly` narrows the type lookup to types in that assembly, in the query itself. A Custom API
 nested under an assembly in a `deploy` configuration looks up its type using the deployed assembly ID,
 including when another assembly has the same name. A root-level API searches every assembly and refuses an ambiguous type name.
 
@@ -1731,8 +1731,6 @@ public async Task Deploy_IdempotentOnSecondRun()
 - Plugin dependency graph visualization
 - Assembly signature validation before deployment
 - Plugin profiler integration (install/uninstall, start/stop per-step profiling)
-- TUI: inline step editing (filtering attributes, execution order) without separate dialog
-- TUI: direct navigation from step to its trace history (link to PluginTraceScreen with filter)
 
 ---
 

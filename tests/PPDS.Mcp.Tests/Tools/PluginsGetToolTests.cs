@@ -360,6 +360,32 @@ public sealed class PluginsGetToolTests
         result.Package!.Id.Should().Be(expectUnique ? SecondId : FirstId);
     }
 
+    [Theory]
+    [InlineData(true, "empty page 1")]
+    [InlineData(false, "previous paging cookie on page 2")]
+    public async Task GetPackageAsync_RefusesPagingWithoutProgress(bool emptyFirstPage, string reason)
+    {
+        var executor = new Mock<IQueryExecutor>(MockBehavior.Strict);
+        var page = new PPDS.Dataverse.Query.QueryResult
+        {
+            EntityLogicalName = "pluginpackage", Columns = [], Count = emptyFirstPage ? 0 : 1,
+            Records = emptyFirstPage ? [] : [PackageRecord(FirstId, "Demo", "a")],
+            MoreRecords = true, PagingCookie = "next"
+        };
+        executor.Setup(e => e.ExecuteFetchXmlAsync(It.IsAny<string>(), null, null, false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(page);
+        if (!emptyFirstPage)
+        {
+            executor.Setup(e => e.ExecuteFetchXmlAsync(It.IsAny<string>(), 2, "next", false, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(page);
+        }
+
+        Func<Task> act = () => PluginsGetTool.GetPackageAsync("Demo", executor.Object, CancellationToken.None);
+        var thrown = await act.Should().ThrowAsync<PpdsException>();
+        thrown.Which.ErrorCode.Should().Be(ErrorCodes.Query.ExecutionFailed);
+        thrown.Which.UserMessage.Should().Contain(reason);
+    }
+
     [Fact]
     public async Task GetPackageAsync_DisplayMatchesOnDifferentPagesAreAmbiguous()
     {

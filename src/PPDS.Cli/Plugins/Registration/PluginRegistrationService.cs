@@ -9,6 +9,7 @@ using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
 using PPDS.Auth.Credentials;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Progress;
 using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Plugins.Models;
@@ -799,7 +800,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             }
         };
 
-        var byId = Guid.TryParse(nameOrId, out var id);
+        var byId = RecordIdText.TryParse(nameOrId, out var id);
         if (byId)
         {
             query.Criteria.AddCondition(PluginType.Fields.PluginTypeId, ConditionOperator.Equal, id);

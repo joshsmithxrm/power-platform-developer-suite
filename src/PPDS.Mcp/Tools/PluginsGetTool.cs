@@ -158,9 +158,17 @@ public sealed class PluginsGetTool : McpToolBase
         var result = await queryExecutor.ExecuteFetchXmlAsync(fetchXml, null, null, false, cancellationToken).ConfigureAwait(false);
         var records = result.Records.ToList();
         var page = 1;
+        string? previousCookie = null;
         while (!isGuid && result.MoreRecords)
         {
-            result = await queryExecutor.ExecuteFetchXmlAsync(fetchXml, ++page, result.PagingCookie, false, cancellationToken).ConfigureAwait(false);
+            if (result.Records.Count == 0)
+                throw new PpdsException(ErrorCodes.Query.ExecutionFailed, $"Package lookup returned an empty page {page} with more records pending.");
+
+            if (!string.IsNullOrEmpty(result.PagingCookie) && result.PagingCookie == previousCookie)
+                throw new PpdsException(ErrorCodes.Query.ExecutionFailed, $"Package lookup returned the previous paging cookie on page {page}.");
+
+            previousCookie = result.PagingCookie;
+            result = await queryExecutor.ExecuteFetchXmlAsync(fetchXml, ++page, previousCookie, false, cancellationToken).ConfigureAwait(false);
             records.AddRange(result.Records);
         }
         var record = isGuid ? records.FirstOrDefault() : SelectSinglePackageMatch(records, nameOrId);

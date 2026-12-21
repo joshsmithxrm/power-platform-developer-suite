@@ -3,6 +3,7 @@ using Microsoft.PowerPlatform.Dataverse.Client;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Progress;
 using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Dataverse.Generated;
@@ -396,7 +397,7 @@ public sealed class CustomApiService : ICustomApiService
             // Resolve the plugin type by id, or by a name that matches exactly one type: within the named assembly
             // when one is given, so the assembly narrows the lookup instead of only checking the first match.
             // A name that still matches several types is refused (Validation.InvalidValue, GH #2018).
-            var byId = Guid.TryParse(pluginTypeName, out _);
+            var byId = RecordIdText.TryParse(pluginTypeName, out _);
             var pluginType = byId
                 ? await _pluginRegistrationService.GetPluginTypeByNameOrIdAsync(pluginTypeName, cancellationToken)
                 : await _pluginRegistrationService.GetPluginTypeByNameAsync(pluginTypeName, assemblyName, cancellationToken);

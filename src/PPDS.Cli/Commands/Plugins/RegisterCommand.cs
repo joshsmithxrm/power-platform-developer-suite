@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Plugins.Models;
 using PPDS.Cli.Plugins.Registration;
@@ -250,10 +251,10 @@ public static class RegisterCommand
 
     private static Command CreateTypeCommand()
     {
-        var assemblyArgument = new Argument<string>("assembly")
+        var assemblyArgument = RecordIdValues.IdOrName(new Argument<string>("assembly")
         {
             Description = "Assembly name or GUID containing the plugin type"
-        };
+        });
 
         var typenameOption = new Option<string>("--typename")
         {
@@ -323,7 +324,7 @@ public static class RegisterCommand
             }
 
             // Find the assembly by id, or by a name that matches exactly one assembly (GH #2018).
-            var assembly = Guid.TryParse(assemblyName, out var assemblyId)
+            var assembly = RecordIdText.TryParse(assemblyName, out var assemblyId)
                 ? await registrationService.GetAssemblyByIdAsync(assemblyId, cancellationToken)
                 : await registrationService.GetAssemblyByNameAsync(assemblyName, cancellationToken);
             if (assembly == null)
@@ -375,10 +376,10 @@ public static class RegisterCommand
 
     private static Command CreateStepCommand()
     {
-        var typeArgument = new Argument<string>("type")
+        var typeArgument = RecordIdValues.IdOrName(new Argument<string>("type")
         {
             Description = "Plugin type name (fully qualified) or GUID, or a service endpoint name or GUID for a serviceEndpoint handler"
-        };
+        });
 
         var messageOption = new Option<string>("--message")
         {
@@ -540,7 +541,7 @@ public static class RegisterCommand
                 Console.Error.WriteLine($"Registering step: {stepName}");
             }
 
-            var isId = Guid.TryParse(typeName, out var id);
+            var isId = RecordIdText.TryParse(typeName, out var id);
             Guid? handlerId;
             string? handlerName;
             if (isEndpoint)
@@ -657,10 +658,10 @@ public static class RegisterCommand
 
     private static Command CreateImageCommand()
     {
-        var stepArgument = new Argument<string>("step")
+        var stepArgument = RecordIdValues.IdOrName(new Argument<string>("step")
         {
             Description = "Step name or GUID to attach the image to"
-        };
+        });
 
         var nameOption = new Option<string>("--name")
         {

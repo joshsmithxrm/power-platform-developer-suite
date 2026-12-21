@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Plugins.Registration;
 using PPDS.Cli.Services;
@@ -27,11 +28,11 @@ public static class RegisterCommand
             Required = true
         };
 
-        var assemblyOption = new Option<string>("--assembly")
+        var assemblyOption = RecordIdValues.IdOrName(new Option<string>("--assembly")
         {
             Description = "Plugin assembly name or GUID",
             Required = true
-        };
+        });
 
         var displayNameOption = new Option<string?>("--display-name")
         {
@@ -165,7 +166,7 @@ public static class RegisterCommand
             }
 
             // Resolve plugin type via assembly: by id, or by a name that matches exactly one assembly (GH #2018).
-            var assemblyInfo = Guid.TryParse(assemblyName, out var assemblyId)
+            var assemblyInfo = RecordIdText.TryParse(assemblyName, out var assemblyId)
                 ? await registrationService.GetAssemblyByIdAsync(assemblyId, cancellationToken)
                 : await registrationService.GetAssemblyByNameAsync(assemblyName, cancellationToken);
             if (assemblyInfo == null)

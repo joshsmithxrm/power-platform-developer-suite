@@ -1,86 +1,50 @@
 ---
-title: Consumption Patterns
 sidebar_position: 5
-description: When to use the library vs the CLI for PPDS functionality
+title: How PPDS fits together
+description: Follow a request from your editor, terminal, AI agent, or C# application to Microsoft Dataverse.
 ---
 
-# PPDS Consumption Patterns
+import useBaseUrl from '@docusaurus/useBaseUrl';
 
-When to use the NuGet libraries vs the CLI for PPDS functionality.
+# How PPDS fits together
 
-## Architecture Layers
+PPDS gives developers and AI agents tools to inspect and change Dataverse. Start where you work. A developer can investigate in a notebook, give an agent the same environment to inspect, and check its findings with a separate read.
 
-The PPDS ecosystem provides functionality at two layers:
+## Architecture {#architecture-layers}
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│  CLI (ppds dotnet tool)                                     │
-│  └── invokes library APIs                                   │
-├─────────────────────────────────────────────────────────────┤
-│  Libraries (NuGet packages)                                 │
-│  ├── PPDS.Migration                                         │
-│  ├── PPDS.Dataverse                                         │
-│  ├── PPDS.Auth                                              │
-│  └── PPDS.Plugins                                           │
-└─────────────────────────────────────────────────────────────┘
-```
+<img className="architecture-flow" src={useBaseUrl('/img/ppds-architecture.png')} width="1672" height="786" alt="Paths from VS Code, terminals, agents, and .NET applications to Dataverse. Each path is described below." />
 
-## When to Use Each Layer
+<a href={useBaseUrl('/img/ppds-architecture.png')}>Open the full-size diagram</a>
 
-### Library (NuGet Package Reference)
+## Choose how to connect {#when-to-use-each-layer}
 
-**Use when:**
-- Building a custom C# application
-- Need programmatic control over operations
-- Want to extend or customize behavior
-- Composing with other .NET code
-- Writing a reference implementation
+### From your editor or terminal {#cli-tool-dotnet-tool-install}
 
-**Example:**
+**PPDS for VS Code** sends requests to its bundled daemon over a local RPC connection. **PPDS CLI** exposes operations to a terminal, script, or CI job. The application services resolve the identity and environment and check the scope and protection for the operation. Record queries use FetchXML or native read-only SQL. Metadata Browser uses Dataverse SDK metadata requests to inspect tables and columns. Changes go through the Dataverse SDK or Web API.
 
-```csharp
-// Custom migration app with business logic
-services.AddDataverseMigration();
-var exporter = provider.GetRequiredService<IExporter>();
-await exporter.ExportAsync(schemaPath, outputPath, options);
-// Custom post-processing, integration with other systems
-```
+[Run a query from either tool](../getting-started/first-query.md)
 
-**Lifecycle:** Direct PackageReference. You're coupled to library API. Update code when API changes.
+### From an AI agent
 
-### CLI Tool (dotnet tool install)
+**PPDS Skills** teach an agent how to approach a task. The agent can run PPDS CLI commands or call the tools exposed by **PPDS MCP**. Skills provide instructions. CLI and MCP perform operations. Check the acting identity and target environment before delegating a change. Afterward, read the affected state independently to verify the result.
 
-**Use when:**
-- Running operations without writing code
-- Need a stable, versioned interface
-- Working in a shell (bash, cmd, pwsh)
-- Want self-documenting commands (`--help`)
-- Learning how to use the library (CLI as reference implementation)
+[Set up PPDS Skills](../getting-started/ai-agent-skills.md) · [Explore MCP tools](../reference/mcp/index.md)
 
-**Example:**
+### From a .NET app or Azure Function {#library-nuget-package-reference}
 
-```bash
-dotnet tool install -g PPDS.Cli
-ppds --help
-ppds auth --help
-ppds data export --help
-```
+Use the **PPDS .NET SDK** directly for connection pooling and bulk operations. Add migration and mapping when you need them. Your application owns authorization and verification for calls it makes directly.
 
-Use `ppds data --help` to list migration commands. Add `--help` to a specific command to see its required inputs and options.
+[Choose a .NET library](../reference/libraries/index.md)
 
-**Lifecycle:** Install a tool version. CLI maintains backwards-compatible flags. Library can change internally.
+## Choose a starting point {#decision-matrix}
 
-## Decision Matrix
+| If you want to… | Start here |
+| --- | --- |
+| Explore records and save a repeatable investigation | [VS Code notebook](../getting-started/first-query.md#in-vs-code) |
+| Run the same operation in a shell or pipeline | [PPDS CLI](../reference/cli/index.md) |
+| Give an agent access to specific Dataverse operations | [PPDS MCP](../reference/mcp/index.md) |
+| Embed Dataverse operations in C# | [PPDS .NET SDK](../reference/libraries/index.md) |
 
-| Scenario | Consume | Why |
-|----------|---------|-----|
-| Build custom C# migration app | Library | Full control, in-process, can extend |
-| Learn how to use the library | Read CLI source | CLI is the reference implementation |
-| Run migrations from terminal | CLI | Simple, self-documenting |
-| Quick one-off migration | CLI | No code needed |
-| Embed migrations in larger C# system | Library | Compose with other logic |
-| Automate in CI/CD | CLI | Install the tool, invoke commands |
+## Check compatibility {#version-coordination}
 
-## Version Coordination
-
-The CLI depends on the libraries via `PackageReference` in its csproj. Breaking changes flow upward: library breaks → CLI updates.
+Use the [release notes](../reference/releases/maintenance-2026-10.md) for historical package combinations and the [installation guide](../getting-started/installation.md) for the package feeds.

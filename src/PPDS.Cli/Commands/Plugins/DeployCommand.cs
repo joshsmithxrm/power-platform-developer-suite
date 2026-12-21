@@ -202,7 +202,12 @@ public static class DeployCommand
             // Root-level APIs can intentionally target an already registered type. APIs nested
             // under an assembly are owned by that deployment and must not bind to a stale
             // Dataverse type when the corresponding preflight or deployment failed.
-            var allCustomApis = (config.CustomApis ?? []).Select(api => (Api: api, AssemblyId: (Guid?)null)).ToList();
+            var allCustomApis = new List<(CustomApiConfig Api, Guid? AssemblyId)>();
+            foreach (var api in config.CustomApis ?? [])
+            {
+                allCustomApis.Add((api, null));
+            }
+
             allCustomApis.AddRange(SelectAssemblyCustomApisForDeployment(config.Assemblies, results));
 
             // Deploy custom APIs

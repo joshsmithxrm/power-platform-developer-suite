@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Plugins.Registration;
 
@@ -25,10 +26,10 @@ public static class DownloadCommand
 
     private static Command CreateAssemblySubcommand()
     {
-        var nameArgument = new Argument<string>("name-or-id")
+        var nameArgument = RecordIdValues.IdOrName(new Argument<string>("name-or-id")
         {
             Description = "Assembly name or GUID"
-        };
+        });
 
         var outputOption = new Option<string>("--output", "-o")
         {
@@ -69,10 +70,10 @@ public static class DownloadCommand
 
     private static Command CreatePackageSubcommand()
     {
-        var nameArgument = new Argument<string>("name-or-id")
+        var nameArgument = RecordIdValues.IdOrName(new Argument<string>("name-or-id")
         {
             Description = "Package name, unique name, or GUID"
-        };
+        });
 
         var outputOption = new Option<string>("--output", "-o")
         {

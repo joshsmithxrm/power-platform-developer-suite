@@ -27,25 +27,9 @@ Service endpoints enable event-driven integration by delivering Dataverse pipeli
 ## Architecture
 
 ```
-┌──────────────────┐     ┌──────────────────┐     ┌──────────────────┐
-│   CLI Commands   │     │  Extension Panel  │     │    TUI Screen    │
-│  service-endpts  │     │  (PluginsPanel)   │     │ (PluginReg...)   │
-└────────┬─────────┘     └────────┬──────────┘     └────────┬─────────┘
-         │                        │                         │
-         │              ┌─────────▼──────────┐              │
-         └─────────────▶│   RPC Endpoints    │◀─────────────┘
-                        │ serviceEndpoints/* │
-                        └─────────┬──────────┘
-                                  │
-                        ┌─────────▼──────────┐
-                        │ IServiceEndpoint   │
-                        │     Service        │
-                        └─────────┬──────────┘
-                                  │
-                        ┌─────────▼──────────┐
-                        │     Dataverse      │
-                        │  serviceendpoint   │
-                        └────────────────────┘
+ppds service-endpoints --------------------+
+                                           |
+Plugins panel --> serviceEndpoints/* RPC --+--> IServiceEndpointService --> Dataverse (serviceendpoint)
 ```
 
 Service endpoints share the Plugins panel container defined in [plugins.md](./plugins.md). The service layer is `IServiceEndpointService` (new, follows the Application Services pattern). CLI commands live under `ppds service-endpoints`. RPC endpoints use the `serviceEndpoints/` namespace.
