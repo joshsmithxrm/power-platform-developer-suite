@@ -333,25 +333,6 @@ namespace PPDS.Migration.Formats
                 var schemaField = entitySchema?.Fields.FirstOrDefault(f =>
                     f.LogicalName.Equals(fieldName, StringComparison.OrdinalIgnoreCase));
 
-                // A supplied required lookup must reach first-write validation as a reference.
-                // Omitted fields and empty values are still legal in partial updates.
-                if (schemaField is { IsRequired: true, IsLookup: true } &&
-                    !schemaField.Type.Equals("partylist", StringComparison.OrdinalIgnoreCase) &&
-                    (fieldValue.Length != 0 || fieldElement.Value.Length != 0 ||
-                     !string.IsNullOrEmpty(fieldElement.Attribute("id")?.Value)))
-                {
-                    var reference = ParseEntityReference(fieldElement);
-                    if (reference == null || reference.Id == Guid.Empty || string.IsNullOrWhiteSpace(reference.LogicalName))
-                    {
-                        throw new InvalidDataException(
-                            $"Invalid required lookup '{entityName}.{fieldName}' in record {rowNumber} of data.xml. " +
-                            "Supply a nonempty reference ID and lookupentity, or re-export the archive.");
-                    }
-
-                    entity[fieldName] = reference;
-                    continue;
-                }
-
                 var parsedValue = ParseFieldValue(fieldValue, fieldType ?? schemaField?.Type, fieldElement);
                 if (parsedValue != null)
                 {

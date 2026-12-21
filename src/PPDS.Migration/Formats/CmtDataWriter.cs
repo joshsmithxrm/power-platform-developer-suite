@@ -360,10 +360,6 @@ namespace PPDS.Migration.Formats
                     {
                         await writer.WriteAttributeStringAsync(null, "primaryKey", null, "true").ConfigureAwait(false);
                     }
-                    if (field.IsRequired)
-                    {
-                        await writer.WriteAttributeStringAsync(null, "isrequired", null, "true").ConfigureAwait(false);
-                    }
                     if (!string.IsNullOrEmpty(field.LookupEntity))
                     {
                         await writer.WriteAttributeStringAsync(null, "lookupType", null, field.LookupEntity).ConfigureAwait(false);

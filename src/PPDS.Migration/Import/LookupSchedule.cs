@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -8,30 +7,43 @@ using PPDS.Migration.Models;
 
 namespace PPDS.Migration.Import;
 
-/// <summary>Plan from concrete rows before dispatch. Membership can justify waiting, never writing.</summary>
+/// <summary>
+/// Decides from the records themselves, before anything is written, which lookup values wait for the deferred
+/// phase: only those naming a record this import writes later. Refuses data that no order can write because
+/// Dataverse requires the lookup when it creates the record.
+/// </summary>
 internal sealed class LookupSchedule
 {
     private readonly Dictionary<string, int> _order = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, HashSet<Guid>> _rows = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, HashSet<string>> _required = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> _schemaless = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<(Row, string Field), byte> _firstWrite = new();
     private readonly Dictionary<string, Dictionary<Guid, int>> _levels = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// The schema with each lookup marked required only if the target enforces it, or null when nothing changes.
+    /// The archive's flag also covers business-required columns, which Dataverse does not enforce on SDK writes.
+    /// It stands only for columns the target metadata does not describe.
+    /// </summary>
     internal static MigrationSchema? ApplyTargetRequirements(MigrationSchema schema, FieldMetadataCollection metadata)
     {
-        bool Added(EntitySchema table, FieldSchema field) => field.IsLookup && !field.IsRequired &&
-            metadata.TryGetFieldValidity(table.LogicalName, field.LogicalName, out var info) && info.IsRequired;
-        if (!schema.Entities.Any(t => t.Fields.Any(f => Added(t, f)))) return null;
+        bool Differs(EntitySchema table, FieldSchema field) => field.IsLookup &&
+            metadata.TryGetFieldValidity(table.LogicalName, field.LogicalName, out var info) &&
+            info.IsSystemRequired != field.IsRequired;
+        if (!schema.Entities.Any(t => t.Fields.Any(f => Differs(t, f)))) return null;
         return new MigrationSchema
         {
             Version = schema.Version, GeneratedAt = schema.GeneratedAt,
             Entities = schema.Entities.Select(t => t.WithFields(t.Fields
-                .Select(f => Added(t, f) ? f.AsRequired() : f).ToArray())).ToArray()
+                .Select(f => Differs(t, f) ? f.WithRequired(!f.IsRequired) : f).ToArray())).ToArray()
         };
     }
 
-    internal LookupSchedule(ImportContext context, CancellationToken token)
+    /// <param name="context">The import, with its plan, data and target metadata.</param>
+    /// <param name="sentAsMapped">True for a reference that user mapping resolves, so it waits for no record.</param>
+    /// <param name="notSent">True for a column the import options remove from every write.</param>
+    /// <param name="token">Cancels the scan.</param>
+    internal LookupSchedule(ImportContext context, Func<EntityReference, bool> sentAsMapped,
+        Func<string, bool> notSent, CancellationToken token)
     {
         var data = context.Data;
         for (var position = 0; position < context.Plan.Tiers.Count; position++)
@@ -41,47 +53,41 @@ internal sealed class LookupSchedule
         foreach (var table in data.Schema.Entities)
         {
             var name = table.LogicalName;
-            if (table.ImportMode == ImportMode.Skip || !_order.ContainsKey(name))
+            if (table.ImportMode == ImportMode.Skip || !_order.ContainsKey(name) ||
+                !data.EntityData.TryGetValue(name, out var records))
                 continue;
-            var required = table.Fields.Where(f => f.IsRequired).Select(f => f.LogicalName)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            foreach (var field in context.TargetFieldMetadata.GetFieldsForEntity(name))
-                if (field.Value.IsRequired) required.Add(field.Key);
-            _required[name] = required;
-            if (table.Fields.Count == 0) _schemaless.Add(name);
-        }
-
-        if (context.Plan.DeferredFieldCount == 0 && !_required.Values.Any(fields => fields.Count != 0))
-            return;
-        foreach (var table in _required.Keys)
-        {
-            var ids = _rows[table] = new HashSet<Guid>();
-            foreach (var row in data.EntityData[table])
+            var ids = _rows[name] = new HashSet<Guid>();
+            foreach (var row in records)
             {
                 token.ThrowIfCancellationRequested();
                 ids.Add(row.Id);
             }
+
+            // An update leaves the required value the record already has, so only a write that can create needs it.
+            if ((table.ImportMode ?? context.Options.Mode) == ImportMode.Update) continue;
+            var required = context.TargetFieldMetadata.GetFieldsForEntity(name)
+                .Where(field => field.Value.IsSystemRequired && field.Value.IsValidForCreate && !notSent(field.Key))
+                .Select(field => field.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (required.Count > 0) _required[name] = required;
         }
 
-        // Reject only concrete cycles of required links. A polymorphic lookup might instead
-        // name a different table, or a row outside this import. No recursive stack on long chains.
+        // Look at the records, not the columns: a polymorphic lookup might name another table, or a record
+        // outside this import. No recursion, so a long chain cannot exhaust the stack.
         var dependents = new Dictionary<Row, List<Row>>();
         var remaining = new Dictionary<Row, int>();
-        var invalidOrder = false;
+        string? writtenTooLate = null;
         foreach (var (table, fields) in _required)
         {
-            if (fields.Count == 0) continue;
             foreach (var row in data.EntityData[table])
             {
                 token.ThrowIfCancellationRequested();
-                foreach (var (field, value) in row.Attributes)
+                foreach (var (field, parent) in RequiredLinks(row, fields))
                 {
-                    if (value is not EntityReference parent || !fields.Contains(field) ||
-                        !IsScheduled(parent)) continue;
+                    if (sentAsMapped(parent)) continue;
                     var from = new Row(table.ToLowerInvariant(), row.Id);
                     var to = new Row(parent.LogicalName.ToLowerInvariant(), parent.Id);
                     if (from.Table != to.Table && _order[to.Table] >= _order[from.Table])
-                        invalidOrder = true;
+                        writtenTooLate ??= $"{table}.{field} is required by the target, but the {to.Table} records it names are not written before {table}.";
                     if (!dependents.TryGetValue(to, out var children))
                         dependents[to] = children = new List<Row>();
                     children.Add(from);
@@ -95,57 +101,59 @@ internal sealed class LookupSchedule
         {
             token.ThrowIfCancellationRequested();
             remaining.Remove(current);
-            if (dependents.TryGetValue(current, out var children))
-                foreach (var child in children)
+            if (!dependents.TryGetValue(current, out var children)) continue;
+            foreach (var child in children)
+            {
+                if (child.Table == current.Table)
                 {
-                    if (child.Table == current.Table)
-                    {
-                        if (!_levels.TryGetValue(child.Table, out var levels))
-                            _levels[child.Table] = levels = new Dictionary<Guid, int>();
-                        levels[child.Id] = Math.Max(levels.GetValueOrDefault(child.Id), levels.GetValueOrDefault(current.Id) + 1);
-                    }
-                    if (--remaining[child] == 0) ready.Enqueue(child);
+                    if (!_levels.TryGetValue(child.Table, out var levels))
+                        _levels[child.Table] = levels = new Dictionary<Guid, int>();
+                    levels[child.Id] = Math.Max(levels.GetValueOrDefault(child.Id), levels.GetValueOrDefault(current.Id) + 1);
                 }
+                if (--remaining[child] == 0) ready.Enqueue(child);
+            }
         }
         if (remaining.Count > 0)
             throw new ImportRefusedException("RequiredLookupCycle",
-                $"A required lookup cycle involving {DescribeCycle(data, remaining, token)} prevents a safe first write. " +
-                "Resolve the references before importing.");
-        if (invalidOrder)
+                $"Records refer to each other in a cycle through {DescribeCycle(data, remaining, sentAsMapped)}, which the target requires. " +
+                "No order can write them. Nothing was written. Change one of the references in the data, then import again.");
+        if (writtenTooLate != null)
             throw new ImportRefusedException("RequiredLookupOrder",
-                "The plan must schedule each required parent table before its dependent table.");
+                writtenTooLate + " Nothing was written. Change the references in the data, or in the SDK supply a plan that writes the referenced table first.");
         foreach (var table in _levels.Keys)
             if (data.EntityData[table].Count != _rows[table].Count)
                 throw new ImportRefusedException("AmbiguousRequiredParent",
-                    $"Duplicate {table} IDs make required parent order ambiguous.");
+                    $"Table {table} has records that must be written after other {table} records, and some of its IDs occur more than once, so their order is ambiguous. Nothing was written.");
     }
 
-    // Only on refusal, trace one actual cycle. Rows waiting on it can also remain in the queue.
-    private string DescribeCycle(MigrationData data, Dictionary<Row, int> remaining, CancellationToken token)
+    private IEnumerable<(string Field, EntityReference Parent)> RequiredLinks(Entity row, HashSet<string> fields)
+    {
+        foreach (var field in fields)
+            if (row.Attributes.TryGetValue(field, out var value) && value is EntityReference parent && IsScheduled(parent))
+                yield return (field, parent);
+    }
+
+    // Only on refusal, trace one actual cycle. Records waiting on it can also remain in the queue.
+    private string DescribeCycle(MigrationData data, Dictionary<Row, int> remaining, Func<EntityReference, bool> sentAsMapped)
     {
         var links = new Dictionary<Row, (Row Parent, string Field)>();
         foreach (var (table, required) in _required)
         {
-            if (required.Count == 0) continue;
             foreach (var row in data.EntityData[table])
             {
-                token.ThrowIfCancellationRequested();
                 var source = new Row(table.ToLowerInvariant(), row.Id);
                 if (!remaining.ContainsKey(source)) continue;
-                foreach (var (field, value) in row.Attributes)
+                foreach (var (field, lookup) in RequiredLinks(row, required))
                 {
-                    if (value is not EntityReference lookup || !required.Contains(field)) continue;
                     var parent = new Row(lookup.LogicalName.ToLowerInvariant(), lookup.Id);
-                    if (remaining.ContainsKey(parent))
-                    {
-                        links.TryAdd(source, (parent, $"{table}.{field}"));
-                        break;
-                    }
+                    if (sentAsMapped(lookup) || !remaining.ContainsKey(parent)) continue;
+                    links.TryAdd(source, (parent, $"{table}.{field}"));
+                    break;
                 }
             }
         }
 
-        // Every remaining row has a remaining parent. Discard the path leading to the first repeat.
+        // Every remaining record has a remaining parent. Discard the path leading to the first repeat.
         var current = remaining.Keys.First();
         var seen = new Dictionary<Row, int>();
         var fields = new List<string>();
@@ -158,11 +166,15 @@ internal sealed class LookupSchedule
         return string.Join(", ", fields.Skip(seen[current]).Distinct(StringComparer.OrdinalIgnoreCase));
     }
 
-    internal IEnumerable<IReadOnlyList<Entity>>? OrderedGroups(string table, IReadOnlyList<Entity> records)
+    /// <summary>
+    /// The table's records in the order they must be written when a required lookup names a record of the same
+    /// table, one group per parent level, or null when they can be written together.
+    /// </summary>
+    internal IReadOnlyList<IReadOnlyList<Entity>>? OrderedGroups(string table, IReadOnlyList<Entity> records)
     {
         if (!_levels.TryGetValue(table, out var levels)) return null;
         return records.GroupBy(row => levels.GetValueOrDefault(row.Id))
-            .OrderBy(group => group.Key).Select(group => (IReadOnlyList<Entity>)group.ToArray());
+            .OrderBy(group => group.Key).Select(group => (IReadOnlyList<Entity>)group.ToArray()).ToArray();
     }
 
     private readonly record struct Row(string Table, Guid Id);
@@ -170,26 +182,15 @@ internal sealed class LookupSchedule
     private bool IsScheduled(EntityReference target) =>
         _rows.TryGetValue(target.LogicalName, out var ids) && ids.Contains(target.Id);
 
+    /// <summary>True when Dataverse needs this lookup in the write that creates the record.</summary>
     internal bool IsRequired(string table, string field) =>
         _required.TryGetValue(table, out var fields) && fields.Contains(field);
 
-    internal bool Defer(ImportContext context, Entity row, string field, EntityReference target)
-    {
-        var table = row.LogicalName;
-        if (!IsRequired(table, field))
-        {
-            if (IsScheduled(target) && _order[target.LogicalName] >= _order[table]) return true;
-            // A caller can explicitly schedule a second phase without supplying a field schema.
-            // Retain that contract for unresolved references. The second phase still requires proof.
-            if (_schemaless.Contains(table) && !context.TryGetReferenceId(target.LogicalName, target.Id, out _))
-                return true;
-        }
-
-        // Record the routing choice at dispatch. Rechecking after later writes could change the answer.
-        _firstWrite.TryAdd((new Row(table.ToLowerInvariant(), row.Id), field.ToLowerInvariant()), 0);
-        return false;
-    }
-
-    internal bool HandledFirst(string table, Guid id, string field) =>
-        _firstWrite.ContainsKey((new Row(table.ToLowerInvariant(), id), field.ToLowerInvariant()));
+    /// <summary>
+    /// True when a value in a deferred column waits: it names a record this import writes later, or in the same
+    /// table. Every other value belongs to the first write. The answer never changes during an import.
+    /// </summary>
+    internal bool Defers(string table, string field, EntityReference target) =>
+        !IsRequired(table, field) && IsScheduled(target) &&
+        _order.TryGetValue(table, out var own) && _order[target.LogicalName] >= own;
 }

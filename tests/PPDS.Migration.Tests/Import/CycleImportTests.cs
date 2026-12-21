@@ -30,7 +30,10 @@ public class CycleImportTests
     private readonly ITestOutputHelper _output;
     private bool _skipUnresolved;
     private readonly Dictionary<string, Dictionary<string, FieldValidity>> _targetFields = new();
-    private bool _writable = true;
+    private bool _continueOnError = true;
+    private bool _useBulkApis = true;
+    private UserMappingCollection? _userMappings;
+    private readonly Mock<IProgressReporter> _progress = new();
 
     public CycleImportTests(ITestOutputHelper output) => _output = output;
 
@@ -113,11 +116,9 @@ public class CycleImportTests
     [Theory]
     [InlineData(ImportMode.Upsert)]
     [InlineData(ImportMode.Create)]
-    public async Task Import_VerifiedExternalTarget_IsMappedInTheFirstWrite(ImportMode mode)
+    public async Task Import_DeferredColumnNamingARecordOutsideTheData_IsSetInTheFirstWriteOnly(ImportMode mode)
     {
-        // A polymorphic column can be deferred for records in the file. A verified external
-        // reference must use its mapped target in the first write, even if the source ID differs.
-        var verified = Guid.NewGuid();
+        // One deferred column, two kinds of value: only the one naming a record of this import waits.
         var ax = Guid.NewGuid();
         var c1 = Guid.NewGuid();
         var c2 = Guid.NewGuid();
@@ -128,19 +129,15 @@ public class CycleImportTests
         };
         var schema = CyclePlanTests.Schema(
             CyclePlanTests.Table("contact", ("parentcustomerid", "customer", "account|contact")));
-        var target = new SimulatedTarget(schema, ("account", verified));
-        var expectedLookups = SourceLookups(contacts);
-        expectedLookups[$"contact:{c1}.parentcustomerid"] = verified;
+        var target = new SimulatedTarget(schema, ("account", ax));
 
-        var result = await RunImportAsync(schema, target, mode, null,
-            new IRecordFilter[] { new ExternalProof("account", ax, verified) }, contacts);
-
-        target.FirstWriteLookups("contact", c1)["parentcustomerid"].Should().Be(verified);
+        var result = await RunImportAsync(schema, target, mode, contacts);
 
         _output.WriteLine(target.Report(result));
-        target.FirstWriteLookups("contact", c1).Should().ContainKey("parentcustomerid", target.Report(result));
+        target.FirstWriteLookups("contact", c1)["parentcustomerid"].Should().Be(ax);
         target.FirstWriteLookups("contact", c2).Should().NotContainKey("parentcustomerid", target.Report(result));
-        AssertCleanImport(target, result, expectedLookups, recordCount: 2);
+        target.DeferredUpdates().Should().Equal(c2);
+        AssertCleanImport(target, result, SourceLookups(contacts), recordCount: 2);
     }
 
     [Theory]
@@ -168,8 +165,7 @@ public class CycleImportTests
         var target = new SimulatedTarget(schema, ("account", ax));
         var expectedLookups = SourceLookups(accounts.Concat(contacts));
 
-        var result = await RunImportAsync(schema, target, mode, null,
-            new IRecordFilter[] { new ExternalProof("account", ax, ax) }, accounts, contacts);
+        var result = await RunImportAsync(schema, target, mode, accounts, contacts);
 
         _output.WriteLine(target.Report(result));
         target.FirstWriteLookups("contact", c3).Should().ContainKey("parentcustomerid", target.Report(result));
@@ -212,9 +208,8 @@ public class CycleImportTests
     [Theory]
     [InlineData(ImportMode.Upsert)]
     [InlineData(ImportMode.Create)]
-    public async Task Import_SkippedTable_ExistingIdIsNotPermissionToLink(ImportMode mode)
+    public async Task Import_DeferredColumnNamingARecordInASkippedTable_IsSetInTheFirstWriteOnly(ImportMode mode)
     {
-        _skipUnresolved = true;
         var a1 = Guid.NewGuid();
         var c1 = Guid.NewGuid();
         var c2 = Guid.NewGuid();
@@ -230,20 +225,14 @@ public class CycleImportTests
             account,
             CyclePlanTests.Table("contact", ("parentcustomerid", "customer", "account|contact")));
         var target = new SimulatedTarget(schema, ("account", a1));
-        var expectedLookups = SourceLookups(contacts);
 
         var result = await RunImportAsync(schema, target, mode, accounts, contacts);
 
         _output.WriteLine(target.Report(result));
         target.FirstWritesPerRecord("account").Should().BeEmpty("account is skipped");
-        target.FirstWriteLookups("contact", c1).Should().NotContainKey("parentcustomerid");
-        target.FirstWriteLookups("contact", c2).Should().NotContainKey("parentcustomerid");
-        expectedLookups.Remove($"contact:{c1}.parentcustomerid");
-        target.FinalLookups().Should().BeEquivalentTo(expectedLookups);
-        target.Rejections.Should().BeEmpty();
-        result.Success.Should().BeTrue(target.Report(result));
-        result.RecordsImported.Should().Be(2);
-        result.Warnings.Should().ContainSingle(w => w.Code == ImportWarningCodes.UnresolvedLookupSkipped);
+        target.FirstWriteLookups("contact", c1)["parentcustomerid"].Should().Be(a1);
+        target.DeferredUpdates().Should().Equal(c2);
+        AssertCleanImport(target, result, SourceLookups(contacts), recordCount: 2);
     }
 
     [Fact]
@@ -268,8 +257,7 @@ public class CycleImportTests
         var target = new SimulatedTarget(schema, ("account", ax));
         var expectedLookups = SourceLookups(accounts);
 
-        var result = await RunImportAsync(schema, target, ImportMode.Create, plan,
-            new IRecordFilter[] { new ExternalProof("account", ax, ax) }, accounts);
+        var result = await RunImportAsync(schema, target, ImportMode.Create, plan, Array.Empty<IRecordFilter>(), accounts);
 
         _output.WriteLine(target.Report(result));
         target.FirstWriteLookups("account", a2).Should().NotContainKey("parentaccountid", target.Report(result));
@@ -277,12 +265,13 @@ public class CycleImportTests
         AssertCleanImport(target, result, expectedLookups, recordCount: 3);
     }
 
-    [Fact]
-    public async Task Import_LookupToARecordDroppedByARecordFilter_IsHeldBack()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Import_LookupToARecordDroppedByARecordFilter_IsSentAndDataverseDecides(bool existsInTarget)
     {
-        // A record filter decides when its own table is processed, which for a held-back value is later (or the
-        // same table's pass), so the import does not know before the first write that the record will not be
-        // written. The value is held back; the deferred phase then finds the record unwritten (rule 3).
+        // A record filter decides when its own table is processed, so the value is held back. The record is then
+        // one this import does not write, like the SYSTEM user, and a lookup to it is sent like any other.
         var c1 = Guid.NewGuid();
         var c2 = Guid.NewGuid();
         var contacts = new List<Entity>
@@ -292,7 +281,7 @@ public class CycleImportTests
         };
         var schema = CyclePlanTests.Schema(
             CyclePlanTests.Table("contact", ("parentcustomerid", "customer", "account|contact")));
-        var target = new SimulatedTarget(schema);
+        var target = existsInTarget ? new SimulatedTarget(schema, ("contact", c1)) : new SimulatedTarget(schema);
 
         var result = await RunImportAsync(
             schema, target, ImportMode.Create, plan: null, new IRecordFilter[] { new DropRecordFilter("contact", c1) }, contacts);
@@ -300,11 +289,40 @@ public class CycleImportTests
         _output.WriteLine(target.Report(result));
         target.FirstWritesPerRecord("contact").Keys.Should().Equal(c2);
         target.FirstWriteLookups("contact", c2).Should().NotContainKey("parentcustomerid", target.Report(result));
-        target.Rejections.Should().BeEmpty();
+        target.DeferredUpdates().Should().Equal(c2);
+        result.UnresolvedLookupFailures.Should().Be(existsInTarget ? 0 : 1);
+        if (existsInTarget)
+        {
+            AssertCleanImport(target, result, SourceLookups(contacts), recordCount: 1);
+            return;
+        }
+
+        target.Rejections.Should().ContainSingle();
+        target.FinalLookups().Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Import_HeldBackLookupWhoseRecordThenFailed_IsUnresolved(bool skipUnresolved)
+    {
+        // The contact already exists, so Create rejects it. That it exists does not make the lookup resolved.
+        _skipUnresolved = skipUnresolved;
+        var schema = CyclePlanTests.SchemaNamed("two-table cycle");
+        var a = Guid.NewGuid();
+        var c1 = Guid.NewGuid();
+        var target = new SimulatedTarget(schema, ("contact", c1));
+        var accounts = new List<Entity> { Record("account", a, "A", ("primarycontactid", "contact", c1)) };
+        var contacts = new List<Entity> { Record("contact", c1, "C") };
+
+        var result = await RunImportAsync(schema, target, ImportMode.Create, accounts, contacts);
+
+        target.FirstWritesPerRecord("account")[a].Should().Be(1);
+        target.DeferredUpdates().Should().BeEmpty();
         target.FinalLookups().Should().BeEmpty();
         result.Success.Should().BeFalse();
-        result.UnresolvedLookupFailures.Should().Be(1);
-        result.Errors.Should().ContainSingle(e => e.RecordId == c2 && e.Message.Contains("parentcustomerid"));
+        result.UnresolvedLookupsSkipped.Should().Be(skipUnresolved ? 1 : 0);
+        result.UnresolvedLookupFailures.Should().Be(skipUnresolved ? 0 : 1);
     }
 
     private static void AssertCleanImport(
@@ -326,7 +344,12 @@ public class CycleImportTests
     /// <param name="plan">When set, imported through the public overload that takes a caller's plan.</param>
     private async Task<ImportResult> RunImportAsync(
         MigrationSchema schema, SimulatedTarget target, ImportMode mode, ExecutionPlan? plan,
-        IRecordFilter[] filters, params List<Entity>[] records)
+        IRecordFilter[] filters, params List<Entity>[] records) =>
+        await RunImportAsync(schema, target, mode, plan, filters, CancellationToken.None, records);
+
+    private async Task<ImportResult> RunImportAsync(
+        MigrationSchema schema, SimulatedTarget target, ImportMode mode, ExecutionPlan? plan,
+        IRecordFilter[] filters, CancellationToken cancellationToken, params List<Entity>[] records)
     {
         var data = new MigrationData
         {
@@ -354,7 +377,7 @@ public class CycleImportTests
             .Setup(v => v.ShouldIncludeField(
                 It.IsAny<string>(), It.IsAny<ImportMode>(),
                 It.IsAny<IReadOnlyDictionary<string, FieldValidity>?>(), out It.Ref<string?>.IsAny))
-            .Returns(_writable);
+            .Returns(true);
 
         var importer = new TieredImporter(
             target.Fake.Pool.Object,
@@ -375,7 +398,9 @@ public class CycleImportTests
         {
             Mode = mode,
             RespectDisablePluginsSetting = false,
-            ContinueOnError = true,
+            ContinueOnError = _continueOnError,
+            UseBulkApis = _useBulkApis,
+            UserMappings = _userMappings,
             SkipUnresolvedLookups = _skipUnresolved
         };
 
@@ -390,8 +415,8 @@ public class CycleImportTests
         try
         {
             return plan == null
-                ? await importer.ImportAsync("archive.zip", options)
-                : await importer.ImportAsync(data, plan, options);
+                ? await importer.ImportAsync("archive.zip", options, _progress.Object, cancellationToken)
+                : await importer.ImportAsync(data, plan, options, _progress.Object, cancellationToken);
         }
         finally
         {
@@ -415,17 +440,11 @@ public class CycleImportTests
         }
     }
 
-    // Simulates independently authorized and verified evidence for this import only.
-    private sealed class ExternalProof(string table, Guid source, Guid target) : IRecordFilter
+    /// <summary>Marks a column as required by Dataverse in the target, whatever the archive says.</summary>
+    private void RequireInTarget(string table, string field)
     {
-        public bool CanHandle(string entityLogicalName) => true;
-
-        public bool ShouldSkip(Entity record, ImportContext context)
-        {
-            context.AuthorizeExternalReference(table, source, target);
-            context.VerifyExternalReference(table, source, target);
-            return false;
-        }
+        if (!_targetFields.TryGetValue(table, out var fields)) _targetFields[table] = fields = new();
+        fields[field] = new FieldValidity(true, true) { IsSystemRequired = true };
     }
 
     private sealed class DropRecordFilter(string table, Guid id) : IRecordFilter
@@ -487,8 +506,10 @@ public class CycleImportTests
         public Dictionary<string, Guid> FirstWriteLookups(string table, Guid id) =>
             _firstWriteLookups.TryGetValue((table, id), out var lookups) ? lookups : new Dictionary<string, Guid>();
 
-        public void SeedLookup(string table, Guid id, string field, Guid value) =>
-            _records[(table, id)][field] = value;
+        /// <summary>Records written a second time, to set the lookups their first write held back.</summary>
+        public IEnumerable<Guid> DeferredUpdates() =>
+            Fake.Requests.OfType<UpdateMultipleRequest>().SelectMany(r => r.Targets.Entities)
+                .Where(e => !e.Contains("name")).Select(e => e.Id);
 
         public FakeBulkDataverse Fake { get; }
 
@@ -623,6 +644,7 @@ public class CycleImportTests
             }
         }
     }
+
     [Theory]
     [InlineData(true, ImportMode.Create)]
     [InlineData(true, ImportMode.Upsert)]
@@ -631,8 +653,11 @@ public class CycleImportTests
     public async Task Import_RequiredDirectionOfCycle_IsPresentInFirstWrite(bool contactRequired, ImportMode mode)
     {
         var schema = CyclePlanTests.SchemaNamed("two-table cycle");
-        schema.Entities[0].Fields.Single().IsRequired = contactRequired;
-        schema.Entities[1].Fields.Single().IsRequired = !contactRequired;
+        // The archive names the wrong direction. Only the target's requirement counts.
+        schema.Entities[0].Fields.Single().IsRequired = !contactRequired;
+        schema.Entities[1].Fields.Single().IsRequired = contactRequired;
+        _targetFields["account"] = new() { ["primarycontactid"] = new FieldValidity(true, true) { IsSystemRequired = contactRequired } };
+        _targetFields["contact"] = new() { ["new_accountid"] = new FieldValidity(true, true) { IsSystemRequired = !contactRequired } };
         var a = Guid.NewGuid();
         var c = Guid.NewGuid();
         var target = new SimulatedTarget(schema);
@@ -668,8 +693,8 @@ public class CycleImportTests
             CyclePlanTests.Table("earlier"),
             CyclePlanTests.Table("account", ("primarycontactid", "lookup", "contact")),
             CyclePlanTests.Table("contact", ("new_accountid", "lookup", "account")));
-        foreach (var field in schema.Entities.SelectMany(e => e.Fields))
-            field.IsRequired = true;
+        RequireInTarget("account", "primarycontactid");
+        RequireInTarget("contact", "new_accountid");
         var a = Guid.NewGuid();
         var c = Guid.NewGuid();
         var target = new SimulatedTarget(schema);
@@ -694,42 +719,76 @@ public class CycleImportTests
             RunImportAsync(schema, target, mode, plan, Array.Empty<IRecordFilter>(), earlier, accounts, contacts));
 
         refusal.Reason.Should().Be("RequiredLookupCycle");
-        refusal.Message.Should().ContainEquivalentOf("required").And.ContainEquivalentOf("cycle");
+        refusal.Message.Should().Contain("requires").And.Contain("cycle");
         refusal.Message.Should().Contain("account.primarycontactid").And.Contain("contact.new_accountid")
             .And.NotContain("earlier").And.NotContain(a.ToString()).And.NotContain(c.ToString());
         target.Fake.Requests.Should().BeEmpty();
     }
 
     [Theory]
-    [InlineData(true, true)]
-    [InlineData(false, true)]
+    [InlineData(true, false)]
     [InlineData(false, false)]
-    public async Task Import_TargetRequiresLegacyLookup_NoSilentOmission(bool self, bool writable)
+    [InlineData(true, true)]
+    public async Task Import_CycleOfColumnsDataverseDoesNotEnforce_IsNotRefused(bool metadataKnown, bool update)
     {
-        _skipUnresolved = true;
-        _writable = writable;
-        _targetFields["account"] = new()
+        // The archive's flag also covers business-required columns, which an SDK write can leave empty at first.
+        // An update can wait as well, even for a system-required column: the record already has a value.
+        var schema = CyclePlanTests.SchemaNamed("two-table cycle");
+        var a = Guid.NewGuid();
+        var c = Guid.NewGuid();
+        foreach (var (table, field) in new[] { ("account", "primarycontactid"), ("contact", "new_accountid") })
         {
-            ["parentaccountid"] = new FieldValidity(writable, writable) { IsRequired = true }
-        };
-        var table = CyclePlanTests.Table("account", ("parentaccountid", "lookup", "account"));
-        var schema = CyclePlanTests.Schema(table);
+            schema.GetEntity(table)!.Fields.Single().IsRequired = true;
+            if (metadataKnown)
+                _targetFields[table] = new() { [field] = new FieldValidity(true, true) { IsSystemRequired = update } };
+        }
+        var target = update ? new SimulatedTarget(schema, ("account", a), ("contact", c)) : new SimulatedTarget(schema);
+        var accounts = new List<Entity> { Record("account", a, "A", ("primarycontactid", "contact", c)) };
+        var contacts = new List<Entity> { Record("contact", c, "C", ("new_accountid", "account", a)) };
+
+        var result = await RunImportAsync(schema, target, update ? ImportMode.Update : ImportMode.Create, accounts, contacts);
+
+        AssertCleanImport(target, result, SourceLookups(accounts.Concat(contacts)), 2);
+        target.DeferredUpdates().Should().Contain(a);
+    }
+
+    [Fact]
+    public async Task Import_NullRequiredLookup_IsSentAsBeforeAndNotRefused()
+    {
+        RequireInTarget("contact", "new_accountid");
+        var schema = CyclePlanTests.Schema(CyclePlanTests.Table("account"),
+            CyclePlanTests.Table("contact", ("new_accountid", "lookup", "account")));
         var target = new SimulatedTarget(schema);
-        var id = Guid.NewGuid();
-        var rows = new List<Entity> { Record("account", id, "Child", ("parentaccountid", "account", self ? id : Guid.NewGuid())) };
-        if (self)
+        var row = Record("contact", Guid.NewGuid(), "C");
+        row["new_accountid"] = null;
+
+        var result = await RunImportAsync(schema, target, ImportMode.Create,
+            new List<Entity> { Record("account", Guid.NewGuid(), "A") }, new List<Entity> { row });
+
+        AssertCleanImport(target, result, new Dictionary<string, Guid>(), 2);
+        var sent = target.Fake.Requests.OfType<CreateMultipleRequest>().SelectMany(r => r.Targets.Entities).Single(e => e.Id == row.Id);
+        sent.Attributes.Should().ContainKey("new_accountid").WhoseValue.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Import_RequiredCycleOfUsersThatAMappingResolves_IsNotRefused()
+    {
+        // A mapped user is sent as the target user, so it waits for no record of this import.
+        RequireInTarget("systemuser", "parentsystemuserid");
+        var schema = CyclePlanTests.Schema(CyclePlanTests.Table("systemuser", ("parentsystemuserid", "lookup", "systemuser")));
+        var source = Guid.NewGuid();
+        var mapped = Guid.NewGuid();
+        var target = new SimulatedTarget(schema, ("systemuser", mapped));
+        _userMappings = new UserMappingCollection
         {
-            var refusal = await Assert.ThrowsAsync<ImportRefusedException>(() =>
-                RunImportAsync(schema, target, ImportMode.Create, rows));
-            refusal.Reason.Should().Be("RequiredLookupCycle");
-        }
-        else
-        {
-            var result = await RunImportAsync(schema, target, ImportMode.Create, rows);
-            result.Errors.Should().Contain(e => e.RecordId == id && e.Message.Contains("parentaccountid"));
-            result.Success.Should().BeFalse();
-        }
-        target.Fake.Requests.Should().BeEmpty();
+            Mappings = new Dictionary<Guid, PPDS.Migration.Models.UserMapping> { [source] = new() { SourceUserId = source, TargetUserId = mapped } }
+        };
+
+        var result = await RunImportAsync(schema, target, ImportMode.Create,
+            new List<Entity> { Record("systemuser", source, "U", ("parentsystemuserid", "systemuser", source)) });
+
+        result.Success.Should().BeTrue(target.Report(result));
+        target.FirstWriteLookups("systemuser", source)["parentsystemuserid"].Should().Be(mapped);
     }
 
     [Theory]
@@ -740,19 +799,16 @@ public class CycleImportTests
     public async Task Import_RequiredSameTableChain_ConfirmsParentBeforeChild(bool childFirst, ImportMode mode)
     {
         var table = CyclePlanTests.Table("contact", ("parentcustomerid", "customer", "account|contact"));
-        table.Fields.Single().IsRequired = true;
+        RequireInTarget("contact", "parentcustomerid");
         var schema = CyclePlanTests.Schema(table);
-        var sourceAccount = Guid.NewGuid();
-        var targetAccount = Guid.NewGuid();
-        var parent = Record("contact", Guid.NewGuid(), "Parent", ("parentcustomerid", "account", sourceAccount));
+        var account = Guid.NewGuid();
+        var parent = Record("contact", Guid.NewGuid(), "Parent", ("parentcustomerid", "account", account));
         var child = Record("contact", Guid.NewGuid(), "Child", ("parentcustomerid", "contact", parent.Id));
         var rows = childFirst ? new List<Entity> { child, parent } : new List<Entity> { parent, child };
-        var target = new SimulatedTarget(schema, ("account", targetAccount));
+        var target = new SimulatedTarget(schema, ("account", account));
         var expected = SourceLookups(rows);
-        expected[$"contact:{parent.Id}.parentcustomerid"] = targetAccount;
 
-        var result = await RunImportAsync(schema, target, mode, null,
-            new IRecordFilter[] { new ExternalProof("account", sourceAccount, targetAccount) }, rows);
+        var result = await RunImportAsync(schema, target, mode, rows);
 
         AssertCleanImport(target, result, expected, 2);
         // The fake commits a request's targets only after checking every lookup in it.
@@ -765,7 +821,7 @@ public class CycleImportTests
         });
         requests.Should().Equal(parent.Id, child.Id);
         target.MaxConcurrentWrites("contact").Should().Be(1);
-        target.FirstWriteLookups("contact", parent.Id)["parentcustomerid"].Should().Be(targetAccount);
+        target.FirstWriteLookups("contact", parent.Id)["parentcustomerid"].Should().Be(account);
         target.FirstWriteLookups("contact", child.Id)["parentcustomerid"].Should().Be(parent.Id);
         result.EntityResults.Should().ContainSingle().Which.SuccessCount.Should().Be(2);
     }
@@ -777,19 +833,16 @@ public class CycleImportTests
     {
         _skipUnresolved = true;
         var table = CyclePlanTests.Table("contact", ("parentcustomerid", "customer", "account|contact"));
-        table.Fields.Single().IsRequired = true;
+        RequireInTarget("contact", "parentcustomerid");
         var schema = CyclePlanTests.Schema(table);
-        var sourceAccount = Guid.NewGuid();
-        var targetAccount = Guid.NewGuid();
-        var parent = Record("contact", Guid.NewGuid(), "Parent", ("parentcustomerid", "account", sourceAccount));
+        var account = Guid.NewGuid();
+        var parent = Record("contact", Guid.NewGuid(), "Parent", ("parentcustomerid", "account", account));
         var child = Record("contact", Guid.NewGuid(), "Child", ("parentcustomerid", "contact", parent.Id));
         // Create must reject the pre-existing parent. Its existence cannot authorize the child.
-        var target = new SimulatedTarget(schema, ("account", targetAccount), ("contact", parent.Id));
+        var target = new SimulatedTarget(schema, ("account", account), ("contact", parent.Id));
         if (timeout) target.Fake.BeforeAnswer = (_, _) => throw new TimeoutException("Lost response");
 
-        var result = await RunImportAsync(schema, target, ImportMode.Create, null,
-            new IRecordFilter[] { new ExternalProof("account", sourceAccount, targetAccount) },
-            new List<Entity> { child, parent });
+        var result = await RunImportAsync(schema, target, ImportMode.Create, new List<Entity> { child, parent });
 
         result.Success.Should().BeFalse();
         result.RecordsImported.Should().Be(0);
@@ -797,7 +850,7 @@ public class CycleImportTests
         {
             target.Rejections.Should().Contain(s => s.Contains("Parent already exists"));
             target.FirstWritesPerRecord("contact").Keys.Should().Equal(parent.Id);
-            target.FirstWriteLookups("contact", parent.Id)["parentcustomerid"].Should().Be(targetAccount);
+            target.FirstWriteLookups("contact", parent.Id)["parentcustomerid"].Should().Be(account);
         }
         target.Fake.Requests.OfType<CreateMultipleRequest>().SelectMany(r => r.Targets.Entities)
             .Select(row => row.Id).Should().Equal(parent.Id);
@@ -819,7 +872,7 @@ public class CycleImportTests
         defaultPlan.DeferredFields["account"].Should().Contain("primarycontactid");
         _targetFields["account"] = new()
         {
-            ["primarycontactid"] = new FieldValidity(true, true) { IsRequired = true }
+            ["primarycontactid"] = new FieldValidity(true, true) { IsSystemRequired = true }
         };
         _targetFields["contact"] = new() { ["new_accountid"] = new FieldValidity(true, true) };
         var a = Guid.NewGuid();
@@ -838,6 +891,7 @@ public class CycleImportTests
         catch (ImportRefusedException refusal) when (suppliedPlan)
         {
             refusal.Reason.Should().Be("RequiredLookupOrder");
+            refusal.Message.Should().Contain("account.primarycontactid").And.Contain("contact records");
             target.Fake.Requests.Should().BeEmpty();
             return;
         }
@@ -854,7 +908,7 @@ public class CycleImportTests
     {
         _skipUnresolved = true;
         var table = CyclePlanTests.Table("account", ("parentaccountid", "lookup", "account"));
-        table.Fields.Single().IsRequired = true;
+        RequireInTarget("account", "parentaccountid");
         var schema = CyclePlanTests.Schema(table);
         var target = new SimulatedTarget(schema);
         var id = Guid.NewGuid();
@@ -864,37 +918,32 @@ public class CycleImportTests
             RunImportAsync(schema, target, ImportMode.Create, rows));
 
         refusal.Reason.Should().Be("RequiredLookupCycle");
-        refusal.Message.Should().ContainEquivalentOf("required").And.ContainEquivalentOf("cycle");
+        refusal.Message.Should().Contain("requires").And.Contain("cycle");
         refusal.Message.Should().Contain("account.parentaccountid").And.NotContain(id.ToString());
         target.Fake.Requests.Should().BeEmpty();
     }
 
     [Fact]
-    public async Task Import_RequiredPolymorphicLookup_UsesVerifiedExternalTargetToBreakSchemaCycle()
+    public async Task Import_RequiredPolymorphicLookup_NamingARecordOutsideTheData_BreaksTheSchemaCycle()
     {
-        // The schema allows contact -> account -> contact. This contact actually refers
-        // to an independently verified external lead, so both required writes are possible.
-        var account = CyclePlanTests.Table("account", ("primarycontactid", "lookup", "contact"));
-        var contact = CyclePlanTests.Table("contact", ("new_parentid", "lookup", "account|contact|lead"));
-        account.Fields.Single().IsRequired = true;
-        contact.Fields.Single().IsRequired = true;
-        var schema = CyclePlanTests.Schema(account, contact);
+        // The schema allows contact -> account -> contact. This contact names a lead that is not in the data,
+        // so both required lookups can be in a first write.
+        var schema = CyclePlanTests.Schema(
+            CyclePlanTests.Table("account", ("primarycontactid", "lookup", "contact")),
+            CyclePlanTests.Table("contact", ("new_parentid", "lookup", "account|contact|lead")));
+        RequireInTarget("account", "primarycontactid");
+        RequireInTarget("contact", "new_parentid");
         var a = Guid.NewGuid();
         var c = Guid.NewGuid();
-        var sourceLead = Guid.NewGuid();
-        var targetLead = Guid.NewGuid();
-        var target = new SimulatedTarget(schema, ("lead", targetLead));
+        var lead = Guid.NewGuid();
+        var target = new SimulatedTarget(schema, ("lead", lead));
         var accounts = new List<Entity> { Record("account", a, "A", ("primarycontactid", "contact", c)) };
-        var contacts = new List<Entity> { Record("contact", c, "C", ("new_parentid", "lead", sourceLead)) };
-        var expected = SourceLookups(accounts.Concat(contacts));
-        expected[$"contact:{c}.new_parentid"] = targetLead;
+        var contacts = new List<Entity> { Record("contact", c, "C", ("new_parentid", "lead", lead)) };
 
-        var result = await RunImportAsync(schema, target, ImportMode.Create, null,
-            new IRecordFilter[] { new ExternalProof("lead", sourceLead, targetLead) }, accounts, contacts);
+        var result = await RunImportAsync(schema, target, ImportMode.Create, accounts, contacts);
 
-        AssertCleanImport(target, result, expected, 2);
-        target.FirstWriteLookups("contact", c)["new_parentid"].Should().Be(targetLead);
-        target.FirstWriteLookups("account", a)["primarycontactid"].Should().Be(c);
+        AssertCleanImport(target, result, SourceLookups(accounts.Concat(contacts)), 2);
+        target.DeferredUpdates().Should().BeEmpty();
     }
 
     [Theory]
@@ -902,17 +951,15 @@ public class CycleImportTests
     [InlineData("filtered")]
     [InlineData("failed")]
     [InlineData("confirmed")]
-    public async Task Import_RequiredEarlierParent_MustHaveConfirmedWrite(string kind)
+    public async Task Import_RequiredEarlierParent_IsUnresolvedOnlyWhenItsWriteFailed(string kind)
     {
+        RequireInTarget("contact", "new_accountid");
         var a = Guid.NewGuid();
         var c = Guid.NewGuid();
         var parent = CyclePlanTests.Table("account");
         if (kind == "skipped")
             parent.ImportMode = ImportMode.Skip;
-        var child = CyclePlanTests.Table("contact", ("new_accountid", "lookup", "account"));
-        child.Fields.Single().IsRequired = true;
-        var schema = CyclePlanTests.Schema(parent, child);
-        // A pre-existing row with the same GUID must not substitute for a failed or skipped parent.
+        var schema = CyclePlanTests.Schema(parent, CyclePlanTests.Table("contact", ("new_accountid", "lookup", "account")));
         var target = kind == "confirmed" ? new SimulatedTarget(schema) : new SimulatedTarget(schema, ("account", a));
         var accounts = new List<Entity> { Record("account", a, "A") };
         var contacts = new List<Entity> { Record("contact", c, "C", ("new_accountid", "account", a)) };
@@ -920,97 +967,107 @@ public class CycleImportTests
 
         var result = await RunImportAsync(schema, target, ImportMode.Create, null, filters, accounts, contacts);
 
-        if (kind == "confirmed")
+        if (kind != "failed")
         {
             target.FirstWriteLookups("contact", c)["new_accountid"].Should().Be(a);
-            AssertCleanImport(target, result, SourceLookups(contacts), 2);
+            AssertCleanImport(target, result, SourceLookups(contacts), kind == "confirmed" ? 2 : 1);
+            return;
         }
-        else
-        {
-            target.FirstWritesPerRecord("contact").Should().BeEmpty();
-            target.FinalLookups().Should().BeEmpty();
-            result.Success.Should().BeFalse();
-            result.Errors.Should().Contain(e => e.RecordId == c && e.Message.Contains("new_accountid"));
-            if (kind == "failed")
-                target.Rejections.Should().Contain(s => s.Contains("already exists"));
-            else
-                target.FirstWritesPerRecord("account").Should().BeEmpty();
-        }
-    }
 
-    [Theory]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public async Task Import_UnverifiedExternal_OnlyOptionalExplicitSkipMayOmit(bool required, bool skip)
-    {
-        _skipUnresolved = skip;
-        var id = Guid.NewGuid();
-        var missing = Guid.NewGuid();
-        var table = CyclePlanTests.Table("account", ("parentaccountid", "lookup", "account"));
-        table.Fields.Single().IsRequired = required;
-        var schema = CyclePlanTests.Schema(table);
-        var target = new SimulatedTarget(schema);
-        var row = Record("account", id, "Child", ("parentaccountid", "account", missing));
-        var first = Guid.NewGuid();
-        var third = Guid.NewGuid();
-        var records = required
-            ? new List<Entity> { row }
-            : new List<Entity> { Record("account", first, "Probe"), row, Record("account", third, "Sibling") };
-
-        var result = await RunImportAsync(schema, target, ImportMode.Create, records);
-
-        bool omitted = !required && skip;
-        result.Success.Should().Be(omitted, target.Report(result));
-        target.Rejections.Should().BeEmpty();
-        var submissions = target.FirstWritesPerRecord("account");
-        submissions.ContainsKey(id).Should().Be(omitted);
-        target.FirstWriteLookups("account", id).Should().NotContainKey("parentaccountid");
-        result.Warnings.Count(w => w.Code == ImportWarningCodes.UnresolvedLookupSkipped).Should().Be(omitted ? 1 : 0);
-        if (!omitted)
-            result.Errors.Should().Contain(e => e.RecordId == id && e.Message.Contains("parentaccountid"));
-        if (!required)
-        {
-            submissions[first].Should().Be(1);
-            submissions[third].Should().Be(1);
-        }
-        result.RecordsImported.Should().Be(required ? 0 : (skip ? 3 : 2));
-    }
-
-    [Fact]
-    public async Task Import_SkippingUnverifiedLookupOnUpsert_PreservesExistingValue()
-    {
-        _skipUnresolved = true;
-        var child = Guid.NewGuid();
-        var original = Guid.NewGuid();
-        var proposed = Guid.NewGuid();
-        var schema = CyclePlanTests.Schema(CyclePlanTests.Table("account", ("parentaccountid", "lookup", "account")));
-        var target = new SimulatedTarget(schema, ("account", child), ("account", original), ("account", proposed));
-        target.SeedLookup("account", child, "parentaccountid", original);
-        var rows = new List<Entity> { Record("account", child, "Child", ("parentaccountid", "account", proposed)) };
-
-        var result = await RunImportAsync(schema, target, ImportMode.Upsert, rows);
-
-        result.Success.Should().BeTrue(target.Report(result));
-        result.Warnings.Should().ContainSingle(w => w.Code == ImportWarningCodes.UnresolvedLookupSkipped);
-        target.FirstWritesPerRecord("account")[child].Should().Be(1);
-        target.FirstWriteLookups("account", child).Should().NotContainKey("parentaccountid");
-        target.FinalLookups()[$"account:{child}.parentaccountid"].Should().Be(original);
+        target.Rejections.Should().ContainSingle(r => r.Contains("already exists"));
+        target.FirstWritesPerRecord("contact").Should().BeEmpty();
+        target.FinalLookups().Should().BeEmpty();
+        result.Success.Should().BeFalse();
+        result.Errors.Should().Contain(e => e.RecordId == c && e.Message.Contains("new_accountid"));
     }
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Import_RequiredFilteredParentInSameTable_WithholdsChild(bool skip)
+    public async Task Import_RecordOutsideTheDataMissingInTheTarget_IsSentAndDataverseRejectsIt(bool skipUnresolved)
     {
-        _skipUnresolved = skip;
+        _skipUnresolved = skipUnresolved;
+        var schema = CyclePlanTests.Schema(CyclePlanTests.Table("account", ("parentaccountid", "lookup", "account")));
+        var target = new SimulatedTarget(schema);
+        var row = Record("account", Guid.NewGuid(), "Child", ("parentaccountid", "account", Guid.NewGuid()));
+
+        var result = await RunImportAsync(schema, target, ImportMode.Create, new List<Entity> { row });
+
+        target.Rejections.Should().ContainSingle(r => r.Contains("parentaccountid"));
+        result.Success.Should().BeFalse();
+        result.UnresolvedLookupsSkipped.Should().Be(0, "the option covers lookups this import could not resolve");
+        result.Errors.Should().ContainSingle(e => e.RecordId == row.Id);
+    }
+
+    // Rows are listed children first: S names R, R names Q, Q names P. P is written, Q is not.
+    private static (List<Entity> Rows, Entity P, Entity Q) RequiredChain()
+    {
+        var p = Record("contact", Guid.NewGuid(), "P");
+        var q = Record("contact", Guid.NewGuid(), "Q", ("parentcustomerid", "contact", p.Id));
+        var r = Record("contact", Guid.NewGuid(), "R", ("parentcustomerid", "contact", q.Id));
+        var s = Record("contact", Guid.NewGuid(), "S", ("parentcustomerid", "contact", r.Id));
+        return (new List<Entity> { s, r, q, p }, p, q);
+    }
+
+    [Fact]
+    public async Task Import_RequiredChain_StrictFailure_StopsTheTableAndCountsEveryRow()
+    {
+        _continueOnError = false;
+        RequireInTarget("contact", "parentcustomerid");
+        var schema = CyclePlanTests.Schema(CyclePlanTests.Table("contact", ("parentcustomerid", "customer", "account|contact")));
+        var (rows, p, q) = RequiredChain();
+        var target = new SimulatedTarget(schema, ("contact", q.Id));
+
+        var result = await RunImportAsync(schema, target, ImportMode.Create, rows);
+
+        target.Fake.Requests.OfType<CreateMultipleRequest>().SelectMany(r => r.Targets.Entities).Select(e => e.Id)
+            .Should().Equal(p.Id, q.Id);
+        var table = result.EntityResults.Should().ContainSingle().Which;
+        (table.SuccessCount, table.FailureCount, table.NotAttemptedCount, table.UnconfirmedCount).Should().Be((1, 1, 2, 0));
+        result.Errors.Should().ContainSingle(e => e.RecordId == q.Id).Which.RecordIndex.Should().Be(2);
+        result.RecordsNotAttempted.Should().Be(2);
+        result.Success.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Import_RequiredChain_CancelledInFlight_CountsEveryRow()
+    {
+        _useBulkApis = false;
+        RequireInTarget("contact", "parentcustomerid");
+        var schema = CyclePlanTests.Schema(CyclePlanTests.Table("contact", ("parentcustomerid", "customer", "account|contact")));
+        var (rows, p, q) = RequiredChain();
+        var target = new SimulatedTarget(schema);
+        using var cancellation = new CancellationTokenSource();
+        target.Fake.OtherRequests = request => new CreateResponse { Results = { ["id"] = ((CreateRequest)request).Target.Id } };
+        target.Fake.BeforeAnswer = (request, _) =>
+        {
+            if (request is CreateRequest create && create.Target.Id == q.Id)
+            {
+                cancellation.Cancel();
+                throw new OperationCanceledException(cancellation.Token);
+            }
+            return Task.CompletedTask;
+        };
+        ImportResult? partial = null;
+        _progress.As<IProgress<ImportResult>>().Setup(o => o.Report(It.IsAny<ImportResult>())).Callback<ImportResult>(r => partial = r);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => RunImportAsync(
+            schema, target, ImportMode.Create, null, Array.Empty<IRecordFilter>(), cancellation.Token, rows));
+
+        target.Fake.Requests.OfType<CreateRequest>().Select(r => r.Target.Id).Should().Equal(p.Id, q.Id);
+        var table = partial!.EntityResults.Should().ContainSingle().Which;
+        (table.SuccessCount, table.FailureCount, table.NotAttemptedCount, table.UnconfirmedCount).Should().Be((1, 0, 2, 1));
+        partial.Errors.Single(e => e.IsUnconfirmed).RecordIndex.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task Import_RequiredFilteredParentInSameTable_IsSentInTheFirstWrite()
+    {
+        RequireInTarget("contact", "parentcustomerid");
         var parent = Guid.NewGuid();
         var child = Guid.NewGuid();
-        var table = CyclePlanTests.Table("contact", ("parentcustomerid", "customer", "account|contact"));
-        table.Fields.Single().IsRequired = true;
-        var schema = CyclePlanTests.Schema(table);
-        var target = new SimulatedTarget(schema);
+        var schema = CyclePlanTests.Schema(CyclePlanTests.Table("contact", ("parentcustomerid", "customer", "account|contact")));
+        var target = new SimulatedTarget(schema, ("contact", parent));
         var contacts = new List<Entity>
         {
             Record("contact", child, "Child", ("parentcustomerid", "contact", parent)),
@@ -1020,38 +1077,7 @@ public class CycleImportTests
         var result = await RunImportAsync(schema, target, ImportMode.Create, null,
             new IRecordFilter[] { new DropRecordFilter("contact", parent) }, contacts);
 
-        target.FirstWritesPerRecord("contact").Should().BeEmpty();
-        target.FinalLookups().Should().BeEmpty();
-        result.Success.Should().BeFalse();
-        result.Errors.Should().Contain(e => e.RecordId == child && e.Message.Contains("parentcustomerid"));
-        result.UnresolvedLookupsSkipped.Should().Be(0);
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task RequiredField_RoundTrip_PreservesTargetAndRequirement(bool archive)
-    {
-        var schema = CyclePlanTests.SchemaNamed("two-table cycle");
-        schema.Entities[0].Fields.Single().IsRequired = true;
-        using var stream = new MemoryStream();
-        if (archive)
-            await new CmtDataWriter().WriteAsync(new MigrationData
-            {
-                Schema = schema,
-                EntityData = new Dictionary<string, IReadOnlyList<Entity>>()
-            }, stream);
-        else
-            await new CmtSchemaWriter().WriteAsync(schema, stream);
-        stream.Position = 0;
-        using var zip = archive ? new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Read) : null;
-        using var xml = archive ? zip!.GetEntry("data_schema.xml")!.Open() : stream;
-
-        var restored = await new CmtSchemaReader().ReadAsync(xml);
-
-        var field = restored.Entities.Single(e => e.LogicalName == "account").Fields.Single();
-        field.LogicalName.Should().Be("primarycontactid");
-        field.LookupEntity.Should().Be("contact");
-        field.IsRequired.Should().BeTrue();
+        target.FirstWriteLookups("contact", child)["parentcustomerid"].Should().Be(parent);
+        AssertCleanImport(target, result, SourceLookups(contacts), 1);
     }
 }

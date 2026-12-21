@@ -139,67 +139,6 @@ public class CmtDataReaderTests
     }
 
     [Theory]
-    [InlineData("lookup", "lookupentity='account' value='bad-id'/>")]
-    [InlineData("customer", "lookupentity='account'>bad-id</field>")]
-    [InlineData("entityreference", "lookupentity='account' id='bad-id'/>")]
-    [InlineData("owner", "lookupentity='systemuser' value='00000000-0000-0000-0000-000000000000'/>")]
-    [InlineData("lookup", "value='22222222-2222-2222-2222-222222222222'/>")]
-    [InlineData("lookup", "lookupentity=' ' value='22222222-2222-2222-2222-222222222222'/>")]
-    [InlineData("lookup", "type='string' lookupentity='account' value='bad-id'/>")]
-    public async Task ReadAsync_MalformedRequiredLookupRejectsArchiveWithoutExposingValue(string type, string field)
-    {
-        using var archive = CreateLookupArchive(type, "isrequired='true'", $"<field name='parentid' {field}");
-
-        var failure = await Assert.ThrowsAsync<InvalidDataException>(() =>
-            new CmtDataReader(new CmtSchemaReader()).ReadAsync(archive));
-
-        failure.Message.Should().Contain("contact.parentid").And.Contain("record 2").And.Contain("data.xml");
-        failure.Message.Should().NotContain("bad-id").And.NotContain("22222222");
-    }
-
-    [Theory]
-    [InlineData("lookup", "isrequired='true'", "")]
-    [InlineData("lookup", "isrequired='true'", "<field name='parentid'/>")]
-    [InlineData("lookup", "isrequired='true'", "<field name='parentid' value='' lookupentity='account'/>")]
-    [InlineData("lookup", "", "<field name='parentid' lookupentity='account' value='bad-id'/>")]
-    [InlineData("lookup", "isrequired='false'", "<field name='parentid'/>")]
-    [InlineData("partylist", "isrequired='true'", "<field name='parentid' value='bad-id'/>")]
-    public async Task ReadAsync_PartialUpdatesAndLegacyLookupsPreserveOmission(string type, string required, string field)
-    {
-        using var archive = CreateLookupArchive(type, required, field);
-
-        var result = await new CmtDataReader(new CmtSchemaReader()).ReadAsync(archive);
-
-        result.EntityData["contact"].Should().HaveCount(2);
-        result.EntityData["contact"][1].Contains("parentid").Should().BeFalse();
-    }
-
-    [Theory]
-    [InlineData("value='22222222-2222-2222-2222-222222222222'/>")]
-    [InlineData("id='22222222-2222-2222-2222-222222222222'/>")]
-    [InlineData(">22222222-2222-2222-2222-222222222222</field>")]
-    public async Task ReadAsync_SuppliedRequiredLookupReachesImporterAsReference(string field)
-    {
-        using var archive = CreateLookupArchive("customer", "isrequired='true'",
-            $"<field name='parentid' lookupentity='account' {field}");
-
-        var result = await new CmtDataReader(new CmtSchemaReader()).ReadAsync(archive);
-
-        var reference = Assert.IsType<EntityReference>(result.EntityData["contact"][1]["parentid"]);
-        reference.LogicalName.Should().Be("account");
-        reference.Id.Should().Be(Guid.Parse("22222222-2222-2222-2222-222222222222"));
-    }
-
-    private static MemoryStream CreateLookupArchive(string type, string required, string field) =>
-        CreateTestArchive(
-            "<entities><entity name='contact' importMode='update'><fields>" +
-            $"<field name='parentid' type='{type}' {required}/></fields></entity></entities>",
-            "<entities><entity name='contact'><records>" +
-            "<record id='11111111-1111-1111-1111-111111111111'/>" +
-            $"<record id='33333333-3333-3333-3333-333333333333'>{field}</record>" +
-            "</records></entity></entities>");
-
-    [Theory]
     [InlineData("int", "42")]
     [InlineData("integer", "42")]
     [InlineData("number", "42")] // CMT alias for integer

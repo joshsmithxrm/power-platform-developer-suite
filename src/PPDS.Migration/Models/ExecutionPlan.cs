@@ -14,8 +14,9 @@ namespace PPDS.Migration.Models
         public IReadOnlyList<ImportTier> Tiers { get; set; } = Array.Empty<ImportTier>();
 
         /// <summary>
-        /// Gets or sets candidate lookups to omit from the initial payload while their targets are pending.
-        /// A confirmed or independently verified target can be supplied immediately. Required links cannot be deferred.
+        /// Gets or sets the lookup columns whose values can be set after all records are written.
+        /// The importer decides per value: one that names a record written later in the same import waits,
+        /// and every other value is part of the record's first write.
         /// Key is entity logical name, value is list of field names to defer.
         /// </summary>
         public IReadOnlyDictionary<string, IReadOnlyList<string>> DeferredFields { get; set; }

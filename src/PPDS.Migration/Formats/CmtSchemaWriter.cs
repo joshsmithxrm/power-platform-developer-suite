@@ -164,11 +164,6 @@ namespace PPDS.Migration.Formats
                 await writer.WriteAttributeStringAsync(null, "primaryKey", null, "true").ConfigureAwait(false);
             }
 
-            if (field.IsRequired)
-            {
-                await writer.WriteAttributeStringAsync(null, "isrequired", null, "true").ConfigureAwait(false);
-            }
-
             // Write lookupType for lookup fields (may be pipe-delimited for polymorphic)
             if (!string.IsNullOrEmpty(field.LookupEntity))
             {

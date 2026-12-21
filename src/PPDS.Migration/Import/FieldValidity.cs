@@ -7,7 +7,7 @@ namespace PPDS.Migration.Import
     /// <param name="IsValidForUpdate">Whether the field can be set during update operations.</param>
     public readonly record struct FieldValidity(bool IsValidForCreate, bool IsValidForUpdate)
     {
-        /// <summary>True when target metadata marks this field as application or system required.</summary>
-        public bool IsRequired { get; init; }
+        // Dataverse enforces only this level on SDK writes. A business-required column can be left empty.
+        internal bool IsSystemRequired { get; init; }
     }
 }

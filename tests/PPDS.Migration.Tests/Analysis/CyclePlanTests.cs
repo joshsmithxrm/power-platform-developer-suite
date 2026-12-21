@@ -210,7 +210,7 @@ public class CyclePlanTests
 
         // A contact referencing a lead here would satisfy both required fields.
         plan.Tiers.SelectMany(t => t.Entities).Should().Equal("lead", "contact", "account");
-        plan.DeferredFields.Should().BeEmpty();
+        plan.DeferredFields.Should().ContainSingle().Which.Key.Should().Be("contact");
     }
 
     [Fact]
@@ -226,8 +226,10 @@ public class CyclePlanTests
         var schema = Schema(contact, account);
         var plan = new ExecutionPlanBuilder().Build(new DependencyGraphBuilder().Build(schema), schema);
 
+        // The archive's flag only guides the order. What waits is decided per record, with the target's metadata.
         plan.Tiers.SelectMany(t => t.Entities).Should().Equal("account", "contact");
-        plan.DeferredFields.Should().BeEmpty();
+        plan.DeferredFields["account"].Should().BeEquivalentTo(new[] { "primarycontactid", "parentid" });
+        plan.DeferredFields.Should().NotContainKey("contact");
     }
 
     [Fact]

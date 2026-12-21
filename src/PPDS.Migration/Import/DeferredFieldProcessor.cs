@@ -108,12 +108,20 @@ namespace PPDS.Migration.Import
                     {
                         if (record.Contains(fieldName) && record[fieldName] is EntityReference er)
                         {
-                            if (context.Lookups?.HandledFirst(entityName, record.Id, fieldName) == true)
+                            // Not held back: it was part of the record's first write.
+                            if (context.Lookups?.Defers(entityName, fieldName, er) == false)
                                 continue;
 
                             if (context.TryGetWrittenId(er.LogicalName, er.Id, out var mappedId))
                             {
                                 update[fieldName] = new EntityReference(er.LogicalName, mappedId);
+                                hasUpdates = true;
+                            }
+                            else if (context.WrittenRecords?.HasUnconfirmedAttempt(er.LogicalName, er.Id) == false)
+                            {
+                                // The same rule as the first write: this import did not try to write the record
+                                // (a filter left it out), so the lookup is sent and Dataverse decides.
+                                update[fieldName] = new EntityReference(er.LogicalName, er.Id);
                                 hasUpdates = true;
                             }
                             else
@@ -247,7 +255,8 @@ namespace PPDS.Migration.Import
         {
             foreach (var fieldName in fields)
             {
-                if (record.Contains(fieldName) && record[fieldName] is EntityReference er)
+                if (record.Contains(fieldName) && record[fieldName] is EntityReference er &&
+                    context.Lookups?.Defers(entityName, fieldName, er) != false)
                 {
                     context.Warnings.AddWarning(new ImportWarning
                     {

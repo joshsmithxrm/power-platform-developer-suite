@@ -61,8 +61,8 @@ namespace PPDS.Migration.Analysis
                 }
             }
 
-            // Only optional single-reference fields are candidates for deferral. The importer checks
-            // each actual target, including self and polymorphic references, before the first write.
+            // Single-reference lookups that can name a record written in the same or a later tier. The importer
+            // decides per value, and keeps the ones the target requires in the first write.
             var deferredFields = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var entitySchema in schema.Entities)
@@ -78,7 +78,7 @@ namespace PPDS.Migration.Analysis
                 {
                     // A partylist value is a collection of activity parties, which the deferred phase does not
                     // write; it stays in the first write.
-                    if (!field.IsLookup || field.IsRequired || string.IsNullOrEmpty(field.LookupEntity) ||
+                    if (!field.IsLookup || string.IsNullOrEmpty(field.LookupEntity) ||
                         field.Type.Equals("partylist", StringComparison.OrdinalIgnoreCase))
                     {
                         continue;
