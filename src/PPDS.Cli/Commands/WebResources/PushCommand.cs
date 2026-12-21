@@ -200,7 +200,9 @@ public static class PushCommand
                     {
                         Console.Error.WriteLine($"  {conflict.Name}");
                         Console.Error.WriteLine($"    tracked: {FormatModifiedOn(conflict.TrackedModifiedOn)}");
-                        Console.Error.WriteLine($"    server:  {FormatModifiedOn(conflict.ServerModifiedOn)}");
+                        Console.Error.WriteLine(conflict.ChangedDuringUpload
+                            ? "    changed on the server during the push"
+                            : $"    server:  {FormatModifiedOn(conflict.ServerModifiedOn)}");
                     }
                     Console.Error.WriteLine();
                     Console.Error.WriteLine(guidance);
@@ -355,6 +357,7 @@ public static class PushCommand
             Name = c.Name,
             TrackedModifiedOn = c.TrackedModifiedOn,
             ServerModifiedOn = c.ServerModifiedOn,
+            ChangedDuringUpload = c.ChangedDuringUpload,
         }).ToList(),
         Skipped = result.Skipped.Select(s => new SkippedOutput { Name = s.Name, Reason = s.Reason }).ToList(),
         Errors = result.Errors.Select(e => new ErrorOutput { Name = e.Name, Error = e.Error }).ToList(),
@@ -406,6 +409,10 @@ public static class PushCommand
 
         [JsonPropertyName("trackedModifiedOn")]
         public DateTime? TrackedModifiedOn { get; set; }
+
+        [JsonPropertyName("changedDuringUpload")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool ChangedDuringUpload { get; set; }
 
         [JsonPropertyName("serverModifiedOn")]
         public DateTime? ServerModifiedOn { get; set; }

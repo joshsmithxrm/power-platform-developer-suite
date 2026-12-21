@@ -95,12 +95,16 @@ public sealed class PushCommandConflictGuidanceTests : IDisposable
             using var document = JsonDocument.Parse(run.Stdout);
             var data = document.RootElement.GetProperty("data");
             Assert.Equal(ResA, Assert.Single(data.GetProperty("pushed").EnumerateArray()).GetProperty("name").GetString());
-            Assert.Equal(ResB, Assert.Single(data.GetProperty("conflicts").EnumerateArray()).GetProperty("name").GetString());
+            var conflict = Assert.Single(data.GetProperty("conflicts").EnumerateArray());
+            Assert.Equal(ResB, conflict.GetProperty("name").GetString());
+            Assert.True(conflict.GetProperty("changedDuringUpload").GetBoolean());
         }
         else
         {
             Assert.Contains($"Pushed {ResA}", run.Stderr);
             Assert.Contains(ResB, run.Stderr);
+            Assert.Contains("changed on the server during the push", run.Stderr);
+            Assert.DoesNotContain("server:  unknown", run.Stderr);
             Assert.Contains(ChangedClaim, run.Stderr);
         }
     }
@@ -120,6 +124,7 @@ public sealed class PushCommandConflictGuidanceTests : IDisposable
 
         run.Exit.Should().Be(ExitCodes.PreconditionFailed, run.Text);
         AssertUnknownGuidance(run.Text);
+        if (json) Assert.DoesNotContain("changedDuringUpload", run.Stdout);
         run.Text.Should().Contain("push this folder there deliberately with --allow-other-environment");
         if (!json)
         {

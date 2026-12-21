@@ -112,7 +112,7 @@ public sealed partial class FormService : IFormService
             if (formXmlStr is null) return null;
 
             var doc = XDocument.Parse(formXmlStr);
-            var tabs = ParseTabs(doc);
+            var tabs = ParseTabs(doc, await _language.GetBaseLanguageAsync(ct));
 
             return new FormDetail(
                 formId,
@@ -205,7 +205,7 @@ public sealed partial class FormService : IFormService
                 await FetchFormRecordAsync(request.EntityLogicalName, request.FormName, requireMainForm: true, ct, requireCustomizable: true);
 
             var doc = XDocument.Parse(formXmlStr!);
-            FormXmlEditor.UpdateTab(doc, request, request.NewLabel is null ? null : await _language.GetBaseLanguageAsync(ct));
+            FormXmlEditor.UpdateTab(doc, request, await _language.GetBaseLanguageAsync(ct));
 
             reporter?.ReportPhase("Writing", $"Updating tab '{request.TabLabel}'");
             await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
@@ -229,7 +229,7 @@ public sealed partial class FormService : IFormService
                 await FetchFormRecordAsync(request.EntityLogicalName, request.FormName, requireMainForm: true, ct, requireCustomizable: true);
 
             var doc = XDocument.Parse(formXmlStr!);
-            FormXmlEditor.RemoveTab(doc, request.TabLabel);
+            FormXmlEditor.RemoveTab(doc, request.TabLabel, await _language.GetBaseLanguageAsync(ct));
 
             reporter?.ReportPhase("Writing", $"Removing tab '{request.TabLabel}'");
             await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
@@ -252,7 +252,8 @@ public sealed partial class FormService : IFormService
 
             var doc = XDocument.Parse(formXmlStr!);
             var tabs = doc.Descendants("tab").ToList();
-            var selected = FormXmlEditor.FindElement(doc, "tab", request.TabLabel);
+            var languageCode = await _language.GetBaseLanguageAsync(ct);
+            var selected = FormXmlEditor.FindElement(doc, "tab", request.TabLabel, languageCode);
 
             for (var i = 0; i < tabs.Count; i++)
             {
@@ -261,7 +262,7 @@ public sealed partial class FormService : IFormService
 
                 var idStr = (string?)tabs[i].Attribute("id") ?? string.Empty;
                 Guid.TryParse(idStr.Trim('{', '}'), out var tabId);
-                var label = (string?)tabs[i].Element("labels")?.Element("label")?.Attribute("description") ?? request.TabLabel;
+                var label = FormXmlEditor.GetLabel(tabs[i], languageCode) ?? request.TabLabel;
                 return new TabInfo(tabId, label, i);
             }
 
@@ -318,7 +319,7 @@ public sealed partial class FormService : IFormService
                 await FetchFormRecordAsync(request.EntityLogicalName, request.FormName, requireMainForm: true, ct, requireCustomizable: true);
 
             var doc = XDocument.Parse(formXmlStr!);
-            FormXmlEditor.UpdateSection(doc, request, request.NewLabel is null ? null : await _language.GetBaseLanguageAsync(ct));
+            FormXmlEditor.UpdateSection(doc, request, await _language.GetBaseLanguageAsync(ct));
 
             reporter?.ReportPhase("Writing", $"Updating section '{request.SectionLabel}'");
             await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
@@ -342,7 +343,7 @@ public sealed partial class FormService : IFormService
                 await FetchFormRecordAsync(request.EntityLogicalName, request.FormName, requireMainForm: true, ct, requireCustomizable: true);
 
             var doc = XDocument.Parse(formXmlStr!);
-            FormXmlEditor.RemoveSection(doc, request.SectionLabel);
+            FormXmlEditor.RemoveSection(doc, request.SectionLabel, await _language.GetBaseLanguageAsync(ct));
 
             reporter?.ReportPhase("Writing", $"Removing section '{request.SectionLabel}'");
             await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
@@ -364,12 +365,12 @@ public sealed partial class FormService : IFormService
                 await FetchFormRecordAsync(request.EntityLogicalName, request.FormName, requireMainForm: true, ct);
 
             var doc = XDocument.Parse(formXmlStr!);
-            var selected = FormXmlEditor.FindElement(doc, "section", request.SectionLabel);
+            var languageCode = await _language.GetBaseLanguageAsync(ct);
+            var selected = FormXmlEditor.FindElement(doc, "section", request.SectionLabel, languageCode);
 
             foreach (var tab in doc.Descendants("tab"))
             {
-                var tabLabelAttr = tab.Element("labels")?.Element("label")?.Attribute("description");
-                var tabLabel = (string?)tabLabelAttr ?? string.Empty;
+                var tabLabel = FormXmlEditor.GetLabel(tab, languageCode) ?? string.Empty;
                 var tabIdStr = (string?)tab.Attribute("id") ?? string.Empty;
                 Guid.TryParse(tabIdStr.Trim('{', '}'), out var tabId);
 
@@ -378,8 +379,7 @@ public sealed partial class FormService : IFormService
                     if (section != selected)
                         continue;
 
-                    var sectionLabelAttr = section.Element("labels")?.Element("label")?.Attribute("description");
-                    var sectionLabel = (string?)sectionLabelAttr ?? request.SectionLabel;
+                    var sectionLabel = FormXmlEditor.GetLabel(section, languageCode) ?? request.SectionLabel;
                     var sectionIdStr = (string?)section.Attribute("id") ?? string.Empty;
                     Guid.TryParse(sectionIdStr.Trim('{', '}'), out var sectionId);
                     return new SectionInfo(sectionId, sectionLabel, tabLabel, tabId);
@@ -421,7 +421,8 @@ public sealed partial class FormService : IFormService
             var attrByName = attributes.ToDictionary(a => a.LogicalName, StringComparer.OrdinalIgnoreCase);
 
             var doc = XDocument.Parse(formXmlStr!);
-            var section = FormXmlEditor.RequireSection(doc, request.SectionLabel);
+            var languageCode = await _language.GetBaseLanguageAsync(ct);
+            var section = FormXmlEditor.RequireSection(doc, request.SectionLabel, languageCode);
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var added = new List<string>();
             var alreadyPresent = new List<string>();
@@ -430,7 +431,6 @@ public sealed partial class FormService : IFormService
             var nonCanonical = new List<NonCanonicalBinding>();
             var addedControls = new List<AddedFieldControl>();
 
-            int? languageCode = null;
             foreach (var field in request.FieldLogicalNames)
             {
                 if (!attrByName.TryGetValue(field, out var attr))
@@ -449,13 +449,12 @@ public sealed partial class FormService : IFormService
                         nonCanonical.Add(new NonCanonicalBinding(stored, attr.LogicalName));
                     continue;
                 }
-                var elsewhere = FormXmlEditor.FindPlacementsOutside(doc, section, attr.LogicalName);
+                var elsewhere = FormXmlEditor.FindPlacementsOutside(doc, section, attr.LogicalName, languageCode);
                 if (elsewhere.Count > 0)
                     otherPlacements.Add(new FieldPlacementNotice(attr.LogicalName, elsewhere));
                 var classId = ClassIdResolver.ResolveForField(attr.AttributeType);
-                languageCode ??= await _language.GetBaseLanguageAsync(ct);
                 var controlId = FormXmlEditor.AddFieldControl(doc, request.SectionLabel, attr.LogicalName, classId,
-                    string.IsNullOrWhiteSpace(attr.DisplayName) ? attr.LogicalName : attr.DisplayName, languageCode.Value, attrByName.Keys);
+                    string.IsNullOrWhiteSpace(attr.DisplayName) ? attr.LogicalName : attr.DisplayName, languageCode, attrByName.Keys);
                 added.Add(attr.LogicalName);
                 addedControls.Add(new AddedFieldControl(attr.LogicalName, controlId));
             }
@@ -501,7 +500,9 @@ public sealed partial class FormService : IFormService
                 await FetchFormRecordAsync(request.EntityLogicalName, request.FormName, requireMainForm: true, ct, requireCustomizable: true);
 
             var doc = XDocument.Parse(formXmlStr!);
-            FormXmlEditor.RemoveField(doc, request.FieldLogicalName, request.SectionLabelOrId);
+            var section = request.SectionLabelOrId is null ? null
+                : FormXmlEditor.RequireSection(doc, request.SectionLabelOrId, await _language.GetBaseLanguageAsync(ct));
+            FormXmlEditor.RemoveField(doc, request.FieldLogicalName, section);
 
             reporter?.ReportPhase("Writing", $"Removing field '{request.FieldLogicalName}'");
             await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
@@ -569,7 +570,7 @@ public sealed partial class FormService : IFormService
                 await FetchFormRecordAsync(request.EntityLogicalName, request.FormName, requireMainForm: true, ct, requireCustomizable: true);
 
             var doc = XDocument.Parse(formXmlStr!);
-            FormXmlEditor.RemoveSubgrid(doc, request.Label);
+            FormXmlEditor.RemoveSubgrid(doc, request.Label, await _language.GetBaseLanguageAsync(ct));
 
             await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
         }
@@ -829,7 +830,7 @@ public sealed partial class FormService : IFormService
         }
     }
 
-    private static IReadOnlyList<TabDetail> ParseTabs(XDocument doc)
+    private static IReadOnlyList<TabDetail> ParseTabs(XDocument doc, int languageCode)
     {
         var result = new List<TabDetail>();
         foreach (var tab in doc.Descendants("tab"))
@@ -837,18 +838,18 @@ public sealed partial class FormService : IFormService
             var idStr = (string?)tab.Attribute("id") ?? string.Empty;
             Guid.TryParse(idStr.Trim('{', '}'), out var tabId);
             var name = (string?)tab.Attribute("name") ?? string.Empty;
-            var label = (string?)tab.Element("labels")?.Element("label")?.Attribute("description") ?? string.Empty;
+            var label = FormXmlEditor.GetLabel(tab, languageCode) ?? string.Empty;
             var expanded = (string?)tab.Attribute("expanded") == "1";
             var visible = (string?)tab.Attribute("visible") != "0";
             var columnCount = tab.Element("columns")?.Elements("column").Count() ?? 1;
 
-            result.Add(new TabDetail(tabId, name, label, expanded, visible, columnCount, ParseSections(tab)));
+            result.Add(new TabDetail(tabId, name, label, expanded, visible, columnCount, ParseSections(tab, languageCode)));
         }
 
         return result;
     }
 
-    private static IReadOnlyList<SectionDetail> ParseSections(XElement tab)
+    private static IReadOnlyList<SectionDetail> ParseSections(XElement tab, int languageCode)
     {
         var result = new List<SectionDetail>();
         foreach (var section in tab.Descendants("section"))
@@ -856,7 +857,7 @@ public sealed partial class FormService : IFormService
             var idStr = (string?)section.Attribute("id") ?? string.Empty;
             Guid.TryParse(idStr.Trim('{', '}'), out var sectionId);
             var sectionName = (string?)section.Attribute("name") ?? string.Empty;
-            var label = (string?)section.Element("labels")?.Element("label")?.Attribute("description") ?? string.Empty;
+            var label = FormXmlEditor.GetLabel(section, languageCode) ?? string.Empty;
             var columns = int.TryParse((string?)section.Attribute("columns"), out var c) ? c : 1;
 
             var fields = new List<FieldDetail>();
@@ -873,7 +874,7 @@ public sealed partial class FormService : IFormService
                 if (string.Equals(classId, ClassIdResolver.SubgridClassId, StringComparison.OrdinalIgnoreCase))
                 {
                     var sgName = (string?)control.Attribute("id") ?? string.Empty;
-                    var sgLabel = (string?)cell.Element("labels")?.Element("label")?.Attribute("description") ?? string.Empty;
+                    var sgLabel = FormXmlEditor.GetLabel(cell, languageCode) ?? string.Empty;
                     var targetEntity = (string?)control.Element("parameters")?.Element("TargetEntityType") ?? string.Empty;
                     var viewIdStr = (string?)control.Element("parameters")?.Element("ViewId") ?? string.Empty;
                     Guid.TryParse(viewIdStr.Trim('{', '}'), out var viewId);
@@ -883,7 +884,7 @@ public sealed partial class FormService : IFormService
                 else
                 {
                     var fieldName = (string?)control.Attribute("datafieldname") ?? string.Empty;
-                    var fieldLabel = (string?)cell.Element("labels")?.Element("label")?.Attribute("description");
+                    var fieldLabel = FormXmlEditor.GetLabel(cell, languageCode);
                     fields.Add(new FieldDetail(fieldName, fieldLabel, colNum, rowNum));
                     colNum++;
                     if (colNum >= columns) { colNum = 0; rowNum++; }

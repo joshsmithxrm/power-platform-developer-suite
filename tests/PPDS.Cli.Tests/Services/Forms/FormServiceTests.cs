@@ -25,6 +25,42 @@ namespace PPDS.Cli.Tests.Services.Forms;
 
 public class FormServiceTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RenameThenFindAndGetUseTheBaseLanguage(bool hasFrench)
+    {
+        var doc = XDocument.Parse(SimpleTabFormXml);
+        foreach (var labels in doc.Descendants("labels"))
+        {
+            labels.Element("label")!.SetAttributeValue("description", "English");
+            if (hasFrench)
+                labels.Add(new XElement("label", new XAttribute("description", "Ancien"), new XAttribute("languagecode", 1036)));
+        }
+        var (pool, client) = CreateMocks();
+        var state = BuildFormEntity(doc.ToString());
+        SetupFormFetch(client, state);
+        client.Setup(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<OrganizationRequest, CancellationToken>((request, _) => state["formxml"] = ((UpdateRequest)request).Target["formxml"])
+            .ReturnsAsync(new UpdateResponse());
+        var service = CreateService(pool.Object);
+        var originalLabel = hasFrench ? "Ancien" : "English";
+        Assert.Equal(TestTabId, (await service.FindTabAsync(new("account", "Test Form", originalLabel)))?.TabId);
+        await service.UpdateTabAsync(new("account", "Test Form", originalLabel, NewLabel: "Nouveau"));
+        await service.UpdateSectionAsync(new("account", "Test Form", originalLabel, NewLabel: "Nouvelle"));
+
+        Assert.Null(await service.FindTabAsync(new("account", "Test Form", "English")));
+        Assert.Null(await service.FindSectionAsync(new("account", "Test Form", "English")));
+        Assert.Equal("Nouveau", (await service.FindTabAsync(new("account", "Test Form", "Nouveau")))?.TabLabel);
+        var section = await service.FindSectionAsync(new("account", "Test Form", "Nouvelle"));
+        Assert.Equal("Nouvelle", section?.SectionLabel);
+        Assert.Equal("Nouveau", section?.TabLabel);
+        var detail = await service.GetAsync("account", "Test Form", unpublished: true);
+        var tab = Assert.Single(detail!.Tabs);
+        Assert.Equal("Nouveau", tab.Label);
+        Assert.Equal("Nouvelle", Assert.Single(tab.Sections).Label);
+    }
+
     [Fact]
     public async Task SetXml_VersionReadFaultKeepsFormCommandError()
     {

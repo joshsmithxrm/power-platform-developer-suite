@@ -8,15 +8,15 @@ public sealed partial class FormService
 {
     public Task ReorderFieldsStrictAsync(ReorderFieldsRequest request, IProgressReporter? reporter = null, CancellationToken ct = default)
         => EditFieldLayoutAsync(request.EntityLogicalName, request.FormName, request.SolutionUniqueName, request.Publish,
-            request.FieldLogicalNames, (doc, fields) => FormXmlEditor.ReorderFieldsStrict(doc, request.SectionLabel, fields), reporter, ct);
+            request.FieldLogicalNames, (doc, fields, languageCode) => FormXmlEditor.ReorderFieldsStrict(doc, request.SectionLabel, fields, languageCode), reporter, ct);
 
     public Task MoveFieldAsync(MoveFieldRequest request, IProgressReporter? reporter = null, CancellationToken ct = default)
         => EditFieldLayoutAsync(request.EntityLogicalName, request.FormName, request.SolutionUniqueName, request.Publish,
             request.BeforeField is null ? [request.FieldLogicalName] : [request.FieldLogicalName, request.BeforeField],
-            (doc, fields) => FormXmlEditor.MoveField(doc, request, fields[0], fields.Length == 1 ? null : fields[1]), reporter, ct);
+            (doc, fields, languageCode) => FormXmlEditor.MoveField(doc, request, fields[0], fields.Length == 1 ? null : fields[1], languageCode), reporter, ct);
 
     private async Task EditFieldLayoutAsync(string entity, string form, string? solution, bool publish,
-        string[] requested, Func<XDocument, string[], bool> edit, IProgressReporter? reporter, CancellationToken ct)
+        string[] requested, Func<XDocument, string[], int, bool> edit, IProgressReporter? reporter, CancellationToken ct)
     {
         await _confirmation.EnsureConfirmedAsync("forms mutation", cancellationToken: ct).ConfigureAwait(false);
         if (requested.Length == 0 || requested.Any(string.IsNullOrWhiteSpace))
@@ -31,7 +31,7 @@ public sealed partial class FormService
             var doc = XDocument.Parse(xml!);
             FormXmlValidator.Validate(doc);
             ct.ThrowIfCancellationRequested();
-            var changed = edit(doc, canonical);
+            var changed = edit(doc, canonical, await _language.GetBaseLanguageAsync(ct));
             FormXmlValidator.Validate(doc);
             ct.ThrowIfCancellationRequested();
             if (changed)

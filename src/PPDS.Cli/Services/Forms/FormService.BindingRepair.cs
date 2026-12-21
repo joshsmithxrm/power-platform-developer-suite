@@ -31,6 +31,7 @@ public sealed partial class FormService
         string resolvedName, entityLogicalName;
         string[] columnNames;
         BindingRepairPlan plan;
+        int languageCode;
         try
         {
             reporter?.ReportPhase("Retrieving", $"Fetching form '{request.FormName}'");
@@ -46,7 +47,8 @@ public sealed partial class FormService
                     $"No columns were returned for table '{entityLogicalName}'; bindings cannot be checked. Nothing was written.");
             columnNames = attributes.Select(a => a.LogicalName).ToArray();
 
-            plan = FormXmlEditor.PlanBindingRepair(formXmlStr!, columnNames);
+            languageCode = await _language.GetBaseLanguageAsync(ct);
+            plan = FormXmlEditor.PlanBindingRepair(formXmlStr!, columnNames, languageCode);
             // Validated once, on every path, so a dry run surfaces what the write would reject.
             FormXmlValidator.Validate(XDocument.Parse(plan.RepairedXml));
             ct.ThrowIfCancellationRequested();
@@ -85,7 +87,7 @@ public sealed partial class FormService
             }
 
             reporter?.ReportPhase("Verifying", "Reading the unpublished form back");
-            (repaired, readBackRepairable, scanComplete) = await VerifyRepairAsync(entityLogicalName, formId, resolvedName, plan, columnNames, ct);
+            (repaired, readBackRepairable, scanComplete) = await VerifyRepairAsync(entityLogicalName, formId, resolvedName, plan, columnNames, languageCode, ct);
         }
         else
         {
@@ -207,7 +209,7 @@ public sealed partial class FormService
     /// shows as repairable that this run did not rewrite, and whether that scan completed.
     /// </summary>
     private async Task<(IReadOnlyList<RepairedBinding> Verified, IReadOnlyList<RepairedBinding> Repairable, bool ScanComplete)> VerifyRepairAsync(
-        string entityLogicalName, Guid formId, string formName, BindingRepairPlan plan, IReadOnlyCollection<string> columnNames, CancellationToken ct)
+        string entityLogicalName, Guid formId, string formName, BindingRepairPlan plan, IReadOnlyCollection<string> columnNames, int languageCode, CancellationToken ct)
     {
         const string Next = " No solution association or publication was attempted; run 'ppds forms repair-bindings --dry-run' to see the form's current state.";
         var submitted = $"The repaired form XML of '{formName}' was submitted, but";
@@ -290,7 +292,7 @@ public sealed partial class FormService
 
         try
         {
-            return (verified, FormXmlEditor.PlanBindingRepair(readBack, columnNames).Repaired, true);
+            return (verified, FormXmlEditor.PlanBindingRepair(readBack, columnNames, languageCode).Repaired, true);
         }
         catch (Exception)
         {

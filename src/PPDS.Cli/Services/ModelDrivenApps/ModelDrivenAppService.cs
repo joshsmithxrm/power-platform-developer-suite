@@ -384,22 +384,30 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
         var subAreaEl = doc.Descendants("SubArea")
             .FirstOrDefault(s => string.Equals(s.Attribute("Entity")?.Value, entity, StringComparison.OrdinalIgnoreCase));
 
-        if (subAreaEl == null)
+        if (subAreaEl != null)
         {
-            throw new PpdsException(ModelDrivenAppErrorCodes.EntityNotInApp,
-                $"Table '{entity}' is not in app '{appName}'. Add it first with: ppds model-driven-app add-table {entity} --app \"{appName}\"");
+            subAreaEl.Remove();
+            var updatedXml = doc.ToString(SaveOptions.DisableFormatting);
+            _validator.Validate(XDocument.Parse(updatedXml));
+
+            progress?.ReportPhase("Updating sitemap");
+            await PatchSitemapAsync(client, sitemapId, updatedXml, rowVersion, ct);
         }
 
-        subAreaEl.Remove();
-
-        var updatedXml = doc.ToString(SaveOptions.DisableFormatting);
-        _validator.Validate(XDocument.Parse(updatedXml));
-
-        progress?.ReportPhase("Updating sitemap");
-        await PatchSitemapAsync(client, sitemapId, updatedXml, rowVersion, ct);
-
         progress?.ReportPhase("Removing components");
-        await RemoveExplicitComponentsForEntityAsync(client, appModuleId, entity, ct);
+        bool removedComponents;
+        try
+        {
+            removedComponents = await RemoveExplicitComponentsForEntityAsync(client, appModuleId, entity, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            var code = ex is PpdsException ppds ? ppds.ErrorCode : ModelDrivenAppErrorCodes.UpdateFailed;
+            throw new PpdsException(code,
+                $"Table '{entity}' is no longer in the sitemap, but some of its components may still be in app '{appName}'. Run the command again to remove them. {ex.Message}", ex);
+        }
+        if (subAreaEl == null && !removedComponents)
+            throw new PpdsException(ModelDrivenAppErrorCodes.EntityNotInApp, $"Table '{entity}' is not in app '{appName}'.");
 
         if (options.Solution != null)
         {
@@ -1483,15 +1491,7 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
         string entityLogicalName,
         CancellationToken ct)
     {
-        var query = new QueryExpression("appmodulecomponent")
-        {
-            ColumnSet = new ColumnSet("objectid")
-        };
-        query.Criteria.AddCondition("componenttype", ConditionOperator.Equal, componentType);
-
-        var appLink = query.AddLink("appmodule", "appmoduleidunique", "appmoduleidunique", JoinOperator.Inner);
-        appLink.LinkCriteria.AddCondition("appmoduleid", ConditionOperator.Equal, appModuleId);
-
+        var query = AppComponentQuery(appModuleId, componentType);
         var componentLink = query.AddLink(componentEntityName, "objectid", componentPrimaryKey);
         componentLink.EntityAlias = "comp";
         componentLink.LinkCriteria.AddCondition(entityTypeField, ConditionOperator.Equal, entityLogicalName);
@@ -1511,7 +1511,22 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
             .ToList();
     }
 
-    private async Task RemoveExplicitComponentsForEntityAsync(
+    private static QueryExpression AppComponentQuery(Guid appModuleId, int componentType)
+    {
+        var query = new QueryExpression("appmodulecomponent")
+        {
+            ColumnSet = new ColumnSet("objectid")
+        };
+        query.Criteria.AddCondition("componenttype", ConditionOperator.Equal, componentType);
+
+        var appLink = query.AddLink("appmodule", "appmoduleidunique", "appmoduleidunique", JoinOperator.Inner);
+        appLink.LinkCriteria.AddCondition("appmoduleid", ConditionOperator.Equal, appModuleId);
+
+        return query;
+    }
+
+    /// <summary>Returns whether the app was seen to have components of the table.</summary>
+    private async Task<bool> RemoveExplicitComponentsForEntityAsync(
         IPooledClient client,
         Guid appModuleId,
         string entity,
@@ -1541,8 +1556,15 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
             // Reference the table by its OWN logical name (not the literal "entity", which is itself
             // a real table) so the remove targets the table component that add-table registered.
             var entityRef = new EntityReference(entityMeta.LogicalName, entityMeta.MetadataId);
+            var query = AppComponentQuery(appModuleId, ComponentTypeEntity);
+            query.Criteria.AddCondition("objectid", ConditionOperator.Equal, entityRef.Id);
+            var present = (await client.RetrieveMultipleAsync(query, ct)).Entities.Count > 0;
+            // Remove it even when the query finds nothing: the query cannot see an app that was never
+            // published, and Dataverse accepts removing a component that is not in the app.
             await RemoveAppComponentsAsync(client, appModuleId, [entityRef], ct);
+            return present || componentRefs.Count > 0;
         }
+        return componentRefs.Count > 0;
     }
 
     private async Task RemoveAppComponentsAsync(
