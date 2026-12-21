@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using PPDS.Migration.Models;
 using PPDS.Migration.Progress;
@@ -36,22 +35,6 @@ namespace PPDS.Migration.Import
             TargetFieldMetadata = targetFieldMetadata ?? throw new ArgumentNullException(nameof(targetFieldMetadata));
             Progress = progress ?? IProgressReporter.Silent;
             TrackedProgress = Progress;
-            foreach (var (table, rows) in Data.EntityData)
-            {
-                if (!_inputIds.TryGetValue(table, out var ids))
-                    _inputIds[table] = ids = new HashSet<Guid>();
-                foreach (var row in rows)
-                    ids.Add(row.Id);
-            }
-
-            foreach (var tier in Plan.Tiers)
-            {
-                foreach (var table in tier.Entities)
-                {
-                    if (Data.Schema.GetEntity(table)?.ImportMode != ImportMode.Skip)
-                        _pendingTables.TryAdd(table, 0);
-                }
-            }
         }
 
         /// <summary>
@@ -119,18 +102,6 @@ namespace PPDS.Migration.Import
         internal bool TryGetWrittenId(string entityName, Guid id, out Guid newId) =>
             IdMappings.TryGetNewId(entityName, id, out newId)
             && (WrittenRecords == null || WrittenRecords.Contains(entityName, id));
-
-        private readonly Dictionary<string, HashSet<Guid>> _inputIds = new(StringComparer.OrdinalIgnoreCase);
-        private readonly ConcurrentDictionary<string, byte> _pendingTables = new(StringComparer.OrdinalIgnoreCase);
-
-        internal bool ContainsInputRecord(string table, Guid id) =>
-            _inputIds.TryGetValue(table, out var ids) && ids.Contains(id);
-
-        internal bool IsPending(string table, Guid id) =>
-            _pendingTables.ContainsKey(table) && WrittenRecords?.IsExcluded(table, id) != true &&
-            WrittenRecords?.IsUnknown(table, id) != true;
-
-        internal void FinishTable(string table) => _pendingTables.TryRemove(table, out _);
 
         // Set by TieredImporter. Records which exceptions this import's observers threw and whether a file
         // rejection is settled. When null (a context built without the importer), phases report and invoke

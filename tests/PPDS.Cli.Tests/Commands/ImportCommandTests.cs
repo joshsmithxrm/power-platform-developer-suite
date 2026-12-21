@@ -470,6 +470,12 @@ public class ImportCommandTests : IDisposable
         // data import and data copy both map that to exit code 2 (the changelog says so).
         Assert.Equal(2, ImportCommand.ToExitCode(new PPDS.Migration.Import.ImportResult { Success = false, UnresolvedLookupFailures = 1 }));
         Assert.Equal(0, ImportCommand.ToExitCode(new PPDS.Migration.Import.ImportResult { Success = true, UnresolvedLookupsSkipped = 1 }));
+        Assert.Equal(2, ImportCommand.ToExitCode(new PPDS.Migration.Import.ImportResult
+        {
+            Success = false, RecordsNotAttempted = 2,
+            EntityResults = new[] { new PPDS.Migration.Import.EntityImportResult { FailureCount = 1 } }
+        }));
+        Assert.Equal(0, ImportCommand.ToExitCode(new PPDS.Migration.Import.ImportResult { Success = true, RelationshipsSkipped = 1 }));
     }
 
     [Fact]

@@ -565,19 +565,21 @@ public class TeamReferenceRemapTests
     }
 
     [Fact]
-    public async Task TeamEntitySkipped_IsReported()
+    public async Task SkippedTeam_PreservesSourceOwner()
     {
+        var account = SalesOwnedAccount();
         var result = await ImportWithProgressAsync(
             Data(new Dictionary<string, List<Entity>>
             {
                 ["team"] = new() { SalesTeam() },
-                ["account"] = new() { SalesOwnedAccount() }
+                ["account"] = new() { account }
             }, skippedEntity: "team"),
             Plan(new[] { "team" }, new[] { "account" }));
 
         _sent.Should().NotContain(s => s.Entity == "team");
-        result.Errors.Should().Contain(e => e.EntityLogicalName == "account" && e.Message.Contains("ownerid"));
-        _sent.Should().NotContain(s => s.Entity == "account");
+        ShouldBeTeam(SentRecord(account.Id), "ownerid", SalesTeamId);
+        result.Success.Should().BeTrue();
+        result.Errors.Should().BeEmpty();
     }
 
     [Fact]

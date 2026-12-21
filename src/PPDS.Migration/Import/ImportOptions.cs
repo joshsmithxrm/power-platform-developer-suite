@@ -206,9 +206,11 @@ namespace PPDS.Migration.Import
         /// <see cref="ImportResult.UnresolvedLookupsSkipped"/>.
         /// </para>
         /// <para>
-        /// Immediate lookups outside the data retain the source ID unless user mapping applies.
+        /// Immediate lookups use user mappings first, then confirmed writes. An attempted but unconfirmed
+        /// write leaves the lookup unresolved. All other references keep their source ID.
         /// Required references cannot be skipped. An unresolved immediate reference fails its row before
-        /// submission unless it is optional and this setting allows it to be omitted.
+        /// submission unless it is optional and this setting allows it to be omitted. With
+        /// <see cref="ContinueOnError"/> false, this stops preparation before any row of the table is sent.
         /// </para>
         /// Default: false
         /// </remarks>

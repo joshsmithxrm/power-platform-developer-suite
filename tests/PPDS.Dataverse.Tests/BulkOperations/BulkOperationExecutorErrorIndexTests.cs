@@ -48,6 +48,44 @@ public class BulkOperationExecutorErrorIndexTests
     }
 
     [Theory]
+    [InlineData(Operation.Create, false)]
+    [InlineData(Operation.Update, false)]
+    [InlineData(Operation.Upsert, false)]
+    [InlineData(Operation.Create, true)]
+    [InlineData(Operation.Update, true)]
+    [InlineData(Operation.Upsert, true)]
+    public async Task DispatchedWcfFailure_RetriesOnlyWhenNeverSent(Operation operation, bool refused)
+    {
+        Exception cause = refused
+            ? new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionRefused)
+            : new HttpIOException(HttpRequestError.ResponseEnded);
+        var failure = new System.ServiceModel.CommunicationException("Write failed",
+            new HttpRequestException(HttpRequestError.ConnectionError, "Connection interrupted", cause));
+        var fake = new FakeBulkDataverse
+        {
+            BeforeAnswer = (_, attempt) => attempt == 1 ? throw failure : Task.CompletedTask
+        };
+        var executor = fake.CreateExecutor();
+        var rows = Records(2);
+        var result = await (operation switch
+        {
+            Operation.Create => executor.CreateMultipleAsync(Entity, rows),
+            Operation.Update => executor.UpdateMultipleAsync(Entity, rows),
+            _ => executor.UpsertMultipleAsync(Entity, rows)
+        });
+
+        fake.Requests.Should().HaveCount(refused ? 2 : 1);
+        result.TotalCount.Should().Be(2);
+        result.SuccessCount.Should().Be(refused ? 2 : 0);
+        result.FailureCount.Should().Be(refused ? 0 : 2);
+        if (!refused)
+        {
+            result.Errors.Select(error => error.RecordId).Should().Equal(IdFor(0), IdFor(1));
+            result.Errors.Should().OnlyContain(error => error.IsUnconfirmed);
+        }
+    }
+
+    [Theory]
     [InlineData(null, false)]
     [InlineData("Connection interrupted", false)]
     [InlineData("401 Unauthorized", false)]
@@ -259,7 +297,7 @@ public class BulkOperationExecutorErrorIndexTests
     [Fact]
     public async Task RetriedBatch_KeepsItsInputPosition()
     {
-        // The second batch [2,3] hits a transient connection failure on its first attempt and is sent again.
+        // DNS resolution fails on the first attempt for batch [2,3], so it is safe to retry.
         var fake = CreateFake(parallel: false);
         fake.FailingNames.Add("r3");
         fake.FailingNames.Add("r6");
@@ -270,7 +308,7 @@ public class BulkOperationExecutorErrorIndexTests
                 && u.Targets.Entities.Any(e => e.GetAttributeValue<string>("name") == "r2")
                 && Interlocked.Exchange(ref failedOnce, 1) == 0)
             {
-                throw new HttpRequestException("simulated transient network failure");
+                throw new HttpRequestException(HttpRequestError.NameResolutionError, "Host not found");
             }
 
             return Task.CompletedTask;

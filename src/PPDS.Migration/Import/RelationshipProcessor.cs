@@ -97,6 +97,7 @@ namespace PPDS.Migration.Import
             var failureCount = 0;
             var skippedDuplicateCount = 0;
             var unverifiedLinks = 0;
+            var expectedSkips = 0;
 
             // Get parallelism from connection pool
             var parallelism = _connectionPool.GetTotalRecommendedParallelism();
@@ -129,7 +130,11 @@ namespace PPDS.Migration.Import
 
                     var (entityName, m2mData) = operation;
 
-                    var written = context.TryGetWrittenId(entityName, m2mData.SourceId, out var sourceNewId);
+                    var skippedTable = context.Data.Schema.GetEntity(entityName)?.ImportMode == ImportMode.Skip;
+                    var filtered = context.WrittenRecords?.IsFiltered(entityName, m2mData.SourceId) == true &&
+                        !context.WrittenRecords.WasAttempted(entityName, m2mData.SourceId);
+                    var written = context.TryGetWrittenId(entityName, m2mData.SourceId, out var sourceNewId)
+                        && !skippedTable && !filtered;
                     var mappedTargetIds = new List<Guid>();
                     foreach (var targetId in m2mData.TargetIds)
                     {
@@ -140,7 +145,7 @@ namespace PPDS.Migration.Import
                         }
 
                         var externalRole = written && m2mData.TargetEntityName.Equals("role", StringComparison.OrdinalIgnoreCase)
-                            && !context.ContainsInputRecord(m2mData.TargetEntityName, targetId);
+                            && context.WrittenRecords?.WasAttempted(m2mData.TargetEntityName, targetId) != true;
                         var code = ImportWarningCodes.ReferencesNotSent;
                         var reason = written ? "target identity was not confirmed" : "source write was not confirmed";
                         if (externalRole)
@@ -162,7 +167,16 @@ namespace PPDS.Migration.Import
                             }
                         }
 
-                        Interlocked.Increment(ref unverifiedLinks);
+                        if (skippedTable || filtered)
+                        {
+                            code = ImportWarningCodes.SourceSkipped;
+                            reason = skippedTable ? "source table was skipped" : "source row was filtered";
+                            Interlocked.Increment(ref expectedSkips);
+                        }
+                        else
+                        {
+                            Interlocked.Increment(ref unverifiedLinks);
+                        }
                         Interlocked.Increment(ref processedAssociations);
                         context.Warnings.AddWarning(new ImportWarning
                         {
@@ -302,7 +316,7 @@ namespace PPDS.Migration.Import
                     Phase = MigrationPhase.ProcessingRelationships,
                     Entity = "M2M",
                     Relationship = "All relationships",
-                    Current = successCount + failureCount + unverifiedLinks,
+                    Current = successCount + failureCount + unverifiedLinks + expectedSkips,
                     Total = totalTargetAssociations,
                     SuccessCount = successCount,
                     FailureCount = failureCount,
@@ -331,7 +345,7 @@ namespace PPDS.Migration.Import
             return new PhaseResult
             {
                 Success = failureCount == 0 && unverifiedLinks == 0 && !_metadataCacheLoadFailed,
-                NotAttemptedCount = unverifiedLinks,
+                NotAttemptedCount = unverifiedLinks + expectedSkips,
                 RecordsProcessed = successCount + failureCount,
                 SuccessCount = successCount,
                 FailureCount = failureCount,

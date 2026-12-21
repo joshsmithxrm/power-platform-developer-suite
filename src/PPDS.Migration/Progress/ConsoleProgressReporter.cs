@@ -526,6 +526,8 @@ namespace PPDS.Migration.Progress
             Console.ResetColor();
             if (exception is ImportFailureException failure)
             {
+                if (failure.RejectedCount.HasValue)
+                    Console.Error.WriteLine($"    Rows: {failure.RejectedCount:N0} rejected, {failure.NotAttemptedCount:N0} not attempted.");
                 if (failure.UnconfirmedCount > 0)
                 {
                     Console.Error.WriteLine($"    {failure.UnconfirmedCount:N0} write(s) unconfirmed. Verify the target before retrying.");

@@ -14,18 +14,31 @@ namespace PPDS.Migration.Import
     internal sealed class WrittenRecordSet
     {
         private readonly ConcurrentDictionary<(string Entity, Guid Id), byte> _written = new();
-        private readonly ConcurrentDictionary<(string Entity, Guid Id), byte> _unknown = new();
+        private readonly ConcurrentDictionary<(string Entity, Guid Id), byte> _filtered = new();
 
-        private readonly ConcurrentDictionary<(string Entity, Guid Id), byte> _excluded = new();
+        // True if any occurrence had an unknown outcome. A known rejection never clears that evidence.
+        private readonly ConcurrentDictionary<(string Entity, Guid Id), bool> _unconfirmedAttempts = new();
 
-        internal void Exclude(string entityName, Guid id)
+        internal void MarkUnconfirmed(string entityName, Guid id) =>
+            _unconfirmedAttempts.TryAdd((entityName.ToLowerInvariant(), id), false);
+
+        internal bool HasUnconfirmedAttempt(string entityName, Guid id) =>
+            _unconfirmedAttempts.ContainsKey((entityName.ToLowerInvariant(), id));
+
+        internal bool HasConfirmedOccurrence(string entityName, Guid id) =>
+            _written.ContainsKey((entityName.ToLowerInvariant(), id));
+
+        internal bool WasAttempted(string entityName, Guid id) =>
+            HasUnconfirmedAttempt(entityName, id) || HasConfirmedOccurrence(entityName, id);
+
+        internal void MarkFiltered(string entityName, Guid id)
         {
             if (id != Guid.Empty)
-                _excluded.TryAdd((entityName.ToLowerInvariant(), id), 0);
+                _filtered.TryAdd((entityName.ToLowerInvariant(), id), 0);
         }
 
-        internal bool IsExcluded(string entityName, Guid id) =>
-            _excluded.ContainsKey((entityName.ToLowerInvariant(), id));
+        internal bool IsFiltered(string entityName, Guid id) =>
+            _filtered.ContainsKey((entityName.ToLowerInvariant(), id));
 
         /// <summary>
         /// Adds the records of one entity write that did not fail. A failure is attributed to a record
@@ -64,7 +77,10 @@ namespace PPDS.Migration.Import
                 if (error.RecordId is { } id && id != Guid.Empty && sentIds.Contains(id))
                 {
                     // An explicitly unconfirmed row is excluded from successes and remains unknown.
-                    if (error.IsUnconfirmed) _unknown[(key, id)] = 0;
+                    if (error.IsUnconfirmed)
+                        _unconfirmedAttempts[(key, id)] = true;
+                    else
+                        MarkUnconfirmed(entityName, id);
                     failedIds.Add(id);
                     failuresById[id] = failuresById.TryGetValue(id, out var n) ? n + 1 : 1;
                     attributedFailures++;
@@ -94,7 +110,7 @@ namespace PPDS.Migration.Import
                 {
                     if (record.Id != Guid.Empty && !failedIds.Contains(record.Id))
                     {
-                        _unknown[(key, record.Id)] = 0;
+                        _unconfirmedAttempts[(key, record.Id)] = true;
                     }
                 }
 
@@ -111,13 +127,14 @@ namespace PPDS.Migration.Import
         }
 
         public bool Contains(string entityName, Guid id) =>
-            _written.ContainsKey((entityName.ToLowerInvariant(), id)) && !IsExcluded(entityName, id);
+            _written.ContainsKey((entityName.ToLowerInvariant(), id)) && !IsFiltered(entityName, id)
+            && !HasUnconfirmedAttempt(entityName, id);
 
         /// <summary>
         /// True when the record was sent in a write whose failures could not be attributed, and was not
         /// itself reported failed: it may or may not have been written.
         /// </summary>
         public bool IsUnknown(string entityName, Guid id) =>
-            _unknown.ContainsKey((entityName.ToLowerInvariant(), id));
+            _unconfirmedAttempts.TryGetValue((entityName.ToLowerInvariant(), id), out var unknown) && unknown;
     }
 }

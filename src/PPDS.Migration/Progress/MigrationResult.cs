@@ -75,7 +75,7 @@ namespace PPDS.Migration.Progress
         /// </summary>
         public int? RelationshipsFailed { get; set; }
 
-        /// <summary>Requested links withheld because a reference was not eligible.</summary>
+        /// <summary>All withheld links, including expected skips for filtered sources and skipped source tables.</summary>
         public int? RelationshipsSkipped { get; set; }
 
         /// <summary>Rows excluded by a record filter rather than by per-table skip.</summary>

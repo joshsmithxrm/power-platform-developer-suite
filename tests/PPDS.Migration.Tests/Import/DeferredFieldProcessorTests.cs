@@ -418,14 +418,20 @@ public class DeferredFieldProcessorTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task FallbackTimeout_PreservesSourceIdentityWithoutReplay(bool continueOnError)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task FallbackWithoutAnswer_PreservesSourceIdentityWithoutReplay(bool continueOnError, bool dropped)
     {
+        Exception lost = dropped
+            ? new System.ServiceModel.CommunicationException("Connection lost", new System.Net.Http.HttpRequestException(
+                "Transport interrupted", new System.Net.Http.HttpIOException(System.Net.Http.HttpRequestError.ResponseEnded)))
+            : new TimeoutException();
         var context = CreateFallbackContext(3, continueOnError, out var tally);
         _client.SetupSequence(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>()))
             .ReturnsAsync(new OrganizationResponse())
-            .ThrowsAsync(new TimeoutException())
+            .ThrowsAsync(lost)
             .ReturnsAsync(new OrganizationResponse());
         _client.Setup(c => c.DisposeAsync()).Returns(ValueTask.CompletedTask);
 

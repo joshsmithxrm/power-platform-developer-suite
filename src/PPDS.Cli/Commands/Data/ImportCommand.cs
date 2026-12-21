@@ -214,8 +214,9 @@ public static class ImportCommand
     /// </summary>
     internal static Option<bool> CreateSkipUnresolvedLookupsOption() => new("--skip-unresolved-lookups")
     {
-        Description = "Omit unresolved optional lookups and report each omission. An immediate lookup to a skipped, filtered, failed or uncertain record in the input is unresolved. " +
-            "Immediate lookups outside the data keep their source ID unless user mapping applies. Deferred lookups require a confirmed write for the referenced record. Required lookups still fail.",
+        Description = "Omit unresolved optional lookups and report each omission. Required lookups still fail. " +
+            "Immediate lookups use user mappings first, then confirmed writes. An attempted but unconfirmed write leaves the lookup unresolved. " +
+            "Other immediate lookups keep their source ID. Deferred lookups need confirmed writes for both rows.",
         DefaultValueFactory = _ => false
     };
 
@@ -233,7 +234,7 @@ public static class ImportCommand
     }
 
     /// <summary>
-    /// Lists on stderr the deferred lookups that were left unset: those skipped because
+    /// Lists on stderr the lookups that were left unset: those skipped because
     /// --skip-unresolved-lookups was passed, and, whatever that option, those of records whose
     /// first write result could not be matched to its records.
     /// </summary>

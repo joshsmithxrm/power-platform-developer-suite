@@ -120,6 +120,8 @@ namespace PPDS.Migration.Progress
             {
                 phase = "error",
                 message = safeMessage,
+                failureCount = failure?.RejectedCount,
+                notAttemptedCount = failure?.NotAttemptedCount,
                 isUnconfirmed = failure?.Error.IsUnconfirmed == true ? (bool?)true : null,
                 unconfirmedCount = failure?.UnconfirmedCount > 0 ? failure.UnconfirmedCount : (int?)null,
                 guidance = failure?.UnconfirmedCount > 0 ? "Verify unconfirmed writes in the target before retrying." : null,
