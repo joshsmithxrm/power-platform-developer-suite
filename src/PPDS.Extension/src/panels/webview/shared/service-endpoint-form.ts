@@ -6,7 +6,7 @@
  *
  * The webview and the host both import this module, so the form and the RPC mapping cannot drift apart.
  */
-import type { PluginsPanelWebviewToHost } from './message-types.js';
+import type { PluginDetailTarget, PluginsPanelWebviewToHost } from './message-types.js';
 
 export type ServiceBusContract = 'queue' | 'topic' | 'eventhub';
 
@@ -126,13 +126,64 @@ export function serviceBusMessageFormatOptions(contract: ServiceBusContract): { 
     return contract === 'eventhub' ? formats.slice(1) : formats;
 }
 
+type SelectOption = { value: string; label: string };
+
+/** Create forms use the default. Edit forms always show the record's actual value. */
+function endpointSelect(
+    options: SelectOption[], existing: Record<string, unknown> | undefined, field: string, defaultValue: string,
+): [SelectOption[], string] {
+    const selected = existing ? String(existing[field] ?? '') : defaultValue;
+    if (options.some(option => option.value === selected)) return [options, selected];
+    return [[...options, { value: selected, label: selected || 'Not set' }], selected];
+}
+
+export function webhookAuthSelect(existing?: Record<string, unknown>) {
+    return endpointSelect([
+        { value: 'HttpHeader', label: 'HTTP Header' },
+        { value: 'WebhookKey', label: 'Webhook Key' },
+        { value: 'HttpQueryString', label: 'HTTP Query String' },
+    ], existing, 'authType', 'HttpHeader');
+}
+
+export function serviceBusSelects(contract: ServiceBusContract, existing?: Record<string, unknown>) {
+    return {
+        authType: endpointSelect([
+            { value: 'SASKey', label: 'SAS Key' },
+            { value: 'SASToken', label: 'SAS Token' },
+        ], existing, 'authType', 'SASKey'),
+        messageFormat: endpointSelect(serviceBusMessageFormatOptions(contract), existing, 'messageFormat',
+            contract === 'eventhub' ? 'Json' : 'BinaryXML'),
+        userClaim: endpointSelect([
+            { value: 'None', label: 'None' },
+            { value: 'UserId', label: 'User ID' },
+        ], existing, 'userClaim', 'None'),
+    };
+}
+
+export function webhookSecretFields(selected: string, stored: string | undefined) {
+    const showPairs = selected === 'HttpHeader' || selected === 'HttpQueryString';
+    return {
+        showKey: selected === 'WebhookKey',
+        showPairs,
+        keyPlaceholder: selected === 'WebhookKey' && selected === stored ? 'Leave blank to keep the stored key' : '',
+        pairHint: showPairs && selected === stored
+            ? 'Stored pairs are not shown. Leave the list empty to keep them, or add a pair to replace them all.'
+            : '',
+    };
+}
+
 // ── Messages the forms post on save ─────────────────────────────────────────
 
 type EntityMessage = Extract<PluginsPanelWebviewToHost, { command: 'registerEntity' | 'updateEntity' }>;
 
-function entityMessage(entityType: ServiceEndpointEntityType, fields: Record<string, unknown>, existingId?: string): EntityMessage {
-    return existingId !== undefined
-        ? { command: 'updateEntity', entityType, id: existingId, fields }
+interface EndpointEdit {
+    id: string;
+    target: PluginDetailTarget;
+}
+
+function entityMessage(entityType: ServiceEndpointEntityType, fields: Record<string, unknown>, edit?: EndpointEdit): EntityMessage {
+    return edit
+        ? { command: 'updateEntity', entityType, id: edit.id, target: edit.target, fields }
         : { command: 'registerEntity', entityType, fields };
 }
 
@@ -147,10 +198,19 @@ export interface WebhookFormValues {
     pairs: { key: string; value: string }[];
 }
 
-/** Builds the message the webhook form posts on save (existingId set: the edit form). */
-export function webhookFormMessage(values: WebhookFormValues, existingId?: string): EntityMessage {
-    const isUpdate = existingId !== undefined;
-    const all: Record<WebhookFormField, unknown> = {
+/** Builds the message the webhook form posts on save. */
+export function webhookFormMessage(values: WebhookFormValues, edit?: EndpointEdit & { storedAuthType: string }): EntityMessage {
+    const isUpdate = !!edit;
+    const { showKey, showPairs } = webhookSecretFields(values.authType, edit?.storedAuthType);
+    const changed = isUpdate && values.authType !== edit.storedAuthType;
+    if (showPairs && values.pairs.some(pair => !pair.key.trim() && pair.value !== '')) {
+        throw new Error('Enter a key for each pair with a value.');
+    }
+    const hasSecret = showKey ? !!values.webhookKey.trim() : showPairs && values.pairs.some(pair => pair.key.trim());
+    if (changed && !hasSecret) {
+        throw new Error('Enter a secret for the new auth type.');
+    }
+    const all: Partial<Record<WebhookFormField, unknown>> = {
         name: values.name.trim(),
         url: values.url.trim(),
         authType: values.authType,
@@ -160,14 +220,15 @@ export function webhookFormMessage(values: WebhookFormValues, existingId?: strin
             .filter(p => p.key),
     };
     // Only the secret input that belongs to the chosen auth type is sent.
-    if (values.authType === 'WebhookKey') delete (all as Partial<typeof all>).keyValuePairs;
-    else delete (all as Partial<typeof all>).value;
+    if (!showPairs) delete all.keyValuePairs;
+    if (!showKey) delete all.value;
+    if (isUpdate && !changed) delete all.authType;
 
     const fields: Record<string, unknown> = {};
     for (const [field, value] of Object.entries(all)) {
         if (webhookFieldAccess(field as WebhookFormField, isUpdate) === 'editable') fields[field] = value;
     }
-    return entityMessage(SERVICE_ENDPOINT_KINDS.webhook.entityType, fields, existingId);
+    return entityMessage(SERVICE_ENDPOINT_KINDS.webhook.entityType, fields, edit);
 }
 
 /** Raw values read from the Service Bus form's inputs (locked inputs included; they are dropped here). */
@@ -184,13 +245,13 @@ export interface ServiceBusFormValues {
     description: string;
 }
 
-/** Builds the message the Service Bus (queue, topic or event hub) form posts on save (existingId set: the edit form). */
+/** Builds the message the Service Bus (queue, topic or event hub) form posts on save. */
 export function serviceBusFormMessage(
     contract: ServiceBusContract,
     values: ServiceBusFormValues,
-    existingId?: string,
+    edit?: EndpointEdit,
 ): EntityMessage {
-    const isUpdate = existingId !== undefined;
+    const isUpdate = !!edit;
     const all: Partial<Record<ServiceBusFormField, string>> = {
         name: values.name.trim(),
         namespaceAddress: values.namespaceAddress.trim(),
@@ -211,10 +272,18 @@ export function serviceBusFormMessage(
     for (const [field, value] of Object.entries(all)) {
         if (serviceBusFieldAccess(field as ServiceBusFormField, isUpdate) === 'editable') fields[field] = value;
     }
-    return entityMessage(SERVICE_ENDPOINT_KINDS[contract].entityType, fields, existingId);
+    return entityMessage(SERVICE_ENDPOINT_KINDS[contract].entityType, fields, edit);
 }
 
 // ── Host side: message fields to daemon parameters ──────────────────────────
+
+export function requireEndpointUpdateTarget(
+    target: PluginDetailTarget | undefined, environmentUrl: string | undefined, profileName: string | undefined,
+): asserts target is PluginDetailTarget {
+    if (!target?.environmentUrl || target.environmentUrl !== environmentUrl || target.profileName !== profileName) {
+        throw new Error('The panel has moved to another environment or profile since the form was opened. Nothing was changed. Select the endpoint again.');
+    }
+}
 
 function escapeXmlAttribute(value: string): string {
     return value
@@ -231,15 +300,19 @@ function escapeXmlAttribute(value: string): string {
  * A blank value is omitted, so an update never clears the stored secret by accident.
  */
 function webhookAuthValue(fields: Record<string, unknown>): string | undefined {
-    if (fields['authType'] === 'WebhookKey') {
+    if (fields['authType'] === 'WebhookKey' || (fields['authType'] === undefined && 'value' in fields)) {
         const key = typeof fields['value'] === 'string' ? fields['value'] : '';
-        return key === '' ? undefined : key;
+        return key.trim() ? key : undefined;
     }
     const pairs = Array.isArray(fields['keyValuePairs'])
         ? (fields['keyValuePairs'] as { key: string; value: string }[])
         : [];
-    if (pairs.length === 0) return undefined;
-    const settings = pairs
+    if (pairs.some(p => !p || typeof p.key !== 'string' || (!p.key.trim() && p.value))) {
+        throw new Error('Enter a key for each pair with a value.');
+    }
+    const keyedPairs = pairs.filter(p => p.key.trim());
+    if (keyedPairs.length === 0) return undefined;
+    const settings = keyedPairs
         .map(p => `<setting name="${escapeXmlAttribute(String(p.key))}" value="${escapeXmlAttribute(String(p.value ?? ''))}" />`)
         .join('');
     return `<settings>${settings}</settings>`;
@@ -269,6 +342,9 @@ export function serviceEndpointRpcFields(
             if (editable(field)) setIfPresent(result, WEBHOOK_FORM_FIELDS[field], fields[field]);
         }
         if (editable('value') && editable('keyValuePairs')) setIfPresent(result, 'authValue', webhookAuthValue(fields));
+        if (isUpdate && 'authType' in fields && !result['authValue']) {
+            throw new Error('Enter a secret for the new auth type.');
+        }
         return result;
     }
 

@@ -4,6 +4,8 @@
  * and webview (TypeScript, browser) to ensure type-safe communication.
  */
 
+import type { ServiceEndpointEntityType } from './service-endpoint-form.js';
+
 // Import daemon response types that appear in message payloads
 import type { QueryResultResponse, CompletionItemDto, MetadataEntityDetailDto, WebResourceInfoDto, MetadataGlobalChoiceSummaryDto, MetadataOptionSetDto, MetadataAuthoringResult, MetadataDeleteResult } from '../../../types.js';
 
@@ -484,6 +486,11 @@ export type WebResourcesPanelHostToWebview =
 
 // ── Plugins Panel ────────────────────────────────────────────────────────────
 
+export interface PluginDetailTarget {
+    environmentUrl: string;
+    profileName?: string;
+}
+
 /** Messages the Plugins Panel webview sends to the extension host. */
 export type PluginsPanelWebviewToHost =
     | { command: 'ready' }
@@ -493,7 +500,8 @@ export type PluginsPanelWebviewToHost =
     | { command: 'search'; text: string }
     | { command: 'applyFilter'; hideHidden: boolean; hideMicrosoft: boolean }
     | { command: 'registerEntity'; entityType: string; parentId?: string; fields: Record<string, unknown> }
-    | { command: 'updateEntity'; entityType: string; id: string; fields: Record<string, unknown> }
+    | { command: 'updateEntity'; entityType: ServiceEndpointEntityType; target: PluginDetailTarget; id: string; fields: Record<string, unknown> }
+    | { command: 'updateEntity'; entityType: 'assembly' | 'package' | 'step' | 'image' | 'customApi' | 'customapi' | 'dataprovider'; id: string; fields: Record<string, unknown> }
     | { command: 'toggleStep'; id: string; enabled: boolean }
     | { command: 'unregister'; entityType: string; id: string; force: boolean }
     | { command: 'downloadBinary'; entityType: string; id: string }
@@ -510,12 +518,13 @@ export type PluginsPanelHostToWebview =
     | { command: 'nodeUpdated'; node: PluginTreeNode }
     | { command: 'nodeRemoved'; nodeId: string }
     /** nodeId: the tree node the detail belongs to; seq: when its read started (see plugin-detail-state.ts). */
-    | { command: 'detailLoaded'; detail: Record<string, unknown>; nodeId?: string; seq?: number }
+    | { command: 'detailLoaded'; target: PluginDetailTarget; detail: Record<string, unknown>; nodeId?: string; seq?: number }
     | { command: 'messagesLoaded'; messages: string[] }
     | { command: 'entitiesLoaded'; entities: string[] }
     | { command: 'attributesLoaded'; attributes: AttributeViewDto[] }
     | { command: 'showRegisterForm'; formType: 'step' | 'image' | 'assembly' | 'package' | 'webhook' | 'serviceendpoint' | 'customapi' | 'dataprovider'; parentId?: string; contract?: string }
-    | { command: 'showUpdateForm'; formType: 'step' | 'image' | 'assembly' | 'package' | 'webhook' | 'serviceendpoint' | 'customapi' | 'dataprovider'; id: string; data: Record<string, unknown>; contract?: string }
+    | { command: 'showUpdateForm'; formType: 'webhook' | 'serviceendpoint'; target: PluginDetailTarget; id: string; data: Record<string, unknown>; contract?: string }
+    | { command: 'showUpdateForm'; formType: 'step' | 'image' | 'assembly' | 'package' | 'customapi' | 'dataprovider'; id: string; data: Record<string, unknown>; contract?: string }
     | { command: 'loading' }
     | { command: 'error'; message: string }
     | { command: 'detailError'; message: string }

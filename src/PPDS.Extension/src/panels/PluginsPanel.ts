@@ -10,13 +10,14 @@ import { getEnvironmentPickerHtml } from './environmentPicker.js';
 import type {
     PluginsPanelWebviewToHost,
     PluginsPanelHostToWebview,
+    PluginDetailTarget,
     PluginTreeData,
     PluginTreeNode,
     PluginEntityChild,
 } from './webview/shared/message-types.js';
 import { assertNever } from './webview/shared/assert-never.js';
 import { pluginRpcFields } from './webview/shared/plugin-form-fields.js';
-import { isServiceEndpointEntityType, serviceEndpointNodeId, serviceEndpointRpcFields } from './webview/shared/service-endpoint-form.js';
+import { isServiceEndpointEntityType, requireEndpointUpdateTarget, serviceEndpointNodeId, serviceEndpointRpcFields } from './webview/shared/service-endpoint-form.js';
 
 export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, PluginsPanelHostToWebview> {
     private static instances: PluginsPanel[] = [];
@@ -356,30 +357,32 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
         const isCurrent = this.beginRequest('detail');
         const seq = this.nextDetailSeq();
         try {
+            if (!this.environmentUrl) throw new Error('Select an environment to load the detail.');
+            const target = { environmentUrl: this.environmentUrl, profileName: this.profileName };
             const colonIdx = nodeId.indexOf(':');
             const id = colonIdx >= 0 ? nodeId.slice(colonIdx + 1) : nodeId;
 
             let entity: Record<string, unknown>;
 
             if (nodeType === 'customApi') {
-                const result = await this.daemon.customApisGet(id, this.environmentUrl, this.profileName);
+                const result = await this.daemon.customApisGet(id, target.environmentUrl, target.profileName);
                 if (!isCurrent()) return;
                 entity = result.api as unknown as Record<string, unknown>;
             } else if (nodeType === 'serviceEndpoint' || nodeType === 'webhook') {
-                const result = await this.daemon.serviceEndpointsGet(id, this.environmentUrl, this.profileName);
+                const result = await this.daemon.serviceEndpointsGet(id, target.environmentUrl, target.profileName);
                 if (!isCurrent()) return;
                 entity = result.endpoint as unknown as Record<string, unknown>;
             } else if (nodeType === 'dataSource' || nodeType === 'dataProvider') {
                 // No dedicated get endpoint — skip detail load
                 return;
             } else {
-                const result = await this.daemon.pluginsGet(nodeType, id, this.environmentUrl, this.profileName);
+                const result = await this.daemon.pluginsGet(nodeType, id, target.environmentUrl, target.profileName);
                 if (!isCurrent()) return;
                 // Extract entity from type-specific property
                 entity = result.assembly ?? result.package ?? result.pluginType ?? result.step ?? result.image ?? {};
             }
 
-            this.postMessage({ command: 'detailLoaded', detail: entity, nodeId, seq });
+            this.postMessage({ command: 'detailLoaded', detail: entity, nodeId, seq, target });
         } catch (error) {
             if (!isCurrent()) return;
             const msg = error instanceof Error ? error.message : String(error);
@@ -535,6 +538,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
 
     private async handleUpdate(message: Extract<PluginsPanelWebviewToHost, { command: 'updateEntity' }>): Promise<void> {
         const { entityType, id, fields } = message;
+        const target = 'target' in message ? message.target : undefined;
         const sameEnvironment = this.captureEnvironment();
 
         try {
@@ -542,8 +546,9 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
                 { location: vscode.ProgressLocation.Notification, title: `Updating ${entityType}...` },
                 async () => {
                     if (isServiceEndpointEntityType(entityType)) {
+                        requireEndpointUpdateTarget(target, this.environmentUrl, this.profileName);
                         await this.daemon.serviceEndpointsUpdate(
-                            id, serviceEndpointRpcFields(entityType, fields, true), this.environmentUrl, this.profileName);
+                            id, serviceEndpointRpcFields(entityType, fields, true), target.environmentUrl, target.profileName);
                         return;
                     }
                     switch (entityType) {
@@ -576,11 +581,11 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             return;
         }
 
-        await this.refreshAfterUpdate(entityType, id, sameEnvironment);
+        await this.refreshAfterUpdate(entityType, id, sameEnvironment, target);
     }
 
     /** Reads the updated record back and refreshes its tree node (and, for a service endpoint, its detail). */
-    private async refreshAfterUpdate(entityType: string, id: string, sameEnvironment: () => boolean): Promise<void> {
+    private async refreshAfterUpdate(entityType: string, id: string, sameEnvironment: () => boolean, target?: PluginDetailTarget): Promise<void> {
         // Only the refreshed view of the node is guarded.
         const isCurrent = this.beginRequest(`refresh:${id}`);
         // Taken before the read-back starts, so it outranks any detail read that began before the save.
@@ -592,8 +597,8 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             if (entityType === 'customApi') {
                 const result = await this.daemon.customApisGet(id, this.environmentUrl, this.profileName);
                 updatedEntity = result.api as unknown as Record<string, unknown>;
-            } else if (isServiceEndpoint) {
-                const result = await this.daemon.serviceEndpointsGet(id, this.environmentUrl, this.profileName);
+            } else if (isServiceEndpoint && target) {
+                const result = await this.daemon.serviceEndpointsGet(id, target.environmentUrl, target.profileName);
                 updatedEntity = result.endpoint as unknown as Record<string, unknown>;
             } else {
                 const result = await this.daemon.pluginsGet(entityType, id, this.environmentUrl, this.profileName);
@@ -610,10 +615,10 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
                     nodeType: isServiceEndpoint ? 'serviceEndpoint' : entityType,
                 },
             });
-            if (isServiceEndpoint && updatedEntity) {
+            if (isServiceEndpoint && target && updatedEntity) {
                 // The saved record becomes the node's detail (and the next edit's source) if that node
                 // is still selected; the webview ignores it otherwise (plugin-detail-state.ts).
-                this.postMessage({ command: 'detailLoaded', detail: updatedEntity, nodeId: serviceEndpointNodeId(id), seq });
+                this.postMessage({ command: 'detailLoaded', detail: updatedEntity, nodeId: serviceEndpointNodeId(id), seq, target });
             }
         } catch (error) {
             if (!sameEnvironment() || !isCurrent()) return;

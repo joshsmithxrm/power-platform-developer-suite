@@ -18,6 +18,9 @@ import {
     SERVICE_BUS_FORM_FIELDS,
     UPDATE_PARAMETERS,
     WEBHOOK_FORM_FIELDS,
+    webhookAuthSelect,
+    serviceBusSelects,
+    webhookSecretFields,
     serviceBusFieldAccess,
     serviceBusFormMessage,
     serviceBusMessageFormatOptions,
@@ -64,6 +67,7 @@ vi.mock('../../panels/environmentPicker.js', () => ({ getEnvironmentPickerHtml: 
 vi.mock('../../utils/errorNotify.js', () => ({ showErrorWithReport: vi.fn() }));
 
 const ENV = 'https://a.crm.dynamics.com';
+const TARGET = { environmentUrl: ENV };
 const ENDPOINT_ID = '11111111-2222-3333-4444-555555555555';
 
 const panels: { dispose(): void }[] = [];
@@ -173,7 +177,7 @@ describe('Plugins panel webhook form reaches serviceEndpoints (#1860)', () => {
         const { daemon, panel, errors } = open();
         const message = webhookFormMessage({
             name: 'hook', url: 'https://example.test/hook', authType: 'HttpHeader', webhookKey: 'ignored',
-            pairs: [{ key: ' x-api-key ', value: ' a"b<c>&d ' }, { key: '', value: 'dropped' }, { key: 'x-two', value: '2' }],
+            pairs: [{ key: ' x-api-key ', value: ' a"b<c>&d ' }, { key: '', value: '' }, { key: 'x-two', value: '2' }],
         });
 
         await panel.handleMessage(message);
@@ -192,7 +196,7 @@ describe('Plugins panel webhook form reaches serviceEndpoints (#1860)', () => {
         const message = webhookFormMessage({
             name: 'renamed', url: 'https://example.test/v2', authType: 'HttpQueryString', webhookKey: '',
             pairs: [{ key: 'code', value: 'abc' }],
-        }, ENDPOINT_ID);
+        }, { id: ENDPOINT_ID, target: TARGET, storedAuthType: 'WebhookKey' });
 
         await panel.handleMessage(message);
 
@@ -217,11 +221,11 @@ describe('Plugins panel webhook form reaches serviceEndpoints (#1860)', () => {
         const { daemon, panel, errors } = open();
         await panel.handleMessage(webhookFormMessage({
             name: 'hook', url: 'https://example.test/hook', authType: 'WebhookKey', webhookKey: '', pairs: [],
-        }, ENDPOINT_ID));
+        }, { id: ENDPOINT_ID, target: TARGET, storedAuthType: 'WebhookKey' }));
 
         expect(errors()).toEqual([]);
         expect(daemon.serviceEndpointsUpdate.mock.calls[0][1]).toEqual({
-            name: 'hook', url: 'https://example.test/hook', authType: 'WebhookKey',
+            name: 'hook', url: 'https://example.test/hook',
         });
     });
 });
@@ -297,7 +301,7 @@ describe('Plugins panel Service Bus form reaches serviceEndpoints (#1860)', () =
         it(`updates a ${contract} endpoint with only the parameters serviceEndpoints/update declares`, async () => {
             const { daemon, panel, errors } = open();
 
-            await panel.handleMessage(serviceBusFormMessage(contract, serviceBusValues(contract), ENDPOINT_ID));
+            await panel.handleMessage(serviceBusFormMessage(contract, serviceBusValues(contract), { id: ENDPOINT_ID, target: TARGET }));
 
             expect(errors()).toEqual([]);
             expect(daemon.serviceEndpointsRegister).not.toHaveBeenCalled();
@@ -354,14 +358,15 @@ async function openWithTree() {
 async function selectAndEdit(ctx: Awaited<ReturnType<typeof openWithTree>>, nodeName: string) {
     const node = ctx.tree.serviceEndpoints.find((n: any) => n.name === nodeName);
     await ctx.panel.handleMessage({ command: 'selectNode', nodeId: node.id, nodeType: node.nodeType });
-    const detail = ctx.posted().filter((m: any) => m.command === 'detailLoaded').at(-1).detail;
-    return { node, detail, target: serviceEndpointEditTarget(detail) };
+    const message = ctx.posted().filter((m: any) => m.command === 'detailLoaded').at(-1);
+    const state = receiveDetail(EMPTY_DETAIL_STATE, node.id, message)!;
+    return { node, ...serviceEndpointEditSource(state, node.id)! };
 }
 
 describe('Plugins panel service endpoint edit action (#1860 round 2)', () => {
     it('updates a webhook from its tree node and refreshes that same node', async () => {
         const ctx = await openWithTree();
-        const { node, detail, target } = await selectAndEdit(ctx, 'hook');
+        const { node, detail, target, readTarget } = await selectAndEdit(ctx, 'hook');
         expect(node.nodeType).toBe('serviceEndpoint');
         expect(target).toEqual({ form: 'webhook' });
 
@@ -369,13 +374,13 @@ describe('Plugins panel service endpoint edit action (#1860 round 2)', () => {
         ctx.daemon.serviceEndpointsGet.mockResolvedValueOnce({ endpoint: { ...WEBHOOK_DTO, name: 'hook-renamed' } });
         await ctx.panel.handleMessage(webhookFormMessage({
             name: 'hook-renamed', url: String(detail.url), authType: String(detail.authType), webhookKey: '', pairs: [],
-        }, String(detail.id)));
+        }, { id: String(detail.id), target: readTarget, storedAuthType: String(detail.authType) }));
 
         expect(ctx.errors()).toEqual([]);
         expect(ctx.daemon.serviceEndpointsUpdate).toHaveBeenCalledTimes(1);
         const [id, fields, env, profile] = ctx.daemon.serviceEndpointsUpdate.mock.calls[0];
         expect(id).toBe(ENDPOINT_ID);
-        expect(fields).toEqual({ name: 'hook-renamed', url: 'https://example.test/hook', authType: 'WebhookKey' });
+        expect(fields).toEqual({ name: 'hook-renamed', url: 'https://example.test/hook' });
         expect(env).toBe(ENV);
         expect(profile).toBe(ctx.panel.profileName);
         expectAcceptedByDaemon(UPDATE, { id, ...fields, environmentUrl: env });
@@ -387,7 +392,7 @@ describe('Plugins panel service endpoint edit action (#1860 round 2)', () => {
 
     it('updates a queue from its tree node: read-only fields never reach the RPC, and that node is refreshed', async () => {
         const ctx = await openWithTree();
-        const { node, detail, target } = await selectAndEdit(ctx, 'orders');
+        const { node, detail, target, readTarget } = await selectAndEdit(ctx, 'orders');
         expect(target).toEqual({ form: 'serviceBus', contract: 'queue' });
 
         // The edit form shows the locked fields with their existing values (and blank secret inputs);
@@ -404,7 +409,7 @@ describe('Plugins panel service endpoint edit action (#1860 round 2)', () => {
             messageFormat: 'Json',
             userClaim: 'None',
             description: 'new text',
-        }, String(detail.id)));
+        }, { id: String(detail.id), target: readTarget }));
 
         expect(ctx.errors()).toEqual([]);
         const [id, fields, env] = ctx.daemon.serviceEndpointsUpdate.mock.calls[0];
@@ -421,7 +426,7 @@ describe('Plugins panel service endpoint edit action (#1860 round 2)', () => {
         const { daemon, panel, errors } = open();
 
         await panel.handleMessage({
-            command: 'updateEntity', entityType: 'serviceendpoint_topic', id: QUEUE_ID,
+            command: 'updateEntity', entityType: 'serviceendpoint_topic', target: TARGET, id: QUEUE_ID,
             fields: {
                 name: 'n', description: 'd', namespaceAddress: 'sb://x/', path: 'p', authType: 'SASKey',
                 sasKeyName: 'k', sasKey: 'B'.repeat(44), sasToken: 't', messageFormat: 'Json', userClaim: 'None',
@@ -456,6 +461,123 @@ describe('Plugins panel service endpoint edit action (#1860 round 2)', () => {
         expect(serviceEndpointEditTarget({ ...QUEUE_DTO, id: '' })).toBeUndefined();
         expect(serviceEndpointEditTarget({ ...QUEUE_DTO, contractType: 'Topic' })).toEqual({ form: 'serviceBus', contract: 'topic' });
         expect(serviceEndpointEditTarget({ ...QUEUE_DTO, contractType: 'EventHub' })).toEqual({ form: 'serviceBus', contract: 'eventhub' });
+    });
+});
+
+describe('Service endpoint update target', () => {
+    it.each(['same', 'environment', 'profile', 'missing'] as const)('handles a %s target at save', async change => {
+        const ctx = await openWithTree();
+        ctx.panel.profileName = 'first';
+        const { detail, readTarget } = await selectAndEdit(ctx, 'orders');
+        expect(readTarget).toEqual({ environmentUrl: ENV, profileName: 'first' });
+        expect(ctx.daemon.serviceEndpointsGet).toHaveBeenCalledWith(QUEUE_ID, ENV, 'first');
+        const message = serviceBusFormMessage('queue', serviceBusEditValues(detail, { name: 'renamed' }), {
+            id: String(detail.id), target: readTarget,
+        });
+        expect(message).toMatchObject({ command: 'updateEntity', target: readTarget });
+        if (change === 'environment') ctx.panel.environmentUrl = 'https://b.example.test';
+        if (change === 'profile') ctx.panel.profileName = 'second';
+        if (change === 'missing') Reflect.deleteProperty(message, 'target');
+        ctx.daemon.serviceEndpointsGet.mockClear();
+        await ctx.panel.handleMessage(message);
+
+        if (change === 'same') {
+            expect(ctx.errors()).toEqual([]);
+            expect(ctx.daemon.serviceEndpointsUpdate).toHaveBeenCalledWith(
+                QUEUE_ID, { name: 'renamed', description: 'old text' }, ENV, 'first');
+            expect(ctx.daemon.serviceEndpointsGet).toHaveBeenCalledWith(QUEUE_ID, ENV, 'first');
+            expect(ctx.posted().at(-1)).toMatchObject({ command: 'detailLoaded', target: readTarget });
+        } else {
+            expect(ctx.daemon.serviceEndpointsUpdate).not.toHaveBeenCalled();
+            expect(ctx.daemon.serviceEndpointsGet).not.toHaveBeenCalled();
+            expect(ctx.errors()).toEqual(['Failed to update serviceendpoint_queue: The panel has moved to another environment or profile since the form was opened. Nothing was changed. Select the endpoint again.']);
+        }
+    });
+
+    it('stamps the target used to start a detail read', async () => {
+        const ctx = await openWithTree();
+        const reading = deferred<{ endpoint: typeof QUEUE_DTO }>();
+        ctx.daemon.serviceEndpointsGet.mockReturnValueOnce(reading.promise);
+        ctx.panel.profileName = 'reader';
+        const selecting = selectAndEdit(ctx, 'orders');
+        expect(ctx.daemon.serviceEndpointsGet).toHaveBeenCalledWith(QUEUE_ID, ENV, 'reader');
+        ctx.panel.profileName = 'other';
+        reading.resolve({ endpoint: QUEUE_DTO });
+        expect((await selecting).readTarget).toEqual({ environmentUrl: ENV, profileName: 'reader' });
+    });
+
+    it('reads the saved record from the write target after a switch during the write', async () => {
+        const ctx = await openWithTree();
+        const { detail, readTarget } = await selectAndEdit(ctx, 'orders');
+        ctx.daemon.serviceEndpointsGet.mockClear();
+        ctx.daemon.serviceEndpointsUpdate.mockImplementationOnce(async () => {
+            ctx.panel.environmentUrl = 'https://b.example.test';
+            ctx.panel.profileName = 'second';
+            ctx.panel.invalidateRequests();
+            return { id: QUEUE_ID };
+        });
+        await ctx.panel.handleMessage(serviceBusFormMessage('queue', serviceBusEditValues(detail, { name: 'renamed' }), {
+            id: QUEUE_ID, target: readTarget,
+        }));
+        expect(ctx.daemon.serviceEndpointsGet).toHaveBeenCalledWith(QUEUE_ID, ENV, undefined);
+        expect(ctx.posted().filter((m: any) => m.command === 'nodeUpdated')).toEqual([]);
+    });
+});
+
+describe('Webhook edit credentials', () => {
+    const edit = { id: ENDPOINT_ID, target: TARGET, storedAuthType: 'NotSpecified' };
+    const values = { name: 'renamed', url: 'https://example.test', webhookKey: ' ', pairs: [] };
+
+    it.each(['WebhookKey', 'HttpHeader', 'HttpQueryString'])('requires credentials when changing to %s', async authType => {
+        expect(() => webhookFormMessage({ ...values, authType }, edit)).toThrow(/secret/);
+        const ctx = open();
+        await ctx.panel.handleMessage({ command: 'updateEntity', entityType: 'webhook', id: ENDPOINT_ID,
+            target: TARGET, fields: { name: values.name, authType, value: ' ', keyValuePairs: [] } });
+        expect(ctx.errors()).toEqual(['Failed to update webhook: Enter a secret for the new auth type.']);
+        expect(ctx.daemon.serviceEndpointsUpdate).not.toHaveBeenCalled();
+    });
+
+    it.each(['HttpHeader', 'HttpQueryString'])('rejects a value without a key on create and edit for %s', authType => {
+        const input = { ...values, authType, pairs: [{ key: '  ', value: 'secret' }] };
+        expect(() => webhookFormMessage(input)).toThrow(/key for each pair/);
+        expect(() => webhookFormMessage(input, { ...edit, storedAuthType: authType })).toThrow(/key for each pair/);
+        expect(webhookSecretFields(authType, authType).pairHint).toMatch(/not shown.*empty.*replace them all/i);
+        expect(webhookSecretFields(authType, 'WebhookKey').pairHint).toBe('');
+    });
+
+    it('keeps an unlisted auth type on rename', () => {
+        const [options, selected] = webhookAuthSelect({ authType: 'NotSpecified' });
+        expect(options).toContainEqual({ value: 'NotSpecified', label: 'NotSpecified' });
+        expect(selected).toBe('NotSpecified');
+        const message = webhookFormMessage({ ...values, authType: selected }, edit);
+        expect(message.fields).toEqual({ name: values.name, url: values.url });
+    });
+
+    it('offers to keep a stored key only for an unchanged WebhookKey', () => {
+        expect(webhookSecretFields('WebhookKey', 'WebhookKey').keyPlaceholder).toMatch(/keep the stored key/);
+        expect(webhookSecretFields('WebhookKey', 'HttpHeader').keyPlaceholder).toBe('');
+        expect(webhookSecretFields('HttpHeader', 'WebhookKey').keyPlaceholder).toBe('');
+    });
+
+    it('replaces an unchanged type’s key without posting authType', async () => {
+        const ctx = open();
+        const message = webhookFormMessage({ ...values, authType: 'WebhookKey', webhookKey: 'new key' },
+            { ...edit, storedAuthType: 'WebhookKey' });
+        expect(message.fields).not.toHaveProperty('authType');
+        await ctx.panel.handleMessage(message);
+        expect(ctx.daemon.serviceEndpointsUpdate).toHaveBeenCalledWith(ENDPOINT_ID,
+            { name: values.name, url: values.url, authValue: 'new key' }, ENV, undefined);
+    });
+});
+
+describe('Stored select values', () => {
+    it.each([
+        ['userClaim', 'UserInfo'], ['authType', 'ACS'], ['messageFormat', 'BinaryXML'],
+        ['userClaim', undefined], ['authType', null], ['messageFormat', undefined],
+    ] as const)('shows %s as stored (%s)', (field, stored) => {
+        const [options, selected] = serviceBusSelects('eventhub', { [field]: stored })[field];
+        expect(selected).toBe(stored ?? '');
+        expect(options.find(option => option.value === selected)?.label).toBe(stored ?? 'Not set');
     });
 });
 
@@ -581,6 +703,15 @@ function serviceBusEditValues(detail: Record<string, unknown>, changes: Partial<
 }
 
 describe('Plugins panel service endpoint detail after a save (#1860 round 3)', () => {
+    it('ignores a pre-save read of the selected node delivered after its read-back', () => {
+        const nodeId = serviceEndpointNodeIdOf(QUEUE_ID);
+        const before = { nodeId, target: TARGET, seq: 1, detail: QUEUE_DTO };
+        const after = { ...before, seq: 2, detail: { ...QUEUE_DTO, name: 'renamed' } };
+        const saved = receiveDetail(EMPTY_DETAIL_STATE, nodeId, after)!;
+        expect(saved.detail).toEqual(after.detail);
+        expect(receiveDetail(saved, nodeId, before)).toBeUndefined();
+    });
+
     it('a second edit of a queue starts from the saved record: rename, reopen, change only the description', async () => {
         const ctx = await openWithStore();
         const ui = webview(ctx);
@@ -589,12 +720,12 @@ describe('Plugins panel service endpoint detail after a save (#1860 round 3)', (
         const first = ui.openEdit()!;
         expect(first.target).toEqual({ form: 'serviceBus', contract: 'queue' });
         expect(first.detail['name']).toBe('orders');
-        await ui.save(serviceBusFormMessage('queue', serviceBusEditValues(first.detail, { name: 'orders-v2' }), String(first.detail['id'])));
+        await ui.save(serviceBusFormMessage('queue', serviceBusEditValues(first.detail, { name: 'orders-v2' }), { id: String(first.detail['id']), target: first.readTarget }));
 
         const second = ui.openEdit()!;
         // Soft, so a stale form also shows what the second save would send.
         expect.soft(second.detail['name']).toBe('orders-v2');
-        await ui.save(serviceBusFormMessage('queue', serviceBusEditValues(second.detail, { description: 'second edit' }), String(second.detail['id'])));
+        await ui.save(serviceBusFormMessage('queue', serviceBusEditValues(second.detail, { description: 'second edit' }), { id: String(second.detail['id']), target: second.readTarget }));
 
         expect(ctx.errors()).toEqual([]);
         const calls = ctx.daemon.serviceEndpointsUpdate.mock.calls.map((c: any[]) => [c[0], c[1]]);
@@ -617,7 +748,7 @@ describe('Plugins panel service endpoint detail after a save (#1860 round 3)', (
         expect(first.target).toEqual({ form: 'webhook' });
         await ui.save(webhookFormMessage({
             name: 'hook-v2', url: 'https://example.test/v2', authType: String(first.detail['authType']), webhookKey: '', pairs: [],
-        }, String(first.detail['id'])));
+        }, { id: String(first.detail['id']), target: first.readTarget, storedAuthType: String(first.detail.authType) }));
 
         expect(ctx.errors()).toEqual([]);
         const reopened = ui.openEdit()!;
@@ -638,7 +769,7 @@ describe('Plugins panel service endpoint detail after a save (#1860 round 3)', (
             const first = ui.openEdit()!;
             expect(first.target).toEqual({ form: 'serviceBus', contract });
             await ui.save(serviceBusFormMessage(contract,
-                serviceBusEditValues(first.detail, { name: `${name}-v2`, description: 'saved' }), String(first.detail['id'])));
+                serviceBusEditValues(first.detail, { name: `${name}-v2`, description: 'saved' }), { id: String(first.detail['id']), target: first.readTarget }));
 
             expect(ctx.errors()).toEqual([]);
             const reopened = ui.openEdit()!;
@@ -656,7 +787,7 @@ describe('Plugins panel service endpoint detail after a save (#1860 round 3)', (
 
         // Save A; hold its read-back (the second get for A).
         const releaseReadBack = ctx.hold(QUEUE_ID);
-        const saving = ui.save(serviceBusFormMessage('queue', serviceBusEditValues(a.detail, { name: 'orders-v2' }), QUEUE_ID));
+        const saving = ui.save(serviceBusFormMessage('queue', serviceBusEditValues(a.detail, { name: 'orders-v2' }), { id: QUEUE_ID, target: a.readTarget }));
         await new Promise(resolve => setTimeout(resolve, 0));
         expect(ctx.daemon.serviceEndpointsUpdate).toHaveBeenCalledTimes(1);
 
