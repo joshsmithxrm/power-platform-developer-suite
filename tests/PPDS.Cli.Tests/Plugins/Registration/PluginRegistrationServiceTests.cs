@@ -1427,6 +1427,7 @@ public class PluginRegistrationServiceTests
         var existingStep = new SdkMessageProcessingStep
         {
             Id = existingStepId,
+            EventHandler = new EntityReference(PluginType.EntityLogicalName, pluginTypeId),
             Name = "TestPlugin: Create of account"
         };
         existingStep[SdkMessageProcessingStep.Fields.StateCode] = new OptionSetValue((int)sdkmessageprocessingstep_statecode.Disabled);
@@ -1467,6 +1468,7 @@ public class PluginRegistrationServiceTests
         var existingStep = new SdkMessageProcessingStep
         {
             Id = existingStepId,
+            EventHandler = new EntityReference(PluginType.EntityLogicalName, pluginTypeId),
             Name = "TestPlugin: Create of account"
         };
         existingStep[SdkMessageProcessingStep.Fields.StateCode] = new OptionSetValue((int)sdkmessageprocessingstep_statecode.Enabled);
@@ -1507,6 +1509,7 @@ public class PluginRegistrationServiceTests
         var existingStep = new SdkMessageProcessingStep
         {
             Id = existingStepId,
+            EventHandler = new EntityReference(PluginType.EntityLogicalName, pluginTypeId),
             Name = "TestPlugin: Create of account"
         };
         existingStep[SdkMessageProcessingStep.Fields.StateCode] = new OptionSetValue((int)sdkmessageprocessingstep_statecode.Enabled);
@@ -2043,6 +2046,7 @@ public class PluginRegistrationServiceTests
         var existingStep = new SdkMessageProcessingStep
         {
             Id = existingStepId,
+            EventHandler = new EntityReference(PluginType.EntityLogicalName, pluginTypeId),
             Name = "TestPlugin: Create of account"
         };
         existingStep[SdkMessageProcessingStep.Fields.StateCode] = new OptionSetValue((int)sdkmessageprocessingstep_statecode.Enabled);
@@ -2097,6 +2101,7 @@ public class PluginRegistrationServiceTests
         var existingStep = new SdkMessageProcessingStep
         {
             Id = existingStepId,
+            EventHandler = new EntityReference(PluginType.EntityLogicalName, pluginTypeId),
             Name = "TestPlugin: Create of account"
         };
         existingStep[SdkMessageProcessingStep.Fields.StateCode] = new OptionSetValue((int)sdkmessageprocessingstep_statecode.Enabled);

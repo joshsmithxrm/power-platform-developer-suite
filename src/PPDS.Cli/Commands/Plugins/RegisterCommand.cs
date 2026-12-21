@@ -499,6 +499,16 @@ public static class RegisterCommand
 
         try
         {
+            var isEndpoint = string.Equals(eventHandlerType, "serviceEndpoint", StringComparison.OrdinalIgnoreCase);
+            if (!isEndpoint && !string.Equals(eventHandlerType, "pluginType", StringComparison.OrdinalIgnoreCase))
+            {
+                writer.WriteError(new StructuredError(
+                    ErrorCodes.Validation.InvalidValue,
+                    $"Unknown event handler type '{eventHandlerType}'. Use pluginType or serviceEndpoint.",
+                    Target: "--event-handler-type"));
+                return ExitCodes.InvalidArguments;
+            }
+
             // Normalize mode
             var normalizedMode = mode.ToLowerInvariant() switch
             {
@@ -530,7 +540,6 @@ public static class RegisterCommand
                 Console.Error.WriteLine($"Registering step: {stepName}");
             }
 
-            var isEndpoint = string.Equals(eventHandlerType, "serviceEndpoint", StringComparison.OrdinalIgnoreCase);
             var isId = Guid.TryParse(typeName, out var id);
             Guid? handlerId;
             string? handlerName;

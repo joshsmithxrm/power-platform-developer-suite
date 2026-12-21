@@ -564,6 +564,47 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
 
     #region Service endpoint names
 
+    [Fact]
+    public async Task RegisterStep_RefusesAnExistingStepOnAnotherKindOfHandlerWithTheSameGuid()
+    {
+        var step = new SdkMessageProcessingStep
+        {
+            Id = Second, Name = "shared step", EventHandler = new EntityReference(PluginType.EntityLogicalName, First),
+            SdkMessageProcessingStepSecureConfigId = new EntityReference("sdkmessageprocessingstepsecureconfig", Guid.NewGuid())
+        };
+        var client = ClientReturning(Endpoint(First), Type(First, AssemblyV1, "1.0"), step, Message(), MessageFilter());
+        var endpoints = new ServiceEndpointService(Pool(client).Object, new InactiveFakeShakedownGuard(), NullLogger<ServiceEndpointService>.Instance);
+        Func<CancellationToken, Task<ServiceProvider>> provider = _ => Task.FromResult(new ServiceCollection()
+            .AddSingleton<IServiceEndpointService>(endpoints)
+            .AddSingleton<IPluginRegistrationService>(RealRegistration(client)).BuildServiceProvider());
+        using var output = new StringWriter();
+
+        var exit = await RegisterCommand.ExecuteStepAsync(First.ToString(), "Update", "account", "PostOperation", "Sync",
+            1, null, "shared step", "synthetic config", "serviceEndpoint", null, null, null, Json, null, CancellationToken.None,
+            provider, new JsonOutputWriter(output));
+
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
+        AssertError(output, ErrorCodes.Validation.InvalidValue);
+        AssertOnlyReads(client);
+    }
+
+    [Fact]
+    public async Task RegisterStep_InvalidHandlerKindRefusesAnExistingTypeIdBeforeConnecting()
+    {
+        var client = ClientReturning(Type(First, AssemblyV1, "1.0.0.0"), Message(), MessageFilter());
+        var provider = new Mock<Func<CancellationToken, Task<ServiceProvider>>>(MockBehavior.Strict);
+        provider.Setup(p => p(It.IsAny<CancellationToken>())).Returns(Provider(client));
+        using var output = new StringWriter();
+
+        var exit = await RegisterCommand.ExecuteStepAsync(First.ToString(), "Update", "account", "PostOperation", "Sync",
+            1, null, null, null, "serviceEndpoin", null, null, null, Json, null, CancellationToken.None, provider.Object, new JsonOutputWriter(output));
+
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
+        AssertError(output, ErrorCodes.Validation.InvalidValue);
+        provider.VerifyNoOtherCalls();
+        Assert.Empty(client.Invocations);
+    }
+
     [Theory]
     [InlineData(true, true)]
     [InlineData(true, false)]

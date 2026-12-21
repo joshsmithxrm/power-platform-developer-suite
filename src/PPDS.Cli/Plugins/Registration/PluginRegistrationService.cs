@@ -1596,9 +1596,12 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             SdkMessageProcessingStep.Fields.SdkMessageProcessingStepSecureConfigId);
 
         Entity? existing;
+        var handler = new EntityReference(
+            string.Equals(eventHandlerType, "serviceEndpoint", StringComparison.OrdinalIgnoreCase) ? ServiceEndpoint.EntityLogicalName : PluginType.EntityLogicalName,
+            eventHandlerId);
         if (identity is null)
         {
-            // Check if step exists by name
+            columns.AddColumn(SdkMessageProcessingStep.Fields.EventHandler);
             var query = new QueryExpression(SdkMessageProcessingStep.EntityLogicalName)
             {
                 ColumnSet = columns,
@@ -1616,6 +1619,13 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             // Two steps of one name on one event handler are refused rather than resolved to the first (GH #2018).
             existing = SelectSingleNameMatch(results, "Step", stepConfig.Name ?? string.Empty, e => e.Id.ToString(),
                 retryHint: $"Event handler {eventHandlerId} has more than one; update the one you mean by its id. Candidates");
+            if (existing is not null)
+            {
+                var actual = existing.GetAttributeValue<EntityReference>(SdkMessageProcessingStep.Fields.EventHandler);
+                if (actual?.Id != handler.Id || actual.LogicalName != handler.LogicalName)
+                    throw new PpdsException(ErrorCodes.Validation.InvalidValue,
+                        $"Cannot confirm that step '{existing.Id}' belongs to {handler.LogicalName} '{handler.Id}'. Select the intended step by ID.");
+            }
         }
         else if (identity.ExistingStepId is { } existingStepId)
         {
@@ -1652,9 +1662,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         var entity = new SdkMessageProcessingStep
         {
             Name = stepConfig.Name,
-            EventHandler = new EntityReference(
-                string.Equals(eventHandlerType, "serviceEndpoint", StringComparison.OrdinalIgnoreCase) ? ServiceEndpoint.EntityLogicalName : PluginType.EntityLogicalName,
-                eventHandlerId),
+            EventHandler = handler,
             SdkMessageId = new EntityReference(SdkMessage.EntityLogicalName, messageId),
             Stage = (sdkmessageprocessingstep_stage)MapStageToValue((string)desired["stage"]!)
         };
