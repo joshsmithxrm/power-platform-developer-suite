@@ -314,10 +314,70 @@ public class ImportErrorPatternTests : IDisposable
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => CreateImporter(fake)
             .ImportAsync(Data(Records(2)), Plan(), options, cancellationToken: cancellation.Token));
 
+        // The row was sent, so it is listed as unconfirmed. It is never a rejection.
+        errors.Where(error => !error.CleanupDiagnostic).Should().ContainSingle().Which.IsUnconfirmed.Should().BeTrue();
         if (releaseFails)
-            errors.Should().ContainSingle().Which.Operation.Should().Be("ReleaseClient");
+            errors.Where(error => error.CleanupDiagnostic).Should().ContainSingle().Which.Operation.Should().Be("ReleaseClient");
         else
-            errors.Should().BeEmpty();
+            errors.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task CancelledWrite_AccountsForEveryRow(bool bulk, bool inFlight)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var records = Records(4);
+        var sent = 0;
+        var fake = new FakeBulkDataverse
+        {
+            OtherRequests = _ =>
+            {
+                // Cancelled after the second reply arrives, so the third write is never sent.
+                if (++sent == 2 && !inFlight) cancellation.Cancel();
+                return new UpdateResponse();
+            },
+            BeforeAnswer = (request, _) =>
+            {
+                var second = request switch
+                {
+                    UpdateRequest update => update.Target.Id == records[1].Id,
+                    UpdateMultipleRequest updates => updates.Targets.Entities.Any(e => e.Id == records[1].Id),
+                    _ => false
+                };
+                if (!inFlight || !second) return Task.CompletedTask;
+                cancellation.Cancel();
+                throw new OperationCanceledException(cancellation.Token);
+            }
+        };
+        var reported = new List<MigrationError>();
+        ImportResult? receipt = null;
+        var progress = new Mock<IProgressReporter>();
+        progress.As<IProgress<ImportResult>>().Setup(p => p.Report(It.IsAny<ImportResult>()))
+            .Callback<ImportResult>(result => receipt = result);
+        var options = new ImportOptions
+        {
+            RespectDisablePluginsSetting = false,
+            Mode = ImportMode.Update,
+            ContinueOnError = true,
+            UseBulkApis = bulk,
+            ErrorCallback = reported.Add
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => CreateImporter(fake)
+            .ImportAsync(Data(records), Plan(), options, progress.Object, cancellation.Token));
+
+        var unconfirmed = bulk ? 3 : inFlight ? 1 : 0;
+        receipt.Should().NotBeNull();
+        receipt!.RecordsImported.Should().Be(inFlight ? 1 : 2);
+        receipt.RecordsUnconfirmed.Should().Be(unconfirmed);
+        (receipt.RecordsImported + receipt.RecordsUnconfirmed + receipt.RecordsNotAttempted).Should().Be(4);
+        receipt.Errors.Should().HaveCount(unconfirmed).And.OnlyContain(error => error.IsUnconfirmed);
+        reported.Should().BeEquivalentTo(receipt.Errors);
+        if (!bulk && inFlight)
+            receipt.Errors.Single().RecordId.Should().Be(records[1].Id);
     }
 
     [Fact]
@@ -930,8 +990,9 @@ public class ImportErrorPatternTests : IDisposable
         result.EntityResults.Should().OnlyContain(r => !r.Success && r.RecordCount == 2 && r.SuccessCount == 1);
         var expected = cancelSibling ? new[] { contacts[1].Id } : failingIds;
         result.EntityResults.Sum(r => r.FailureCount).Should().Be(expected.Length);
-        result.Errors.Select(e => e.RecordId).Should().BeEquivalentTo(expected);
-        reported.Select(e => e.RecordId).Should().BeEquivalentTo(expected);
+        result.Errors.Where(e => !e.IsUnconfirmed).Select(e => e.RecordId).Should().BeEquivalentTo(expected);
+        result.Errors.Where(e => e.IsUnconfirmed).Select(e => e.RecordId).Should().BeEquivalentTo(failingIds.Except(expected));
+        reported.Should().BeEquivalentTo(result.Errors);
         fake.Requests.OfType<UpdateRequest>().Should().HaveCount(4);
 
         var reportPath = Path.Combine(_tempDir, "report.json");
@@ -1069,14 +1130,17 @@ public class ImportErrorPatternTests : IDisposable
         var entity = result.EntityResults.Single(e => e.EntityLogicalName == Entity);
         entity.RecordCount.Should().Be(attemptedContacts);
         entity.FailureCount.Should().Be(1);
-        var preserved = result.Errors.Where(e => e.RecordId.HasValue).Should().ContainSingle().Which;
+        var unanswered = result.Errors.Where(e => e.IsUnconfirmed).Should().ContainSingle().Which;
+        unanswered.RecordId.Should().Be(interrupted);
+        unanswered.RecordIndex.Should().Be(grouped ? 4 : 3);
+        var preserved = result.Errors.Where(e => e.RecordId.HasValue && !e.IsUnconfirmed).Should().ContainSingle().Which;
         preserved.RecordId.Should().Be(fault);
         preserved.ErrorCode.Should().Be(ObjectDoesNotExist);
         preserved.RecordIndex.Should().Be(2);
-        entity.Errors.Should().ContainSingle().Which.Should().BeSameAs(preserved);
+        entity.Errors.Should().BeEquivalentTo(new[] { preserved, unanswered });
         var rows = File.ReadAllLines($"{path}.errors.jsonl").Select(line => JsonDocument.Parse(line).RootElement.Clone())
             .Where(row => row.TryGetProperty("recordId", out _));
-        rows.Should().ContainSingle().Which.GetProperty("recordIndex").GetInt32().Should().Be(2);
+        rows.Select(row => row.GetProperty("recordIndex").GetInt32()).Should().BeEquivalentTo(new[] { 2, unanswered.RecordIndex!.Value });
         using var summary = JsonDocument.Parse(File.ReadAllText($"{path}.summary.json"));
         summary.RootElement.GetProperty("recordsFailed").GetInt32().Should().Be(1);
         var reportPath = Path.Combine(_tempDir, "report.json");

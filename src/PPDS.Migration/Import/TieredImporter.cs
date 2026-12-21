@@ -1555,10 +1555,12 @@ namespace PPDS.Migration.Import
                 for (var i = 0; i < records.Count; i++)
                 {
                     var record = records[i];
+                    var dispatched = false;
                     try
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         result.RecordCount++;
+                        dispatched = true;
                         Guid newId;
                         switch (effectiveMode)
                         {
@@ -1588,6 +1590,19 @@ namespace PPDS.Migration.Import
                     }
                     catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                     {
+                        if (dispatched)
+                        {
+                            // The request may have reached Dataverse before the caller stopped waiting.
+                            errors.Add(new BulkOperationError
+                            {
+                                Index = i,
+                                IsUnconfirmed = true,
+                                RecordId = record.Id != Guid.Empty ? record.Id : null,
+                                ErrorCode = -1,
+                                Message = "Write outcome unconfirmed. Verify the target before retrying. The import was cancelled while waiting for the reply."
+                            });
+                        }
+                        result.NotAttemptedCount = Math.Max(0, result.PlannedWrites - result.RecordCount);
                         PreserveRowErrors();
                         throw;
                     }
