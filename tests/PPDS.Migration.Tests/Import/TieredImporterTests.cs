@@ -163,7 +163,7 @@ public class TieredImporterTests
         progress.Setup(p => p.Error(It.IsAny<Exception>(), It.IsAny<string?>()))
             .Callback<Exception, string?>((ex, _) => reported.Add(ex));
 
-        var result = await WithVerifiedReference(team).ImportAsync(data, CreateSingleTierPlan("account"), new ImportOptions
+        var result = await _sut.ImportAsync(data, CreateSingleTierPlan("account"), new ImportOptions
         {
             OutputManager = output, ErrorCallback = output.LogError, RespectDisablePluginsSetting = false
         }, progress.Object);
@@ -3458,16 +3458,6 @@ public class TieredImporterTests
             logger: null);
     }
 
-    private TieredImporter WithVerifiedReference(Guid team, string table = "team") =>
-        WithVerifiedReferences(new VerifiedFixtureReference(table, team));
-
-    private TieredImporter WithVerifiedReferences(params IRecordFilter[] filters) => new(
-        _connectionPool.Object, _bulkExecutor.Object, _dataReader.Object,
-        _graphBuilder.Object, _planBuilder.Object, _schemaValidator.Object, _deferredFieldProcessor,
-        _relationshipProcessor, _prober,
-        recordFilters: filters,
-        pluginStepManager: _pluginStepManager.Object);
-
     #region Helpers
 
     /// <summary>
@@ -4474,18 +4464,13 @@ public class TieredImporterTests
                 (_, entities, _, _, _, _) => captured = entities.Single())
             .ReturnsAsync(new BulkOperationResult { SuccessCount = 1, Errors = Array.Empty<BulkOperationError>() });
 
-        // The owner choice cannot establish the identity of an unrelated user lookup.
-        var reviewer = new VerifiedFixtureReference("systemuser", other);
-        var importer = choice == "team"
-            ? WithVerifiedReferences(new VerifiedFixtureReference("team", owner), reviewer)
-            : WithVerifiedReferences(reviewer);
-        var result = await importer.ImportAsync(data, CreateSingleTierPlan("account"), options);
+        var result = await _sut.ImportAsync(data, CreateSingleTierPlan("account"), options);
 
         Assert.Equal(1, result.RecordsImported);
         var actual = Assert.IsType<EntityReference>(captured!["ownerid"]);
         Assert.Equal(logicalName, actual.LogicalName);
         Assert.Equal(choice switch { "explicit" => target, "team" => source, _ => current }, actual.Id);
-        Assert.Equal(other, ((EntityReference)captured["new_user"]).Id);
+        Assert.Equal(choice == "copy" ? other : current, ((EntityReference)captured["new_user"]).Id);
         _connectionPool.Verify(p => p.ExecuteAsync(It.IsAny<Microsoft.Crm.Sdk.Messages.WhoAmIRequest>(),
             It.IsAny<CancellationToken>()), choice is "copy" or "acknowledged" ? Times.Once() : Times.Never());
         if (choice == "copy")

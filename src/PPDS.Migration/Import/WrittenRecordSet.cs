@@ -16,23 +16,16 @@ namespace PPDS.Migration.Import
         private readonly ConcurrentDictionary<(string Entity, Guid Id), byte> _written = new();
         private readonly ConcurrentDictionary<(string Entity, Guid Id), byte> _unknown = new();
 
-        // An excluded occurrence and a submitted sibling can share the same ID. Later phases
-        // cannot tell which occurrence owns a lookup, file or association. True means the exclusion
-        // collided with another occurrence. An isolated exclusion can still be an external target.
-        private readonly ConcurrentDictionary<(string Entity, Guid Id), bool> _excluded = new();
+        private readonly ConcurrentDictionary<(string Entity, Guid Id), byte> _excluded = new();
 
         internal void Exclude(string entityName, Guid id)
         {
-            if (id == Guid.Empty) return;
-            var key = (entityName.ToLowerInvariant(), id);
-            _excluded.AddOrUpdate(key, _written.ContainsKey(key) || _unknown.ContainsKey(key), static (_, _) => true);
+            if (id != Guid.Empty)
+                _excluded.TryAdd((entityName.ToLowerInvariant(), id), 0);
         }
 
         internal bool IsExcluded(string entityName, Guid id) =>
             _excluded.ContainsKey((entityName.ToLowerInvariant(), id));
-
-        internal bool HasExcludedSibling(string entityName, Guid id) =>
-            _excluded.TryGetValue((entityName.ToLowerInvariant(), id), out var collision) && collision;
 
         /// <summary>
         /// Adds the records of one entity write that did not fail. A failure is attributed to a record
@@ -58,10 +51,7 @@ namespace PPDS.Migration.Import
             var key = entityName.ToLowerInvariant();
             var sentIds = new HashSet<Guid>();
             foreach (var record in sent)
-            {
-                if (sentIds.Add(record.Id))
-                    _excluded.TryUpdate((key, record.Id), true, false);
-            }
+                sentIds.Add(record.Id);
 
             // Count errors, not records: an error is attributed when it names a record that was sent,
             // so a record listed twice that fails twice is two attributed failures, and a record listed

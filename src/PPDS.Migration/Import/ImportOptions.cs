@@ -78,7 +78,7 @@ namespace PPDS.Migration.Import
 
         /// <summary>
         /// Gets or sets the user mappings for remapping user references.
-        /// An unmapped external owner is omitted. Other lookups require a verified target.
+        /// Mappings and configured fallbacks apply to owners and other user references.
         /// </summary>
         public UserMappingCollection? UserMappings { get; set; }
 
@@ -186,8 +186,7 @@ namespace PPDS.Migration.Import
         /// <remarks>
         /// <para>
         /// A deferred lookup (a self-referencing or circular lookup set after all records are written)
-        /// requires a confirmed entity write or an explicitly authorized, independently verified external
-        /// target. A matching ID alone cannot establish that identity. A record the entity phase did not
+        /// requires a confirmed write for the referenced record. A record the entity phase did not
         /// write gets no deferred update, whatever this setting. When the outcome of a write cannot be
         /// matched to its records (a failure that names no record, a record with no reported outcome, or
         /// too few successes), none of its records counts as written: they get no deferred update, and each deferred
@@ -207,6 +206,7 @@ namespace PPDS.Migration.Import
         /// <see cref="ImportResult.UnresolvedLookupsSkipped"/>.
         /// </para>
         /// <para>
+        /// Immediate lookups outside the data retain the source ID unless user mapping applies.
         /// Required references cannot be skipped. An unresolved immediate reference fails its row before
         /// submission unless it is optional and this setting allows it to be omitted.
         /// </para>

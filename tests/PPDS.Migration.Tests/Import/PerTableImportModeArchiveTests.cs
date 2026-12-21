@@ -11,7 +11,6 @@ using PPDS.Migration.Analysis;
 using PPDS.Migration.Export;
 using PPDS.Migration.Formats;
 using PPDS.Migration.Import;
-using PPDS.Migration.Import.Handlers;
 using PPDS.Migration.Models;
 using PPDS.Migration.Progress;
 using PPDS.Tests.Shared;
@@ -231,11 +230,8 @@ public sealed class PerTableImportModeArchiveTests : IDisposable
     [InlineData("impersonate")]
     [InlineData("default")]
     [InlineData("current")]
-    [InlineData("conflict")]
-    [InlineData("verified")]
     [InlineData("optional")]
-    [InlineData("required")]
-    public async Task ArchiveUserLookup_RequiresTargetProofEvenWithMapping(string scenario)
+    public async Task ArchiveUserLookup_SendsMappedReviewer(string scenario)
     {
         var schema = Schema(("account", null));
         const string field = "new_reviewerid";
@@ -248,26 +244,13 @@ public sealed class PerTableImportModeArchiveTests : IDisposable
         var row = Rows("account", 1).Single();
         row[field] = new EntityReference("systemuser", source);
         var archive = await ExportAsync(schema, new[] { row });
-        if (scenario == "required")
-        {
-            // Legacy writer can discard the flag. Supply it explicitly as in a third-party archive.
-            using var zip = ZipFile.Open(archive, ZipArchiveMode.Update);
-            var entry = zip.GetEntry("data_schema.xml")!;
-            XDocument doc;
-            using (var input = entry.Open()) doc = XDocument.Load(input);
-            doc.Descendants("field").Single(f => (string?)f.Attribute("name") == field)
-                .SetAttributeValue("isrequired", "true");
-            entry.Delete();
-            using var output = zip.CreateEntry("data_schema.xml").Open();
-            doc.Save(output);
-        }
         var file = Path.Combine(_dir, "user-mapping.xml");
         File.WriteAllText(file, $"<usermappings><mapping sourceId='{source}' targetId='{target}'/></usermappings>");
         var options = new ImportOptions
         {
             ContinueOnError = true,
             ImpersonateOwners = scenario == "impersonate",
-            SkipUnresolvedLookups = scenario is "optional" or "required",
+            SkipUnresolvedLookups = scenario == "optional",
             CurrentUserId = target,
             UserMappings = scenario switch
             {
@@ -277,41 +260,14 @@ public sealed class PerTableImportModeArchiveTests : IDisposable
             }
         };
         var fake = new FakeBulkDataverse();
-        var importer = scenario is "verified" or "conflict"
-            ? CreateImporter(fake, new ReviewerProof(source, scenario == "verified" ? target : Guid.NewGuid()))
-            : CreateImporter(fake);
-        var result = await importer.ImportAsync(archive, options);
-        if (scenario is "verified" or "optional")
-        {
-            Assert.True(result.Success);
-            var submitted = Assert.Single(Assert.Single(fake.Requests.OfType<UpsertMultipleRequest>()).Targets.Entities);
-            Assert.Equal(row.Id, submitted.Id);
-            if (scenario == "verified")
-                Assert.Equal(target, submitted.GetAttributeValue<EntityReference>(field).Id);
-            else
-            {
-                Assert.False(submitted.Contains(field));
-                Assert.Contains(result.Warnings, w => w.Code == "UNRESOLVED_LOOKUP_SKIPPED");
-            }
-            return;
-        }
-        Assert.Empty(fake.Requests.Where(IsWrite));
-        Assert.False(result.Success);
-        Assert.Contains(result.Errors, e => e.RecordId == row.Id && e.Pattern == UnresolvedLookupException.ErrorPattern);
+        var result = await CreateImporter(fake).ImportAsync(archive, options);
+        Assert.True(result.Success);
+        var submitted = Assert.Single(Assert.Single(fake.Requests.OfType<UpsertMultipleRequest>()).Targets.Entities);
+        Assert.Equal(row.Id, submitted.Id);
+        Assert.Equal(target, submitted.GetAttributeValue<EntityReference>(field).Id);
     }
 
-    private sealed class ReviewerProof(Guid source, Guid target) : IRecordFilter
-    {
-        public bool CanHandle(string entityLogicalName) => true;
-        public bool ShouldSkip(Entity record, ImportContext context)
-        {
-            context.AuthorizeExternalReference("systemuser", source, target);
-            context.VerifyExternalReference("systemuser", source, target);
-            return false;
-        }
-    }
-
-    private static TieredImporter CreateImporter(FakeBulkDataverse fake, params IRecordFilter[] filters)
+    private static TieredImporter CreateImporter(FakeBulkDataverse fake)
     {
         var executor = fake.CreateExecutor();
         var prober = new BulkOperationProber(executor);
@@ -341,7 +297,6 @@ public sealed class PerTableImportModeArchiveTests : IDisposable
             new RelationshipProcessor(fake.Pool.Object),
             prober,
             migrationOptions: null,
-            recordFilters: filters,
             pluginStepManager: new Mock<IPluginStepManager>().Object,
             logger: null);
     }

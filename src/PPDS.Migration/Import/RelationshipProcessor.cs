@@ -129,39 +129,49 @@ namespace PPDS.Migration.Import
 
                     var (entityName, m2mData) = operation;
 
-                    // Only a confirmed source row may be mutated. A verified external reference
-                    // is valid as a target only. Account for each excluded endpoint exactly once.
                     var written = context.TryGetWrittenId(entityName, m2mData.SourceId, out var sourceNewId);
                     var mappedTargetIds = new List<Guid>();
                     foreach (var targetId in m2mData.TargetIds)
                     {
-                        if (written && context.TryGetReferenceId(m2mData.TargetEntityName, targetId, out var mappedId))
+                        if (written && context.TryGetWrittenId(m2mData.TargetEntityName, targetId, out var mappedId))
                         {
                             mappedTargetIds.Add(mappedId);
                             continue;
                         }
 
+                        var externalRole = written && m2mData.TargetEntityName.Equals("role", StringComparison.OrdinalIgnoreCase)
+                            && !context.ContainsInputRecord(m2mData.TargetEntityName, targetId);
+                        var code = ImportWarningCodes.ReferencesNotSent;
+                        var reason = written ? "target identity was not confirmed" : "source write was not confirmed";
+                        if (externalRole)
+                        {
+                            code = ImportWarningCodes.RoleMappingSkipped;
+                            try
+                            {
+                                if (await RoleExistsAsync(targetId, ct).ConfigureAwait(false))
+                                {
+                                    mappedTargetIds.Add(targetId);
+                                    continue;
+                                }
+                                reason = "role was not found";
+                            }
+                            catch (Exception ex) when (ex is not OperationCanceledException)
+                            {
+                                _logger?.LogWarning(ex, "Could not read role {RoleId}", targetId);
+                                reason = $"role lookup failed: {ex.Message}";
+                            }
+                        }
+
                         Interlocked.Increment(ref unverifiedLinks);
                         Interlocked.Increment(ref processedAssociations);
-                        var reason = written ? "target identity was not confirmed" : "source write was not confirmed";
                         context.Warnings.AddWarning(new ImportWarning
                         {
-                            Code = ImportWarningCodes.ReferencesNotSent,
+                            Code = code,
                             Entity = entityName,
                             Message = $"{m2mData.RelationshipName}: {entityName}:{m2mData.SourceId} to " +
                                 $"{m2mData.TargetEntityName}:{targetId} skipped because the {reason}.",
                             Impact = "1 association skipped"
                         });
-                        if (written && m2mData.TargetEntityName.Equals("role", StringComparison.OrdinalIgnoreCase))
-                        {
-                            context.Warnings.AddWarning(new ImportWarning
-                            {
-                                Code = ImportWarningCodes.RoleMappingSkipped,
-                                Entity = entityName,
-                                Message = $"Role {targetId} needs an authorized and verified mapping for '{m2mData.RelationshipName}'.",
-                                Impact = "Role assignment withheld"
-                            });
-                        }
                     }
 
                     if (mappedTargetIds.Count == 0)
@@ -422,6 +432,15 @@ namespace PPDS.Migration.Import
                 }
                 return false;
             }
+        }
+
+        private async Task<bool> RoleExistsAsync(Guid id, CancellationToken cancellationToken)
+        {
+            await using var client = await _connectionPool.GetClientAsync(null, cancellationToken: cancellationToken).ConfigureAwait(false);
+            var query = new Microsoft.Xrm.Sdk.Query.QueryExpression("role") { TopCount = 1 };
+            query.Criteria.AddCondition("roleid", Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal, id);
+            var roles = await client.RetrieveMultipleAsync(query, cancellationToken).ConfigureAwait(false);
+            return roles.Entities.Count > 0;
         }
 
         /// <summary>

@@ -124,62 +124,6 @@ public class RelationshipProcessorTests
     #endregion
 
     [Fact]
-    public void ExternalReferenceProof_IsPerRun_AndCannotAuthorizeAnUnknownOrAmbiguousIdentity()
-    {
-        var id = Guid.NewGuid();
-        var destination = Guid.NewGuid();
-        var context = CreateContext();
-        context.WrittenRecords = new WrittenRecordSet();
-        context.IdMappings.AddMapping("account", id, id);
-        context.TryGetReferenceId("account", id, out _).Should().BeFalse();
-        context.AuthorizeExternalReference("account", id, destination);
-        context.TryGetReferenceId("account", id, out _).Should().BeFalse();
-        context.VerifyExternalReference("ACCOUNT", id, destination);
-        context.TryGetReferenceId("account", id, out var actual).Should().BeTrue();
-        actual.Should().Be(destination);
-        context.TryGetReferenceId("contact", id, out _).Should().BeFalse();
-        context.TryGetWrittenId("account", id, out _).Should().BeFalse();
-
-        var anotherRun = new ImportContext(context.Data, context.Plan, context.Options, context.IdMappings,
-            context.TargetFieldMetadata) { WrittenRecords = new WrittenRecordSet() };
-        anotherRun.TryGetReferenceId("account", id, out _).Should().BeFalse();
-        anotherRun.AuthorizeExternalReference("account", id, destination);
-        anotherRun.VerifyExternalReference("account", id, destination);
-        anotherRun.WrittenRecords.MarkWritten("account", new[] { new Entity("account", id) },
-            new PPDS.Dataverse.BulkOperations.BulkOperationResult());
-        anotherRun.TryGetReferenceId("account", id, out _).Should().BeFalse();
-
-        context.VerifyExternalReference("account", id, Guid.NewGuid());
-        context.VerifyExternalReference("account", id, destination);
-        context.TryGetReferenceId("account", id, out _).Should().BeFalse("conflicting evidence cannot select an identity");
-    }
-
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void ExcludedDuplicate_CannotBeReauthorizedAsAnExternalReference(bool submittedSibling)
-    {
-        var context = CreateContext();
-        var set = context.WrittenRecords = new WrittenRecordSet();
-        var id = Guid.NewGuid();
-        var verified = Guid.NewGuid();
-        set.Exclude("ACCOUNT", id);
-        context.AuthorizeExternalReference("account", id, verified);
-        context.VerifyExternalReference("account", id, verified);
-        context.TryGetReferenceId("account", id, out var target).Should().BeTrue();
-        target.Should().Be(verified);
-        if (submittedSibling)
-            set.MarkWritten("account", new[] { new Entity("account", id) },
-                new PPDS.Dataverse.BulkOperations.BulkOperationResult { SuccessCount = 1 });
-        else
-            set.Exclude("account", id);
-
-        set.IsExcluded("account", id).Should().BeTrue();
-        set.Contains("account", id).Should().BeFalse();
-        context.TryGetReferenceId("account", id, out _).Should().BeFalse();
-    }
-
-    [Fact]
     public async Task MixedTargets_SendOnlyConfirmedLinksAndAccountForEveryMissingEndpoint()
     {
         var source = Guid.NewGuid();
@@ -216,15 +160,17 @@ public class RelationshipProcessorTests
     #region ProcessAsync — role entity special case
 
     [Fact]
-    public async Task ProcessAsync_SameIdRoleWithoutMapping_IsNeverAuthorizedByExistence()
+    public async Task ProcessAsync_HandlesRoleLookup_ById()
     {
-        // An existing role with a matching ID is insufficient proof for role assignment.
+        // Arrange: role target is NOT in ID mappings, so the processor
+        // falls back to querying Dataverse for the role by ID
         var sourceOldId = Guid.NewGuid();
         var sourceNewId = Guid.NewGuid();
         var roleId = Guid.NewGuid();
 
         var idMappings = new IdMappingCollection();
         idMappings.AddMapping("systemuser", sourceOldId, sourceNewId);
+        // Intentionally NOT mapping role — forces the LookupRoleByIdAsync path
 
         var m2mData = new ManyToManyRelationshipData
         {
@@ -246,7 +192,7 @@ public class RelationshipProcessorTests
         var roleEntity = new Entity("role", roleId);
         roleEntity["name"] = "System Administrator";
         var entityCollection = new EntityCollection(new List<Entity> { roleEntity });
-        _client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryBase>()))
+        _client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryBase>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(entityCollection);
 
         // Setup: Associate succeeds
@@ -257,12 +203,9 @@ public class RelationshipProcessorTests
         var result = await _sut.ProcessAsync(context, CancellationToken.None);
 
         // Assert
-        result.Success.Should().BeFalse();
-        result.SuccessCount.Should().Be(0);
-        result.NotAttemptedCount.Should().Be(1);
-        context.Warnings.GetWarnings().Should().ContainSingle(w => w.Code == ImportWarningCodes.ReferencesNotSent);
-        _client.Verify(c => c.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryBase>()), Times.Never);
-        _client.Verify(c => c.ExecuteAsync(It.Is<OrganizationRequest>(r => r is AssociateRequest)), Times.Never);
+        result.Success.Should().BeTrue();
+        result.SuccessCount.Should().Be(1);
+        _client.Verify(c => c.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryBase>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -296,6 +239,9 @@ public class RelationshipProcessorTests
             },
             idMappings: idMappings);
         context.Warnings = warnings;
+        _client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection());
+
 
         // Act
         await _sut.ProcessAsync(context, CancellationToken.None);

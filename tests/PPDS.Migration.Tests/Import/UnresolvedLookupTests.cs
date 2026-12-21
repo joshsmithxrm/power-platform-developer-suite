@@ -408,11 +408,45 @@ public class UnresolvedLookupTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EntityPhase_LookupOutsideTheImport_IsSentWithTheSourceId_WhateverTheOption(bool skip)
+    {
+        // The entity phase never checks the target: it sends the referenced ID and Dataverse
+        // rejects the record if that record does not exist. The option does not change this request.
+        var contactId = Guid.NewGuid();
+        var data = new MigrationData
+        {
+            Schema = new MigrationSchema { Entities = new List<EntitySchema> { new() { LogicalName = "contact", PrimaryIdField = "contactid" } } },
+            EntityData = new Dictionary<string, IReadOnlyList<Entity>>
+            {
+                ["contact"] = new List<Entity>
+                {
+                    new("contact", contactId) { ["parentcustomerid"] = new EntityReference("account", _missing) }
+                }
+            }
+        };
+        var plan = new ExecutionPlan
+        {
+            Tiers = new List<ImportTier> { new() { TierNumber = 0, Entities = new List<string> { "contact" } } },
+            DeferredFields = new Dictionary<string, IReadOnlyList<string>>()
+        };
+
+        var result = await _sut.ImportAsync(data, plan,
+            new ImportOptions { RespectDisablePluginsSetting = false, SkipUnresolvedLookups = skip });
+
+        var sent = _phase1Writes.Should().ContainSingle().Subject;
+        sent.GetAttributeValue<EntityReference>("parentcustomerid").Id.Should().Be(_missing);
+        result.Success.Should().BeTrue("the fake accepts the write; a real target would reject it");
+        result.Warnings.Should().NotContain(w => w.Code == UnresolvedLookupSkippedCode);
+    }
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(false, true)]
     [InlineData(true, true)]
-    public async Task EntityPhase_UnverifiedLookup_OnlyExplicitOptionalSkipCanOmitTheField(bool skip, bool required)
+    public async Task EntityPhase_SkippedTableLookup_OnlyExplicitOptionalSkipCanOmitTheField(bool skip, bool required)
     {
         var contactId = Guid.NewGuid();
         var data = new MigrationData
@@ -421,6 +455,7 @@ public class UnresolvedLookupTests
             {
                 Entities = new List<EntitySchema>
                 {
+                    new() { LogicalName = "account", ImportMode = ImportMode.Skip },
                     new()
                     {
                         LogicalName = "contact", PrimaryIdField = "contactid",
@@ -430,6 +465,7 @@ public class UnresolvedLookupTests
             },
             EntityData = new Dictionary<string, IReadOnlyList<Entity>>
             {
+                ["account"] = new[] { new Entity("account", _missing) },
                 ["contact"] = new List<Entity>
                 {
                     new("contact", contactId)
@@ -442,7 +478,7 @@ public class UnresolvedLookupTests
         };
         var plan = new ExecutionPlan
         {
-            Tiers = new List<ImportTier> { new() { TierNumber = 0, Entities = new List<string> { "contact" } } },
+            Tiers = new List<ImportTier> { new() { TierNumber = 0, Entities = new List<string> { "contact", "account" } } },
             DeferredFields = new Dictionary<string, IReadOnlyList<string>>()
         };
 
@@ -473,7 +509,7 @@ public class UnresolvedLookupTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task EntityPhase_UnverifiedLookup_WithContinueOnError_RejectsOnlyAffectedRow(bool impersonate)
+    public async Task EntityPhase_SkippedLookup_WithContinueOnError_RejectsOnlyAffectedRow(bool impersonate)
     {
         var rejectedOwner = Guid.NewGuid();
         var lastOwner = Guid.NewGuid();
@@ -482,17 +518,18 @@ public class UnresolvedLookupTests
         {
             Schema = new MigrationSchema
             {
-                Entities = new[] { new EntitySchema { LogicalName = "account", PrimaryIdField = "accountid" } }
+                Entities = new[] { new EntitySchema { LogicalName = "team", ImportMode = ImportMode.Skip }, new EntitySchema { LogicalName = "account", PrimaryIdField = "accountid" } }
             },
             EntityData = new Dictionary<string, IReadOnlyList<Entity>>
             {
+                ["team"] = new[] { new Entity("team", _missing) },
                 ["account"] = new Entity[]
                 {
                     new("account", _a) { ["name"] = "First" },
                     new("account", _b)
                     {
                         ["ownerid"] = new EntityReference("systemuser", rejectedOwner),
-                        ["parentaccountid"] = new EntityReference("account", _missing)
+                        ["new_teamid"] = new EntityReference("team", _missing)
                     },
                     new("account", _c)
                     {
@@ -503,7 +540,7 @@ public class UnresolvedLookupTests
         };
         var plan = new ExecutionPlan
         {
-            Tiers = new List<ImportTier> { new() { TierNumber = 0, Entities = new List<string> { "account" } } },
+            Tiers = new List<ImportTier> { new() { TierNumber = 0, Entities = new List<string> { "team", "account" } } },
             DeferredFields = new Dictionary<string, IReadOnlyList<string>>()
         };
 
@@ -530,7 +567,7 @@ public class UnresolvedLookupTests
         }
         result.RecordsImported.Should().Be(2);
         result.Success.Should().BeFalse();
-        result.Errors.Should().ContainSingle(e => e.RecordId == _b).Subject.Message.Should().Contain("parentaccountid");
+        result.Errors.Should().ContainSingle(e => e.RecordId == _b).Subject.Message.Should().Contain("new_teamid");
         _deferredWrites.Should().BeEmpty();
     }
 

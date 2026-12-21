@@ -214,10 +214,8 @@ public static class ImportCommand
     /// </summary>
     internal static Option<bool> CreateSkipUnresolvedLookupsOption() => new("--skip-unresolved-lookups")
     {
-        Description = "Leave a deferred (self-referencing or circular) lookup unset and list it as a warning when the record it references was not written by the import (not in the data, filtered out, in a skipped entity, or its write failed), even if it exists in the target. " +
-            "Without it the record fails (exit 2); with --continue-on-error false the run then stops after the records are written, before any deferred lookup, file upload, state change, duplicate rule publication or many-to-many association. " +
-            "Re-running in Upsert mode after fixing the data or passing this option rewrites the same records by ID. " +
-            "Whatever this option, when a table's write result cannot be matched to its records (for example a failure that names no record), its records get no deferred update and each of their deferred lookups is listed as a warning",
+        Description = "Omit unresolved optional lookups and report each omission. An immediate lookup to a skipped, filtered, failed or uncertain record in the input is unresolved. " +
+            "Immediate lookups outside the data keep their source ID unless user mapping applies. Deferred lookups require a confirmed write for the referenced record. Required lookups still fail.",
         DefaultValueFactory = _ => false
     };
 

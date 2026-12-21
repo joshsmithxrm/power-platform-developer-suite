@@ -652,6 +652,7 @@ namespace PPDS.Migration.Import
                         context.Data.EntityData.TryGetValue(entityName, out var records);
                         if (entitySchema?.ImportMode == ImportMode.Skip || records == null || records.Count == 0)
                         {
+                            context.FinishTable(entityName);
                             PublishResult(new EntityImportResult
                             {
                                 EntityLogicalName = entityName,
@@ -820,7 +821,7 @@ namespace PPDS.Migration.Import
             ImportOptions options,
             IProgressReporter progress)
         {
-            var skippedLinks = warnings.GetWarnings().Count(w => w.Code == ImportWarningCodes.ReferencesNotSent);
+            var skippedLinks = warnings.GetWarnings().Count(w => w.Code is ImportWarningCodes.ReferencesNotSent or ImportWarningCodes.RoleMappingSkipped);
             var recordsNotAttempted = entityResults.Sum(r => r.NotAttemptedCount);
             var deferredNotAttempted = deferredResult.NotAttemptedCount;
             // Both streams are checked. A report write failure that did not stop the import (for example,
@@ -1003,7 +1004,7 @@ namespace PPDS.Migration.Import
                 RecordsUpdated = deferredResult?.SuccessCount ?? 0,
                 RelationshipsProcessed = relationshipResult?.SuccessCount ?? 0,
                 RelationshipsFailed = relationshipResult?.FailureCount ?? 0,
-                RelationshipsSkipped = warnings.GetWarnings().Count(w => w.Code == ImportWarningCodes.ReferencesNotSent),
+                RelationshipsSkipped = warnings.GetWarnings().Count(w => w.Code is ImportWarningCodes.ReferencesNotSent or ImportWarningCodes.RoleMappingSkipped),
                 UnresolvedLookupFailures = ex is UnresolvedLookupException unresolved
                     ? unresolved.Errors.Count : deferredResult?.Errors.Count(e => !e.IsUnconfirmed) ?? 0,
                 UnresolvedLookupsSkipped = CountUnresolvedLookupsSkipped(warnings),
@@ -1235,7 +1236,11 @@ namespace PPDS.Migration.Import
                 teamReferences.Add(teamsNotImported);
             }
 
-            if (preparedRecords.Count == 0) return;
+            if (preparedRecords.Count == 0)
+            {
+                context.FinishTable(entityName);
+                return;
+            }
 
             // Convert to array for ExecuteWithOwnerGroupingAsync
             var ownerMapping = ownerMappingList?.ToArray();
@@ -1332,6 +1337,7 @@ namespace PPDS.Migration.Import
                 else if (written.IsUnknown(entityName, row.Id) || written.IsExcluded(entityName, row.Id))
                     result.LaterPhasesSkipped = true;
             }
+            context.FinishTable(entityName);
             foreach (var (id, transition) in pendingStates)
             {
                 if (written.Contains(entityName, id))
@@ -1798,26 +1804,16 @@ namespace PPDS.Migration.Import
                 // Remap entity references
                 if (attr.Value is EntityReference er)
                 {
-                    // Owner assignment is a separate policy. A mapping file or fallback user alone
-                    // does not verify the destination of a reviewer or any other user lookup.
-                    var isUserOwner = IsSystemUserReference(er.LogicalName) &&
-                        attr.Key.Equals("ownerid", StringComparison.OrdinalIgnoreCase);
-                    var mappedRef = isUserOwner ? RemapOwner(er, options) : null;
-                    if (mappedRef == null && context.TryGetReferenceId(er.LogicalName, er.Id, out var referencedId))
-                        mappedRef = new EntityReference(er.LogicalName, referencedId);
-                    if (mappedRef == null && isUserOwner
-                        && !context.Data.Schema.Entities.Any(t => IsSystemUserReference(t.LogicalName)))
+                    var mappedRef = RemapUser(er, options);
+                    if (mappedRef == null)
                     {
-                        // Omit an unmapped external owner. Dataverse defaults new rows to the
-                        // effective caller and leaves an existing owner's assignment unchanged.
-                        context.Warnings.AddWarning(new ImportWarning
-                        {
-                            Code = ImportWarningCodes.UserMappingFallback,
-                            Entity = record.LogicalName,
-                            Message = $"Unmapped owner omitted for {record.LogicalName}/{record.Id}.",
-                            Impact = "New rows use the caller. Existing rows retain their owner."
-                        });
-                        continue;
+                        // An immediate reference can precede its target in a parallel tier.
+                        var passThrough = !context.ContainsInputRecord(er.LogicalName, er.Id) ||
+                            context.IsPending(er.LogicalName, er.Id);
+                        if (context.TryGetWrittenId(er.LogicalName, er.Id, out var referencedId))
+                            mappedRef = new EntityReference(er.LogicalName, referencedId);
+                        else if (passThrough)
+                            mappedRef = new EntityReference(er.LogicalName, er.Id);
                     }
                     if (mappedRef == null)
                     {
@@ -1825,7 +1821,7 @@ namespace PPDS.Migration.Import
                             .FirstOrDefault(t => t.LogicalName.Equals(record.LogicalName, StringComparison.OrdinalIgnoreCase))?
                             .Fields.Any(f => f.IsRequired && f.LogicalName.Equals(attr.Key, StringComparison.OrdinalIgnoreCase)) == true;
                         var message = $"Unresolved lookup {record.LogicalName}.{attr.Key} on {record.Id}: " +
-                            $"{er.LogicalName}/{er.Id} has no confirmed write or verified external mapping.";
+                            $"{er.LogicalName}/{er.Id} has no confirmed write in this import.";
                         if (required || !options.SkipUnresolvedLookups)
                             throw new UnresolvedLookupException(new[] { new MigrationError
                             {
@@ -1883,7 +1879,7 @@ namespace PPDS.Migration.Import
                    fieldName.Equals("owningbusinessunit", StringComparison.OrdinalIgnoreCase);
         }
 
-        private EntityReference? RemapOwner(EntityReference er, ImportOptions options)
+        private EntityReference? RemapUser(EntityReference er, ImportOptions options)
         {
             if (IsSystemUserReference(er.LogicalName) && options.UserMappings != null)
             {

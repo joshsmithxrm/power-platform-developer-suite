@@ -514,13 +514,19 @@ public class TieredImporterLaterPhaseTests
         var data = AccountsAndContact(parent, duplicate, contact, association: true);
         var omitted = InactiveAccount(duplicate, parent);
         omitted["name"] = "Excluded";
-        if (!filtered) omitted["missingid"] = new EntityReference("account", Guid.NewGuid());
+        var missing = Guid.NewGuid();
+        if (!filtered)
+        {
+            data.Schema.Entities = data.Schema.Entities.Append(new EntitySchema { LogicalName = "team", ImportMode = ImportMode.Skip }).ToArray();
+            omitted["missingid"] = new EntityReference("team", missing);
+        }
         var accepted = new Entity("account", duplicate) { ["name"] = "Accepted" };
         var siblingRows = excludedFirst ? new[] { omitted, accepted } : new[] { accepted, omitted };
         data.EntityData = new Dictionary<string, IReadOnlyList<Entity>>
         {
             ["account"] = new[] { data.EntityData["account"][0] }.Concat(siblingRows).ToList(),
-            ["contact"] = data.EntityData["contact"]
+            ["contact"] = data.EntityData["contact"],
+            ["team"] = new[] { new Entity("team", missing) }
         };
         data.RelationshipData["contact"][0].TargetIds = new List<Guid> { duplicate };
         data.FileData = new Dictionary<string, IReadOnlyList<FileColumnData>>
@@ -595,86 +601,143 @@ public class TieredImporterLaterPhaseTests
         result.RelationshipsSkipped.Should().Be(1);
     }
 
-    // Inject evidence in this import only, at the same boundary as a host-supplied record filter.
-    private sealed class ExternalEvidence(Guid parent, Guid? authorized, Guid? verified) : IRecordFilter
+    [Fact]
+    public async Task CircularPlan_ImmediateReferenceToPendingTableIsSent()
     {
-        public bool CanHandle(string name) => name == "account";
-        public bool ShouldSkip(Entity record, ImportContext context)
-        {
-            if (record.Id != parent) return false;
-            if (authorized.HasValue) context.AuthorizeExternalReference("account", parent, authorized.Value);
-            if (verified.HasValue) context.VerifyExternalReference("ACCOUNT", parent, verified.Value);
-            return true;
-        }
+        var account = Guid.NewGuid();
+        var contact = Guid.NewGuid();
+        var data = AccountsAndContact(account, Guid.NewGuid(), contact, association: false);
+        data.Schema.Entities[0].Fields = new[] { new FieldSchema { LogicalName = "primarycontactid", Type = "lookup", LookupEntity = "contact" } };
+        data.Schema.Entities[1].Fields = new[] { new FieldSchema { LogicalName = "parentcustomerid", Type = "lookup", LookupEntity = "account" } };
+        data.EntityData["account"][0]["primarycontactid"] = new EntityReference("contact", contact);
+        var plan = new ExecutionPlanBuilder().Build(new DependencyGraphBuilder().Build(data.Schema), data.Schema);
+        var tier = plan.Tiers.Should().ContainSingle().Subject;
+        plan.DeferredFields["account"].Should().Contain("primarycontactid");
+        plan.DeferredFields.Should().NotContainKey("contact");
+        // Run one of the allowed same-tier schedules deterministically.
+        tier.Entities = new[] { "contact", "account" };
+
+        var result = await CreateImporter().ImportAsync(data, plan,
+            new ImportOptions { Mode = ImportMode.Create, MaxParallelEntities = 1 });
+        result.Success.Should().BeTrue();
+        _creates.First().Id.Should().Be(contact);
+        _creates.First().GetAttributeValue<EntityReference>("parentcustomerid").Id.Should().Be(account);
     }
 
     [Theory]
-    [InlineData(true, "matched")]
-    [InlineData(false, "matched")]
-    [InlineData(true, "authorizationOnly")]
-    [InlineData(false, "verificationOnly")]
-    [InlineData(true, "mismatch")]
-    [InlineData(false, "mismatch")]
-    public async Task ExternalReference_RequiresBothProofsForTheSameTarget_AndNeverConfersWritePermission(
-        bool bulk, string evidence)
+    [InlineData("skipped", false)]
+    [InlineData("skipped", true)]
+    [InlineData("filtered", false)]
+    [InlineData("filtered", true)]
+    [InlineData("failed", false)]
+    [InlineData("failed", true)]
+    public async Task UnwrittenInputTarget_ReportsImmediateLookup(string outcome, bool skipLookup)
     {
-        var (parent, child, contact, target) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
-        _existing.Add(parent);
-        _existing.Add(target);
-        _existenceQueryFails = true;
-        var data = AccountsAndContact(parent, child, contact, association: true);
-        // Add a reverse link too. A permitted target cannot become the source of a later write.
-        data.RelationshipData = data.RelationshipData.Concat(new Dictionary<string, IReadOnlyList<ManyToManyRelationshipData>>
+        var parent = Guid.NewGuid();
+        var contact = Guid.NewGuid();
+        var data = AccountsAndContact(parent, Guid.NewGuid(), contact, association: true);
+        data.EntityData["contact"][0]["parentcustomerid"] = new EntityReference("ACCOUNT", parent);
+        // Check both directions: the unwritten account cannot own an association either.
+        data.RelationshipData = new Dictionary<string, IReadOnlyList<ManyToManyRelationshipData>>(data.RelationshipData)
         {
             ["account"] = new[] { new ManyToManyRelationshipData
             {
                 RelationshipName = "account_contact", SourceEntityName = "account", SourceId = parent,
                 TargetEntityName = "contact", TargetIds = new List<Guid> { contact }
             } }
-        }).ToDictionary(pair => pair.Key, pair => pair.Value);
-        var proof = new ExternalEvidence(parent, evidence == "verificationOnly" ? null : target,
-            evidence == "authorizationOnly" ? null : evidence == "mismatch" ? Guid.NewGuid() : target);
-        var result = await CreateImporter(new[] { proof }).ImportAsync(data, TwoTiers(), new ImportOptions
+        };
+        if (outcome == "skipped") data.Schema.Entities[0].ImportMode = ImportMode.Skip;
+        if (outcome == "failed") _failing.Add(parent);
+        var importer = CreateImporter(outcome == "filtered" ? new[] { new LeaveOut(parent) } : null);
+        var result = await importer.ImportAsync(data, TwoTiers(), new ImportOptions
         {
-            Mode = ImportMode.Create, SkipUnresolvedLookups = true, ContinueOnError = true, UseBulkApis = bulk
+            Mode = ImportMode.Create, ContinueOnError = true, SkipUnresolvedLookups = skipLookup
         });
-        var expected = evidence == "matched";
-        var direct = _client.Invocations.SelectMany(i => i.Arguments).OfType<OrganizationRequest>()
-            .SelectMany(request => request.Parameters.Values.OfType<Entity>()).ToList();
-        var createdContact = _creates.Concat(direct).Single(e => e.Id == contact);
-        (createdContact.GetAttributeValue<EntityReference>("parentcustomerid")?.Id).Should().Be(expected ? target : null);
-        var update = _updates.Concat(direct).SingleOrDefault(e => e.Id == child && e.Contains("parentaccountid"));
-        (update?.GetAttributeValue<EntityReference>("parentaccountid")?.Id).Should().Be(expected ? target : null);
-        var requests = _client.Invocations.SelectMany(i => i.Arguments).OfType<AssociateRequest>().ToList();
-        requests.Count.Should().Be(expected ? 1 : 0);
-        if (expected)
+
+        if (skipLookup)
         {
-            requests.Single().Target.Id.Should().Be(contact);
-            requests.Single().RelatedEntities.Single().Id.Should().Be(target);
+            var sent = _creates.Should().ContainSingle(e => e.Id == contact).Subject;
+            sent.Contains("parentcustomerid").Should().BeFalse();
+            result.Warnings.Should().ContainSingle(w => w.Code == ImportWarningCodes.UnresolvedLookupSkipped
+                && w.Message.Contains("parentcustomerid"));
         }
+        else
+        {
+            _creates.Should().NotContain(e => e.Id == contact);
+            result.Errors.Should().ContainSingle(e => e.RecordId == contact && e.Message.Contains("parentcustomerid"));
+        }
+        _writes.Should().NotContain(w => w.What == "Associate");
+        _updates.Should().NotContain(e => e.Contains("parentaccountid"));
+        result.RelationshipsSkipped.Should().Be(2);
         _existenceQueries.Should().BeEmpty();
-        WritesTo(parent).Should().BeEmpty();
-        result.RelationshipsSkipped.Should().Be(expected ? 1 : 2);
+        if (outcome != "failed") WritesTo(parent).Should().BeEmpty();
     }
 
-    [Fact]
-    public async Task ReferenceOutsideFile_CannotUseOriginalIdByDefault()
+    [Theory]
+    [InlineData(ImportMode.Create)]
+    [InlineData(ImportMode.Update)]
+    [InlineData(ImportMode.Upsert)]
+    public async Task ExternalCurrencyAndUnmappedOwner_AreSentUnchanged(ImportMode mode)
     {
-        var other = Guid.NewGuid();
-        var contact = Guid.NewGuid();
-        var data = new MigrationData
+        var currency = Guid.NewGuid();
+        var owner = Guid.NewGuid();
+        var row = new Entity("account", Guid.NewGuid())
         {
-            Schema = new MigrationSchema { Entities = new List<EntitySchema> { new() { LogicalName = "contact", PrimaryIdField = "contactid", DisplayName = "Contact" } } },
-            EntityData = new Dictionary<string, IReadOnlyList<Entity>>
+            ["transactioncurrencyid"] = new EntityReference("transactioncurrency", currency),
+            ["ownerid"] = new EntityReference("systemuser", owner)
+        };
+        var result = await CreateImporter().ImportAsync(AccountData(new[] { row }), Plan(tables: "account"),
+            new ImportOptions { Mode = mode });
+        result.Success.Should().BeTrue();
+        result.Warnings.Should().BeEmpty();
+        var call = _bulk.Invocations.Single(i => i.Method.Name == mode + "MultipleAsync");
+        var sent = call.Arguments.OfType<IEnumerable<Entity>>().Single().Single();
+        sent.Id.Should().Be(row.Id);
+        sent.GetAttributeValue<EntityReference>("transactioncurrencyid").Id.Should().Be(currency);
+        sent.GetAttributeValue<EntityReference>("ownerid").Id.Should().Be(owner);
+        _existenceQueries.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [InlineData(false, true)]
+    public async Task ExternalRole_IsAssociatedOnlyWhenFound(bool exists, bool readFails = false)
+    {
+        var role = Guid.NewGuid();
+        var source = Guid.NewGuid();
+        _existenceQueryFails = readFails;
+        if (exists) _existing.Add(role);
+        var data = AccountData(new[] { new Entity("account", source) });
+        data.RelationshipData = new Dictionary<string, IReadOnlyList<ManyToManyRelationshipData>>
+        {
+            ["account"] = new[]
             {
-                ["contact"] = new[] { new Entity("contact") { Id = contact, ["parentcustomerid"] = new EntityReference("account", other) } }
+                new ManyToManyRelationshipData
+                {
+                    SourceEntityName = "account", SourceId = source, TargetEntityName = "role",
+                    TargetIds = new List<Guid> { role }, RelationshipName = "account_role"
+                }
             }
         };
-        var result = await CreateImporter().ImportAsync(data, Plan(new Dictionary<string, IReadOnlyList<string>>(), "contact"),
-            new ImportOptions { Mode = ImportMode.Create, ContinueOnError = true });
-        WritesTo(contact).Should().BeEmpty();
-        result.Success.Should().BeFalse();
-        _existenceQueries.Should().BeEmpty();
+        var result = await CreateImporter().ImportAsync(data, Plan(tables: "account"), new ImportOptions());
+        _existenceQueries.Should().Equal("role");
+        var links = _client.Invocations.SelectMany(i => i.Arguments).OfType<AssociateRequest>().ToList();
+        if (exists)
+        {
+            result.Success.Should().BeTrue();
+            var link = links.Should().ContainSingle().Subject;
+            link.Target.Id.Should().Be(source);
+            link.RelatedEntities.Single().Id.Should().Be(role);
+            result.Warnings.Should().NotContain(w => w.Code == ImportWarningCodes.RoleMappingSkipped);
+        }
+        else
+        {
+            links.Should().BeEmpty();
+            result.RelationshipsSkipped.Should().Be(1);
+            var warning = result.Warnings.Should().ContainSingle(w => w.Code == ImportWarningCodes.RoleMappingSkipped).Subject;
+            warning.Message.Should().Contain(role.ToString()).And.Contain(readFails ? "lookup failed" : "not found");
+        }
     }
 
     #endregion
@@ -769,7 +832,7 @@ public class TieredImporterLaterPhaseTests
         var expected=scenario=="confirmed";
         Assert.False(queried);
         Assert.Equal(expected ? 0 : 1, result.RelationshipsSkipped);
-        Assert.True(attempted && unresolved==(scenario=="unknown"||scenario=="short") && immediate==expected && deferred==expected && link==expected,line);
+        Assert.True(attempted && unresolved==(scenario=="unknown"||scenario=="short") && immediate==(expected || omit) && deferred==expected && link==expected,line);
     }
 
     [Theory]

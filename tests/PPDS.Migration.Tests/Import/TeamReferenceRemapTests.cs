@@ -15,7 +15,10 @@ using Xunit;
 namespace PPDS.Migration.Tests.Import;
 
 /// <summary>
-/// Validated external teams remain team references. User fallbacks cannot change their type (#2038).
+/// A reference to a team is mapped like a reference to any other record: through the ID mapping
+/// when the team is imported in the same run, otherwise with the source ID. It never goes through
+/// the user mapping, never takes the default user or the importing user, and keeps the type team
+/// (#2038).
 /// </summary>
 [Trait("Category", "Unit")]
 public class TeamReferenceRemapTests
@@ -35,32 +38,12 @@ public class TeamReferenceRemapTests
     // Runs while a write is in flight: after its records are captured, before its result is returned.
     private Func<string, Task>? _whileSending;
 
-    private static readonly Guid VerifiedApprover = Guid.NewGuid();
-    private static readonly Guid ExternalTeamId = Guid.NewGuid();
     private static readonly Guid SalesTeamId = Guid.NewGuid();
     private static readonly Guid SupportTeamId = Guid.NewGuid();
     private static readonly Guid SourceUserId = Guid.NewGuid();
     private static readonly Guid TargetUserId = Guid.NewGuid();
     private static readonly Guid DefaultUserId = Guid.NewGuid();
     private static readonly Guid ImportingUserId = Guid.NewGuid();
-
-    // The synthetic destination has verified these two teams independently of import outcomes.
-    private sealed class VerifiedTeams : PPDS.Migration.Import.Handlers.IRecordFilter
-    {
-        public bool CanHandle(string entityLogicalName) => true;
-
-        public bool ShouldSkip(Entity record, ImportContext context)
-        {
-            context.AuthorizeExternalReference("systemuser", VerifiedApprover, VerifiedApprover);
-            context.VerifyExternalReference("systemuser", VerifiedApprover, VerifiedApprover);
-            foreach (var id in new[] { SalesTeamId, SupportTeamId, ExternalTeamId })
-            {
-                context.AuthorizeExternalReference("team", id, id);
-                context.VerifyExternalReference("team", id, id);
-            }
-            return false;
-        }
-    }
 
     public TeamReferenceRemapTests()
     {
@@ -77,7 +60,6 @@ public class TeamReferenceRemapTests
             new DeferredFieldProcessor(_connectionPool.Object, prober),
             new RelationshipProcessor(_connectionPool.Object),
             prober,
-            recordFilters: new[] { new VerifiedTeams() },
             migrationOptions: null,
             pluginStepManager: new Mock<IPluginStepManager>().Object,
             logger: null);
@@ -408,7 +390,7 @@ public class TeamReferenceRemapTests
         var referencesTeamNotInData = new Entity("account")
         {
             Id = Guid.NewGuid(),
-            ["ownerid"] = new EntityReference("team", ExternalTeamId) { Name = "Marketing" }
+            ["ownerid"] = new EntityReference("team", Guid.NewGuid()) { Name = "Marketing" }
         };
 
         var result = await _sut.ImportAsync(
@@ -422,10 +404,8 @@ public class TeamReferenceRemapTests
 
         var warning = result.Warnings.Should().ContainSingle(w => w.Code == TeamNotImportedCode).Subject;
         warning.Entity.Should().Be("account");
-        warning.Message.Should().StartWith("2 record(s) reference a team that this import does not write",
-            "the record referencing the failed team and the one referencing a team not in the data are counted");
-        warning.Message.Should().Contain("\"Support\" (new_reviewteamid; 1 record(s))",
-            "the team's write failed, so the import did not write it");
+        result.Errors.Should().Contain(e => e.RecordId == referencesWrittenAndFailed.Id && e.Message.Contains("new_reviewteamid"));
+        warning.Message.Should().StartWith("1 record(s) reference a team that this import does not write");
         warning.Message.Should().Contain("\"Marketing\" (ownerid; 1 record(s))",
             "a team not in the data is counted as before");
         warning.Message.Should().NotContain("\"Sales\"", "a team written in this run is not counted");
@@ -442,10 +422,10 @@ public class TeamReferenceRemapTests
         {
             Id = Guid.NewGuid(),
             ["ownerid"] = new EntityReference("team", SupportTeamId) { Name = "Support" },
-            ["new_reviewteamid"] = new EntityReference("team", Guid.NewGuid()) { Name = "Unverified" }
+            ["new_reviewteamid"] = new EntityReference("team", SupportTeamId) { Name = "Support" }
         };
 
-        var plan = Plan(new[] { "team" }, new[] { "account" });
+        var plan = Plan(new[] { "account" }, new[] { "team" });
         plan.DeferredFields = new Dictionary<string, IReadOnlyList<string>>
         {
             ["account"] = new[] { "new_reviewteamid" }
@@ -467,7 +447,7 @@ public class TeamReferenceRemapTests
                 e.Phase == MigrationPhase.ProcessingDeferredFields
                 && e.RecordId == account.Id
                 && e.Message.Contains("new_reviewteamid"),
-            "the deferred reference has neither a successful write nor external verification");
+            "the deferred lookup to the same team is unresolved by the same rule");
     }
 
     // #2069: the final outcome of the team's write decides, not the order. ',' separates the entities of a
@@ -495,6 +475,12 @@ public class TeamReferenceRemapTests
             }),
             Plan(tiers.Split('|').Select(t => t.Split(',')).ToArray()));
 
+        if (teamRejected && tiers == "team,account")
+        {
+            _sent.Select(s => s.Entity).Should().Equal("team");
+            result.Errors.Should().Contain(e => e.RecordId == account.Id && e.Message.Contains("ownerid"));
+            return;
+        }
         _sent.Select(s => s.Entity).Should().Equal(tiers.Split(',', '|'));
         ShouldBeTeam(SentRecord(account.Id), "ownerid", SalesTeamId);
         ShouldReportTeams(result, teamRejected
@@ -512,7 +498,7 @@ public class TeamReferenceRemapTests
 
         var referencesWrittenAndFailed = TeamOwnedAccount(); // ownerid Sales, new_reviewteamid Support
         var referencesWrittenOnly = SalesOwnedAccount();
-        var missingTeamId = ExternalTeamId;
+        var missingTeamId = Guid.NewGuid();
         var referencesFailedAndMissing = new Entity("account")
         {
             Id = Guid.NewGuid(),
@@ -590,7 +576,8 @@ public class TeamReferenceRemapTests
             Plan(new[] { "team" }, new[] { "account" }));
 
         _sent.Should().NotContain(s => s.Entity == "team");
-        ShouldReportTeams(result, "\"Sales\" (ownerid; 1 record(s))");
+        result.Errors.Should().Contain(e => e.EntityLogicalName == "account" && e.Message.Contains("ownerid"));
+        _sent.Should().NotContain(s => s.Entity == "account");
     }
 
     [Fact]
@@ -602,7 +589,7 @@ public class TeamReferenceRemapTests
         {
             Id = Guid.NewGuid(),
             ["ownerid"] = new EntityReference("team", SupportTeamId),
-            ["new_reviewteamid"] = new EntityReference("team", ExternalTeamId)
+            ["new_reviewteamid"] = new EntityReference("team", Guid.NewGuid())
         };
 
         var result = await ImportWithProgressAsync(
@@ -611,7 +598,7 @@ public class TeamReferenceRemapTests
                 ["team"] = new() { rejectedTeam },
                 ["account"] = new() { account }
             }),
-            Plan(new[] { "team" }, new[] { "account" }));
+            Plan(new[] { "account" }, new[] { "team" }));
 
         ShouldReportTeams(result, "2 teams with no name in the data (1 record(s))");
     }
@@ -624,7 +611,7 @@ public class TeamReferenceRemapTests
         var unnamed = new Entity("account")
         {
             Id = Guid.NewGuid(),
-            ["ownerid"] = new EntityReference("team", ExternalTeamId)
+            ["ownerid"] = new EntityReference("team", Guid.NewGuid())
         };
         var messages = new List<string>();
         var progress = new Mock<IProgressReporter>();
@@ -662,7 +649,7 @@ public class TeamReferenceRemapTests
     [Fact]
     public async Task StripOwnerFields_WithoutMapping_LeavesOtherTeamAndUserLookupsUnchanged()
     {
-        var approverId = VerifiedApprover;
+        var approverId = Guid.NewGuid();
         var record = TeamOwnedAccount();
         record["new_approverid"] = new EntityReference("systemuser", approverId);
 

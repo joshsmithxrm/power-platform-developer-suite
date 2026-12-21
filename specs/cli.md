@@ -343,6 +343,8 @@ Standard exit codes ([`ExitCodes.cs:6-46`](../src/PPDS.Cli/Infrastructure/Errors
 | 11 | `ConfirmationRequired` | Interactive confirmation needed but stdin is redirected; use `--force` |
 | 12 | `Incomplete` | `data import` and `data copy` require verification of unconfirmed writes before retry. For other commands, the check could not be completed; the result is unknown (neither match nor drift). Used by `plugins diff` (0 match, 1 drift, 12 incomplete), version 2.0 `plugins deploy` post-deploy verification, and schema-delete dependency checks, both for `--dry-run` and for a real delete that is refused (blocked is 10) |
 
+For `data import` and `data copy`, an immediate lookup outside the input data keeps its source ID unless a user mapping or fallback applies. If an input record was skipped or its write failed or was uncertain, a lookup to it fails the row. Use `--skip-unresolved-lookups` to omit an optional unresolved field with a warning. Deferred lookups require a confirmed write for the referenced record.
+
 ### Exception Mapping
 
 `ExceptionMapper` converts exceptions to exit codes:

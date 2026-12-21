@@ -108,9 +108,7 @@ namespace PPDS.Migration.Import
                     {
                         if (record.Contains(fieldName) && record[fieldName] is EntityReference er)
                         {
-                            // The row being updated must be written. Its target can instead be an
-                            // explicitly authorized external identity verified for this import.
-                            if (context.TryGetReferenceId(er.LogicalName, er.Id, out var mappedId))
+                            if (context.TryGetWrittenId(er.LogicalName, er.Id, out var mappedId))
                             {
                                 update[fieldName] = new EntityReference(er.LogicalName, mappedId);
                                 hasUpdates = true;

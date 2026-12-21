@@ -36,6 +36,22 @@ namespace PPDS.Migration.Import
             TargetFieldMetadata = targetFieldMetadata ?? throw new ArgumentNullException(nameof(targetFieldMetadata));
             Progress = progress ?? IProgressReporter.Silent;
             TrackedProgress = Progress;
+            foreach (var (table, rows) in Data.EntityData)
+            {
+                if (!_inputIds.TryGetValue(table, out var ids))
+                    _inputIds[table] = ids = new HashSet<Guid>();
+                foreach (var row in rows)
+                    ids.Add(row.Id);
+            }
+
+            foreach (var tier in Plan.Tiers)
+            {
+                foreach (var table in tier.Entities)
+                {
+                    if (Data.Schema.GetEntity(table)?.ImportMode != ImportMode.Skip)
+                        _pendingTables.TryAdd(table, 0);
+                }
+            }
         }
 
         /// <summary>
@@ -102,51 +118,17 @@ namespace PPDS.Migration.Import
             IdMappings.TryGetNewId(entityName, id, out newId)
             && (WrittenRecords == null || WrittenRecords.Contains(entityName, id));
 
-        // External authorization and independent verification belong to one target-bound import.
-        // Never persist the evidence on reusable options, or treat it as permission to mutate the source.
-        private readonly ConcurrentDictionary<(string Entity, Guid Source), Guid> _authorizedReferences = new();
-        private readonly ConcurrentDictionary<(string Entity, Guid Source), Guid> _verifiedReferences = new();
+        private readonly Dictionary<string, HashSet<Guid>> _inputIds = new(StringComparer.OrdinalIgnoreCase);
+        private readonly ConcurrentDictionary<string, byte> _pendingTables = new(StringComparer.OrdinalIgnoreCase);
 
-        internal void AuthorizeExternalReference(string entityName, Guid sourceId, Guid targetId) =>
-            RecordReference(_authorizedReferences, entityName, sourceId, targetId);
+        internal bool ContainsInputRecord(string table, Guid id) =>
+            _inputIds.TryGetValue(table, out var ids) && ids.Contains(id);
 
-        // The caller must independently verify the expected identity in the destination. Existence alone
-        // is insufficient. Missing evidence (including an unsuccessful verification) remains unresolved.
-        internal void VerifyExternalReference(string entityName, Guid sourceId, Guid targetId) =>
-            RecordReference(_verifiedReferences, entityName, sourceId, targetId);
+        internal bool IsPending(string table, Guid id) =>
+            _pendingTables.ContainsKey(table) && WrittenRecords?.IsExcluded(table, id) != true &&
+            WrittenRecords?.IsUnknown(table, id) != true;
 
-        private static void RecordReference(ConcurrentDictionary<(string Entity, Guid Source), Guid> evidence,
-            string entityName, Guid sourceId, Guid targetId)
-        {
-            ArgumentException.ThrowIfNullOrWhiteSpace(entityName);
-            if (sourceId == Guid.Empty || targetId == Guid.Empty)
-                throw new ArgumentException("Reference evidence requires nonempty source and target IDs.");
-            // Conflicting identities must never let an arbitrary first or last match win.
-            evidence.AddOrUpdate((entityName.ToLowerInvariant(), sourceId), targetId,
-                (_, previous) => previous == targetId ? previous : Guid.Empty);
-        }
-
-        internal bool TryGetReferenceId(string entityName, Guid id, out Guid newId)
-        {
-            if (TryGetWrittenId(entityName, id, out newId))
-                return true;
-
-            newId = Guid.Empty;
-            var key = (entityName.ToLowerInvariant(), id);
-            if (WrittenRecords?.IsUnknown(entityName, id) == true ||
-                WrittenRecords?.HasExcludedSibling(entityName, id) == true ||
-                !_authorizedReferences.TryGetValue(key, out var authorized) || authorized == Guid.Empty ||
-                !_verifiedReferences.TryGetValue(key, out var verified) || verified != authorized)
-                return false;
-
-            // Mapping intent cannot establish proof or silently override a different verified user.
-            if (key.Item1 == "systemuser" && Options.UserMappings is { } users &&
-                users.Mappings.TryGetValue(id, out var mapping) && mapping.TargetUserId != verified)
-                return false;
-
-            newId = verified;
-            return true;
-        }
+        internal void FinishTable(string table) => _pendingTables.TryRemove(table, out _);
 
         // Set by TieredImporter. Records which exceptions this import's observers threw and whether a file
         // rejection is settled. When null (a context built without the importer), phases report and invoke
