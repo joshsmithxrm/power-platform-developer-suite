@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using PPDS.Dataverse.Query.Planning;
+using PPDS.Dataverse.Query.Planning.Nodes;
 
 namespace PPDS.Dataverse.Query.Execution;
 
@@ -29,6 +30,7 @@ public sealed class PlanExecutor
         var stopwatch = Stopwatch.StartNew();
         var records = new List<IReadOnlyDictionary<string, QueryValue>>();
         IReadOnlyList<QueryColumn>? columns = null;
+        context.Statistics.TopContinuation = null; // the context may have run another plan
 
         await foreach (var row in planResult.RootNode.ExecuteAsync(context, cancellationToken))
         {
@@ -42,6 +44,16 @@ public sealed class PlanExecutor
             {
                 columns = InferColumnsFromRow(row);
             }
+        }
+
+        // The scan read as many rows as the query's top, but a client-side filter rejected some of them:
+        // the query is not complete, so report the continuation of the page that was read (#2112).
+        if (context.Statistics.TopContinuation is { } continuation
+            && records.Count < continuation.Top
+            && IsSingleScan(planResult.RootNode))
+        {
+            context.Statistics.LastMoreRecords = continuation.MoreRecords;
+            context.Statistics.LastPagingCookie = continuation.PagingCookie;
         }
 
         stopwatch.Stop();
@@ -84,6 +96,21 @@ public sealed class PlanExecutor
             yield return row;
         }
     }
+
+    /// <summary>
+    /// Whether the plan is one FetchXML scan under nodes that return each input row once, or reject it by a filter. Only
+    /// then do fewer rows than the top mean that a filter rejected some, and only then is the scan's continuation the
+    /// plan's: in a join, a UNION or an aggregation it belongs to one input.
+    /// </summary>
+    private static bool IsSingleScan(IQueryPlanNode node) => node switch
+    {
+        FetchXmlScanNode => true,
+        PrefetchScanNode prefetch => IsSingleScan(prefetch.Source),
+        ClientFilterNode filter => IsSingleScan(filter.Input),
+        ClientWindowNode window => IsSingleScan(window.Input),
+        ProjectNode project => IsSingleScan(project.Input),
+        _ => false
+    };
 
     private static List<QueryColumn> InferColumnsFromRow(QueryRow row)
     {

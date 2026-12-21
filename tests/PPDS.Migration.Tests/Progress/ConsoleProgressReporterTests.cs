@@ -95,6 +95,48 @@ public class ConsoleProgressReporterTests : IDisposable
     }
 
     [Fact]
+    public void Complete_CountsSkipTableRecordsAsSkipped_NotImported()
+    {
+        var reporter = new ConsoleProgressReporter { OperationName = "Import" };
+        var result = new MigrationResult
+        {
+            Success = false,
+            SourceRecordCount = 5,
+            SkippedRecordCount = 2,
+            SuccessCount = 1,
+            FailureCount = 2,
+            RecordsProcessed = 3,
+            Duration = TimeSpan.FromSeconds(2)
+        };
+
+        reporter.Complete(result);
+
+        var output = GetOutput();
+        output.Should().Contain("Source: 5 | Imported: 1 | Skipped (table marked skip): 2 | Failed: 2");
+    }
+
+    [Fact]
+    public void Complete_ShowsSourceComparison_WhenSkipTableRecordsWithoutFailures()
+    {
+        var reporter = new ConsoleProgressReporter { OperationName = "Import" };
+        var result = new MigrationResult
+        {
+            Success = true,
+            SourceRecordCount = 10,
+            SkippedRecordCount = 4,
+            SuccessCount = 6,
+            FailureCount = 0,
+            RecordsProcessed = 6,
+            Duration = TimeSpan.FromSeconds(2)
+        };
+
+        reporter.Complete(result);
+
+        var output = GetOutput();
+        output.Should().Contain("Source: 10 | Imported: 6 | Skipped (table marked skip): 4 | Failed: 0");
+    }
+
+    [Fact]
     public void Complete_OmitsSourceComparison_WhenSourceCountIsNull()
     {
         var reporter = new ConsoleProgressReporter { OperationName = "Import" };

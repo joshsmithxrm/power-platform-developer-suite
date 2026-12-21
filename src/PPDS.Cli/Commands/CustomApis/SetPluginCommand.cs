@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services;
 
@@ -15,10 +16,10 @@ public static class SetPluginCommand
 {
     public static Command Create()
     {
-        var uniqueNameOrIdArgument = new Argument<string>("unique-name-or-id")
+        var uniqueNameOrIdArgument = RecordIdValues.IdOrName(new Argument<string>("unique-name-or-id")
         {
             Description = "Custom API unique name or GUID"
-        };
+        });
 
         var pluginOption = new Option<string?>("--plugin")
         {

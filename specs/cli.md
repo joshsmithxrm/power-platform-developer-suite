@@ -9,7 +9,7 @@
 
 ## Overview
 
-The PPDS CLI provides a command-line interface for Power Platform development operations. Built on System.CommandLine, it offers 18 command groups for managing authentication, querying Dataverse, deploying plugins, and automating DevOps workflows. All commands delegate to Application Services for business logic, ensuring consistency with TUI and RPC interfaces.
+The PPDS CLI provides a command-line interface for Power Platform development operations. Built on System.CommandLine, it offers 18 command groups for managing authentication, querying Dataverse, deploying plugins, and automating DevOps workflows. All commands delegate to Application Services for business logic, ensuring consistency with the RPC interface.
 
 ### Goals
 
@@ -20,7 +20,6 @@ The PPDS CLI provides a command-line interface for Power Platform development op
 ### Non-Goals
 
 - Individual command documentation (self-documenting via `--help`)
-- TUI implementation details (covered in [tui.md](./tui.md))
 - Application Services internals (covered in [architecture.md](./architecture.md))
 
 ---
@@ -58,7 +57,7 @@ The PPDS CLI provides a command-line interface for Power Platform development op
 
 | Component | Responsibility |
 |-----------|----------------|
-| `Program.cs` | Entry point, command registration, TUI dispatch |
+| `Program.cs` | Entry point, command registration, default help |
 | Command Groups | Static factories creating related commands |
 | `GlobalOptions` | Shared options (verbosity, output format, correlation ID) |
 | `IOutputWriter` | Output formatting (text vs JSON) |
@@ -82,12 +81,13 @@ The PPDS CLI provides a command-line interface for Power Platform development op
 3. Commands return structured exit codes for automation
 4. Long operations must accept `CancellationToken` for Ctrl+C handling
 5. Commands must validate inputs before connecting to Dataverse
+6. The text table of `query sql`, `query fetch` and `query history execute` prints an id (a value that is a GUID) whole and shortens long values in other columns. A result with a single column prints every value whole. A long value does not widen the header, the separator or other rows. An id longer than 68 characters (the longest standard GUID text) is printed exactly as it is and makes only its own row wider. The layout does not depend on the terminal width, so a table can be wider than the terminal
 
 ### Entry Point
 
 The CLI entry point ([`Program.cs:39-95`](../src/PPDS.Cli/Program.cs#L39-L95)) handles three modes:
 
-1. **TUI Mode**: No arguments → launches Terminal.Gui interface
+1. **Help**: No arguments show root command help
 2. **Help Mode**: `--help`, `-h`, `--version` → skips version header
 3. **CLI Mode**: Arguments present → executes command with version header
 
@@ -586,7 +586,6 @@ public async Task ExitCode_IsAuthError_WhenProfileNotFound()
 - [architecture.md](./architecture.md) - Application Services that commands delegate to
 - [authentication.md](./authentication.md) - Profile management commands use these
 - [connection-pooling.md](./connection-pooling.md) - How commands connect to Dataverse
-- [tui.md](./tui.md) - TUI launched when no arguments provided
 - [mcp.md](./mcp.md) - MCP server shares Application Services with CLI
 
 ---

@@ -174,9 +174,17 @@ namespace PPDS.Migration.Import
             _logger?.LogInformation("Starting tiered import: {Tiers} tiers, {Records} records",
                 plan.TierCount, data.TotalRecordCount);
 
+            ReportResolveExternalLookupsNotSupported(options, progress, warnings);
+
             // Load and validate schema
             var targetFieldMetadata = await ValidateSchemaAndHandleMissingColumnsAsync(
                 data, options, progress, warnings, cancellationToken).ConfigureAwait(false);
+
+            if (options.UserMappings?.IdentityConflicts.Count > 0)
+            {
+                options = await IdentityConflictGuard.ResolveAsync(data, plan, options, targetFieldMetadata,
+                    _schemaValidator, _recordFilters, _connectionPool, cancellationToken).ConfigureAwait(false);
+            }
 
             // Create shared import context for phase processors
             var context = new ImportContext(data, plan, options, idMappings, targetFieldMetadata, progress)
@@ -197,10 +205,23 @@ namespace PPDS.Migration.Import
             try
             {
                 // Phase 1: Process tiers
-                var tierResult = await ProcessTiersAsync(
-                    context, entityResults, errors, warnings, cancellationToken).ConfigureAwait(false);
+                var teamReferences = new ConcurrentBag<TeamReferenceTally>();
+                TierProcessingResult tierResult;
+                try
+                {
+                    tierResult = await ProcessTiersAsync(
+                        context, entityResults, errors, warnings, teamReferences, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // The failure result carries the warning too.
+                    ReportUnwrittenTeamReferences(teamReferences, context, warnings);
+                    throw;
+                }
                 totalImported = tierResult.TotalImported;
                 var phase1Duration = stopwatch.Elapsed;
+
+                ReportUnwrittenTeamReferences(teamReferences, context, warnings);
 
                 // Phase 2: Process deferred fields
                 context.OutputManager?.LogProgress("Starting deferred fields phase");
@@ -283,7 +304,7 @@ namespace PPDS.Migration.Import
 
                 return BuildImportResult(
                     plan, entityResults, errors, warnings,
-                    totalImported, data.TotalRecordCount, deferredResult, relationshipResult,
+                    totalImported, data.TotalRecordCount, CountSkipTableRecords(data), deferredResult, relationshipResult,
                     stopwatch.Elapsed, phase1Duration, phase2Duration, phase4Duration,
                     options, progress);
             }
@@ -320,6 +341,39 @@ namespace PPDS.Migration.Import
                     await EnablePluginsAfterImportAsync(disabledPluginSteps, progress, warnings).ConfigureAwait(false);
                 }
             }
+        }
+
+        /// <summary>
+        /// <see cref="ImportOptions.ResolveExternalLookups"/> is accepted but has no effect. When it is set, say so
+        /// once per import instead of ignoring it silently. Filtering, mapping and deferral do not read it (#2060).
+        /// </summary>
+        private static void ReportResolveExternalLookupsNotSupported(
+            ImportOptions options,
+            IProgressReporter progress,
+            IWarningCollector warnings)
+        {
+            if (!options.ResolveExternalLookups)
+            {
+                return;
+            }
+
+            const string message =
+                "--resolve-lookups currently has no effect. Lookups to records outside the imported data are " +
+                "not resolved by name and are handled by the other import rules exactly as if this option " +
+                "were not set.";
+
+            warnings.AddWarning(new ImportWarning
+            {
+                Code = ImportWarningCodes.ResolveExternalLookupsNotSupported,
+                Message = message,
+                Impact = "Option ignored"
+            });
+
+            progress.Report(new ProgressEventArgs
+            {
+                Phase = MigrationPhase.Analyzing,
+                Message = $"Warning: {message}"
+            });
         }
 
         /// <summary>
@@ -399,8 +453,10 @@ namespace PPDS.Migration.Import
                 return Array.Empty<Guid>();
             }
 
+            // A table marked importMode="skip" is never written, so its plugin steps
+            // are left alone even when the schema sets disableplugins on it.
             var entitiesToDisablePlugins = data.Schema.Entities
-                .Where(e => e.DisablePlugins && e.ObjectTypeCode.HasValue)
+                .Where(e => e.DisablePlugins && e.ObjectTypeCode.HasValue && e.ImportMode != ImportMode.Skip)
                 .Select(e => e.ObjectTypeCode!.Value)
                 .ToList();
 
@@ -504,6 +560,7 @@ namespace PPDS.Migration.Import
             ConcurrentBag<EntityImportResult> entityResults,
             ConcurrentBag<MigrationError> errors,
             IWarningCollector warnings,
+            ConcurrentBag<TeamReferenceTally> teamReferences,
             CancellationToken cancellationToken)
         {
             var totalEntities = context.Data.EntityData.Count;
@@ -568,6 +625,7 @@ namespace PPDS.Migration.Import
                             context,
                             effectiveMode,
                             warnings,
+                            teamReferences,
                             ct).ConfigureAwait(false);
 
                         entityResults.Add(result);
@@ -625,6 +683,25 @@ namespace PPDS.Migration.Import
         }
 
         /// <summary>
+        /// Counts the source records of tables marked <c>importMode="skip"</c>, which the
+        /// entity phase never writes.
+        /// </summary>
+        private static int CountSkipTableRecords(MigrationData data)
+        {
+            var count = 0;
+            foreach (var entity in data.Schema.Entities)
+            {
+                if (entity.ImportMode == ImportMode.Skip
+                    && data.EntityData.TryGetValue(entity.LogicalName, out var records))
+                {
+                    count += records.Count;
+                }
+            }
+
+            return count;
+        }
+
+        /// <summary>
         /// Builds the successful import result.
         /// </summary>
         private ImportResult BuildImportResult(
@@ -634,6 +711,7 @@ namespace PPDS.Migration.Import
             IWarningCollector warnings,
             int totalImported,
             int sourceRecordCount,
+            int skippedRecordCount,
             PhaseResult deferredResult,
             PhaseResult relationshipResult,
             TimeSpan duration,
@@ -703,6 +781,7 @@ namespace PPDS.Migration.Import
                 RelationshipsFailed = relationshipResult.FailureCount > 0 ? relationshipResult.FailureCount : null,
                 UnresolvedLookupFailures = result.UnresolvedLookupFailures > 0 ? result.UnresolvedLookupFailures : null,
                 UnresolvedLookupsSkipped = result.UnresolvedLookupsSkipped > 0 ? result.UnresolvedLookupsSkipped : null,
+                SkippedRecordCount = skippedRecordCount > 0 ? skippedRecordCount : null,
                 PoolStatistics = _connectionPool.Statistics,
                 Duration = result.Duration,
                 Errors = errors.ToArray()
@@ -778,6 +857,7 @@ namespace PPDS.Migration.Import
             ImportContext context,
             ImportMode effectiveMode,
             IWarningCollector warnings,
+            ConcurrentBag<TeamReferenceTally> teamReferences,
             CancellationToken cancellationToken)
         {
             var entityStopwatch = Stopwatch.StartNew();
@@ -814,7 +894,7 @@ namespace PPDS.Migration.Import
             // Prepare records: apply handlers, remap lookups, null deferred fields, filter
             var preparedRecords = new List<Entity>();
             List<Guid?>? ownerMappingList = options.ImpersonateOwners ? new List<Guid?>() : null;
-            var teamsNotImported = new TeamReferenceTally();
+            var teamsNotImported = new TeamReferenceTally(entityName, tierNumber);
             foreach (var record in records)
             {
                 // Step 1: Apply record filters
@@ -913,7 +993,11 @@ namespace PPDS.Migration.Import
                 preparedRecords.Add(prepared);
             }
 
-            ReportTeamsNotImported(entityName, teamsNotImported, warnings, progress);
+            // Published before the write, so the references are still reported if the write throws.
+            if (!teamsNotImported.IsEmpty)
+            {
+                teamReferences.Add(teamsNotImported);
+            }
 
             // Convert to array for ExecuteWithOwnerGroupingAsync
             var ownerMapping = ownerMappingList?.ToArray();
@@ -1269,7 +1353,7 @@ namespace PPDS.Migration.Import
                 if (attr.Value is EntityReference er)
                 {
                     var mappedRef = RemapEntityReference(er, idMappings, options);
-                    if (IsTeamReference(er.LogicalName) && !idMappings.TryGetNewId(er.LogicalName, er.Id, out _))
+                    if (IsTeamReference(er.LogicalName))
                     {
                         teamsNotImported.Add(recordOrdinal, attr.Key, er);
                     }
@@ -1327,6 +1411,16 @@ namespace PPDS.Migration.Import
                     return new EntityReference(er.LogicalName, mappedUserId);
                 }
 
+                if (options.UserMappings.IdentityConflicts.TryGetValue(er.Id, out var acknowledged))
+                {
+                    if (!acknowledged || !options.AcknowledgedUserId.HasValue)
+                    {
+                        throw new InvalidOperationException($"Unresolved identity conflict for source user {er.Id}.");
+                    }
+
+                    return new EntityReference(EntityNames.SystemUser, options.AcknowledgedUserId.Value);
+                }
+
                 // No explicit mapping found - check for current user fallback
                 if (options.UserMappings.UseCurrentUserAsDefault && options.CurrentUserId.HasValue)
                 {
@@ -1359,9 +1453,28 @@ namespace PPDS.Migration.Import
         }
 
         /// <summary>
+        /// Reports the team references whose team was not written, one warning per entity, ordered by tier
+        /// and entity name. Call only after every entity write has ended: a team can be written in the same
+        /// tier as, or a later tier than, the records that reference it.
+        /// </summary>
+        private static void ReportUnwrittenTeamReferences(
+            IEnumerable<TeamReferenceTally> teamReferences,
+            ImportContext context,
+            IWarningCollector warnings)
+        {
+            foreach (var tally in teamReferences
+                .OrderBy(t => t.TierNumber)
+                .ThenBy(t => t.EntityName, StringComparer.Ordinal))
+            {
+                tally.RemoveWrittenTeams(context);
+                ReportTeamsNotImported(tally.EntityName, tally, warnings, context.Progress);
+            }
+        }
+
+        /// <summary>
         /// Lists, without ids, the teams an entity's records reference that this import does not write.
-        /// Raised before the write: such a reference is sent with the source team id, and if the target has
-        /// no team with that id, Dataverse rejects the record.
+        /// Such a reference is sent with the source team id, and if the target has no team with that id,
+        /// Dataverse rejects the record.
         /// </summary>
         private static void ReportTeamsNotImported(
             string entityName,
@@ -1374,6 +1487,7 @@ namespace PPDS.Migration.Import
                 return;
             }
 
+            var recordCount = tally.CountRecords();
             const int maxTeamsShown = 10;
             var named = tally.Teams.Where(t => !string.IsNullOrWhiteSpace(t.Name)).ToList();
             var unnamed = tally.Teams.Where(t => string.IsNullOrWhiteSpace(t.Name)).ToList();
@@ -1390,14 +1504,14 @@ namespace PPDS.Migration.Import
 
             if (unnamed.Count > 0)
             {
-                var unnamedRecords = unnamed.Sum(t => t.RecordCount);
+                var unnamedRecords = unnamed.SelectMany(t => t.Records).Distinct().Count();
                 parts.Add(unnamed.Count == 1
                     ? $"1 team with no name in the data ({unnamedRecords} record(s))"
                     : $"{unnamed.Count} teams with no name in the data ({unnamedRecords} record(s))");
             }
 
             var message =
-                $"{tally.RecordCount} record(s) reference a team that this import does not write: " +
+                $"{recordCount} record(s) reference a team that this import does not write: " +
                 $"{string.Join(", ", parts)}. A team is not resolved through the user mapping; the team " +
                 "reference is sent unchanged. If the target has no team with that id, Dataverse rejects the " +
                 "record and it fails; in a bulk write, the other records sent in the same batch can fail " +
@@ -1408,7 +1522,7 @@ namespace PPDS.Migration.Import
                 Code = ImportWarningCodes.TeamReferenceNotImported,
                 Entity = entityName,
                 Message = message,
-                Impact = $"{tally.RecordCount} record(s) fail if the team does not exist in the target"
+                Impact = $"{recordCount} record(s) fail if the team does not exist in the target"
             });
 
             progress.Report(new ProgressEventArgs
@@ -1419,23 +1533,45 @@ namespace PPDS.Migration.Import
         }
 
         /// <summary>
-        /// The team references of one entity's records that the import does not write, by team.
-        /// Used for one entity at a time, from one thread.
+        /// The non-deferred team references of one entity's records, by team. Filled by the one worker that
+        /// prepares the entity, and read only after all entity workers have ended.
         /// </summary>
         private sealed class TeamReferenceTally
         {
-            private readonly HashSet<int> _records = new();
             private readonly Dictionary<Guid, TeamEntry> _teams = new();
+
+            public TeamReferenceTally(string entityName, int tierNumber)
+            {
+                EntityName = entityName;
+                TierNumber = tierNumber;
+            }
+
+            public string EntityName { get; }
+
+            public int TierNumber { get; }
 
             public bool IsEmpty => _teams.Count == 0;
 
-            public int RecordCount => _records.Count;
-
             public IEnumerable<TeamEntry> Teams => _teams.Values;
+
+            // A team counts as written only by the rule the deferred lookups use: a team in the data
+            // whose write failed, or whose outcome is unknown, is not written.
+            public void RemoveWrittenTeams(ImportContext context)
+            {
+                var written = _teams.Keys
+                    .Where(id => context.TryGetWrittenId(EntityNames.Team, id, out _))
+                    .ToList();
+                foreach (var id in written)
+                {
+                    _teams.Remove(id);
+                }
+            }
+
+            // A record that references several of the teams counts once.
+            public int CountRecords() => _teams.Values.SelectMany(t => t.Records).Distinct().Count();
 
             public void Add(int recordOrdinal, string fieldName, EntityReference team)
             {
-                _records.Add(recordOrdinal);
                 if (!_teams.TryGetValue(team.Id, out var entry))
                 {
                     entry = new TeamEntry();

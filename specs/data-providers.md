@@ -13,7 +13,7 @@ Data providers connect virtual entities to external data sources. Each provider 
 
 ### Goals
 
-- **Full CRUD**: Register and manage data providers and data sources across all surfaces (CLI, TUI, Extension, MCP)
+- **Full CRUD**: Register and manage data providers and data sources across all surfaces (CLI, Extension, MCP)
 - **CUD plugin binding**: Expose Create, Update, and Delete plugin bindings — not hidden behind feature flags like PRT
 - **Transparency**: Show all fields and operations that Dataverse supports, no artificial gatekeeping
 
@@ -62,7 +62,6 @@ Data providers share the Plugins panel container defined in [plugins.md](./plugi
 | `DataProviderCommands` | CLI command group under `ppds data-providers` |
 | `DataSourceCommands` | CLI command group under `ppds data-sources` |
 | `PluginsPanel` | Shared Extension webview — renders data source/provider nodes alongside assemblies |
-| `PluginRegistrationScreen` | Shared TUI screen — renders data source/provider nodes in tree |
 
 ### Dependencies
 
@@ -372,45 +371,6 @@ Launched from the "New Data Source" option in the Data Source dropdown within th
 | Solution | Dropdown | Yes | Pre-filled from parent form |
 
 The logical name is computed as `{prefix}_{name}` where `prefix` comes from the solution's publisher prefix.
-
-#### TUI Surface
-
-Data sources appear as root-level nodes in the `PluginRegistrationScreen` tree, loaded alongside packages, standalone assemblies, service endpoints, and custom APIs.
-
-**Tree display:**
-
-```
-├─ Package A
-│  └─ Assembly A1
-│     └─ ...
-├─ Assembly B
-├─ 🌐 My Webhook
-│  └─ Step S1
-├─ 📨 myorg_ApproveInvoice
-│  └─ ...
-├─ 🗃️ Virtual Contacts
-│  └─ 🔌 Contact Provider
-│     ├─ Retrieve: RetrieveContactPlugin
-│     └─ RetrieveMultiple: RetrieveMultipleContactPlugin
-└─ 🗃️ External Products
-```
-
-**Interactions:**
-
-| Hotkey | Action |
-|--------|--------|
-| Enter | Show detail panel for selected data source or provider |
-| F5 | Refresh tree (reloads data sources alongside all other node types) |
-
-Read-only browsing — detail panel shows data source info and provider bindings. No creation or modification from TUI; use CLI or Extension.
-
-**Detail panel (Data Source selected):**
-
-Displays DisplayName, LogicalName, PluralName, Solution, IsManaged, provider count.
-
-**Detail panel (Data Provider selected):**
-
-Displays Name, DataSource, Solution, IsManaged, and all five plugin bindings (showing plugin type name or "Not configured" for each).
 
 #### MCP Surface
 
@@ -779,8 +739,6 @@ Response:
 | AC-21 | RPC: `dataProviders/register` creates provider with plugin bindings and returns ID | `DataProviderRpcTests.RegisterProvider_ReturnsId` | 🔲 |
 | AC-22 | RPC: `dataProviders/update` modifies plugin bindings | `DataProviderRpcTests.UpdateProvider_ModifiesBindings` | 🔲 |
 | AC-23 | RPC: `dataProviders/unregister` deletes provider | `DataProviderRpcTests.UnregisterProvider_Deletes` | 🔲 |
-| AC-24 | TUI: Data sources appear as root nodes alongside packages, assemblies, endpoints, and custom APIs | `PluginRegistrationScreenTests.TreeShowsDataSources` | 🔲 |
-| AC-25 | TUI: Selecting data provider node shows detail panel with all five plugin bindings | `PluginRegistrationScreenTests.DataProviderDetail_ShowsAllBindings` | 🔲 |
 | AC-26 | MCP: `dataProviders_list` returns all data sources with providers (read-only) | `McpDataProviderTests.List_ReturnsAll` | 🔲 |
 | AC-27 | No managed component gatekeeping — all operations available on managed data providers and data sources | `DataProviderServiceTests.ManagedComponents_OperationsNotBlocked` | 🔲 |
 

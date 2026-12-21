@@ -13,7 +13,7 @@ namespace PPDS.Cli.Commands.Logs;
 /// <c>ppds logs dump</c> — bundles everything a user needs for a bug report into a
 /// timestamped zip file in the current directory. Captures:
 /// <list type="bullet">
-///   <item>all <c>*.log</c> files under <c>~/.ppds/</c> (TUI debug + stderr captures)</item>
+///   <item>all <c>*.log</c> files under <c>~/.ppds/</c> (debug logs and stderr captures)</item>
 ///   <item>environment info (<c>ppds --version</c>, <c>dotnet --info</c>, OS description)</item>
 ///   <item>redacted <c>PPDS_*</c> environment variables</item>
 /// </list>

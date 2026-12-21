@@ -83,8 +83,7 @@ namespace PPDS.Migration.Import
                     // gets no deferred update: it does not exist to be updated. A record whose write
                     // outcome could not be matched to its records may or may not exist, so it gets no
                     // update either, and each deferred lookup it carries is listed as left unset.
-                    if (!context.IdMappings.TryGetNewId(entityName, record.Id, out var newId)
-                        || (context.WrittenRecords != null && !context.WrittenRecords.Contains(entityName, record.Id)))
+                    if (!context.TryGetWrittenId(entityName, record.Id, out var newId))
                     {
                         if (context.WrittenRecords != null && context.WrittenRecords.IsUnknown(entityName, record.Id))
                         {
@@ -104,8 +103,7 @@ namespace PPDS.Migration.Import
                         {
                             // Resolved only if the referenced record was written by this import's entity
                             // phase: not filtered out, and its write did not fail.
-                            if (context.IdMappings.TryGetNewId(er.LogicalName, er.Id, out var mappedId)
-                                && (context.WrittenRecords == null || context.WrittenRecords.Contains(er.LogicalName, er.Id)))
+                            if (context.TryGetWrittenId(er.LogicalName, er.Id, out var mappedId))
                             {
                                 update[fieldName] = new EntityReference(er.LogicalName, mappedId);
                                 hasUpdates = true;

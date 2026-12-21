@@ -32,6 +32,7 @@ public sealed class MetadataUpdateColumnTool : McpToolBase
     /// <param name="description">The updated description.</param>
     /// <param name="requiredLevel">The updated requirement level: 'None', 'Recommended', or 'Required'.</param>
     /// <param name="dryRun">If true, validates the request without persisting changes.</param>
+    /// <param name="confirmEnvironment">URL of the session's environment, acknowledging a protected target (#1720).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Result indicating success.</returns>
     [McpServerTool(Name = "ppds_metadata_update_column")]
@@ -44,6 +45,7 @@ public sealed class MetadataUpdateColumnTool : McpToolBase
         [Description("Updated description (optional; in the organization's base language).")] string? description = null,
         [Description("Updated requirement level: 'None', 'Recommended', or 'Required' (optional).")] string? requiredLevel = null,
         [Description("If true, validates without persisting changes.")] bool dryRun = false,
+        [Description(ConfirmEnvironmentDescription)] string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         try
@@ -55,6 +57,8 @@ public sealed class MetadataUpdateColumnTool : McpToolBase
                 (nameof(solution), solution),
                 (nameof(entityName), entityName),
                 (nameof(columnName), columnName)).ConfigureAwait(false);
+
+            await ConfirmEnvironmentAsync(serviceProvider, "ppds_metadata_update_column", confirmEnvironment, dryRun, cancellationToken).ConfigureAwait(false);
 
             var service = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 

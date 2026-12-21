@@ -48,6 +48,9 @@ public static class ExceptionMapper
             DataverseAuthenticationException => ExitCodes.AuthError,
             AuthenticationException => ExitCodes.AuthError,
 
+            // The profiles lock is a local lock held by another PPDS command, not a connection (#1828)
+            PPDS.Auth.Profiles.ProfileStoreLockException => ExitCodes.Failure,
+
             // Connection errors
             DataverseConnectionException => ExitCodes.ConnectionError,
             ServiceProtectionException => ExitCodes.ConnectionError,
@@ -60,6 +63,8 @@ public static class ExceptionMapper
 
             // Validation/argument errors
             PPDS.Auth.Profiles.EnvironmentConfigFileException => ExitCodes.InvalidArguments,
+            PPDS.Auth.Profiles.ProfilesFileException => ExitCodes.InvalidArguments,
+            PPDS.Auth.Profiles.ProfileConflictException => ExitCodes.Failure,
             ArgumentException => ExitCodes.InvalidArguments,
             ConfigurationException => ExitCodes.InvalidArguments,
 
@@ -135,6 +140,11 @@ public static class ExceptionMapper
             // The environments file holds a value PPDS cannot read (#1829)
             PPDS.Auth.Profiles.EnvironmentConfigFileException fileEx =>
                 (fileEx.ErrorCode, fileEx.Field),
+
+            // The profiles file cannot be read (#2001), or a change was refused because another process changed the
+            // profile meanwhile (#1828); nothing was written in either case
+            PPDS.Auth.Profiles.ProfileStoreException profilesEx =>
+                (profilesEx.ErrorCode, null),
 
             // Configuration exceptions
             ConfigurationException configEx =>

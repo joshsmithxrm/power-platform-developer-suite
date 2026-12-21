@@ -3,13 +3,13 @@
 **Status:** Draft
 **Last Updated:** 2026-11-17
 **Code:** [src/PPDS.Extension/src/panels/QueryPanel.ts](../src/PPDS.Extension/src/panels/QueryPanel.ts), [src/PPDS.Extension/src/utils/dmlSafety.ts](../src/PPDS.Extension/src/utils/dmlSafety.ts), [src/PPDS.Extension/src/notebooks/](../src/PPDS.Extension/src/notebooks/), [src/PPDS.Cli/Commands/Serve/Handlers/](../src/PPDS.Cli/Commands/Serve/Handlers/)
-**Surfaces:** Extension, TUI, MCP
+**Surfaces:** Extension, MCP
 
 ---
 
 ## Overview
 
-The Data Explorer provides interactive query execution and result browsing across all PPDS surfaces (VS Code webview, TUI, MCP). This spec covers the VS Code panel enhancements including Monaco editor integration and rectangular selection/copy UX.
+The Data Explorer provides interactive query execution and result browsing across all PPDS surfaces (VS Code webview and MCP). This spec covers the VS Code panel enhancements including Monaco editor integration and rectangular selection/copy UX.
 
 The VS Code panel (`QueryPanel.ts`) hosts a webview that currently uses a raw `<textarea>` for query input and a basic cell-toggle model for result selection. This spec replaces both with production-quality implementations: an embedded Monaco Editor with SQL/FetchXML IntelliSense, and an anchor+focus rectangular selection system with smart copy behavior matching the TUI.
 
@@ -509,7 +509,12 @@ The daemon returns an opaque `profileIdentity` in `auth/who`, derived from
 non-secret authentication identity and profile creation fields, excluding mutable
 name/index. Notebook SQL, FetchXML, completion, and explain requests send it.
 Identity lookup must match exactly one profile; failure never falls back to a
-name/index. Pool creation uses the captured profile snapshot directly. Older
+name/index. The daemon reads the profiles file on every load (#1828), so a
+sign-in may have recorded a HomeAccountId since the identity was taken. An
+identity taken while the profile had none still matches only if the recorded id
+begins with the profile's own ObjectId and a dot; another account's id, an id on
+a profile without an ObjectId, and every other identity change are refused
+(start a new run). An identity taken with a HomeAccountId matches only that id. Pool creation uses the captured profile snapshot directly. Older
 clients can omit the field; notebooks require a daemon that supplies it.
 
 Native host coverage uses the production controller and serializer with deterministic
@@ -597,8 +602,9 @@ lines and characters and exactly how many characters on how many lines are hidde
 start, the hidden part, the shown end and the line breaks between them add up to the total.
 Control, zero-width, bidirectional formatting and line/paragraph separator characters in the statement and in
 environment, profile and target names are shown as `<U+XXXX>`, and the modal says when that
-happened; the text sent is still the captured text. Names are never placed in a message that
-renders Markdown links.
+happened; the text sent is still the captured text. The confirmation never places names in a message
+that renders Markdown links; the notification for a closed notebook, which VS Code does scan for
+links, breaks link syntax as described under **Notebook runs**.
 
 **Outcomes.** Escape, close, Cancel, a cancelled or dismissed review step, or an abort run
 nothing. A dialog that cannot be shown or a full statement that cannot be opened is reported as
@@ -671,7 +677,31 @@ failure marking one cell never touches another cell's output. Interrupting or cl
 notebook ends the whole run instead: nothing further is sent, and the remaining cells are left
 as they were, not marked. VS Code does not fire a cell's own cancellation token when the
 controller has an interrupt handler, so in practice a notebook-level interrupt is the cancel
-path. A cell that fails before the daemon classifies it (parse, connection or authentication
+path. Closing the notebook while its confirmed request waits for the daemon cancels the request as
+an interrupt does, but the cell is gone: when the daemon answers, a notification names the
+notebook and the environment (name and URL) and says what happened to the statement, by the same
+rules as an unshown Data Explorer answer (completed with the affected count, ran with failures
+with counts and reason, or did not succeed) or, for an error, by the cancel rules above (cancelled
+after it was submitted, so records may have changed, or rejected before execution). The same text
+is written to the PPDS log. Notebook, environment and target names are shown with hidden characters as
+`<U+XXXX>`, as in the confirmation. VS Code turns `[text](target)` in a notification into a link, even
+with backslashes, so every `](` in the finished message, daemon text included, is shown as
+`]<U+0028>`; a literal `<U+` in a name or in daemon text is shown as `<U+003C>U+`, so the form always
+stands for a replaced character. The message names the bound connection the statement was sent on and,
+separately, the possible write targets (label and URL) from the `dmlTargets` of the confirmation
+request the user confirmed; it does not say that each was written. Without that field it says the
+daemon did not report which environments the statement could write to, and when the field could not be
+read it says so; no target is inferred. User information, query and fragment of a reported URL are left
+out. The shutdown log lines below follow the same rules. A cell whose request was not confirmed, or whose confirmation
+was still open, ends silently on close and sends nothing confirmed. When the extension shuts
+down, no notification is shown, because one cannot be relied on then. The PPDS log stays open until
+each waiting confirmed request has settled, so an answer that reaches the extension before the process
+ends is logged; the log is then closed once. On deactivation the PPDS log records each confirmed request still
+waiting. The daemon client then stops the daemon, so the write stops wherever it was and records
+may have changed. The PPDS log stays available after the "still waiting" lines so that outcomes can
+be recorded before it closes, including the local error that ends a request when the daemon is
+stopped. A definitive answer from the daemon is not guaranteed. A cell that fails before the daemon classifies it (parse, connection or
+authentication
 error on the first, unconfirmed request) is treated like any other failing cell: the run
 continues, and later DML cells still ask for their own confirmation. Queued separate runs are
 unaffected and prompt for their own DML.
@@ -728,6 +758,7 @@ the cancel is not appended, the rows already loaded are shown again and Load Mor
 | AC-DML-13 | Hidden characters (including U+2028/U+2029) in the statement, environment names and target labels are shown as `<U+XXXX>` with a note; the captured text is sent unchanged. | `DataverseNotebookController.test.ts`: `shows control and bidirectional characters visibly but sends the captured text unchanged`; `dmlSafety.test.ts`: `makes control and bidirectional characters visible and keeps line breaks`; `queryPanelDmlSafety.test.ts`: `shows reported write targets and makes hidden characters in names visible`; `DataverseNotebookController.test.ts`: `marks a target with no type as protected and a target with no URL as another environment` | ✅ |
 | AC-DML-15 | A late Data Explorer answer (after a newer execution, an environment or profile change, or panel close) never posts its result or updates panel state, is not retried or confirmed, and Load More pages are guarded the same way; the late answer of a confirmed request still states what happened to the statement and names the environment it was sent to. | `queryPanelLateAnswer.test.ts`: every case; `dmlSafety.test.ts`: `states the outcome of a confirmed result that is not shown: affected rows, failed rows, or no success` | ✅ |
 | AC-DML-16 | After an environment or profile change, Load More and Export send nothing for the previous result and rows of two targets never share one grid; the export title and completion message name the result's environment; Cancel during Load More cancels the page request, says so at once and does not append a late page. | `queryPanelLateAnswer.test.ts`: `Data Explorer: Load More and Export after the panel switched environment or profile` (every case), `Data Explorer: Cancel during Load More` (every case) | ✅ |
+| AC-DML-17 | Closing a notebook while its confirmed request waits still cancels it, and the daemon's answer is reported in a notification naming the notebook and the environment, with hidden characters shown as `<U+XXXX>`: completed with the affected count, ran with failures, did not succeed, cancelled after it was submitted, or rejected before execution. The notification and every log line name the bound connection and, separately, the possible write targets reported with the confirmed confirmation request (labels and URLs), without saying each was written; credentials, query and fragment are left out of every URL and URL-like label in them, the bound connection's label included, and a label or URL from which they cannot be separated is not shown; when none were reported or they could not be read, they say so and infer none. A daemon message, failure reason or error code that may contain a URL or URL-like label with credentials, a query or a fragment is left out whole and a fixed note says so; the outcome, the counts and a harmless code stay. No text in them, daemon text included, can render as a link. Each message is one line: line breaks and hidden characters in names and daemon text, also at their start and end, are shown as `<U+XXXX>`, and a literal `<U+` stays distinguishable. When the daemon has answered and writing that answer to the cell fails after the notebook closed, the daemon's answer is reported once, not the display error. An unconfirmed request, or a confirmation still open, ends silently on close. On extension shutdown, deactivation at once writes a PPDS log line for each confirmed request still waiting, and the PPDS log stays open until each of them has settled, so an answer that reaches the extension before the process ends is logged too; the log is then closed exactly once. An answer still being written to its cell at that moment is logged at once as the known answer, never as still waiting, and that write is not waited for. No notification is shown from the start of shutdown, even if the notebook closes at the same moment, because one cannot be relied on then. Shutdown still cancels the request and stops the daemon without waiting for the statement, so the log may only say that records may have changed. | `DataverseNotebookController.test.ts`: `reports a confirmed request that %s in a notification naming the notebook and the environment`, `shows hidden characters in the notebook and environment names as <U+XXXX>, in the notification and the log`, `ends silently when the notebook is closed while the unconfirmed request is held`, `ends silently when the notebook is closed while the confirmation modal is open`, `writes the answer (%s) to the PPDS log, without a notification, when the extension shuts down`, `shows hidden characters in names as <U+XXXX> in both log lines when the extension shuts down`, `logs the answer once, without a notification, when the notebook closes after shutdown has started`, `logs nothing at shutdown once the confirmed request has been answered`, `shows no link for link text in notebook, environment, target or daemon text (%s)`, `shows no link assembled from the notebook and environment names, and marks a literal <U+XXXX> (%s)`, `names the bound connection and the confirmed possible write targets when the statement %s (%s)`, `infers no write target when the confirmation request carried %s target list (%s)`, `leaves credentials, query, fragment and profile out of the reported write targets (%s)`, `keeps the whole message on one visible line when %s has line breaks, hidden characters and a literal <U+XXXX> (%s)`, `separates the parts of an ordinary answer with spaces, not line breaks or <U+XXXX> (%s)`, `leaves credentials, query and fragment out of a URL-valued environment label, both times it is named, and out of target labels and URLs (%s, %s)`, `hides an environment or target label whose secrets cannot be separated from the rest: %j`, `shows the ordinary environment and target label %j unchanged`, `omits daemon text that echoes URL-valued labels, and keeps the outcome, code and counts, for %s (%s)`, `omits daemon text with the embedded and repeated URL-like label %j when no target list is known`, `keeps harmless daemon text: %j`, `omits a URL with credentials echoed in %s`, `shows control characters at the start and end of names, URLs and %s as <U+XXXX>`, `keeps trimming names in the confirmation and daemon text in an open cell (%s)`, `while the known answer is being written to the cell` (every case); `smokeTest.test.ts`: `logs a known answer and closes the PPDS log once without waiting for a cell write that later %s`, `passes the PPDS log to the notebook controller and logs waiting confirmed requests on deactivate (#2026)`, `keeps the PPDS log open through subscription disposal until %s is logged, then closes it once`, `logs the answer without a notification when the notebook closes %s deactivation`, `closes the PPDS log once, after the subscriptions, when no confirmed request waits`, `closes the PPDS log once when activation failed before the notebook controller existed` | ✅ |
 
 ### Monaco Editor Integration
 
@@ -896,8 +927,6 @@ Selection & Copy edge cases:
 
 ## Related Specs
 
-- TUI completion: `src/PPDS.Cli/Tui/Views/SyntaxHighlightedTextView.cs`
-- TUI copy implementation: `src/PPDS.Cli/Tui/Helpers/TableCopyHelper.cs`
 - Daemon endpoint: `query/complete` in `RpcMethodHandler.cs`
 - Extension client: `daemonClient.queryComplete()` in `daemonClient.ts`
 - [rpc-contracts.md](./rpc-contracts.md) — Contract tests covering `query/validate` shape

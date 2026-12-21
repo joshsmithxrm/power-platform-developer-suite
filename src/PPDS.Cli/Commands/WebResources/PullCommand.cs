@@ -14,6 +14,9 @@ namespace PPDS.Cli.Commands.WebResources;
 /// </summary>
 public static class PullCommand
 {
+    // The real parser can use an isolated service provider in offline command tests.
+    internal static readonly AsyncLocal<Func<CancellationToken, Task<ServiceProvider>>?> ConnectOverride = new();
+
     public static Command Create()
     {
         var folderArgument = new Argument<string>("folder")
@@ -108,13 +111,15 @@ public static class PullCommand
 
         try
         {
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
-                profile,
-                environment,
-                globalOptions.Verbose,
-                globalOptions.Debug,
-                ProfileServiceFactory.DefaultDeviceCodeCallback,
-                cancellationToken);
+            await using var serviceProvider = ConnectOverride.Value is { } connect
+                ? await connect(cancellationToken)
+                : await ProfileServiceFactory.CreateFromProfilesAsync(
+                    profile,
+                    environment,
+                    globalOptions.Verbose,
+                    globalOptions.Debug,
+                    ProfileServiceFactory.DefaultDeviceCodeCallback,
+                    cancellationToken);
 
             var connectionInfo = serviceProvider.GetRequiredService<ResolvedConnectionInfo>();
 
@@ -127,6 +132,9 @@ public static class PullCommand
             Guid? solutionId = null;
             if (solution != null)
             {
+                // Resolving a solution is the first remote read on this path. The sync service
+                // checks the folder again before listing resources and writing files.
+                await WebResourceSyncService.ReadPullTrackingAsync(folder, connectionInfo.EnvironmentUrl, cancellationToken);
                 var solutionService = serviceProvider.GetRequiredService<ISolutionService>();
                 var solutionInfo = await solutionService.GetAsync(solution, cancellationToken);
                 if (solutionInfo == null)

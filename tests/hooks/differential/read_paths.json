@@ -5,7 +5,7 @@
   "(none calls a Dataverse write). It is frozen on purpose: a later change to the hook's table must not silently change the oracle.",
   "Every path not listed here is a write. Conditional paths are decided in _truth.py from parsed values: plugins deploy (--dry-run bound true),",
   "query sql (statement kinds of the product's SQL parser), env config / env type (only --list / --show), version (write with --update),",
-  "and the bare start (TUI, a write).",
+  "and the bare start (legacy clients can write).",
   "Added by hand: 'logs' (a group with its own action; review B: alone it only tails the local log file)."
  ],
  "read": [

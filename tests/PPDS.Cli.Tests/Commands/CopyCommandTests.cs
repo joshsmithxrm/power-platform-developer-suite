@@ -1,6 +1,9 @@
 using System.CommandLine;
 using System.CommandLine.Parsing;
+using Moq;
 using PPDS.Cli.Commands.Data;
+using PPDS.Migration.Export;
+using PPDS.Migration.Progress;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Commands;
@@ -30,6 +33,53 @@ public class CopyCommandTests : IDisposable
             File.Delete(_tempSchemaFile);
         if (File.Exists(_tempUserMappingFile))
             File.Delete(_tempUserMappingFile);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FailedExport_StopsBeforeImportPhaseEvenWithPartialRecords(bool cancelled)
+    {
+        using var stop = new CancellationTokenSource();
+        if (cancelled) stop.Cancel();
+        var reporter = new Mock<IProgressReporter>(MockBehavior.Strict);
+        var result = new ExportResult { Success = false, RecordsExported = 1 };
+
+        Assert.False(CopyCommand.PrepareImportPhase(result, reporter.Object, stop.Token));
+        reporter.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SuccessfulExport_CancellationBeforeTargetResolutionStopsCopy(bool cancelDuringReset)
+    {
+        using var stop = new CancellationTokenSource();
+        var reporter = new Mock<IProgressReporter>();
+        reporter.SetupProperty(p => p.OperationName, "Export");
+        if (cancelDuringReset)
+            reporter.Setup(p => p.Reset()).Callback(() => stop.Cancel());
+        else
+            stop.Cancel();
+        var result = new ExportResult { Success = true, OutputPath = "copy.zip" };
+
+        var cancelled = Assert.Throws<OperationCanceledException>(() =>
+            CopyCommand.PrepareImportPhase(result, reporter.Object, stop.Token));
+        Assert.Equal(stop.Token, cancelled.CancellationToken);
+        reporter.Verify(p => p.Reset(), cancelDuringReset ? Times.Once() : Times.Never());
+        if (!cancelDuringReset) Assert.Equal("Export", reporter.Object.OperationName);
+    }
+
+    [Fact]
+    public void SuccessfulExport_TransitionsToCopyOnce()
+    {
+        var reporter = new Mock<IProgressReporter>();
+        reporter.SetupProperty(p => p.OperationName, "Export");
+        var result = new ExportResult { Success = true, OutputPath = "copy.zip" };
+
+        Assert.True(CopyCommand.PrepareImportPhase(result, reporter.Object, CancellationToken.None));
+        reporter.Verify(p => p.Reset(), Times.Once());
+        Assert.Equal("Copy", reporter.Object.OperationName);
     }
 
     #region Command Structure Tests

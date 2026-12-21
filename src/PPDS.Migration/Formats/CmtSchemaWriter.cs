@@ -84,6 +84,29 @@ namespace PPDS.Migration.Formats
             _logger?.LogInformation("Wrote schema with {Count} entities", schema.Entities.Count);
         }
 
+        /// <summary>
+        /// Maps a per-table import mode to its schema <c>importMode</c> attribute value.
+        /// Returns null when the attribute should not be written.
+        /// </summary>
+        /// <param name="importMode">The per-table import mode, or null when none is set.</param>
+        /// <returns>The attribute value, or null to omit the attribute.</returns>
+        internal static string? ToImportModeAttributeValue(ImportMode? importMode)
+        {
+            if (!importMode.HasValue)
+            {
+                return null;
+            }
+
+            return importMode.Value switch
+            {
+                ImportMode.Create => "create",
+                ImportMode.Update => "update",
+                ImportMode.Upsert => "upsert",
+                ImportMode.Skip => "skip",
+                _ => null
+            };
+        }
+
         private static async Task WriteEntityAsync(XmlWriter writer, EntitySchema entity)
         {
             await writer.WriteStartElementAsync(null, "entity", null).ConfigureAwait(false);
@@ -95,20 +118,10 @@ namespace PPDS.Migration.Formats
             await writer.WriteAttributeStringAsync(null, "disableplugins", null, entity.DisablePlugins.ToString().ToLowerInvariant()).ConfigureAwait(false);
 
             // Write importMode if set
-            if (entity.ImportMode.HasValue)
+            var importModeStr = ToImportModeAttributeValue(entity.ImportMode);
+            if (importModeStr != null)
             {
-                var importModeStr = entity.ImportMode.Value switch
-                {
-                    ImportMode.Create => "create",
-                    ImportMode.Update => "update",
-                    ImportMode.Upsert => "upsert",
-                    ImportMode.Skip => "skip",
-                    _ => null
-                };
-                if (importModeStr != null)
-                {
-                    await writer.WriteAttributeStringAsync(null, "importMode", null, importModeStr).ConfigureAwait(false);
-                }
+                await writer.WriteAttributeStringAsync(null, "importMode", null, importModeStr).ConfigureAwait(false);
             }
 
             // Write fields

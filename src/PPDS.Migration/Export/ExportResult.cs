@@ -35,12 +35,17 @@ namespace PPDS.Migration.Export
         public IReadOnlyList<EntityExportResult> EntityResults { get; set; } = Array.Empty<EntityExportResult>();
 
         /// <summary>
-        /// Gets or sets the output file path.
+        /// Gets or sets the output file path; <see langword="null"/> when no file was written.
         /// </summary>
+        /// <remarks>
+        /// A failed export (<see cref="Success"/> is <see langword="false"/>) writes no file and leaves a file already
+        /// at the output path unchanged.
+        /// </remarks>
         public string? OutputPath { get; set; }
 
         /// <summary>
-        /// Gets or sets any errors that occurred.
+        /// Gets or sets any errors that occurred. An error for a table that could not be read names the table in
+        /// <see cref="MigrationError.EntityLogicalName"/>.
         /// </summary>
         public IReadOnlyList<MigrationError> Errors { get; set; } = Array.Empty<MigrationError>();
 
