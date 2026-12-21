@@ -65,7 +65,10 @@ namespace PPDS.Migration.Progress
                 ExecutionContext = executionContext,
                 Summary = new ImportErrorSummary
                 {
-                    TotalRecords = result.RecordsImported + result.RecordsUpdated + errors.Count,
+                    // A sibling may have started a write when another entity stopped the tier.
+                    // Count that attempt without inventing a success or a retryable failure.
+                    TotalRecords = Math.Max(result.EntityResults?.Sum(entity => entity.RecordCount) ?? 0,
+                        result.RecordsImported + result.RecordsUpdated + errors.Count),
                     SuccessCount = result.RecordsImported + result.RecordsUpdated,
                     FailureCount = errors.Count,
                     Duration = result.Duration,

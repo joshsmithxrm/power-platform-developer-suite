@@ -509,6 +509,208 @@ public class ImportErrorPatternTests : IDisposable
         summaryPatterns.Should().NotContainKey("MISSING_RECORD");
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task FailFast_OnlyCountsAttemptedRowsAndConfirmedSuccessesInAllOutputs(bool fallback, bool timeout)
+    {
+        var records = Records(3);
+        var missingId = records[1].Id;
+        var fake = new FakeBulkDataverse
+        {
+            OtherRequests = _ => new UpdateResponse(),
+            BeforeAnswer = (request, _) => request switch
+            {
+                UpdateMultipleRequest => throw NotFoundFault("UpdateMultiple is not enabled on the entity contact"),
+                UpdateRequest update when update.Target.Id == missingId && timeout => throw new TaskCanceledException("Timed out"),
+                UpdateRequest update when update.Target.Id == missingId => throw NotFoundFault($"contact With Id = {missingId} Does Not Exist"),
+                _ => Task.CompletedTask
+            }
+        };
+
+        var (result, lines, _, _) = await ImportAsync(
+            fake, records, ImportMode.Update, useBulkApis: fallback, continueOnError: false);
+
+        fake.Requests.OfType<UpdateRequest>().Select(r => r.Target.Id).Should().Equal(records[0].Id, missingId);
+        fake.Requests.OfType<UpdateMultipleRequest>().Should().HaveCount(fallback ? 1 : 0);
+        result.Success.Should().BeFalse();
+        result.SourceRecordCount.Should().Be(3);
+        result.RecordsImported.Should().Be(1);
+        result.Errors.Should().ContainSingle().Which.RecordId.Should().Be(missingId);
+        lines.Should().ContainSingle();
+        var row = result.EntityResults.Should().ContainSingle().Which;
+        row.RecordCount.Should().Be(2);
+        row.SuccessCount.Should().Be(1);
+        row.FailureCount.Should().Be(1);
+        row.Success.Should().BeFalse();
+        row.Errors.Should().ContainSingle().Which.Should().BeSameAs(result.Errors.Single());
+
+        using var summary = JsonDocument.Parse(File.ReadAllText(Path.Combine(_tempDir, "import.summary.json")));
+        summary.RootElement.GetProperty("sourceRecordCount").GetInt32().Should().Be(3);
+        summary.RootElement.GetProperty("recordsImported").GetInt32().Should().Be(1);
+        summary.RootElement.GetProperty("recordsFailed").GetInt32().Should().Be(1);
+        var entity = summary.RootElement.GetProperty("entities").EnumerateArray().Single();
+        entity.GetProperty("recordCount").GetInt32().Should().Be(2);
+        entity.GetProperty("successCount").GetInt32().Should().Be(1);
+        entity.GetProperty("failureCount").GetInt32().Should().Be(1);
+
+        using var report = JsonDocument.Parse(File.ReadAllText(Path.Combine(_tempDir, "report.json")));
+        var totals = report.RootElement.GetProperty("summary");
+        totals.GetProperty("totalRecords").GetInt32().Should().Be(2);
+        totals.GetProperty("successCount").GetInt32().Should().Be(1);
+        totals.GetProperty("failureCount").GetInt32().Should().Be(1);
+        report.RootElement.GetProperty("entitiesSummary").EnumerateArray().Single()
+            .GetProperty("totalRecords").GetInt32().Should().Be(2);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FailFast_PreservesEarlierTierCompletedOwnerGroupAndPartialOwnerGroup(bool fallback)
+    {
+        var records = Records(5);
+        var owner = Guid.NewGuid();
+        foreach (var i in new[] { 1, 3, 4 })
+        {
+            records[i]["ownerid"] = new EntityReference("systemuser", owner);
+        }
+        var missingId = records[3].Id;
+        var fake = new FakeBulkDataverse
+        {
+            OtherRequests = _ => new UpdateResponse(),
+            BeforeAnswer = (request, _) => request switch
+            {
+                UpdateMultipleRequest update when update.Targets.EntityName == Entity =>
+                    throw NotFoundFault("UpdateMultiple is not enabled on the entity contact"),
+                UpdateRequest update when update.Target.Id == missingId => throw NotFoundFault($"contact With Id = {missingId} Does Not Exist"),
+                _ => Task.CompletedTask
+            }
+        };
+        var options = new ImportOptions
+        {
+            Mode = ImportMode.Update,
+            RespectDisablePluginsSetting = false,
+            ContinueOnError = false,
+            UseBulkApis = fallback,
+            ImpersonateOwners = true,
+            UserMappings = new UserMappingCollection
+            {
+                Mappings = new Dictionary<Guid, PPDS.Migration.Models.UserMapping>
+                {
+                    [owner] = new() { SourceUserId = owner, TargetUserId = Guid.NewGuid() }
+                }
+            }
+        };
+
+        var account = new Entity("account", Guid.NewGuid());
+        var lead = new Entity("lead", Guid.NewGuid());
+        var data = MultiEntityData(records, new[] { account }, new[] { lead });
+        var plan = new ExecutionPlan
+        {
+            Tiers = new List<ImportTier>
+            {
+                new() { TierNumber = 0, Entities = new List<string> { "account" } },
+                new() { TierNumber = 1, Entities = new List<string> { Entity } },
+                new() { TierNumber = 2, Entities = new List<string> { "lead" } }
+            },
+            DeferredFields = new Dictionary<string, IReadOnlyList<string>>()
+        };
+
+        var result = await CreateImporter(fake).ImportAsync(data, plan, options);
+
+        result.SourceRecordCount.Should().Be(7);
+        result.TiersProcessed.Should().Be(2);
+        result.RecordsImported.Should().Be(4);
+        result.Errors.Should().ContainSingle().Which.RecordIndex.Should().Be(3);
+        result.EntityResults.Should().HaveCount(2);
+        result.EntityResults.Single(r => r.EntityLogicalName == "account").SuccessCount.Should().Be(1);
+        var contacts = result.EntityResults.Single(r => r.EntityLogicalName == Entity);
+        contacts.RecordCount.Should().Be(4);
+        contacts.SuccessCount.Should().Be(3);
+        contacts.FailureCount.Should().Be(1);
+        fake.Requests.OfType<UpdateRequest>().Where(r => r.Target.LogicalName == Entity)
+            .Select(r => r.Target.Id).Should().Equal(records[0].Id, records[2].Id, records[1].Id, missingId);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FailFast_RecordsParallelAttemptsOnceEvenWhenSiblingIsCancelled(bool cancelSibling)
+    {
+        var contacts = Records(3);
+        var accounts = Enumerable.Range(0, 3).Select(_ => new Entity("account", Guid.NewGuid())).ToArray();
+        var failingIds = new[] { contacts[1].Id, accounts[1].Id };
+        var rendezvous = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var arrived = 0;
+        var fake = new FakeBulkDataverse { OtherRequests = _ => new UpdateResponse() };
+        fake.BeforeAnswer = async (request, _) =>
+        {
+            if (request is UpdateRequest update && failingIds.Contains(update.Target.Id))
+            {
+                if (Interlocked.Increment(ref arrived) == 2)
+                {
+                    rendezvous.SetResult();
+                }
+                await rendezvous.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                if (cancelSibling && update.Target.LogicalName == "account")
+                {
+                    var workerToken = Assert.IsType<CancellationToken>(fake.Pool.Invocations
+                        .First(call => call.Method.Name == "GetClientAsync").Arguments[2]);
+                    await Task.Delay(TimeSpan.FromSeconds(10), workerToken);
+                }
+                throw NotFoundFault($"Missing {update.Target.Id}");
+            }
+        };
+        var reported = new System.Collections.Concurrent.ConcurrentBag<MigrationError>();
+        var options = new ImportOptions
+        {
+            Mode = ImportMode.Update,
+            RespectDisablePluginsSetting = false,
+            ContinueOnError = false,
+            UseBulkApis = false,
+            MaxParallelEntities = 2,
+            ErrorCallback = reported.Add
+        };
+        var plan = new ExecutionPlan
+        {
+            Tiers = new List<ImportTier> { new() { TierNumber = 0, Entities = new List<string> { Entity, "account" } } },
+            DeferredFields = new Dictionary<string, IReadOnlyList<string>>()
+        };
+
+        var result = await CreateImporter(fake).ImportAsync(MultiEntityData(contacts, accounts), plan, options);
+
+        result.SourceRecordCount.Should().Be(6);
+        result.RecordsImported.Should().Be(2);
+        result.EntityResults.Should().HaveCount(2);
+        result.EntityResults.Should().OnlyContain(r => !r.Success && r.RecordCount == 2 && r.SuccessCount == 1);
+        var expected = cancelSibling ? new[] { contacts[1].Id } : failingIds;
+        result.EntityResults.Sum(r => r.FailureCount).Should().Be(expected.Length);
+        result.Errors.Select(e => e.RecordId).Should().BeEquivalentTo(expected);
+        reported.Select(e => e.RecordId).Should().BeEquivalentTo(expected);
+        fake.Requests.OfType<UpdateRequest>().Should().HaveCount(4);
+
+        var reportPath = Path.Combine(_tempDir, "report.json");
+        await ErrorReportWriter.WriteAsync(reportPath, result, null, null);
+        using var report = JsonDocument.Parse(File.ReadAllText(reportPath));
+        var totals = report.RootElement.GetProperty("summary");
+        totals.GetProperty("totalRecords").GetInt32().Should().Be(4);
+        totals.GetProperty("successCount").GetInt32().Should().Be(2);
+        totals.GetProperty("failureCount").GetInt32().Should().Be(expected.Length);
+    }
+
+    private static MigrationData MultiEntityData(params IReadOnlyList<Entity>[] groups) => new()
+    {
+        Schema = new MigrationSchema
+        {
+            Entities = groups.Select(group => group[0].LogicalName)
+                .Select(name => new EntitySchema { LogicalName = name, PrimaryIdField = $"{name}id", DisplayName = name })
+                .ToList()
+        },
+        EntityData = groups.ToDictionary(group => group[0].LogicalName)
+    };
+
     private async Task<(ImportResult Result, List<JsonElement> ErrorLines, Dictionary<string, int> SummaryPatterns, Dictionary<string, int> ReportPatterns)>
         ImportAsync(FakeBulkDataverse fake, List<Entity> records, ImportMode mode, bool useBulkApis = true, bool continueOnError = true)
     {
