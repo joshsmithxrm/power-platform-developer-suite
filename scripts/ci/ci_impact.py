@@ -26,7 +26,6 @@ import sys
 from typing import NamedTuple
 
 MAX_GIT_BYTES = 1_000_000
-MAX_FILES = 1_000
 GIT_TIMEOUT_SECONDS = 60
 
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -46,6 +45,14 @@ DIRS = rb"(?:\w[\w-]*/)*"
 NAME = rb"\w[\w-]*"
 DOTTED_NAME = NAME + rb"(?:\.[\w-]+)*"
 
+# These Markdown files belong to the website and skill packages. Generated
+# library pages include .NET generic arity in their names (e.g. ListResult`1).
+AUTHORING_MARKDOWN = (
+    rb"website/(?:docs|blog)/" + DIRS + DOTTED_NAME + rb"\.md"
+    rb"|website/docs/reference/libraries/" + DIRS + NAME + rb"`[1-9][0-9]*\.md"
+    rb"|skills/skills/" + NAME + rb"/(?:SKILL|references/" + DOTTED_NAME + rb")\.md"
+)
+
 # Add a project only after confirming the existing path filters cover it.
 PROJECT = rb"PPDS\.(?:Cli|Mcp|Query|Auth|Dataverse|Migration|Plugins|Analyzers)"
 PACKAGE = rb"(?:" + PROJECT + rb"|PPDS\.Extension)"
@@ -56,6 +63,7 @@ FAST_PATH = re.compile(
             rb"README\.md",
             rb"CHANGELOG\.md",
             rb"docs/" + DOTTED_NAME + rb"\.md",
+            AUTHORING_MARKDOWN,
             # path_kind first rejects specs named in POLICY_SPEC_WORDS.
             rb"specs/" + DOTTED_NAME + rb"\.md",
             rb"src/" + PACKAGE + rb"/(?:README|CHANGELOG)\.md",
@@ -200,8 +208,8 @@ def parse_diff(raw: bytes) -> list[bytes]:
     fields = raw.split(b"\0")
     if fields.pop() != b"" or len(fields) % 2:
         raise ForceFull("malformed_diff")
-    if len(fields) // 2 > MAX_FILES:
-        raise ForceFull("too_many_files")
+    # git() bounds the entire response by bytes and time. Inspect every entry,
+    # including the last one in a large change.
     paths = []
     for meta, path in zip(fields[::2], fields[1::2]):
         match = RAW_ENTRY.fullmatch(meta)

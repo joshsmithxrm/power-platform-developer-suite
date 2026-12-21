@@ -1,6 +1,6 @@
 # PPDS.Query
 
-Production-grade SQL query engine for Dataverse with FetchXML transpilation and ADO.NET provider.
+Production-grade SQL query engine for Dataverse with FetchXML transpilation.
 
 ## Installation
 
@@ -8,31 +8,56 @@ Production-grade SQL query engine for Dataverse with FetchXML transpilation and 
 dotnet add package PPDS.Query
 ```
 
-## Quick Start - ADO.NET Provider
+## Migrating from the 1.x ADO.NET provider
+
+The 2.0 release removes the entire `PPDS.Query.Provider` namespace. This breaks source and binary compatibility. Rebuild every dependent application and plugin after migration. Tools that require a `DbConnection` have no drop-in PPDS replacement. Keep those consumers on a compatible 1.x dependency set until you can migrate them.
+
+- Remove `PpdsDbProviderFactory` registrations and connection strings built with `PpdsConnectionStringBuilder`. Replace `PpdsDbConnection` and `PpdsDbCommand` calls for interactive SQL reads with the CLI examples below. The CLI is installed separately.
+- For C# FetchXML reads, use `IQueryExecutor.ExecuteFetchXmlAsync` from `PPDS.Dataverse`. Map result records explicitly in place of `PpdsDataReader` and verify paging, null handling and type conversions. Replace `PpdsDbParameter` and `PpdsDbParameterCollection` with structured query construction. Never interpolate untrusted values into SQL or XML.
+- For writes, review permissions, confirmation and progress handling before switching APIs. The provider events using `DmlConfirmationEventArgs` and `ProgressEventArgs` are gone. Direct execution through the query planner does not replace those checks.
+
+While migrating, lock the **tested combination** of 1.x packages, including transitive dependencies. PPDS.Query 1.0.2 accepts PPDS.Dataverse 1.3.2 or later without an upper bound. A successful restore with a newer major does not establish runtime compatibility. Keeping 1.x also retains existing provider limitations.
+
+For example, inject a configured `IQueryExecutor` and build a filter with `XElement` so the supplied name is escaped. This reads each page and maps absent or null values explicitly.
 
 ```csharp
-using PPDS.Query.Provider;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Xml.Linq;
+using PPDS.Dataverse.Query;
 
-await using var connection = new PpdsDbConnection(connectionPool);
-await connection.OpenAsync();
-
-await using var command = connection.CreateCommand();
-command.CommandText = @"
-    SELECT a.name, a.revenue, c.fullname
-    FROM account a
-    INNER JOIN contact c ON c.parentcustomerid = a.accountid
-    WHERE a.statecode = @statecode
-    ORDER BY a.revenue DESC";
-
-command.Parameters.AddWithValue("@statecode", 0);
-
-await using var reader = await command.ExecuteReaderAsync();
-while (await reader.ReadAsync())
+public static class AccountReads
 {
-    var name = reader.GetString(0);
-    var revenue = reader.IsDBNull(1) ? 0m : reader.GetDecimal(1);
-    var contact = reader.GetString(2);
-    Console.WriteLine($"{name} ({revenue:C}) - {contact}");
+    public static async IAsyncEnumerable<string?> FindNamesAsync(
+        IQueryExecutor executor, string name,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        var fetch = XElement.Parse("""
+            <fetch>
+              <entity name="account">
+                <attribute name="name" />
+                <order attribute="accountid" />
+                <filter><condition attribute="name" operator="eq" /></filter>
+              </entity>
+            </fetch>
+            """);
+        fetch.Element("entity")!.Element("filter")!.Element("condition")!
+            .SetAttributeValue("value", name);
+
+        string? cookie = null;
+        for (int page = 1; ; page++)
+        {
+            var result = await executor.ExecuteFetchXmlAsync(
+                fetch.ToString(), pageNumber: page, pagingCookie: cookie,
+                cancellationToken: cancellationToken);
+            foreach (var row in result.Records)
+                yield return row.TryGetValue("name", out var cell) ? (string?)cell.Value : null;
+
+            if (!result.MoreRecords) yield break;
+            cookie = result.PagingCookie;
+        }
+    }
 }
 ```
 

@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using PPDS.Auth.Credentials;
 using PPDS.Auth.Profiles;
+using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Services.Metadata.Authoring;
 using PPDS.Dataverse.Metadata.Authoring;
 using PPDS.Mcp.Infrastructure;
@@ -46,13 +47,15 @@ public sealed class MetadataCreateChoiceWarningTests
                 ServiceProviderFactory = (connection, _, _, _) =>
                 {
                     Assert.Equal("https://fixture.example.test", connection.EnvironmentUrl); factoryCalls++;
-                    return new ServiceCollection().AddSingleton(service.Object).BuildServiceProvider();
+                    // The environment gate passes here; WriteToolEnvironmentConfirmationTests covers it (#1720).
+                    return new ServiceCollection().AddSingleton(service.Object)
+                        .AddSingleton(Mock.Of<IEnvironmentConfirmationService>()).BuildServiceProvider();
                 }
             };
             await store.SaveAsync(new ProfileCollection { ActiveProfileIndex = 1, Profiles = [new AuthProfile { Index = 1, Name = "fixture", Environment = new() { Url = "https://fixture.example.test" } }] });
             await context.InitializeAsync();
             var result = await new MetadataCreateChoiceTool(context).ExecuteAsync("SyntheticSolution", "new_Choice", "Choice", "Description",
-                "[{\"label\":\"Automatic\"},{\"label\":\"Zero\",\"value\":0}]", dryRun, cts.Token);
+                "[{\"label\":\"Automatic\"},{\"label\":\"Zero\",\"value\":0}]", dryRun, cancellationToken: cts.Token);
             using var json = JsonDocument.Parse(JsonSerializer.Serialize(result, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }));
             var message = Assert.Single(json.RootElement.GetProperty("validationMessages").EnumerateArray());
             Assert.Equal(warning.Rule, message.GetProperty("rule").GetString());

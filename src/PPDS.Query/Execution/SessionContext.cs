@@ -17,7 +17,7 @@ namespace PPDS.Query.Execution;
 /// <remarks>
 /// <para>
 /// <b>Thread safety:</b> This class is designed for single-threaded script execution
-/// and is NOT thread-safe. Each session (PpdsDbConnection, ScriptExecutionNode) must
+/// and is NOT thread-safe. Each session must
 /// use its own SessionContext instance. Do not share instances across concurrent
 /// operations or parallel partitions (see <see cref="DynamicParallel"/>).
 /// </para>

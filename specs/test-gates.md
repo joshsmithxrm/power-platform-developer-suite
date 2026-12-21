@@ -50,7 +50,16 @@ to them. `test-status` then requires the evidence `reduced`; in every other case
 (`UNRELATED` in `ci_impact_gate.py`): Markdown in `docs/`, `specs/` (except CI, agent, hook and safety
 specs), the repository root and package README or CHANGELOG files; extension TypeScript, CSS, tests,
 `tools/*.mjs`, `package.json` and `package-lock.json`; and `.cs` files of the product test projects.
+Ordinary Markdown files under `website/docs/` and `website/blog/`, skill
+instructions and skill reference Markdown use their respective authoring
+checks. They do not need unrelated CLI packaging or .NET tests. See
+`AUTHORING_MARKDOWN` in `ci_impact.py` for the exact path rules.
 The two files under "When everything runs" that .NET tests read are excepted.
+
+Select by affected inputs regardless of file count. Check the list of changed
+names against the complete raw diff before reducing coverage. A mismatch,
+oversized Git output, missing evidence or unknown path triggers a full run.
+Changing the selection logic itself always runs the full checks.
 
 **What keeps the path filters.** Additions and edits of `.cs` files in the known product projects under
 `src/`, alone or together with unrelated files, run the bulk tests; the path filters select the other
@@ -107,8 +116,8 @@ on `main`. Until then, an authorized operator can request a manual run using
 `gh workflow run workflow-tests.yml --ref develop`. Check the run and tested SHA. This also covers
 changes that ran every suite but the bulk tests.
 
-**Concurrency.** Build, Test, TUI E2E Tests and Credential Store Interop give each push run its own
-group on both branches. Manual runs of Test and TUI E2E Tests also get their own groups. Only a new
+**Concurrency.** Build, Test and Credential Store Interop give each push run its own
+group on both branches. Manual runs of Test also get their own groups. Only a new
 run for the same pull request in the same workflow can supersede an earlier run. A shared branch
 group could replace a pending push even with cancellation disabled.
 
@@ -189,7 +198,7 @@ permission.
 | AC-09 | Only base code can leave out the bulk tests, only for listed paths on `develop`; an unknown path, an edit that is not plain, a file that only .NET tests read (except under AC-13), path filter results that contradict the tested commit, and every failure of the proof select every suite. | `test_filter_results_that_contradict_the_tested_commit_are_full`, `test_the_step_rejects_filter_results_that_contradict_the_tested_commit`, `test_missing_or_malformed_filter_results_are_full`, `test_every_other_path_is_full`, `test_a_file_that_only_dotnet_tests_read_is_full`, `test_a_link_submodule_or_mode_change_is_full`, `test_pull_request_to_develop`, `test_the_step_never_runs_the_proposed_scripts`, `test_a_base_without_working_scripts_is_full`, `test_only_an_explicit_result_can_leave_work_out` | ✅ |
 | AC-10 | A push is reduced only as the single child of a green push; a change in a cancelled push is covered by the next run. | `test_a_push_after_an_unverified_push_is_full`, `test_a_relevant_change_before_a_cancelled_push_is_not_lost`, `test_a_push_that_is_not_one_child_of_the_previous_tip_is_full` | ✅ |
 | AC-11 | The scheduled run checks out `develop` and runs the whole suite. | `test_the_scheduled_run_checks_the_whole_suite_of_develop` | ✅ |
-| AC-12 | Build, Test, TUI E2E Tests and Credential Store Interop isolate pushes and manual runs by run ID and restrict cancellation to the same PR within each workflow. | `test_only_runs_of_the_same_workflow_on_the_same_pr_can_supersede_each_other`, `test_manual_artifact_route_rejects_unsafe_or_incomplete_wiring` | Hosted verification pending |
+| AC-12 | Build, Test and Credential Store Interop isolate pushes and manual runs by run ID and restrict cancellation to the same PR within each workflow. | `test_only_runs_of_the_same_workflow_on_the_same_pr_can_supersede_each_other`, `test_manual_artifact_route_rejects_unsafe_or_incomplete_wiring` | Hosted verification pending |
 | AC-13 | Plain edits to the exact files in `NOT_BULK_INPUTS`, alone or with unrelated files, run every Build and Test suite except the bulk tests. Any other path, product C#, another letter case, an unverified push, `main`, and an old, malformed, partial or reordered result do not. `test-status` then also requires every other suite and `reduced` evidence. | `test_a_file_that_no_bulk_test_reads_leaves_out_only_the_bulk_tests`, `test_every_other_path_keeps_its_previous_selection`, `test_pull_request_to_develop`, `test_pull_request_to_main_is_always_full`, `test_a_push_after_a_green_push_is_classified`, `test_a_push_after_an_unverified_push_never_leaves_out_the_bulk_tests`, `test_the_step_publishes_each_exact_result`, `test_a_partial_or_malformed_result_is_full`, `test_a_legacy_two_line_result_is_full`, `test_only_an_explicit_result_can_leave_work_out`, `test_leaving_out_only_the_bulk_tests_needs_every_other_suite`, `test_full_except_bulk_rejects_anything_else` | ✅ |
 | AC-14 | A change to `tests/ci/test_merge_safeguards.py` counts under AC-13 only when its base and tested revisions both contain only the listed top-level forms. | `test_the_real_documentation_test_module_is_plain`, `test_plain_forms`, `test_every_other_form_is_rejected`, `test_undecodable_source_is_rejected`, `test_a_change_to_the_documentation_test_module`, `test_the_documentation_test_module_needs_a_plain_base`, `test_a_push_of_the_documentation_test_module`, `test_the_step_publishes_full_except_bulk_only_when_proven` | ✅ |
 

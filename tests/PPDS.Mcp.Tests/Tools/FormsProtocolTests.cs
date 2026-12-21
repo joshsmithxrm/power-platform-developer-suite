@@ -183,7 +183,12 @@ public sealed class FormsProtocolTests
                     Interlocked.Increment(ref f.ScopesCreated);
                     var confirmation = new Mock<IEnvironmentConfirmationService>();
                     confirmation.SetupGet(c => c.Context).Returns(target);
-                    return new ServiceCollection().AddSingleton(forms).AddSingleton(confirmation.Object).BuildServiceProvider();
+                    // The fixture environment is Development, so ppds_forms_publish needs no confirmEnvironment on each call (#1720, D6).
+                    var configuration = new Mock<IEnvironmentConfigService>();
+                    configuration.Setup(c => c.GetConfigAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                        .ReturnsAsync(new PPDS.Auth.Profiles.EnvironmentConfig { Url = "https://fixture.example.test", Type = PPDS.Auth.Profiles.EnvironmentType.Development });
+                    return new ServiceCollection().AddSingleton(forms).AddSingleton(confirmation.Object)
+                        .AddSingleton(configuration.Object).BuildServiceProvider();
                 }
             };
             await f._context.InitializeAsync();

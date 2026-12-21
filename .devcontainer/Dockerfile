@@ -71,7 +71,7 @@ RUN sed -i 's/\r$//' /usr/local/share/ppds/setup.sh && bash -n /usr/local/share/
 RUN test "$(id -u vscode):$(id -g vscode)" = 1000:1000
 USER vscode
 
-# Set terminal and locale for TUI support (Terminal.Gui)
+# Set terminal and locale
 ENV TERM=xterm-256color
 ENV LANG=en_US.UTF-8
 ENV LC_ALL=en_US.UTF-8

@@ -192,7 +192,6 @@ def test_automatic_events_and_required_aggregate_names_are_preserved(name, aggre
 
 @pytest.mark.parametrize("name,events", [
     ("credential-store-interop.yml", ("push", "pull_request")),
-    ("tui-e2e.yml", ("push", "pull_request")),
     ("reference-cache-trust.yml", ("pull_request",)),
     ("marketplace-listing-gate.yml", ("push",)),
 ])
@@ -206,7 +205,7 @@ def test_path_scoped_checks_cover_both_branches(name, events):
         assert set(triggers["pull_request"]) == {"paths"}, "listing PRs already run on all bases"
 
 
-@pytest.mark.parametrize("name", ["build", "test", "tui-e2e", "credential-store-interop"])
+@pytest.mark.parametrize("name", ["build", "test", "credential-store-interop"])
 def test_only_runs_of_the_same_workflow_on_the_same_pr_can_supersede_each_other(name):
     workflow = load_workflow(f"{name}.yml")
     # A shared branch group can replace a pending push even with cancellation disabled.

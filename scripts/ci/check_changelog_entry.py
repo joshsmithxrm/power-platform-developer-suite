@@ -31,8 +31,7 @@ Not checked:
 
 - pull requests labelled ``internal`` (no user-visible change). The label
   exists and is the maintainer's to apply;
-- Dependabot pull requests (a bot cannot write the entry or the statement;
-  major updates are covered by Rule 3 of the Pre-Merge Gate);
+- Dependabot pull requests (a bot cannot write the entry or the statement);
 - files at the known test locations under ``src/`` (``NON_BEHAVIOUR_PATHS``),
   ``*.md``/``*.mdx`` documentation, and the package's own CHANGELOG;
 - paths under ``src/`` that belong to no package with a CHANGELOG

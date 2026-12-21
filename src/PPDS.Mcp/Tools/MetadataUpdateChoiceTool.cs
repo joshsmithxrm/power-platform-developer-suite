@@ -30,6 +30,7 @@ public sealed class MetadataUpdateChoiceTool : McpToolBase
     /// <param name="displayName">The updated display name.</param>
     /// <param name="description">The updated description.</param>
     /// <param name="dryRun">If true, validates the request without persisting changes.</param>
+    /// <param name="confirmEnvironment">URL of the session's environment, acknowledging a protected target (#1720).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Result indicating success.</returns>
     [McpServerTool(Name = "ppds_metadata_update_choice")]
@@ -40,6 +41,7 @@ public sealed class MetadataUpdateChoiceTool : McpToolBase
         [Description("Updated display name (optional; in the organization's base language).")] string? displayName = null,
         [Description("Updated description (optional; in the organization's base language).")] string? description = null,
         [Description("If true, validates without persisting changes.")] bool dryRun = false,
+        [Description(ConfirmEnvironmentDescription)] string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         try
@@ -50,6 +52,8 @@ public sealed class MetadataUpdateChoiceTool : McpToolBase
             await using var serviceProvider = await CreateScopeAsync(cancellationToken,
                 (nameof(solution), solution),
                 (nameof(name), name)).ConfigureAwait(false);
+
+            await ConfirmEnvironmentAsync(serviceProvider, "ppds_metadata_update_choice", confirmEnvironment, dryRun, cancellationToken).ConfigureAwait(false);
 
             var service = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 

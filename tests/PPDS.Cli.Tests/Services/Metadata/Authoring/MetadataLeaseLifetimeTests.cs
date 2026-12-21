@@ -376,6 +376,9 @@ public sealed partial class MetadataLeaseLifetimeTests
         {
             if (stage.Contains("color", StringComparison.Ordinal) || stage.EndsWith("confirm", StringComparison.Ordinal))
                 return MetadataErrorCodes.WriteNotConfirmed; // After the committed write (AC-146, AC-148).
+            // #1761: a cancelled publish after the committed write is PUBLISH_NOT_COMPLETED, never a plain cancellation.
+            // (A status-reason remove writes no label and is outside #1761: its cancelled publish still propagates.)
+            if (stage == "publish" && fault is "cancel" or "checkout-cancel" && route != "status-remove") return MetadataErrorCodes.PublishNotCompleted;
             if (stage == "publish" && IsOptionWriteRoute(route)) return PublishAfterWrite;
             if (route == "column-add" && stage == "insert")
                 return fault == "coded" ? null : MetadataErrorCodes.SdkOperationFailed; // Existing try also owns checkout.
