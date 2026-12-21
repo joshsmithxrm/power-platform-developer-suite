@@ -1,0 +1,20 @@
+Description:
+  Register a plugin package (NuGet)
+
+Usage:
+  ppds plugins register package <path> [options]
+
+Arguments:
+  <path>  Path to the plugin package (.nupkg) file
+
+Options:
+  -p, --profile <profile>            Authentication profile name
+  -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  -s, --solution <solution>          Solution unique name. Overrides value in configuration file.
+  -q, --quiet                        Show only warnings and errors
+  -v, --verbose                      Show detailed output including debug messages
+  --debug                            Show trace-level diagnostic output
+  --correlation-id <correlation-id>  Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>    Output format [default: Text]
+  -?, -h, --help                     Show help and usage information
+
