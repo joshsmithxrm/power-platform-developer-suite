@@ -2,6 +2,8 @@ using System.Net.Http;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using Moq;
+using PPDS.Dataverse.Client;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Tests.Shared;
 using Xunit;
@@ -42,6 +44,83 @@ public class BulkOperationExecutorErrorIndexTests
         }
 
         return data;
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("Connection interrupted", false)]
+    [InlineData("401 Unauthorized", false)]
+    [InlineData(null, true)]
+    [InlineData("Connection interrupted", true)]
+    [InlineData("401 Unauthorized", true)]
+    public async Task DispatchedTimeout_WithInnerTransportException_IsNotResent(string? httpMessage, bool sdkCancellation)
+    {
+        Exception inner = httpMessage == null ? new System.Net.Sockets.SocketException() : new HttpRequestException(httpMessage);
+        Exception timeout = sdkCancellation
+            ? new TaskCanceledException("No response", inner)
+            : new TimeoutException("No response", inner);
+        var fake = new FakeBulkDataverse
+        {
+            BeforeAnswer = (_, attempt) => attempt == 1
+                ? throw timeout
+                : Task.CompletedTask
+        };
+
+        var result = await fake.CreateExecutor().UpdateMultipleAsync(Entity, Records(2));
+
+        fake.Requests.Should().ContainSingle();
+        result.IsSuccess.Should().BeFalse();
+        result.FailureCount.Should().Be(2);
+        result.Errors.Should().OnlyContain(error => error.IsUnconfirmed);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TimeoutBeforeDispatch_WithInnerTransportException_KeepsConnectionRetry(bool sdkCancellation)
+    {
+        var fake = new FakeBulkDataverse();
+        var client = await fake.Pool.Object.GetClientAsync();
+        fake.Pool.SetupSequence(pool => pool.GetClientAsync(
+                It.IsAny<DataverseClientOptions>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(client) // pool information
+            .ThrowsAsync(sdkCancellation
+                ? new TaskCanceledException("Acquiring client", new HttpRequestException())
+                : new TimeoutException("Acquiring client", new HttpRequestException()))
+            .ReturnsAsync(client);
+
+        var result = await fake.CreateExecutor().UpdateMultipleAsync(Entity, Records(2));
+
+        fake.Requests.Should().ContainSingle();
+        result.SuccessCount.Should().Be(2);
+        result.IsSuccess.Should().BeTrue();
+    }
+
+    [Theory]
+    [MemberData(nameof(OperationsAndModes))]
+    public async Task InterruptedBatch_CountsDispatchedRowsWithoutInventingOutcomes(Operation operation, bool parallel)
+    {
+        var fake = new FakeBulkDataverse(parallelism: parallel ? 4 : 1)
+        {
+            BeforeAnswer = (request, _) => request.Parameters["Targets"] is EntityCollection targets
+                && targets.Entities[0].Id == IdFor(2)
+                ? throw new TaskCanceledException("Response lost")
+                : Task.CompletedTask
+        };
+
+        var result = await RunAsync(fake, operation, parallel, elastic: false);
+
+        result.TotalCount.Should().Be(RecordCount);
+        result.SuccessCount.Should().Be(RecordCount - BatchSize);
+        result.FailureCount.Should().Be(BatchSize, "CSV loading and DML use this count to detect unsuccessful writes");
+        (result.SuccessCount + result.FailureCount).Should().Be(RecordCount);
+        result.Errors.Should().HaveCount(BatchSize).And.OnlyContain(error => error.IsUnconfirmed);
+        result.Errors.Select(error => error.Index).Should().Equal(2, 3);
+        result.Errors.Select(error => error.RecordId).Should().Equal(IdFor(2), IdFor(3));
+        System.Text.Json.JsonSerializer.Serialize(result.Errors[0]).Should().Contain("\"IsUnconfirmed\":true");
+        System.Text.Json.JsonSerializer.Serialize(new BulkOperationError()).Should().NotContain("IsUnconfirmed");
+        result.IsSuccess.Should().BeFalse();
+        fake.Requests.Should().HaveCount(4);
     }
 
     [Theory]

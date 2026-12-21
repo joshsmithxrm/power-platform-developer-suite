@@ -274,6 +274,49 @@ public class ProfileServiceTests : IDisposable
         Assert.Equal("[2] profile2", profiles[0].DisplayIdentifier);
     }
 
+    /// <summary>
+    /// The save can be refused when another process changed the profiles, so the stored secret is removed only once
+    /// the profile is gone from the file: a refused save never leaves a profile without its secret.
+    /// </summary>
+    [Fact]
+    public async Task DeleteProfileAsync_RemovesTheStoredSecret_OnlyAfterTheProfileIsGoneFromTheFile()
+    {
+        var collection = new ProfileCollection();
+        collection.Add(new AuthProfile { Name = "spn", AuthMethod = AuthMethod.ClientSecret, ApplicationId = "app-1" });
+        collection.Add(new AuthProfile { Name = "other" });
+        await _store.SaveAsync(collection);
+
+        bool? profileStillInFile = null;
+        var credentials = new Mock<ISecureCredentialStore>();
+        credentials.Setup(c => c.RemoveAsync("app-1", It.IsAny<CancellationToken>()))
+            .Returns(async () =>
+            {
+                using var file = new ProfileStore(_tempFilePath);
+                profileStillInFile = (await file.LoadAsync()).GetByName("spn") != null;
+                return true;
+            });
+        var service = new ProfileService(_store, _mockLogger.Object, credentialStoreFactory: () => credentials.Object);
+
+        Assert.True(await service.DeleteProfileAsync("spn"));
+
+        credentials.Verify(c => c.RemoveAsync("app-1", It.IsAny<CancellationToken>()), Times.Once);
+        Assert.False(profileStillInFile);
+    }
+
+    [Fact]
+    public async Task RemoveUnsharedCredential_KeepsASecretAProfileInTheSavedFileStillUses()
+    {
+        var deleted = new AuthProfile { Index = 1, Name = "spn", AuthMethod = AuthMethod.ClientSecret, ApplicationId = "app-1" };
+        var sharing = new AuthProfile { Index = 1, Name = "created-elsewhere", AuthMethod = AuthMethod.ClientSecret, ApplicationId = "APP-1" };
+        var credentials = new Mock<ISecureCredentialStore>();
+
+        await ProfileService.RemoveUnsharedCredentialAsync(new[] { sharing }, deleted, credentials.Object, CancellationToken.None);
+        credentials.Verify(c => c.RemoveAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+
+        await ProfileService.RemoveUnsharedCredentialAsync(Array.Empty<AuthProfile>(), deleted, credentials.Object, CancellationToken.None);
+        credentials.Verify(c => c.RemoveAsync("app-1", It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     #endregion
 
     #region UpdateProfileAsync Tests

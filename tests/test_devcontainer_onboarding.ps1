@@ -78,7 +78,7 @@ function devcontainer {
         if ($env:FAIL_AT -eq 'fetch') { $global:LASTEXITCODE = 1 }
         return
     }
-    if ($env:FAIL_AT -eq 'launch' -and ($args[-1] -eq 'bash' -or $args[-3] -like '*PPDS_FORCE_TUI*')) {
+    if ($env:FAIL_AT -eq 'launch' -and ($args[-1] -eq 'bash' -or $args[-3] -like '*ppds.dll*')) {
         $global:LASTEXITCODE = 23
         return
     }
@@ -104,8 +104,8 @@ function devcontainer {
                     Write-Host 'Build requested'
                     if ($env:FAIL_AT -eq 'build') { $global:LASTEXITCODE = 1 }
                 }
-                'cd "$1" && PPDS_FORCE_TUI=1 dotnet src/PPDS.Cli/bin/Debug/net10.0/ppds.dll' {
-                    Write-Host 'TUI requested'
+                'cd "$1" && dotnet src/PPDS.Cli/bin/Debug/net10.0/ppds.dll' {
+                    Write-Host 'CLI help requested'
                 }
                 default { throw 'Expected a quoted worktree argument.' }
             }

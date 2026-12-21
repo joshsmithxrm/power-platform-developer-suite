@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
 
 namespace PPDS.Dataverse.BulkOperations
 {
@@ -14,9 +15,22 @@ namespace PPDS.Dataverse.BulkOperations
         public int SuccessCount { get; init; }
 
         /// <summary>
-        /// Gets the number of failed operations.
+        /// Gets the number of unsuccessful operations, including writes marked unconfirmed in Errors.
         /// </summary>
         public int FailureCount { get; init; }
+
+        /// <summary>
+        /// Gets the number of records known not to have run, including the tail of a standard
+        /// delete batch stopped at the first fault. Dispatched writes without confirmation
+        /// are included in <see cref="FailureCount"/> and marked <see cref="BulkOperationError.IsUnconfirmed"/>.
+        /// </summary>
+        public int NotAttemptedCount { get; init; }
+
+        /// <summary>
+        /// Gets whether caller cancellation interrupted a batch. An SDK timeout alone is not
+        /// caller cancellation. Completed results remain valid when cancellation arrives later.
+        /// </summary>
+        public bool WasCancelled { get; init; }
 
         /// <summary>
         /// Gets the errors that occurred during the operation.
@@ -29,12 +43,13 @@ namespace PPDS.Dataverse.BulkOperations
         public TimeSpan Duration { get; init; }
 
         /// <summary>
-        /// Gets a value indicating whether all operations succeeded.
+        /// Gets a value indicating whether all operations succeeded: none failed and none were left unexecuted
+        /// (<see cref="NotAttemptedCount"/>).
         /// </summary>
-        public bool IsSuccess => FailureCount == 0;
+        public bool IsSuccess => FailureCount == 0 && NotAttemptedCount == 0;
 
         /// <summary>
-        /// Gets the total number of operations attempted.
+        /// Gets the total number of operations attempted, including unconfirmed writes.
         /// </summary>
         public int TotalCount => SuccessCount + FailureCount;
 
@@ -62,6 +77,12 @@ namespace PPDS.Dataverse.BulkOperations
     /// </summary>
     public class BulkOperationError
     {
+        /// <summary>
+        /// Gets whether a dispatched write lacked a confirmed response. Verify the target before retrying.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool IsUnconfirmed { get; init; }
+
         /// <summary>
         /// Gets the zero-based index of the record in the input collection passed to the bulk operation,
         /// counted across all batches (not the record's position within its own batch).

@@ -11,11 +11,11 @@ Non-negotiable principles. Every spec, plan, implementation, and review MUST com
 
 ## Architecture Laws
 
-**A1.** All business logic lives in Application Services (`src/PPDS.Cli/Services/`) — never in UI code. CLI commands, TUI screens, VS Code webviews, and MCP handlers are thin wrappers that call services.
+**A1.** All business logic lives in Application Services (`src/PPDS.Cli/Services/`) — never in UI code. CLI commands, VS Code webviews, and MCP handlers are thin wrappers that call services.
 
-**A2.** Application Services are the single code path — CLI, TUI, RPC, and MCP all call the same service methods. No duplicating logic across interfaces.
+**A2.** Application Services are the single code path — CLI, RPC, and MCP all call the same service methods. No duplicating logic across interfaces.
 
-**A3.** Accept `IProgressReporter` for any operation expected to take >1 second. All UIs (CLI stderr, TUI status bar, VS Code progress, MCP notifications) need feedback.
+**A3.** Accept `IProgressReporter` for any operation expected to take >1 second. All UIs (CLI stderr, VS Code progress, MCP notifications) need feedback.
 
 ## Dataverse Laws
 
@@ -35,13 +35,13 @@ I3 and I6 are about spec documents, so they sit in Part 2 under Spec Process. Th
 
 **I2.** Generated entities in `src/PPDS.Dataverse/Generated/` are never hand-edited. They are regenerated from metadata.
 
-**I4.** Never silently hide, truncate, or filter data. Every reduction in displayed records must be (a) visible — show "X of Y" with the reason, and (b) reversible — provide a toggle, filter, or option to show the full dataset. Service methods that apply filters or limits must return total counts alongside results so every consumer (CLI, TUI, Extension, MCP) can communicate what was filtered. Security-correct exclusions (e.g., secrets) still require visibility ("N secrets excluded") but need not be reversible.
+**I4.** Never silently hide, truncate, or filter data. Every reduction in displayed records must be (a) visible — show "X of Y" with the reason, and (b) reversible — provide a toggle, filter, or option to show the full dataset. Service methods that apply filters or limits must return total counts alongside results so every consumer (CLI, Extension, MCP) can communicate what was filtered. Security-correct exclusions (e.g., secrets) still require visibility ("N secrets excluded") but need not be reversible.
 
 **I5.** Extension panel names use the plural noun for collection views (Solutions, Plugin Traces) and a descriptive tool name for interactive tools (Data Explorer, Plugin Registration, Metadata Browser). Test: if "list of {name}" makes sense, it's a collection — use the noun. If the panel has its own interaction model beyond listing, use a descriptive name.
 
 ## Session Laws
 
-**SS1.** Running sessions are independent — changing the active profile or environment in one surface (CLI, TUI, Extension, MCP) does not affect other running surfaces. The persisted active profile is a default for new sessions, not a live binding.
+**SS1.** Running sessions are independent — changing the active profile or environment in one surface (CLI, Extension, MCP) does not affect other running surfaces. The persisted active profile is a default for new sessions, not a live binding.
 
 **SS2.** MCP sessions are locked at startup — the profile and environment are captured when the server starts and cannot be changed by external profile switches. Environment switching within a session is controlled by the `--allowed-env` allowlist; if no allowlist is configured, the session is locked to its initial environment.
 
@@ -81,7 +81,7 @@ A bug fix or small change from an outside contributor does not require writing o
 
 **SL2.** Specs are living documents — updated as the feature evolves. Plans (`.plans/`) are ephemeral and consumed by implementation. Project coordination documents (parity, polish, audit) are plans, not specs. Specs must never reference plans — a spec must stand on its own. If a plan contains design context the spec needs, absorb that content into the spec; do not link to the plan.
 
-**SL3.** Surface-specific behavior (TUI screen layout, Extension panel wiring, MCP tool schema) lives in surface sections within the domain spec, not in separate spec files.
+**SL3.** Surface-specific behavior (Extension panel wiring, MCP tool schema) lives in surface sections within the domain spec, not in separate spec files.
 
 **SL4.** Spec frontmatter `**Code:**` must contain grep-friendly path prefixes, not prose like "Multiple (see spec)". Every spec with an implementation must have at least one code path. System-wide specs (architecture, governance) use `**Code:** System-wide`.
 

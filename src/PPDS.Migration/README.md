@@ -63,6 +63,16 @@ var importResult = await importer.ImportAsync("data.zip");
 
 ### Import reports
 
+Use `SourceRecordCount` for input size and each entity's `RecordCount` for actual attempts. `TiersProcessed` counts finished tiers. An interrupted tier still contributes its settled rows. The error report excludes unconfirmed table and record ID pairs from the retry manifest, even if another input for the same key was rejected. Verify the destination before retrying a submitted write that lost its reply.
+
+| Outcome | Primary writes | Deferred updates |
+|---|---|---|
+| Confirmed | `RecordsImported` | `RecordsUpdated` |
+| Submitted without confirmation | `RecordsUnconfirmed` | `DeferredUpdatesUnconfirmed` |
+| Known unexecuted | `RecordsNotAttempted` | `DeferredUpdatesNotAttempted` |
+
+Relationship counts are separate. A cleanup diagnostic can fail the run without converting a successful write into a rejection.
+
 Create an `ImportOutputManager` with a fresh base path for each run. Await the summary before disposing the manager. The constructor resolves the output destinations. The first log or summary call creates the streams. Existing files are preserved.
 
 Set both `OutputManager = output` and `ErrorCallback = output.LogError` on `ImportOptions`. The importer uses `OutputManager` to open the streams after validation and before changing the target. The callback writes individual errors. If you set only the callback, you may discover a file conflict after records have already changed.

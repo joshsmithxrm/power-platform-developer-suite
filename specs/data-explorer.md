@@ -3,13 +3,13 @@
 **Status:** Draft
 **Last Updated:** 2026-11-17
 **Code:** [src/PPDS.Extension/src/panels/QueryPanel.ts](../src/PPDS.Extension/src/panels/QueryPanel.ts), [src/PPDS.Extension/src/utils/dmlSafety.ts](../src/PPDS.Extension/src/utils/dmlSafety.ts), [src/PPDS.Extension/src/notebooks/](../src/PPDS.Extension/src/notebooks/), [src/PPDS.Cli/Commands/Serve/Handlers/](../src/PPDS.Cli/Commands/Serve/Handlers/)
-**Surfaces:** Extension, TUI, MCP
+**Surfaces:** Extension, MCP
 
 ---
 
 ## Overview
 
-The Data Explorer provides interactive query execution and result browsing across all PPDS surfaces (VS Code webview, TUI, MCP). This spec covers the VS Code panel enhancements including Monaco editor integration and rectangular selection/copy UX.
+The Data Explorer provides interactive query execution and result browsing across all PPDS surfaces (VS Code webview and MCP). This spec covers the VS Code panel enhancements including Monaco editor integration and rectangular selection/copy UX.
 
 The VS Code panel (`QueryPanel.ts`) hosts a webview that currently uses a raw `<textarea>` for query input and a basic cell-toggle model for result selection. This spec replaces both with production-quality implementations: an embedded Monaco Editor with SQL/FetchXML IntelliSense, and an anchor+focus rectangular selection system with smart copy behavior matching the TUI.
 
@@ -509,7 +509,12 @@ The daemon returns an opaque `profileIdentity` in `auth/who`, derived from
 non-secret authentication identity and profile creation fields, excluding mutable
 name/index. Notebook SQL, FetchXML, completion, and explain requests send it.
 Identity lookup must match exactly one profile; failure never falls back to a
-name/index. Pool creation uses the captured profile snapshot directly. Older
+name/index. The daemon reads the profiles file on every load (#1828), so a
+sign-in may have recorded a HomeAccountId since the identity was taken. An
+identity taken while the profile had none still matches only if the recorded id
+begins with the profile's own ObjectId and a dot; another account's id, an id on
+a profile without an ObjectId, and every other identity change are refused
+(start a new run). An identity taken with a HomeAccountId matches only that id. Pool creation uses the captured profile snapshot directly. Older
 clients can omit the field; notebooks require a daemon that supplies it.
 
 Native host coverage uses the production controller and serializer with deterministic
@@ -922,8 +927,6 @@ Selection & Copy edge cases:
 
 ## Related Specs
 
-- TUI completion: `src/PPDS.Cli/Tui/Views/SyntaxHighlightedTextView.cs`
-- TUI copy implementation: `src/PPDS.Cli/Tui/Helpers/TableCopyHelper.cs`
 - Daemon endpoint: `query/complete` in `RpcMethodHandler.cs`
 - Extension client: `daemonClient.queryComplete()` in `daemonClient.ts`
 - [rpc-contracts.md](./rpc-contracts.md) — Contract tests covering `query/validate` shape

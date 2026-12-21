@@ -2706,9 +2706,14 @@ public class TieredImporterTests
         else
             Assert.Same(expected, Assert.Single(outcome.Reported));
 
-        // Only a strict ordinary stop has a row, sent to the callback once. Nothing else adds a row. The row of a
-        // stop on a release failure after a confirmed update is a diagnostic, not a failed record (#2218).
-        if (stopped && !interrupted)
+        // An interrupted dispatched update needs verification. Acquisition and release are not writes.
+        if (step == DeferredRowStep.Execute && fault is DeferredRowFault.Cancellation or DeferredRowFault.TokenCancellation)
+        {
+            Assert.True(Assert.Single(result.Errors).IsUnconfirmed);
+            Assert.Equal(1, result.DeferredUpdatesUnconfirmed);
+            Assert.Empty(logged);
+        }
+        else if (stopped && !interrupted)
         {
             var row = Assert.Single(result.Errors);
             Assert.Equal(expected!.Message, row.Message);
@@ -4065,6 +4070,119 @@ public class TieredImporterTests
         // Verify plugins were re-enabled after import
         _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(
             It.Is<IEnumerable<Guid>>(ids => ids.Count() == 2),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ImportAsync_PluginDisable_SkipTableOnly_DoesNotTouchPluginSteps()
+    {
+        var records = new List<Entity>
+        {
+            new Entity("account") { Id = Guid.NewGuid(), ["name"] = "Contoso" }
+        };
+
+        var entitySchema = new EntitySchema
+        {
+            LogicalName = "account",
+            PrimaryIdField = "accountid",
+            DisplayName = "Account",
+            DisablePlugins = true,
+            ObjectTypeCode = 1,
+            ImportMode = ImportMode.Skip
+        };
+
+        var data = CreateMigrationData("account", records, entitySchema);
+        var plan = CreateSingleTierPlan("account");
+
+        SetupSchemaValidatorNoMismatches();
+
+        var options = new ImportOptions { RespectDisablePluginsSetting = true };
+
+        var result = await _sut.ImportAsync(data, plan, options);
+
+        result.Success.Should().BeTrue();
+        _pluginStepManager.Verify(p => p.GetActivePluginStepsAsync(
+            It.IsAny<IEnumerable<int>>(),
+            It.IsAny<CancellationToken>()), Times.Never);
+        _pluginStepManager.Verify(p => p.DisablePluginStepsAsync(
+            It.IsAny<IEnumerable<Guid>>(),
+            It.IsAny<CancellationToken>()), Times.Never);
+        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(
+            It.IsAny<IEnumerable<Guid>>(),
+            It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ImportAsync_PluginDisable_SkipAndWrittenTables_DisablesOnlyWrittenTable()
+    {
+        var entityRecords = new Dictionary<string, List<Entity>>
+        {
+            ["account"] = new() { new Entity("account") { Id = Guid.NewGuid(), ["name"] = "Contoso" } },
+            ["contact"] = new() { new Entity("contact") { Id = Guid.NewGuid(), ["lastname"] = "Smith" } }
+        };
+
+        var schemas = new List<EntitySchema>
+        {
+            new()
+            {
+                LogicalName = "account",
+                PrimaryIdField = "accountid",
+                DisplayName = "Account",
+                DisablePlugins = true,
+                ObjectTypeCode = 1,
+                ImportMode = ImportMode.Skip
+            },
+            new()
+            {
+                LogicalName = "contact",
+                PrimaryIdField = "contactid",
+                DisplayName = "Contact",
+                DisablePlugins = true,
+                ObjectTypeCode = 2
+            }
+        };
+
+        var data = CreateMultiEntityMigrationData(entityRecords, schemas);
+        var plan = CreateSingleTierPlan("account", "contact");
+
+        SetupSchemaValidatorNoMismatches();
+        SetupBulkUpsertSuccess("contact", 1);
+
+        var pluginStepIds = new List<Guid> { Guid.NewGuid() };
+        IEnumerable<int>? requestedTypeCodes = null;
+
+        _pluginStepManager
+            .Setup(p => p.GetActivePluginStepsAsync(
+                It.IsAny<IEnumerable<int>>(),
+                It.IsAny<CancellationToken>()))
+            .Callback<IEnumerable<int>, CancellationToken>((codes, _) => requestedTypeCodes = codes.ToList())
+            .ReturnsAsync(pluginStepIds);
+        _pluginStepManager
+            .Setup(p => p.DisablePluginStepsAsync(It.IsAny<IEnumerable<Guid>>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        _pluginStepManager
+            .Setup(p => p.EnablePluginStepsAsync(It.IsAny<IEnumerable<Guid>>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        var options = new ImportOptions { RespectDisablePluginsSetting = true };
+        MigrationResult? reported = null;
+        var progress = new Mock<IProgressReporter>();
+        progress.Setup(p => p.Complete(It.IsAny<MigrationResult>()))
+            .Callback<MigrationResult>(r => reported = r);
+
+        var result = await _sut.ImportAsync(data, plan, options, progress.Object);
+
+        result.Success.Should().BeTrue();
+        result.RecordsImported.Should().Be(1);
+        reported.Should().NotBeNull();
+        reported!.SourceRecordCount.Should().Be(2);
+        reported.SkippedRecordCount.Should().Be(1, "the account record is in a table marked skip and is never written");
+        requestedTypeCodes.Should().Equal(2);
+        _pluginStepManager.Verify(p => p.DisablePluginStepsAsync(
+            It.Is<IEnumerable<Guid>>(ids => ids.Count() == 1),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _pluginStepManager.Verify(p => p.EnablePluginStepsAsync(
+            It.Is<IEnumerable<Guid>>(ids => ids.Count() == 1),
             It.IsAny<CancellationToken>()), Times.Once);
     }
 

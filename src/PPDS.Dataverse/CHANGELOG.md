@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Standard deletes with stop-on-error count the unexecuted tail in `NotAttemptedCount`. A dispatched write without confirmation remains in `FailureCount` with `IsUnconfirmed` on its error. Check the target before retrying it. `WasCancelled` distinguishes caller cancellation from a request timeout.
+
+- Bulk create, update and upsert now report dispatched writes that time out or lose the response as `BulkOperationError.IsUnconfirmed`. `TotalCount` includes those attempts, `IsSuccess` is false, and `FailureCount` includes them so count-based consumers can detect an unsuccessful operation. This count does not prove that a write was rejected. A dispatched entity write that times out is no longer retried based on its inner network exception. Check the target before resubmitting. The new JSON marker is omitted when false (#2058).
+
 ## [1.5.0] - Unreleased
 
 1.4.0 was tagged but never published to NuGet. 1.5.0 carries the 1.4.0 changes listed below plus the additions in this section. Upgrading from 1.3.2 gets both.
@@ -18,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `DeleteGlobalChoiceRequest.ExpectedMetadataId` (default null), a request field for the CLI/MCP metadata authoring service. When it is set, that service refuses the delete unless its pre-delete check finds exactly that object under the requested name. This library does not act on it itself, and existing callers are unaffected (#1535).
 - A `MetadataValidationException(string errorCode, string message, string? field, Exception? innerException)` constructor that keeps the inner exception (#1535).
 - `MetadataErrorCodes.WriteNotConfirmed` (`WRITE_NOT_CONFIRMED`): a write request returned success but a follow-up confirmation, such as the stored option colour, failed or disagreed (#1604).
+- `MetadataErrorCodes.PublishNotCompleted` (`PUBLISH_NOT_COMPLETED`): a write was committed (and its labels confirmed) but the publication requested with it was cancelled, so whether it was published is unknown (#1761).
 - Keep the public int OptionDefinition.Value accessors and add a read-only HasExplicitValue presence getter. System.Text.Json preserves omission versus explicit zero across roundtrips; omit Value to request allocation. This is an additive public API change (#1530).
 
 ### Changed

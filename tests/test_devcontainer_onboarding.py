@@ -291,13 +291,13 @@ def test_copied_and_stale_checkouts_cannot_share_an_index(tmp_path, action):
 
 
 @pytest.mark.parametrize("failure", ["stopped", "build", ""])
-def test_tui_from_volume_worktree(tmp_path, failure):
+def test_cli_help_from_volume_worktree(tmp_path, failure):
     linked_checkout(tmp_path)
     result = run_helper(tmp_path, "ppds", fail=failure)
     assert ("Bootstrap requested" in result.stdout) == (failure == "stopped")
     assert "Build requested" in result.stdout, result.stderr
     assert (result.returncode == 0) == (failure != "build"), result.stderr
-    assert ("TUI requested" in result.stdout) == (failure != "build")
+    assert ("CLI help requested" in result.stdout) == (failure != "build")
     assert "Fetch requested" not in result.stdout
 
 

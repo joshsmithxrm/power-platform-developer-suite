@@ -283,8 +283,7 @@ Run every gate below locally. Build and Test check PRs and pushes on both
 `develop` and `main`. A push of a short-lived release branch alone does not
 exercise those gates. For a PR to `main` the [test gates](../../specs/test-gates.md)
 require the full Build and Test suites, including .NET tests. Verify every
-affected job on the exact commit. Additional workflows such as TUI E2E have
-their own triggers. Local verification remains required.
+affected job on the exact commit. Local verification remains required.
 
 ```bash
 # Restore and build (the repository NuGet.config pins nuget.org)
@@ -296,9 +295,6 @@ dotnet test PPDS.sln --no-build --filter "Category!=Integration" -v minimal
 
 # Extension checks (the same three the Extension publisher runs)
 ( cd src/PPDS.Extension && npm run typecheck:all && npm run lint && npm test )
-
-# TUI snapshots
-npm run tui:test
 
 # Dependency audit
 dotnet list package --vulnerable
@@ -494,39 +490,12 @@ reviewed version map and wait for verification between waves.
 
 #### Unified v* Tag (minor/stable releases only)
 
-After the per-package tags, a coordinated minor or stable release has one
-unified tag, which triggers `docs-release.yml`. Use the same single-tag block
-for `v<version>` after verifying and reporting all preceding waves.
-
-| Release type | Unified tag? | Example | Effect |
-|---|---|---|---|
-| Minor (coordinated) | **Yes**, `vX.Y.0` | `v1.1.0` | `docs-release.yml` regenerates reference docs and opens the ppds-docs PR |
-| Stable (coordinated) | **Yes**, `vX.Y.0` | `v1.0.0` | Same as minor |
-| Prerelease (coordinated) | **Skip**, or the maintainer dispatches a dry run | none | Pushing `v*-beta.N` runs the **real** `docs-release.yml` and opens a ppds-docs PR. For a preview the maintainer runs `gh workflow run docs-release.yml --ref <reviewed-ref> -f dry_run=true`. |
-| Patch | **No** | none | Per-package tags only; see below for a coordinated patch |
-
-How the unified tag relates to the per-package tags is in the
-[Release model](../RELEASE.md#release-model-tags-channels-and-lineage). What the
-docs workflow does next, and the order in which to
-review and merge its ppds-docs PR and its API-baseline rollover PR, is in
-[docs/runbooks/docs-release.md](docs-release.md).
-
-**Docs for a coordinated patch.** Per-product tags such as `Cli-v*` and
-`Extension-v*` do not trigger `docs-release.yml`, which listens only for `v*`
-tags and manual dispatch. Do not invent a unified version tag to trigger docs.
-After the release/docs approval, the preparer picks a co-located product tag whose
-peeled commit equals the reviewed release commit and prepares a dry-run dispatch
-against it. **Maintainer runs:**
-
-```bash
-gh workflow run docs-release.yml --ref <reviewed-product-release-tag> -f dry_run=true
-```
-
-The preparer reviews the generated artifacts. The maintainer then separately runs
-the `dry_run=false` dispatch that opens the paired docs and API-rollover PRs. Check the existing
-rollover-PR gate and review both outputs as in Step 9 item 4. Recapture companion skills against the
-same final CLI/MCP versions. A successful product publish does not by itself mean
-the docs or skills were refreshed.
+**Hold unified tags.** Do not push a coordinated tag such as `v1.1.0` until
+product publishing is approved. Per-package release rules still apply.
+The revised `docs-release.yml` runs only by manual dispatch. Older refs may
+still write to the frozen site repository. Follow the [preview and baseline
+review](docs-release.md) for coordinated releases and patches. Recapture skills
+against the final CLI/MCP versions independently.
 
 ### 9. Monitor CI Workflow Runs
 
@@ -546,12 +515,8 @@ Expected sequence (timings are estimates; advance only after verification):
    must finish and verify before the next wave.
 3. `extension-publish.yml` runs on the `Extension-v*` tag push, about 10-15
    minutes, with the channel inferred from the minor version.
-4. `docs-release.yml` runs on the unified `v*` tag if the maintainer pushed one. It opens
-   the generated-reference PR in ppds-docs, and opens the core API-baseline
-   rollover PR only if baseline files change (`scripts/docs-gen/open-rollover-pr.sh`
-   skips the PR when there are no Unshipped entries to roll); otherwise record
-   the verified no-op. Review any rollover before merging the public docs
-   landing, in the order given in [docs-release.md](docs-release.md).
+4. Verify the separate [docs preview and product baseline review](docs-release.md)
+   or documented baseline no-op. Component publication does not refresh docs.
 
 Let `release-cli.yml` own the CLI GitHub release: no one pre-creates a draft or
 uses auto-generated notes. Its draft, resume and asset rules are in

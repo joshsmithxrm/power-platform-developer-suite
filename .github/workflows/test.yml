@@ -24,12 +24,14 @@ jobs:
       actions: read # A push checks that the previous push passed Build and Test.
     runs-on: ubuntu-latest
     # Anything but an explicit force_full=false selects every suite, and anything but an explicit
-    # skip_bulk=true selects the whole Python suite, also for a path that no filter names.
+    # skip_bulk=true or full_except_bulk=true selects the whole Python suite, also for a path that no
+    # filter names. full_except_bulk=true comes only with force_full=true, so every other suite runs.
     outputs:
       code: ${{ github.event_name == 'workflow_dispatch' && 'false' || steps.impact.outputs.force_full != 'false' && 'true' || steps.filter.outputs.code }}
       extraction: ${{ github.event_name == 'workflow_dispatch' && 'true' || steps.impact.outputs.force_full != 'false' && 'true' || steps.filter.outputs.extraction }}
       python: 'true'
-      skip_bulk: ${{ steps.impact.outputs.force_full == 'false' && steps.impact.outputs.skip_bulk == 'true' }}
+      skip_bulk: ${{ steps.impact.outputs.force_full == 'false' && steps.impact.outputs.skip_bulk == 'true' || steps.impact.outputs.force_full == 'true' && steps.impact.outputs.full_except_bulk == 'true' }}
+      full_except_bulk: ${{ steps.impact.outputs.force_full == 'true' && steps.impact.outputs.full_except_bulk == 'true' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -115,7 +117,7 @@ jobs:
           # Run the base revision's scripts, never the proposed ones. Any failure means a full run.
           # The result goes to a private file and is published only as one complete, valid set.
           flags='^code=(true|false),(extension=(true|false)|extraction=(true|false),python=(true|false))$'
-          valid=$'^force_full=(true\nskip_bulk=false|false\nskip_bulk=(true|false))$'
+          valid=$'^force_full=(true\nskip_bulk=false|false\nskip_bulk=(true|false))\nfull_except_bulk=false$|^force_full=true\nskip_bulk=false\nfull_except_bulk=true$'
           if ! { [[ "$FILTER_OUTCOME" == success && "$FILTER_FLAGS" =~ $flags ]] &&
                  [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] &&
                  trusted="$(mktemp -d "$RUNNER_TEMP/ci_impact.XXXXXX")" &&
@@ -126,7 +128,7 @@ jobs:
                  [[ "$outputs" =~ $valid ]] &&
                  printf '%s\n' "$outputs" | cmp -s - "$trusted/result"; }; then
             echo "CI impact: full run (path filter or trusted classifier unavailable, failed or invalid)"
-            outputs=$'force_full=true\nskip_bulk=false'
+            outputs=$'force_full=true\nskip_bulk=false\nfull_except_bulk=false'
           fi
           printf '%s\n' "$outputs" >> "$GITHUB_OUTPUT"
 

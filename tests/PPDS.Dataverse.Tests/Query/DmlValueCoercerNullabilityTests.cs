@@ -34,7 +34,7 @@ namespace PPDS.Dataverse.Tests.Query;
 /// SET revenue = NULL</c>. These tests lock in whatever the current behavior is so
 /// regressions surface immediately.
 /// </remarks>
-[Trait("Category", "TuiUnit")]
+[Trait("Category", "Unit")]
 public class DmlValueCoercerNullabilityTests
 {
     // --- helpers --------------------------------------------------------

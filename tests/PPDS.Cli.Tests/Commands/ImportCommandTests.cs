@@ -510,15 +510,6 @@ public class ImportCommandTests : IDisposable
         Assert.True(withFlag.GetValue(option));
     }
 
-    [Fact]
-    public void ResolveLookups_TuiCheckBoxLabel_SaysItHasNoEffect()
-    {
-        // #2060: the TUI box sets the same unsupported option.
-        Assert.Equal(
-            "Resolve external lookups (not implemented, no effect)",
-            PPDS.Cli.Tui.Screens.MigrationScreen.ResolveLookupsCheckBoxLabel);
-    }
-
     #endregion
 
     #region Argument Parsing Tests

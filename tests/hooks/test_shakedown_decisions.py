@@ -47,7 +47,7 @@ def _argv(text: str) -> list:
 # A copy of the write-block table. Changing a classification in the hook
 # fails this test until the copy is changed too: a deliberate act.
 TABLE = """
-.: api=g auth=g connection-references=g connections=g custom-apis=g data-providers=g data-sources=g data=g deployment-settings=g docs=r env=g environment-variables=g flows=g forms=g import-jobs=g interactive=w internal=w logs=g metadata=g model-driven-app=g plugin-traces=g plugins=g publish=w query=g roles=g schema=g serve=w service-endpoints=g solutions=g users=g version=ver views=g webresources=g
+.: api=g auth=g connection-references=g connections=g custom-apis=g data-providers=g data-sources=g data=g deployment-settings=g docs=r env=g environment-variables=g flows=g forms=g import-jobs=g internal=w logs=g metadata=g model-driven-app=g plugin-traces=g plugins=g publish=w query=g roles=g schema=g serve=w service-endpoints=g solutions=g users=g version=ver views=g webresources=g
 api: request=w
 auth: clear=w create=w delete=w list=r name=w select=w update=w who=r
 connection-references: analyze=r connections=r flows=r get=r list=r
@@ -173,7 +173,7 @@ def test_every_conditional_path_blocks_without_its_condition(path):
 
 
 @pytest.mark.parametrize("argv,blocked", [
-    (["ppds"], True),                                   # starts the TUI
+    (["ppds"], True),                                   # can launch older interactive clients
     (["ppds.exe"], True),
     (["ppds", "--help"], False), (["ppds", "-h"], False), (["ppds", "--version"], False),
     (["ppds", "-?"], False), (["ppds", "/?"], False), (["ppds", "/h"], False),
@@ -646,7 +646,7 @@ GATE_CASES = [
     ("listed", f'{P} query sql "SELECT name FROM account"', 0),
     ("listed", f"{P} query sql --file q.sql", 2),
     ("listed", f"{P} query history execute 3", 2),
-    # bare start: the TUI against the active env
+    # bare start: legacy clients use the active env
     ("listed", f"{P}", 0),
     ("unlisted", f"{P}", 2),
     ("unlisted", f"PPDS_FORCE_TUI=1 {P}", 2),

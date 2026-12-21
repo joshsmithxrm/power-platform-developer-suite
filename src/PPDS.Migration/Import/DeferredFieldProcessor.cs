@@ -11,6 +11,7 @@ using Microsoft.Xrm.Sdk.Messages;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Pooling;
 using PPDS.Dataverse.Security;
+using PPDS.Internal;
 using PPDS.Migration.Progress;
 
 namespace PPDS.Migration.Import
@@ -60,11 +61,10 @@ namespace PPDS.Migration.Import
             }
 
             var stopwatch = Stopwatch.StartNew();
-            var totalUpdated = 0;
-            var totalFailures = 0;
+            var outcomes = context.DeferredOutcomes ?? new DeferredTally();
             var skipUnresolved = context.Options.SkipUnresolvedLookups;
             var unresolvedErrors = new List<MigrationError>();
-            var pending = new List<(string EntityName, string FieldList, List<Entity> Updates)>();
+            var pending = new List<(string EntityName, string FieldList, List<Entity> Updates, List<Guid> SourceIds)>();
 
             // Pass 1: build every entity's updates and find unresolved lookups before anything is written,
             // so that a run that must stop on an unresolved lookup writes no deferred lookup at all.
@@ -78,6 +78,7 @@ namespace PPDS.Migration.Import
                 var fieldList = string.Join(", ", fields);
 
                 var updates = new List<Entity>();
+                var sourceIds = new List<Guid>();
                 foreach (var record in records)
                 {
                     // A record the entity phase did not write (a filter skipped it or its write failed)
@@ -153,7 +154,7 @@ namespace PPDS.Migration.Import
                             // reports it. A strict run stops below and reports it through its exception instead.
                             if (context.Options.ContinueOnError)
                             {
-                                context.DeferredOutcomes?.AddUnresolved(unresolvedError);
+                                outcomes.AddUnresolved(unresolvedError);
                             }
 
                             // The record fails: no deferred update is sent for it.
@@ -164,6 +165,7 @@ namespace PPDS.Migration.Import
                     if (hasUpdates)
                     {
                         updates.Add(update);
+                        sourceIds.Add(record.Id);
                     }
                 }
 
@@ -173,7 +175,7 @@ namespace PPDS.Migration.Import
                     continue;
                 }
 
-                pending.Add((entityName, fieldList, updates));
+                pending.Add((entityName, fieldList, updates, sourceIds));
             }
 
             if (unresolvedErrors.Count > 0 && !context.Options.ContinueOnError)
@@ -182,8 +184,9 @@ namespace PPDS.Migration.Import
             }
 
             // Pass 2: write the deferred lookups.
-            foreach (var (entityName, fieldList, updates) in pending)
+            for (var group = 0; group < pending.Count; group++)
             {
+                var (entityName, fieldList, updates, sourceIds) = pending[group];
                 _logger?.LogDebug("Processing {Count} deferred field updates for {Entity} ({Fields})",
                     updates.Count, entityName, fieldList);
 
@@ -198,33 +201,35 @@ namespace PPDS.Migration.Import
                     Message = $"Updating deferred fields: {fieldList}"
                 });
 
-                // Execute updates (bulk or individual based on entity support)
-                var (successCount, failureCount) = await ExecuteUpdatesAsync(
-                    entityName, updates, fieldList, context, cancellationToken).ConfigureAwait(false);
+                var result = await ExecuteUpdatesAsync(
+                    entityName, updates, sourceIds, fieldList, context, outcomes, cancellationToken).ConfigureAwait(false);
 
-                totalUpdated += successCount;
-                totalFailures += failureCount;
+                if (result.WasCancelled)
+                    throw new OperationCanceledException(cancellationToken);
 
-                // Note: Final progress is already reported by ExecuteUpdatesAsync/ExecuteIndividualUpdatesAsync
-                // Don't report again here to avoid duplicate completion lines
+                var unconfirmed = result.Errors.Count(error => error.IsUnconfirmed);
+                if (unconfirmed > 0 || result.NotAttemptedCount > 0)
+                {
+                    context.Progress.Report(new ProgressEventArgs
+                    {
+                        Phase = MigrationPhase.ProcessingDeferredFields,
+                        Entity = entityName,
+                        Message = $"{result.NotAttemptedCount:N0} deferred lookup update(s) not attempted. " +
+                                  $"{unconfirmed:N0} unconfirmed. Verify unconfirmed updates before retrying."
+                    });
+                }
+                if (!result.IsSuccess && !context.Options.ContinueOnError)
+                {
+                    outcomes.AddNotAttempted(pending.Skip(group + 1).Sum(item => item.Updates.Count));
+                    break;
+                }
             }
 
             stopwatch.Stop();
-            _logger?.LogInformation("Updated {Count} deferred field records in {Duration}ms",
-                totalUpdated, stopwatch.ElapsedMilliseconds);
-
-            // Errors holds only the records that failed because of an unresolved lookup;
-            // FailureCount also counts updates Dataverse rejected.
-            var failures = totalFailures + unresolvedErrors.Count;
-            return new PhaseResult
-            {
-                Success = failures == 0 || context.Options.ContinueOnError,
-                RecordsProcessed = totalUpdated + failures,
-                SuccessCount = totalUpdated,
-                FailureCount = failures,
-                Duration = stopwatch.Elapsed,
-                Errors = unresolvedErrors
-            };
+            var phase = outcomes.Snapshot(context.Options.ContinueOnError, stopwatch.Elapsed);
+            _logger?.LogInformation("Updated {Count} deferred field records ({Unconfirmed} unconfirmed, {NotAttempted} not attempted) in {Duration}ms",
+                phase.SuccessCount, phase.UnconfirmedCount, phase.NotAttemptedCount, stopwatch.ElapsedMilliseconds);
+            return phase;
         }
 
         // These lookups are listed as warnings, not errors, so a record whose write failed is not counted
@@ -250,11 +255,13 @@ namespace PPDS.Migration.Import
             }
         }
 
-        private async Task<(int SuccessCount, int FailureCount)> ExecuteUpdatesAsync(
+        private async Task<BulkOperationResult> ExecuteUpdatesAsync(
             string entityName,
             List<Entity> updates,
+            IReadOnlyList<Guid> sourceIds,
             string fieldList,
             ImportContext context,
+            DeferredTally outcomes,
             CancellationToken cancellationToken)
         {
             var bulkOptions = new BulkOperationOptions
@@ -278,33 +285,57 @@ namespace PPDS.Migration.Import
 
             // A bulk call's outcomes are confirmed when it returns. The fallback counts each of its own
             // updates as it settles, and its result is never passed here, so nothing is counted twice.
-            var result = await _prober.ExecuteWithProbeAsync(
-                entityName,
-                updates,
-                BulkOperationType.Update,
-                bulkOptions,
-                null, // clientOptions
-                async (_, recs) => await ExecuteIndividualUpdatesAsync(entityName, recs.ToList(), fieldList, context, cancellationToken).ConfigureAwait(false),
-                progressAdapter,
-                bulkResultReturned: returned =>
+            var offset = 0;
+            void CaptureBulkResult(BulkOperationResult returned)
+            {
+                outcomes.AddUpdated(returned.SuccessCount);
+                outcomes.AddNotAttempted(returned.NotAttemptedCount);
+                var unconfirmed = 0;
+                foreach (var error in returned.Errors.Where(error => error.IsUnconfirmed))
                 {
-                    context.DeferredOutcomes?.AddUpdated(returned.SuccessCount);
-                    context.DeferredOutcomes?.AddRejected(returned.FailureCount);
-                },
-                cancellationToken).ConfigureAwait(false);
+                    outcomes.AddUnconfirmed(entityName, sourceIds[offset + error.Index]);
+                    unconfirmed++;
+                }
+                // The SDK includes uncertain writes in FailureCount for compatibility.
+                outcomes.AddRejected(returned.FailureCount - unconfirmed);
+                offset = 1; // The second call starts after the single probe record.
+            }
 
-            return (result.SuccessCount, result.FailureCount);
+            try
+            {
+                return await _prober.ExecuteWithProbeAsync(
+                    entityName,
+                    updates,
+                    BulkOperationType.Update,
+                    bulkOptions,
+                    null, // clientOptions
+                    (_, recs) => ExecuteIndividualUpdatesAsync(
+                        entityName, recs.ToList(), sourceIds, fieldList, context, outcomes, cancellationToken),
+                    progressAdapter,
+                    bulkResultReturned: CaptureBulkResult,
+                    cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (offset != 0 && !IsInterruption(context, ex))
+            {
+                // The probe settled. A later exception is a run diagnostic, not a second row rejection.
+                // Preserve all observed batches and let the caller see the original exception.
+                outcomes.MarkStop(ex, cleanupDiagnostic: true);
+                throw;
+            }
         }
 
         private async Task<BulkOperationResult> ExecuteIndividualUpdatesAsync(
             string entityName,
             List<Entity> updates,
+            IReadOnlyList<Guid> sourceIds,
             string fieldList,
             ImportContext context,
+            DeferredTally outcomes,
             CancellationToken cancellationToken)
         {
             var successCount = 0;
             var failureCount = 0;
+            var notAttempted = 0;
             var errors = new List<BulkOperationError>();
 
             for (var i = 0; i < updates.Count; i++)
@@ -315,6 +346,7 @@ namespace PPDS.Migration.Import
                 // CLAUDE.md NEVER: "Hold single pooled client for multiple queries."
                 IPooledClient? client = null;
                 Exception? rejection = null;
+                var unconfirmed = false;
                 ExceptionDispatchInfo? interruption = null;
                 try
                 {
@@ -329,13 +361,29 @@ namespace PPDS.Migration.Import
                     // Confirmed when ExecuteAsync returns, before the client is released, so neither a release
                     // failure nor an interruption loses it, and an interrupted import still reports it.
                     successCount++;
-                    context.DeferredOutcomes?.AddUpdated(1);
+                    outcomes.AddUpdated(1);
                 }
                 catch (Exception ex)
                 {
+                    // Acquisition and release faults do not imply that the server received a request.
+                    if (client != null && WriteTimeout.IsUnconfirmed(ex) &&
+                        context.Options.OutputManager?.IdentifyWriteFailure(ex) is null)
+                    {
+                        unconfirmed = true;
+                        outcomes.AddUnconfirmed(entityName, sourceIds[i]);
+                        errors.Add(new BulkOperationError
+                        {
+                            Index = i,
+                            RecordId = updates[i].Id,
+                            ErrorCode = -1,
+                            IsUnconfirmed = true,
+                            Message = "Deferred update is unconfirmed. Verify the target before retrying."
+                        });
+                    }
+
                     if (IsInterruption(context, ex))
                         interruption = ExceptionDispatchInfo.Capture(ex);
-                    else
+                    else if (!unconfirmed)
                         rejection = ex;
                 }
 
@@ -353,13 +401,13 @@ namespace PPDS.Migration.Import
                     {
                         interruption = ExceptionDispatchInfo.Capture(ex);
                     }
-                    catch (Exception ex) when (interruption == null && rejection == null &&
+                    catch (Exception ex) when (interruption == null && rejection == null && !unconfirmed &&
                                                !context.Options.ContinueOnError)
                     {
                         // The update was confirmed above; this failure is cleanup, not the row's outcome (#2218).
                         // The phase stops with this same exception. It is marked by reference so the importer keeps
                         // every confirmed update and does not count the stop's error row as a failed record.
-                        context.DeferredOutcomes?.MarkStop(ex, cleanupDiagnostic: true);
+                        outcomes.MarkStop(ex, cleanupDiagnostic: true);
                         interruption = ExceptionDispatchInfo.Capture(ex);
                     }
                     catch (Exception ex)
@@ -374,7 +422,7 @@ namespace PPDS.Migration.Import
                     _logger?.LogDebug(rejection, "Failed to update deferred fields for {Entity} record {RecordId}",
                         entityName, updates[i].Id);
                     failureCount++;
-                    context.DeferredOutcomes?.AddRejected(1);
+                    outcomes.AddRejected(1);
                     errors.Add(new BulkOperationError
                     {
                         Index = i,
@@ -396,7 +444,7 @@ namespace PPDS.Migration.Import
                             _logger?.LogDebug(interruption.SourceException,
                                 "Releasing the client for {Entity} record {RecordId} was interrupted after its update failed",
                                 entityName, updates[i].Id);
-                            context.DeferredOutcomes?.MarkStop(rejection, cleanupDiagnostic: false);
+                            outcomes.MarkStop(rejection, cleanupDiagnostic: false);
                         }
 
                         ExceptionDispatchInfo.Throw(rejection);
@@ -406,6 +454,13 @@ namespace PPDS.Migration.Import
                 // Not a row outcome: the same exception stops the phase (an interruption whatever ContinueOnError
                 // says, a strict ordinary release failure as above), and no further client is acquired.
                 interruption?.Throw();
+
+                if (unconfirmed && !context.Options.ContinueOnError)
+                {
+                    notAttempted = updates.Count - i - 1;
+                    outcomes.AddNotAttempted(notAttempted);
+                    break;
+                }
 
                 // Report progress periodically (every 100 records)
                 if ((i + 1) % 100 == 0 || i == updates.Count - 1)
@@ -427,7 +482,8 @@ namespace PPDS.Migration.Import
             return new BulkOperationResult
             {
                 SuccessCount = successCount,
-                FailureCount = failureCount,
+                FailureCount = errors.Count,
+                NotAttemptedCount = notAttempted,
                 Errors = errors
             };
         }

@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -75,6 +76,7 @@ namespace PPDS.Migration.Progress
         /// <inheritdoc />
         public void Complete(MigrationResult result)
         {
+            var unconfirmed = result.UnconfirmedCount;
             var output = new
             {
                 phase = "complete",
@@ -83,6 +85,12 @@ namespace PPDS.Migration.Progress
                 recordsProcessed = result.RecordsProcessed,
                 successCount = result.SuccessCount,
                 failureCount = result.FailureCount,
+                unconfirmedCount = unconfirmed > 0 ? (int?)unconfirmed : null,
+                guidance = unconfirmed > 0 ? "Verify unconfirmed writes in the target before retrying." : null,
+                recordsUnconfirmed = result.RecordsUnconfirmed,
+                deferredUpdatesUnconfirmed = result.DeferredUpdatesUnconfirmed,
+                notAttemptedCount = result.NotAttemptedCount,
+                deferredUpdatesNotAttempted = result.DeferredUpdatesNotAttempted,
                 unresolvedLookupFailures = result.UnresolvedLookupFailures,
                 unresolvedLookupsSkipped = result.UnresolvedLookupsSkipped,
                 rps = Math.Round(result.RecordsPerSecond, 1),
@@ -99,10 +107,14 @@ namespace PPDS.Migration.Progress
             // Redact any potential connection strings in exception messages
             var safeMessage = PPDS.Dataverse.Security.ConnectionStringRedactor.RedactExceptionMessage(exception.Message);
 
+            var failure = exception as ImportFailureException;
             var output = new
             {
                 phase = "error",
                 message = safeMessage,
+                isUnconfirmed = failure?.Error.IsUnconfirmed == true ? (bool?)true : null,
+                unconfirmedCount = failure?.UnconfirmedCount > 0 ? failure.UnconfirmedCount : (int?)null,
+                guidance = failure?.UnconfirmedCount > 0 ? "Verify unconfirmed writes in the target before retrying." : null,
                 context,
                 timestamp = DateTime.UtcNow.ToString("O")
             };

@@ -417,8 +417,107 @@ public class DeferredFieldProcessorTests
         snapshot.Errors.Should().BeEmpty();
     }
 
-    // Records of an entity already known not to support bulk updates, so every update takes the individual fallback.
-    private ImportContext CreateFallbackContext(int count, bool continueOnError, out DeferredTally tally)
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FallbackTimeout_PreservesSourceIdentityWithoutReplay(bool continueOnError)
+    {
+        var context = CreateFallbackContext(3, continueOnError, out var tally);
+        _client.SetupSequence(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>()))
+            .ReturnsAsync(new OrganizationResponse())
+            .ThrowsAsync(new TimeoutException())
+            .ReturnsAsync(new OrganizationResponse());
+        _client.Setup(c => c.DisposeAsync()).Returns(ValueTask.CompletedTask);
+
+        var phase = await _sut.ProcessAsync(context, CancellationToken.None);
+
+        phase.Success.Should().BeFalse();
+        phase.SuccessCount.Should().Be(continueOnError ? 2 : 1);
+        phase.FailureCount.Should().Be(0);
+        phase.NotAttemptedCount.Should().Be(continueOnError ? 0 : 1);
+        phase.UnconfirmedCount.Should().Be(1);
+        phase.RecordsProcessed.Should().Be(continueOnError ? 3 : 2);
+        var row = Assert.Single(phase.Errors);
+        row.IsUnconfirmed.Should().BeTrue();
+        row.Phase.Should().Be(MigrationPhase.ProcessingDeferredFields);
+        row.RecordId.Should().Be(context.Data.EntityData["team"][1].Id);
+        Assert.Same(row, Assert.Single(tally.Snapshot().Errors));
+        _client.Verify(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>()), Times.Exactly(phase.RecordsProcessed));
+        _client.Verify(c => c.DisposeAsync(), Times.Exactly(phase.RecordsProcessed));
+    }
+
+    [Fact]
+    public async Task DeferredRemainder_UnconfirmedIndexFollowsProbeAndExcludesUnsentTail()
+    {
+        var context = CreateFallbackContext(3, false, out var tally, forceFallback: false);
+        _bulkExecutor.SetupSequence(x => x.UpdateMultipleAsync("team",
+                It.IsAny<IEnumerable<Entity>>(), It.IsAny<BulkOperationOptions>(),
+                It.IsAny<DataverseClientOptions>(), It.IsAny<IProgress<ProgressSnapshot>>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BulkOperationResult { SuccessCount = 1 })
+            .ReturnsAsync(new BulkOperationResult
+            {
+                FailureCount = 1,
+                NotAttemptedCount = 1,
+                Errors = new[] { new BulkOperationError { Index = 0, IsUnconfirmed = true } }
+            });
+
+        var phase = await _sut.ProcessAsync(context, CancellationToken.None);
+
+        phase.Success.Should().BeFalse();
+        phase.SuccessCount.Should().Be(1);
+        phase.FailureCount.Should().Be(0);
+        phase.UnconfirmedCount.Should().Be(1);
+        phase.NotAttemptedCount.Should().Be(1);
+        phase.RecordsProcessed.Should().Be(2);
+        Assert.Single(phase.Errors).RecordId.Should().Be(context.Data.EntityData["team"][1].Id);
+        tally.Snapshot().UnconfirmedCount.Should().Be(1);
+        VerifyAcquired(Times.Never());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DeferredRemainder_InterruptedAfterPartialBatch_PreservesProbeAndSettledRows(bool cancelled)
+    {
+        var context = CreateFallbackContext(4, false, out var tally, forceFallback: false);
+        Exception stop = cancelled ? new OperationCanceledException() : new InvalidOperationException("acquire failed");
+        var calls = 0;
+        _bulkExecutor.Setup(x => x.UpdateMultipleAsync("team",
+                It.IsAny<IEnumerable<Entity>>(), It.IsAny<BulkOperationOptions>(),
+                It.IsAny<DataverseClientOptions>(), It.IsAny<IProgress<ProgressSnapshot>>(),
+                It.IsAny<CancellationToken>()))
+            .Returns((string _, IEnumerable<Entity> records, BulkOperationOptions? options,
+                DataverseClientOptions? client, IProgress<ProgressSnapshot>? progress, CancellationToken token) =>
+            {
+                if (++calls == 1)
+                    return Task.FromResult(new BulkOperationResult { SuccessCount = 1 });
+
+                Assert.IsAssignableFrom<IProgress<BulkOperationResult>>(progress).Report(new BulkOperationResult
+                {
+                    SuccessCount = 1,
+                    FailureCount = 1,
+                    Errors = new[] { new BulkOperationError { Index = 1, IsUnconfirmed = true } }
+                });
+                return Task.FromException<BulkOperationResult>(stop);
+            });
+
+        var thrown = await Record.ExceptionAsync(() => _sut.ProcessAsync(context, CancellationToken.None));
+
+        thrown.Should().BeSameAs(stop);
+        calls.Should().Be(2);
+        tally.IsCleanupStop(stop).Should().Be(!cancelled);
+        var phase = tally.Snapshot();
+        phase.SuccessCount.Should().Be(2);
+        phase.FailureCount.Should().Be(0);
+        phase.UnconfirmedCount.Should().Be(1);
+        Assert.Single(phase.Errors).RecordId.Should().Be(context.Data.EntityData["team"][2].Id);
+        VerifyAcquired(Times.Never());
+    }
+
+    // Force individual updates unless testing probe/remainder accounting.
+    private ImportContext CreateFallbackContext(int count, bool continueOnError, out DeferredTally tally,
+        bool forceFallback = true)
     {
         var idMappings = new IdMappingCollection();
         var records = new List<Entity>();
@@ -431,7 +530,7 @@ public class DeferredFieldProcessorTests
             records.Add(new Entity("team", oldId) { ["parentteamid"] = new EntityReference("team", oldRefId) });
         }
 
-        _prober.MarkBulkNotSupported("team");
+        if (forceFallback) _prober.MarkBulkNotSupported("team");
         var context = CreateContext(
             deferredFields: new Dictionary<string, IReadOnlyList<string>>
             {

@@ -163,4 +163,32 @@ public sealed class McpToolErrorHelperTests
         doc.RootElement.GetProperty("userMessage").GetString()
             .Should().NotBeNullOrEmpty();
     }
+
+    [Fact]
+    public async System.Threading.Tasks.Task ThrowStructuredError_UnreadableProfilesFile_CarriesItsCodeAndMessage()
+    {
+        // Arrange: a profiles file that cannot be read, in a temporary folder (#2001)
+        var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ppds-mcp-profiles-" + System.Guid.NewGuid().ToString("N")[..8]);
+        System.IO.Directory.CreateDirectory(dir);
+        try
+        {
+            var path = System.IO.Path.Combine(dir, "profiles.json");
+            await System.IO.File.WriteAllTextAsync(path, "{ \"profiles\": [");
+            using var store = new PPDS.Auth.Profiles.ProfileStore(path);
+            var failure = await Assert.ThrowsAsync<PPDS.Auth.Profiles.ProfilesFileException>(() => store.LoadAsync());
+
+            // Act
+            var ex = Assert.Throws<McpException>(() => McpToolErrorHelper.ThrowStructuredError(failure));
+
+            // Assert
+            var doc = JsonDocument.Parse(ex.Message);
+            doc.RootElement.GetProperty("errorCode").GetString().Should().Be(ErrorCodes.Validation.ProfilesFileInvalid);
+            doc.RootElement.GetProperty("userMessage").GetString().Should().Contain(System.IO.Path.GetFullPath(path));
+            System.IO.File.Exists(path).Should().BeTrue();
+        }
+        finally
+        {
+            System.IO.Directory.Delete(dir, recursive: true);
+        }
+    }
 }

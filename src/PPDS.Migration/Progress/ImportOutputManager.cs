@@ -52,9 +52,10 @@ namespace PPDS.Migration.Progress
         private bool _importClaimed;
         private bool _summaryOpened;
         private int _errorCount;
-        // Logged lines that are run-level diagnostics, not failed records: strict lookup stops and
-        // strict release-failure stops after a confirmed deferred update (#2218).
-        private int _diagnosticLineCount;
+        // Each successfully written line belongs to at most one outcome bucket.
+        private int _failedRecords;
+        private int _recordsUnconfirmed;
+        private int _deferredUpdatesUnconfirmed;
         private int _disposed;
 
         private static readonly JsonSerializerOptions JsonLineOptions = new()
@@ -252,24 +253,17 @@ namespace PPDS.Migration.Progress
             if (error == null) return;
             ThrowIfDisposed();
 
-            // Strict lookup stops add a run-level diagnostic after the affected rows. A strict stop on a client
-            // release failure after a confirmed deferred update is a diagnostic too, flagged by the importer
-            // (#2218). Both lines are written and counted in ErrorCount, but neither is a failed record.
-            var notRecordFailure = error.CleanupDiagnostic || error is
-            {
-                Phase: MigrationPhase.Importing, Pattern: UnresolvedLookupException.ErrorPattern,
-                RecordId: null, RecordIndex: null
-            };
             var line = new ErrorLine
             {
                 Entity = error.EntityLogicalName,
                 RecordId = error.RecordId,
                 RecordIndex = error.RecordIndex,
+                Operation = error.Operation,
+                IsUnconfirmed = error.IsUnconfirmed,
                 ErrorCode = error.ErrorCode,
                 Message = error.Message,
                 Pattern = ErrorReportWriter.ClassifyError(error),
-                Timestamp = error.Timestamp,
-                Diagnostics = error.Diagnostics
+                Timestamp = error.Timestamp
             };
 
             // Remove empty pattern
@@ -281,6 +275,7 @@ namespace PPDS.Migration.Progress
             string json;
             try
             {
+                line.Diagnostics = ImportErrorClassifier.ReferenceEvidence(error.Diagnostics);
                 json = JsonSerializer.Serialize(line, JsonLineOptions);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -300,7 +295,15 @@ namespace PPDS.Migration.Progress
                 ThrowIfSummaryOpened();
                 WriteLine(_streams.Value.Errors, json, errorStream: true);
                 Interlocked.Increment(ref _errorCount);
-                if (notRecordFailure) _diagnosticLineCount++;
+                if (error.IsRecordFailure)
+                    _failedRecords++;
+                else if (error.IsUnconfirmed)
+                {
+                    if (error.Phase == MigrationPhase.ProcessingDeferredFields)
+                        _deferredUpdatesUnconfirmed++;
+                    else
+                        _recordsUnconfirmed++;
+                }
             }
         }
 
@@ -393,11 +396,13 @@ namespace PPDS.Migration.Progress
             if (HasStreamFailure)
                 throw new IOException(IncompleteMessage);
 
-            int loggedLines, failedRecords;
+            int loggedLines, failedRecords, recordsUnconfirmed, deferredUpdatesUnconfirmed;
             lock (_errorLock)
             {
                 loggedLines = _errorCount;
-                failedRecords = loggedLines - _diagnosticLineCount;
+                failedRecords = result.StoppedWriteFailureCount ?? _failedRecords;
+                recordsUnconfirmed = Math.Max(result.RecordsUnconfirmed, _recordsUnconfirmed);
+                deferredUpdatesUnconfirmed = Math.Max(result.DeferredUpdatesUnconfirmed, _deferredUpdatesUnconfirmed);
             }
 
             var summary = new ImportSummary
@@ -413,6 +418,10 @@ namespace PPDS.Migration.Progress
                 RecordsImported = result.RecordsImported,
                 RecordsUpdated = result.RecordsUpdated,
                 RecordsFailed = failedRecords,
+                RecordsUnconfirmed = recordsUnconfirmed,
+                DeferredUpdatesUnconfirmed = deferredUpdatesUnconfirmed,
+                RecordsNotAttempted = result.RecordsNotAttempted > 0 ? result.RecordsNotAttempted : null,
+                DeferredUpdatesNotAttempted = result.DeferredUpdatesNotAttempted > 0 ? result.DeferredUpdatesNotAttempted : null,
                 RelationshipsProcessed = result.RelationshipsProcessed > 0 ? result.RelationshipsProcessed : null,
                 RelationshipsFailed = result.RelationshipsFailed > 0 ? result.RelationshipsFailed : null,
                 RecordsPerSecond = result.RecordsPerSecond,
@@ -425,6 +434,8 @@ namespace PPDS.Migration.Progress
                         RecordCount = er.RecordCount,
                         SuccessCount = er.SuccessCount,
                         FailureCount = er.FailureCount,
+                        UnconfirmedCount = er.UnconfirmedCount > 0 ? er.UnconfirmedCount : null,
+                        NotAttemptedCount = er.NotAttemptedCount > 0 ? er.NotAttemptedCount : null,
                         CreatedCount = er.CreatedCount,
                         UpdatedCount = er.UpdatedCount,
                         Duration = er.Duration,
@@ -493,7 +504,11 @@ namespace PPDS.Migration.Progress
 
             // Log completion to progress log
             var status = result.Success ? "completed successfully" : "completed with errors";
-            WriteProgress($"Import {status}. Duration: {result.Duration:hh\\:mm\\:ss}, Imported: {result.RecordsImported:N0}, Failed: {summary.RecordsFailed:N0}", completion: true);
+            var unsent = result.RecordsNotAttempted + result.DeferredUpdatesNotAttempted;
+            var uncertain = recordsUnconfirmed + deferredUpdatesUnconfirmed;
+            var unsentText = unsent > 0 ? $", Not attempted: {unsent:N0}" : string.Empty;
+            var uncertainText = uncertain > 0 ? $", Unconfirmed: {uncertain:N0} (verify before retrying)" : string.Empty;
+            WriteProgress($"Import {status}. Duration: {result.Duration:hh\\:mm\\:ss}, Imported: {result.RecordsImported:N0}, Failed: {summary.RecordsFailed:N0}{unsentText}{uncertainText}", completion: true);
         }
 
         /// <summary>
@@ -577,6 +592,13 @@ namespace PPDS.Migration.Progress
             [JsonPropertyName("recordIndex")]
             public int? RecordIndex { get; set; }
 
+            [JsonPropertyName("isUnconfirmed")]
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+            public bool IsUnconfirmed { get; set; }
+
+            [JsonPropertyName("operation")]
+            public string? Operation { get; set; }
+
             [JsonPropertyName("errorCode")]
             public int? ErrorCode { get; set; }
 
@@ -627,6 +649,20 @@ namespace PPDS.Migration.Progress
 
             [JsonPropertyName("recordsUpdated")]
             public int RecordsUpdated { get; set; }
+
+            [JsonPropertyName("recordsUnconfirmed")]
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+            public int RecordsUnconfirmed { get; set; }
+
+            [JsonPropertyName("deferredUpdatesUnconfirmed")]
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+            public int DeferredUpdatesUnconfirmed { get; set; }
+
+            [JsonPropertyName("recordsNotAttempted")]
+            public int? RecordsNotAttempted { get; set; }
+
+            [JsonPropertyName("deferredUpdatesNotAttempted")]
+            public int? DeferredUpdatesNotAttempted { get; set; }
 
             [JsonPropertyName("recordsFailed")]
             public int RecordsFailed { get; set; }
@@ -726,6 +762,12 @@ namespace PPDS.Migration.Progress
 
             [JsonPropertyName("successCount")]
             public int SuccessCount { get; set; }
+
+            [JsonPropertyName("unconfirmedCount")]
+            public int? UnconfirmedCount { get; set; }
+
+            [JsonPropertyName("notAttemptedCount")]
+            public int? NotAttemptedCount { get; set; }
 
             [JsonPropertyName("failureCount")]
             public int FailureCount { get; set; }

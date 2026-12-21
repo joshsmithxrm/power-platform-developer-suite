@@ -82,16 +82,9 @@ namespace PPDS.Migration.Import
             IProgress<ProgressSnapshot>? progress,
             CancellationToken cancellationToken) =>
             ExecuteWithProbeAsync(entityName, records, operationType, options, clientOptions, fallbackExecutor,
-                progress, bulkResultReturned: null, cancellationToken);
+                progress, cancellationToken, null);
 
-        /// <summary>
-        /// Same as the public overload. <paramref name="bulkResultReturned"/> receives each bulk result as soon as
-        /// its call returns: the probe (unless it showed that bulk is not supported, in which case nothing is
-        /// passed and the fallback runs for every record) and then the remaining records. It is never passed the
-        /// fallback's result, so a caller that counts the fallback's own outcomes counts nothing twice. A bulk
-        /// call that throws passes nothing.
-        /// </summary>
-        internal async Task<BulkOperationResult> ExecuteWithProbeAsync(
+        internal Task<BulkOperationResult> ExecuteWithProbeAsync(
             string entityName,
             IReadOnlyList<Entity> records,
             BulkOperationType operationType,
@@ -101,6 +94,20 @@ namespace PPDS.Migration.Import
             IProgress<ProgressSnapshot>? progress,
             Action<BulkOperationResult>? bulkResultReturned,
             CancellationToken cancellationToken)
+            => ExecuteWithProbeAsync(entityName, records, operationType, options, clientOptions, fallbackExecutor,
+                progress, cancellationToken, null, bulkResultReturned);
+
+        internal async Task<BulkOperationResult> ExecuteWithProbeAsync(
+            string entityName,
+            IReadOnlyList<Entity> records,
+            BulkOperationType operationType,
+            BulkOperationOptions options,
+            DataverseClientOptions? clientOptions,
+            Func<string, IReadOnlyList<Entity>, Task<BulkOperationResult>> fallbackExecutor,
+            IProgress<ProgressSnapshot>? progress,
+            CancellationToken cancellationToken,
+            Action<BulkOperationResult>? preservePartial,
+            Action<BulkOperationResult>? returned = null)
         {
             if (records == null || records.Count == 0)
             {
@@ -134,23 +141,58 @@ namespace PPDS.Migration.Import
                 return await fallbackExecutor(entityName, records).ConfigureAwait(false);
             }
 
-            // The probe's outcome is settled and the fallback will not run for it.
-            bulkResultReturned?.Invoke(probeResult);
+            // A strict stop or cancellation leaves the rest unexecuted, even when the probe lost its reply.
+            if (probeResult.WasCancelled || (!options.ContinueOnError && !probeResult.IsSuccess))
+            {
+                var stopped = probeResult with
+                {
+                    NotAttemptedCount = probeResult.NotAttemptedCount + records.Count - 1
+                };
+                returned?.Invoke(stopped);
+                return stopped;
+            }
 
-            // Probe succeeded - process remaining records in bulk
+            returned?.Invoke(probeResult);
             if (records.Count > 1)
             {
                 var remainingRecords = records.Skip(1).ToList();
-                var remainingResult = await ExecuteBulkOperationAsync(
-                    entityName, remainingRecords, operationType, options, clientOptions, progress, cancellationToken).ConfigureAwait(false);
-                bulkResultReturned?.Invoke(remainingResult);
+                var capture = preservePartial == null && returned == null ? null : new BatchProgress(progress);
+                BulkOperationResult remainingResult;
+                try
+                {
+                    remainingResult = await ExecuteBulkOperationAsync(
+                        entityName, remainingRecords, operationType, options, clientOptions, capture ?? progress, cancellationToken).ConfigureAwait(false);
+                }
+                catch
+                {
+                    // Preserve all completed parts without counting an unstarted batch or losing
+                    // the probe offset. The original exception remains the reason the import stops.
+                    if (capture?.Completed is { } partial)
+                        returned?.Invoke(partial);
+                    preservePartial?.Invoke(capture?.Completed is { } completed
+                        ? MergeBulkResults(probeResult, completed)
+                        : probeResult);
+                    throw;
+                }
 
+                returned?.Invoke(remainingResult);
                 // Merge probe result with remaining result
                 return MergeBulkResults(probeResult, remainingResult);
             }
 
             // Only had 1 record, probe was the entire batch
             return probeResult;
+        }
+
+        // The executor publishes a partial result synchronously only if a batch sequence throws.
+        // Ordinary progress and successful return values continue along their existing paths.
+        private sealed class BatchProgress(IProgress<ProgressSnapshot>? progress)
+            : IProgress<ProgressSnapshot>, IProgress<BulkOperationResult>
+        {
+            public BulkOperationResult? Completed { get; private set; }
+
+            public void Report(ProgressSnapshot value) => progress?.Report(value);
+            public void Report(BulkOperationResult value) => Completed = value;
         }
 
         /// <summary>
@@ -208,7 +250,8 @@ namespace PPDS.Migration.Import
         public static bool IsBulkNotSupportedFailure(BulkOperationResult result, int totalRecords)
         {
             // Only consider it a "not supported" failure if ALL records failed
-            if (result.FailureCount != totalRecords || result.Errors.Count == 0)
+            if (result.WasCancelled || result.FailureCount != totalRecords || result.Errors.Count == 0 ||
+                result.Errors.Any(error => error.IsUnconfirmed))
                 return false;
 
             // Check if first error indicates bulk operation not supported
@@ -235,12 +278,14 @@ namespace PPDS.Migration.Import
             var adjustedErrors = remainingResult.Errors
                 .Select(e => new BulkOperationError
                 {
+                    IsUnconfirmed = e.IsUnconfirmed,
                     Index = e.Index + 1, // Offset by 1 for the probe record
                     RecordId = e.RecordId,
                     ErrorCode = e.ErrorCode,
                     Message = e.Message,
                     FieldName = e.FieldName,
-                    FieldValueDescription = e.FieldValueDescription
+                    FieldValueDescription = e.FieldValueDescription,
+                    Diagnostics = e.Diagnostics
                 })
                 .ToList();
 
@@ -250,6 +295,8 @@ namespace PPDS.Migration.Import
             {
                 SuccessCount = probeResult.SuccessCount + remainingResult.SuccessCount,
                 FailureCount = probeResult.FailureCount + remainingResult.FailureCount,
+                NotAttemptedCount = probeResult.NotAttemptedCount + remainingResult.NotAttemptedCount,
+                WasCancelled = probeResult.WasCancelled || remainingResult.WasCancelled,
                 CreatedCount = probeResult.CreatedCount + remainingResult.CreatedCount,
                 UpdatedCount = probeResult.UpdatedCount + remainingResult.UpdatedCount,
                 Errors = allErrors

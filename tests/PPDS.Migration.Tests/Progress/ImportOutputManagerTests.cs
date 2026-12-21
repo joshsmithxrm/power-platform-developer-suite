@@ -27,6 +27,108 @@ public sealed class ImportOutputManagerTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Reports_DistinguishUnsentAndUnconfirmed_FromDiagnosticLines(bool unconfirmed)
+    {
+        await using var output = new ImportOutputManager(Report);
+        var id = Guid.NewGuid();
+        var write = new MigrationError
+        {
+            Phase = MigrationPhase.Importing, EntityLogicalName = "account", RecordId = id, RecordIndex = 1,
+            Message = unconfirmed ? "awaiting confirmation" : "rejected", IsUnconfirmed = unconfirmed
+        };
+        var result = new ImportResult
+        {
+            SourceRecordCount = 3, RecordsImported = 1, RecordsNotAttempted = 1,
+            RecordsUnconfirmed = unconfirmed ? 1 : 0,
+            EntityResults = new[]
+            {
+                new EntityImportResult
+                {
+                    EntityLogicalName = "account", RecordCount = 2, SuccessCount = 1,
+                    FailureCount = unconfirmed ? 0 : 1, NotAttemptedCount = 1, Errors = new[] { write }
+                }
+            },
+            Errors = new[]
+            {
+                write, new MigrationError { Message = "release failed", CleanupDiagnostic = true },
+                new MigrationError { Phase = MigrationPhase.Importing, Pattern = UnresolvedLookupException.ErrorPattern }
+            }
+        };
+
+        foreach (var error in result.Errors) output.LogError(error);
+        await output.WriteSummaryAsync(result, null, null);
+        await ErrorReportWriter.WriteAsync(Report + ".full.json", result, null, null);
+
+        Assert.Equal(3, output.ErrorCount);
+        using var streamed = JsonDocument.Parse(await File.ReadAllTextAsync(output.SummaryPath));
+        var summary = streamed.RootElement;
+        Assert.Equal(1, summary.GetProperty("recordsImported").GetInt32());
+        Assert.Equal(1, summary.GetProperty("recordsNotAttempted").GetInt32());
+        Assert.Equal(unconfirmed ? 0 : 1, summary.GetProperty("recordsFailed").GetInt32());
+        Assert.Equal(1, summary.GetProperty("entities")[0].GetProperty("notAttemptedCount").GetInt32());
+        using var full = JsonDocument.Parse(await File.ReadAllTextAsync(Report + ".full.json"));
+        var report = full.RootElement;
+        var totals = report.GetProperty("summary");
+        Assert.Equal(2, totals.GetProperty("totalRecords").GetInt32());
+        Assert.Equal(1, totals.GetProperty("notAttemptedCount").GetInt32());
+        Assert.Equal(unconfirmed ? 0 : 1, totals.GetProperty("failureCount").GetInt32());
+        Assert.Equal(3, report.GetProperty("errors").GetArrayLength());
+        Assert.Equal(!unconfirmed, report.TryGetProperty("retryManifest", out _));
+        if (unconfirmed)
+        {
+            Assert.Equal(1, summary.GetProperty("recordsUnconfirmed").GetInt32());
+            Assert.Equal(1, totals.GetProperty("recordsUnconfirmed").GetInt32());
+            Assert.Equal(1, summary.GetProperty("entities")[0].GetProperty("unconfirmedCount").GetInt32());
+        }
+    }
+
+    [Fact]
+    public async Task Reports_UnconfirmedDeferredUpdate_VetoesSameKeyWithoutRetryingAssociationsOrCleanup()
+    {
+        await using var output = new ImportOutputManager(Report);
+        var id = Guid.NewGuid();
+        var result = new ImportResult
+        {
+            RecordsImported = 2, RecordsUpdated = 1, DeferredUpdatesUnconfirmed = 1,
+            RelationshipsProcessed = 4, RelationshipsFailed = 1,
+            Errors = new[]
+            {
+                new MigrationError { EntityLogicalName = "account", RecordId = id, Phase = MigrationPhase.Importing },
+                new MigrationError { EntityLogicalName = "ACCOUNT", RecordId = id,
+                    IsUnconfirmed = true, Phase = MigrationPhase.ProcessingDeferredFields },
+                new MigrationError { EntityLogicalName = "account", RecordId = Guid.NewGuid(),
+                    Phase = MigrationPhase.ProcessingRelationships },
+                new MigrationError { EntityLogicalName = "account", RecordId = Guid.NewGuid(), CleanupDiagnostic = true }
+            }
+        };
+
+        foreach (var error in result.Errors) output.LogError(error);
+        await output.WriteSummaryAsync(result, null, null);
+        await ErrorReportWriter.WriteAsync(Report + ".full.json", result, null, null);
+
+        using var streamed = JsonDocument.Parse(await File.ReadAllTextAsync(output.SummaryPath));
+        using var full = JsonDocument.Parse(await File.ReadAllTextAsync(Report + ".full.json"));
+        var report = full.RootElement;
+        var totals = report.GetProperty("summary");
+        Assert.False(report.TryGetProperty("retryManifest", out _));
+        Assert.Equal(1, report.GetProperty("entitiesSummary")[0].GetProperty("failureCount").GetInt32());
+        Assert.Equal(5, totals.GetProperty("totalRecords").GetInt32());
+        Assert.Equal(1, totals.GetProperty("failureCount").GetInt32());
+        Assert.Equal(1, streamed.RootElement.GetProperty("recordsFailed").GetInt32());
+        foreach (var summary in new[] { streamed.RootElement, totals })
+        {
+            Assert.Equal(1, summary.GetProperty("deferredUpdatesUnconfirmed").GetInt32());
+            Assert.False(summary.TryGetProperty("recordsUnconfirmed", out _));
+            Assert.Equal(2, summary.GetProperty("recordsImported").GetInt32());
+            Assert.Equal(1, summary.GetProperty("recordsUpdated").GetInt32());
+            Assert.Equal(4, summary.GetProperty("relationshipsProcessed").GetInt32());
+            Assert.Equal(1, summary.GetProperty("relationshipsFailed").GetInt32());
+        }
+    }
+
+    [Theory]
     [InlineData(".")]
     [InlineData("..")]
     public async Task DotSegmentBase_SuffixesBeforeResolvingEachDestination(string segment)

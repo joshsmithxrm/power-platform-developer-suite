@@ -414,7 +414,7 @@ public partial class RpcMethodHandler
     {
         var limit = Math.Min(request.Limit, 1000);
         var store = _authServices.GetRequiredService<ProfileStore>();
-        var collection = await store.LoadAsync(cancellationToken);
+        var collection = await ProfileStoreCallAsync(() => store.LoadAsync(cancellationToken));
 
         var profile = collection.ActiveProfile
             ?? throw new RpcException(ErrorCodes.Auth.NoActiveProfile, "No active profile configured");
@@ -467,7 +467,7 @@ public partial class RpcMethodHandler
         }
 
         var store = _authServices.GetRequiredService<ProfileStore>();
-        var collection = await store.LoadAsync(cancellationToken);
+        var collection = await ProfileStoreCallAsync(() => store.LoadAsync(cancellationToken));
 
         var profile = collection.ActiveProfile
             ?? throw new RpcException(ErrorCodes.Auth.NoActiveProfile, "No active profile configured");
@@ -608,7 +608,7 @@ public partial class RpcMethodHandler
             try
             {
                 var description = await service.ExplainAsync(request.Sql, ct);
-                var formatted = Tui.Components.QueryPlanView.FormatPlanTree(description);
+                var formatted = QueryPlanFormatter.FormatPlanTree(description);
                 var fetchXml = service.TranspileSql(request.Sql);
 
                 return new QueryExplainResponse
