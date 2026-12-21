@@ -6,6 +6,7 @@ using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Plugins.Models;
 using PPDS.Cli.Plugins.Registration;
+using PPDS.Cli.Services;
 using PPDS.Cli.Services.Plugins;
 
 namespace PPDS.Cli.Commands.Plugins;
@@ -376,7 +377,7 @@ public static class RegisterCommand
     {
         var typeArgument = new Argument<string>("type")
         {
-            Description = "Plugin type name (fully qualified) or GUID"
+            Description = "Plugin type name (fully qualified) or GUID, or a service endpoint name or GUID for a serviceEndpoint handler"
         };
 
         var messageOption = new Option<string>("--message")
@@ -529,20 +530,36 @@ public static class RegisterCommand
                 Console.Error.WriteLine($"Registering step: {stepName}");
             }
 
-            // Find the plugin type by id, or by a name that matches exactly one type (GH #2018).
-            var pluginType = await registrationService.GetPluginTypeByNameOrIdAsync(typeName, cancellationToken);
-            if (pluginType == null)
+            var isEndpoint = string.Equals(eventHandlerType, "serviceEndpoint", StringComparison.OrdinalIgnoreCase);
+            var isId = Guid.TryParse(typeName, out var id);
+            Guid? handlerId;
+            string? handlerName;
+            if (isEndpoint)
+            {
+                var endpoints = serviceProvider.GetRequiredService<IServiceEndpointService>();
+                var endpoint = isId
+                    ? await endpoints.GetByIdAsync(id, cancellationToken)
+                    : await endpoints.GetByNameAsync(typeName, cancellationToken);
+                handlerId = endpoint?.Id;
+                handlerName = endpoint?.Name;
+            }
+            else
+            {
+                var pluginType = await registrationService.GetPluginTypeByNameOrIdAsync(typeName, cancellationToken);
+                handlerId = pluginType?.Id;
+                handlerName = pluginType?.TypeName;
+            }
+            if (handlerId is null)
             {
                 writer.WriteError(new StructuredError(
                     ErrorCodes.Operation.NotFound,
-                    $"Plugin type not found: {typeName}",
+                    $"{(isEndpoint ? "Service endpoint" : "Plugin type")} not found: {typeName}",
                     Target: typeName));
                 return ExitCodes.NotFoundError;
             }
 
-            // A type given by id names the step after the type's name, as a type given by name does.
-            if (name is null && Guid.TryParse(typeName, out _))
-                stepName = $"{pluginType.TypeName}: {message} of {entity}";
+            if (name is null && isId)
+                stepName = $"{handlerName}: {message} of {entity}";
 
             // Get message ID
             var messageId = await registrationService.GetSdkMessageIdAsync(message, cancellationToken);
@@ -586,7 +603,7 @@ public static class RegisterCommand
             stepConfig.ExecutionOrder = rank;
             stepConfig.PreserveLegacyPlaceholders();
             stepConfig.ResetFields = resetFields?.ToList() ?? [];
-            var stepId = await registrationService.UpsertStepAsync(pluginType.Id, eventHandlerType, stepConfig, messageId.Value, filterId, solution, cancellationToken: cancellationToken);
+            var stepId = await registrationService.UpsertStepAsync(handlerId.Value, eventHandlerType, stepConfig, messageId.Value, filterId, solution, cancellationToken: cancellationToken);
 
             var result = new RegisterStepResult
             {

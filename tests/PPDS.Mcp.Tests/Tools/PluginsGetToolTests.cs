@@ -328,29 +328,59 @@ public sealed class PluginsGetToolTests
         result.Package!.Id.Should().Be(FirstId);
     }
 
-    [Fact]
-    public async Task GetPackageAsync_PagedDisplayNamesDoNotHideAnExactUniqueName()
+    [Theory]
+    [InlineData("demo ", false, false)]
+    [InlineData("demo ", true, false)]
+    [InlineData("DEMO", false, true)]
+    [InlineData("DEMO", true, true)]
+    public async Task GetPackageAsync_SelectsTheSameExactMatchAcrossPages(string selector, bool paged, bool expectUnique)
     {
+        var display = PackageRecord(FirstId, selector, "other");
+        var unique = PackageRecord(SecondId, "Different", "demo");
         var executor = new Mock<IQueryExecutor>(MockBehavior.Strict);
-        var calls = new List<string>();
-        executor.Setup(e => e.ExecuteFetchXmlAsync(It.IsAny<string>(), null, null, false, It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string xml, int? _, string? cookie, bool count, CancellationToken ct) =>
+        executor.Setup(e => e.ExecuteFetchXmlAsync(It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<string?>(), false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string xml, int? page, string? cookie, bool count, CancellationToken ct) =>
             {
                 var conditions = System.Xml.Linq.XDocument.Parse(xml).Descendants("condition").ToArray();
-                Assert.All(conditions, condition => Assert.Equal("Contoso", (string?)condition.Attribute("value")));
+                Assert.All(conditions, condition => Assert.Equal(selector, (string?)condition.Attribute("value")));
+                // The server can include 'demo' for an equality filter on 'demo '.
                 var uniqueOnly = conditions.Length == 1 && (string?)conditions[0].Attribute("attribute") == "uniquename";
-                calls.Add(uniqueOnly ? "unique" : "combined");
+                Assert.Equal(page == 2 ? "next" : null, cookie);
+                var more = paged && !uniqueOnly && page is null;
+                var records = uniqueOnly || page == 2 ? new[] { unique } : more ? [display] : [display, unique];
                 return new PPDS.Dataverse.Query.QueryResult
                 {
-                    EntityLogicalName = "pluginpackage", Columns = [], Count = 1, MoreRecords = !uniqueOnly,
-                    Records = [uniqueOnly ? PackageRecord(FirstId, "another", "Contoso") : PackageRecord(SecondId, "Contoso", "other")]
+                    EntityLogicalName = "pluginpackage", Columns = [], Count = records.Length,
+                    MoreRecords = more, PagingCookie = more ? "next" : null, Records = records
                 };
             });
 
-        var result = await PluginsGetTool.GetPackageAsync("Contoso", executor.Object, CancellationToken.None);
+        var result = await PluginsGetTool.GetPackageAsync(selector, executor.Object, CancellationToken.None);
 
-        result.Package!.Id.Should().Be(FirstId);
-        Assert.Equal(new[] { "combined", "unique" }, calls);
+        result.Package!.Id.Should().Be(expectUnique ? SecondId : FirstId);
+    }
+
+    [Fact]
+    public async Task GetPackageAsync_DisplayMatchesOnDifferentPagesAreAmbiguous()
+    {
+        var executor = new Mock<IQueryExecutor>(MockBehavior.Strict);
+        executor.Setup(e => e.ExecuteFetchXmlAsync(It.IsAny<string>(), null, null, false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PPDS.Dataverse.Query.QueryResult
+            {
+                EntityLogicalName = "pluginpackage", Columns = [], Count = 1, MoreRecords = true,
+                Records = [PackageRecord(FirstId, "Demo", "a")]
+            });
+        executor.Setup(e => e.ExecuteFetchXmlAsync(It.IsAny<string>(), 2, null, false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PPDS.Dataverse.Query.QueryResult
+            {
+                EntityLogicalName = "pluginpackage", Columns = [], Count = 1,
+                Records = [PackageRecord(SecondId, "DEMO", "b")]
+            });
+
+        Func<Task> act = () => PluginsGetTool.GetPackageAsync("demo", executor.Object, CancellationToken.None);
+        var thrown = await act.Should().ThrowAsync<PpdsException>();
+        thrown.Which.ErrorCode.Should().Be(ErrorCodes.Validation.InvalidValue);
+        thrown.Which.UserMessage.Should().Contain(FirstId.ToString()).And.Contain(SecondId.ToString());
     }
 
     [Fact]
@@ -359,6 +389,8 @@ public sealed class PluginsGetToolTests
         (await PluginsGetTool.GetPackageAsync("Contoso", ExecutorReturning(out _, PackageRecord(FirstId, "Contoso", "contoso_A")), CancellationToken.None))
             .Package!.Id.Should().Be(FirstId);
         (await PluginsGetTool.GetPackageAsync("Contoso", ExecutorReturning(out _), CancellationToken.None))
+            .Found.Should().BeFalse();
+        (await PluginsGetTool.GetPackageAsync("demo ", ExecutorReturning(out _, PackageRecord(SecondId, "Different", "demo")), CancellationToken.None))
             .Found.Should().BeFalse();
     }
 

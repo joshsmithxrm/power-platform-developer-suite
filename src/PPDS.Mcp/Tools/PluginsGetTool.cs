@@ -138,8 +138,7 @@ public sealed class PluginsGetTool : McpToolBase
                     <condition attribute=""uniquename"" operator=""eq"" value=""{QueryValueExtensions.EscapeXml(nameOrId)}"" />
                 </filter>";
 
-        // A name lookup reads the first page of matches (no top="1") so that an ambiguous name is refused (GH #2018).
-        string FetchXml(string filter) => $@"
+        var fetchXml = $@"
             <fetch{(isGuid ? @" top=""1""" : string.Empty)}>
                 <entity name=""pluginpackage"">
                     <attribute name=""pluginpackageid"" />
@@ -149,22 +148,22 @@ public sealed class PluginsGetTool : McpToolBase
                     <attribute name=""ismanaged"" />
                     <attribute name=""createdon"" />
                     <attribute name=""modifiedon"" />
+                    <order attribute=""pluginpackageid"" />
                     <filter type=""and"">
-                        {filter}
+                        {condition}
                     </filter>
                 </entity>
             </fetch>";
 
-        var result = await queryExecutor.ExecuteFetchXmlAsync(FetchXml(condition), null, null, false, cancellationToken).ConfigureAwait(false);
-        // A display-name page can hide the one exact unique-name choice. Resolve that tier directly.
-        if (!isGuid && result.MoreRecords)
+        var result = await queryExecutor.ExecuteFetchXmlAsync(fetchXml, null, null, false, cancellationToken).ConfigureAwait(false);
+        var records = result.Records.ToList();
+        var page = 1;
+        while (!isGuid && result.MoreRecords)
         {
-            var uniqueFilter = $@"<condition attribute=""uniquename"" operator=""eq"" value=""{QueryValueExtensions.EscapeXml(nameOrId)}"" />";
-            var exact = await queryExecutor.ExecuteFetchXmlAsync(FetchXml(uniqueFilter), null, null, false, cancellationToken).ConfigureAwait(false);
-            if (exact.Records.Count > 0 || exact.MoreRecords)
-                result = exact;
+            result = await queryExecutor.ExecuteFetchXmlAsync(fetchXml, ++page, result.PagingCookie, false, cancellationToken).ConfigureAwait(false);
+            records.AddRange(result.Records);
         }
-        var record = isGuid ? result.Records.FirstOrDefault() : SelectSinglePackageMatch(result, nameOrId);
+        var record = isGuid ? records.FirstOrDefault() : SelectSinglePackageMatch(records, nameOrId);
 
         if (record == null)
             return new PluginsGetResult { Found = false };
@@ -415,17 +414,14 @@ public sealed class PluginsGetTool : McpToolBase
     /// must be one package. Several are refused through <see cref="PluginNameAmbiguity"/> (GH #2018).
     /// </summary>
     private static IReadOnlyDictionary<string, QueryValue>? SelectSinglePackageMatch(
-        PPDS.Dataverse.Query.QueryResult result,
+        IReadOnlyList<IReadOnlyDictionary<string, QueryValue>> records,
         string name)
     {
-        // A full page with more to come is ambiguous whatever it holds; let the shared rule report it.
-        if (result.MoreRecords)
-            return SelectSingleNameMatch(result, "Package", name, "pluginpackageid", DescribePackageCandidate);
-
-        var byUniqueName = result.Records
+        var byUniqueName = records
             .Where(r => string.Equals(r.GetString("uniquename"), name, StringComparison.OrdinalIgnoreCase))
             .ToList();
-        var candidates = byUniqueName.Count > 0 ? byUniqueName : result.Records.ToList();
+        var matches = byUniqueName.Count > 0 ? byUniqueName : records.Where(r => string.Equals(r.GetString("name"), name, StringComparison.OrdinalIgnoreCase));
+        var candidates = matches.DistinctBy(r => r.GetGuid("pluginpackageid")).ToList();
         if (candidates.Count <= 1)
             return candidates.FirstOrDefault();
 

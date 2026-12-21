@@ -564,6 +564,37 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
 
     #region Service endpoint names
 
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task RegisterStep_ServiceEndpointSelectorResolvesOnlyAnEndpoint(bool endpointExists, bool byId)
+    {
+        var client = ClientReturning(endpointExists ? Endpoint(First) : Type(First, AssemblyV1, "1.0.0.0"), Message(), MessageFilter());
+        var endpoints = new ServiceEndpointService(Pool(client).Object, new InactiveFakeShakedownGuard(), NullLogger<ServiceEndpointService>.Instance);
+        Func<CancellationToken, Task<ServiceProvider>> provider = _ => Task.FromResult(new ServiceCollection()
+            .AddSingleton<IServiceEndpointService>(endpoints)
+            .AddSingleton<IPluginRegistrationService>(RealRegistration(client)).BuildServiceProvider());
+        using var output = new StringWriter();
+
+        var exit = await RegisterCommand.ExecuteStepAsync(byId ? First.ToString() : EndpointName, "Update", "account", "PostOperation", "Sync",
+            1, null, null, null, "serviceEndpoint", null, null, null, Json, null, CancellationToken.None, provider, new JsonOutputWriter(output));
+
+        if (!endpointExists)
+        {
+            Assert.Equal(ExitCodes.NotFoundError, exit);
+            AssertOnlyReads(client);
+            return;
+        }
+        Assert.Equal(ExitCodes.Success, exit);
+        var create = Assert.Single(client.Invocations.Where(i => i.Method.Name == nameof(IPooledClient.CreateAsync)));
+        var step = Assert.IsAssignableFrom<Entity>(create.Arguments[0]);
+        Assert.Equal(SdkMessageProcessingStep.EntityLogicalName, step.LogicalName);
+        Assert.Equal(new EntityReference(ServiceEndpoint.EntityLogicalName, First), step.GetAttributeValue<EntityReference>("eventhandler"));
+        Assert.Equal($"{EndpointName}: Update of account", step.GetAttributeValue<string>("name"));
+    }
+
     public static TheoryData<string> EndpointCommands => new()
     {
         "service-endpoints get", "service-endpoints update", "service-endpoints unregister"
