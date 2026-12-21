@@ -54,6 +54,26 @@ public class PushCommandTests
         description.Should().Contain("unless --overwrite-conflicts is given, queries the server for conflict detection");
     }
 
+    /// <summary>An unconfirmed earlier upload is read back from the server even with --overwrite-conflicts.</summary>
+    [Fact]
+    public void DryRunHelp_SaysPendingVerificationStillReadsTheServerWithOverwriteConflicts()
+    {
+        var description = _command.Options.Single(o => o.Name == "--dry-run").Description;
+
+        description.Should().Contain("An unconfirmed earlier upload is still checked by reading its server draft even with --overwrite-conflicts");
+    }
+
+    /// <summary>The flag description does not promise to overwrite a resource whose server state is unknown.</summary>
+    [Fact]
+    public void OverwriteConflictsHelp_SaysAnUnknownServerStateIsNotOverwritten()
+    {
+        var description = _command.Options.Single(o => o.Name == "--overwrite-conflicts").Description;
+
+        description.Should().Contain("overwriting those changes")
+            .And.Contain("Does not allow a push to a different environment")
+            .And.Contain("Does not overwrite a resource whose server state is unknown");
+    }
+
     [Fact]
     public void Create_RegisteredInWebResourcesCommandGroup()
     {
