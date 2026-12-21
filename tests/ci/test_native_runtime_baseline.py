@@ -87,7 +87,7 @@ def classifications(workflow, changed_paths, event="pull_request"):
         assert all(isinstance(pattern, str) for pattern in filters[name])
         flags[name] = (forced == "true") if event == "workflow_dispatch" else any(
             fnmatchcase(path, pattern) for path in changed_paths for pattern in filters[name])
-    assert changes["outputs"]["python"] == "true", "Every run needs the Python suite"
+    assert changes["outputs"]["python"] == "${{ steps.impact.outputs.instructions_only != 'true' }}"
     return {**flags, "python": True}
 
 

@@ -1,7 +1,7 @@
 """Decide whether one Build or Test run may leave out work (see specs/test-gates.md).
 
 The changes jobs run the copies of this file and of ci_impact.py from the pull request base or the
-previous push tip, never the proposed ones. It writes three step outputs:
+previous push tip, never the proposed ones. It writes three step outputs plus instructions_only=true for a proven root instruction PR:
 
     force_full        true: every suite of the workflow runs, whatever the path filters say
     skip_bulk         true: the args_report and shell_report tests may be left out (never anything else)
@@ -214,8 +214,8 @@ def push_succeeded(workflow: str, repository: str, sha: str, token: str) -> bool
             and runs[0]["path"].split("@")[0] == f".github/workflows/{workflow}")
 
 
-def decide(env, token: str) -> tuple[bool, bool, bool, str]:
-    """(force_full, skip_bulk, full_except_bulk, reason), or ForceFull for a full run."""
+def verified_paths(env, token: str) -> list[bytes]:
+    """Return the complete plain-file diff for the checked-out event, or raise ForceFull."""
     event, base, head = env["GITHUB_EVENT_NAME"], env["BASE_SHA"], env["GITHUB_SHA"]
     if event not in ("pull_request", "push"):
         raise impact.ForceFull("unsupported_event")
@@ -242,6 +242,20 @@ def decide(env, token: str) -> tuple[bool, bool, bool, str]:
     # Even a prefix ending at a complete raw record must not narrow the run.
     if names != [*paths, b""]:
         raise impact.ForceFull("inconsistent_diff")
+    return paths
+
+
+def instruction_pr(env, paths: list[bytes]) -> bool:
+    return env["GITHUB_EVENT_NAME"] == "pull_request" and bool(paths) and all(
+        path in (b"AGENTS.md", b"CLAUDE.md") for path in paths
+    )
+
+
+def decide(env, token: str) -> tuple[bool, bool, bool, str]:
+    paths = verified_paths(env, token)
+    if instruction_pr(env, paths):
+        check_filter_flags(env.get("FILTER_FLAGS", ""), paths)
+        return False, False, False, "instruction_pr"
     if leaves_only_bulk_out(paths):
         if DOCS_TEST in paths and not all(
                 plain_docs_test(impact.git("cat-file", "blob", f"{commit}:{DOCS_TEST.decode()}"))
@@ -266,6 +280,8 @@ def main() -> int:
         force_full, skip_bulk, except_bulk, reason = True, False, False, "adapter_error"
     lines = [f"force_full={str(force_full).lower()}", f"skip_bulk={str(skip_bulk).lower()}",
              f"full_except_bulk={str(except_bulk).lower()}"]
+    if reason == "instruction_pr":
+        lines.append("instructions_only=true")
     print(f"CI impact: {' '.join(lines)} reason={reason}")
     # The workflow compares these bytes strictly, so never let Windows translate LF to CRLF.
     with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8", newline="\n") as stream:
@@ -274,4 +290,11 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    if sys.argv[1:] == ["--instruction-pr"]:
+        try:
+            if instruction_pr(os.environ, verified_paths(os.environ, "")):
+                print("instructions_only=true")
+        except impact.ForceFull:
+            pass  # CodeQL scans unless it receives explicit proof.
+    else:
+        raise SystemExit(main())

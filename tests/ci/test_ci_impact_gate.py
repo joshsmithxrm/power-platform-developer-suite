@@ -327,7 +327,8 @@ def push_env(before, after, branch="develop"):
 
 def read_outputs(path):
     pairs = [line.split("=", 1) for line in path.read_text(encoding="utf-8").splitlines()]
-    assert [pair[0] for pair in pairs] == list(FULL_RUN)  # Each output is published exactly once.
+    keys = [pair[0] for pair in pairs]
+    assert keys in (list(FULL_RUN), [*FULL_RUN, "instructions_only"])
     return dict(pairs)
 
 
@@ -755,6 +756,32 @@ def test_a_push_to_main_is_always_full(monkeypatch, tmp_path):
     assert run_main(monkeypatch, tmp_path, repo, push_env(before, after, "main")) == FULL_RUN
 
 
+# The original #2257 diff edited the guide and added the Claude import.
+@pytest.mark.parametrize("changes, pilot", [
+    ({"AGENTS.md": "updated", "CLAUDE.md": "@AGENTS.md"}, True),
+    ({"AGENTS.md": "updated"}, True),
+    ({"CLAUDE.md": "@AGENTS.md"}, True),
+    ({"AGENTS.md": "updated", SOURCE: "edit"}, False),
+    ({"CLAUDE.md": "@AGENTS.md", "src/PPDS.Extension/src/new.ts": "edit"}, False),
+    ({"AGENTS.md": "updated", GATE: "pass"}, False),
+    ({"AGENTS.md": None, "CLAUDE.md": "moved"}, False),
+    ({"AGENTS.md": "updated", "unknown.file": "new"}, False),
+])
+def test_root_instruction_pilot(monkeypatch, tmp_path, changes, pilot):
+    repo, env = pull_request(tmp_path, changes, {**TRUSTED, "AGENTS.md": "base"})
+    result = run_main(monkeypatch, tmp_path, repo, env)
+    assert result == ({**FILTERED, "instructions_only": "true"} if pilot else FULL_RUN)
+    cli = subprocess.run([sys.executable, "-I", str(ROOT / GATE), "--instruction-pr"],
+                         cwd=repo, env={**os.environ, **env}, check=True, capture_output=True, text=True)
+    assert cli.stdout.strip() == ("instructions_only=true" if pilot else "")
+    if pilot:
+        before = env["BASE_SHA"]
+        git(repo, "reset", "-q", "--soft", before)
+        git(repo, "commit", "-qm", "squash")
+        fake_api(monkeypatch, green(before))
+        assert run_main(monkeypatch, tmp_path, repo, push_env(before, git(repo, "rev-parse", "HEAD"))) == FULL_RUN
+
+
 # --- The workflow step ---------------------------------------------------------------------------
 
 def steps(workflow):
@@ -915,12 +942,15 @@ def test_the_changes_job_classifies_with_read_only_permissions(workflow):
 def test_only_an_explicit_result_can_leave_work_out():
     forced = "steps.impact.outputs.force_full != 'false' && 'true' || "
     assert WORKFLOWS["build"]["jobs"]["changes"]["outputs"] == {
-        name: "${{ " + forced + f"steps.filter.outputs.{name}" + " }}" for name in ("code", "extension")}
+        **{name: "${{ " + forced + f"steps.filter.outputs.{name}" + " }}" for name in ("code", "extension")},
+        "instructions_only": "${{ steps.impact.outputs.instructions_only == 'true' }}",
+    }
     manual = "github.event_name == 'workflow_dispatch' && "
     assert WORKFLOWS["test"]["jobs"]["changes"]["outputs"] == {
         "code": "${{ " + manual + "'false' || " + forced + "steps.filter.outputs.code }}",
         "extraction": "${{ " + manual + "'true' || " + forced + "steps.filter.outputs.extraction }}",
-        "python": "true",  # Every run needs the Python suite; only its bulk tests can be left out.
+        "python": "${{ steps.impact.outputs.instructions_only != 'true' }}",
+        "instructions_only": "${{ steps.impact.outputs.instructions_only == 'true' }}",
         # full_except_bulk=true comes only with force_full=true, which selects every other suite.
         "skip_bulk": "${{ steps.impact.outputs.force_full == 'false' && steps.impact.outputs.skip_bulk == 'true'"
                      " || steps.impact.outputs.force_full == 'true' && steps.impact.outputs.full_except_bulk == 'true' }}",
