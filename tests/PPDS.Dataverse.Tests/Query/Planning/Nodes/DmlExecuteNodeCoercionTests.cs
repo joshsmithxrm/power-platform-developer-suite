@@ -24,7 +24,7 @@ namespace PPDS.Dataverse.Tests.Query.Planning.Nodes;
 /// <see cref="Money"/>) when metadata is available. Tests drive the node end-to-end with
 /// in-memory metadata + bulk executor stubs.
 /// </summary>
-[Trait("Category", "TuiUnit")]
+[Trait("Category", "Unit")]
 public class DmlExecuteNodeCoercionTests
 {
     [Fact]
@@ -408,6 +408,15 @@ public class DmlExecuteNodeCoercionTests
             int? pageNumber = null,
             string? pagingCookie = null,
             bool includeCount = false,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(QueryResult.Empty(""));
+
+        public Task<QueryResult> ExecuteFetchXmlAsync(
+            string fetchXml,
+            int? pageNumber,
+            string? pagingCookie,
+            bool includeCount,
+            QueryExecutionOptions? executionOptions,
             CancellationToken cancellationToken = default)
             => Task.FromResult(QueryResult.Empty(""));
 

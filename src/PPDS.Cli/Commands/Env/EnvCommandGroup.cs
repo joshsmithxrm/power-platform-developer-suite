@@ -229,7 +229,7 @@ public static class EnvCommandGroup
     {
         var envOption = new Option<string>("--environment", "-env")
         {
-            Description = "Default environment (ID, url, unique name, or partial name)",
+            Description = "Default environment, named exactly: URL, unique name, display name or ID",
             Required = true
         };
 
@@ -321,7 +321,7 @@ public static class EnvCommandGroup
 
         var envOption = new Option<string?>("--environment", "-env")
         {
-            Description = "Environment to query (ID, URL, unique name, or partial name). Uses profile default if not specified."
+            Description = "Environment to query, named exactly: URL, unique name, display name or ID. Uses profile default if not specified."
         };
 
         var command = new Command("who", "Verify connection and show current user info from Dataverse")
@@ -632,15 +632,16 @@ public static class EnvCommandGroup
     /// <summary>
     /// Reports a refusal (<see cref="PpdsException"/>) or an environments file PPDS cannot read as one line on stderr
     /// with its exit code (an invalid type is 3), instead of System.CommandLine's "Unhandled exception" with a stack
-    /// frame and exit code 1 (#1829).
+    /// frame and exit code 1 (#1829). The same for a profiles file PPDS cannot read, or a refused profile save (#2001,
+    /// #1828).
     /// </summary>
-    private static async Task<int> ReportingFailuresAsync(Func<Task<int>> action)
+    internal static async Task<int> ReportingFailuresAsync(Func<Task<int>> action)
     {
         try
         {
             return await action();
         }
-        catch (Exception ex) when (ex is PpdsException or EnvironmentConfigFileException)
+        catch (Exception ex) when (ex is PpdsException or EnvironmentConfigFileException or ProfileStoreException)
         {
             var (error, exitCode) = ExceptionMapper.MapWithExitCode(ex);
             Console.Error.WriteLine($"Error: {error.Message}");

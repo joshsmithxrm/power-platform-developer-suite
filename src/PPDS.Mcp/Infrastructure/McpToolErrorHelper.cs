@@ -38,7 +38,7 @@ public static class McpToolErrorHelper
         var payload = new StructuredErrorPayload
         {
             ErrorCode = ex.ErrorCode,
-            UserMessage = ex.UserMessage,
+            UserMessage = WithAllowWritesHint(ex.ErrorCode, ex.UserMessage),
             Context = ex.Context?.ToDictionary(k => k.Key, v => v.Value?.ToString())
         };
 
@@ -67,6 +67,14 @@ public static class McpToolErrorHelper
             throw new McpException(JsonSerializer.Serialize(filePayload, SerializerOptions), McpErrorCode.InternalError);
         }
 
+        // The profile store refused (the profiles file cannot be read, #2001, or another process changed the profile,
+        // #1828): the message names the file and says what to do. Today no tool reads profiles after start-up.
+        if (ex is PPDS.Auth.Profiles.ProfileStoreException profiles)
+        {
+            var profilesPayload = new StructuredErrorPayload { ErrorCode = profiles.ErrorCode, UserMessage = profiles.Message };
+            throw new McpException(JsonSerializer.Serialize(profilesPayload, SerializerOptions), McpErrorCode.InternalError);
+        }
+
         var payload = new StructuredErrorPayload
         {
             ErrorCode = ErrorCodes.Operation.Internal,
@@ -76,6 +84,17 @@ public static class McpToolErrorHelper
         var json = JsonSerializer.Serialize(payload, SerializerOptions);
         throw new McpException(json, McpErrorCode.InternalError);
     }
+
+    /// <summary>
+    /// On the MCP host <c>Environment.ReadOnly</c> means only that this session was not started with
+    /// <c>--allow-writes</c>, whether a tool refused or the shared confirmation service did. Every such refusal names
+    /// that option, so a client or agent learns how writes are allowed (#1786).
+    /// </summary>
+    private static string WithAllowWritesHint(string errorCode, string message)
+        => errorCode == PPDS.Cli.Services.Environment.EnvironmentConfirmationErrorCodes.ReadOnly
+            && !message.Contains("--allow-writes", StringComparison.Ordinal)
+                ? $"{message} {McpSessionOptions.AllowWritesHint}"
+                : message;
 
     /// <summary>
     /// Mirrors the CLI, which reports a metadata validation failure as its error code and message. The message is

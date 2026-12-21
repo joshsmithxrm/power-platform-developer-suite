@@ -1,6 +1,8 @@
 using FluentAssertions;
 using PPDS.Cli.Commands.Data;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Services.Data;
+using PPDS.Cli.Tests.Services.Data;
 using PPDS.Cli.Tests.TestHelpers;
 using Xunit;
 
@@ -59,6 +61,21 @@ public class DataFilterCommandTests
         exit.Should().Be(ExitCodes.InvalidArguments);
         stderr.Should().Contain(kind);
         stderr.Should().NotContain("Connecting to Dataverse");
+    }
+
+    [Theory]
+    [InlineData("delete")]
+    [InlineData("update")]
+    public void TheFilterInTheHelpText_IsAdmitted(string name)
+    {
+        var command = name == "delete" ? DeleteCommand.Create() : UpdateCommand.Create();
+        var help = command.Options.Single(o => o.Name == "--filter").Description!;
+        var example = System.Text.RegularExpressions.Regex.Match(help, "e\\.g\\., \"(?<filter>[^\"]+)\"").Groups["filter"].Value;
+
+        example.Should().Contain("statecode");
+        var act = () => DataFilter.Translate("account", example).Bind(FilterTestColumns.Account());
+
+        act.Should().NotThrow("the help must not show a filter the command refuses");
     }
 
     [Fact]

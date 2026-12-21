@@ -108,16 +108,6 @@ public sealed class LabelNoticeCommandTests
         Assert.EndsWith("(in the organization's base language)", command.Options.Single(o => o.Name == option).Description);
     }
 
-    [Fact]
-    [Trait("AC", "AC-145")]
-    public void Tui_ChoiceUpdateStatus_ShowsTheNotice()
-    {
-        Assert.Equal("Choice updated: new_choice", PPDS.Cli.Tui.Screens.MetadataExplorerScreen.ChoiceUpdatedStatus("new_choice", MetadataLabelWriteResult.None));
-        Assert.Equal("Choice updated: new_choice", PPDS.Cli.Tui.Screens.MetadataExplorerScreen.ChoiceUpdatedStatus("new_choice", null));
-        var status = PPDS.Cli.Tui.Screens.MetadataExplorerScreen.ChoiceUpdatedStatus("new_choice", Notice);
-        Assert.StartsWith("Choice updated: new_choice Warning: Only the base-language (LCID 1033) label is written.", status);
-    }
-
     [Theory]
     [InlineData("optionset update-option --solution Sol --name new_choice --value 1")]
     [InlineData("attribute update-option --solution Sol --entity new_table --column new_pick --value 1")]
@@ -142,24 +132,6 @@ public sealed class LabelNoticeCommandTests
         }
         finally { Console.SetOut(oldOut); Console.SetError(oldError); }
         Assert.Equal(0, connected);
-    }
-
-    [Fact]
-    [Trait("AC", "AC-147")]
-    public void Tui_UpdateStatus_KeepsAReloadError()
-    {
-        Assert.Equal("Column updated: new_text", PPDS.Cli.Tui.Screens.MetadataExplorerScreen.WithReloadOutcome("Column updated: new_text", "new_table", reloaded: true));
-        Assert.Equal("Column updated: new_text Error loading new_table",
-            PPDS.Cli.Tui.Screens.MetadataExplorerScreen.WithReloadOutcome("Column updated: new_text", "new_table", reloaded: false));
-    }
-
-    [Fact]
-    [Trait("AC", "AC-147")]
-    public void Tui_ColumnUpdateStatus_ShowsTheNotice()
-    {
-        Assert.Equal("Column updated: new_text", PPDS.Cli.Tui.Screens.MetadataExplorerScreen.UpdatedStatus("Column", "new_text", MetadataLabelWriteResult.None));
-        Assert.StartsWith("Column updated: new_text Warning: Only the base-language (LCID 1033) label is written.",
-            PPDS.Cli.Tui.Screens.MetadataExplorerScreen.UpdatedStatus("Column", "new_text", Notice));
     }
 
     private static async Task<(int Exit, string Stdout, string Stderr)> Invoke(string command, MetadataLabelWriteResult result)

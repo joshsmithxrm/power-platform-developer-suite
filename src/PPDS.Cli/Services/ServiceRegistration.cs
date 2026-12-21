@@ -31,7 +31,6 @@ using PPDS.Cli.Services.Users;
 using PPDS.Cli.Services.Views;
 using PPDS.Cli.Services.WebApi;
 using PPDS.Cli.Services.WebResources;
-using PPDS.Cli.Tui.Infrastructure;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Metadata;
 using PPDS.Dataverse.Metadata.Authoring;
@@ -45,7 +44,7 @@ namespace PPDS.Cli.Services;
 /// </summary>
 /// <remarks>
 /// Application services encapsulate business logic shared between
-/// CLI commands, TUI wizards, and daemon RPC handlers.
+/// CLI commands and daemon RPC handlers.
 /// </remarks>
 public static class ServiceRegistration
 {
@@ -158,9 +157,6 @@ public static class ServiceRegistration
             var metadataProvider = sp.GetService<ICachedMetadataProvider>();
             return new SqlLanguageService(metadataProvider);
         });
-
-        // TUI theming
-        services.AddSingleton<ITuiThemeService, TuiThemeService>();
 
         // Environment configuration
         // A host that must never lower protection (the MCP server) registers ProtectionLoweringPolicy.Refuse.

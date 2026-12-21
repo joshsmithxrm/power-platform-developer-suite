@@ -31,21 +31,6 @@ _CODE_FENCE_RE = re.compile(r"```.*?```", re.DOTALL)
 _INLINE_CODE_RE = re.compile(r"`[^`]*`")
 _HEADER_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$", re.MULTILINE)
 _LIST_MARKER_RE = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+", re.MULTILINE)
-_WHITESPACE_RUN_RE = re.compile(r"\s+")
-
-
-def normalize_markdown(path: Path) -> str:
-    """Collapse whitespace, strip badges/images per AC-01.
-
-    Returns a single-spaced string suitable for substring matching.
-    Strips Markdown image syntax, linked-image badges, and raw <img>.
-    """
-    text = Path(path).read_text(encoding="utf-8")
-    text = _LINKED_BADGE_RE.sub("", text)
-    text = _BADGE_IMAGE_RE.sub("", text)
-    text = _HTML_IMG_RE.sub("", text)
-    text = _WHITESPACE_RUN_RE.sub(" ", text).strip()
-    return text
 
 
 def word_count_for_marketplace(path: Path) -> int:

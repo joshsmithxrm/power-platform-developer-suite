@@ -32,21 +32,21 @@ public class DataFilterExactRowsTests
     private static FakeFetchXmlDataverse SixAccounts()
     {
         var fake = new FakeFetchXmlDataverse(Entity);
-        fake.Add("r1", ("name", "x"), ("accountnumber", "A1"), ("numberofemployees", 0), ("revenue", 100m),
+        fake.Add("r1", ("statecode", 0), ("industrycode", 1), ("donotemail", 1), ("name", "x"), ("accountnumber", "A1"), ("numberofemployees", 0), ("revenue", 100m),
             ("createdon", new DateTime(2024, 1, 1, 12, 0, 0, DateTimeKind.Utc)), ("code", "5"), ("price", 1m),
             ("birthdate", new DateTime(2024, 1, 15, 0, 0, 0, DateTimeKind.Utc)));
-        fake.Add("r2", ("name", "abc"), ("accountnumber", "abc"), ("numberofemployees", 0), ("revenue", 1000m),
+        fake.Add("r2", ("statecode", 0), ("industrycode", 2), ("donotemail", 0), ("name", "abc"), ("accountnumber", "abc"), ("numberofemployees", 0), ("revenue", 1000m),
             ("createdon", new DateTime(2024, 1, 2, 3, 0, 0, DateTimeKind.Utc)), ("code", "05"), ("price", 1.5m),
             ("birthdate", new DateTime(2024, 1, 16, 0, 0, 0, DateTimeKind.Utc)));
-        fake.Add("r3", ("name", null), ("accountnumber", "A3"), ("numberofemployees", 1), ("revenue", null),
+        fake.Add("r3", ("statecode", 0), ("industrycode", null), ("donotemail", null), ("name", null), ("accountnumber", "A3"), ("numberofemployees", 1), ("revenue", null),
             ("createdon", null), ("code", null), ("price", null), ("birthdate", null));
-        fake.Add("r4", ("name", "a"), ("accountnumber", null), ("numberofemployees", 1), ("revenue", 800m),
+        fake.Add("r4", ("statecode", 1), ("industrycode", 1), ("donotemail", 0), ("name", "a"), ("accountnumber", null), ("numberofemployees", 1), ("revenue", 800m),
             ("createdon", new DateTime(2023, 6, 1, 0, 0, 0, DateTimeKind.Utc)), ("code", "10"), ("price", 2m),
             ("birthdate", new DateTime(2023, 6, 1, 0, 0, 0, DateTimeKind.Utc)));
-        fake.Add("r5", ("name", Omega), ("accountnumber", "A5"), ("numberofemployees", 0), ("revenue", 5m),
+        fake.Add("r5", ("statecode", 0), ("industrycode", 3), ("donotemail", 0), ("name", Omega), ("accountnumber", "A5"), ("numberofemployees", 0), ("revenue", 5m),
             ("createdon", new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc)), ("code", "9"), ("price", 3m),
             ("birthdate", new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc)));
-        fake.Add("r6", ("name", "?"), ("accountnumber", "A6"), ("numberofemployees", 1), ("revenue", 6m),
+        fake.Add("r6", ("statecode", 0), ("industrycode", 3), ("donotemail", 1), ("name", "?"), ("accountnumber", "A6"), ("numberofemployees", 1), ("revenue", 6m),
             ("createdon", new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc)), ("code", "1.2"), ("price", 4m),
             ("birthdate", new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc)));
         return fake;
@@ -109,16 +109,28 @@ public class DataFilterExactRowsTests
         { "birthdate = '2024-01-15T09:30:00Z'", "not a date written as yyyy-MM-dd" },
         { "birthdate = 20240115", "not a date written as yyyy-MM-dd" },
 
-        // Column kinds not yet supported (should-fix 2).
-        { "statecode = 0", "a column of a kind not yet supported in a filter (choice)" },
-        { "statecode = 5.0", "a column of a kind not yet supported in a filter (choice)" },
-        { "donotemail <> 2", "not yet supported in a filter (yes/no)" },
-        { "versionnumber > 5", "not yet supported in a filter (big whole number)" },
-        { "ownerid = '00000000-0000-0000-0000-000000000001'", "not yet supported in a filter (lookup to more than one table)" },
-        { "lastseen < '2024-01-01T00:00:00Z'", "not yet supported in a filter (date with this behaviour or format)" },
-        { "shownasdate = '2024-01-01'", "not yet supported in a filter (date with this behaviour or format)" },
-        { "primarycontactidname = N'x'", "not yet supported in a filter (computed from another column)" },
-        { "processid IS NULL", "not yet supported in a filter (unique identifier other than the row id)" },
+        // Choice, status and yes/no columns: only the option's number, only 0 or 1, and no ranges or LIKE.
+        { "statecode = 5.0", "not a whole number from -2147483648 to 2147483647, against a status column" },
+        { "statuscode = '1'", "not a whole number from -2147483648 to 2147483647, against a status reason column" },
+        { "industrycode = 'Consulting'", "not a whole number from -2147483648 to 2147483647, against a choice column" },
+        { "industrycode IN (1, 2147483648)", "not a whole number from -2147483648 to 2147483647, against a choice column" },
+        { "industrycode > 1", "a range comparison (<, <=, >, >=, BETWEEN) on a choice column" },
+        { "statuscode BETWEEN 1 AND 2", "a range comparison (<, <=, >, >=, BETWEEN) on a status reason column" },
+        { "industrycode LIKE '1%'", "LIKE on a choice column" },
+        // SQL Server reads 2 as 1 against a yes/no column: the rows with 0.
+        { "donotemail <> 2", "a value other than 0 or 1 against a yes/no column" },
+        { "donotemail = 'true'", "a value other than 0 or 1 against a yes/no column" },
+        { "donotemail = 1.0", "a value other than 0 or 1 against a yes/no column" },
+        { "donotemail >= 1", "a range comparison (<, <=, >, >=, BETWEEN) on a yes/no column" },
+
+        // Column kinds not supported.
+        { "interests = 1", "a column of a kind not supported in a filter (Virtual)" },
+        { "versionnumber > 5", "not supported in a filter (big whole number)" },
+        { "ownerid = '00000000-0000-0000-0000-000000000001'", "not supported in a filter (lookup to more than one table)" },
+        { "lastseen < '2024-01-01T00:00:00Z'", "not supported in a filter (date with this behaviour or format)" },
+        { "shownasdate = '2024-01-01'", "not supported in a filter (date with this behaviour or format)" },
+        { "primarycontactidname = N'x'", "not supported in a filter (computed from another column)" },
+        { "processid IS NULL", "not supported in a filter (unique identifier other than the row id)" },
         { "numberofemployees = 2147483648", "not a whole number from -2147483648 to 2147483647" },
         { "numberofemployees = 5.0", "not a whole number" },
         { "numberofemployees = '5'", "not a whole number" },
@@ -187,6 +199,16 @@ public class DataFilterExactRowsTests
         { "price > 1 AND price <= 3", new[] { "r2", "r4", "r5" } },
         { "revenue = 1000.0000", new[] { "r2" } },
         { "revenue < -1 OR revenue = 5", new[] { "r5" } },
+        // Choice, status and yes/no by number; r3's choice and yes/no are NULL, which <> and NOT IN do not select.
+        { "statecode = 1", new[] { "r4" } },
+        { "industrycode = 1", new[] { "r1", "r4" } },
+        { "industrycode <> 1", new[] { "r2", "r5", "r6" } },
+        { "industrycode NOT IN (1, 2)", new[] { "r5", "r6" } },
+        { "industrycode IS NULL", new[] { "r3" } },
+        { "donotemail = 1", new[] { "r1", "r6" } },
+        { "donotemail != 1", new[] { "r2", "r4", "r5" } },
+        { "donotemail NOT IN (0)", new[] { "r1", "r6" } },
+        { "statecode = 0 AND donotemail = 0", new[] { "r2", "r5" } },
         // Date only.
         { "birthdate = '2024-01-15'", new[] { "r1" } },
         { "birthdate BETWEEN '2024-01-01' AND '2024-12-31'", new[] { "r1", "r2" } },
@@ -398,7 +420,7 @@ public class DataFilterExactRowsTests
         var second = System.Xml.Linq.XElement.Parse(fake.FetchXmls[1]);
         second.Attribute("page")!.Value.Should().Be("2");
         second.Attribute("paging-cookie")!.Value.Should().Be("<cookie page=\"1\" />");
-        fake.ClientsTaken.Should().Be(2, "a pooled client is taken for each page and given back");
+        fake.ClientsTaken.Should().Be(1, "every page must be read as the same user, and a pool can hold several");
     }
 
     [Fact]

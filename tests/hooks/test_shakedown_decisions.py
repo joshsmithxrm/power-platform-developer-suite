@@ -47,7 +47,7 @@ def _argv(text: str) -> list:
 # A copy of the write-block table. Changing a classification in the hook
 # fails this test until the copy is changed too: a deliberate act.
 TABLE = """
-.: api=g auth=g connection-references=g connections=g custom-apis=g data-providers=g data-sources=g data=g deployment-settings=g docs=r env=g environment-variables=g flows=g forms=g import-jobs=g interactive=w internal=w logs=g metadata=g model-driven-app=g plugin-traces=g plugins=g publish=w query=g roles=g schema=g serve=w service-endpoints=g solutions=g users=g version=ver views=g webresources=g
+.: api=g auth=g connection-references=g connections=g custom-apis=g data-providers=g data-sources=g data=g deployment-settings=g docs=r env=g environment-variables=g flows=g forms=g import-jobs=g internal=w logs=g metadata=g model-driven-app=g plugin-traces=g plugins=g publish=w query=g roles=g schema=g serve=w service-endpoints=g solutions=g users=g version=ver views=g webresources=g
 api: request=w
 auth: clear=w create=w delete=w list=r name=w select=w update=w who=r
 connection-references: analyze=r connections=r flows=r get=r list=r
@@ -60,7 +60,7 @@ deployment-settings: generate=r sync=w validate=r
 env: config=list list=r select=switch type=list who=r
 environment-variables: export=r get=r list=r set=w url=r
 flows: disable=w enable=w get=r list=r url=r
-forms: add-field=w add-section=w add-subgrid=w add-tab=w find-section=r find-tab=r get=r list=r move-field=w remove-field=w remove-section=w remove-subgrid=w remove-tab=w reorder-fields-strict=w reorder-fields=w repair-bindings=w set-xml=w update-section=w update-tab=w
+forms: add-field=w add-section=w add-subgrid=w add-tab=w find-section=r find-tab=r get=r list=r move-field=w remove-field=w remove-section=w remove-subgrid=w remove-tab=w reorder-fields-strict=w repair-bindings=w set-xml=w update-section=w update-tab=w
 import-jobs: data=r get=r list=r url=r wait=r
 logs: dump=r tail=r
 metadata: attribute=g attributes=r choice=g column=g entities=r entity=r key=g keys=r optionset=r optionsets=r publish=w relationship=g relationships=r table=g
@@ -130,6 +130,34 @@ def test_every_group_passes_alone_and_blocks_an_unknown_child(path):
     assert hook.is_mutation(["ppds", *path, "frobnicate"])[0], path
 
 
+# ``forms reorder-fields`` was removed from the CLI (#1656). The hook no longer
+# knows the path, so every spelling is refused as unknown, its help included.
+@pytest.mark.parametrize("extra", [
+    [], ["--help"], ["-h"], ["-?"], ["/?"], ["/h"], ["--dry-run"], ["--list"], ["--name", "x"],
+    ["--name", "x", "--help"],
+], ids=lambda e: " ".join(e) or "bare")
+@pytest.mark.parametrize("verb", ["reorder-fields", "REORDER-FIELDS"])
+def test_the_retired_forms_reorder_fields_is_refused_as_unknown(verb, extra):
+    assert ("forms", "reorder-fields") not in hook.CLI_COMMANDS
+    blocked, reason = hook.is_mutation(["ppds", "forms", verb, *extra])
+    assert blocked, (verb, extra)
+    assert "not a command the hook knows to be read-only" in reason
+
+
+@pytest.mark.parametrize("text,blocked", [
+    ("forms reorder-fields-strict", True),
+    ("forms reorder-fields-strict --name x", True),
+    ("forms reorder-fields-strict --dry-run", True),
+    ("forms reorder-fields-strict --name x --help", True),
+    ("forms reorder-fields-strict --help", False),
+    ("forms reorder-fields-strict -h", False),
+    ("forms", False),
+    ("forms --help", False),
+])
+def test_forms_reorder_fields_strict_stays_a_write_and_help_still_passes(text, blocked):
+    assert hook.is_mutation(_argv(text))[0] is blocked, text
+
+
 # Arguments that fail each conditional class's condition.
 _FAILING = {"sql": ["DELETE FROM account"], "dry-run": [], "list": ["--remove"], "ver": ["--update"],
             "switch": []}
@@ -145,7 +173,7 @@ def test_every_conditional_path_blocks_without_its_condition(path):
 
 
 @pytest.mark.parametrize("argv,blocked", [
-    (["ppds"], True),                                   # starts the TUI
+    (["ppds"], True),                                   # can launch older interactive clients
     (["ppds.exe"], True),
     (["ppds", "--help"], False), (["ppds", "-h"], False), (["ppds", "--version"], False),
     (["ppds", "-?"], False), (["ppds", "/?"], False), (["ppds", "/h"], False),
@@ -618,7 +646,7 @@ GATE_CASES = [
     ("listed", f'{P} query sql "SELECT name FROM account"', 0),
     ("listed", f"{P} query sql --file q.sql", 2),
     ("listed", f"{P} query history execute 3", 2),
-    # bare start: the TUI against the active env
+    # bare start: legacy clients use the active env
     ("listed", f"{P}", 0),
     ("unlisted", f"{P}", 2),
     ("unlisted", f"PPDS_FORCE_TUI=1 {P}", 2),

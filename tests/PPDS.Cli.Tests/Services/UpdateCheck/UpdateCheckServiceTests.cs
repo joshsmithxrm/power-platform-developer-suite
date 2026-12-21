@@ -538,4 +538,103 @@ public class UpdateCheckServiceTests : IDisposable
         Assert.Contains("--prerelease", result!.PreReleaseUpdateCommand);
         Assert.DoesNotContain("--prerelease", result.UpdateCommand!);
     }
+
+    // ─── #1744: update target follows the SemVer label, not minor parity ──────
+
+    /// <summary>
+    /// The target <see cref="UpdateCheckService.UpdateAsync"/> selects: the check comes from the
+    /// fake NuGet index through <see cref="UpdateCheckService.CheckAsync"/> and its cache, then
+    /// <see cref="UpdateCheckService.SelectUpdateTargetAsync"/> picks the target exactly as
+    /// UpdateAsync does before it spawns anything. A null expected kind means "Already up to date".
+    /// </summary>
+    [Theory]
+    // Stable odd minor: stays stable even though a higher release candidate exists (old rule: rc).
+    [InlineData("1.3.0", "1.3.0,1.4.0,2.0.0-rc.1", false, "1.4.0")]
+    // Stable odd minor, only a release candidate is newer: nothing to install (old rule: rc).
+    [InlineData("1.3.0", "1.3.0,2.0.0-rc.1", null, null)]
+    // Stable even minor, only a release candidate is newer: nothing to install (old: "update" to 1.4.0).
+    [InlineData("1.4.0", "1.4.0,2.0.0-rc.1", null, null)]
+    // Stable even minor with a newer stable: stable (same under both rules: control).
+    [InlineData("1.4.0", "1.4.0,1.6.0,2.0.0-rc.1", false, "1.6.0")]
+    // Pre-release even minor: stays on the pre-release track (old rule: stable 1.4.0, a downgrade).
+    [InlineData("2.0.0-rc.1", "1.4.0,2.0.0-rc.1,2.0.0-rc.2", true, "2.0.0-rc.2")]
+    // Pre-release odd minor: pre-release track (same under both rules: control).
+    [InlineData("1.5.0-rc.1", "1.4.0,1.5.0-rc.1,1.5.0-rc.2", true, "1.5.0-rc.2")]
+    // Pre-release whose stable has shipped: --prerelease installs the stable, and the target says so.
+    [InlineData("2.0.0-rc.1", "2.0.0-rc.1,2.0.0", true, "2.0.0")]
+    // Unknown installed version: existing fallback to the stable track.
+    [InlineData("not-a-version", "1.4.0,2.0.0-rc.1", false, "1.4.0")]
+    // Up to date.
+    [InlineData("1.4.0", "1.4.0", null, null)]
+    [Trait("AC", "AC-28")]
+    public async Task SelectUpdateTargetAsync_CurrentChannel_FollowsSemVerLabel(
+        string installed, string feed, bool? expectedPreRelease, string? expectedVersion)
+    {
+        var svc = new UpdateCheckService(
+            handler: BuildHandler(MakeVersionsJson(feed.Split(','))), cachePath: _cacheFile);
+        await svc.CheckAsync(installed);
+
+        var (check, target) = await svc.SelectUpdateTargetAsync(UpdateChannel.Current, CancellationToken.None);
+
+        check.CurrentVersion.Should().Be(installed, "the target comes from the cached check for the installed version");
+        if (expectedPreRelease is null)
+        {
+            target.Should().BeNull();
+        }
+        else
+        {
+            target.Should().Be(new UpdateTarget(expectedPreRelease.Value, expectedVersion));
+        }
+    }
+
+    [Theory]
+    // Explicit --prerelease from a stable install still switches to the release candidate.
+    [InlineData("1.4.0", "1.4.0,2.0.0-rc.1", UpdateChannel.PreRelease, true, "2.0.0-rc.1")]
+    [InlineData("1.3.0", "1.3.0,1.4.0,2.0.0-rc.1", UpdateChannel.PreRelease, true, "2.0.0-rc.1")]
+    // Explicit --stable from a pre-release install still switches to the latest stable.
+    [InlineData("2.0.0-rc.1", "1.4.0,2.0.0-rc.1,2.0.0-rc.2", UpdateChannel.Stable, false, "1.4.0")]
+    [InlineData("1.5.0-rc.1", "1.4.0,1.5.0-rc.1,1.6.0", UpdateChannel.Stable, false, "1.6.0")]
+    [Trait("AC", "AC-29")]
+    [Trait("AC", "AC-30")]
+    public async Task SelectUpdateTargetAsync_ExplicitChannel_Unchanged(
+        string installed, string feed, UpdateChannel channel, bool expectedPreRelease, string expectedVersion)
+    {
+        var svc = new UpdateCheckService(
+            handler: BuildHandler(MakeVersionsJson(feed.Split(','))), cachePath: _cacheFile);
+        await svc.CheckAsync(installed);
+
+        var (_, target) = await svc.SelectUpdateTargetAsync(channel, CancellationToken.None);
+
+        target.Should().Be(new UpdateTarget(expectedPreRelease, expectedVersion));
+    }
+
+    [Theory]
+    [InlineData("1.3.0", false)]
+    [InlineData("1.4.0", false)]
+    [InlineData("1.5.0-rc.1", true)]
+    [InlineData("2.0.0-rc.1", true)]
+    [InlineData("2.0.0-beta", true)]
+    [InlineData("not-a-version", false)]
+    [InlineData(null, false)]
+    [Trait("AC", "AC-28")]
+    public void IsPreReleaseTrack_UsesSemVerLabelNotMinorParity(string? installed, bool expected)
+    {
+        UpdateTrack.IsPreReleaseTrack(installed).Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task CheckAsync_StableOddMinorUser_KeepsAvailabilityMetadata()
+    {
+        // The data model still reports the release candidate honestly; only the track decision changed.
+        var svc = new UpdateCheckService(
+            handler: BuildHandler(MakeVersionsJson("1.3.0", "2.0.0-rc.1")), cachePath: _cacheFile);
+
+        var result = await svc.CheckAsync("1.3.0");
+
+        result.Should().NotBeNull();
+        result!.StableUpdateAvailable.Should().BeFalse();
+        result.PreReleaseUpdateAvailable.Should().BeTrue();
+        result.LatestPreReleaseVersion.Should().Be("2.0.0-rc.1");
+        result.UpdateCommand.Should().Be("dotnet tool update PPDS.Cli -g --prerelease");
+    }
 }

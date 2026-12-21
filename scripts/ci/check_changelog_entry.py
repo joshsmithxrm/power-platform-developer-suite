@@ -6,7 +6,7 @@ request:
 
 1. add an entry to that package's ``src/<package>/CHANGELOG.md`` under the
    package's ``## [X.Y.Z] - Unreleased`` section (not the empty
-   ``## [Unreleased]`` section; see AGENTS.md), and
+   ``## [Unreleased]`` section; see CONTRIBUTING.md), and
 2. say in its description whether it is breaking: a ``Breaking: yes`` or
    ``Breaking: no`` line, or the "Breaking changes" section of the pull
    request template.
@@ -31,8 +31,7 @@ Not checked:
 
 - pull requests labelled ``internal`` (no user-visible change). The label
   exists and is the maintainer's to apply;
-- Dependabot pull requests (a bot cannot write the entry or the statement;
-  major updates are covered by Rule 3 of the Pre-Merge Gate);
+- Dependabot pull requests (a bot cannot write the entry or the statement);
 - files at the known test locations under ``src/`` (``NON_BEHAVIOUR_PATHS``),
   ``*.md``/``*.mdx`` documentation, and the package's own CHANGELOG;
 - paths under ``src/`` that belong to no package with a CHANGELOG
@@ -240,7 +239,7 @@ def check_changelog(package: str, change: Optional[FileChange]) -> tuple[Optiona
         return (
             f"{package}: the entry in {path} is under the empty `## [Unreleased]` "
             "section. Move it under the package's `## [X.Y.Z] - Unreleased` "
-            "section (see AGENTS.md).",
+            "section (see CONTRIBUTING.md).",
             [],
         )
     elsewhere = sorted({heading or "(no section)" for heading, _ in entries})

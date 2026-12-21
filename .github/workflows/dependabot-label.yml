@@ -1,10 +1,12 @@
 name: Label Dependabot Major Updates
 
 on:
-  # Label writes need a base-repository token. Run trusted code from the base
-  # commit and never checkout or execute the Dependabot head revision here.
-  pull_request_target:
-    types: [opened, reopened, synchronize]
+  schedule:
+    - cron: '37 0,12 * * *'
+
+concurrency:
+  group: dependabot-evaluation-labels
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -15,18 +17,19 @@ permissions:
 jobs:
   label-major-updates:
     runs-on: ubuntu-latest
-    # Key off PR ownership rather than the synchronizing actor so a maintainer
-    # rebase still reconciles a Dependabot PR.
-    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    timeout-minutes: 15
+    if: >-
+      github.repository == 'joshsmithxrm/power-platform-developer-suite' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: actions/setup-python@v7
         with:
           python-version: '3.11'
-      - name: Classify update and apply evaluation label
+      - name: Reconcile open Dependabot evaluation labels
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: python scripts/ci/label_major_dependency.py --pr "$PR_NUMBER"
+        run: python scripts/ci/label_major_dependency.py

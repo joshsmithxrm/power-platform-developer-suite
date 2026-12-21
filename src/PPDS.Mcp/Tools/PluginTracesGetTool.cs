@@ -47,7 +47,8 @@ public sealed class PluginTracesGetTool : McpToolBase
 
             if (trace == null)
             {
-                throw new KeyNotFoundException($"Trace with ID '{traceId}' not found.");
+                throw new PpdsException(ErrorCodes.Operation.NotFound, "Plugin trace not found.",
+                    new Dictionary<string, object> { ["traceId"] = traceId });
             }
 
             return new PluginTraceDetailResult

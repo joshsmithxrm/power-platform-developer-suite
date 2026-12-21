@@ -11,23 +11,23 @@ namespace PPDS.Cli.Services.Data;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Interim rules (step A of the plan for #1912). The SQL write-safety work (#1698) brings the shared admission family
-/// for values with column metadata; when it is on <c>main</c>, the body of <see cref="Admit"/> becomes a call to that
-/// family, and nothing else in the data layer changes. Until then these rules admit little, on purpose: a value is
-/// admitted only where its meaning in FetchXML is the meaning SQL Server gives it, and every column kind not listed is
-/// refused.
+/// The rules admit little, on purpose: a value is admitted only where its meaning in FetchXML is the meaning SQL Server
+/// gives it, and every column kind not listed is refused.
 /// </para>
 /// <para>
 /// Column kind by value (U = refused; the null test <c>IS [NOT] NULL</c> is admitted on every listed kind):
 /// text (String, Memo): quoted text for <c>=</c>, <c>&lt;&gt;</c>, <c>IN</c>, <c>LIKE</c>, no ranges;
 /// whole number (Integer): a whole-number literal in the 32-bit range for <c>=</c>, <c>&lt;&gt;</c>, <c>IN</c>, ranges;
+/// choice, status and status reason (Picklist, State, Status): the option's number, a whole-number literal in the 32-bit
+/// range, for <c>=</c>, <c>&lt;&gt;</c>, <c>IN</c>; yes/no (Boolean): <c>0</c> or <c>1</c> for the same (SQL Server reads
+/// any other number as 1);
 /// decimal (Decimal): a number with at most 28 digits and no more decimal places than the column keeps;
 /// currency (Money): a number with at most 28 digits and at most 4 decimal places;
 /// floating point (Double): a number with at most 15 significant digits, for <c>=</c>, <c>&lt;&gt;</c> and ranges;
 /// date and time (DateTime, user local, date and time): quoted <c>yyyy-MM-ddTHH:mm:ssZ</c> for <c>=</c>,
 /// <c>&lt;&gt;</c> and ranges; date only (DateTime, date only): quoted <c>yyyy-MM-dd</c> for the same;
 /// row id (the table's primary id, a lookup to one table): a quoted GUID written 8-4-4-4-12 with dashes, for
-/// <c>=</c>, <c>&lt;&gt;</c>, <c>IN</c>. Choice, status, yes/no, big whole number, lookups to more than one table
+/// <c>=</c>, <c>&lt;&gt;</c>, <c>IN</c>. Multi-select choice, big whole number, lookups to more than one table
 /// (customer, owner), other date behaviours, other unique identifiers and every other kind: U.
 /// </para>
 /// </remarks>
@@ -49,6 +49,8 @@ internal static class DataFilterOperandAdmission
         Unsupported,
         Text,
         WholeNumber,
+        Choice,
+        YesNo,
         Decimal,
         Money,
         FloatingPoint,
@@ -71,7 +73,7 @@ internal static class DataFilterOperandAdmission
         var (kind, kindName) = KindOf(column.Metadata);
         if (kind == ColumnKind.Unsupported)
         {
-            throw DataFilter.Refuse(column.Line, column.Column, $"a column of a kind not yet supported in a filter ({kindName})",
+            throw DataFilter.Refuse(column.Line, column.Column, $"a column of a kind not supported in a filter ({kindName})",
                 "Leave this column out of the filter, or select the ids with 'query sql' and pass them with --file.");
         }
 
@@ -86,7 +88,9 @@ internal static class DataFilterOperandAdmission
         return kind switch
         {
             ColumnKind.Text => AdmitText(column, use, literal),
-            ColumnKind.WholeNumber => AdmitWholeNumber(literal),
+            ColumnKind.WholeNumber => AdmitWholeNumber(literal, "whole-number"),
+            ColumnKind.Choice => AdmitChoice(column, use, literal, kindName),
+            ColumnKind.YesNo => AdmitYesNo(column, use, literal),
             ColumnKind.Decimal => AdmitNumber(literal, kindName, column.Metadata.Precision
                 ?? throw RefuseUse(column, "a decimal column whose number of decimal places is not known", "")),
             ColumnKind.Money => AdmitNumber(literal, kindName, MaxMoneyDecimalPlaces),
@@ -118,8 +122,10 @@ internal static class DataFilterOperandAdmission
             "Uniqueidentifier" when column.IsPrimaryId => (ColumnKind.RowId, "row id"),
             "Lookup" when column.Targets is { Count: 1 } => (ColumnKind.RowId, "lookup"),
             "Lookup" or "Customer" or "Owner" => (ColumnKind.Unsupported, "lookup to more than one table"),
-            "Picklist" or "State" or "Status" => (ColumnKind.Unsupported, "choice"),
-            "Boolean" => (ColumnKind.Unsupported, "yes/no"),
+            "Picklist" => (ColumnKind.Choice, "choice"),
+            "State" => (ColumnKind.Choice, "status"),
+            "Status" => (ColumnKind.Choice, "status reason"),
+            "Boolean" => (ColumnKind.YesNo, "yes/no"),
             "BigInt" => (ColumnKind.Unsupported, "big whole number"),
             "Uniqueidentifier" => (ColumnKind.Unsupported, "unique identifier other than the row id"),
             _ => (ColumnKind.Unsupported, column.AttributeType)
@@ -143,13 +149,35 @@ internal static class DataFilterOperandAdmission
         return literal.Text;
     }
 
-    private static string AdmitWholeNumber(DataFilterLiteral literal)
+    private static string AdmitWholeNumber(DataFilterLiteral literal, string columnKind)
     {
         if (literal.Kind != DataFilterLiteralKind.Number || !int.TryParse(literal.Text, NumberStyles.AllowLeadingSign,
                 CultureInfo.InvariantCulture, out _))
         {
-            throw RefuseValue(literal, "a value that is not a whole number from -2147483648 to 2147483647, against a whole-number column",
+            throw RefuseValue(literal, $"a value that is not a whole number from -2147483648 to 2147483647, against a {columnKind} column",
                 "Write a whole number without quotes or a decimal point, for example 5.");
+        }
+
+        return literal.Text;
+    }
+
+    private static string AdmitChoice(DataFilterColumn column, DataFilterUse use, DataFilterLiteral literal, string kindName)
+    {
+        if (use == DataFilterUse.Range)
+            throw RefuseUse(column, $"a range comparison (<, <=, >, >=, BETWEEN) on a {kindName} column", "Use =, <> or IN with the option's number.");
+
+        return AdmitWholeNumber(literal, kindName);
+    }
+
+    private static string AdmitYesNo(DataFilterColumn column, DataFilterUse use, DataFilterLiteral literal)
+    {
+        if (use == DataFilterUse.Range)
+            throw RefuseUse(column, "a range comparison (<, <=, >, >=, BETWEEN) on a yes/no column", "Use = 1 for yes or = 0 for no.");
+
+        if (literal.Kind != DataFilterLiteralKind.Number || literal.Text is not ("0" or "1"))
+        {
+            throw RefuseValue(literal, "a value other than 0 or 1 against a yes/no column",
+                "Write 1 for yes or 0 for no, without quotes.");
         }
 
         return literal.Text;

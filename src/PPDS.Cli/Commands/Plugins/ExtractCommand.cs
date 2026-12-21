@@ -137,6 +137,10 @@ public static class ExtractCommand
                 return Task.FromResult(ExitCodes.InvalidArguments);
             }
 
+            // Every path (first extract, --force, JSON output, merge) applies the image-name rule deploy and
+            // diff apply, before anything is written, so extract never produces a file they refuse (#1753).
+            PluginImageNames.EnsureUniqueConfigured(assemblyConfig, extracted: true);
+
             // Make path relative to output location
             var inputDir = input.DirectoryName ?? ".";
             var outputPath = output?.FullName ?? Path.Combine(inputDir, "registrations.json");
@@ -181,10 +185,11 @@ public static class ExtractCommand
                     PluginExtractionMergeService.MergeAssemblyConfig(assemblyConfig, existingConfig, registrationVersion);
                 }
 
+                var version = registrationVersion ?? existingConfig?.Version ?? "1.0";
                 config = new PluginRegistrationConfig
                 {
-                    Schema = "https://raw.githubusercontent.com/joshsmithxrm/power-platform-developer-suite/main/schemas/plugin-registration.schema.json",
-                    Version = registrationVersion ?? existingConfig?.Version ?? "1.0",
+                    Schema = PublishedSchemas.PluginRegistrationUrlFor(version),
+                    Version = version,
                     GeneratedAt = DateTimeOffset.UtcNow,
                     Assemblies = [assemblyConfig],
                     ExtensionData = existingConfig?.ExtensionData
@@ -192,10 +197,11 @@ public static class ExtractCommand
             }
             else
             {
+                var version = registrationVersion ?? "1.0";
                 config = new PluginRegistrationConfig
                 {
-                    Schema = "https://raw.githubusercontent.com/joshsmithxrm/power-platform-developer-suite/main/schemas/plugin-registration.schema.json",
-                    Version = registrationVersion ?? "1.0",
+                    Schema = PublishedSchemas.PluginRegistrationUrlFor(version),
+                    Version = version,
                     GeneratedAt = DateTimeOffset.UtcNow,
                     Assemblies = [assemblyConfig]
                 };

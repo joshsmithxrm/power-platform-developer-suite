@@ -122,14 +122,13 @@ public sealed class DataQueryService : IDataQueryService
 
         try
         {
+            // One client for the whole read: a pool of several profiles could answer the pages as different users, who
+            // may see different records, and a page would then skip or repeat some.
+            await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
             while (true)
             {
-                EntityCollection results;
-                await using (var client = await _pool.GetClientAsync(cancellationToken: cancellationToken))
-                {
-                    results = await client.RetrieveMultipleAsync(
-                        new FetchExpression(filter.ToFetchXml(page, pagingCookie)), cancellationToken);
-                }
+                var results = await client.RetrieveMultipleAsync(
+                    new FetchExpression(filter.ToFetchXml(page, pagingCookie)), cancellationToken);
 
                 foreach (var record in results.Entities)
                 {

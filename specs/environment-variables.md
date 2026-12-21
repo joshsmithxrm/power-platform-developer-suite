@@ -2,8 +2,8 @@
 
 **Status:** Implemented
 **Last Updated:** 2026-03-18
-**Code:** [src/PPDS.Dataverse/Services/IEnvironmentVariableService.cs](../src/PPDS.Dataverse/Services/IEnvironmentVariableService.cs) | [src/PPDS.Extension/src/panels/EnvironmentVariablesPanel.ts](../src/PPDS.Extension/src/panels/EnvironmentVariablesPanel.ts) | [src/PPDS.Cli/Tui/Screens/EnvironmentVariablesScreen.cs](../src/PPDS.Cli/Tui/Screens/EnvironmentVariablesScreen.cs)
-**Surfaces:** CLI, TUI, Extension, MCP
+**Code:** [src/PPDS.Dataverse/Services/IEnvironmentVariableService.cs](../src/PPDS.Dataverse/Services/IEnvironmentVariableService.cs) | [src/PPDS.Extension/src/panels/EnvironmentVariablesPanel.ts](../src/PPDS.Extension/src/panels/EnvironmentVariablesPanel.ts)
+**Surfaces:** CLI, Extension, MCP
 
 ---
 
@@ -55,7 +55,6 @@ View environment variable definitions and their current values, update values wi
 |-----------|----------------|
 | `IEnvironmentVariableService` | Domain service — ListAsync, GetAsync, SetValueAsync, ExportAsync |
 | `EnvironmentVariablesPanel.ts` | VS Code webview panel — table, inline edit, solution filter, export |
-| `EnvironmentVariablesScreen.cs` | TUI screen — data table, detail/edit dialog, hotkeys |
 | `EnvironmentVariablesListTool.cs` | MCP tool — structured listing with current vs default values |
 | `EnvironmentVariablesGetTool.cs` | MCP tool — full detail including description and type |
 | `EnvironmentVariablesSetTool.cs` | MCP tool — AI agents can fix misconfigurations |
@@ -93,19 +92,13 @@ View environment variable definitions and their current values, update values wi
 - **Edit flow:** Edit action, type-aware input validation (boolean toggle, numeric validation, JSON syntax validation), calls `environmentVariables/set`, refreshes row
 - **Actions:** Refresh, solution filter, edit value, export deployment settings (`.deploymentsettings.json`), Open in Maker, environment picker with theming
 
-### TUI Surface
-
-- **Class:** `EnvironmentVariablesScreen` extending `TuiScreenBase`
-- **Hotkeys:** Ctrl+R (refresh), Enter (detail/edit dialog), Ctrl+E (export deployment settings), Ctrl+F (filter by solution), Ctrl+O (open in Maker)
-- **Dialogs:** `EnvironmentVariableDetailDialog` — type-aware edit with validation
-
 ### MCP Surface
 
 | Tool | Input | Output |
 |------|-------|--------|
 | `ppds_environment_variables_list` | `{ solutionId?, environmentUrl? }` | List with current vs default values |
 | `ppds_environment_variables_get` | `{ schemaName }` | Full detail including description and type |
-| `ppds_environment_variables_set` | `{ schemaName, value }` | Set value — AI agents can fix misconfigurations |
+| `ppds_environment_variables_set` | `{ schemaName, value }` | Set value — AI agents can fix misconfigurations. A variable that does not exist is the error `Operation.NotFound`, as on the CLI |
 
 ---
 
@@ -119,7 +112,6 @@ View environment variable definitions and their current values, update values wi
 | AC-EV-04 | Solution filter persists selection to globalState with panel-specific key | TBD | 🔲 |
 | AC-EV-05 | Edit action validates input by type (String/Number/Boolean/JSON) | TBD | ✅ |
 | AC-EV-06 | Export deployment settings writes correct .deploymentsettings.json format | TBD | ✅ |
-| AC-EV-07 | TUI EnvironmentVariablesScreen displays same data and supports edit via dialog | TBD | ✅ |
 | AC-EV-08 | MCP ppds_environment_variables_set can update a variable value | TBD | ✅ |
 | AC-EV-09 | Required variables with no value and no default show warning indicator | TBD | ✅ |
 | AC-EV-10 | All surfaces handle zero environment variables gracefully | TBD | ✅ |

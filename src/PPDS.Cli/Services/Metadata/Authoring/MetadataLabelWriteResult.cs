@@ -6,7 +6,7 @@ namespace PPDS.Cli.Services.Metadata.Authoring;
 /// Outcome of an update that may write labels. Every label PPDS writes is the organisation's base-language label,
 /// merged with the other languages. When the label Dataverse shows the caller (the user-localised label) is a stored
 /// translation in another language that does not already read the requested text, that translation is left unchanged
-/// and <see cref="ValidationMessages"/> says so (rule <see cref="BaseLanguageLabelOnlyRule"/>). Every surface (CLI, TUI,
+/// and <see cref="ValidationMessages"/> says so (rule <see cref="BaseLanguageLabelOnlyRule"/>). Every surface (CLI,
 /// MCP, RPC) shows these notices.
 /// </summary>
 public sealed class MetadataLabelWriteResult
