@@ -72,13 +72,37 @@ def test_mcp_assembly_name_is_correct(workflow_text: str) -> None:
     )
 
 
-def test_dry_run_dispatch_preserved(workflow: dict) -> None:
-    """workflow_dispatch with dry_run input must be preserved."""
-    on_config = workflow.get("on") or workflow.get(True) or {}
-    assert "workflow_dispatch" in on_config, "workflow_dispatch trigger must be preserved"
-    dispatch = on_config.get("workflow_dispatch") or {}
-    inputs = dispatch.get("inputs", {})
-    assert "dry_run" in inputs, "dry_run input must be preserved"
+def test_manual_preview_only(workflow: dict, workflow_text: str) -> None:
+    # PyYAML interprets an unquoted 'on' as True.
+    assert workflow.get("on", workflow.get(True)) == {"workflow_dispatch": None}
+    assert workflow["permissions"] == {"contents": "read"}
+    assert set(workflow["jobs"]) == {"release"}
+    job = workflow["jobs"]["release"]
+    assert "permissions" not in job
+    steps = job["steps"]
+    assert [s["uses"].split("@")[0] for s in steps if "uses" in s] == [
+        "actions/checkout", "actions/setup-dotnet", "actions/upload-artifact",
+    ]
+    assert steps[0]["with"]["persist-credentials"] is False
+    for forbidden in ("secrets", "token", "git push", "gh pr", "open-docs-pr",
+                      "open-rollover-pr", "ppds-docs"):
+        assert forbidden not in workflow_text.lower()
+
+
+def test_preview_includes_all_surfaces_and_review_evidence(workflow: dict) -> None:
+    steps = workflow["jobs"]["release"]["steps"]
+    assert all("if" not in step for step in steps)
+    commands = "\n".join(step.get("run", "") for step in steps)
+    for surface in ("cli", "libraries", "mcp", "extension"):
+        assert f"--output artifacts/docs/reference/{surface}" in commands
+    assert "compute-surface-summary.sh > artifacts/surface-summary.md" in commands
+    assert commands.index("compute-rollover-diff.sh") < commands.index("git diff")
+    assert "> artifacts/rollover.diff" in commands
+    upload = steps[-1]["with"]
+    assert upload["if-no-files-found"] == "error"
+    assert upload["path"].splitlines() == [
+        "artifacts/docs/reference/", "artifacts/surface-summary.md", "artifacts/rollover.diff",
+    ]
 
 
 def test_reflectors_use_runtime_compatible_with_net10_input(workflow: dict) -> None:

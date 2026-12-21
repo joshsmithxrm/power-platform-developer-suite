@@ -6,7 +6,7 @@ using Xunit;
 
 namespace PPDS.Dataverse.Tests.Query.Planning.Nodes;
 
-[Trait("Category", "TuiUnit")]
+[Trait("Category", "Unit")]
 public class DmlExecuteNodeTests
 {
     [Fact]

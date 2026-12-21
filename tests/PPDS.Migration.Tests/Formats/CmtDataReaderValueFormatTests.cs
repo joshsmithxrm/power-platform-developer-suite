@@ -384,7 +384,7 @@ public class CmtDataReaderValueFormatTests
     [Fact]
     public async Task Import_OfAnArchiveWithARefusedValue_SendsNothingToDataverse()
     {
-        // The path `data import`, `data copy` and the TUI import take: TieredImporter.ImportAsync(path) reads the
+        // Both import and copy use this path: TieredImporter.ImportAsync(path) reads the
         // whole archive first, so a refused value stops it before any connection is taken or request is built.
         var pool = new Moq.Mock<PPDS.Dataverse.Pooling.IDataverseConnectionPool>(Moq.MockBehavior.Strict);
         var bulk = new Moq.Mock<PPDS.Dataverse.BulkOperations.IBulkOperationExecutor>(Moq.MockBehavior.Strict);

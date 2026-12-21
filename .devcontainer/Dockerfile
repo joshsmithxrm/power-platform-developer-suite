@@ -1,6 +1,6 @@
 # PPDS Development Container
 # Base: .NET 10.0 devcontainer image (Ubuntu 24.04 Noble)
-# Includes: .NET 8/9/10 SDKs, Node.js 26, PowerShell 7, GitHub CLI, Claude Code
+# Includes: .NET 8/9/10 SDKs, Node.js 26, PowerShell 7, GitHub CLI
 FROM mcr.microsoft.com/devcontainers/dotnet:10.0
 
 # Install additional .NET SDKs for multi-target testing (net8.0, net9.0)
@@ -51,8 +51,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends locales \
 
 # Libraries and a virtual display for the VS Code extension's end-to-end tests
 # (npm run ext:test:e2e under xvfb-run), and pytest for the Python policy tests.
-# python-is-python3 provides the python command, which the project hooks in
-# .claude/settings.json and the documented test commands call
+# python-is-python3 provides the python command for hooks and local test runs
 # (tests/test_devcontainer_python_command.py checks it).
 # shellcheck and file are for work on the shell scripts under scripts/ and the
 # workflow run steps; neither is in the base image.
@@ -64,12 +63,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Clean up apt cache
 RUN apt-get clean && rm -rf /var/lib/apt/lists/*
 
-# Install Claude Code as the vscode user (native installer)
+# The workspace volume can contain a different revision of the repository.
+# Run the setup script shipped with this image, even on an existing volume.
+COPY setup.sh /usr/local/share/ppds/setup.sh
+RUN sed -i 's/\r$//' /usr/local/share/ppds/setup.sh && bash -n /usr/local/share/ppds/setup.sh
+# Named volume ownership is independent of the host account.
+RUN test "$(id -u vscode):$(id -g vscode)" = 1000:1000
 USER vscode
-RUN curl -fsSL https://claude.ai/install.sh | bash
-ENV PATH="/home/vscode/.local/bin:${PATH}"
 
-# Set terminal and locale for TUI support (Terminal.Gui)
+# Set terminal and locale
 ENV TERM=xterm-256color
 ENV LANG=en_US.UTF-8
 ENV LC_ALL=en_US.UTF-8

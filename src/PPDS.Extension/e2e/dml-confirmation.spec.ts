@@ -9,12 +9,13 @@ import {
     isConfirmedSql, readControl, readPeerLog, requestDto, writePeerControl, type PeerControl, type PeerLogEntry,
 } from './dml-confirmation-host.js';
 import { expect, test as base } from './fixtures.js';
+import { resetWorkbench } from './workbench-reset.js';
 
 /**
  * DML confirmation in a real VS Code development host (issue #1657).
  *
- * The production extension is loaded unchanged. Its DaemonClient spawns `ppds` from PATH, which
- * here is a shim that starts the deterministic peer in dml-confirmation-host.ts, so every request,
+ * The production extension is loaded unchanged. Its DaemonClient spawns `ppds` from PATH (the
+ * worker turns on `ppds.daemon.allowPathFallback`), which here is a shim that starts the deterministic peer in dml-confirmation-host.ts, so every request,
  * `$/cancelRequest` and error response crosses the real vscode-jsonrpc stdio transport. The peer
  * logs each message; dispatch counts and the positive control are read from that log.
  *
@@ -68,7 +69,8 @@ const SHOW = 'Show Full Statement';
 const CONTINUE = 'Continue to Confirmation';
 
 const ACCOUNT_ID = '00000000-0000-0000-0000-00000000e2e1';
-const SHORT_SQL = `UPDATE account SET name = 'e2e short' WHERE accountid = '${ACCOUNT_ID}'`;
+const shortSql = (label: string): string => `UPDATE account SET name = 'e2e ${label}' WHERE accountid = '${ACCOUNT_ID}'`;
+const SHORT_SQL = shortSql('short');
 /** 40 lines: longer than the 24 lines the modal shows whole. The middle marker is in the hidden part. */
 const LONG_SQL = [
     "UPDATE account SET description = 'e2e long statement'",
@@ -147,7 +149,8 @@ const test = base.extend<{}, { dmlPeer: DmlPeer }>({
 
     vscodeLaunchOptions: [async ({ dmlPeer }, use) => {
         await use({
-            settings: { 'window.dialogStyle': 'custom' },
+            // The peer is reached through the PATH fallback, which is off unless this setting is on.
+            settings: { 'window.dialogStyle': 'custom', 'ppds.daemon.allowPathFallback': true },
             env: {
                 PATH: `${dmlPeer.binDir}${path.delimiter}${process.env.PATH ?? ''}`,
                 // Launched as if from the CLI so VS Code does not replace PATH with a login-shell PATH.
@@ -391,24 +394,6 @@ async function expectEscapeDeclines(page: Page, run: SurfaceRun, peer: DmlPeer, 
     expect(counts, 'Escape must decline and dispatch nothing confirmed').toEqual({ unconfirmed: 1, confirmed: 0, cancelRequests: 0 });
 }
 
-async function resetWorkbench(page: Page): Promise<void> {
-    for (let attempt = 0; attempt < 4 && await dialogBox(page).isVisible(); attempt += 1) {
-        const dismiss = dialogBox(page).locator('.dialog-buttons .monaco-button').filter({ hasText: /^\s*(Cancel|Don't Save|OK)\s*$/ });
-        if (await dismiss.count() > 0) await dismiss.first().click();
-        else await page.keyboard.press('Escape');
-        await page.waitForTimeout(200);
-    }
-    await page.keyboard.press('Escape');
-    await runCommand(page, 'View: Close All Editors');
-    for (let attempt = 0; attempt < 4; attempt += 1) {
-        await page.waitForTimeout(300);
-        if (!await dialogBox(page).isVisible()) break;
-        const discard = dialogBox(page).locator('.dialog-buttons .monaco-button').filter({ hasText: /Don't Save/ });
-        if (await discard.count() > 0) await discard.first().click();
-        else await page.keyboard.press('Escape');
-    }
-}
-
 async function frameWith(page: Page, selector: string, timeout = 30_000): Promise<Frame | undefined> {
     const deadline = Date.now() + timeout;
     while (Date.now() < deadline) {
@@ -508,25 +493,30 @@ const dataExplorer: Surface = {
         const explorer = frame;
         await expect(explorer.locator('#env-picker-name')).toContainText(readControl(peer.stateDir).profileName, { timeout: 30_000 });
         observe(testInfo, 'Data Explorer toolbar context', await explorer.locator('#env-picker-name').innerText());
+        // A review can leave the full statement active in the other editor group.
+        // Finish the group switch before the toolbar click opens a workbench prompt.
+        const activateExplorer = async (action: 'History' | 'Execute'): Promise<void> => {
+            await explorer.locator('#sql-editor').click();
+            await expect.poll(() => explorer.locator('body').evaluate(body => body.ownerDocument.hasFocus()),
+                { message: `the Data Explorer webview must hold keyboard focus before ${action} is clicked` }).toBe(true);
+            await expect(page.locator('.editor-group-container.active .tab.active'),
+                `the Data Explorer must be the active editor before ${action} is clicked`).toContainText('Data Explorer');
+        };
         return {
             async run(sql) {
                 updateControl(peer, { historySql: sql });
+                await activateExplorer('History');
                 await explorer.locator('#history-btn').click();
                 await expect(quickRows(page).filter({ hasText: 'UPDATE' }).first()).toBeVisible();
                 await expect(quickInput(page).locator('input'), 'the history picker must hold keyboard focus before Enter is sent').toBeFocused();
                 await page.keyboard.press('Enter');
-                await expect(explorer.locator('#sql-editor')).toContainText('UPDATE account');
-                // When the picker closes, VS Code gives focus back to the editor that last had it,
-                // which after a review is the full-statement editor, not the Data Explorer. A click
-                // on Execute from there moves focus into the webview while the confirmation opens,
-                // and VS Code's handling of that move can take focus from the dialog (see
-                // pressOnDialog). So the webview gets focus first, as a user's click in its editor
-                // would, and Execute is clicked only once VS Code has made it the active editor.
-                await explorer.locator('#sql-editor').click();
-                await expect.poll(() => explorer.locator('body').evaluate(body => body.ownerDocument.hasFocus()),
-                    { message: 'the Data Explorer webview must hold keyboard focus before Execute is clicked' }).toBe(true);
-                await expect(page.locator('.editor-group-container.active .tab.active'),
-                    'the Data Explorer must be the active editor before Execute is clicked').toContainText('Data Explorer');
+                await expect(quickInput(page)).toBeHidden();
+                // Dismissal can precede loadQuery. Match this selection through its short label,
+                // or up to the first line separator for the long and special statements.
+                const marker = sql.split(/ WHERE |[\r\n\p{Zl}\p{Zp}]/u, 1)[0];
+                await expect(explorer.locator('#sql-editor .view-lines:visible'),
+                    'Monaco must render the selected History statement before Execute').toContainText(marker);
+                await activateExplorer('Execute');
                 await explorer.locator('#execute-btn').click();
                 const cancelButton = explorer.locator('#cancel-btn');
                 return {
@@ -631,7 +621,7 @@ async function expectSettlesOnlyAfterDeliveredError(
 
 test.beforeEach(async ({ page, dmlPeer }) => {
     writePeerControl(dmlPeer.stateDir, {});
-    await resetWorkbench(page);
+    await resetWorkbench(page, (observe, message) => expect.poll(observe, { message }).toBe(true));
 });
 
 test('case 5: VS Code version displayed by Help: About matches the running host', async ({ page, vscodeApp }, testInfo) => {
@@ -650,52 +640,65 @@ for (const surface of [dataExplorer, notebook]) {
         test(`case 1 + 5 (${surface.name}): short statement safe default, Enter reviews, Escape and Cancel decline, Execute Anyway is the positive control`, async ({ page, vscodeApp, dmlPeer }, testInfo) => {
             test.setTimeout(240_000);
             const session = await surface.open(page, vscodeApp, dmlPeer, testInfo);
-            let mark = lastSeq(dmlPeer);
-            let run = await session.run(SHORT_SQL);            const first = await readDialog(page);
+            // The editor may still show the previous UPDATE when History closes. Check what
+            // reached the peer for this opening before answering the confirmation dialog.
+            const runShort = async (action: 'Enter' | 'Escape' | 'Cancel' | 'Execute') => {
+                const mark = lastSeq(dmlPeer);
+                const sql = surface === dataExplorer ? shortSql(action) : SHORT_SQL;
+                const run = await session.run(sql);
+                const dialog = await readDialog(page);
+                if (surface === dataExplorer) {
+                    const received = sqlRequests(dmlPeer, mark).map(entry => ({
+                        sql: requestDto(entry.params).sql,
+                        confirmed: isConfirmedSql(entry),
+                    }));
+                    observe(testInfo, `History request before ${action}`, received);
+                    expect(received, 'History must load the selected statement').toEqual([{ sql, confirmed: false }]);
+                }
+                return { mark, run, dialog };
+            };
+
+            const review = await runShort('Enter');
+            const first = review.dialog;
             observe(testInfo, 'short statement dialog', first);
             expect(first.buttons.map(button => button.label)).toEqual(expect.arrayContaining([SHOW, EXECUTE]));
             expectSafeDefault(first, testInfo, false);
             // Real Enter: the default button is the safe one, so the statement opens for review.
-            await expectEnterOpensReview(page, dmlPeer, mark, testInfo);
+            await expectEnterOpensReview(page, dmlPeer, review.mark, testInfo);
             await quickRows(page).filter({ hasText: /^\s*Cancel/ }).first().click();
-            await expect.poll(() => run.outcome(), { timeout: 15_000 }).toContain('cancelled at the review step');
+            await expect.poll(() => review.run.outcome(), { timeout: 15_000 }).toContain('cancelled at the review step');
             await page.waitForTimeout(1_000);
-            const afterEnter = dispatches(dmlPeer, mark);
+            const afterEnter = dispatches(dmlPeer, review.mark);
             observe(testInfo, 'dispatches after Enter and a cancelled review', afterEnter);
             expect(afterEnter).toEqual({ unconfirmed: 1, confirmed: 0, cancelRequests: 0 });
 
             // Real Escape declines.
-            mark = lastSeq(dmlPeer);
-            run = await session.run(SHORT_SQL);
-            expectSafeDefault(await readDialog(page), testInfo, false);
-            await expectEscapeDeclines(page, run, dmlPeer, mark, testInfo);
+            const escape = await runShort('Escape');
+            expectSafeDefault(escape.dialog, testInfo, false);
+            await expectEscapeDeclines(page, escape.run, dmlPeer, escape.mark, testInfo);
 
             // Cancel declines.
-            mark = lastSeq(dmlPeer);
-            run = await session.run(SHORT_SQL);
-            await readDialog(page);
+            const cancel = await runShort('Cancel');
             await clickDialogButton(page, 'Cancel');
-            await expect.poll(() => run.outcome(), { timeout: 15_000 }).toContain('DML confirmation was declined');
+            await expect.poll(() => cancel.run.outcome(), { timeout: 15_000 }).toContain('DML confirmation was declined');
             await page.waitForTimeout(1_000);
-            const declined = dispatches(dmlPeer, mark);
+            const declined = dispatches(dmlPeer, cancel.mark);
             observe(testInfo, 'dispatches after Cancel', declined);
             expect(declined).toEqual({ unconfirmed: 1, confirmed: 0, cancelRequests: 0 });
 
             // Positive control: the same observer sees the one confirmed write when the user confirms.
-            mark = lastSeq(dmlPeer);
-            run = await session.run(SHORT_SQL);
-            await readDialog(page);
+            const execute = await runShort('Execute');
             await clickDialogButton(page, EXECUTE);
-            await expect.poll(() => dispatches(dmlPeer, mark).confirmed, { timeout: 15_000 }).toBe(1);
-            const confirmedRequest = requestDto(sqlRequests(dmlPeer, mark).find(isConfirmedSql)?.params);
+            await expect.poll(() => dispatches(dmlPeer, execute.mark).confirmed, { timeout: 15_000 }).toBe(1);
+            const confirmedRequest = requestDto(sqlRequests(dmlPeer, execute.mark).find(isConfirmedSql)?.params);
             const control = readControl(dmlPeer.stateDir);
             observe(testInfo, 'positive control confirmed request', confirmedRequest);
-            expect(confirmedRequest.sql).toBe(await sentSql(dmlPeer, mark));
+            expect(confirmedRequest.sql).toBe(await sentSql(dmlPeer, execute.mark));
             expect(confirmedRequest.environmentUrl).toBe(control.environmentUrl);
             expect(confirmedRequest.profileIdentity).toBe(control.profileIdentity);
-            await expect.poll(() => run.outcome(), { timeout: 15_000 }).toContain('affected_rows');
-            observe(testInfo, 'positive control outcome', await run.outcome());
-            expect(dispatches(dmlPeer, mark)).toEqual({ unconfirmed: 1, confirmed: 1, cancelRequests: 0 });
+            await expect.poll(() => execute.run.outcome(), { timeout: 15_000 }).toContain('affected_rows');
+            observe(testInfo, 'positive control outcome', await execute.run.outcome());
+            expect(dispatches(dmlPeer, execute.mark)).toEqual({ unconfirmed: 1, confirmed: 1, cancelRequests: 0 });
         });
 
         test(`case 1 + 2 (${surface.name}): long statement offers no Execute Anyway before the full text, Enter reviews, review prompt persists, nothing runs before review`, async ({ page, vscodeApp, dmlPeer }, testInfo) => {

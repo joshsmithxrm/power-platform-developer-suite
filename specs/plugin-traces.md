@@ -2,14 +2,14 @@
 
 **Status:** Implemented
 **Last Updated:** 2026-03-18
-**Code:** [src/PPDS.Dataverse/Services/IPluginTraceService.cs](../src/PPDS.Dataverse/Services/IPluginTraceService.cs) | [src/PPDS.Cli/Commands/PluginTraces/](../src/PPDS.Cli/Commands/PluginTraces/) | [src/PPDS.Extension/src/panels/PluginTracesPanel.ts](../src/PPDS.Extension/src/panels/PluginTracesPanel.ts) | [src/PPDS.Cli/Tui/Screens/PluginTracesScreen.cs](../src/PPDS.Cli/Tui/Screens/PluginTracesScreen.cs)
-**Surfaces:** CLI, TUI, Extension, MCP
+**Code:** [src/PPDS.Dataverse/Services/IPluginTraceService.cs](../src/PPDS.Dataverse/Services/IPluginTraceService.cs) | [src/PPDS.Cli/Commands/PluginTraces/](../src/PPDS.Cli/Commands/PluginTraces/) | [src/PPDS.Extension/src/panels/PluginTracesPanel.ts](../src/PPDS.Extension/src/panels/PluginTracesPanel.ts)
+**Surfaces:** CLI, Extension, MCP
 
 ---
 
 ## Overview
 
-The plugin traces system provides querying, inspection, and management of Dataverse plugin trace logs. It supports filtered listing, detailed trace inspection, execution timeline visualization with depth-based hierarchy, trace log settings management, and bulk deletion with progress reporting. Available across all four PPDS surfaces — CLI, TUI, VS Code extension, and MCP.
+The plugin traces system provides querying, inspection, and management of Dataverse plugin trace logs. It supports filtered listing, detailed trace inspection, execution timeline visualization with depth-based hierarchy, trace log settings management, and bulk deletion with progress reporting. Available across all four PPDS surfaces — CLI, VS Code extension, and MCP.
 
 ### Goals
 
@@ -63,7 +63,6 @@ VS Code panel communicates through the daemon (JSON-RPC over stdio). TUI, MCP, a
 | `TimelineHierarchyBuilder` | Static utility: builds depth-based timeline hierarchies |
 | CLI Commands (6) | list, get, related, timeline, settings, delete |
 | `PluginTracesPanel.ts` | VS Code webview panel — filter bar, split pane, 5-tab detail, auto-refresh |
-| `PluginTracesScreen.cs` | TUI screen — split pane, filter/timeline/delete/traceLevel dialogs |
 | `PluginTracesListTool.cs` | MCP tool — filtered trace listing |
 | `PluginTracesGetTool.cs` | MCP tool — full trace detail |
 | `PluginTracesTimelineTool.cs` | MCP tool — execution timeline |
@@ -134,27 +133,6 @@ VS Code panel communicates through the daemon (JSON-RPC over stdio). TUI, MCP, a
 - **Detail pane (5 tabs):** Details, Exception (monospace), Message Block (monospace), Configuration, Timeline (hierarchical tree with timing)
 - **Actions:** Refresh, filter, auto-refresh toggle (5/15/30/60/300s), delete (selected/filtered/older than N days with confirmation), set trace level (Off/Exception/All with volume warning), export (CSV/JSON), open related traces (by correlation ID), environment picker with theming
 
-### TUI Surface
-
-- **Class:** `PluginTracesScreen` extending `TuiScreenBase`, implementing `ITuiScreen` and `ITuiStateCapture<PluginTraceScreenState>`
-- **Layout:** Split pane — top: data table, bottom: detail view (resizable via SplitterView)
-- **Filter bar:** Inline quick-filter bar for type name, message name, entity, and errors-only toggle. Advanced filter via Ctrl+F opens `PluginTraceFilterDialog` with all 16 `PluginTraceFilter` criteria. Quick filter bar uses 300ms debounce to avoid excessive Dataverse calls.
-- **Hotkeys:** Ctrl+R (refresh), Enter (toggle detail), Ctrl+F (filter dialog), Ctrl+T (timeline), Ctrl+D (delete dialog), Ctrl+L (trace level), Ctrl+E (export), Tab (cycle detail tabs)
-- **Dialogs:**
-  - `PluginTraceDetailDialog` — full trace detail with exception (scrollable), message block, timing. Button to navigate to timeline for this trace's correlation ID. Implements `ITuiStateCapture<PluginTraceDetailDialogState>`.
-  - `PluginTraceFilterDialog` — advanced 16-criteria filter form. Returns configured `PluginTraceFilter` on Apply, null on Cancel. Implements `ITuiStateCapture<PluginTraceFilterDialogState>`.
-  - `PluginTraceTimelineDialog` — hierarchical timeline tree from `TimelineHierarchyBuilder`. Selecting a node opens its detail dialog. Implements `ITuiStateCapture<PluginTraceTimelineDialogState>`.
-  - `TraceLevelDialog` — read/set trace logging level with volume warning for "All"
-  - `TraceDeleteDialog` — delete by selected IDs, by filter, or older than N days with confirmation
-- **Status line:** Shows trace count and active filter summary
-- **State capture types:**
-  - `PluginTraceScreenState`: TraceCount, SelectedTraceId, SelectedTypeName, IsLoading, IsErrorsOnly, QuickFilterType/Message/Entity, HasAdvancedFilter, StatusText, ErrorMessage
-  - `PluginTraceDetailDialogState`: TraceId, TypeName, MessageName, PrimaryEntity, DurationMs, HasException, ExceptionText, MessageBlock, CorrelationId, Depth
-  - `PluginTraceFilterDialogState`: All 16 filter criteria fields + IsApplied
-  - `PluginTraceTimelineDialogState`: RootCount, TotalNodeCount, SelectedTraceId, SelectedTypeName, TotalDurationMs
-- **Error handling:** All service calls run on background thread; UI updates via `Application.MainLoop.Invoke()`. Errors reported via `ITuiErrorService.ReportError()` with F12 detail access. Connection errors show "Press F5 to retry" in status line.
-- **Edge cases:** Trace with no correlation ID disables timeline button (tooltip explains why). No traces matching filter shows "0 traces matching filter" in status line. Delete button disabled during load.
-
 ### MCP Surface
 
 | Tool | Input | Output | Status |
@@ -206,13 +184,11 @@ VS Code panel communicates through the daemon (JSON-RPC over stdio). TUI, MCP, a
 | AC-PT-10 | Auto-refresh updates list at configured interval without losing selection | TBD | ✅ |
 | AC-PT-11 | Delete operations require confirmation and report count | TBD | ✅ |
 | AC-PT-12 | Trace level change shows warning about volume impact for "All" | TBD | ✅ |
-| AC-PT-13 | TUI PluginTracesScreen provides equivalent functionality with split pane | TBD | ✅ |
 | AC-PT-14 | Existing MCP tools continue working; delete tool supports bulk cleanup | TBD | ✅ |
 | AC-PT-15 | All surfaces handle "trace level is Off" — informational message, not empty table | TBD | ✅ |
 | AC-PT-16 | VS Code panel has export button — CSV and JSON formats, respects current filter state | TBD | 🔲 |
 | AC-PT-17 | VS Code filter bar has start date and end date inputs; quick filters update date inputs | TBD | 🔲 |
 | AC-PT-18 | Panel calls `resolveEnvironmentId()` and supports Open in Maker action | TBD | 🔲 |
-| AC-PT-19 | TUI Ctrl+E hotkey exports filtered traces to CSV/JSON file | TBD | 🔲 |
 | AC-PT-20 | Open in Maker uses `buildMakerUrl()` (not inline URL construction) | TBD | 🔲 |
 
 ---
@@ -649,16 +625,6 @@ Deletes plugin trace logs with multiple modes.
 | `PluginStepId` | Guid? | null | Plugin step ID |
 | `OrderBy` | string? | null | Sort field (default: "createdon desc") |
 
-### TUI Screen Settings
-
-| Setting | Type | Default | Description |
-|---------|------|---------|-------------|
-| Default top | int | 100 | Number of traces per query |
-| Default order | string | "createdon desc" | Default sort order |
-| Debounce delay | int | 300 | Filter debounce in milliseconds |
-
----
-
 ## Testing
 
 ### Edge Cases
@@ -707,21 +673,6 @@ public async Task ListAsync_FiltersErrorsOnly()
 
     Assert.All(traces, t => Assert.True(t.HasException));
 }
-
-[Fact]
-[Trait("Category", "TuiUnit")]
-public void PluginTraceScreen_CapturesInitialState()
-{
-    var session = CreateMockSession();
-    var screen = new PluginTraceScreen(session, new TuiErrorService());
-
-    var state = screen.CaptureState();
-
-    Assert.Equal(0, state.TraceCount);
-    Assert.Null(state.SelectedTraceId);
-    Assert.False(state.IsLoading);
-    Assert.False(state.IsErrorsOnly);
-}
 ```
 
 ---
@@ -732,7 +683,6 @@ public void PluginTraceScreen_CapturesInitialState()
 - [connection-pooling.md](./connection-pooling.md) - Pooled clients for parallel operations
 - [architecture.md](./architecture.md) - Application Service layer pattern
 - [cli.md](./cli.md) - CLI output formatting and global options
-- [tui.md](./tui.md) - TUI framework: ITuiScreen, TuiDialog, IHotkeyRegistry, ITuiErrorService, state capture
 
 ---
 

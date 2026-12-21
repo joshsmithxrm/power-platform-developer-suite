@@ -71,7 +71,7 @@ public partial class RpcMethodHandler
         CancellationToken cancellationToken = default)
     {
         var store = _authServices.GetRequiredService<ProfileStore>();
-        var collection = await store.LoadAsync(cancellationToken);
+        var collection = await ProfileStoreCallAsync(() => store.LoadAsync(cancellationToken));
 
         AuthProfile? profile;
         if (!string.IsNullOrWhiteSpace(profileName))
@@ -218,7 +218,7 @@ public partial class RpcMethodHandler
         }
 
         var store = _authServices.GetRequiredService<ProfileStore>();
-        var collection = await store.LoadAsync(cancellationToken);
+        var collection = await ProfileStoreCallAsync(() => store.LoadAsync(cancellationToken));
 
         var profile = collection.ActiveProfile;
         if (profile == null)
@@ -238,7 +238,7 @@ public partial class RpcMethodHandler
 
         var resolved = result.Environment!;
         profile.Environment = resolved;
-        await store.SaveAsync(collection, cancellationToken);
+        await ProfileStoreCallAsync(() => store.SaveAsync(collection, cancellationToken));
 
         // Invalidate the active profile's env list cache; other profiles' caches remain valid.
         var activeProfileKey = profile.Name ?? profile.DisplayIdentifier;

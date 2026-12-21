@@ -6,10 +6,7 @@ namespace PPDS.Cli.Services;
 /// A group of solution components that share the same component type.
 /// </summary>
 /// <remarks>
-/// Produced by <see cref="SolutionComponentGrouper"/>. Consumed by the TUI
-/// solutions detail dialog and (via the webview message contract) the VS Code
-/// Solutions panel. Keeping the grouping logic in one place prevents the two
-/// surfaces from drifting.
+/// Produced by <see cref="SolutionComponentGrouper"/>.
 /// </remarks>
 /// <param name="TypeName">
 /// Human-readable component type name (e.g. <c>Entity</c>, <c>OptionSet</c>).
@@ -29,8 +26,7 @@ public sealed record SolutionComponentGroup(
 /// </summary>
 /// <remarks>
 /// <para>
-/// Pure, deterministic transform — no side effects, no I/O. Shared between the
-/// TUI <c>SolutionsScreen</c> component-dialog renderer and the Extension
+/// Pure, deterministic transform — no side effects, no I/O. Mirrored by the Extension
 /// <c>SolutionsPanel</c> (via the TypeScript mirror in
 /// <c>src/PPDS.Extension/src/panels/webview/shared/group-components.ts</c>).
 /// </para>
