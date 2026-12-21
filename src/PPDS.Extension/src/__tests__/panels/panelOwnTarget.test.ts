@@ -89,6 +89,21 @@ describe('a panel opened for an environment (#1826)', () => {
         expect(panel.environmentUrl).toBe(X);
     });
 
+    it('selects the exact organization path when the saved target differs only by case', async () => {
+        const saved = 'https://org.example.invalid:8443/OrgA';
+        const target = 'https://org.example.invalid:8443/orga';
+        const daemon = daemonFor([
+            { apiUrl: saved, environmentId: 'saved-id' },
+            { apiUrl: target + '/', environmentId: 'panel-id' },
+        ]);
+        daemon.authList.mockResolvedValue({
+            activeProfile: 'main',
+            profiles: [profile({ isActive: true, environment: { url: saved, displayName: 'Saved', environmentId: 'saved-id' } })],
+        });
+        const panel = await ready(SolutionsPanel.show(uri, daemon as unknown as DaemonClient, target, 'Target'));
+        expect(panel.environmentId).toBe('panel-id');
+    });
+
     it('carries no id rather than another environment\'s when its own cannot be resolved', async () => {
         const daemon = daemonFor([{ apiUrl: Y, environmentId: 'id-y' }]);
         const panel = await ready(SolutionsPanel.show(uri, daemon as unknown as DaemonClient, X, 'X Org'));
@@ -164,8 +179,9 @@ describe('a panel opened from a non-active profile\'s environment node (#1727)',
         expect(panel.profileName).toBe('test-b');
         expect(host.panels.at(-1).title).toBe('test-b · X Org — Data Explorer');
         await panel.handleMessage({ command: 'executeQuery', sql: 'SELECT name FROM account', language: 'sql' });
-        expect(daemon.querySql.mock.calls.at(-1)[0]).toMatchObject({ environmentUrl: X, profileName: 'test-b' });
-        expect(daemon.querySql.mock.calls.at(-1)[0].profileIdentity).toBeUndefined();
+        const request = daemon.querySql.mock.lastCall?.[0];
+        expect(request).toMatchObject({ environmentUrl: X, profileName: 'test-b' });
+        expect(request?.profileIdentity).toBeUndefined();
     });
 
     it('a panel opened without a profile still follows the active profile', async () => {
