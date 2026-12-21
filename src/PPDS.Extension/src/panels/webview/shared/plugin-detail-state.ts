@@ -43,8 +43,15 @@ export function endpointEditPosted(state: PluginDetailState, nodeId: string): Pl
         : { ...state, readFloor };
 }
 
+/**
+ * The write settled at `seq`. A record of that endpoint read before then is dropped too: a panel reload
+ * during the write clears the floor, so an old read can have been accepted since.
+ */
 export function endpointWriteFinished(state: PluginDetailState, nodeId: string, seq: number): PluginDetailState {
-    return { ...state, readFloor: new Map(state.readFloor).set(nodeId, seq) };
+    const readFloor = new Map(state.readFloor).set(nodeId, seq);
+    return state.nodeId === nodeId && state.seq < seq
+        ? { ...EMPTY_DETAIL_STATE, seq: state.seq, readFloor }
+        : { ...state, readFloor };
 }
 
 export function recoverEndpointUpdate(selection: PluginSelection, error: { nodeId: string; seq: number; retry: boolean }) {

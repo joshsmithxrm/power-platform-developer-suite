@@ -823,6 +823,27 @@ describe('Plugins panel service endpoint detail after a save (#1860 round 3)', (
         expect(ui.openEdit()?.detail.name).toBe('current name');
     });
 
+    it.each(['succeeds', 'fails'] as const)('drops the old record read after a panel reload during the save when the read-back %s', async outcome => {
+        const ctx = await openWithStore();
+        const ui = webview(ctx);
+        const node = ui.node('orders');
+        await ui.click(node);
+        const first = ui.openEdit()!;
+        const write = deferred<{ id: string }>();
+        ctx.daemon.serviceEndpointsUpdate.mockReturnValueOnce(write.promise);
+        const saving = ui.save(serviceBusFormMessage('queue', serviceBusEditValues(first.detail, { name: 'saved' }), { id: QUEUE_ID, target: first.readTarget }));
+        ui.changeEnvironment();
+        await ui.click(node);
+        expect(ui.openEdit()?.detail.name).toBe('orders');
+        if (outcome === 'fails') ctx.daemon.serviceEndpointsGet.mockRejectedValueOnce(new Error('read error'));
+        ctx.store.get(QUEUE_ID)!.name = 'saved';
+        write.resolve({ id: QUEUE_ID });
+        await saving;
+        expect(ui.openEdit()?.detail.name).toBe(outcome === 'fails' ? undefined : 'saved');
+        await ui.click(node);
+        expect(ui.openEdit()?.detail.name).toBe('saved');
+    });
+
     it('reports a saved change when only the read-back fails and reopens it after reselection', async () => {
         const ctx = await openWithStore();
         const ui = webview(ctx);

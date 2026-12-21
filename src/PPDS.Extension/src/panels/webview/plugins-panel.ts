@@ -2097,6 +2097,8 @@ window.addEventListener('message', (event: MessageEvent<PluginsPanelHostToWebvie
             break;
         case 'endpointWriteFinished':
             selection.detailState = endpointWriteFinished(selection.detailState, msg.nodeId, msg.seq);
+            // No held record: the Update action on screen, if any, belongs to one read before the save.
+            if (selection.selectedNodeId === msg.nodeId && !selection.detailState.detail) clearDetailPanel();
             break;
         case 'detailLoaded':
             handleDetailLoaded(msg);
