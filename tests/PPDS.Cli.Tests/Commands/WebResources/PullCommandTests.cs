@@ -1,10 +1,22 @@
 using System.CommandLine;
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
+using PPDS.Auth.Profiles;
+using PPDS.Cli.Infrastructure;
+using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Services.Solutions;
+using PPDS.Cli.Services.WebResources;
+using PPDS.Cli.Tests.TestHelpers;
+using PPDS.Dataverse.Models;
 using FluentAssertions;
 using PPDS.Cli.Commands.WebResources;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Commands.WebResources;
 
+[Collection(nameof(ConsoleCaptureCollection))]
 public class PullCommandTests
 {
     private readonly Command _command = PullCommand.Create();
@@ -33,6 +45,73 @@ public class PullCommandTests
     public void Create_HasOption(string optionName)
     {
         _command.Options.Should().Contain(o => o.Name == optionName);
+    }
+
+    [Theory]
+    [InlineData("https://other.example.test", false)]
+    [InlineData("https://current.example.test", true)]
+    [InlineData("", true)]
+    [InlineData(null, true)]
+    public async Task SolutionFilteredPull_ValidatesFolderOriginBeforeAnyRemoteRead(string? folderOrigin, bool allowed)
+    {
+        const string current = "https://current.example.test";
+        var folder = Directory.CreateTempSubdirectory("ppds-pull-origin-");
+        var marker = Path.Combine(folder.FullName, WebResourceTrackingFile.TrackingFileRelativePath);
+        byte[]? original = null;
+        if (folderOrigin != null)
+        {
+            await WebResourceTrackingFile.WriteAsync(folder.FullName, new WebResourceTrackingFile(
+                1, folderOrigin, null, false, DateTime.UtcNow, new Dictionary<string, TrackedResource>()));
+            original = await File.ReadAllBytesAsync(marker);
+        }
+
+        var id = Guid.NewGuid();
+        var solutions = new Mock<ISolutionService>(MockBehavior.Strict);
+        solutions.Setup(s => s.GetAsync("core", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SolutionInfo(id, "core", "Core", null, false, null, null, null, null, null));
+        var resources = new Mock<IWebResourceService>(MockBehavior.Strict);
+        resources.Setup(s => s.ListAsync(id, false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ListResult<WebResourceInfo> { Items = [], TotalCount = 0 });
+        var sync = new WebResourceSyncService(resources.Object, NullLogger<WebResourceSyncService>.Instance);
+        var parsed = PPDS.Cli.Program.CreateRootCommand(includeInternal: true).Parse(
+            ["webresources", "pull", folder.FullName, "--solution", "core", "--force", "--output-format", "json"]);
+        Assert.Empty(parsed.Errors);
+        Assert.Equal("pull", parsed.CommandResult.Command.Name);
+
+        var oldOut = Console.Out;
+        using var output = new StringWriter();
+        PullCommand.ConnectOverride.Value = _ => Task.FromResult(new ServiceCollection()
+            .AddSingleton(solutions.Object)
+            .AddSingleton<IWebResourceSyncService>(sync)
+            .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "fixture" }, EnvironmentUrl = current })
+            .BuildServiceProvider());
+        try
+        {
+            Console.SetOut(output);
+            var exit = await parsed.InvokeAsync();
+            if (allowed)
+            {
+                Assert.Equal(ExitCodes.Success, exit);
+                solutions.Verify(s => s.GetAsync("core", It.IsAny<CancellationToken>()), Times.Once);
+                resources.Verify(s => s.ListAsync(id, false, It.IsAny<CancellationToken>()), Times.Once);
+                Assert.Equal(current, (await WebResourceTrackingFile.ReadAsync(folder.FullName))!.EnvironmentUrl);
+            }
+            else
+            {
+                using var json = JsonDocument.Parse(output.ToString());
+                Assert.Equal(ErrorCodes.Connection.InvalidEnvironmentUrl, json.RootElement.GetProperty("error").GetProperty("code").GetString());
+                Assert.NotEqual(ExitCodes.Success, exit);
+                Assert.Equal(original, await File.ReadAllBytesAsync(marker));
+            }
+            solutions.VerifyNoOtherCalls();
+            resources.VerifyNoOtherCalls();
+        }
+        finally
+        {
+            Console.SetOut(oldOut);
+            PullCommand.ConnectOverride.Value = null;
+            folder.Delete(recursive: true);
+        }
     }
 
     [Fact]
