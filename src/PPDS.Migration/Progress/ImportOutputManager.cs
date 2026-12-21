@@ -127,10 +127,11 @@ namespace PPDS.Migration.Progress
                 RecordId = error.RecordId,
                 RecordIndex = error.RecordIndex,
                 ErrorCode = error.ErrorCode,
+                Operation = error.Operation,
                 Message = error.Message,
                 Pattern = ErrorReportWriter.ClassifyError(error),
                 Timestamp = error.Timestamp,
-                Diagnostics = error.Diagnostics
+                Diagnostics = ImportErrorClassifier.ReferenceEvidence(error.Diagnostics)
             };
 
             // Remove empty pattern
@@ -372,6 +373,9 @@ namespace PPDS.Migration.Progress
 
             [JsonPropertyName("recordIndex")]
             public int? RecordIndex { get; set; }
+
+            [JsonPropertyName("operation")]
+            public string? Operation { get; set; }
 
             [JsonPropertyName("errorCode")]
             public int? ErrorCode { get; set; }

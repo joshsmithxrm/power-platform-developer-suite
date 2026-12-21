@@ -216,7 +216,8 @@ namespace PPDS.Migration.Import
                     ErrorCode = e.ErrorCode,
                     Message = e.Message,
                     FieldName = e.FieldName,
-                    FieldValueDescription = e.FieldValueDescription
+                    FieldValueDescription = e.FieldValueDescription,
+                    Diagnostics = e.Diagnostics
                 })
                 .ToList();
 

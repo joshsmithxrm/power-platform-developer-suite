@@ -1098,7 +1098,26 @@ namespace PPDS.Migration.Import
             // to a record that was filtered out or whose write failed is treated as unresolved.
             context.WrittenRecords?.MarkWritten(entityName, preparedRecords, bulkResult);
 
-            // Convert BulkOperationErrors to MigrationErrors
+            // Convert BulkOperationErrors to MigrationErrors. In Update mode, a "Does Not Exist" error that names
+            // a record being updated is that record missing from the target, not a missing lookup target:
+            // Dataverse uses the same text for both, so the importer classifies it here.
+            var idsSentForUpdate = effectiveMode == ImportMode.Update
+                ? new HashSet<Guid>(preparedRecords.Select(r => r.Id))
+                : null;
+            // A failed batch shares one diagnostics list across its rows. Project it once
+            // rather than allocating a copy of every reference for every failed row.
+            IReadOnlyList<BatchFailureDiagnostic>? lastBatch = null;
+            IReadOnlyList<BatchFailureDiagnostic>? evidence = null;
+            IReadOnlyList<BatchFailureDiagnostic>? BatchEvidence(IReadOnlyList<BatchFailureDiagnostic>? diagnostics)
+            {
+                if (!ReferenceEquals(lastBatch, diagnostics))
+                {
+                    lastBatch = diagnostics;
+                    evidence = ImportErrorClassifier.ReferenceEvidence(diagnostics);
+                }
+                return evidence;
+            }
+
             var allErrors = bulkResult.Errors.Select(e => new MigrationError
             {
                 Phase = MigrationPhase.Importing,
@@ -1106,8 +1125,12 @@ namespace PPDS.Migration.Import
                 RecordIndex = e.Index,
                 RecordId = e.RecordId,
                 ErrorCode = e.ErrorCode,
+                Operation = effectiveMode.ToString(),
                 Message = e.Message,
-                Diagnostics = e.Diagnostics
+                Diagnostics = BatchEvidence(e.Diagnostics),
+                Pattern = idsSentForUpdate != null
+                    ? ImportErrorClassifier.MissingRecordPatternFor(e.ErrorCode, e.Message, entityName, e.RecordId, idsSentForUpdate)
+                    : null
             }).ToList();
 
             entityStopwatch.Stop();
@@ -1180,7 +1203,10 @@ namespace PPDS.Migration.Import
                     {
                         Index = i,
                         RecordId = record.Id != Guid.Empty ? record.Id : null,
-                        ErrorCode = -1,
+                        ErrorCode = ex is System.ServiceModel.FaultException<OrganizationServiceFault> fault
+                            && fault.Detail != null
+                            ? fault.Detail.ErrorCode
+                            : -1,
                         Message = ConnectionStringRedactor.RedactExceptionMessage(ex.Message)
                     });
 

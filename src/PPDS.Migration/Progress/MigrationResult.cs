@@ -146,12 +146,9 @@ namespace PPDS.Migration.Progress
         public DateTime Timestamp { get; set; } = DateTime.UtcNow;
 
         /// <summary>
-        /// Gets or sets diagnostics identifying which record(s) caused the batch failure.
+        /// Gets or sets fields in the failed batch whose reference IDs match IDs in the fault.
+        /// A match alone does not establish why a write failed.
         /// </summary>
-        /// <remarks>
-        /// Populated when a batch fails with a "Does Not Exist" error. Contains details
-        /// about which record contains the problematic reference and the pattern detected.
-        /// </remarks>
         public IReadOnlyList<BatchFailureDiagnostic>? Diagnostics { get; set; }
 
         /// <summary>
@@ -159,5 +156,8 @@ namespace PPDS.Migration.Progress
         /// of classifying the message text.
         /// </summary>
         internal string? Pattern { get; set; }
+
+        /// <summary>The effective write operation, when known.</summary>
+        internal string? Operation { get; set; }
     }
 }
