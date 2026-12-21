@@ -52,9 +52,11 @@ REFUSAL_SCRIPT = (
 # full_except_bulk, and accepts full_except_bulk=true only with force_full=true and skip_bulk=false.
 # A partial or legacy two-line result runs everything. Test passes full_except_bulk on. Build is
 # otherwise unchanged. No trigger, permission, secret reference, concurrency or suite job changed.
+# Root instruction PR pilot: add a read-only focused policy job and report its selection.
+# The integration hold, triggers, credentials and push verification remain unchanged.
 REVIEWED_WORKFLOW_HASHES = {
-    "build.yml": "b5dab21776651420c3b4c507b3a804aab7acf3afd1e576fdb93c61e82a079034",
-    "test.yml": "713cdb11e25c30982fec21cb4092ea42ea8c37f13d3ce6858dbde0e7a6f52c0d",
+    "build.yml": "ad1fe6f1d420d4b5863b8257c8634eb685ad30fe0eaa377baee0e87d9a7faae4",
+    "test.yml": "ac0cffea20db4aaa71e1c0e669bd0e66464374e53f33fb7dc15b5440692549a9",
 }
 
 
