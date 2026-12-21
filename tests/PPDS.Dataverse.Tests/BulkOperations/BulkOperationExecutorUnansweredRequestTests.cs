@@ -252,17 +252,24 @@ public class BulkOperationExecutorUnansweredRequestTests
         error.RecordId.Should().Be(IdFor(1));
     }
 
-    /// <summary>A request that times out (no answer, nothing cancelled) is not reported as a cancellation.</summary>
+    /// <summary>
+    /// A request without an answer (timed out, or its connection dropped) is sent once and reported as
+    /// unconfirmed, not as a cancellation.
+    /// </summary>
     [Theory]
-    [InlineData(Operation.Create, false, false)]
-    [InlineData(Operation.Create, true, false)]
-    [InlineData(Operation.Delete, false, false)]
-    [InlineData(Operation.Delete, true, false)]
-    [InlineData(Operation.Create, false, true)]
-    [InlineData(Operation.Create, true, true)]
-    [InlineData(Operation.Delete, false, true)]
-    [InlineData(Operation.Delete, true, true)]
-    public async Task RequestTimesOut_Unconfirmed_ButNotCancelled(Operation operation, bool parallel, bool typedTimeout)
+    [InlineData(Operation.Create, false, "cancelled")]
+    [InlineData(Operation.Create, true, "cancelled")]
+    [InlineData(Operation.Delete, false, "cancelled")]
+    [InlineData(Operation.Delete, true, "cancelled")]
+    [InlineData(Operation.Create, false, "timeout")]
+    [InlineData(Operation.Create, true, "timeout")]
+    [InlineData(Operation.Delete, false, "timeout")]
+    [InlineData(Operation.Delete, true, "timeout")]
+    [InlineData(Operation.Create, false, "dropped")]
+    [InlineData(Operation.Create, true, "dropped")]
+    [InlineData(Operation.Delete, false, "dropped")]
+    [InlineData(Operation.Delete, true, "dropped")]
+    public async Task RequestWithoutAnswer_Unconfirmed_ButNotCancelled(Operation operation, bool parallel, string shape)
     {
         var fake = new FakeBulkDataverse(parallelism: parallel ? 4 : 1);
         fake.BeforeAnswer = (request, _) =>
@@ -274,9 +281,13 @@ public class BulkOperationExecutorUnansweredRequestTests
                 _ => false
             };
             if (!carriesTheThirdRecord) return Task.CompletedTask;
-            return Task.FromException(typedTimeout
-                ? new TimeoutException("simulated timeout")
-                : new TaskCanceledException("simulated request timeout"));
+            return Task.FromException(shape switch
+            {
+                "timeout" => new TimeoutException("simulated timeout"),
+                "dropped" => new System.ServiceModel.CommunicationException("Connection lost",
+                    new HttpRequestException("Transport interrupted", new HttpIOException(HttpRequestError.ResponseEnded))),
+                _ => new TaskCanceledException("simulated request timeout")
+            });
         };
         var options = new BulkOperationOptions { BatchSize = 2, MaxParallelBatches = parallel ? 4 : 1, ContinueOnError = true };
 

@@ -371,8 +371,8 @@ namespace PPDS.Migration.Import
                 catch (Exception ex)
                 {
                     // Acquisition and release faults do not imply that the server received a request.
-                    if (client != null && WriteTimeout.IsUnconfirmed(ex) &&
-                        context.Options.OutputManager?.IdentifyWriteFailure(ex) is null)
+                    // A report file failure is an IOException too, but says nothing about the connection.
+                    if (client != null && ex is not ImportOutputManager.WriteFailure && WriteTransport.IsUnconfirmed(ex))
                     {
                         unconfirmed = true;
                         outcomes.AddUnconfirmed(entityName, sourceIds[i]);

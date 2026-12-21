@@ -1456,11 +1456,14 @@ namespace PPDS.Migration.Import
                 Operation = mode.ToString(),
                 Message = error.Message,
                 Diagnostics = diagnostics,
-                Pattern = mode == ImportMode.Update
-                    ? ImportErrorClassifier.MissingRecordPatternFor(
+                Pattern = mode switch
+                {
+                    _ when error.IsUnconfirmed => ImportErrorClassifier.UnconfirmedWrite,
+                    ImportMode.Update => ImportErrorClassifier.MissingRecordPatternFor(
                         error.ErrorCode, error.Message, entityName, error.RecordId, confirmedSiblingIds,
-                        error.SharedUpdateTargetCounts, diagnostics)
-                    : null
+                        error.SharedUpdateTargetCounts, diagnostics),
+                    _ => null
+                }
             };
         }
 
@@ -1499,35 +1502,32 @@ namespace PPDS.Migration.Import
                 for (var i = 0; i < records.Count; i++)
                 {
                     var record = records[i];
+                    var dispatched = false;
                     try
                     {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        result.RecordCount++;
-                        Guid newId;
-                        switch (effectiveMode)
+                        OrganizationRequest request = effectiveMode switch
                         {
-                            case ImportMode.Create:
-                                var createRequest = new CreateRequest { Target = record };
-                                createRequest.ApplyBypassOptions(options);
-                                var createResponse = (CreateResponse)await client.ExecuteAsync(createRequest, cancellationToken).ConfigureAwait(false);
-                                newId = createResponse.id;
-                                break;
-                            case ImportMode.Update:
-                                var updateRequest = new UpdateRequest { Target = record };
-                                updateRequest.ApplyBypassOptions(options);
-                                await client.ExecuteAsync(updateRequest, cancellationToken).ConfigureAwait(false);
-                                newId = record.Id;
-                                break;
-                            case ImportMode.Upsert:
-                                var upsertRequest = new UpsertRequest { Target = record };
-                                upsertRequest.ApplyBypassOptions(options);
-                                var upsertResponse = (UpsertResponse)await client.ExecuteAsync(upsertRequest, cancellationToken).ConfigureAwait(false);
-                                newId = upsertResponse.Target?.Id ?? record.Id;
-                                if (!upsertResponse.Results.Contains("RecordCreated")) splitKnown = false;
-                                else if (upsertResponse.RecordCreated) upsertCreated++;
-                                break;
-                            default:
-                                throw new ArgumentOutOfRangeException(nameof(effectiveMode));
+                            ImportMode.Create => new CreateRequest { Target = record },
+                            ImportMode.Update => new UpdateRequest { Target = record },
+                            ImportMode.Upsert => new UpsertRequest { Target = record },
+                            _ => throw new ArgumentOutOfRangeException(nameof(effectiveMode))
+                        };
+                        request.ApplyBypassOptions(options);
+                        cancellationToken.ThrowIfCancellationRequested();
+                        dispatched = true;
+                        result.RecordCount++;
+                        var response = await client.ExecuteAsync(request, cancellationToken).ConfigureAwait(false);
+                        Guid newId;
+                        if (effectiveMode == ImportMode.Upsert)
+                        {
+                            var upsertResponse = (UpsertResponse)response;
+                            newId = upsertResponse.Target?.Id ?? record.Id;
+                            if (!upsertResponse.Results.Contains("RecordCreated")) splitKnown = false;
+                            else if (upsertResponse.RecordCreated) upsertCreated++;
+                        }
+                        else
+                        {
+                            newId = effectiveMode == ImportMode.Create ? ((CreateResponse)response).id : record.Id;
                         }
 
                         createdIds.Add(newId);
@@ -1536,6 +1536,19 @@ namespace PPDS.Migration.Import
                     }
                     catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                     {
+                        if (dispatched)
+                        {
+                            // The request may have reached Dataverse before the caller stopped waiting.
+                            errors.Add(new BulkOperationError
+                            {
+                                Index = i,
+                                IsUnconfirmed = true,
+                                RecordId = record.Id != Guid.Empty ? record.Id : null,
+                                ErrorCode = -1,
+                                Message = "Write outcome unconfirmed. Verify the target before retrying. The import was cancelled while waiting for the reply."
+                            });
+                        }
+                        result.NotAttemptedCount = Math.Max(0, result.PlannedWrites - result.RecordCount);
                         PreserveRowErrors();
                         throw;
                     }
@@ -1543,7 +1556,7 @@ namespace PPDS.Migration.Import
                     {
                         var detail = (ex as System.ServiceModel.FaultException<OrganizationServiceFault>)?.Detail;
                         var message = string.IsNullOrWhiteSpace(detail?.Message) ? ex.Message : detail.Message;
-                        var unconfirmed = WriteTimeout.IsUnconfirmed(ex);
+                        var unconfirmed = dispatched && WriteTransport.IsUnconfirmed(ex);
                         if (unconfirmed)
                         {
                             message = $"Write outcome unconfirmed. Verify the target before retrying. {message}";
