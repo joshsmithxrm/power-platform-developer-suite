@@ -15,21 +15,41 @@ Thank you for your interest in contributing to Power Platform Developer Suite!
 - **Improve documentation** - Edit [`website/`](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/develop/website) in the product repository.
 - **Contribute code** - Follow the [product setup and testing instructions](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/develop/CONTRIBUTING.md).
 
-## Documentation Contributions
+## Development Setup
 
-Use Node.js 26 and npm. You can build the Docusaurus site locally without a Power Platform environment.
+### Prerequisites
+
+Use Node.js 26 and npm for the site. You can build and test it locally without a Power Platform environment.
+For code changes, check the [prerequisites for your component](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/develop/CONTRIBUTING.md#prerequisites).
+
+### Clone the Repository
 
 ```bash
 git clone --branch develop https://github.com/joshsmithxrm/power-platform-developer-suite.git
-cd power-platform-developer-suite/website
-npm ci --ignore-scripts --no-audit --no-fund
-npm start
+cd power-platform-developer-suite
 ```
 
-Preview your changes at `http://localhost:3000/ppds-docs/`. Stop the server and
-run `npm run check` before opening a pull request. This runs the type check,
-site tests, screenshot manifest validation and production build. Broken internal
-links fail the build.
+### Build
+
+Follow the [product build and test guide](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/develop/CONTRIBUTING.md#build-and-test)
+for code changes. To build the documentation site, run these commands from the product root.
+
+```bash
+cd website
+npm ci --ignore-scripts --no-audit --no-fund
+npm run build
+```
+
+### Run Tests
+
+From `website/`, run `npm run check` before opening a pull request. This runs
+the type check, site tests, screenshot manifest validation and production build.
+Broken internal links fail the build. If you also changed product code, run
+the [tests for that component](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/develop/CONTRIBUTING.md#build-and-test).
+
+## Documentation Contributions
+
+Run `npm start` from `website/` to preview changes at `http://localhost:3000/ppds-docs/`.
 
 ### Adding a Page
 

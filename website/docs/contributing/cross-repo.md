@@ -5,9 +5,12 @@ description: How to update product code, the documentation site and generated re
 
 # Where to change PPDS documentation
 
-Edit product code and the public site in the
-[Power Platform Developer Suite repository](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/develop).
-Start from `develop` and target that branch when opening a pull request.
+## Why this exists
+
+Keeping product code and the public site together lets reviewers check a
+change and its documentation in one pull request.
+
+## Choose the right files {#1-decision-matrix}
 
 | To change | Edit |
 | --- | --- |
@@ -17,10 +20,38 @@ Start from `develop` and target that branch when opening a pull request.
 | Generated reference pages | Product metadata, XML documentation or the generators in `scripts/docs-gen/` |
 | Maintainer guides and release procedures | The repository's top-level `docs/` directory |
 
-Include documentation for a behavior change in the same pull request as the code.
-Explain which release introduces it so the published site describes features
-people can install. See the [contributor guide](./index.md) for local checks.
+## Set up one checkout {#2-sibling-checkout-convention}
 
-The [published site](https://joshsmithxrm.github.io/ppds-docs/) still uses
-`ppds-docs` for distribution. Maintainers handle [export and publication](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/develop/docs/CROSS-REPO.md)
-separately. You only need a product checkout to author and preview the site.
+<span id="discovery" className="anchor" />
+
+Edit the site under `website/` in the
+[Power Platform Developer Suite repository](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/develop).
+You can work there without a sibling checkout or a `PPDS_DOCS_PATH` setting.
+
+<span id="cloning" className="anchor" />
+
+Follow the [clone instructions](./index.md#clone-the-repository) to start from `develop`
+and [build the site](./index.md#build) locally.
+
+## Submit one pull request {#3-cross-repo-pr-convention}
+
+<span id="5-future-cross-repo-pr-skill-post-v1" className="anchor" />
+
+Include documentation for a behavior change in the same pull request as the code.
+Target `develop`. The standard [pull request process](./index.md#pull-request-process)
+covers both changes.
+
+<span id="pr-body-template-minimal" className="anchor" />
+
+In the description, summarize the change, link the issue, and list the checks
+you ran. Explain which release introduces the behavior so the published site
+describes features people can install.
+
+## When in doubt {#4-when-in-doubt}
+
+<span id="out-of-scope-decided-not-done" className="anchor" />
+
+Start in the product repository. The [published site](https://joshsmithxrm.github.io/ppds-docs/)
+still uses `ppds-docs` for distribution. Maintainers handle
+[export and publication](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/develop/docs/CROSS-REPO.md)
+separately.
