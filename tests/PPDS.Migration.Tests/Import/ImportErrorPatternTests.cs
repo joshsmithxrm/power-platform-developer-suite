@@ -873,10 +873,10 @@ public class ImportErrorPatternTests : IDisposable
             .GetProperty(Entity).EnumerateArray().Single().GetGuid().Should().Be(fault);
     }
 
-    private static void FailNextClientAcquisition(FakeBulkDataverse fake) =>
+    private static void FailNextClientAcquisition(FakeBulkDataverse fake, Exception? failure = null) =>
         fake.Pool.Setup(pool => pool.GetClientAsync(
                 It.IsAny<DataverseClientOptions>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new InvalidOperationException("Unable to acquire next client"));
+            .ThrowsAsync(failure ?? new InvalidOperationException("Unable to acquire next client"));
 
     [Theory]
     [InlineData(false)]
@@ -1097,6 +1097,109 @@ public class ImportErrorPatternTests : IDisposable
         retry.Should().HaveCount(99).And.NotContain(repeated);
         retry.Should().BeEquivalentTo(entity.Errors.Where(e => !e.IsUnconfirmed && e.RecordId != repeated)
             .Select(e => e.RecordId!.Value));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task AcquisitionFaultAfterTimeout_ReportsUnconfirmedWithoutInventingUnsentRows(
+        bool serviceProtection, bool json)
+    {
+        var records = Records(102); // one successful probe, 100 unconfirmed writes, one unsent row
+        Exception acquisition = serviceProtection
+            ? new PPDS.Dataverse.Resilience.ServiceProtectionException("Acquisition throttled")
+            : new TimeoutException("Acquisition timed out");
+        var fake = new FakeBulkDataverse();
+        fake.BeforeAnswer = (_, attempt) =>
+        {
+            if (attempt == 2)
+            {
+                FailNextClientAcquisition(fake, acquisition);
+                throw new TimeoutException("Response lost");
+            }
+            return Task.CompletedTask;
+        };
+        var options = new ImportOptions
+        {
+            Mode = ImportMode.Update,
+            RespectDisablePluginsSetting = false,
+            UseBulkApis = true,
+            ContinueOnError = true
+        };
+        using var captured = new StringWriter();
+        var original = Console.Error;
+        ImportResult result;
+        try
+        {
+            Console.SetError(captured);
+            IProgressReporter progress = json ? new JsonProgressReporter(captured) : new ConsoleProgressReporter();
+            result = await CreateImporter(fake).ImportAsync(Data(records), Plan(), options, progress);
+        }
+        finally
+        {
+            Console.SetError(original);
+        }
+
+        fake.Requests.Should().HaveCount(2);
+        result.Success.Should().BeFalse();
+        result.RecordsImported.Should().Be(1);
+        var entity = result.EntityResults.Should().ContainSingle().Which;
+        entity.RecordCount.Should().Be(101);
+        entity.FailureCount.Should().Be(0);
+        result.Errors.Should().NotContain(error => error.RecordId == records[101].Id);
+        result.Errors.Count(error => error.IsUnconfirmed).Should().Be(100);
+        result.Errors.Single(error => !error.IsUnconfirmed).Message.Should().Contain(acquisition.Message);
+        var output = captured.ToString();
+        output.Should().Contain(acquisition.Message).And.Contain("before retrying");
+        if (json)
+        {
+            var events = output.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)
+                .Select(line => JsonDocument.Parse(line).RootElement.Clone()).ToArray();
+            events.Should().NotContain(e => e.GetProperty("phase").GetString() == "complete");
+            var stop = events.Single(e => e.GetProperty("phase").GetString() == "error");
+            stop.GetProperty("unconfirmedCount").GetInt32().Should().Be(100);
+            stop.GetProperty("guidance").GetString().Should().Contain("Verify");
+        }
+        else
+        {
+            output.Should().Contain("100 write(s) unconfirmed").And.NotContain("100 failed")
+                .And.NotContain("completed with errors");
+        }
+    }
+
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 0)]
+    [InlineData(false, 1)]
+    [InlineData(true, 1)]
+    [InlineData(false, 2)]
+    [InlineData(true, 2)]
+    public async Task TypedTransportTimeout_IsUnconfirmedWithOneSendAndNoRetryCandidate(bool bulk, int shape)
+    {
+        var records = Records(1);
+        var socket = new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.TimedOut);
+        Exception timeout = shape switch
+        {
+            0 => new HttpRequestException("Transport interrupted", new TimeoutException()),
+            1 => socket,
+            _ => new HttpRequestException("Transport interrupted", socket)
+        };
+        var fake = new FakeBulkDataverse
+        {
+            OtherRequests = _ => new UpdateResponse(),
+            BeforeAnswer = (_, attempt) => attempt == 1 ? throw timeout : Task.CompletedTask
+        };
+        var (result, lines, _, _) = await ImportAsync(fake, records, ImportMode.Update, useBulkApis: bulk);
+
+        fake.Requests.Should().ContainSingle();
+        result.Success.Should().BeFalse();
+        result.Errors.Should().ContainSingle().Which.IsUnconfirmed.Should().BeTrue();
+        result.EntityResults.Single().FailureCount.Should().Be(0);
+        lines.Single().GetProperty("pattern").GetString().Should().Be("UNCONFIRMED_WRITE");
+        using var report = JsonDocument.Parse(File.ReadAllText(Path.Combine(_tempDir, "report.json")));
+        report.RootElement.TryGetProperty("retryManifest", out _).Should().BeFalse();
     }
 
     private static MigrationData MultiEntityData(params IReadOnlyList<Entity>[] groups) => new()

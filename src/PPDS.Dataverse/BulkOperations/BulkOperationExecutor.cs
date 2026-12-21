@@ -21,6 +21,7 @@ using PPDS.Dataverse.Pooling;
 using PPDS.Dataverse.Progress;
 using PPDS.Dataverse.Resilience;
 using PPDS.Dataverse.Security;
+using PPDS.Internal;
 
 namespace PPDS.Dataverse.BulkOperations
 {
@@ -790,8 +791,7 @@ namespace PPDS.Dataverse.BulkOperations
                 }
                 // A transport or authentication detail nested under a dispatched timeout
                 // does not establish that the server rejected the write. Never resend it here.
-                catch (Exception ex) when (dispatched && batch is List<Entity> interrupted &&
-                    ex is TimeoutException or OperationCanceledException)
+                catch (Exception ex) when (dispatched && batch is List<Entity> interrupted && WriteTimeout.IsUnconfirmed(ex))
                 {
                     return UnconfirmedEntityWrites(interrupted);
                 }
@@ -947,6 +947,10 @@ namespace PPDS.Dataverse.BulkOperations
                 }
                 catch (Exception ex)
                 {
+                    // An acquisition or preflight failure has no dispatched rows to attribute.
+                    // Preserve the original stop after the existing retry handlers have run.
+                    if (!dispatched && batch is List<Entity>) throw;
+
                     // Non-retryable error - convert to failure result
                     // For FaultException, log a clean single-line message to avoid duplication
                     // from ToString() which includes nested FaultDetail with repeated message.

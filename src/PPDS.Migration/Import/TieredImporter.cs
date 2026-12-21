@@ -13,6 +13,7 @@ using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Client;
 using PPDS.Dataverse.Pooling;
 using PPDS.Dataverse.Security;
+using PPDS.Internal;
 using PPDS.Migration.Analysis;
 using PPDS.Migration.Constants;
 using PPDS.Migration.DependencyInjection;
@@ -838,7 +839,8 @@ namespace PPDS.Migration.Import
                 Pattern = ex is UnresolvedLookupException ? UnresolvedLookupException.ErrorPattern : null
             };
 
-            progress.Error(new ImportFailureException(exceptionError), "Import failed");
+            var unconfirmed = errors.Count(error => error.IsUnconfirmed);
+            progress.Error(new ImportFailureException(exceptionError, unconfirmed), "Import failed");
             // Each stopped worker already published its own write error before rethrowing.
             if (ex is not ImportFailureException)
             {
@@ -1286,7 +1288,7 @@ namespace PPDS.Migration.Import
                 {
                     var detail = (ex as System.ServiceModel.FaultException<OrganizationServiceFault>)?.Detail;
                     var message = string.IsNullOrWhiteSpace(detail?.Message) ? ex.Message : detail.Message;
-                    var unconfirmed = ex is OperationCanceledException or TimeoutException;
+                    var unconfirmed = WriteTimeout.IsUnconfirmed(ex);
                     if (unconfirmed)
                     {
                         message = $"Write outcome unconfirmed. Verify the target before retrying. {message}";

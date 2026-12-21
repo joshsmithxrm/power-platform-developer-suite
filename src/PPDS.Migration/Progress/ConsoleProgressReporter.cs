@@ -80,9 +80,10 @@ namespace PPDS.Migration.Progress
                         var eta = args.EstimatedRemaining.HasValue ? $" | ETA: {FormatEta(args.EstimatedRemaining.Value)}" : "";
                         var filterInfo = args.FilterApplied ? " (filtered)" : "";
 
-                        // Show success/failure breakdown if there are failures
+                        // The bulk progress count includes writes without a confirmed response.
+                        var failureLabel = args.Phase == MigrationPhase.Importing ? "need review" : "failed";
                         var failureInfo = args.FailureCount > 0
-                            ? $" [{args.SuccessCount} ok, {args.FailureCount} failed]"
+                            ? $" [{args.SuccessCount} ok, {args.FailureCount} {failureLabel}]"
                             : "";
 
                         Console.Error.WriteLine($"{prefix} [{phase}] {args.Entity}{relInfo}{tierInfo}{filterInfo}: {args.Current:N0}/{args.Total:N0}{pct}{rps}{eta}{failureInfo}");
@@ -510,6 +511,10 @@ namespace PPDS.Migration.Progress
             Console.ResetColor();
             if (exception is ImportFailureException failure)
             {
+                if (failure.UnconfirmedCount > 0)
+                {
+                    Console.Error.WriteLine($"    {failure.UnconfirmedCount:N0} write(s) unconfirmed. Verify the target before retrying.");
+                }
                 var pattern = ImportErrorClassifier.Classify(failure.Error);
                 if (pattern.Length > 0)
                 {

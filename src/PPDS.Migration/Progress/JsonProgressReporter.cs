@@ -103,11 +103,14 @@ namespace PPDS.Migration.Progress
             // Redact any potential connection strings in exception messages
             var safeMessage = PPDS.Dataverse.Security.ConnectionStringRedactor.RedactExceptionMessage(exception.Message);
 
+            var failure = exception as ImportFailureException;
             var output = new
             {
                 phase = "error",
                 message = safeMessage,
-                isUnconfirmed = exception is ImportFailureException { Error.IsUnconfirmed: true } ? (bool?)true : null,
+                isUnconfirmed = failure?.Error.IsUnconfirmed == true ? (bool?)true : null,
+                unconfirmedCount = failure?.UnconfirmedCount > 0 ? failure.UnconfirmedCount : (int?)null,
+                guidance = failure?.UnconfirmedCount > 0 ? "Verify unconfirmed writes in the target before retrying." : null,
                 context,
                 timestamp = DateTime.UtcNow.ToString("O")
             };
