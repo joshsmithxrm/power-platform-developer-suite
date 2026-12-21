@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Breaking:** Removed the terminal UI and the `ppds interactive` command. Running `ppds` now prints help. Use the VS Code extension for visual exploration or `ppds query --help` for command-line queries. Existing profiles and environment settings are preserved.
 
+### Fixed
+
+- A command could open the browser up to three times even with a valid saved sign-in. Commands now reuse that sign-in and report `Auth.TokenCacheUnavailable` for an unreadable cache or `Auth.InteractiveSignInBlocked` when prompting is disabled. (#2265)
+
 ## [1.5.0] - Unreleased
 
 ### Added

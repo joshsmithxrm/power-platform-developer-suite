@@ -28,6 +28,7 @@ public static class ExceptionMapper
     /// <returns>A StructuredError representing the exception.</returns>
     public static StructuredError Map(Exception ex, string? context = null, bool debug = false)
     {
+        ex = FindSavedSignInError(ex);
         var (code, target) = MapExceptionToCode(ex);
         var details = BuildDetails(context, ex, debug);
 
@@ -42,7 +43,7 @@ public static class ExceptionMapper
     /// <returns>The exit code for this exception type.</returns>
     public static int ToExitCode(Exception ex)
     {
-        return ex switch
+        return FindSavedSignInError(ex) switch
         {
             // Auth errors
             DataverseAuthenticationException => ExitCodes.AuthError,
@@ -109,6 +110,19 @@ public static class ExceptionMapper
     public static (StructuredError Error, int ExitCode) MapWithExitCode(Exception ex, string? context = null, bool debug = false)
     {
         return (Map(ex, context, debug), ToExitCode(ex));
+    }
+
+    private static Exception FindSavedSignInError(Exception exception)
+    {
+        for (var cause = exception; cause != null; cause = cause.InnerException)
+        {
+            if (cause is AuthenticationException { ErrorCode: ErrorCodes.Auth.InteractiveSignInBlocked or ErrorCodes.Auth.TokenCacheUnavailable })
+                return cause;
+            // PPDS.Dataverse can also refuse an SDK OAuth prompt. It does not reference PPDS.Auth.
+            if (cause.Data["PPDS.DoNotRetrySignIn"] as string == ErrorCodes.Auth.InteractiveSignInBlocked)
+                return new AuthenticationException(cause.Message, ErrorCodes.Auth.InteractiveSignInBlocked, cause);
+        }
+        return exception;
     }
 
     private static (string Code, string? Target) MapExceptionToCode(Exception ex)

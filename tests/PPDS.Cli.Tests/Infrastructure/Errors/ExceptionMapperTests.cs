@@ -30,6 +30,21 @@ public class ExceptionMapperTests
         Assert.Equal(ErrorCodes.Auth.ProfileNotFound, error.Code);
     }
 
+    [Theory]
+    [InlineData(ErrorCodes.Auth.TokenCacheUnavailable)]
+    [InlineData(ErrorCodes.Auth.InteractiveSignInBlocked)]
+    public void MapWithExitCode_PreservesSignInFailureInsideConnectionError(string code)
+    {
+        var cause = new AuthenticationException("Sign-in needs attention", code);
+        var connectionError = new DataverseConnectionException("test", "Connection failed", cause);
+
+        var (error, exitCode) = ExceptionMapper.MapWithExitCode(connectionError);
+
+        Assert.Equal(code, error.Code);
+        Assert.Equal(cause.Message, error.Message);
+        Assert.Equal(ExitCodes.AuthError, exitCode);
+    }
+
     [Fact]
     public void Map_DataverseConnectionException_ReturnsConnectionFailed()
     {
