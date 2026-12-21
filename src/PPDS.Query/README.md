@@ -1,6 +1,6 @@
 # PPDS.Query
 
-Production-grade SQL query engine for Dataverse with FetchXML transpilation and ADO.NET provider.
+Production-grade SQL query engine for Dataverse with FetchXML transpilation.
 
 ## Installation
 
@@ -8,33 +8,13 @@ Production-grade SQL query engine for Dataverse with FetchXML transpilation and 
 dotnet add package PPDS.Query
 ```
 
-## Quick Start - ADO.NET Provider
+## Migrating from the 1.x ADO.NET provider
 
-```csharp
-using PPDS.Query.Provider;
+The 2.0 release removes the entire `PPDS.Query.Provider` namespace. This breaks source and binary compatibility. Rebuild every dependent application and plugin after migration. Tools that require a `DbConnection` have no drop-in PPDS replacement. Keep those consumers on a compatible 1.x dependency set until you can migrate them.
 
-await using var connection = new PpdsDbConnection(connectionPool);
-await connection.OpenAsync();
-
-await using var command = connection.CreateCommand();
-command.CommandText = @"
-    SELECT a.name, a.revenue, c.fullname
-    FROM account a
-    INNER JOIN contact c ON c.parentcustomerid = a.accountid
-    WHERE a.statecode = @statecode
-    ORDER BY a.revenue DESC";
-
-command.Parameters.AddWithValue("@statecode", 0);
-
-await using var reader = await command.ExecuteReaderAsync();
-while (await reader.ReadAsync())
-{
-    var name = reader.GetString(0);
-    var revenue = reader.IsDBNull(1) ? 0m : reader.GetDecimal(1);
-    var contact = reader.GetString(2);
-    Console.WriteLine($"{name} ({revenue:C}) - {contact}");
-}
-```
+- Remove `PpdsDbProviderFactory` registrations and connection strings built with `PpdsConnectionStringBuilder`. Replace `PpdsDbConnection` and `PpdsDbCommand` calls for interactive SQL reads with the CLI examples below. The CLI is installed separately.
+- For C# FetchXML reads, use `IQueryExecutor.ExecuteFetchXmlAsync` from `PPDS.Dataverse`. Map result records explicitly in place of `PpdsDataReader` and verify paging, null handling and type conversions. Replace `PpdsDbParameter` and `PpdsDbParameterCollection` with structured query construction. Never interpolate untrusted values into SQL or XML.
+- For writes, review permissions, confirmation and progress handling before switching APIs. The provider events using `DmlConfirmationEventArgs` and `ProgressEventArgs` are gone. Direct execution through the query planner does not replace those checks.
 
 ## Quick Start - CLI
 

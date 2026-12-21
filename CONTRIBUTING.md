@@ -487,7 +487,7 @@ power-platform-developer-suite/
 │   ├── PPDS.Dataverse/    # Connection pooling, bulk operations, metadata
 │   ├── PPDS.Migration/    # Data migration engine
 │   ├── PPDS.Auth/         # Authentication profiles and credential storage
-│   ├── PPDS.Query/        # SQL query engine and ADO.NET provider
+│   ├── PPDS.Query/        # SQL query engine
 │   ├── PPDS.Cli/          # CLI, RPC daemon and Application Services (command: ppds)
 │   ├── PPDS.Mcp/          # MCP server
 │   ├── PPDS.Analyzers/    # Roslyn analyzers for the project's rules

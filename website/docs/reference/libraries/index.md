@@ -16,7 +16,7 @@ The Power Platform Developer Suite (PPDS) ships a set of focused .NET libraries 
 | [`PPDS.Dataverse`](https://www.nuget.org/packages/PPDS.Dataverse) | `1.3.2` | `net8.0;net9.0;net10.0` | Connection pooling, bulk operations, throttle-aware resilience |
 | [`PPDS.Migration`](https://www.nuget.org/packages/PPDS.Migration) | `1.2.2` | `net8.0;net9.0;net10.0` | Parallel exporter and tiered importer over CMT-format archives |
 | [`PPDS.Plugins`](https://www.nuget.org/packages/PPDS.Plugins) | `3.0.1` | `net462` | Declarative attributes for plugin steps, images, and Custom APIs |
-| [`PPDS.Query`](https://www.nuget.org/packages/PPDS.Query) | `1.0.2` | `net8.0;net9.0;net10.0` | SQL engine, FetchXML translation, and ADO.NET provider |
+| [`PPDS.Query`](https://www.nuget.org/packages/PPDS.Query) | `1.0.2` | `net8.0;net9.0;net10.0` | SQL engine, FetchXML translation, and ADO.NET provider (1.x only) |
 
 Versions above were verified from public packages on October 30, 2026.
 See the [maintenance release notes](../releases/maintenance-2026-10.md) for
@@ -257,8 +257,15 @@ public class ProcessOrderPlugin : IPlugin
 ## PPDS.Query
 
 The query library translates SQL to FetchXML and executes queries through the
-Dataverse connection pool. Its ADO.NET provider exposes `PpdsDbConnection`,
-`PpdsDbCommand`, and `PpdsDbDataReader` in `PPDS.Query.Provider`.
+Dataverse connection pool.
+
+**Read before upgrading to 2.0.** Version 1.0.2 includes a custom ADO.NET provider.
+Version 2.0 removes `PPDS.Query.Provider`, including `PpdsDbConnection`,
+`PpdsDbCommand`, `PpdsDataReader` and the provider factory. Existing binaries
+that depend on these types must be migrated and rebuilt. There is no drop-in
+`DbConnection` replacement. Remove factory registrations, use CLI SQL for
+interactive reads or `IQueryExecutor.ExecuteFetchXmlAsync` for C# FetchXML
+reads, and review write confirmation and progress handling before migrating.
 
 ```bash
 dotnet add package PPDS.Query
