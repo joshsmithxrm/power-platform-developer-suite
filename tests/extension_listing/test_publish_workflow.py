@@ -15,11 +15,11 @@ WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "extension-publish.yml"
 # expression (committed source).
 BASE_IMAGES_URL_RUNTIME_RE = re.compile(
     r"https://raw\.githubusercontent\.com/joshsmithxrm/power-platform-developer-suite/"
-    r"[0-9a-f]{40}/src/PPDS\.Extension/media/"
+    r"[0-9a-f]{40}/src/PPDS\.Extension/(?=\s|$)"
 )
 BASE_IMAGES_URL_TEMPLATE_RE = re.compile(
     r"https://raw\.githubusercontent\.com/joshsmithxrm/power-platform-developer-suite/"
-    r"\$\{\{\s*steps\.resolve-tag\.outputs\.sha\s*\}\}/src/PPDS\.Extension/media/"
+    r"\$\{\{\s*steps\.resolve-tag\.outputs\.sha\s*\}\}/src/PPDS\.Extension/(?=\s|$)"
 )
 HARDCODED_SHA_IN_SOURCE_RE = re.compile(
     r"raw\.githubusercontent\.com/joshsmithxrm/power-platform-developer-suite/[0-9a-f]{40}/"
@@ -123,7 +123,7 @@ def test_hardcoded_sha_regex_flags_literal_sha() -> None:
     bad_sample = (
         "run: npx vsce publish --baseImagesUrl "
         "https://raw.githubusercontent.com/joshsmithxrm/power-platform-developer-suite/"
-        "abcdef0123456789abcdef0123456789abcdef01/src/PPDS.Extension/media/"
+        "abcdef0123456789abcdef0123456789abcdef01/src/PPDS.Extension/"
     )
     assert HARDCODED_SHA_IN_SOURCE_RE.search(bad_sample), (
         "Regex must detect a 40-hex SHA in a hardcoded baseImagesUrl"
@@ -136,6 +136,6 @@ def test_runtime_sha_regex_matches_expanded_form() -> None:
     """
     expanded = (
         "https://raw.githubusercontent.com/joshsmithxrm/power-platform-developer-suite/"
-        "abcdef0123456789abcdef0123456789abcdef01/src/PPDS.Extension/media/"
+        "abcdef0123456789abcdef0123456789abcdef01/src/PPDS.Extension/"
     )
     assert BASE_IMAGES_URL_RUNTIME_RE.search(expanded)

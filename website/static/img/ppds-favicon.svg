@@ -1,10 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
-  <!-- PPDS Favicon - 3D Cube with circuit aesthetic (transparent background) -->
-  <!-- 3D Cube matching banner -->
-  <path d="M16 4L6 10v12l10 6 10-6V10L16 4z" fill="none" stroke="#25c2a0" stroke-width="1.5"/>
-  <path d="M16 16L6 10M16 16l10-6M16 16v12" stroke="#25c2a0" stroke-width="1.5"/>
-  <!-- Circuit node accents -->
-  <circle cx="6" cy="10" r="1.5" fill="#25c2a0"/>
-  <circle cx="26" cy="10" r="1.5" fill="#25c2a0"/>
-  <circle cx="16" cy="28" r="1.5" fill="#25c2a0"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="Power Platform Developer Suite"><title>Power Platform Developer Suite</title><rect x="0" y="0" width="256" height="256" rx="0" fill="#232735"/><g transform="translate(20 20) scale(2.7)" color="#A7BD91" fill="#A7BD91"><path d="M7 17 19 5h30l12 12v11L47 42H28L9 61V35l10-10v13l8-8h15l7-7v-3l-4-4H24L7 33Zm23 31h20l17-17v15L54 59H36L19 76V59Z" fill="currentColor" fill-rule="evenodd"/></g></svg>

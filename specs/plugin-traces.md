@@ -111,11 +111,13 @@ VS Code panel communicates through the daemon (JSON-RPC over stdio). TUI, MCP, a
 | `pluginTraces/list` | `{ filter?: TraceFilter, top?, environmentUrl? }` | `{ traces: PluginTraceInfo[] }` |
 | `pluginTraces/get` | `{ id, environmentUrl? }` | `{ trace: PluginTraceDetail }` |
 | `pluginTraces/timeline` | `{ correlationId, environmentUrl? }` | `{ nodes: TimelineNode[] }` |
-| `pluginTraces/delete` | `{ ids?, olderThanDays?, environmentUrl? }` | `{ deletedCount: number }` |
+| `pluginTraces/delete` | `{ ids?, olderThanDays?, filter?: TraceFilter, environmentUrl? }` (exactly one of `ids`, `olderThanDays`, `filter`) | `{ deletedCount: number }` |
 | `pluginTraces/traceLevel` | `{ environmentUrl? }` | `{ level: string }` |
 | `pluginTraces/setTraceLevel` | `{ level, environmentUrl? }` | `{ success: boolean }` |
 
-**TraceFilter fields:** typeName?, messageName?, primaryEntity?, mode? (Sync/Async), hasException?, correlationId?, minDuration?, startDate?, endDate?
+**TraceFilter fields:** typeName?, messageName?, primaryEntity?, mode? (Sync/Async), hasException?, correlationId?, minDurationMs?, startDate?, endDate?
+
+**The filter of `pluginTraces/delete`** is read strictly, before connecting, and nothing in it is dropped. A property the filter does not declare is refused naming it (`filter.<name>`), and so is a property given more than once (JSON keeps the last value of a repeated name, so the first would be lost). A string value that is present but empty, whitespace or unreadable is refused with `Validation.InvalidValue` naming the field (`filter.typeName`, `filter.mode`, ...); an omitted value or JSON `null` is absent. `mode` is `Synchronous`, `Asynchronous`, `Sync` or `Async` in any letter case. `correlationId` is 8-4-4-4-12 hexadecimal digits, optionally in braces; the all-zero id is refused. `startDate` and `endDate` are `yyyy-MM-ddTHH:mm:ss`, optionally with up to seven fraction digits, followed by `Z` or `+HH:mm`/`-HH:mm` with an offset from -14:00 to +14:00 (a larger offset is refused), read in the invariant culture as that UTC instant. A filter that then adds no condition that can restrict which traces match (no value, only `%`/`_` text, `minDurationMs` of 0 or less, an end date less than a minute ago) is refused naming `filter`; `IPluginTraceService.DeleteByFilterAsync` refuses such a filter on its own as well, and refuses a start or end date that is not UTC naming the service's own fields, `CreatedAfter` or `CreatedBefore` (the daemon always passes UTC). This is a check that a condition exists, not that it is narrow: any `startDate` counts as a condition, so a far-past `startDate` is accepted and can match every trace. The daemon has no delete-all.
 
 **PluginTraceInfo fields (list):** id, createdOn, typeName, primaryEntity, messageName, operationType, mode, depth, duration, hasException
 
@@ -140,7 +142,9 @@ VS Code panel communicates through the daemon (JSON-RPC over stdio). TUI, MCP, a
 | `ppds_plugin_traces_list` | `{ filter?, top? }` | Filtered trace list | Exists |
 | `ppds_plugin_traces_get` | `{ id }` | Full trace detail | Exists |
 | `ppds_plugin_traces_timeline` | `{ correlationId }` | Execution tree | Exists |
-| `ppds_plugin_traces_delete` | `{ ids?, olderThanDays? }` | Deleted count | Exists |
+| `ppds_plugin_traces_delete` | `{ ids?, olderThanDays?, typeName?, messageName?, primaryEntity?, errorsOnly? }` (one mode; see below) | Deleted count | Exists |
+
+**`ppds_plugin_traces_delete`** checks its arguments before connecting. An argument name it does not declare (another spelling or letter case, a daemon-only field such as `mode`, `startDate` or `correlationId`, a wrapped `filter`) is refused with `Validation.InvalidValue` naming it; the tool reads the raw names from the request (`RequestContext<CallToolRequestParams>`, bound by the SDK and not part of the schema). An empty or whitespace text value alone is no mode (`Validation.RequiredField`, "At least one parameter is required"); beside anything else it is refused with `Validation.InvalidValue` naming it. Each `ids` entry must be a nonzero record ID in hyphenated hexadecimal form, optionally in braces. An invalid entry is refused naming `ids`. Protected targets require `confirmEnvironment` on every delete call. Every refusal by the tool itself reaches the client as the structured error (`errorCode`, `userMessage`, and `context.field` when one argument is named). A value of the wrong JSON type (such as `errorsOnly: "true"` or `olderThanDays: 7.5`) is refused by the server before the tool runs, with a generic error, and nothing is deleted. Known limit: an argument given twice in one call keeps its last value, because the SDK reads the arguments into a dictionary before the tool runs, so the tool cannot see or refuse the repetition (a follow-up).
 
 ### Constraints
 
@@ -157,11 +161,13 @@ VS Code panel communicates through the daemon (JSON-RPC over stdio). TUI, MCP, a
 
 | Field | Rule | Error |
 |-------|------|-------|
-| `trace-id` | Must be valid GUID | `ArgumentException` |
+| `trace-id`, `--correlation-id`, `--request-id`, `--step-id` (CLI) | Exactly one record id: 36 characters, hexadecimal digits with hyphens as 8-4-4-4-12 (either letter case), optionally in one pair of braces, no white space, not all zeros; refused before the command runs (#1949) | Parse error naming the option and the value, exit code 3 |
+| `--ids` (CLI) | Record ids as above, separated by commas only (no spaces, no empty entries); one entry that is not an id refuses the whole list before the command runs | Parse error naming the entry, exit code 3 |
+| Trace ids (MCP `plugin_traces_get`, `plugin_traces_timeline`, `plugin_traces_delete`; daemon `pluginTraces/get`, `pluginTraces/timeline`, `pluginTraces/delete`) | Not yet under the rule above: read with .NET's GUID parser, which accepts damaged ids (a `+` or `0x` inside a block read as hex digits), until the follow-up to #1949 | `ArgumentException` or the method's validation error when the parser refuses the value |
 | `--older-than` | One form only: a whole number from 1 (no sign, no leading zero) followed by `d`, `h` or `m` (7d, 24h, 30m), at most 36500 days; 0, negatives, a bare number, other units and trailing text are refused before connecting. Traces created strictly before now (UTC) minus the age are deleted (`lt` on the full date and time), the cut-off computed once for the count, the prompt and the delete | `Validation.InvalidValue` |
 | `--older-than` without `--force` | Needs the confirmation prompt (cut-off and count); with JSON output or redirected input it is refused before connecting | `Validation.InvalidValue` |
 | `--all` | Requires `--force` flag | Error message |
-| `--record` | Format: `entity` or `entity/guid` | Parse error with example |
+| `--record` (CLI) | Format: `entity` or `entity/guid`; empty slash segments are ignored (so `account/` is entity-only). A second nonempty segment must be an exact record id as above (#1949) | Error naming the format, with an accepted example, exit code 3, before connecting |
 | Min Duration (TUI filter) | Non-negative integer | "Duration must be a positive number" |
 | Max Duration (TUI filter) | Greater than Min Duration | "Max duration must be greater than min" |
 | Created After/Before (TUI filter) | Valid date format | "Enter date as YYYY-MM-DD or YYYY-MM-DD HH:mm" |
@@ -220,6 +226,8 @@ public interface IPluginTraceService
     Task<int> DeleteByIdsAsync(
         IEnumerable<Guid> traceIds, IProgress<int>? progress = null,
         CancellationToken cancellationToken = default);
+    // A filter that adds no restricting condition, or a non-UTC date, is refused with
+    // Validation.InvalidValue before anything is read; deleting every trace is DeleteAllAsync.
     Task<int> DeleteByFilterAsync(
         PluginTraceFilter filter, IProgress<int>? progress = null,
         CancellationToken cancellationToken = default);
@@ -494,7 +502,7 @@ Deletes plugin trace logs with multiple modes.
 | Option | Description |
 |--------|-------------|
 | `<trace-id>` | Delete a single trace by ID |
-| `--ids` | Comma-separated list of trace IDs |
+| `--ids` | Comma-separated list of trace IDs (commas only; see Validation Rules) |
 | `--older-than` | Delete traces created before now (UTC) minus this age (7d, 24h, 30m; see Validation Rules) |
 | `--all` | Delete ALL traces (requires --force) |
 | `--dry-run` | Preview count without deleting |

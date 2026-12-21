@@ -2,18 +2,71 @@ import * as vscode from 'vscode';
 
 import type { DaemonClient } from '../daemonClient.js';
 
+import { captureSavingDocument, reloadServerVersion, RevertCandidates } from './webResourceReload.js';
+import {
+    announceSave,
+    askConflictResolution,
+    cancelledError,
+    noBaselineError,
+    notAcceptedError,
+    pendingCheckFailedError,
+    stateLostError,
+    unconfirmedWriteError,
+    unknownModifiedOnError,
+    type VerificationOutcome,
+} from './webResourceSaveDialogs.js';
+import {
+    classifyUpdate,
+    optionalText,
+    requireEditable,
+    requireText,
+    sameText,
+    type EditableContent,
+} from './webResourceServerData.js';
 import {
     parseWebResourceUri,
     createWebResourceUri,
     getLanguageId,
     isBinaryType,
+    type ParsedWebResourceUri,
     type WebResourceContentMode,
 } from './webResourceUri.js';
 
+/**
+ * Last verified server state for an editable document: the server's modifiedOn
+ * together with the exact text the editor was given (or saved) at that time.
+ */
 interface ServerState {
     modifiedOn: string;
     lastKnownContent: Uint8Array;
 }
+
+/**
+ * A write sent with webResources/update whose server state is not verified.
+ * It is reconciled against the server content before any further write.
+ */
+interface PendingWrite {
+    content: Uint8Array;
+    /** true: the update returned success === true. false: its outcome is unknown. */
+    confirmed: boolean;
+}
+
+/** Content fetched by openWebResource for instant delivery to the next readFile of that mode. */
+interface PrefetchedContent {
+    content: Uint8Array;
+    /** Present for editable (unpublished) prefetches; required to establish a baseline. */
+    modifiedOn: string | undefined;
+    /** Save generation when the fetch started; a save in between makes the prefetch stale. */
+    generation: number;
+    fetchedAt: number;
+}
+
+type Reconciliation = 'none' | 'matched' | 'diverged';
+
+/** Prefetched content older than this is ignored and fetched again. */
+const PREFETCH_TTL_MS = 30_000;
+/** A read that keeps racing with saves gives up after this many attempts. */
+const MAX_READ_ATTEMPTS = 3;
 
 /**
  * VS Code FileSystemProvider for Dataverse web resources.
@@ -25,6 +78,25 @@ interface ServerState {
  * - published — currently published content, read-only (for diff)
  * - server-current — fresh fetch bypassing cache (for conflict diff)
  * - local-pending — pending save content stored locally (for conflict diff)
+ *
+ * Save safety:
+ * - A save needs a registered environment URL and a baseline (server modifiedOn
+ *   plus the text the editor received). The baseline is set only when readFile
+ *   delivers bytes to a document that is not dirty, or when a save is verified.
+ * - writeFile succeeds only when webResources/update returns success === true.
+ *   A missing or invalid result, or a failed request, fails the save (the editor
+ *   stays dirty) and is never repeated automatically.
+ * - Any write that is not verified stays pending and is reconciled by comparing
+ *   the server content before any further write.
+ * - Choosing the server version in a conflict fetches the draft first, then
+ *   replaces the text of the open document being saved (found by URI, never by
+ *   focus) only if it is unchanged since the save started. The save still fails,
+ *   so the discarded text is never marked saved, and nothing is uploaded; the
+ *   fetched draft becomes the baseline, so saving the reloaded text is a no-op.
+ * - A read while the document is dirty (File: Revert File) becomes the baseline
+ *   only once the document is clean with exactly those bytes and no save started.
+ * - Remaining limit: a write by someone else between the conflict check and the
+ *   update can still be overwritten (there is no server-side concurrency token).
  */
 export class WebResourceFileSystemProvider implements vscode.FileSystemProvider, vscode.Disposable {
     // FSP event emitters (required by interface)
@@ -37,22 +109,47 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
 
     // State maps (keyed by "envId:resourceId")
     private readonly serverState = new Map<string, ServerState>();
-    private readonly pendingFetches = new Map<string, Promise<Uint8Array>>();
-    private readonly preFetchedContent = new Map<string, Uint8Array>();
+    private readonly pendingWrites = new Map<string, PendingWrite>();
+    private readonly pendingFetches = new Map<string, Promise<EditableContent>>();
+    /** Keyed by "mode:envId:resourceId" so a published prefetch is never served as the draft. */
+    private readonly preFetchedContent = new Map<string, PrefetchedContent>();
     private readonly pendingSaveContent = new Map<string, Uint8Array>();
+    /** Incremented at the start of every save; reads that span a save are discarded. */
+    private readonly generations = new Map<string, number>();
+    /** Per-resource save serialization. */
+    private readonly saveLocks = new Map<string, Promise<void>>();
+    /** Reads delivered to a dirty document, awaiting that document turning clean. */
+    private readonly baselineCandidates = new RevertCandidates();
 
     // Environment URL mapping (envId -> environmentUrl for RPC calls)
     private readonly environmentUrls = new Map<string, string>();
 
-    constructor(private readonly daemon: DaemonClient) {}
+    private readonly encoder = new TextEncoder();
+    private readonly decoder = new TextDecoder();
+    private readonly subscriptions: vscode.Disposable[] = [];
+
+    constructor(private readonly daemon: DaemonClient) {
+        // Fires for content changes and for dirty-state changes (e.g. after a revert).
+        this.subscriptions.push(
+            vscode.workspace.onDidChangeTextDocument(event => this.promoteCandidate(event.document)),
+        );
+    }
 
     dispose(): void {
+        for (const subscription of this.subscriptions) {
+            subscription.dispose();
+        }
+        this.subscriptions.length = 0;
         this._onDidChangeFile.dispose();
         this._onDidSaveWebResource.dispose();
+        this.baselineCandidates.clear();
         this.serverState.clear();
+        this.pendingWrites.clear();
         this.pendingFetches.clear();
         this.preFetchedContent.clear();
         this.pendingSaveContent.clear();
+        this.generations.clear();
+        this.saveLocks.clear();
     }
 
     // ── Public API ────────────────────────────────────────────────────────
@@ -96,18 +193,23 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
 
     async readFile(uri: vscode.Uri): Promise<Uint8Array> {
         const parsed = parseWebResourceUri(uri);
-        const key = `${parsed.environmentId}:${parsed.webResourceId}`;
-        const envUrl = this.environmentUrls.get(parsed.environmentId);
+        const key = this.keyOf(parsed);
+        const mode = parsed.mode;
 
-        switch (parsed.mode) {
+        if (mode === 'local-pending') {
+            return this.readLocalPending(key, uri);
+        }
+
+        // Never fall back to the daemon's default environment.
+        const envUrl = this.requireEnvironmentUrl(parsed);
+
+        switch (mode) {
             case 'unpublished':
-                return this.readUnpublished(key, parsed.webResourceId, envUrl);
+                return this.readUnpublished(uri, parsed, key, envUrl);
             case 'published':
-                return this.readPublished(parsed.webResourceId, envUrl);
+                return this.readPublished(uri, parsed, key, envUrl);
             case 'server-current':
-                return this.readServerCurrent(parsed.webResourceId, envUrl);
-            case 'local-pending':
-                return this.readLocalPending(key);
+                return this.readServerCurrent(uri, parsed, envUrl);
         }
     }
 
@@ -119,54 +221,11 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
             throw vscode.FileSystemError.NoPermissions(uri);
         }
 
-        const key = `${parsed.environmentId}:${parsed.webResourceId}`;
-        const envUrl = this.environmentUrls.get(parsed.environmentId);
-        const textContent = new TextDecoder().decode(content);
+        // Never fall back to the daemon's default environment.
+        const envUrl = this.requireEnvironmentUrl(parsed);
+        const key = this.keyOf(parsed);
 
-        // No-change detection: skip save if content is identical to last known
-        const existing = this.serverState.get(key);
-        if (existing && this.bytesEqual(content, existing.lastKnownContent)) {
-            return;
-        }
-
-        // Conflict detection (only if we have prior server state)
-        if (existing) {
-            const conflictDetected = await this.checkForConflict(
-                key, parsed, envUrl, content, textContent,
-            );
-            if (conflictDetected) {
-                return; // User chose to discard or cancelled
-            }
-        }
-
-        // Save to server
-        await this.daemon.webResourcesUpdate(parsed.webResourceId, textContent, envUrl);
-
-        // Refresh cached state
-        const { modifiedOn } = await this.daemon.webResourcesGetModifiedOn(
-            parsed.webResourceId, envUrl,
-        );
-        this.serverState.set(key, {
-            modifiedOn: modifiedOn ?? new Date().toISOString(),
-            lastKnownContent: content,
-        });
-
-        // Fire events
-        this._onDidChangeFile.fire([{ type: vscode.FileChangeType.Changed, uri }]);
-        this._onDidSaveWebResource.fire({
-            environmentId: parsed.environmentId,
-            webResourceId: parsed.webResourceId,
-        });
-
-        // Non-modal notification with publish option
-        const action = await vscode.window.showInformationMessage(
-            `Saved: ${parsed.filename}`,
-            'Publish',
-        );
-        if (action === 'Publish') {
-            await this.daemon.webResourcesPublish([parsed.webResourceId], envUrl);
-            vscode.window.showInformationMessage(`Published: ${parsed.filename}`);
-        }
+        await this.withSaveLock(key, () => this.save(uri, parsed, key, envUrl, content));
     }
 
     createDirectory(): void {
@@ -188,6 +247,10 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
      *
      * For text resources, fetches both published and unpublished content.
      * If they differ, offers a quick pick to choose which version to view.
+     * A resource that has never been published opens its draft directly.
+     *
+     * Opening does not change the save baseline: it is set only when the
+     * editor actually receives the bytes through readFile.
      */
     async openWebResource(
         environmentId: string,
@@ -206,28 +269,24 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
             return;
         }
 
+        const key = `${environmentId}:${webResourceId}`;
+        const generation = this.generationOf(key);
+        const draftUri = createWebResourceUri(environmentId, webResourceId, name, 'unpublished');
+
         // Fetch published + unpublished in parallel
         const [publishedResult, unpublishedResult] = await Promise.all([
             this.daemon.webResourcesGet(webResourceId, true, environmentUrl),
             this.daemon.webResourcesGet(webResourceId, false, environmentUrl),
         ]);
 
-        const publishedContent = publishedResult.resource?.content ?? '';
-        const unpublishedContent = unpublishedResult.resource?.content ?? '';
-
-        // Track server state for conflict detection
-        const key = `${environmentId}:${webResourceId}`;
-        if (unpublishedResult.resource?.modifiedOn) {
-            const encoded = new TextEncoder().encode(unpublishedContent);
-            this.serverState.set(key, {
-                modifiedOn: unpublishedResult.resource.modifiedOn,
-                lastKnownContent: encoded,
-            });
-        }
+        // The draft must exist and be editable; a missing published version is fine.
+        const draft = requireEditable(unpublishedResult, draftUri, name);
+        const draftText = this.decoder.decode(draft.content);
+        const publishedText = optionalText(publishedResult, name);
 
         let mode: WebResourceContentMode = 'unpublished';
 
-        if (publishedContent !== unpublishedContent) {
+        if (publishedText !== undefined && publishedText !== draftText) {
             const choice = await vscode.window.showQuickPick(
                 [
                     { label: 'Edit Unpublished', description: 'Latest saved version (editable)', picked: true, mode: 'unpublished' as const },
@@ -239,10 +298,23 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
             mode = choice.mode;
         }
 
-        // Pre-fetch content for instant delivery
-        const content = mode === 'published' ? publishedContent : unpublishedContent;
-        const encoded = new TextEncoder().encode(content);
-        this.preFetchedContent.set(key, encoded);
+        // Pre-fetch content for instant delivery, tagged with its mode and timestamp
+        const fetchedAt = Date.now();
+        if (mode === 'published' && publishedText !== undefined) {
+            this.preFetchedContent.set(this.prefetchKey('published', key), {
+                content: this.encoder.encode(publishedText),
+                modifiedOn: undefined,
+                generation,
+                fetchedAt,
+            });
+        } else {
+            this.preFetchedContent.set(this.prefetchKey('unpublished', key), {
+                content: draft.content,
+                modifiedOn: draft.modifiedOn,
+                generation,
+                fetchedAt,
+            });
+        }
 
         const uri = createWebResourceUri(environmentId, webResourceId, name, mode);
         const doc = await vscode.workspace.openTextDocument(uri);
@@ -255,42 +327,59 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
         }
     }
 
-    // ── Private helpers ──────────────────────────────────────────────────
+    // ── Reads ────────────────────────────────────────────────────────────
 
     private async readUnpublished(
+        uri: vscode.Uri,
+        parsed: ParsedWebResourceUri,
         key: string,
-        webResourceId: string,
-        envUrl: string | undefined,
+        envUrl: string,
     ): Promise<Uint8Array> {
-        // Check pre-fetched content first (set by openWebResource for instant delivery)
-        const preFetched = this.preFetchedContent.get(key);
-        if (preFetched) {
-            this.preFetchedContent.delete(key);
-            return preFetched;
+        for (let attempt = 0; attempt < MAX_READ_ATTEMPTS; attempt++) {
+            // A read must not interleave with a save of the same resource.
+            await this.waitForSave(key);
+            const generation = this.generationOf(key);
+
+            // Pre-fetched draft (set by openWebResource) for instant delivery
+            const preFetched = this.takePrefetch('unpublished', key, generation);
+            if (preFetched?.modifiedOn) {
+                const delivered = { content: preFetched.content, modifiedOn: preFetched.modifiedOn };
+                this.adoptBaseline(uri, key, delivered, generation);
+                return delivered.content;
+            }
+
+            const fetched = await this.fetchEditable(uri, parsed, key, envUrl, generation);
+            if (this.generationOf(key) !== generation) {
+                // A save started while this read was in flight; its bytes may be older
+                // than the save. Read again rather than roll back the baseline.
+                continue;
+            }
+            this.adoptBaseline(uri, key, fetched, generation);
+            return fetched.content;
         }
 
-        // Deduplicate concurrent fetches for the same resource
-        const pendingKey = `unpublished:${key}`;
+        throw vscode.FileSystemError.Unavailable(
+            `"${parsed.filename}" kept changing while it was being read. Try again.`,
+        );
+    }
+
+    /** Fetches the editable draft; concurrent reads in the same save generation share one request. */
+    private fetchEditable(
+        uri: vscode.Uri,
+        parsed: ParsedWebResourceUri,
+        key: string,
+        envUrl: string,
+        generation: number,
+    ): Promise<EditableContent> {
+        const pendingKey = `unpublished:${key}#${generation}`;
         const pending = this.pendingFetches.get(pendingKey);
         if (pending) {
             return pending;
         }
 
-        const fetchPromise = (async (): Promise<Uint8Array> => {
+        const fetchPromise = (async (): Promise<EditableContent> => {
             try {
-                const result = await this.daemon.webResourcesGet(webResourceId, false, envUrl);
-                const content = result.resource?.content ?? '';
-                const encoded = new TextEncoder().encode(content);
-
-                // Update server state for conflict detection
-                if (result.resource?.modifiedOn) {
-                    this.serverState.set(key, {
-                        modifiedOn: result.resource.modifiedOn,
-                        lastKnownContent: encoded,
-                    });
-                }
-
-                return encoded;
+                return await this.getEditable(uri, parsed, envUrl);
             } finally {
                 this.pendingFetches.delete(pendingKey);
             }
@@ -301,172 +390,337 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
     }
 
     private async readPublished(
-        webResourceId: string,
-        envUrl: string | undefined,
+        uri: vscode.Uri,
+        parsed: ParsedWebResourceUri,
+        key: string,
+        envUrl: string,
     ): Promise<Uint8Array> {
-        const result = await this.daemon.webResourcesGet(webResourceId, true, envUrl);
-        const content = result.resource?.content ?? '';
-        return new TextEncoder().encode(content);
+        const preFetched = this.takePrefetch('published', key, this.generationOf(key));
+        if (preFetched) {
+            return preFetched.content;
+        }
+        const result = await this.daemon.webResourcesGet(parsed.webResourceId, true, envUrl);
+        return this.encoder.encode(requireText(result, uri, parsed.filename));
     }
 
     private async readServerCurrent(
-        webResourceId: string,
-        envUrl: string | undefined,
+        uri: vscode.Uri,
+        parsed: ParsedWebResourceUri,
+        envUrl: string,
     ): Promise<Uint8Array> {
-        // Fresh fetch — no caching, bypasses everything
-        const result = await this.daemon.webResourcesGet(webResourceId, false, envUrl);
-        const content = result.resource?.content ?? '';
-        return new TextEncoder().encode(content);
+        // Fresh fetch — no caching, bypasses everything, never touches the baseline
+        const result = await this.daemon.webResourcesGet(parsed.webResourceId, false, envUrl);
+        return this.encoder.encode(requireText(result, uri, parsed.filename));
     }
 
-    private readLocalPending(key: string): Uint8Array {
+    private readLocalPending(key: string, uri: vscode.Uri): Uint8Array {
         const content = this.pendingSaveContent.get(key);
-        if (!content) {
-            throw vscode.FileSystemError.FileNotFound();
+        if (content === undefined) {
+            throw vscode.FileSystemError.FileNotFound(uri);
         }
         return content;
     }
 
     /**
-     * Checks for conflict before saving. Returns true if the save should be aborted
-     * (user chose to discard or cancel), false if the save should proceed.
+     * Records the bytes just delivered to the editor as the baseline — unless a save
+     * started meanwhile. If a dirty editor holds this document, its text is not (yet)
+     * based on these bytes and advancing the baseline would hide a conflict; the bytes
+     * are kept as a candidate that promoteCandidate adopts only if the document turns
+     * clean with exactly this content (as File: Revert File does).
      */
-    private async checkForConflict(
+    private adoptBaseline(uri: vscode.Uri, key: string, delivered: EditableContent, generation: number): void {
+        if (this.generationOf(key) !== generation) return;
+        if (this.baselineCandidates.holdIfDirty(key, uri, delivered, generation)) return;
+        this.setBaseline(key, delivered);
+    }
+
+    /** The editor holds exactly `server`: it becomes the baseline and nothing is left to reconcile. */
+    private setBaseline(key: string, server: EditableContent): void {
+        this.serverState.set(key, { modifiedOn: server.modifiedOn, lastKnownContent: server.content });
+        this.pendingWrites.delete(key);
+        this.baselineCandidates.delete(key);
+    }
+
+    /**
+     * Adopts a candidate once its document is clean and holds exactly the candidate's
+     * text, and no save started since it was read. A clean document with any other
+     * text drops the candidate; a dirty one leaves it waiting.
+     */
+    private promoteCandidate(document: vscode.TextDocument): void {
+        for (const [key, candidate] of this.baselineCandidates.takeConfirmed(document)) {
+            if (this.generationOf(key) !== candidate.generation) continue;
+            this.setBaseline(key, { content: candidate.content, modifiedOn: candidate.modifiedOn });
+        }
+    }
+
+    // ── Save ─────────────────────────────────────────────────────────────
+
+    private async save(
+        uri: vscode.Uri,
+        parsed: ParsedWebResourceUri,
         key: string,
-        parsed: { environmentId: string; webResourceId: string; filename: string },
-        envUrl: string | undefined,
+        envUrl: string,
         content: Uint8Array,
-        textContent: string,
-    ): Promise<boolean> {
-        const existing = this.serverState.get(key);
-        if (!existing) return false;
+    ): Promise<void> {
+        // Any read, prefetch or baseline candidate from before this point is now stale.
+        this.bumpGeneration(key);
+        const generation = this.generationOf(key);
+        this.baselineCandidates.delete(key);
 
-        const { modifiedOn } = await this.daemon.webResourcesGetModifiedOn(
-            parsed.webResourceId, envUrl,
-        );
+        // The document being saved, as it is now; discarding requires it unchanged.
+        const saving = captureSavingDocument(uri);
 
-        if (!modifiedOn || modifiedOn === existing.modifiedOn) {
-            return false; // No conflict
+        if (!this.serverState.has(key)) {
+            throw noBaselineError(parsed.filename);
         }
 
-        // Conflict detected — show modal
-        const choice = await vscode.window.showWarningMessage(
-            `"${parsed.filename}" was modified on the server since you opened it.`,
-            { modal: true },
-            'Compare First',
-            'Overwrite',
-            'Discard My Work',
-        );
+        const textContent = this.decoder.decode(content);
 
-        if (choice === 'Overwrite') {
-            return false; // Proceed with save
+        // 1. Reconcile an earlier write that was not verified.
+        const reconciliation = await this.reconcilePendingWrite(uri, parsed, key, envUrl);
+
+        const baseline = this.serverState.get(key);
+        if (!baseline) {
+            throw stateLostError(parsed.filename);
         }
 
-        if (choice === 'Discard My Work') {
-            // Reload from server by firing a change event
-            const uri = createWebResourceUri(
-                parsed.environmentId,
-                parsed.webResourceId,
-                parsed.filename,
-                'unpublished',
-            );
-            // Clear server state so next readFile fetches fresh
-            this.serverState.delete(key);
-            this._onDidChangeFile.fire([{ type: vscode.FileChangeType.Changed, uri }]);
-            return true; // Abort save
+        // 2. No-change detection (not when the server diverged from our last write).
+        if (reconciliation !== 'diverged' && textContent === this.decoder.decode(baseline.lastKnownContent)) {
+            return;
         }
 
-        if (choice === 'Compare First') {
-            // Store local content for the diff view
-            this.pendingSaveContent.set(key, content);
+        // 3. Conflict detection; throws on cancel or when the save must not write.
+        const resolution = await this.resolveConflicts(parsed, key, envUrl, content, baseline, reconciliation === 'diverged');
+        if (resolution === 'use-server') {
+            // Always throws: the local text was not written, so the save must not succeed.
+            await reloadServerVersion({
+                uri,
+                filename: parsed.filename,
+                content,
+                saving,
+                fetchServer: () => this.getEditable(uri, parsed, envUrl),
+                isCurrent: () => this.generationOf(key) === generation,
+                adopt: server => this.setBaseline(key, server),
+            });
+        }
 
-            try {
-                const serverUri = createWebResourceUri(
-                    parsed.environmentId,
-                    parsed.webResourceId,
-                    parsed.filename,
-                    'server-current',
-                );
-                const localUri = createWebResourceUri(
-                    parsed.environmentId,
-                    parsed.webResourceId,
-                    parsed.filename,
-                    'local-pending',
-                );
+        // 4. Update, mark pending, verify.
+        await this.updateAndVerify(uri, parsed, key, envUrl, content, textContent);
+    }
 
-                await vscode.commands.executeCommand(
-                    'vscode.diff',
-                    serverUri,
-                    localUri,
-                    `Server \u2194 Local: ${parsed.filename}`,
-                );
+    /**
+     * If an earlier write was not verified, compare the server's draft with what was
+     * written. A match becomes the new baseline. An unconfirmed write that never landed
+     * (server still at the baseline) is dropped. Anything else means the server changed,
+     * so the next write must go through the conflict prompt.
+     */
+    private async reconcilePendingWrite(
+        uri: vscode.Uri,
+        parsed: ParsedWebResourceUri,
+        key: string,
+        envUrl: string,
+    ): Promise<Reconciliation> {
+        const pending = this.pendingWrites.get(key);
+        if (!pending) return 'none';
 
-                // Show resolution modal after diff opens
-                const resolution = await vscode.window.showWarningMessage(
-                    'How would you like to resolve this conflict?',
-                    { modal: true },
-                    'Save My Version',
-                    'Use Server Version',
-                    'Cancel',
-                );
+        let server: EditableContent;
+        try {
+            server = await this.getEditable(uri, parsed, envUrl);
+        } catch (error) {
+            throw pendingCheckFailedError(parsed.filename, error);
+        }
 
-                if (resolution === 'Save My Version') {
-                    // Proceed with save — caller will continue to the save step
-                    // Update textContent won't change since we already have it
-                    await this.daemon.webResourcesUpdate(
-                        parsed.webResourceId, textContent, envUrl,
-                    );
-                    const freshModifiedOn = await this.daemon.webResourcesGetModifiedOn(
-                        parsed.webResourceId, envUrl,
-                    );
-                    this.serverState.set(key, {
-                        modifiedOn: freshModifiedOn.modifiedOn ?? new Date().toISOString(),
-                        lastKnownContent: content,
-                    });
-                    const uri = createWebResourceUri(
-                        parsed.environmentId,
-                        parsed.webResourceId,
-                        parsed.filename,
-                        'unpublished',
-                    );
-                    this._onDidChangeFile.fire([{ type: vscode.FileChangeType.Changed, uri }]);
-                    this._onDidSaveWebResource.fire({
-                        environmentId: parsed.environmentId,
-                        webResourceId: parsed.webResourceId,
-                    });
-                    vscode.window.showInformationMessage(`Saved: ${parsed.filename}`);
-                    return true; // Abort the outer save (we already saved here)
-                }
+        if (sameText(server.content, pending.content)) {
+            this.serverState.set(key, { modifiedOn: server.modifiedOn, lastKnownContent: pending.content });
+            this.pendingWrites.delete(key);
+            return 'matched';
+        }
 
-                if (resolution === 'Use Server Version') {
-                    // Discard local changes, reload from server
-                    this.serverState.delete(key);
-                    const uri = createWebResourceUri(
-                        parsed.environmentId,
-                        parsed.webResourceId,
-                        parsed.filename,
-                        'unpublished',
-                    );
-                    this._onDidChangeFile.fire([{ type: vscode.FileChangeType.Changed, uri }]);
-                    return true; // Abort save
-                }
+        const baseline = this.serverState.get(key);
+        if (!pending.confirmed && baseline
+            && server.modifiedOn === baseline.modifiedOn
+            && sameText(server.content, baseline.lastKnownContent)) {
+            this.pendingWrites.delete(key);
+            return 'none';
+        }
+        return 'diverged';
+    }
 
-                // Cancel
-                return true; // Abort save
-            } finally {
-                this.pendingSaveContent.delete(key);
+    /**
+     * Returns 'write' when the save may write and 'use-server' when the user chose the
+     * server version. Throws on cancel or an unknown server timestamp so VS Code keeps
+     * the document dirty.
+     */
+    private async resolveConflicts(
+        parsed: ParsedWebResourceUri,
+        key: string,
+        envUrl: string,
+        content: Uint8Array,
+        baseline: ServerState,
+        forced: boolean,
+    ): Promise<'write' | 'use-server'> {
+        if (!forced) {
+            const { modifiedOn } = await this.daemon.webResourcesGetModifiedOn(parsed.webResourceId, envUrl);
+            if (!modifiedOn) {
+                throw unknownModifiedOnError(parsed.filename);
+            }
+            if (modifiedOn === baseline.modifiedOn) {
+                return 'write'; // No conflict
             }
         }
 
-        // User dismissed the dialog (clicked X / pressed Escape)
-        return true; // Abort save
+        // The local side of the "Compare First" diff is readable only while the prompt is open.
+        this.pendingSaveContent.set(key, content);
+        const choice = await askConflictResolution(parsed).finally(() => {
+            this.pendingSaveContent.delete(key);
+        });
+
+        if (choice === 'overwrite') {
+            return 'write';
+        }
+        if (choice === 'use-server') {
+            return 'use-server';
+        }
+        throw cancelledError(parsed.filename);
     }
 
-    private bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
-        if (a.length !== b.length) return false;
-        for (let i = 0; i < a.length; i++) {
-            if (a[i] !== b[i]) return false;
+    private async updateAndVerify(
+        uri: vscode.Uri,
+        parsed: ParsedWebResourceUri,
+        key: string,
+        envUrl: string,
+        content: Uint8Array,
+        textContent: string,
+    ): Promise<void> {
+        let result: unknown;
+        try {
+            result = await this.daemon.webResourcesUpdate(parsed.webResourceId, textContent, envUrl);
+        } catch (error) {
+            // The request may have reached the server before it failed.
+            throw this.unconfirmedWrite(key, content, parsed.filename, error);
         }
-        return true;
+
+        const status = classifyUpdate(result);
+        if (status === 'rejected') {
+            throw notAcceptedError(parsed.filename);
+        }
+        if (status === 'uncertain') {
+            throw this.unconfirmedWrite(key, content, parsed.filename, 'no valid result was returned');
+        }
+
+        // The write is confirmed. Until verified, it must be reconciled before any further write.
+        this.pendingWrites.set(key, { content, confirmed: true });
+
+        const outcome = await this.verifyWrite(uri, parsed, key, envUrl, content);
+
+        // Fire events
+        this._onDidChangeFile.fire([{ type: vscode.FileChangeType.Changed, uri }]);
+        this._onDidSaveWebResource.fire({
+            environmentId: parsed.environmentId,
+            webResourceId: parsed.webResourceId,
+        });
+
+        // Detached: its outcome must never turn a confirmed save into a failed one.
+        void announceSave(this.daemon, parsed, envUrl, outcome);
+    }
+
+    /**
+     * Records a write whose outcome is unknown and returns the error that fails the
+     * save (the editor stays dirty). It is not repeated; the next save reconciles it.
+     */
+    private unconfirmedWrite(key: string, content: Uint8Array, filename: string, cause: unknown): Error {
+        this.pendingWrites.set(key, { content, confirmed: false });
+        return unconfirmedWriteError(filename, cause);
+    }
+
+    private async verifyWrite(
+        uri: vscode.Uri,
+        parsed: ParsedWebResourceUri,
+        key: string,
+        envUrl: string,
+        content: Uint8Array,
+    ): Promise<VerificationOutcome> {
+        let server: EditableContent;
+        try {
+            server = await this.getEditable(uri, parsed, envUrl);
+        } catch {
+            return 'unverified';
+        }
+
+        if (!sameText(server.content, content)) {
+            // Someone else wrote after our update; keep it pending so the next save prompts.
+            return 'diverged';
+        }
+
+        this.serverState.set(key, { modifiedOn: server.modifiedOn, lastKnownContent: content });
+        this.pendingWrites.delete(key);
+        return 'verified';
+    }
+
+    // ── Helpers ──────────────────────────────────────────────────────────
+
+    private async getEditable(uri: vscode.Uri, parsed: ParsedWebResourceUri, envUrl: string): Promise<EditableContent> {
+        const result = await this.daemon.webResourcesGet(parsed.webResourceId, false, envUrl);
+        return requireEditable(result, uri, parsed.filename);
+    }
+
+    private keyOf(parsed: ParsedWebResourceUri): string {
+        return `${parsed.environmentId}:${parsed.webResourceId}`;
+    }
+
+    private prefetchKey(mode: WebResourceContentMode, key: string): string {
+        return `${mode}:${key}`;
+    }
+
+    private requireEnvironmentUrl(parsed: ParsedWebResourceUri): string {
+        const envUrl = this.environmentUrls.get(parsed.environmentId);
+        if (!envUrl) {
+            throw vscode.FileSystemError.Unavailable(
+                `The environment of "${parsed.filename}" is not connected. Open the PPDS Web Resources panel for that environment, then try again.`,
+            );
+        }
+        return envUrl;
+    }
+
+    /** Removes the prefetch for this mode and returns it only if still valid. */
+    private takePrefetch(mode: WebResourceContentMode, key: string, generation: number): PrefetchedContent | undefined {
+        const prefetchKey = this.prefetchKey(mode, key);
+        const entry = this.preFetchedContent.get(prefetchKey);
+        if (!entry) return undefined;
+        this.preFetchedContent.delete(prefetchKey);
+        if (entry.generation !== generation) return undefined;
+        if (Date.now() - entry.fetchedAt > PREFETCH_TTL_MS) return undefined;
+        return entry;
+    }
+
+    private generationOf(key: string): number {
+        return this.generations.get(key) ?? 0;
+    }
+
+    private bumpGeneration(key: string): void {
+        this.generations.set(key, this.generationOf(key) + 1);
+    }
+
+    private async withSaveLock<T>(key: string, work: () => Promise<T>): Promise<T> {
+        const previous = this.saveLocks.get(key) ?? Promise.resolve();
+        let release!: () => void;
+        const done = new Promise<void>(resolve => { release = resolve; });
+        const tail = previous.then(() => done);
+        this.saveLocks.set(key, tail);
+        try {
+            await previous;
+            return await work();
+        } finally {
+            release();
+            if (this.saveLocks.get(key) === tail) {
+                this.saveLocks.delete(key);
+            }
+        }
+    }
+
+    private async waitForSave(key: string): Promise<void> {
+        for (let lock = this.saveLocks.get(key); lock; lock = this.saveLocks.get(key)) {
+            await lock;
+        }
     }
 }
