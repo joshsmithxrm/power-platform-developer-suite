@@ -589,6 +589,9 @@ public static class ErrorCodes
         /// <summary>PATCH to savedqueries failed.</summary>
         public const string UpdateFailed = "View.UpdateFailed";
 
+        /// <summary>The draft could not be updated with its original row version.</summary>
+        public const string StaleDraft = "View.StaleDraft";
+
         /// <summary>Dataverse rejected an XML write to a managed view, which may be locked.</summary>
         public const string ManagedComponentNotEditable = "View.ManagedComponentNotEditable";
 

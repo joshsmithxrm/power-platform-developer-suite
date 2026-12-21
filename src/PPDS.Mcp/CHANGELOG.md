@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.3.0] - Unreleased
 
+### Fixed
+
+- `ppds_forms_add_field` checks the draft immediately before saving. Its conditional update guards against an intervening publish. Avoid concurrent draft editors (#1652).
+- `ppds_forms_add_field` writes the field label in the organization's base language (#1758).
+
 ### Added
 
 - **Bounded Main-form authoring** - `ppds_forms_list`, `ppds_forms_get`, `ppds_forms_add_field` and `ppds_forms_publish` add inspection, an existing column in an existing section, verified draft saves and explicit table-scoped publication. Stable IDs and a fresh unpublished draft fingerprint support write-free preview and stale-draft preflight; results retain completed and uncertain phases. The catalog grows from 41 to 45 tools (#1215, partial).

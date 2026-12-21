@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [2.0.0] - Unreleased
 
+### Fixed
+
+- PPDS checks the form draft immediately before saving. Dataverse rejects the conditional save only if the form was published in between. View and sitemap updates reject concurrent saves (#1652, #1717).
+- Web resource push detects concurrent saves during upload and reports which resources were pushed (#2248).
+- Form labels use the organization's base language and renames preserve translations (#1758).
+
 ### Removed
 
 - **Breaking:** Removed the terminal UI and the `ppds interactive` command. Running `ppds` now prints help. Use the VS Code extension for visual exploration or `ppds query --help` for command-line queries. Existing profiles and environment settings are preserved.

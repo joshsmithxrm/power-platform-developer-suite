@@ -17,11 +17,10 @@ namespace PPDS.Cli.Services.Forms;
 /// </remarks>
 internal static partial class FormXmlEditor
 {
-    private const string DefaultLanguageCode = "1033";
 
     // ── Tabs ──────────────────────────────────────────────────────────────
 
-    internal static XDocument AddTab(XDocument formXml, AddTabRequest request)
+    internal static XDocument AddTab(XDocument formXml, AddTabRequest request, int languageCode)
     {
         var form = RequireForm(formXml);
         var tabs = form.Element("tabs");
@@ -49,19 +48,19 @@ internal static partial class FormXmlEditor
             new XAttribute("visible", Bool(request.Visible)),
             new XAttribute("availableforphone", Bool(request.AvailableOnPhone)),
             new XAttribute("labelid", labelId),
-            Labels(request.Label),
+            Labels(request.Label, languageCode),
             BuildColumns(request.Columns));
 
         tabs.Add(tab);
         return formXml;
     }
 
-    internal static XDocument UpdateTab(XDocument formXml, UpdateTabRequest request)
+    internal static XDocument UpdateTab(XDocument formXml, UpdateTabRequest request, int? languageCode)
     {
         var tab = RequireTab(formXml, request.TabLabel);
 
         if (request.NewLabel is not null)
-            SetLabel(tab, request.NewLabel);
+            SetLabel(tab, request.NewLabel, languageCode ?? throw new ArgumentNullException(nameof(languageCode)));
 
         if (request.ShowLabel.HasValue)
             tab.SetAttributeValue("showlabel", Bool(request.ShowLabel.Value));
@@ -102,7 +101,7 @@ internal static partial class FormXmlEditor
 
     // ── Sections ──────────────────────────────────────────────────────────
 
-    internal static XDocument AddSection(XDocument formXml, AddSectionRequest request)
+    internal static XDocument AddSection(XDocument formXml, AddSectionRequest request, int languageCode)
     {
         var tab = RequireTab(formXml, request.TabLabel);
         var column = tab.Element("columns")?.Element("column")
@@ -134,19 +133,19 @@ internal static partial class FormXmlEditor
             new XAttribute("availableforphone", Bool(request.AvailableOnPhone)),
             new XAttribute("columns", request.Columns.ToString(CultureInfo.InvariantCulture)),
             new XAttribute("labelid", labelId),
-            Labels(request.Label),
+            Labels(request.Label, languageCode),
             new XElement("rows"));
 
         sections.Add(section);
         return formXml;
     }
 
-    internal static XDocument UpdateSection(XDocument formXml, UpdateSectionRequest request)
+    internal static XDocument UpdateSection(XDocument formXml, UpdateSectionRequest request, int? languageCode)
     {
         var section = RequireSection(formXml, request.SectionLabel);
 
         if (request.NewLabel is not null)
-            SetLabel(section, request.NewLabel);
+            SetLabel(section, request.NewLabel, languageCode ?? throw new ArgumentNullException(nameof(languageCode)));
 
         if (request.ShowLabel.HasValue)
             section.SetAttributeValue("showlabel", Bool(request.ShowLabel.Value));
@@ -215,9 +214,9 @@ internal static partial class FormXmlEditor
 
     // XDocument-returning form of AddFieldControl, kept for the existing editor tests' fluent style; production code calls
     // AddFieldControl so it can report the assigned id.
-    internal static XDocument AddField(XDocument formXml, string sectionLabel, string fieldLogicalName, string classId, string displayName)
+    internal static XDocument AddField(XDocument formXml, string sectionLabel, string fieldLogicalName, string classId, string displayName, int languageCode)
     {
-        AddFieldControl(formXml, sectionLabel, fieldLogicalName, classId, displayName);
+        AddFieldControl(formXml, sectionLabel, fieldLogicalName, classId, displayName, languageCode);
         return formXml;
     }
 
@@ -226,12 +225,12 @@ internal static partial class FormXmlEditor
     /// (see <see cref="NextFieldControlId(ISet{string}, string, IEnumerable{string}?)"/>).
     /// <paramref name="tableColumnNames"/> are the table's column logical names; a suffixed id never takes one of them.
     /// </summary>
-    internal static string AddFieldControl(XDocument formXml, string sectionLabel, string fieldLogicalName, string classId, string displayName,
+    internal static string AddFieldControl(XDocument formXml, string sectionLabel, string fieldLogicalName, string classId, string displayName, int languageCode,
         IEnumerable<string>? tableColumnNames = null)
     {
         var section = RequireSection(formXml, sectionLabel);
         var controlId = NextFieldControlId(UsedControlIds(formXml), fieldLogicalName, tableColumnNames);
-        EnsureRows(section).Add(new XElement("row", BuildFieldCell(controlId, fieldLogicalName, classId, displayName)));
+        EnsureRows(section).Add(new XElement("row", BuildFieldCell(controlId, fieldLogicalName, classId, displayName, languageCode)));
         return controlId;
     }
 
@@ -264,7 +263,7 @@ internal static partial class FormXmlEditor
 
     // ── Sub-grids ─────────────────────────────────────────────────────────
 
-    internal static XDocument AddSubgrid(XDocument formXml, AddSubgridRequest request)
+    internal static XDocument AddSubgrid(XDocument formXml, AddSubgridRequest request, int languageCode)
     {
         var section = RequireSection(formXml, request.SectionLabel);
         var rows = EnsureRows(section);
@@ -311,7 +310,7 @@ internal static partial class FormXmlEditor
             new XAttribute("showlabel", Bool(!request.HideLabel)),
             new XAttribute("locklevel", "0"),
             new XAttribute("availableforphone", Bool(!request.HideOnPhone)),
-            Labels(request.Label),
+            Labels(request.Label, languageCode),
             control);
 
         rows.Add(new XElement("row", cell));
@@ -423,7 +422,7 @@ internal static partial class FormXmlEditor
         return sb.Length > 0 ? sb.ToString() : "item";
     }
 
-    private static void SetLabel(XElement element, string label)
+    private static void SetLabel(XElement element, string label, int languageCode)
     {
         // Create the labels/label structure if absent so a rename never silently
         // no-ops on a tab/section that lacks an authored label.
@@ -434,10 +433,10 @@ internal static partial class FormXmlEditor
             element.AddFirst(labels);
         }
 
-        var labelElement = labels.Element("label");
+        var labelElement = labels.Elements("label").FirstOrDefault(l => (int?)l.Attribute("languagecode") == languageCode);
         if (labelElement is null)
         {
-            labelElement = new XElement("label", new XAttribute("languagecode", DefaultLanguageCode));
+            labelElement = new XElement("label", new XAttribute("languagecode", languageCode));
             labels.Add(labelElement);
         }
 
@@ -490,18 +489,18 @@ internal static partial class FormXmlEditor
         return columns;
     }
 
-    private static XElement Labels(string description)
+    private static XElement Labels(string description, int languageCode)
         => new("labels",
             new XElement("label",
                 new XAttribute("description", description),
-                new XAttribute("languagecode", DefaultLanguageCode)));
+                new XAttribute("languagecode", languageCode)));
 
-    private static XElement BuildFieldCell(string controlId, string fieldLogicalName, string classId, string displayName)
+    private static XElement BuildFieldCell(string controlId, string fieldLogicalName, string classId, string displayName, int languageCode)
         => new("cell",
             new XAttribute("id", NewBraceGuid()),
             new XAttribute("showlabel", "1"),
             new XAttribute("locklevel", "0"),
-            Labels(displayName),
+            Labels(displayName, languageCode),
             new XElement("control",
                 // control id is a logical-name string (xs:string), not a GUID; see NextFieldControlId.
                 new XAttribute("id", controlId),

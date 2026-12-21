@@ -27,6 +27,7 @@ public sealed partial class FormService
 
         // ── Phase 1: plan. Nothing has been written; failures keep their own classification. ──
         Guid formId;
+        FormVersions versions;
         string resolvedName, entityLogicalName;
         string[] columnNames;
         BindingRepairPlan plan;
@@ -34,8 +35,8 @@ public sealed partial class FormService
         {
             reporter?.ReportPhase("Retrieving", $"Fetching form '{request.FormName}'");
             string? formXmlStr;
-            (entityLogicalName, formXmlStr, formId, resolvedName, _, _, _) =
-                await FetchFormRecordAsync(request.EntityLogicalName, request.FormName, requireMainForm: true, ct, requireCustomizable: true);
+            (entityLogicalName, formXmlStr, formId, resolvedName, _, _, _, versions) =
+                await FetchFormRecordAsync(request.EntityLogicalName, request.FormName, requireMainForm: true, ct, requireCustomizable: true, guardWrite: !request.DryRun);
 
             // Same metadata read as the other form writers (add-field, reorder, move): RetrieveAsIfPublished = false.
             var attributes = await _metadataService.GetAttributesAsync(entityLogicalName, cancellationToken: ct);
@@ -71,25 +72,16 @@ public sealed partial class FormService
         if (plan.Repaired.Count > 0)
         {
             reporter?.ReportPhase("Writing", $"Repairing {plan.Repaired.Count} binding(s)");
-            ct.ThrowIfCancellationRequested(); // last point at which a cancellation leaves the form untouched
+            ct.ThrowIfCancellationRequested();
             try
             {
-                // The stored text with only the repaired attribute values replaced, sent verbatim.
-                await SubmitFormXmlAsync(plan.RepairedXml, formId, ct);
+                await SubmitFormXmlAsync(plan.RepairedXml, formId, versions, ct, repairName: resolvedName);
             }
-            catch (Exception ex) when (IsServerRejection(ex))
+            catch (Exception ex) when (ex is not PpdsException && !(ex is OperationCanceledException && ct.IsCancellationRequested))
             {
-                // The organisation service answered with a fault: this request did not change the form.
-                throw new PpdsException(ClassifyRejection(ex),
-                    $"Dataverse rejected the update of form '{resolvedName}' ({DescribeFault(ex)}); this request did not change the form. " +
-                    "No solution association or publication was attempted.", ex);
-            }
-            catch (Exception ex)
-            {
-                throw new PpdsException(Classify(ex, ct, FormErrorCodes.RepairWriteOutcomeUnknown),
-                    $"The update of form '{resolvedName}' did not complete and its outcome is unknown: it may or may not have been applied " +
-                    $"({Describe(ex, ct)}). No solution association or publication was attempted; run 'ppds forms repair-bindings --dry-run' " +
-                    "to see the form's current state.", ex);
+                // Dispatch failures already carry a coded error. This failure preceded dispatch.
+                throw new PpdsException(Classify(ex, ct, FormErrorCodes.RepairFailed),
+                    $"Could not check the form versions before repair. Nothing was written. {Describe(ex, ct)}", ex);
             }
 
             reporter?.ReportPhase("Verifying", "Reading the unpublished form back");
@@ -141,6 +133,19 @@ public sealed partial class FormService
             throw new PpdsException(code, $"{state}; the {step} then {what}.{tail}", ex);
         }
         completed.Add(completedText);
+    }
+
+    private static PpdsException RepairSubmissionFailure(Exception ex, string resolvedName, CancellationToken ct)
+    {
+        if (IsServerRejection(ex))
+            return new PpdsException(ClassifyRejection(ex),
+                $"Dataverse rejected the update of form '{resolvedName}' ({DescribeFault(ex)}); this request did not change the form. " +
+                "No solution association or publication was attempted.", ex);
+
+        return new PpdsException(Classify(ex, ct, FormErrorCodes.RepairWriteOutcomeUnknown),
+            $"The update of form '{resolvedName}' did not complete and its outcome is unknown: it may or may not have been applied " +
+            $"({Describe(ex, ct)}). No solution association or publication was attempted; run 'ppds forms repair-bindings --dry-run' " +
+            "to see the form's current state.", ex);
     }
 
     /// <summary>
@@ -209,7 +214,7 @@ public sealed partial class FormService
         string readBack;
         try
         {
-            var (_, xml, _, _, _, _, _) = await FetchFormRecordAsync(entityLogicalName, formId.ToString("D"),
+            var (_, xml, _, _, _, _, _, _) = await FetchFormRecordAsync(entityLogicalName, formId.ToString("D"),
                 requireMainForm: true, ct, requireCustomizable: false);
             readBack = xml ?? string.Empty;
         }

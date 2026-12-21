@@ -1,3 +1,5 @@
+using Microsoft.Xrm.Sdk.Query;
+using Microsoft.Xrm.Sdk.Messages;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -23,6 +25,43 @@ namespace PPDS.Cli.Tests.Services.Views;
 public class ViewMetadataCorrectnessTests
 {
     [Fact]
+    public async Task SetFetchXml_VersionReadFaultReportsGetFailedBeforeUpdate()
+    {
+        var h = new Harness();
+        var service = h.Build();
+        var fault = new System.ServiceModel.FaultException<OrganizationServiceFault>(new OrganizationServiceFault());
+        h.Client.Setup(c => c.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "savedquery"
+                && q.ColumnSet.Columns.Single() == "versionnumber" && Equals(q.Criteria.Conditions.Single().Values.Single(), h.State.Id)),
+            It.IsAny<CancellationToken>())).ThrowsAsync(fault);
+
+        var error = await Assert.ThrowsAsync<PpdsException>(() => service.SetFetchXmlAsync("account", "View", Fetch));
+
+        Assert.Equal(ErrorCodes.View.GetFailed, error.ErrorCode);
+        Assert.Same(fault, error.InnerException);
+        h.Client.Verify(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+        h.Client.Verify(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SetFetchXmlRefusesStaleOrMissingVersion(bool missing)
+    {
+        var h = new Harness();
+        var service = h.Build();
+        h.Client.Setup(c => c.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "savedquery"
+                && q.ColumnSet.Columns.Single() == "versionnumber" && Equals(q.Criteria.Conditions.Single().Values.Single(), h.State.Id)), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection([new Entity("savedquery", h.State.Id) { RowVersion = missing ? null : "444" }]));
+        h.Client.Setup(c => c.ExecuteAsync(It.Is<UpdateRequest>(r => r.Target.RowVersion == "444" && r.Target.Id == h.State.Id
+                && r.ConcurrencyBehavior == ConcurrencyBehavior.IfRowVersionMatches), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new System.ServiceModel.FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = -2147088254 }));
+        var error = await Assert.ThrowsAsync<PpdsException>(() => service.SetFetchXmlAsync("account", "View", Fetch, publish: true, solution: "solution"));
+        Assert.Equal(ErrorCodes.View.StaleDraft, error.ErrorCode);
+        h.Client.Verify(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()), Times.Exactly(missing ? 0 : 1));
+        h.Client.Verify(c => c.ExecuteAsync(It.Is<OrganizationRequest>(r => r is PublishXmlRequest || r is AddSolutionComponentRequest), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
     [Trait("AC", "AC-26")]
     public void ParseLayoutXml_DirectColumnDoesNotInheritUnaliasedLinkMetadata()
     {
@@ -40,6 +79,7 @@ public class ViewMetadataCorrectnessTests
     {
         public Entity State { get; } = new("savedquery", Guid.NewGuid())
         {
+            RowVersion = "418",
             ["layoutxml"] = Layout,
             ["fetchxml"] = Fetch,
             ["returnedtypecode"] = "account",
@@ -55,6 +95,8 @@ public class ViewMetadataCorrectnessTests
         {
             State["savedqueryid"] = State.Id;
             Client.Setup(c => c.DisposeAsync()).Returns(ValueTask.CompletedTask);
+        Client.Setup(c => c.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.ColumnSet.Columns.Contains("versionnumber")), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection());
             Client.Setup(c => c.ExecuteAsync(It.IsAny<RetrieveUnpublishedMultipleRequest>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() =>
                 {
@@ -67,13 +109,14 @@ public class ViewMetadataCorrectnessTests
                         }
                     };
                 });
-            Client.Setup(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
-                .Callback<Entity, CancellationToken>((update, _) =>
+            Client.Setup(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()))
+                .Callback<OrganizationRequest, CancellationToken>((request, _) =>
                 {
+                    var update = ((UpdateRequest)request).Target;
                     foreach (var attribute in update.Attributes) State[attribute.Key] = attribute.Value;
                     Written = true;
                     AfterWrite?.Invoke(State);
-                }).Returns(Task.CompletedTask);
+                }).ReturnsAsync(new UpdateResponse());
             var pool = new Mock<IDataverseConnectionPool>();
             pool.Setup(p => p.GetClientAsync(null, null, It.IsAny<CancellationToken>())).ReturnsAsync(Client.Object);
             var metadata = new Mock<ICachedMetadataProvider>();
@@ -195,6 +238,7 @@ public class ViewMetadataCorrectnessTests
         var h = new Harness();
         h.ReadBack = () => new EntityCollection([new Entity("savedquery")
         {
+            RowVersion = "418",
             ["fetchxml"] = h.ReadBackCount == 1 ? Fetch : "<fetch><entity name='account'><attribute name='telephone1' alias='phone'/></entity></fetch>"
         }]);
         await h.Build().SetFetchXmlAsync("account", "Test", "<fetch> <entity name='account'><attribute alias='phone' name='telephone1'/></entity> </fetch>");

@@ -57,6 +57,58 @@ public sealed class FormBindingRepairTests
 
     // ── AC-73: repair, text preservation, read-back ─────────────────────────
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ChangedDraftStopsFormWrite(bool setXml)
+    {
+        var h = new ContributorFormHarness(token: default) { AllowExplicitSideEffects = true, DraftVersionBeforeUpdate = "419" };
+        var error = await Assert.ThrowsAsync<PpdsException>(() => setXml
+            ? h.Service.SetFormXmlAsync(new("account", "Fixture", h.Original, "fixture_solution", true))
+            : h.Service.AddFieldAsync(new("account", "Fixture", "General", [ContributorFormFixture.Priority], SolutionUniqueName: "fixture_solution", Publish: true)));
+        Assert.Equal(FormErrorCodes.StaleDraft, error.ErrorCode);
+        Assert.Contains("Nothing was written", error.Message);
+        Assert.Contains("check-draft-version", h.Journal);
+        Assert.DoesNotContain("update-attempt", h.Journal);
+        Assert.Equal(0, h.SolutionRequests + h.PublishRequests);
+        h.AssertIsolation();
+    }
+
+    [Fact]
+    public async Task ChangedDraftStopsRepair()
+    {
+        var h = new ContributorFormHarness(token: default, transform: MisCasedEverywhere)
+            { AllowExplicitSideEffects = true, DraftVersionBeforeUpdate = "419" };
+        var error = await Assert.ThrowsAsync<PpdsException>(() => h.Service.RepairBindingsAsync(
+            new("account", "Fixture", SolutionUniqueName: "fixture_solution", Publish: true)));
+        Assert.Equal(FormErrorCodes.StaleDraft, error.ErrorCode);
+        Assert.Contains("Nothing was written", error.Message);
+        Assert.Contains("check-draft-version", h.Journal);
+        Assert.DoesNotContain("update-attempt", h.Journal);
+        Assert.Equal(0, h.SolutionRequests + h.PublishRequests);
+        h.AssertIsolation();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RepairRefusesStaleOrMissingVersion(bool missing)
+    {
+        var h = new ContributorFormHarness(readBackById: true, token: default, transform: MisCasedEverywhere)
+        {
+            AllowExplicitSideEffects = true,
+            PublishedVersion = missing ? null : "444",
+            FailUpdateWith = () => new System.ServiceModel.FaultException<Microsoft.Xrm.Sdk.OrganizationServiceFault>(
+                new Microsoft.Xrm.Sdk.OrganizationServiceFault { ErrorCode = -2147088254 })
+        };
+        var error = await Assert.ThrowsAsync<PpdsException>(() => h.Service.RepairBindingsAsync(
+            new("account", "Fixture", SolutionUniqueName: "fixture_solution", Publish: true)));
+        Assert.Equal(FormErrorCodes.StaleDraft, error.ErrorCode);
+        Assert.Contains("Nothing was written", error.Message);
+        Assert.Equal(missing ? 0 : 1, h.Journal.Count(s => s == "update-attempt"));
+        Assert.Equal(0, h.SolutionRequests + h.PublishRequests);
+    }
+
     [Fact]
     [Trait("AC", "AC-73")]
     public async Task Repair_RewritesOnlyMisCasedBindings_InSectionsHeaderAndFooter_AndReadsBack()
@@ -99,7 +151,7 @@ public sealed class FormBindingRepairTests
         Assert.Equal(expectedDoc.ToString(SaveOptions.DisableFormatting), written);
         Assert.Contains("<!-- datafieldname=\"Name\" -->", written);
         FormXmlValidator.Validate(XDocument.Parse(written));
-        Assert.Equal(2, h.ReadRequests); // the plan read (by name) and the read-back (by form ID)
+        Assert.Equal(3, h.ReadRequests); // resolve by name, plan by ID, verify by ID
         Assert.Equal(1, h.ReadBackByIdRequests);
         Assert.Equal(0, h.SolutionRequests + h.PublishRequests);
         h.AssertIsolation();

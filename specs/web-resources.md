@@ -314,7 +314,7 @@ Upload modified web resources from a local folder back to Dataverse with conflic
 
      A dry run reconciles in memory only and writes nothing. A push to another environment (`--allow-other-environment`) neither reconciles nor changes pending writes: it compares local files with `hash` (the recorded environment's baseline) and leaves the tracking file byte-identical (step 8). What reconciliation establishes is written even when the push then stops on a conflict.
 3. Unless `--overwrite-conflicts` is set, for each locally modified text resource, query server `modifiedOn` in parallel with CancellationToken threading (R2). A failed or incomplete read (a null reply, a row without `modifiedon`, or a row for another record) is a per-resource error: that resource is not uploaded and is not reported as a conflict (#2010, #2084).
-4. **Conflict detection:** If server modifiedOn differs from tracked modifiedOn and `--overwrite-conflicts` not set, the entire push is blocked with exit code 10 (`PreconditionFailed`). All-or-nothing: partial push is not supported to avoid ambiguous state. `--allow-other-environment` does not skip this step. Conflicts from step 2a are reported the same way.
+4. **Conflict detection:** If server modifiedOn differs from tracked modifiedOn and `--overwrite-conflicts` not set, the entire push is blocked with exit code 10 (`PreconditionFailed`). A later change detected by the conditional upload is an item conflict (exit 10), and other successful uploads are reported and eligible for publication. `--allow-other-environment` does not skip this step. Conflicts from step 2a are reported the same way.
    - **Summary.** The summary joins the parts that apply with `; `:
      - "N resource(s) have changed on the server since last pull" — both times are known and differ (1 ms tolerance).
      - "N resource(s) could not be confirmed unchanged on the server since last pull" — the server time is known, but the tracked time is not, or it matches while the text does not.
@@ -348,7 +348,7 @@ Upload modified web resources from a local folder back to Dataverse with conflic
 | different | any | both | push |
 | any | any | `--force` | refused before connecting, exit 3 |
 
-**Conflict detection limitation:** The modifiedOn check is best-effort — a TOCTOU window exists between step 3 (query) and step 6 (upload). The Dataverse `Update` API does not support optimistic concurrency tokens for web resource content. For the developer workflow use case, the modifiedOn pre-check catches the common case (someone else edited while you were working). True concurrent-edit races are rare and acceptable. A write by someone else between step 6 and the read-back in step 8 is not overwritten: the read-back reports it and the next push reports a conflict.
+**Concurrent saves:** Unless `--overwrite-conflicts` is set, each upload checks the row version returned with `modifiedOn`. A mismatch restores the prior tracking entry for that item. A write by someone else between step 6 and the read-back in step 8 is not overwritten: the read-back reports it and the next push reports a conflict.
 
 **Open question:** step 3 uses `GetModifiedOnAsync`, a standard query, while pull and steps 2a and 8 record the draft's `modifiedOn`. Whether the standard query reflects draft-only saves has not been confirmed on a live organization; the query is unchanged until it is.
 

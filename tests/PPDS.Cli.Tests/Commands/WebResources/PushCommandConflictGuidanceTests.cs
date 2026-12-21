@@ -78,6 +78,33 @@ public sealed class PushCommandConflictGuidanceTests : IDisposable
         _fake.GetContent(ResA).Should().Be("a-local");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConcurrentEditReportsBothOutcomes(bool json)
+    {
+        await PullAsync();
+        await EditLocalAsync(ResA, "a-local");
+        await EditLocalAsync(ResB, "b-local");
+        _fake.UpdateFault = name => name == ResB ? new PpdsException(ErrorCodes.WebResource.Conflict, "Concurrent edit") : null;
+
+        var run = await RunAsync(PulledFrom, overwriteConflicts: false, json: json);
+        Assert.Equal(ExitCodes.PreconditionFailed, run.Exit);
+        if (json)
+        {
+            using var document = JsonDocument.Parse(run.Stdout);
+            var data = document.RootElement.GetProperty("data");
+            Assert.Equal(ResA, Assert.Single(data.GetProperty("pushed").EnumerateArray()).GetProperty("name").GetString());
+            Assert.Equal(ResB, Assert.Single(data.GetProperty("conflicts").EnumerateArray()).GetProperty("name").GetString());
+        }
+        else
+        {
+            Assert.Contains($"Pushed {ResA}", run.Stderr);
+            Assert.Contains(ResB, run.Stderr);
+            Assert.Contains(ChangedClaim, run.Stderr);
+        }
+    }
+
     // ─── Unknown server state ───────────────────────────────────────────────────
 
     [Theory]

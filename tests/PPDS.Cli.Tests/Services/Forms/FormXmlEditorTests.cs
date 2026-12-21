@@ -25,6 +25,32 @@ public class FormXmlEditorTests
         strict.Should().Throw<PpdsException>().Which.ErrorCode.Should().Be(FormErrorCodes.SectionNotFound);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RenameKeepsTranslations(bool hasFrench)
+    {
+        var doc = BuildFormXml(tabLabel: "English");
+        var labels = doc.Descendants("tab").Single().Element("labels")!;
+        if (hasFrench) labels.Add(new XElement("label", new XAttribute("languagecode", 1036), new XAttribute("description", "Ancien")));
+        FormXmlEditor.UpdateTab(doc, new("account", "Main", "English", NewLabel: "Nouveau"), 1036);
+        Assert.Equal(new[] { "1033:English", "1036:Nouveau" }, labels.Elements("label")
+            .Select(l => $"{(string?)l.Attribute("languagecode")}:{(string?)l.Attribute("description")}"));
+    }
+
+    [Fact]
+    public void AddedLabelsUseBaseLanguage()
+    {
+        var doc = BuildFormXml();
+        FormXmlEditor.AddTab(doc, new("account", "Main", "Onglet"), 1036);
+        FormXmlEditor.AddSection(doc, new("account", "Main", "Onglet", "Champs"), 1036);
+        FormXmlEditor.AddField(doc, "Champs", "name", ClassIdResolver.ResolveForField("String"), "Nom", 1036);
+        FormXmlEditor.AddSubgrid(doc, new("account", "Main", "Champs", "Contacts", "contact", Guid.NewGuid()), 1036);
+        var added = doc.Descendants("tab").Last().Descendants("label").ToArray();
+        Assert.Equal(4, added.Length);
+        Assert.All(added, label => Assert.Equal("1036", (string?)label.Attribute("languagecode")));
+    }
+
     [Fact]
     public void StableIdWinsOverLegacyGuidName_AndDuplicateIdsFailClosed()
     {
@@ -103,7 +129,7 @@ public class FormXmlEditorTests
             NewLabel: "Renamed Tab");
 
         // Act
-        var result = FormXmlEditor.UpdateTab(formXml, request);
+        var result = FormXmlEditor.UpdateTab(formXml, request, 1033);
 
         // Assert
         var label = (string?)result.Descendants("tab")
@@ -148,7 +174,7 @@ public class FormXmlEditorTests
             NewLabel: "Renamed Section");
 
         // Act
-        var result = FormXmlEditor.UpdateSection(formXml, request);
+        var result = FormXmlEditor.UpdateSection(formXml, request, 1033);
 
         // Assert
         var label = (string?)result.Descendants("section")
@@ -172,7 +198,7 @@ public class FormXmlEditorTests
             sectionLabel: "Section To Remove",
             fieldLogicalName: "name",
             classId: "{4273EDBD-AC1D-40d3-9FB2-095C621B552D}",
-            displayName: "Name");
+            displayName: "Name", 1033);
 
         formXml.Descendants("section").Should().HaveCount(1);
         formXml.Descendants("cell").Should().HaveCount(1);
@@ -196,8 +222,8 @@ public class FormXmlEditorTests
         const string classId = "{4273EDBD-AC1D-40d3-9FB2-095C621B552D}";
 
         // Act
-        FormXmlEditor.AddField(formXml, "Details", "field1", classId, "Field One");
-        FormXmlEditor.AddField(formXml, "Details", "field2", classId, "Field Two");
+        FormXmlEditor.AddField(formXml, "Details", "field1", classId, "Field One", 1033);
+        FormXmlEditor.AddField(formXml, "Details", "field2", classId, "Field Two", 1033);
 
         // Assert
         var controls = formXml.Descendants("control")
@@ -217,7 +243,7 @@ public class FormXmlEditorTests
         var formXml = BuildFormXml(sectionLabel: "Details");
         const string classId = "{4273EDBD-AC1D-40d3-9FB2-095C621B552D}";
 
-        FormXmlEditor.AddField(formXml, "Details", "name", classId, "Name");
+        FormXmlEditor.AddField(formXml, "Details", "name", classId, "Name", 1033);
 
         // Confirm the field was added
         formXml.Descendants("control")
@@ -253,7 +279,7 @@ public class FormXmlEditorTests
             DefaultViewId: viewId);
 
         // Act
-        var result = FormXmlEditor.AddSubgrid(formXml, request);
+        var result = FormXmlEditor.AddSubgrid(formXml, request, 1033);
 
         // Assert
         var control = result.Descendants("control")
@@ -287,7 +313,7 @@ public class FormXmlEditorTests
             SectionLabel: "Related",
             Label: "Pet Owners",
             TargetEntity: "hsl_petowner",
-            DefaultViewId: viewId1));
+            DefaultViewId: viewId1), 1033);
 
         FormXmlEditor.AddSubgrid(formXml, new AddSubgridRequest(
             EntityLogicalName: "hsl_pet",
@@ -295,7 +321,7 @@ public class FormXmlEditorTests
             SectionLabel: "Related",
             Label: "Vet Appointments",
             TargetEntity: "hsl_vetappointment",
-            DefaultViewId: viewId2));
+            DefaultViewId: viewId2), 1033);
 
         var subgridCells = formXml.Descendants("control")
             .Where(c => (string?)c.Attribute("classid") == ClassIdResolver.SubgridClassId)
@@ -330,7 +356,7 @@ public class FormXmlEditorTests
             HideSearchBox: hideSearchBox);
 
         // Act
-        var result = FormXmlEditor.AddSubgrid(formXml, request);
+        var result = FormXmlEditor.AddSubgrid(formXml, request, 1033);
 
         // Assert
         var parameters = result.Descendants("control")
@@ -358,7 +384,7 @@ public class FormXmlEditorTests
             TargetEntity: "contact",
             DefaultViewId: viewId);
 
-        FormXmlEditor.AddSubgrid(formXml, request);
+        FormXmlEditor.AddSubgrid(formXml, request, 1033);
 
         // Confirm the subgrid cell exists before removal
         formXml.Descendants("control")
@@ -477,7 +503,7 @@ public class FormXmlEditorTests
             TabLabel: "Main",
             Columns: 1);
 
-        var result = FormXmlEditor.UpdateTab(formXml, request);
+        var result = FormXmlEditor.UpdateTab(formXml, request, 1033);
 
         var sectionLabels = result.Descendants("section")
             .Select(s => (string?)s.Element("labels")?.Element("label")?.Attribute("description"))
@@ -542,7 +568,7 @@ public class FormXmlEditorTests
             FormName: "Main Form",
             Label: "Financial Details");
 
-        var result = FormXmlEditor.AddTab(formXml, request);
+        var result = FormXmlEditor.AddTab(formXml, request, 1033);
 
         var addedTab = result.Descendants("tab")
             .First(t => (string?)t.Element("labels")?.Element("label")?.Attribute("description") == "Financial Details");
@@ -560,7 +586,7 @@ public class FormXmlEditorTests
             TabLabel: "General",
             Label: "Budget Details");
 
-        var result = FormXmlEditor.AddSection(formXml, request);
+        var result = FormXmlEditor.AddSection(formXml, request, 1033);
 
         var addedSection = result.Descendants("section")
             .First(s => (string?)s.Element("labels")?.Element("label")?.Attribute("description") == "Budget Details");
@@ -580,7 +606,7 @@ public class FormXmlEditorTests
             TargetEntity: "contact",
             DefaultViewId: Guid.NewGuid());
 
-        var result = FormXmlEditor.AddSubgrid(formXml, request);
+        var result = FormXmlEditor.AddSubgrid(formXml, request, 1033);
 
         var control = result.Descendants("control")
             .Single(c => (string?)c.Attribute("classid") == ClassIdResolver.SubgridClassId);
@@ -596,10 +622,10 @@ public class FormXmlEditorTests
         // The second AddTab with the same label must detect the collision and throw.
         var formXml = BuildFormXml(tabLabel: "General");
         FormXmlEditor.AddTab(formXml, new AddTabRequest(
-            EntityLogicalName: "account", FormName: "Main Form", Label: "Financial"));
+            EntityLogicalName: "account", FormName: "Main Form", Label: "Financial"), 1033);
 
         var action = () => FormXmlEditor.AddTab(formXml, new AddTabRequest(
-            EntityLogicalName: "account", FormName: "Main Form", Label: "Financial"));
+            EntityLogicalName: "account", FormName: "Main Form", Label: "Financial"), 1033);
 
         action.Should().Throw<PpdsException>()
             .Which.ErrorCode.Should().Be(FormErrorCodes.DuplicateTabName);
@@ -612,11 +638,11 @@ public class FormXmlEditorTests
         var formXml = BuildFormXml(tabLabel: "General", sectionLabel: "Info");
         FormXmlEditor.AddSection(formXml, new AddSectionRequest(
             EntityLogicalName: "account", FormName: "Main Form",
-            TabLabel: "General", Label: "Budget Details"));
+            TabLabel: "General", Label: "Budget Details"), 1033);
 
         var action = () => FormXmlEditor.AddSection(formXml, new AddSectionRequest(
             EntityLogicalName: "account", FormName: "Main Form",
-            TabLabel: "General", Label: "Budget Details"));
+            TabLabel: "General", Label: "Budget Details"), 1033);
 
         action.Should().Throw<PpdsException>()
             .Which.ErrorCode.Should().Be(FormErrorCodes.DuplicateSectionName);
@@ -631,9 +657,9 @@ public class FormXmlEditorTests
             EntityLogicalName: "account", FormName: "Main Form",
             SectionLabel: "Related", Label: "Contacts",
             TargetEntity: "contact", DefaultViewId: Guid.NewGuid());
-        FormXmlEditor.AddSubgrid(formXml, request);
+        FormXmlEditor.AddSubgrid(formXml, request, 1033);
 
-        var action = () => FormXmlEditor.AddSubgrid(formXml, request);
+        var action = () => FormXmlEditor.AddSubgrid(formXml, request, 1033);
 
         action.Should().Throw<PpdsException>()
             .Which.ErrorCode.Should().Be(FormErrorCodes.DuplicateSubgridName);
@@ -648,7 +674,7 @@ public class FormXmlEditorTests
             EntityLogicalName: "account", FormName: "Main Form",
             SectionLabel: "Related", Label: "Contacts",
             TargetEntity: "contact", DefaultViewId: Guid.NewGuid());
-        FormXmlEditor.AddSubgrid(formXml, request);
+        FormXmlEditor.AddSubgrid(formXml, request, 1033);
 
         // Act — remove by generated control name
         var result = FormXmlEditor.RemoveSubgrid(formXml, "subgrid_contacts");

@@ -176,7 +176,7 @@ public static class PushCommand
                 {
                     var conflictError = new StructuredError(
                         ErrorCodes.WebResource.Conflict,
-                        $"Push blocked: {summary} {guidance}",
+                        $"Push conflicts: {summary} {guidance}",
                         null,
                         path);
                     writer.WriteResult(new CommandResult<PushOutput>
@@ -188,6 +188,12 @@ public static class PushCommand
                 }
                 else
                 {
+                    foreach (var item in result.Pushed)
+                        Console.Error.WriteLine($"Pushed {item.Name}");
+                    if (publish && result.Pushed.Count > 0)
+                        Console.Error.WriteLine($"Published {result.PublishedCount} web resource(s)");
+                    foreach (var error in result.Errors)
+                        Console.Error.WriteLine($"  {error.Name}: {error.Error}");
                     Console.Error.WriteLine($"Conflicts detected: {summary}");
                     Console.Error.WriteLine();
                     foreach (var conflict in result.Conflicts)
@@ -261,7 +267,7 @@ public static class PushCommand
     internal static (string Summary, string Guidance) DescribeConflicts(
         string path, IReadOnlyList<ConflictResource> conflicts, bool otherEnvironment)
     {
-        var unknown = conflicts.Count(c => c.ServerModifiedOn is null);
+        var unknown = conflicts.Count(c => !c.ChangedDuringUpload && c.ServerModifiedOn is null);
         var changed = conflicts.Count(IsKnownServerChange);
         var unconfirmed = conflicts.Count - unknown - changed;
 
@@ -300,7 +306,7 @@ public static class PushCommand
 
     /// <summary>Both times are known and differ (same 1 ms tolerance as the sync service's comparison).</summary>
     private static bool IsKnownServerChange(ConflictResource conflict) =>
-        conflict is { TrackedModifiedOn: { } tracked, ServerModifiedOn: { } server }
+        conflict.ChangedDuringUpload || conflict is { TrackedModifiedOn: { } tracked, ServerModifiedOn: { } server }
         && Math.Abs((server - tracked).TotalMilliseconds) >= 1;
 
     private static string FormatModifiedOn(DateTime? value) => value?.ToString("o") ?? "unknown";

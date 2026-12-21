@@ -23,7 +23,7 @@ public sealed partial class FormService
             throw new PpdsValidationException("FieldLogicalNames", "At least one nonempty field name is required.");
         try
         {
-            var (logicalName, xml, formId, _, _, _, _) = await FetchFormRecordAsync(entity, form, true, ct, requireCustomizable: true);
+            var (logicalName, xml, formId, _, _, _, _, versions) = await FetchFormRecordAsync(entity, form, true, ct, requireCustomizable: true);
             var attributes = (await _metadataService.GetAttributesAsync(logicalName, cancellationToken: ct))
                 .ToDictionary(attribute => attribute.LogicalName, StringComparer.OrdinalIgnoreCase);
             var canonical = requested.Select(field => attributes.TryGetValue(field, out var metadata) ? metadata.LogicalName
@@ -38,7 +38,7 @@ public sealed partial class FormService
             {
                 reporter?.ReportPhase("Writing", "Updating field layout");
                 ct.ThrowIfCancellationRequested();
-                await WriteFormXmlAsync(doc, formId, logicalName, solution, publish, ct);
+                await WriteFormXmlAsync(doc, formId, versions, logicalName, solution, publish, ct);
             }
             else
             {

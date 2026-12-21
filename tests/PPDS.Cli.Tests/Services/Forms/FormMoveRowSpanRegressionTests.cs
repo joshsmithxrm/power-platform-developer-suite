@@ -51,7 +51,7 @@ public sealed class FormMoveRowSpanRegressionTests
             if (noop) { Assert.Equal(original, after.ToString(SaveOptions.DisableFormatting)); Assert.Equal(h.Original, h.StateXml); }
         }
         Assert.Equal(0, h.SolutionRequests); Assert.Equal(0, h.PublishRequests);
-        Assert.Equal(service ? reject ? 1 : 2 : 0, h.ReadRequests); Assert.Equal(service ? reject ? 1 : 2 : 0, h.MetadataCalls);
+        Assert.Equal(service ? reject ? 2 : 4 : 0, h.ReadRequests); Assert.Equal(service ? reject ? 1 : 2 : 0, h.MetadataCalls);
         Assert.All(h.ObservedTokens, token => Assert.Equal(cancel.Token, token)); if (service) h.AssertIsolation();
     }
 

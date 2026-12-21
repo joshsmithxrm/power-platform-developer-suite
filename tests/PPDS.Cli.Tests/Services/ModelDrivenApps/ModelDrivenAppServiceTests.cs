@@ -1,3 +1,4 @@
+using Microsoft.Xrm.Sdk.Messages;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -58,6 +59,43 @@ public class ModelDrivenAppServiceTests
         var before = XDocument.Parse(LocalizedSitemap).Descendants("Titles").ToList();
         written.Descendants("Titles").Zip(before).Should().OnlyContain(pair => XNode.DeepEquals(pair.First, pair.Second));
         written.Descendants("SubArea").Should().Contain(s => (string?)s.Attribute("Entity") == "contact");
+    }
+
+    [Fact]
+    public async Task SetSitemap_VersionReadFaultReportsGetFailedBeforeUpdate()
+    {
+        var h = new Harness();
+        h.Setup(SitemapWithAccount, DefaultEntities);
+        var service = h.Build();
+        var fault = new System.ServiceModel.FaultException<OrganizationServiceFault>(new OrganizationServiceFault());
+        h.Client.Setup(c => c.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sitemap"
+                && q.ColumnSet.Columns.Single() == "versionnumber" && Equals(q.Criteria.Conditions.Single().Values.Single(), SitemapId)),
+            It.IsAny<CancellationToken>())).ThrowsAsync(fault);
+
+        var error = await Assert.ThrowsAsync<PpdsException>(() => service.SetSitemapXmlAsync(AppName, SitemapWithAccount, new(null, false), null, default));
+
+        Assert.Equal(ModelDrivenAppErrorCodes.GetFailed, error.ErrorCode);
+        Assert.Same(fault, error.InnerException);
+        h.Client.Verify(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+        h.Client.Verify(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SetSitemapRefusesStaleOrMissingVersion(bool missing)
+    {
+        var h = new Harness { PublishedVersion = missing ? null : "444" };
+        h.Setup(SitemapWithAccount, DefaultEntities);
+        var service = h.Build();
+        h.Client.Setup(c => c.ExecuteAsync(It.Is<UpdateRequest>(r => r.Target.Id == SitemapId && r.Target.RowVersion == "444"
+                && r.ConcurrencyBehavior == ConcurrencyBehavior.IfRowVersionMatches), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new System.ServiceModel.FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = -2147088254 }));
+        var error = await Assert.ThrowsAsync<PpdsException>(() => service.SetSitemapXmlAsync(AppName, SitemapWithAccount, new("solution", true), null, default));
+        Assert.Equal(ModelDrivenAppErrorCodes.StaleDraft, error.ErrorCode);
+        Assert.Contains("Nothing was written", error.Message);
+        h.Client.Verify(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()), Times.Exactly(missing ? 0 : 1));
+        Assert.DoesNotContain(h.ExecutedRequests, r => r is AddSolutionComponentRequest or PublishXmlRequest);
     }
 
     [Fact]
@@ -320,8 +358,12 @@ public class ModelDrivenAppServiceTests
         /// <summary>All organization requests passed to ExecuteAsync (for Add/RemoveAppComponents assertions).</summary>
         public List<OrganizationRequest> ExecutedRequests { get; } = new();
 
+        public string? PublishedVersion { get; set; } = "444";
+
         public ModelDrivenAppService Build()
         {
+            Client.Setup(c => c.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sitemap" && q.ColumnSet.Columns.Single() == "versionnumber"),
+                It.IsAny<CancellationToken>())).ReturnsAsync(() => new EntityCollection([new Entity("sitemap", SitemapId) { RowVersion = PublishedVersion }]));
             // Resolve the env type lazily so a test can set EnvType before Build() (or anytime before the call).
             EnvConfig.Setup(e => e.GetConfigAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => new EnvironmentConfig { Url = TestEnvUrl, Type = EnvType });
@@ -435,6 +477,7 @@ public class ModelDrivenAppServiceTests
                                 {
                                     new("sitemap")
                                     {
+                                        RowVersion = "418",
                                         ["sitemapid"] = SitemapId,
                                         ["sitemapxml"] = sitemapXml
                                     }
@@ -447,15 +490,16 @@ public class ModelDrivenAppServiceTests
                 });
 
             // PatchSitemapAsync → capture the written XML.
-            Client.Setup(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
-                .Callback<Entity, CancellationToken>((e, _) =>
+            Client.Setup(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()))
+                .Callback<OrganizationRequest, CancellationToken>((request, _) =>
                 {
+                    var e = ((UpdateRequest)request).Target;
                     if (e.LogicalName == "sitemap" && e.Contains("sitemapxml"))
                     {
                         WrittenSitemapXml = (string)e["sitemapxml"];
                     }
                 })
-                .Returns(Task.CompletedTask);
+                .ReturnsAsync(new UpdateResponse());
         }
 
         /// <summary>
@@ -590,6 +634,7 @@ public class ModelDrivenAppServiceTests
                                     {
                                         new("sitemap")
                                         {
+                                            RowVersion = "418",
                                             ["sitemapid"] = SitemapId,
                                             ["sitemapxml"] = sitemapXml
                                         }
@@ -603,13 +648,14 @@ public class ModelDrivenAppServiceTests
                 });
 
             // PatchSitemapAsync → capture the written XML.
-            Client.Setup(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
-                .Callback<Entity, CancellationToken>((e, _) =>
+            Client.Setup(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()))
+                .Callback<OrganizationRequest, CancellationToken>((request, _) =>
                 {
+                    var e = ((UpdateRequest)request).Target;
                     if (e.LogicalName == "sitemap" && e.Contains("sitemapxml"))
                         WrittenSitemapXml = (string)e["sitemapxml"];
                 })
-                .Returns(Task.CompletedTask);
+                .ReturnsAsync(new UpdateResponse());
         }
     }
 
@@ -990,7 +1036,7 @@ public class ModelDrivenAppServiceTests
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EntityCollection(new List<Entity>
             {
-                new("savedquery") { ["savedqueryid"] = viewId, ["name"] = viewName }
+                new("savedquery") { RowVersion = "418", ["savedqueryid"] = viewId, ["name"] = viewName }
             }));
 
         var service = h.Build();
@@ -1348,7 +1394,7 @@ public class ModelDrivenAppServiceTests
                         {
                             ["EntityCollection"] = new EntityCollection(new List<Entity>
                             {
-                                new("sitemap") { ["sitemapid"] = SitemapId, ["sitemapxml"] = sitemapXml }
+                                new("sitemap") { RowVersion = "418", ["sitemapid"] = SitemapId, ["sitemapxml"] = sitemapXml }
                             })
                         }
                     };
@@ -1464,6 +1510,7 @@ public class ModelDrivenAppServiceTests
         objectId!.LogicalName.Should().Be("bot");
         objectId.Id.Should().Be(CopilotBotId);
 
+        h.Client.Verify(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()), Times.Never);
         h.Client.Verify(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
         h.Client.Verify(c => c.DeleteAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
         result.AppElementId.Should().Be(newId);
@@ -1509,7 +1556,7 @@ public class ModelDrivenAppServiceTests
                         {
                             ["EntityCollection"] = new EntityCollection(new List<Entity>
                             {
-                                new("sitemap") { ["sitemapid"] = SitemapId, ["sitemapxml"] = SitemapWithAccount }
+                                new("sitemap") { RowVersion = "418", ["sitemapid"] = SitemapId, ["sitemapxml"] = SitemapWithAccount }
                             })
                         }
                     };
@@ -1552,6 +1599,7 @@ public class ModelDrivenAppServiceTests
         result.BotId.Should().Be(CopilotBotId);
         result.UniqueName.Should().Be(ExpectedCopilotUniqueName);
         h.Client.Verify(c => c.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+        h.Client.Verify(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()), Times.Never);
         h.Client.Verify(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -1814,7 +1862,7 @@ public class ModelDrivenAppServiceTests
                         {
                             ["EntityCollection"] = new EntityCollection(new List<Entity>
                             {
-                                new("sitemap") { ["sitemapid"] = SitemapId, ["sitemapxml"] = SitemapWithAccount }
+                                new("sitemap") { RowVersion = "418", ["sitemapid"] = SitemapId, ["sitemapxml"] = SitemapWithAccount }
                             })
                         }
                     };
@@ -2095,6 +2143,7 @@ public class ModelDrivenAppServiceTests
         // The diagnostic is read-only: no create/update/delete, and the only Execute is the
         // read-only RetrieveUnpublishedMultiple used to resolve the app — never a mutating message.
         h.Client.Verify(c => c.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+        h.Client.Verify(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()), Times.Never);
         h.Client.Verify(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
         h.Client.Verify(c => c.DeleteAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
         h.Client.Verify(c => c.ExecuteAsync(
