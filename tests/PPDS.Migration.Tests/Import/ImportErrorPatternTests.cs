@@ -284,12 +284,17 @@ public class ImportErrorPatternTests : IDisposable
         fake.Requests.Should().ContainSingle();
     }
 
-    [Fact]
-    public async Task IndividualFault_CancellationIsNotReportedAsAWriteFailure()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task IndividualFault_CancellationIsNotReportedAsAWriteFailure(bool releaseFails)
     {
         using var cancellation = new CancellationTokenSource();
         var fake = new FakeBulkDataverse
         {
+            OnClientRelease = _ => releaseFails
+                ? ValueTask.FromException(new IOException("synthetic client release failure"))
+                : ValueTask.CompletedTask,
             BeforeAnswer = (_, _) =>
             {
                 cancellation.Cancel();
@@ -309,7 +314,32 @@ public class ImportErrorPatternTests : IDisposable
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => CreateImporter(fake)
             .ImportAsync(Data(Records(2)), Plan(), options, cancellationToken: cancellation.Token));
 
-        errors.Should().BeEmpty();
+        if (releaseFails)
+            errors.Should().ContainSingle().Which.Operation.Should().Be("ReleaseClient");
+        else
+            errors.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task IndividualClientReleaseFault_AllWritesConfirmed_OnlyCleanupFails()
+    {
+        var fake = new FakeBulkDataverse
+        {
+            OtherRequests = _ => new UpdateResponse(),
+            OnClientRelease = _ => ValueTask.FromException(new IOException("synthetic client release failure"))
+        };
+        var (result, lines, _, _) = await ImportAsync(
+            fake, Records(3), ImportMode.Update, useBulkApis: false, continueOnError: true);
+
+        result.Success.Should().BeFalse();
+        result.RecordsImported.Should().Be(3);
+        result.Errors.Should().ContainSingle().Which.Operation.Should().Be("ReleaseClient");
+        lines.Single().GetProperty("operation").GetString().Should().Be("ReleaseClient");
+        using var summary = JsonDocument.Parse(File.ReadAllText(Path.Combine(_tempDir, "import.summary.json")));
+        summary.RootElement.GetProperty("recordsFailed").GetInt32().Should().Be(0);
+        using var report = JsonDocument.Parse(File.ReadAllText(Path.Combine(_tempDir, "report.json")));
+        report.RootElement.GetProperty("summary").GetProperty("failureCount").GetInt32().Should().Be(0);
+        report.RootElement.TryGetProperty("retryManifest", out _).Should().BeFalse();
     }
 
     [Theory]
@@ -591,6 +621,98 @@ public class ImportErrorPatternTests : IDisposable
         totals.GetProperty("failureCount").GetInt32().Should().Be(timeout ? 0 : 1);
         report.RootElement.GetProperty("entitiesSummary").EnumerateArray().Single()
             .GetProperty("totalRecords").GetInt32().Should().Be(2);
+    }
+
+    [Theory]
+    [InlineData(false, false, false, false)]
+    [InlineData(false, false, true, false)]
+    [InlineData(false, true, false, false)]
+    [InlineData(false, true, true, false)]
+    [InlineData(true, false, false, false)]
+    [InlineData(true, false, true, false)]
+    [InlineData(true, true, false, false)]
+    [InlineData(true, true, true, false)]
+    [InlineData(false, false, false, true)]
+    [InlineData(false, false, true, true)]
+    [InlineData(false, true, false, true)]
+    [InlineData(false, true, true, true)]
+    [InlineData(true, false, false, true)]
+    [InlineData(true, false, true, true)]
+    [InlineData(true, true, false, true)]
+    [InlineData(true, true, true, true)]
+    public async Task IndividualClientReleaseFault_PreservesRowAndBothReports(
+        bool fallback, bool keepGoing, bool timeout, bool releaseTimeout)
+    {
+        var records = Records(3);
+        var id = records[1].Id;
+        var attempts = keepGoing ? 3 : 2;
+        var confirmed = attempts - 1;
+        var failed = timeout ? 0 : 1;
+        var releases = 0;
+        var fake = new FakeBulkDataverse
+        {
+            OtherRequests = _ => new UpdateResponse(),
+            BeforeAnswer = (request, _) => request switch
+            {
+                UpdateMultipleRequest => throw NotFoundFault("UpdateMultiple is not enabled on the entity contact"),
+                UpdateRequest update when update.Target.Id == id && timeout => throw new TimeoutException("No response"),
+                UpdateRequest update when update.Target.Id == id => throw NotFoundFault($"contact With Id = {id} Does Not Exist"),
+                _ => Task.CompletedTask
+            },
+            OnClientRelease = last =>
+            {
+                if (last is not UpdateRequest) return ValueTask.CompletedTask;
+                Interlocked.Increment(ref releases);
+                return ValueTask.FromException(releaseTimeout
+                    ? new TaskCanceledException("synthetic client release failure")
+                    : new IOException("synthetic client release failure"));
+            }
+        };
+
+        var (result, lines, _, _) = await ImportAsync(
+            fake, records, ImportMode.Update, useBulkApis: fallback, continueOnError: keepGoing);
+
+        releases.Should().Be(1);
+        fake.Requests.OfType<UpdateRequest>().Select(r => r.Target.Id).Should().Equal(records.Take(attempts).Select(r => r.Id));
+        fake.Requests.OfType<UpdateMultipleRequest>().Should().HaveCount(fallback ? 1 : 0);
+        result.Success.Should().BeFalse();
+        result.SourceRecordCount.Should().Be(3);
+        result.RecordsImported.Should().Be(confirmed);
+        var attempted = result.EntityResults.Single();
+        attempted.RecordCount.Should().Be(attempts);
+        attempted.FailureCount.Should().Be(failed);
+        result.Errors.Should().HaveCount(2);
+        var write = result.Errors.Single(e => e.RecordId == id);
+        write.Operation.Should().Be("Update");
+        write.RecordIndex.Should().Be(1);
+        write.IsUnconfirmed.Should().Be(timeout);
+        if (!timeout) write.ErrorCode.Should().Be(ObjectDoesNotExist);
+        result.Errors.Single(e => e.Operation == "ReleaseClient").RecordId.Should().BeNull();
+
+        using var summary = JsonDocument.Parse(File.ReadAllText(Path.Combine(_tempDir, "import.summary.json")));
+        using var report = JsonDocument.Parse(File.ReadAllText(Path.Combine(_tempDir, "report.json")));
+        foreach (var rows in new[] { lines, report.RootElement.GetProperty("errors").EnumerateArray().ToList() })
+        {
+            rows.Should().HaveCount(2);
+            var row = rows.Single(e => e.GetProperty("operation").GetString() == "Update");
+            row.GetProperty("recordId").GetGuid().Should().Be(id);
+            row.GetProperty("recordIndex").GetInt32().Should().Be(1);
+            (row.TryGetProperty("isUnconfirmed", out var flag) && flag.GetBoolean()).Should().Be(timeout);
+            var cleanup = rows.Single(e => e.GetProperty("operation").GetString() == "ReleaseClient");
+            cleanup.GetProperty("message").GetString().Should().Contain("synthetic client release failure");
+        }
+        var totals = report.RootElement.GetProperty("summary");
+        summary.RootElement.GetProperty("recordsImported").GetInt32().Should().Be(confirmed);
+        summary.RootElement.GetProperty("recordsFailed").GetInt32().Should().Be(failed);
+        summary.RootElement.TryGetProperty("recordsUnconfirmed", out _).Should().Be(timeout);
+        totals.GetProperty("totalRecords").GetInt32().Should().Be(attempts);
+        totals.GetProperty("successCount").GetInt32().Should().Be(confirmed);
+        totals.GetProperty("failureCount").GetInt32().Should().Be(failed);
+        report.RootElement.GetProperty("entitiesSummary").EnumerateArray().Single()
+            .GetProperty("failureCount").GetInt32().Should().Be(failed);
+        report.RootElement.TryGetProperty("retryManifest", out var retry).Should().Be(!timeout);
+        if (!timeout)
+            retry.GetProperty("failedRecordsByEntity").GetProperty(Entity).EnumerateArray().Single().GetGuid().Should().Be(id);
     }
 
     [Theory]

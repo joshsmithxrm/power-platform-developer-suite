@@ -647,10 +647,12 @@ namespace PPDS.Migration.Import
                             result.Success = false;
                             if (ex is ImportFailureException failure)
                             {
-                                if (!failure.Error.IsUnconfirmed) result.FailureCount++;
+                                // Client release is a run diagnostic without an input row.
+                                if (failure.Error.RecordIndex.HasValue && !failure.Error.IsUnconfirmed)
+                                    result.FailureCount++;
                                 result.Errors = result.Errors.Append(failure.Error).ToArray();
                             }
-                            if (result.RecordCount > 0)
+                            if (result.RecordCount > 0 || result.Errors.Count > 0)
                             {
                                 result.Duration = entityStopwatch.Elapsed;
                                 PublishResult(result);
@@ -1231,12 +1233,62 @@ namespace PPDS.Migration.Import
             CancellationToken cancellationToken,
             IReadOnlyList<int>? inputIndices = null)
         {
+            var client = await _connectionPool.GetClientAsync(clientOptions, cancellationToken: cancellationToken).ConfigureAwait(false);
+            BulkOperationResult? completed = null;
+            try
+            {
+                completed = await WriteIndividualRowsAsync(
+                    client, entityName, records, effectiveMode, options, result, cancellationToken, inputIndices).ConfigureAwait(false);
+                return completed;
+            }
+            finally
+            {
+                try
+                {
+                    await client.DisposeAsync().ConfigureAwait(false);
+                }
+                catch (Exception release)
+                {
+                    var diagnostic = new MigrationError
+                    {
+                        Phase = MigrationPhase.Importing,
+                        Operation = "ReleaseClient",
+                        Message = "Client release failed: " + ConnectionStringRedactor.RedactExceptionMessage(release.Message)
+                    };
+
+                    if (completed == null)
+                    {
+                        // A row failure or cancellation is already unwinding. Keep it as the primary exception.
+                        result.Errors = result.Errors.Append(diagnostic).ToArray();
+                    }
+                    else
+                    {
+                        // Release interrupted the normal result merge. The loop already counted
+                        // confirmed writes, so retain just the row faults at their original indices.
+                        result.FailureCount += ConfirmedFailures(completed);
+                        result.Errors = result.Errors.Concat(completed.Errors.Select(error => WriteError(
+                            entityName, effectiveMode, error, inputIndex: inputIndices?[error.Index]))).ToArray();
+                        if (release is OperationCanceledException && cancellationToken.IsCancellationRequested) throw;
+                        throw new ImportFailureException(diagnostic);
+                    }
+                }
+            }
+        }
+
+        private static async Task<BulkOperationResult> WriteIndividualRowsAsync(
+            IPooledClient client,
+            string entityName,
+            List<Entity> records,
+            ImportMode effectiveMode,
+            ImportOptions options,
+            EntityImportResult result,
+            CancellationToken cancellationToken,
+            IReadOnlyList<int>? inputIndices)
+        {
             var createdIds = new List<Guid>();
             var errors = new List<BulkOperationError>();
             var successCount = 0;
             var failureCount = 0;
-
-            await using var client = await _connectionPool.GetClientAsync(clientOptions, cancellationToken: cancellationToken).ConfigureAwait(false);
 
             for (var i = 0; i < records.Count; i++)
             {
