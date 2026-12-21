@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0] - Unreleased
+
+### Removed
+
+- **Breaking:** Removed the terminal UI and the `ppds interactive` command. Running `ppds` now prints help. Use the VS Code extension for visual exploration or `ppds query --help` for command-line queries. Existing profiles and environment settings are preserved.
+
 ## [1.5.0] - Unreleased
 
 ### Added

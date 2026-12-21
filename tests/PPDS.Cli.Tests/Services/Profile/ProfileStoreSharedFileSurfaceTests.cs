@@ -15,7 +15,7 @@ namespace PPDS.Cli.Tests.Services.Profile;
 
 /// <summary>
 /// The long-lived surfaces hold one <see cref="ProfileStore"/> for their lifetime: the daemon's RPC handler and the
-/// TUI's profile service. A selection the CLI (another store on the same file) makes is seen by them without a
+/// profile service. A selection the CLI (another store on the same file) makes is seen by them without a
 /// restart, and their own later saves keep it (#1828). An unreadable profiles file is reported with its code and a
 /// message naming the file on the CLI and in the daemon (#2001). Every test works in its own temporary folder.
 /// </summary>
@@ -85,20 +85,20 @@ public sealed class ProfileStoreSharedFileSurfaceTests : IDisposable
     }
 
     [Fact]
-    public async Task TheTui_SeesTheClisSelection_WithoutARestart_AndItsOwnSaveKeepsIt()
+    public async Task TheProfileService_SeesTheClisSelection_WithoutARestart_AndItsOwnSaveKeepsIt()
     {
         await SeedAsync();
-        using var tuiStore = new ProfileStore(_path);
-        var tui = Service(tuiStore);
-        (await tui.GetActiveProfileAsync())!.Name.Should().Be("one");
+        using var serviceStore = new ProfileStore(_path);
+        var profileService = Service(serviceStore);
+        (await profileService.GetActiveProfileAsync())!.Name.Should().Be("one");
 
         using (var cliStore = new ProfileStore(_path))
             await Service(cliStore).SetActiveProfileAsync("two");
 
-        (await tui.GetActiveProfileAsync())!.Name.Should().Be("two");
+        (await profileService.GetActiveProfileAsync())!.Name.Should().Be("two");
 
-        // The TUI saves an environment for profile one; the CLI's auth select stays.
-        await tui.SetEnvironmentAsync("one", ProdUrl, "Prod");
+        // The profile service saves an environment for profile one; the CLI's auth select stays.
+        await profileService.SetEnvironmentAsync("one", ProdUrl, "Prod");
 
         var file = FileState();
         file.ActiveProfile!.Name.Should().Be("two");
@@ -272,7 +272,7 @@ public sealed class ProfileStoreSharedFileSurfaceTests : IDisposable
         rpc.StructuredErrorCode.Should().Be(ErrorCodes.Profile.Locked);
     }
 
-    // ---- changes the user confirmed in the TUI's profile dialog, and what a delete cleans up ----------------------------
+    // ---- changes the user confirmed in the profile service, and what a delete cleans up ----------------------------
 
     private static readonly DateTimeOffset Created = new(2026, 1, 2, 3, 4, 5, TimeSpan.Zero);
 
@@ -362,7 +362,7 @@ public sealed class ProfileStoreSharedFileSurfaceTests : IDisposable
     [InlineData(false, "account id recorded")]
     [InlineData(false, "renamed")]
     [InlineData(false, "deleted")]
-    public async Task AConfirmedChange_OfAProfileThatChangedMeanwhile_IsRefused_RefreshesTheList_AndTouchesNothing(
+    public async Task AConfirmedChange_OfAProfileThatChangedMeanwhile_IsRefused_AndTouchesNothing(
         bool delete, string change)
     {
         await SeedDevAsync();
@@ -385,19 +385,14 @@ public sealed class ProfileStoreSharedFileSurfaceTests : IDisposable
         await File.WriteAllBytesAsync(_path, content);
         var configContent = await File.ReadAllBytesAsync(ConfigPath);
 
-        var refreshes = 0;
-        var refused = (await FluentActions.Awaiting(() => PPDS.Cli.Tui.Dialogs.ProfileSelectorDialog.ChangeConfirmedAsync(
-            service,
-            s => delete ? s.DeleteProfileAsync(shown) : s.RenameProfileAsync(shown, "new-name"),
-            () =>
-            {
-                refreshes++;
-                return Task.CompletedTask;
-            })).Should().ThrowAsync<PpdsException>()).Which;
+        var confirmed = (IConfirmedProfileService)service;
+        var refused = (await FluentActions.Awaiting(() => delete
+            ? confirmed.DeleteProfileAsync(shown)
+            : confirmed.RenameProfileAsync(shown, "new-name"))
+            .Should().ThrowAsync<PpdsException>()).Which;
 
         refused.ErrorCode.Should().Be(ErrorCodes.Profile.ChangedElsewhere);
         refused.UserMessage.Should().Contain("[2] dev").And.NotContain("app-").And.NotContain("oid.tid");
-        refreshes.Should().Be(1);
         (await File.ReadAllBytesAsync(_path)).Should().Equal(content);
         (await File.ReadAllBytesAsync(ConfigPath)).Should().Equal(configContent);
         credentials.VerifyNoOtherCalls();
@@ -449,19 +444,11 @@ public sealed class ProfileStoreSharedFileSurfaceTests : IDisposable
         var content = await ContentAfterAsync(edit);
         var configContent = await File.ReadAllBytesAsync(ConfigPath);
 
-        var refreshes = 0;
+        var confirmed = (IConfirmedProfileService)service;
         await FluentActions.Awaiting(() => ReplaceFileBeforeTheSaveAsync(
-            () => PPDS.Cli.Tui.Dialogs.ProfileSelectorDialog.ChangeConfirmedAsync(
-                service,
-                s => delete ? s.DeleteProfileAsync(shown) : s.RenameProfileAsync(shown, "new-name"),
-                () =>
-                {
-                    refreshes++;
-                    return Task.CompletedTask;
-                }),
+            () => delete ? confirmed.DeleteProfileAsync(shown) : confirmed.RenameProfileAsync(shown, "new-name"),
             content)).Should().ThrowAsync<ProfileConflictException>();
 
-        refreshes.Should().Be(1);
         (await File.ReadAllBytesAsync(_path)).Should().Equal(content);
         (await File.ReadAllBytesAsync(ConfigPath)).Should().Equal(configContent);
         credentials.VerifyNoOtherCalls();
@@ -562,42 +549,13 @@ public sealed class ProfileStoreSharedFileSurfaceTests : IDisposable
         FileState().GetByIndex(2)!.Name.Should().Be("renamed");
         credentials.VerifyNoOtherCalls();
 
-        var refreshes = 0;
-        await PPDS.Cli.Tui.Dialogs.ProfileSelectorDialog.ChangeConfirmedAsync(
-            service,
-            s => s.DeleteProfileAsync(renamed),
-            () =>
-            {
-                refreshes++;
-                return Task.CompletedTask;
-            });
+        await confirmed.DeleteProfileAsync(renamed);
 
-        refreshes.Should().Be(0);
         var file = FileState();
         file.GetByIndex(2).Should().BeNull();
         file.ActiveProfile!.Name.Should().Be("third");
         credentials.Verify(c => c.RemoveAsync("app-1", It.IsAny<CancellationToken>()), Times.Once);
         (await configs.GetConfigAsync(DevUrl)).Should().BeNull("no saved profile uses the environment any more");
-    }
-
-    /// <summary>A service that cannot check the profile is never asked to change whatever has its name now.</summary>
-    [Fact]
-    public async Task AConfirmedChange_WithAServiceThatCannotCheckTheProfile_IsRefused()
-    {
-        var service = new Mock<IProfileService>();
-        var called = false;
-
-        await FluentActions.Awaiting(() => PPDS.Cli.Tui.Dialogs.ProfileSelectorDialog.ChangeConfirmedAsync(
-            service.Object,
-            _ =>
-            {
-                called = true;
-                return Task.CompletedTask;
-            },
-            () => Task.CompletedTask)).Should().ThrowAsync<PpdsException>();
-
-        called.Should().BeFalse();
-        service.VerifyNoOtherCalls();
     }
 
     [Fact]

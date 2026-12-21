@@ -20,7 +20,6 @@ public class SqlProtectionResolutionPreservationTests
     [Theory]
     [InlineData("PPDS.Cli/Commands/Query/SqlCommand.cs", "ResolveForSqlDml(envConfig)")]
     [InlineData("PPDS.Cli/Commands/Serve/Handlers/RpcMethodHandler.Query.cs", "ResolveForSqlDml(envConfig)")]
-    [InlineData("PPDS.Cli/Tui/InteractiveSession.cs", "ResolveForSqlDml(envConfig)")]
     [InlineData("PPDS.Cli/Services/Query/SqlQueryService.cs", "ResolveForCrossEnvironmentTarget(targetConfig)")]
     public void EachSqlSite_ResolvesThroughTheSharedRule(string file, string call)
     {

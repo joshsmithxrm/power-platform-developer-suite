@@ -3,7 +3,7 @@
 **Status:** Draft
 **Last Updated:** 2026-11-25
 **Code:** [src/PPDS.Query/Execution/](../src/PPDS.Query/Execution/), [src/PPDS.Query/Planning/](../src/PPDS.Query/Planning/), [src/PPDS.Dataverse/Query/Execution/Functions/](../src/PPDS.Dataverse/Query/Execution/Functions/), [tests/PPDS.Query.DifferentialTests/](../tests/PPDS.Query.DifferentialTests/)
-**Surfaces:** CLI, TUI, Extension, MCP
+**Surfaces:** CLI, Extension, MCP
 
 ---
 
@@ -647,10 +647,6 @@ Every surface, and the ADO.NET provider, shows two marks that come with a `SELEC
 #### CLI Surface
 
 Text output carries the fallback label in the data itself, on stdout, before the rows: a first line says which columns are marked and whether the result as a whole is marked, and each marked column's header ends with `*`. So output redirected to a file keeps the label, even when an error stops the rows part-way. The incomplete mark is the error, on stderr, and a non-zero exit code. JSON output carries the fields of [API/Contracts](#apicontracts) beside the rows of each result. CSV output has no place for the label, so with CSV output the fallback is refused with `Query.FallbackUnavailable`; the incomplete mark is the error on stderr and the non-zero exit code. Exit codes follow from the error codes (see [Error Handling](#error-handling)).
-
-#### TUI Surface
-
-Shows the fallback label and the incomplete mark. An export of a marked result to a format that cannot carry the mark is not offered (AC-38).
 
 #### Extension Surface
 

@@ -260,7 +260,7 @@ def run_argument_oracle(size: int = CI_SIZE_ARGS, seed: int = 1814, cases_dir=No
 def _slim(truth: dict) -> dict:
     if not isinstance(truth, dict):
         return truth
-    out = {k: truth[k] for k in ("path", "errors", "runs", "tui", "read_only", "environment", "profile", "allowed_env",
+    out = {k: truth[k] for k in ("path", "errors", "runs", "read_only", "environment", "profile", "allowed_env",
                                  "sql") if k in truth}
     if "options" in truth:
         out["explicit_options"] = {k: v.get("value") for k, v in truth["options"].items() if not v.get("implicit")}

@@ -23,7 +23,7 @@
 - View management (`savedqueries`) — tracked separately
 - Visual form designer (UI canvas)
 - Business rules, business process flows
-- TUI, Extension, and MCP surfaces — CLI only for this iteration; `IFormService` is the extension point
+- Extension, and MCP surfaces — CLI only for this iteration; `IFormService` is the extension point
 - Issue #1012 (Forms and views typed authoring services) is superseded by this spec for the forms side; the views portion of #1012 is deferred
 
 ---
@@ -519,7 +519,7 @@ Sub-grid properties map onto schema-defined `<control><parameters>` element name
 
 ### IFormService
 
-Central service interface for all form operations — CLI, future TUI, Extension, and MCP all call the same methods.
+Central service interface for all form operations — CLI, future Extension, and MCP all call the same methods.
 
 ### FormXmlEditor
 

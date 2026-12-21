@@ -3,7 +3,7 @@
 **Status:** Implemented
 **Last Updated:** 2026-01-23
 **Code:** [src/PPDS.Dataverse/BulkOperations/](../src/PPDS.Dataverse/BulkOperations/)
-**Surfaces:** CLI, TUI, MCP
+**Surfaces:** CLI, MCP
 
 ---
 

@@ -2,8 +2,8 @@
 
 **Status:** Implemented (pull/push: Draft)
 **Last Updated:** 2026-06-10
-**Code:** [src/PPDS.Dataverse/Services/IWebResourceService.cs](../src/PPDS.Dataverse/Services/IWebResourceService.cs) | [src/PPDS.Extension/src/panels/WebResourcesPanel.ts](../src/PPDS.Extension/src/panels/WebResourcesPanel.ts) | [src/PPDS.Cli/Tui/Screens/WebResourcesScreen.cs](../src/PPDS.Cli/Tui/Screens/WebResourcesScreen.cs) | [src/PPDS.Cli/Commands/WebResources/](../src/PPDS.Cli/Commands/WebResources/) | [src/PPDS.Cli/Services/WebResources/IWebResourceSyncService.cs](../src/PPDS.Cli/Services/WebResources/IWebResourceSyncService.cs)
-**Surfaces:** CLI, TUI, Extension, MCP
+**Code:** [src/PPDS.Dataverse/Services/IWebResourceService.cs](../src/PPDS.Dataverse/Services/IWebResourceService.cs) | [src/PPDS.Extension/src/panels/WebResourcesPanel.ts](../src/PPDS.Extension/src/panels/WebResourcesPanel.ts) | [src/PPDS.Cli/Commands/WebResources/](../src/PPDS.Cli/Commands/WebResources/) | [src/PPDS.Cli/Services/WebResources/IWebResourceSyncService.cs](../src/PPDS.Cli/Services/WebResources/IWebResourceSyncService.cs)
+**Surfaces:** CLI, Extension, MCP
 
 ---
 
@@ -75,7 +75,6 @@ Browse, view, edit, and publish web resources. Features a FileSystemProvider for
 | `WebResourceFileSystemProvider` | VS Code FSP — ppds-webresource:// scheme, conflict detection, publish coordination |
 | `WebResourcesPanel.ts` | VS Code webview panel — virtual table, solution filter, text-only toggle, FSP integration |
 | `PublishCoordinator` | Per-environment `SemaphoreSlim` in `PooledClientExtensions.cs:22` — shared by PublishXml and PublishAllXml |
-| `WebResourcesScreen.cs` | TUI screen — data table, content viewer, publish confirmation |
 | `WebResourcesListTool.cs` | MCP tool — web resource listing with type and metadata |
 | `WebResourcesGetTool.cs` | MCP tool — full detail with decoded content for text types |
 | `WebResourcesPublishTool.cs` | MCP tool — publish result |
@@ -359,12 +358,6 @@ Upload modified web resources from a local folder back to Dataverse with conflic
 - **Language detection:** Maps file extension to VS Code language ID (js->javascript, css->css, html->html, xml->xml, etc.)
 - **Binary protection:** NonEditableWebResourceError for binary types (PNG/JPG/GIF/ICO/XAP)
 
-### TUI Surface
-
-- **Class:** `WebResourcesScreen` extending `TuiScreenBase`
-- **Hotkeys:** Ctrl+R (refresh), Enter (view content dialog for text types), Ctrl+P (publish selected), Ctrl+F (filter by solution), Ctrl+T (toggle text-only/all), Ctrl+O (open in Maker)
-- **Dialogs:** `WebResourceContentDialog` (read-only text view), `PublishConfirmDialog`
-
 ### MCP Surface
 
 | Tool | Input | Output |
@@ -393,7 +386,6 @@ Upload modified web resources from a local folder back to Dataverse with conflic
 | AC-WR-12 | Request versioning discards stale responses during rapid solution changes | TBD | ✅ |
 | AC-WR-13 | VS Code panel displays virtual table with type icons, solution filter, text-only toggle | TBD | ✅ |
 | AC-WR-14 | Language mode auto-detected from web resource type on document open | TBD | ✅ |
-| AC-WR-15 | TUI WebResourcesScreen displays list; Enter opens content dialog for text types | TBD | ✅ |
 | AC-WR-16 | MCP tools return decoded content for AI analysis and support publish | TBD | ✅ |
 | AC-WR-17 | Virtual table handles 1000+ web resources with pagination | TBD | ✅ |
 | AC-WR-18 | Binary types viewable in list but not editable — clear error on edit attempt | TBD | ✅ |
@@ -401,7 +393,6 @@ Upload modified web resources from a local folder back to Dataverse with conflic
 | AC-WR-20 | `copyToClipboard` message handler copies selected row data | TBD | 🔲 |
 | AC-WR-21 | Panel uses `SolutionFilter` shared component (not raw `<select>`) | TBD | 🔲 |
 | AC-WR-22 | Publish All button in VS Code panel calls `webResources/publishAll` | TBD | 🔲 |
-| AC-WR-23 | TUI Publish All hotkey with confirmation dialog | TBD | 🔲 |
 | AC-WR-24 | CLI `list` displays Name, Type, Managed, Modified On, Modified By in table mode | TBD | 🔲 |
 | AC-WR-25 | CLI `list` supports partial name matching as positional argument | TBD | 🔲 |
 | AC-WR-26 | CLI `list` supports `--solution`, `--type` (with shortcuts), `--top` filters | TBD | 🔲 |

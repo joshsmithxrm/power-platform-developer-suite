@@ -2,8 +2,8 @@
 
 **Status:** Draft
 **Last Updated:** 2026-03-25
-**Surfaces:** CLI, TUI
-**Code:** [src/PPDS.Migration/](../src/PPDS.Migration/), TUI: [src/PPDS.Cli/Tui/Screens/MigrationScreen.cs](../src/PPDS.Cli/Tui/Screens/MigrationScreen.cs)
+**Surfaces:** CLI
+**Code:** [src/PPDS.Migration/](../src/PPDS.Migration/)
 
 ---
 
@@ -35,7 +35,7 @@ The system achieves full parity with Microsoft's Configuration Migration Tool wh
 ```
 ┌─────────────────────────────────────────────────────────────────────────────────┐
 │                            Application Layer                                    │
-│               (CLI: ppds data export/import, TUI, MCP)                         │
+│               (CLI: ppds data export/import, MCP     )                         │
 └────────────────────────────────────┬────────────────────────────────────────────┘
                                      │
          ┌───────────────────────────┴───────────────────────────┐
@@ -218,7 +218,7 @@ For all other entities, `SetStateRequest` via `UpdateStateAndStatusForEntity` ha
 
 ### External Lookup Resolution
 
-**Not wired (#2060).** No import phase calls `EntityReferenceMapper`. `ImportOptions.ResolveExternalLookups` (CLI `--resolve-lookups`, TUI "Resolve external lookups (not implemented, no effect)") is accepted and currently has no effect. Lookups to records outside the imported data are not resolved by name and are handled by the other import rules (such as filtering, mapping and deferral) exactly as if the option were not set. When it is set, each import adds one `RESOLVE_EXTERNAL_LOOKUPS_NOT_SUPPORTED` warning to `ImportResult.Warnings` and reports it once as progress. The exit code does not change. The rest of this section describes `EntityReferenceMapper` on its own.
+**Not wired (#2060).** No import phase calls `EntityReferenceMapper`. `ImportOptions.ResolveExternalLookups` (CLI `--resolve-lookups`) is accepted and currently has no effect. Lookups to records outside the imported data are not resolved by name and are handled by the other import rules (such as filtering, mapping and deferral) exactly as if the option were not set. When it is set, each import adds one `RESOLVE_EXTERNAL_LOOKUPS_NOT_SUPPORTED` warning to `ImportResult.Warnings` and reports it once as progress. The exit code does not change. The rest of this section describes `EntityReferenceMapper` on its own.
 
 The `EntityReferenceMapper` resolves lookup references using a cascading strategy:
 
@@ -379,46 +379,6 @@ New and modified flags for `ppds data import`:
 
 Per-entity import mode and date shifting are schema-level attributes — configured in the schema XML, not via CLI flags.
 
-#### TUI Surface
-
-The `MigrationScreen` provides an interactive Terminal.Gui interface for configuring and monitoring export/import operations. It lives under **Tools > Data Migration** in TuiShell.
-
-**Key components:**
-
-| Component | Responsibility |
-|-----------|----------------|
-| `MigrationScreen` | Main screen: mode selection, configuration panel, real-time progress, results display |
-| `ExecutionPlanPreviewDialog` | Modal showing tier ordering, deferred fields, state transitions, and M2M relationships before import starts |
-| `TuiMigrationProgressReporter` | Adapts `IProgressReporter` to TUI by marshaling all callbacks via `Application.MainLoop.Invoke()` |
-
-**Layout:** RadioGroup (Export/Import) at top; configuration panel below (file paths, options per mode including new options); progress area with phase label (now 4 phases), entity progress bars, rate/ETA; results area showing per-entity success/failure/warning/skip counts.
-
-**Hotkeys:**
-
-| Key | Action |
-|-----|--------|
-| Ctrl+Enter | Start export or import operation |
-| Ctrl+P | Open ExecutionPlanPreviewDialog (import mode only) |
-| Escape | Cancel running operation (with confirmation) |
-
-**Core types:**
-
-- `MigrationScreen` — implements `ITuiScreen` and `ITuiStateCapture<MigrationScreenState>`; title is "Data Migration - {environment}"
-- `MigrationScreenState` — captures mode, operation state, paths, current phase/entity, record counts, rate, ETA, elapsed, error/warning/skip counts
-- `MigrationMode` — `Export` | `Import`
-- `MigrationOperationState` — `Idle` | `Configuring` | `PreviewingPlan` | `Running` | `Completed` | `Failed` | `Cancelled`
-- `ExecutionPlanPreviewDialog` — extends `TuiDialog`, implements `ITuiStateCapture<ExecutionPlanPreviewDialogState>`; `IsApproved` indicates proceed vs. cancel; now shows state transition summary
-- `ExecutionPlanPreviewDialogState` — captures tier count, entity count, deferred field count, state transition count, M2M relationship count, tier summaries
-- `TuiMigrationProgressReporter` — implements `IProgressReporter`; all `Report()`, `Complete()`, and `Error()` calls dispatched to UI thread
-
-**Key TUI constraints:**
-
-- Only one operation (export or import) may run at a time; UI blocks Start while running
-- All migration work runs on a background thread; UI updates are marshaled via `Application.MainLoop.Invoke()`
-- File paths are validated before the Start button is enabled
-- Import options cannot be modified while an operation is running
-- Cancellation fires the `CancellationToken`; the operation completes its current batch then stops; partial results are displayed
-
 ### Constraints
 
 - Import requires schema to exist in target environment
@@ -504,7 +464,7 @@ The `MigrationScreen` provides an interactive Terminal.Gui interface for configu
 | AC-52 | Empty `<filter>` element in schema produces warning via progress message | `ParallelExporterFilterFeedbackTests.SummarizeFilter_EmptyFilter_ReturnsNoConditionsMessage` | ✅ |
 | AC-53 | An opt-in positive per-entity export row cap skips count/partition reads, bounds each sequential request by remaining rows, requires a nonempty cookie before continuation, fails closed on row/paging overflow or any entity failure before artifact writing, and rejects declared relationship/binary expansion and fragment-based projection/join expansion before any pool access; CLI parsing preserves the unlimited default and rejects nonpositive caps. | `ParallelExporterBoundedTests.BoundedPagingHonorsRemainingBudget`, `BoundedContinuationWithoutCookieIsRefusedBeforeNextQuery`, `BoundedFilterExpansionRejectedBeforePoolAccess`, `BoundedFailureNeverWritesArtifact`, `OneBoundedEntityFailurePreventsAllWriting`, `BoundedFailureDoesNotInvokeJsonWriter`, `RowBudgetIsPerEntity`, `ExpansionRejectedBeforePoolAccess`; `ExportCommandTests.Parse_MaxRecordsPerEntity_ValidatesPositiveNullableCap` | ✅ |
 | AC-54 | An unresolved deferred lookup fails its record by default (no deferred update sent for it, error in the result, `Success=false`, CLI exit 2; a lookup to a record that a filter skipped or whose first write failed is unresolved too; a record the import did not write gets no deferred update, and one whose write could not be attributed has each deferred lookup listed as a warning; with `ContinueOnError=false` no deferred lookup is written); with `SkipUnresolvedLookups=true` only that lookup is left unset and each one is listed and counted; entity-phase lookups are sent with the source ID whatever the option; `data import` and `data copy` default `--skip-unresolved-lookups` to off | `UnresolvedLookupTests`, `UnresolvedLookupReportingTests`, `ImportCommandTests.SkipUnresolvedLookups_IsOffByDefault_AndCanBeTurnedOn`, `CopyCommandTests.SkipUnresolvedLookups_IsOffByDefault_AndCanBeTurnedOn`, `ImportCommandTests.ExitCode_FailedImportIsTwo` | ✅ |
-| AC-55 | `ResolveExternalLookups` is accepted and has no effect on filtering, mapping, deferral or the import outcome. When set, each import adds one result warning and reports one progress message. When not set, neither appears. The CLI help and TUI label say it has no effect | `ResolveExternalLookupsTests`, `ImportCommandTests.ResolveLookups_HelpSaysItHasNoEffect_AndNoLongerPromisesResolution`, `ImportCommandTests.ResolveLookups_TuiCheckBoxLabel_SaysItHasNoEffect` | ✅ |
+| AC-55 | `ResolveExternalLookups` is accepted and has no effect on filtering, mapping, deferral or the import outcome. When set, each import adds one result warning and reports one progress message. When not set, neither appears. The CLI help says it has no effect | `ResolveExternalLookupsTests`, `ImportCommandTests.ResolveLookups_HelpSaysItHasNoEffect_AndNoLongerPromisesResolution` | ✅ |
 | AC-56 | Read and report disabled source users separately. Only enabled targets are eligible. Prefer exact Entra ID matches. Treat all-zero IDs as missing. A domain match between different known IDs is a conflict. | `UserMappingGeneratorTests.GenerateAsync_ReadsDisabledSourceUsers_ButOnlyEnabledTargetUsers`, `UserMappingGeneratorTests.DisabledSource_ExactEntraMatchWinsOverDifferentIdentityWithReusedDomain`, `UserMappingGeneratorTests.ReusedDomain_OneMissingEntraId_MatchesUniqueDomain`, `UserMappingGeneratorTests.ReusedDomain_DifferentNonemptyEntraIds_NoWrongAssignment` | ✅ |
 | AC-57 | Return exit 1 for ambiguity or conflict and keep valid mappings. Count each source once in `notMappedCount`. For `data import --user-mapping`, report how many would default to the importer in text and JSON (`defaultToImporterCount`), excluding all conflicts. | `UsersCommandDisabledUsersTests.MixedOutcomes_CountOnce_KeepAmbiguityAndMarkDomainOnlyPairs`, `UsersCommandDisabledUsersTests.MixedOutcomes_AmbiguousConflictIsExcludedFromDefaultCountOnce`, `UserMappingGeneratorTests.MixedSources_WriteOneMarkerPerConflictedSource_AndKeepOrdinaryDefaults` | ✅ |
 | AC-58 | Refuse unresolved references before any write. For each affected source require an explicit target or acknowledgement of the verified importer. Reject misplaced decisions, stale callers and choices that cannot be applied. | `UserMappingReaderTests.ReadAsync_RejectsMisplacedConflictDecisions`, `TieredImporterTests.IdentityConflict_StopsBeforeAnyWrites`, `TieredImporterTests.IdentityConflict_OnlyAffectedUsersRequireResolution`, `TieredImporterTests.IdentityConflict_RefusesWhenTheChoiceCannotBeHonored`, `TieredImporterTests.IdentityConflict_SavedMappingBlocksImportUntilAcknowledged` | ✅ |

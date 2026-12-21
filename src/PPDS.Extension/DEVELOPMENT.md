@@ -8,7 +8,7 @@ The extension has three parts:
 
 - **Extension host** (`src/extension.ts` and everything it imports): Node.js code that registers commands, tree views and notebooks, and owns each webview panel's host-side class.
 - **Webviews** (`src/panels/webview/*.ts`, `src/panels/styles/*.css`): browser code that renders a panel. It talks to its host class only by `postMessage`.
-- **Daemon**: the `ppds serve` process from `src/PPDS.Cli`. `src/daemonClient.ts` spawns it and talks JSON-RPC over stdio. All Dataverse work happens in the daemon, which calls the same Application Services as the CLI, TUI and MCP server. The extension holds no business logic.
+- **Daemon**: the `ppds serve` process from `src/PPDS.Cli`. `src/daemonClient.ts` spawns it and talks JSON-RPC over stdio. All Dataverse work happens in the daemon, which calls the same Application Services as the CLI and MCP server. The extension holds no business logic.
 
 `DaemonClient` finds the `ppds` binary in this order:
 
@@ -60,8 +60,6 @@ Use watch mode while iterating, then reload the Extension Development Host windo
 - `tools/webview-cdp.mjs` drives a VS Code instance over the Chrome DevTools Protocol, which is useful for scripted screenshots: `node tools/webview-cdp.mjs launch --build`, then `command "PPDS: Open Solutions"`, `screenshot <file>`, `eval '<js>' --ext power-platform-developer-suite`, `close`.
 
 ### Other surfaces
-
-The TUI has its own snapshot tests: `npm run tui:test` and `npm run tui:test:update` from the repository root. .NET test commands are in [CONTRIBUTING.md](../../CONTRIBUTING.md).
 
 ## Rules that are not obvious from the code
 
@@ -123,7 +121,7 @@ Run one file from `src/PPDS.Extension` with `npx vitest run src/__tests__/panels
 
 ## Adding a daemon method
 
-1. Put the logic in an Application Service under `src/PPDS.Cli/Services/` if it does not exist yet. The service is the single code path for CLI, TUI, daemon and MCP.
+1. Put the logic in an Application Service under `src/PPDS.Cli/Services/` if it does not exist yet. The service is the single code path for CLI, daemon and MCP.
 2. Add a handler in the matching partial class file `src/PPDS.Cli/Commands/Serve/Handlers/RpcMethodHandler.{Domain}.cs`, decorated with `[JsonRpcMethod("{domain}/{operation}")]`. Handlers only map parameters, call the service (most use `WithProfileAndEnvironmentAsync(profileName, environmentUrl, ...)`), and map results to response DTOs. Accept a `CancellationToken`.
 3. Add a typed method to `src/daemonClient.ts` that builds a params object, omitting undefined values, and calls `sendRequest`. Methods whose handler takes a single DTO parameter must use a `RequestType` with `ParameterStructures.byPosition` (see the `RPC_QUERY_*` constants): StreamJsonRpc reads a JSON object as separate named arguments, so a DTO-shaped handler needs positional encoding.
 
@@ -191,4 +189,4 @@ Users move between panels constantly, so differences read as bugs. When you add 
 - timestamp format (use `formatDate` / `formatDateTime` from `dom-utils.ts`)
 - toolbar order and environment accents, as described above
 
-Where a panel lacks a feature the others have, either add it or note why it does not apply. The equivalent TUI screen (`src/PPDS.Cli/Tui/Screens/`) should offer the same data, filters, sort options, export formats and drill-down paths; the two look different but call the same services.
+Where a panel lacks a feature the others have, either add it or note why it does not apply.
