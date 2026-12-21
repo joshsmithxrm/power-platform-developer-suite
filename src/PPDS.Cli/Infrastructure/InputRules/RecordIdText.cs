@@ -66,9 +66,8 @@ internal static class RecordIdText
 
     /// <summary>
     /// True when <paramref name="text"/>, given where a name or an id is accepted, is not exactly a record id under
-    /// <see cref="Rule"/> but .NET's GUID parser reads an id from it, as given or with braces trimmed from its ends (as
-    /// the name-or-id lookups do). Such text would be looked up as a different id, so it is refused rather than read
-    /// either as an id or as a name.
+    /// <see cref="Rule"/> but .NET can parse it as given or after trimming outer braces. All name-or-id
+    /// arguments reserve those spellings, including commands whose previous lookup treated them as names.
     /// </summary>
     /// <param name="text">The text, exactly as given.</param>
     /// <returns>True when the text is a damaged id.</returns>

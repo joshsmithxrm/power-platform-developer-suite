@@ -162,12 +162,12 @@ _VALIDATOR_HINTS = (
 _ONE_OF = re.compile(r"Must be one of:\s*(?:\n\t)?'?([A-Za-z0-9_.-]+)")
 _BAD_VALUE = re.compile(r"(?:Argument|Invalid type) '([^']*)'")
 # The CLI's record id rule (#1949): an option or argument that takes a record id is text, and the parser
-# refuses a value that is not exactly an id ("<name>: '<value>' is not a record id; ...", or "... would
-# be read as a different record id; ..." where a name is also accepted).
+# refuses a value that is not exactly an id ("<name>: '<value>' is not a record id; ...", or "... resembles
+# a record id but does not match the accepted syntax; ..." where a name is also accepted).
 GOOD_ID = "00000000-0000-0000-0000-000000000001"
 # The same id with a '+' in its first block: .NET's GUID parser reads it as GOOD_ID, the CLI refuses it.
 DAMAGED_ID = "+0000000-0000-0000-0000-000000000001"
-_NOT_A_RECORD_ID = re.compile(r"^(\S+): '([^']*)' (?:is not a record id|would be read as a different record id)")
+_NOT_A_RECORD_ID = re.compile(r"^(\S+): '([^']*)' (?:is not a record id|resembles a record id but does not match the accepted syntax)")
 
 
 def _argument_value(c: dict) -> str:

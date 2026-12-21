@@ -46,4 +46,3 @@ public class TraceDeleteBindingTests
         Assert.Single(service.Invocations);
     }
 }
-

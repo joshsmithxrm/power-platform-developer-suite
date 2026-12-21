@@ -211,7 +211,7 @@ public sealed class RecordIdOptionsTests : IDisposable
             }
         }
 
-        // Name-or-id lookups trim braces from the ends before parsing, so these were read as ids too.
+        // All name-or-id selectors reserve these spellings, including lookups that previously accepted them as names.
         foreach (var entry in IdOrName)
         {
             data.Add(entry[0], entry[1], "{{cccccccc-0000-0000-0000-000000000001}}");
@@ -669,7 +669,7 @@ public sealed class RecordIdOptionsTests : IDisposable
         var parsed = Root.Value.Parse(["roles", "show", "cccccccc00000000000000000000000a"]);
 
         var error = Assert.Single(parsed.Errors, e => e.Message.Contains("cccccccc00000000000000000000000a", StringComparison.Ordinal));
-        Assert.Contains("would be read as a different record id", error.Message, StringComparison.Ordinal);
+        Assert.Contains("resembles a record id but does not match the accepted syntax", error.Message, StringComparison.Ordinal);
         Assert.Contains("If this is a name, give the record's exact id instead", error.Message, StringComparison.Ordinal);
     }
 
