@@ -258,7 +258,10 @@ namespace PPDS.Migration.Progress
                 RecordsImported = result.RecordsImported,
                 RecordsUpdated = result.RecordsUpdated,
                 RecordsFailed = result.StoppedWriteFailureCount ?? (_errorCount - _unconfirmedCount),
-                RecordsUnconfirmed = _unconfirmedCount,
+                // A stopped worker retains in-flight cancellation in the result without logging a row error.
+                RecordsUnconfirmed = result.StoppedWriteFailureCount.HasValue
+                    ? result.Errors.Count(error => error.IsUnconfirmed)
+                    : _unconfirmedCount,
                 RelationshipsProcessed = result.RelationshipsProcessed > 0 ? result.RelationshipsProcessed : null,
                 RelationshipsFailed = result.RelationshipsFailed > 0 ? result.RelationshipsFailed : null,
                 RecordsPerSecond = result.RecordsPerSecond,

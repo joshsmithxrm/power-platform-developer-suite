@@ -115,6 +115,9 @@ namespace PPDS.Migration.Progress
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
         public bool IsUnconfirmed { get; init; }
 
+        // Retain an interrupted row in partial results without emitting a row-error callback for cancellation.
+        internal bool CancelledInFlight { get; init; }
+
         /// <summary>
         /// Gets or sets the phase where the error occurred.
         /// </summary>

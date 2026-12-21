@@ -791,9 +791,9 @@ namespace PPDS.Dataverse.BulkOperations
 
                     // Continue to next iteration - pool handles the waiting
                 }
-                // A transport or authentication detail nested under a dispatched timeout
-                // does not establish that the server rejected the write. Never resend it here.
-                catch (Exception ex) when (dispatched && batch is List<Entity> interrupted && WriteTimeout.IsUnconfirmed(ex))
+                // Throttle handling above requires a server fault. Classify uncertain delivery
+                // before either authentication heuristics or connection retries can resend a write.
+                catch (Exception ex) when (dispatched && batch is List<Entity> interrupted && WriteTransport.IsUnconfirmed(ex))
                 {
                     return UnconfirmedEntityWrites(interrupted);
                 }

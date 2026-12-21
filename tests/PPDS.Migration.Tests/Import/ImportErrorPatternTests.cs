@@ -897,7 +897,8 @@ public class ImportErrorPatternTests : IDisposable
         result.EntityResults.Should().OnlyContain(r => !r.Success && r.RecordCount == 2 && r.SuccessCount == 1);
         var expected = cancelSibling ? new[] { contacts[1].Id } : failingIds;
         result.EntityResults.Sum(r => r.FailureCount).Should().Be(expected.Length);
-        result.Errors.Select(e => e.RecordId).Should().BeEquivalentTo(expected);
+        result.Errors.Where(e => !e.IsUnconfirmed).Select(e => e.RecordId).Should().BeEquivalentTo(expected);
+        result.Errors.Count(e => e.IsUnconfirmed).Should().Be(cancelSibling ? 1 : 0);
         reported.Select(e => e.RecordId).Should().BeEquivalentTo(expected);
         fake.Requests.OfType<UpdateRequest>().Should().HaveCount(4);
 
@@ -1036,16 +1037,20 @@ public class ImportErrorPatternTests : IDisposable
         var entity = result.EntityResults.Single(e => e.EntityLogicalName == Entity);
         entity.RecordCount.Should().Be(attemptedContacts);
         entity.FailureCount.Should().Be(1);
-        var preserved = result.Errors.Where(e => e.RecordId.HasValue).Should().ContainSingle().Which;
+        var cancelled = result.Errors.Should().ContainSingle(e => e.IsUnconfirmed).Which;
+        cancelled.RecordId.Should().Be(interrupted);
+        cancelled.RecordIndex.Should().Be(grouped ? 4 : 3);
+        var preserved = result.Errors.Where(e => e.RecordId.HasValue && !e.IsUnconfirmed).Should().ContainSingle().Which;
         preserved.RecordId.Should().Be(fault);
         preserved.ErrorCode.Should().Be(ObjectDoesNotExist);
         preserved.RecordIndex.Should().Be(2);
-        entity.Errors.Should().ContainSingle().Which.Should().BeSameAs(preserved);
+        entity.Errors.Should().BeEquivalentTo(new[] { preserved, cancelled });
         var rows = File.ReadAllLines($"{path}.errors.jsonl").Select(line => JsonDocument.Parse(line).RootElement.Clone())
             .Where(row => row.TryGetProperty("recordId", out _));
         rows.Should().ContainSingle().Which.GetProperty("recordIndex").GetInt32().Should().Be(2);
         using var summary = JsonDocument.Parse(File.ReadAllText($"{path}.summary.json"));
         summary.RootElement.GetProperty("recordsFailed").GetInt32().Should().Be(1);
+        summary.RootElement.GetProperty("recordsUnconfirmed").GetInt32().Should().Be(1);
         var reportPath = Path.Combine(_tempDir, "report.json");
         await ErrorReportWriter.WriteAsync(reportPath, result, null, null);
         using var report = JsonDocument.Parse(File.ReadAllText(reportPath));
@@ -1358,20 +1363,23 @@ public class ImportErrorPatternTests : IDisposable
     [InlineData(true, 1)]
     [InlineData(false, 2)]
     [InlineData(true, 2)]
-    public async Task TypedTransportTimeout_IsUnconfirmedWithOneSendAndNoRetryCandidate(bool bulk, int shape)
+    [InlineData(false, 3)]
+    public async Task TypedTransportFailure_IsUnconfirmedWithOneSendAndNoRetryCandidate(bool bulk, int shape)
     {
         var records = Records(1);
         var socket = new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.TimedOut);
-        Exception timeout = shape switch
+        Exception failure = shape switch
         {
             0 => new HttpRequestException("Transport interrupted", new TimeoutException()),
             1 => socket,
-            _ => new HttpRequestException("Transport interrupted", socket)
+            2 => new HttpRequestException("Transport interrupted", socket),
+            _ => new System.ServiceModel.CommunicationException("Connection lost", new HttpRequestException(
+                "Transport interrupted", new HttpIOException(HttpRequestError.ResponseEnded)))
         };
         var fake = new FakeBulkDataverse
         {
             OtherRequests = _ => new UpdateResponse(),
-            BeforeAnswer = (_, attempt) => attempt == 1 ? throw timeout : Task.CompletedTask
+            BeforeAnswer = (_, attempt) => attempt == 1 ? throw failure : Task.CompletedTask
         };
         var (result, lines, _, _) = await ImportAsync(fake, records, ImportMode.Update, useBulkApis: bulk);
 

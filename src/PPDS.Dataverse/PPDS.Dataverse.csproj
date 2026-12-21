@@ -34,7 +34,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Include="..\Shared\WriteTimeout.cs" Link="Shared\WriteTimeout.cs" />
+    <InternalsVisibleTo Include="PPDS.Dataverse.Tests" />
+    <Compile Include="..\Shared\WriteTransport.cs" Link="Shared\WriteTransport.cs" />
     <!-- Shared with PPDS.Auth: blocks interactive sign-in when a test host sets the switch. -->
     <Compile Include="..\Shared\InteractiveSignInGuard.cs" Link="Shared\InteractiveSignInGuard.cs" />
   </ItemGroup>
