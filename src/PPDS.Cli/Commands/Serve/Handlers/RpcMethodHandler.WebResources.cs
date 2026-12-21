@@ -118,7 +118,26 @@ public partial class RpcMethodHandler
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
             var webResourceService = sp.GetRequiredService<IWebResourceService>();
-            var content = await webResourceService.GetContentAsync(resourceId, published, ct);
+            WebResourceContent? content;
+            try
+            {
+                content = await webResourceService.GetContentAsync(resourceId, published, ct);
+            }
+            catch (PpdsException ex)
+            {
+                // A failed read keeps its code (throttled, permission, connection...), never an empty result (#2010).
+                throw MapPpdsToRpcException(ex);
+            }
+
+            // A null Resource is omitted from the response and means the resource does not exist. A resource that exists but came back without
+            // content is a failed read unless it is a known binary type (metadata only), whichever service
+            // implementation answered; otherwise the editor would open it empty (#2084).
+            if (content is { Content: null } && !WebResourceInfoModel.IsBinaryType(content.WebResourceType))
+            {
+                throw MapPpdsToRpcException(new PpdsException(
+                    ErrorCodes.External.ServiceUnavailable,
+                    "Dataverse returned the web resource without its content. Retry the read."));
+            }
 
             return new WebResourcesGetResponse
             {
@@ -157,7 +176,16 @@ public partial class RpcMethodHandler
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
             var webResourceService = sp.GetRequiredService<IWebResourceService>();
-            var modifiedOn = await webResourceService.GetModifiedOnAsync(resourceId, ct);
+            DateTime? modifiedOn;
+            try
+            {
+                modifiedOn = await webResourceService.GetModifiedOnAsync(resourceId, ct);
+            }
+            catch (PpdsException ex)
+            {
+                // The extension's save conflict check: a failed read keeps its code (#2010).
+                throw MapPpdsToRpcException(ex);
+            }
 
             return new WebResourcesGetModifiedOnResponse
             {
@@ -204,13 +232,10 @@ public partial class RpcMethodHandler
                     Success = true
                 };
             }
-            catch (KeyNotFoundException ex)
+            catch (PpdsException ex)
             {
-                throw new RpcException(ErrorCodes.WebResource.NotFound, ex.Message);
-            }
-            catch (InvalidOperationException ex)
-            {
-                throw new RpcException(ErrorCodes.WebResource.NotEditable, ex.Message);
+                // WebResource.NotFound and WebResource.NotEditable come from the service with their codes.
+                throw MapPpdsToRpcException(ex);
             }
         }, cancellationToken);
     }

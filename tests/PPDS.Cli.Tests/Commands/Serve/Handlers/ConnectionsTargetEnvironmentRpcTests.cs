@@ -322,7 +322,7 @@ public sealed class ConnectionsTargetEnvironmentRpcTests
                 References.Setup(r => r.GetFlowsUsingAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                     .ReturnsAsync(new List<FlowInfo>());
                 _targetServices = new ServiceCollection().AddSingleton(References.Object).BuildServiceProvider();
-                Pools.Setup(p => p.GetOrCreateCurrentServiceProviderAsync(It.IsAny<AuthProfile>(), TargetUrl,
+                Pools.Setup(p => p.GetOrCreateCurrentServiceProviderAsync(It.Is<AuthProfile>(profile => profile.Name == "dev"), TargetUrl,
                     It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>())).ReturnsAsync(_targetServices);
             }
             Handler = new RpcMethodHandler(manager ?? Pools.Object, _authServices)
