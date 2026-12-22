@@ -100,11 +100,7 @@ public static class CopyCommand
             DefaultValueFactory = _ => false
         };
 
-        var continueOnErrorOption = new Option<bool>("--continue-on-error")
-        {
-            Description = "Continue import on individual record failures",
-            DefaultValueFactory = _ => true
-        };
+        var continueOnErrorOption = DataWriteOutcome.CreateContinueOnErrorOption();
 
         var stripOwnerFieldsOption = new Option<bool>("--strip-owner-fields")
         {
@@ -236,6 +232,7 @@ public static class CopyCommand
         CancellationToken cancellationToken)
     {
         string? tempDataFile = null;
+        var importReturned = false;
         var progressReporter = ServiceFactory.CreateProgressReporter(outputFormat, "Copy");
 
         try
@@ -356,6 +353,7 @@ public static class CopyCommand
                 importOptions,
                 progressReporter,
                 cancellationToken);
+            importReturned = true;
 
             if (outputFormat != OutputFormat.Json)
             {
@@ -375,25 +373,14 @@ public static class CopyCommand
             progressReporter.Error(new OperationCanceledException(), "Copy cancelled by user.");
             return ExitCodes.Failure;
         }
-        catch (SchemaMismatchException ex)
-        {
-            // Schema mismatch gets special handling - display the detailed message
-            Console.Error.WriteLine();
-            Console.Error.WriteLine(ex.Message);
-            return ExitCodes.Failure;
-        }
         catch (ProfileBindingException ex)
         {
             return ex.WriteTo(ServiceFactory.CreateOutputWriter(outputFormat, debug));
         }
-        catch (ImportRefusedException ex)
+        catch (Exception ex) when (!importReturned)
         {
-            return SchemaAttributeRefusal.Report(ex, outputFormat);
-        }
-        catch (SchemaAttributeException ex)
-        {
-            // The schema holds a setting PPDS cannot read; nothing was exported or imported (#2081)
-            return SchemaAttributeRefusal.Report(ex, outputFormat, debug);
+            // The importer returns its counts for every failure after it started to write, so nothing was written.
+            return SchemaAttributeRefusal.Report(ex, outputFormat, debug, ImportCommand.NothingWritten);
         }
         catch (Exception ex)
         {

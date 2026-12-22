@@ -118,11 +118,7 @@ public static class LoadCommand
             DefaultValueFactory = _ => false
         };
 
-        var continueOnErrorOption = new Option<bool>("--continue-on-error")
-        {
-            Description = "Continue loading on individual record failures",
-            DefaultValueFactory = _ => true
-        };
+        var continueOnErrorOption = DataWriteOutcome.CreateContinueOnErrorOption();
 
         var forceOption = new Option<bool>("--force")
         {
@@ -332,16 +328,10 @@ public static class LoadCommand
             else
             {
                 WriteTextResult(result, dryRun);
+                DataWriteOutcome.WriteStoppedAtError(continueOnError, result.Cancelled, result.FailureCount, result.NotAttemptedCount);
             }
 
-            // As for data delete and update: a load that a cancellation cut short (one batch at a time; a parallel
-            // run throws) exits 2 with its counts so far; records that got no answer otherwise make it exit 1.
-            if (result.Cancelled)
-            {
-                return ExitCodes.Failure;
-            }
-
-            return result.Success ? ExitCodes.Success : ExitCodes.PartialSuccess;
+            return DataWriteOutcome.ToExitCode(result.Success, result.Cancelled, result.UnconfirmedCount);
         }
         catch (DataValuesRefusedException ex)
         {

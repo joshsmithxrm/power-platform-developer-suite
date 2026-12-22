@@ -137,11 +137,7 @@ public static class DeleteCommand
             DefaultValueFactory = _ => false
         };
 
-        var continueOnErrorOption = new Option<bool>("--continue-on-error")
-        {
-            Description = "Continue deleting on individual record failures",
-            DefaultValueFactory = _ => true
-        };
+        var continueOnErrorOption = DataWriteOutcome.CreateContinueOnErrorOption();
 
         var command = new Command("delete", "Delete records from a Dataverse entity")
         {
@@ -446,7 +442,7 @@ public static class DeleteCommand
                 {
                     WriteError(globalOptions, "CONFIRMATION_REQUIRED",
                         "Use --reviewed with the review code of a --dry-run, or --force to skip confirmation, in non-interactive mode");
-                    return ExitCodes.InvalidArguments;
+                    return ExitCodes.ConfirmationRequired;
                 }
             }
 
@@ -518,14 +514,10 @@ public static class DeleteCommand
             else
             {
                 WriteTextResult(result, cancelled, unconfirmed);
+                DataWriteOutcome.WriteStoppedAtError(continueOnError, cancelled, result.FailureCount - unconfirmed, result.NotAttemptedCount);
             }
 
-            if (cancelled)
-            {
-                return ExitCodes.Failure;
-            }
-
-            return result.IsSuccess ? ExitCodes.Success : ExitCodes.PartialSuccess;
+            return DataWriteOutcome.ToExitCode(result.IsSuccess, cancelled, unconfirmed);
         }
         catch (OperationCanceledException)
         {

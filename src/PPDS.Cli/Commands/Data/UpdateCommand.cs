@@ -154,11 +154,7 @@ public static class UpdateCommand
             DefaultValueFactory = _ => false
         };
 
-        var continueOnErrorOption = new Option<bool>("--continue-on-error")
-        {
-            Description = "Continue updating on individual record failures",
-            DefaultValueFactory = _ => true
-        };
+        var continueOnErrorOption = DataWriteOutcome.CreateContinueOnErrorOption();
 
         var command = new Command("update", "Update records in a Dataverse entity (fails if record doesn't exist)")
         {
@@ -512,7 +508,7 @@ public static class UpdateCommand
                 {
                     WriteError(globalOptions, "CONFIRMATION_REQUIRED",
                         "Use --reviewed with the review code of a --dry-run, or --force to skip confirmation, in non-interactive mode");
-                    return ExitCodes.InvalidArguments;
+                    return ExitCodes.ConfirmationRequired;
                 }
             }
 
@@ -584,14 +580,10 @@ public static class UpdateCommand
             else
             {
                 WriteTextResult(result, cancelled, unconfirmed);
+                DataWriteOutcome.WriteStoppedAtError(continueOnError, cancelled, result.FailureCount - unconfirmed, result.NotAttemptedCount);
             }
 
-            if (cancelled)
-            {
-                return ExitCodes.Failure;
-            }
-
-            return result.IsSuccess ? ExitCodes.Success : ExitCodes.PartialSuccess;
+            return DataWriteOutcome.ToExitCode(result.IsSuccess, cancelled, unconfirmed);
         }
         catch (OperationCanceledException)
         {

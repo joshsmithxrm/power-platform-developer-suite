@@ -45,11 +45,7 @@ public static class ImportCommand
             DefaultValueFactory = _ => false
         };
 
-        var continueOnErrorOption = new Option<bool>("--continue-on-error")
-        {
-            Description = "Continue import on individual record failures",
-            DefaultValueFactory = _ => false
-        };
+        var continueOnErrorOption = DataWriteOutcome.CreateContinueOnErrorOption();
 
         var modeOption = new Option<ImportMode>("--mode", "-m")
         {
@@ -222,8 +218,9 @@ public static class ImportCommand
     };
 
     /// <summary>
-    /// A completed import or copy with an unconfirmed write needs verification before retry (12).
-    /// Otherwise preserve success (0) and definite failure (2), including unresolved lookups.
+    /// The exit code of an import or copy that returned its result, as for the other data commands
+    /// (<see cref="DataWriteOutcome.ToExitCode"/>): 12 when a write is unconfirmed, 1 when records, links or files
+    /// failed, also by an unresolved lookup, and 2 when something other than a record stopped it.
     /// </summary>
     internal static int ToExitCode(ImportResult result)
     {
@@ -231,7 +228,12 @@ public static class ImportCommand
             result.Errors.Any(error => error.IsUnconfirmed) || result.EntityResults.Any(entity => entity.OutcomeUncertain))
             return ExitCodes.Incomplete;
 
-        return result.Success ? ExitCodes.Success : ExitCodes.Failure;
+        if (result.Success)
+            return ExitCodes.Success;
+
+        var recordsFailed = result.RecordsIncomplete > 0 || result.RelationshipsFailed > 0 || result.UnresolvedLookupFailures > 0 ||
+            result.EntityResults.Any(entity => entity.FailureCount > 0);
+        return recordsFailed ? ExitCodes.PartialSuccess : ExitCodes.Failure;
     }
 
     /// <summary>
@@ -403,6 +405,9 @@ public static class ImportCommand
                 "Report output is incomplete. Check the target before retrying with a fresh report name.");
         }
     }
+
+    /// <summary>Said with every error that stopped an import or a copy before the first write.</summary>
+    internal const string NothingWritten = "Nothing was written to the target environment.";
 
     // A connection or request that times out can surface as a cancellation that nobody asked for.
     internal static TimeoutException EndedWithoutAnswer() =>
@@ -604,21 +609,16 @@ public static class ImportCommand
             if (reportCloseFailure != null)
                 cleanup = " Report output is incomplete." + cleanup;
 
-            if (failure is SchemaAttributeException invalidSchema)
-                return SchemaAttributeRefusal.Report(invalidSchema, outputFormat, debug);
-            if (failure is ImportRefusedException refused)
-                return SchemaAttributeRefusal.Report(refused, outputFormat);
+            // The importer returns or reports its counts for every failure after it started to write, so without them
+            // nothing was written.
+            if (failure is not OperationCanceledException && !importReturned && !reports.HasOutcome)
+                return SchemaAttributeRefusal.Report(failure, outputFormat, debug, NothingWritten + cleanup);
 
             if (failure is OperationCanceledException)
             {
                 ReportCancellation(progressReporter, errorReport != null, cleanup,
                     reports.Result == null ? "" : reports.DescribeOutcome(cancelled: true),
                     byUser: cancellationToken.IsCancellationRequested);
-            }
-            else if (failure is SchemaMismatchException && outputFormat != OutputFormat.Json)
-            {
-                Console.Error.WriteLine();
-                Console.Error.WriteLine(failure.Message + cleanup);
             }
             else
             {

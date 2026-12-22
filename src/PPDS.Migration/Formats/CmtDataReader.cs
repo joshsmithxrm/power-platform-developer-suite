@@ -113,7 +113,7 @@ namespace PPDS.Migration.Formats
         private async Task<MigrationSchema> ReadArchiveSchemaAsync(ZipArchive archive, CancellationToken cancellationToken)
         {
             var schemaEntry = archive.GetEntry("data_schema.xml") ?? archive.GetEntry("schema.xml")
-                ?? throw new InvalidOperationException("Data archive does not contain a schema file (data_schema.xml or schema.xml)");
+                ?? throw new InvalidDataException("Data archive does not contain a schema file (data_schema.xml or schema.xml)");
 
             using var schemaStream = schemaEntry.Open();
             using var memoryStream = new MemoryStream();
@@ -152,7 +152,7 @@ namespace PPDS.Migration.Formats
             var schema = await ReadArchiveSchemaAsync(archive, cancellationToken).ConfigureAwait(false);
 
             // Read data from archive
-            var dataEntry = archive.GetEntry("data.xml") ?? throw new InvalidOperationException("Data archive does not contain data.xml");
+            var dataEntry = archive.GetEntry("data.xml") ?? throw new InvalidDataException("Data archive does not contain data.xml");
 
             using var dataStream = dataEntry.Open();
             using var dataMemoryStream = new MemoryStream();
@@ -196,10 +196,10 @@ namespace PPDS.Migration.Formats
             await Task.CompletedTask;
 #endif
 
-            var root = doc.Root ?? throw new InvalidOperationException("Data XML has no root element");
+            var root = doc.Root ?? throw new InvalidDataException("Data XML has no root element");
             var entitiesElement = root.Name.LocalName.Equals("entities", StringComparison.OrdinalIgnoreCase)
                 ? root
-                : root.Element("entities") ?? throw new InvalidOperationException("Data XML has no <entities> element");
+                : root.Element("entities") ?? throw new InvalidDataException("Data XML has no <entities> element");
 
             var entityResult = new Dictionary<string, IReadOnlyList<Entity>>(StringComparer.OrdinalIgnoreCase);
             var relationshipResult = new Dictionary<string, IReadOnlyList<ManyToManyRelationshipData>>(StringComparer.OrdinalIgnoreCase);
