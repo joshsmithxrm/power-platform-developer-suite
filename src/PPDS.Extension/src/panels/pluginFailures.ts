@@ -21,9 +21,13 @@ const GUID_PATTERN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 
 /** The daemon's structured code for a refusal, when it sent one. */
 function errorCode(error: unknown): string | undefined {
+    return errorDatum(error, 'code');
+}
+
+function errorDatum(error: unknown, key: 'code' | 'target'): string | undefined {
     const data: unknown = typeof error === 'object' && error !== null ? (error as { data?: unknown }).data : undefined;
-    const code = typeof data === 'object' && data !== null ? (data as { code?: unknown }).code : undefined;
-    return typeof code === 'string' ? code : undefined;
+    const value = typeof data === 'object' && data !== null ? (data as Record<string, unknown>)[key] : undefined;
+    return typeof value === 'string' ? value : undefined;
 }
 
 /**
@@ -48,6 +52,10 @@ export function unregisterFailure(nodeType: string, error: unknown, packageName:
     const code = errorCode(error);
     const hasChildren = HAS_CHILDREN_REASONS[nodeType];
     if (code !== undefined && hasChildren !== undefined && HAS_CHILDREN_CODES.has(code)) return hasChildren;
+    if (code === 'Plugin.HasHiddenSteps') {
+        return `a hidden step is in the way: ${errorDatum(error, 'target') ?? 'its name is not known'}. `
+            + 'Dataverse makes such a step for each custom API. Unregister that custom API first.';
+    }
     if (code !== undefined && NOT_FOUND_CODES.has(code)) return 'it no longer exists in this environment. Refresh the tree.';
     if (code === 'Operation.NotSupported' && nodeType === 'assembly') {
         const pkg = packageName ? `plug-in package "${packageName}"` : 'a plug-in package';

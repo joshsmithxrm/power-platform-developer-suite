@@ -466,6 +466,9 @@ public static class ErrorCodes
         /// <summary>Entity has child components that must be removed first.</summary>
         public const string HasChildren = "Plugin.HasChildren";
 
+        /// <summary>A hidden step, usually the one Dataverse makes for a Custom API, is in the way of an unregister. --force does not help.</summary>
+        public const string HasHiddenSteps = "Plugin.HasHiddenSteps";
+
         /// <summary>Specified user for impersonation was not found.</summary>
         public const string UserNotFound = "Plugin.UserNotFound";
 

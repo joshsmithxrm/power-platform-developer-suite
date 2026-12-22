@@ -268,6 +268,20 @@ describe('plugin tree context-menu commands', () => {
         expect(JSON.stringify(posted())).not.toContain('--force');
     });
 
+    it.each([['package', PKG_ID], ['assembly', ASM_ID], ['type', STEP_ID]])('names the custom API whose hidden step is in the way of a %s', async (nodeType, nodeId) => {
+        const error = Object.assign(new Error(`Hidden steps are in the way (${STEP_ID}). Remove it with 'ppds custom-apis unregister'.`), {
+            data: { code: 'Plugin.HasHiddenSteps', target: '"CustomApi \'new_Echo\' implementation" of Contoso.Api' },
+        });
+        const panel = openPanel(fakeDaemon({ pluginsUnregister: vi.fn().mockRejectedValue(error) }));
+        confirmWith('Unregister');
+
+        await run('ppds.pluginTreeUnregister', panel, { nodeId, nodeType, nodeName: 'S' });
+
+        expect(posted().find((m: any) => m.command === 'actionError').message).toContain(
+            '"S": a hidden step is in the way: "CustomApi \'new_Echo\' implementation" of Contoso.Api. Dataverse makes such a step for each custom API. Unregister that custom API first.');
+        expect(posted().filter((m: any) => m.command === 'nodeRemoved')).toEqual([]);
+    });
+
     it.each([
         ['assembly', ASM_ID, 'Plugin.NotFound', `Assembly with ID ${ASM_ID} not found.`],
         ['serviceEndpoint', `serviceendpoint:${SE_ID}`, 'ServiceEndpoint.NotFound', `Service endpoint with ID '${SE_ID}' was not found.`],

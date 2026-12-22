@@ -2491,6 +2491,7 @@ public class PluginRegistrationServiceTests
     [InlineData("Assembly", true)]
     [InlineData("Type", false)]
     [InlineData("Type", true)]
+    [InlineData("Package", false)]
     [InlineData("Package", true)]
     public async Task Unregister_DeletesNothing_WhenAStepIsHidden(string target, bool force)
     {
@@ -2535,6 +2536,8 @@ public class PluginRegistrationServiceTests
         });
 
         Assert.Equal(target, error.EntityType);
+        Assert.Equal(ErrorCodes.Plugin.HasHiddenSteps, error.ErrorCode);
+        Assert.Equal("\"CustomApi 'new_Echo' implementation\" of Contoso.Api", error.HiddenSteps);
         Assert.Contains("CustomApi 'new_Echo' implementation", error.Message);
         Assert.Contains("Contoso.Api", error.Message);
         _mockPooledClient.Verify(s => s.DeleteAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);

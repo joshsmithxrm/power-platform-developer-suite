@@ -143,7 +143,7 @@ public static class UnregisterCommand
             return ex.ErrorCode switch
             {
                 ErrorCodes.Plugin.NotFound => ExitCodes.NotFoundError,
-                ErrorCodes.Plugin.HasChildren => ExitCodes.PreconditionFailed,
+                ErrorCodes.Plugin.HasChildren or ErrorCodes.Plugin.HasHiddenSteps => ExitCodes.PreconditionFailed,
                 _ => ExitCodes.Failure
             };
         }
