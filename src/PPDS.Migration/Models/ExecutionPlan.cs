@@ -80,7 +80,7 @@ namespace PPDS.Migration.Models
     }
 
     /// <summary>
-    /// Represents a field that must be deferred during initial import.
+    /// Represents a lookup column whose values may have to wait until all records are written.
     /// </summary>
     public class DeferredField
     {
