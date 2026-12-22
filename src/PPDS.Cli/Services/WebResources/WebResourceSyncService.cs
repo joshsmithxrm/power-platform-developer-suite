@@ -530,10 +530,10 @@ public class WebResourceSyncService : IWebResourceSyncService
         // Phase 2: server modifiedOn check (parallel, R2). Per-item failures are recorded so a
         // single transient error does not abort the whole push (D4 — wrap, don't propagate raw).
         progress?.ReportStatus($"Checking {candidates.Count} resource(s) for server conflicts...");
+        var versions = new Dictionary<string, WebResourceVersion?>(StringComparer.OrdinalIgnoreCase);
         if (!options.OverwriteConflicts && candidates.Count > 0)
         {
             using var conflictSemaphore = new SemaphoreSlim(DefaultUploadParallelism);
-            var serverModifiedOnByName = new Dictionary<string, DateTime?>(StringComparer.OrdinalIgnoreCase);
             var fetchErrored = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var fetchLock = new object();
 
@@ -543,9 +543,11 @@ public class WebResourceSyncService : IWebResourceSyncService
                 try
                 {
                     var serverModified = await _webResourceService.GetModifiedOnAsync(item.Tracked.Id, cancellationToken);
+                    if (serverModified is not null && string.IsNullOrWhiteSpace(serverModified.RowVersion))
+                        throw new InvalidOperationException("The web resource has no row version. Nothing was written.");
                     lock (fetchLock)
                     {
-                        serverModifiedOnByName[item.Name] = serverModified;
+                        versions[item.Name] = serverModified;
                     }
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
@@ -570,8 +572,8 @@ public class WebResourceSyncService : IWebResourceSyncService
 
             foreach (var item in candidates)
             {
-                if (serverModifiedOnByName.TryGetValue(item.Name, out var serverModified)
-                    && !ModifiedOnEqual(serverModified, item.Tracked.ModifiedOn))
+                var serverModified = versions[item.Name]?.ModifiedOn;
+                if (serverModified is null || !ModifiedOnEqual(serverModified, item.Tracked.ModifiedOn))
                 {
                     conflicts.Add(new ConflictResource(item.Name, item.Tracked.ModifiedOn, serverModified));
                 }
@@ -647,13 +649,25 @@ public class WebResourceSyncService : IWebResourceSyncService
                     await uploadSemaphore.WaitAsync(cancellationToken);
                     try
                     {
-                        await _webResourceService.UpdateContentAsync(item.Tracked.Id, item.Local.Content, cancellationToken);
+                        await _webResourceService.UpdateContentAsync(item.Tracked.Id, item.Local.Content, cancellationToken, options.OverwriteConflicts ? null : versions[item.Name]!.RowVersion);
                         lock (uploadLock)
                         {
                             pushed.Add(new PushedResource(item.Name, item.Tracked.LocalPath));
                             uploaded.Add(item);
                             var done = Interlocked.Increment(ref uploadCompleted);
                             progress?.ReportProgress(done, candidates.Count, item.Name);
+                        }
+                    }
+                    catch (PpdsException ex) when (ex.ErrorCode == ErrorCodes.WebResource.Conflict)
+                    {
+                        lock (uploadLock)
+                        {
+                            conflicts.Add(new ConflictResource(item.Name, item.Tracked.ModifiedOn, null, ChangedDuringUpload: true));
+                            if (record)
+                            {
+                                current[item.Name] = item.Tracked;
+                                trackingChanged = true;
+                            }
                         }
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
@@ -767,7 +781,7 @@ public class WebResourceSyncService : IWebResourceSyncService
         progress?.ReportComplete($"Pushed {pushed.Count} resource(s) ({skipped.Count} skipped, {errors.Count} errors)");
         return new PushResult(
             Pushed: pushed,
-            Conflicts: [],
+            Conflicts: conflicts,
             Skipped: skipped,
             Errors: errors,
             DryRun: false,
@@ -871,7 +885,7 @@ public class WebResourceSyncService : IWebResourceSyncService
             tracking with { Resources = new Dictionary<string, TrackedResource>(resources, StringComparer.OrdinalIgnoreCase) },
             cancellationToken);
 
-    /// <summary>SHA256 of the UTF-8 encoding of a text, as sent by <see cref="IWebResourceService.UpdateContentAsync(Guid, string, CancellationToken)"/>.</summary>
+    /// <summary>SHA256 of the UTF-8 encoding of a text, as sent by <see cref="IWebResourceService.UpdateContentAsync(Guid, string, CancellationToken, string?)"/>.</summary>
     private static string ContentHash(string text) => WebResourceTrackingFile.ComputeHash(Encoding.UTF8.GetBytes(text));
 
     private static bool HashEqual(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
