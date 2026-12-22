@@ -324,9 +324,9 @@ jobs:
       - name: Install pytest + pyyaml
         run: pip install pytest pyyaml
 
-      - name: Run inspector and PATHEXT tests
+      - name: Run the release assembly inspector tests
         shell: pwsh
-        run: python -m pytest tests/ci/test_inspect_release_assemblies.py "tests/ci/test_hosted_signing_compatibility.py::test_pwsh_needs_pathext_to_launch_a_native_tool_under_the_driver_environment" "tests/ci/test_plugin_signing.py::test_signer_process_preserves_common_data_without_inheriting_secrets" -q
+        run: python -m pytest tests/ci/test_inspect_release_assemblies.py -q
 
   extension-node22:
     needs: resolve

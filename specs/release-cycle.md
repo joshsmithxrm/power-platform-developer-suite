@@ -2,7 +2,7 @@
 
 **Status:** Draft
 **Last Updated:** 2026-12-14
-**Code:** [docs/runbooks/release.md](../docs/runbooks/release.md), [.github/workflows/](../.github/workflows/), [scripts/ci/](../scripts/ci/), [tests/ci/](../tests/ci/), [tests/compatibility/](../tests/compatibility/), [tests/test_release_runbook_content.py](../tests/test_release_runbook_content.py), [tests/ci/test_extension_publish_workflow.py](../tests/ci/test_extension_publish_workflow.py)
+**Code:** [docs/runbooks/release.md](../docs/runbooks/release.md), [.github/workflows/](../.github/workflows/), [scripts/ci/](../scripts/ci/), [tests/ci/](../tests/ci/), [tests/test_release_runbook_content.py](../tests/test_release_runbook_content.py), [tests/ci/test_extension_publish_workflow.py](../tests/ci/test_extension_publish_workflow.py)
 **Surfaces:** All
 
 ---
@@ -334,89 +334,6 @@ lookup failures stop for review; there is no automated rollback or repair.
 | One public target, checksum, or version differs | Fail immediately and preserve every published artifact for investigation |
 
 ---
-
-## Isolated Plugins signing
-
-**Retired.** PPDS.Plugins is signed during the build with its committed key and takes the same publishing
-route as every other package ([Strong-Name Keys](../docs/RELEASE.md#strong-name-keys)). The rest of this
-section describes scripts that no publishing workflow uses. The manual `plugin-signing-compatibility.yml`
-workflow still runs them, but a full run now always refuses because the source contains a `.snk` file. All of it is
-kept until a follow-up pull request deletes it.
-
-Plugins release preparation builds and packs `net462` with the repository public
-key and delay signing. The build job has no private key. A fresh signer job admits
-the exact source/run/attempt-bound package before its one secret-bearing step;
-that step uses only the pinned Microsoft Strong Name tool. A separate keyless
-job verifies the signature and signature-only assembly change, reconstructs the
-package with every other member unchanged, and creates the upload handoff.
-Non-Plugins packages retain their existing producer and publishing path.
-
-The initial production policy is `UNSELECTED`. It blocks before secret exposure.
-Choosing producer assurance, recording an accepted hosted signer binary and real
-signing compatibility, and authorizing activation are separate release gates.
-Offline fixture/process-mock tests do not prove real signing compatibility.
-
-| AC | Criterion | Test | Status |
-|---|---|---|---|
-| AC-60 | Unselected policy or absent compatibility/tool identity refuses before a signing secret can be selected; build has no private-key reference | `tests/ci/test_plugin_signing.py::test_policy_defaults_fail_closed` | retired |
-| AC-61 | Plugins use keyless delay-sign build/pack, a minimal fresh signer, independent keyless verification, and no fallback to unsigned output; other packages preserve their route | none: the route was removed from `publish-nuget.yml` | retired |
-| AC-62 | Source/run/attempt/job/artifact hashes and chronology bind the complete Plugins chain; publisher accepts only independently verified output | `tests/ci/test_plugin_signing.py::test_chain_rejects_wrong_binding`, `test_chain_requires_chronology` | PASS (offline fixtures/source contracts only) |
-| AC-63 | Repack changes only the exact net462 Plugins DLL; all other member bytes and the symbol package remain unchanged; unsafe/ambiguous archives and signature-tool failures refuse | `tests/ci/test_plugin_signing.py::test_repackage_preserves_other_members`, `test_repackage_rejects_tampering`, `test_tool_failure_refuses` | PASS (offline fixtures/source contracts only) |
-| AC-64 | A real representative delay-signed Plugins DLL is signed with the approved pinned tool, passes forced signature verification and signature-only comparison, and survives full package verification | Explicit `tests/compatibility/plugin_signing_compatibility.py` experiment, COMPAT-01 through COMPAT-06 below; real Windows receipt required | pending (source preparation is not real signing evidence) |
-
-### Candidate signing compatibility experiment (AC-64)
-
-The opt-in driver has separate `prepare`, `sign` and `verify` stages and is not
-part of ordinary test discovery. Default invocation refuses before reading
-experiment inputs or starting tools. Every stage requires `--execute-candidate`;
-`sign` additionally requires a separately authorized disposable-key input and an
-owner approval reference. Flags and references record the operator's choice;
-they do not grant authorization. There is no combined stage or key generator.
-
-The public plan binds the source commit/tree, candidate version, distinct test
-public-key identity and accepted absolute tool paths/hashes/versions. `prepare`
-builds the actual Plugins project with a recorded public-input overlay in an
-owned copy without `.git`, with no private-key argument. MinVer's own target
-derives every version property by the production rule from
-`MinVerVersionOverride` (in place of a tag), and `prepare` and `verify` check
-the built DLL's assembly, file and product versions against that rule; MinVer's
-tag discovery itself is not exercised. `sign` receives only the prepared
-public handoff and later-authorized disposable key, invokes the pinned strong-
-name tool, and removes its owned key copy on success or failure. `verify` has no
-key argument and independently checks actual signed bytes. No stage changes
-production policy, invokes the release entrypoint, invents GitHub receipts,
-creates tags or publishes. Local stages are not proof of fresh-host isolation.
-
-| Case | Actual evidence required for PASS |
-|---|---|
-| COMPAT-01 | Actual Release/net462 delay-signed assembly has the expected source/version/full public key, one IL-only module and zero signature reservation; real forced verification rejects it. |
-| COMPAT-02 | Real pinned `sn -R`, `sn -vf` and `sn -D` succeed; source/version/identity/full public key/MVID/framework and PDB/debug identity remain bound. |
-| COMPAT-03 | The actual `PublicSign=true` control is rejected by the delay-sign input check before signing. |
-| COMPAT-04 | A recorded signature-region corruption fails actual forced verification. |
-| COMPAT-05 | A recorded valid non-signature IL/metadata change fails actual signature-only comparison; malformed-file failure alone is insufficient. |
-| COMPAT-06 | Repack changes only `lib/net462/PPDS.Plugins.dll`; every other uncompressed member and the complete symbol package remain unchanged; the extracted signed DLL passes real verification and existing local NuGet package rules. |
-
-The receipt records each case separately, exact source/tool/public-input/package
-bindings, actual process outcomes and key-copy cleanup. For build dependencies
-the binding is: restore used only the owned package folder and no fallback
-folder; each package's recorded source is the repository's single NuGet source;
-its file hash equals NuGet's `.nupkg.sha512`; its content hash equals
-`.nupkg.metadata` and the hash that a successful `dotnet nuget verify --all`
-reports while validating a repository signature whose signer names nuget.org's
-service index (the certificate is recorded but not pinned); and direct
-references equal their central pins. The reference assemblies used are recorded
-as either the restored package or an installed 4.6.2 targeting pack (directory
-and `mscorlib.dll`/`System.dll` hashes). No reviewer-expected hash (lock file)
-is compared, and extracted package files are not re-hashed. Missing, mocked, skipped
-or failed cryptographic operations cannot produce a compatibility PASS. The
-fixed SDK tool used by the existing metadata inspector must match the accepted
-signer identity. Production lifecycle, key custody, producer trust and release
-authorization are outside this candidate experiment's claim.
-
-`tests/ci/test_plugin_signing_compatibility.py` exercises default refusal, stage
-and receipt binding, process failure, cleanup and byte/package controls with
-synthetic fixtures and process doubles. These tests qualify driver source only;
-AC-64 remains pending until the separately authorized real experiment passes.
 
 ## Design Decisions
 

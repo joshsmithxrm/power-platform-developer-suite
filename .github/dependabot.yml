@@ -95,17 +95,3 @@ updates:
       - "javascript"
     commit-message:
       prefix: "deps(website)"
-
-  # Hosted signing artifact helper (npm)
-  - package-ecosystem: "npm"
-    directory: "/scripts/ci/hosted-signing-artifacts"
-    target-branch: "develop"
-    schedule:
-      interval: "weekly"
-      day: "monday"
-    open-pull-requests-limit: 5
-    labels:
-      - "dependencies"
-      - "javascript"
-    commit-message:
-      prefix: "deps(signing)"
