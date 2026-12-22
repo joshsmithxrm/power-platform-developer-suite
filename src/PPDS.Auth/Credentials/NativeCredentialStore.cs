@@ -57,11 +57,11 @@ public sealed class NativeCredentialStore : ISecureCredentialStore, IDisposable
     /// Creates a new native credential store using the default settings.
     /// </summary>
     /// <param name="allowCleartextFallback">
-    /// On Linux, opts the caller in to plaintext file storage when libsecret is unavailable.
-    /// Plaintext activation is double-gated: it requires BOTH this flag set to <c>true</c>
-    /// AND the <c>GCM_CREDENTIAL_STORE=plaintext</c> environment variable, preventing
-    /// accidental activation. Has no effect on Windows or macOS, where secure storage is
-    /// always available. This is intended for CI/CD environments without a keyring.
+    /// On Linux, <c>true</c> stores secrets in a plaintext file instead of libsecret. This flag
+    /// alone is enough: the constructor sets <c>GCM_CREDENTIAL_STORE=plaintext</c> for the
+    /// process itself. Plaintext is never chosen because libsecret is missing. Has no effect
+    /// on Windows or macOS, where secure storage is always available. This is intended for
+    /// CI/CD environments without a keyring.
     /// </param>
     public NativeCredentialStore(bool allowCleartextFallback = false)
         : this(allowCleartextFallback, null)
@@ -72,7 +72,7 @@ public sealed class NativeCredentialStore : ISecureCredentialStore, IDisposable
     /// Creates a new native credential store with an optional custom credential store.
     /// </summary>
     /// <param name="allowCleartextFallback">
-    /// On Linux, if true and libsecret is unavailable, uses plaintext file storage.
+    /// On Linux, if true, uses plaintext file storage instead of libsecret.
     /// </param>
     /// <param name="store">
     /// Optional credential store for testing. If null, creates appropriate OS-native store.

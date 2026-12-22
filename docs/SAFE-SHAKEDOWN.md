@@ -99,11 +99,11 @@ Use [surface verification](runbooks/verification.md) to compare affected
 commands, screens, panels and tools with their specifications. Check
 successful reads and safe errors, navigation, sorting, filtering, counts
 and parity. Check registrations, reachability, logging, pool use and
-shared Application Services against [the constitution](../specs/CONSTITUTION.md).
+shared Application Services against [the rules in AGENTS.md](../AGENTS.md#rules-the-code-will-not-tell-you).
 PPDS refuses every CLI command that writes to Dataverse, and the same
 writes when they come through the daemon, the extension or the MCP server.
-See [what the check does not cover](#what-the-check-does-not-cover) and the
-[guard spec](../specs/shakedown-guard.md) before relying on any path.
+See [what the check does not cover](#what-the-check-does-not-cover) before
+relying on any path.
 
 - Keep the exercise read-only. No GitHub writes, Dataverse mutations,
   publication or real deployment while armed. Plugin deployment checks
@@ -168,4 +168,3 @@ after ending the exercise. Do not remove another run's protection.
 
 - [Operating rules](MERGE-POLICY.md).
 - [Verification guide](runbooks/verification.md).
-- [Guard spec](../specs/shakedown-guard.md).

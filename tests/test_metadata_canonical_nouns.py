@@ -17,7 +17,6 @@ REPO_ROOT = Path(__file__).parent.parent
 SCAN_DIRS = [
     REPO_ROOT / "src" / "PPDS.Extension" / "tools",
     REPO_ROOT / "CONTRIBUTING.md",
-    REPO_ROOT / "specs" / "spec-governance.md",
     REPO_ROOT / "scripts",
     REPO_ROOT / "docs",
     REPO_ROOT / "tests",
@@ -87,7 +86,7 @@ def test_no_legacy_noun_commands():
     files = set(collect_files())
     for example in ("docs/runbooks/verification.md", "docs/SAFE-SHAKEDOWN.md",
                     "src/PPDS.Extension/tools/panel-browser.mjs",
-                    "CONTRIBUTING.md", "specs/spec-governance.md", "scripts/generate-spec-readme.py"):
+                    "CONTRIBUTING.md"):
         assert REPO_ROOT / example in files, f"Missing scan input: {example}"
 
     for file_path in sorted(files):

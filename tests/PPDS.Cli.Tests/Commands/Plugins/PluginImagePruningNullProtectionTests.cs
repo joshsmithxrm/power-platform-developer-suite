@@ -26,7 +26,7 @@ public sealed class PluginImagePruningNullProtectionTests(ITestOutputHelper outp
     public static IEnumerable<object[]> FreshCases => Fields.SelectMany(f => new[] { "first-recheck", "final-recheck" }
         .Select(phase => new object[] { f.Kind, f.Field, phase }));
 
-    [Theory, MemberData(nameof(ReaderCases)), Trait("AC", "AC-108")]
+    [Theory, MemberData(nameof(ReaderCases))]
     public async Task ActualReader_TracksProtectionAvailabilityAndTypedValue(string kind, string field, string state)
     {
         using var f = new Fixture(kind, field, state);
@@ -47,7 +47,7 @@ public sealed class PluginImagePruningNullProtectionTests(ITestOutputHelper outp
         }
     }
 
-    [Theory, MemberData(nameof(InitialCases)), Trait("AC", "AC-108")]
+    [Theory, MemberData(nameof(InitialCases))]
     public async Task Plan_RejectsUnavailableActualProtectionBeforeAnyDelete(string kind, string field, string state)
     {
         using var f = new Fixture(kind, field, state); var scope = new Scope(f);
@@ -56,7 +56,7 @@ public sealed class PluginImagePruningNullProtectionTests(ITestOutputHelper outp
         Assert.Equal(1, f.Reads); Assert.Equal(0, scope.Deletes); AssertIncomplete(error);
     }
 
-    [Theory, MemberData(nameof(FreshCases)), Trait("AC", "AC-108")]
+    [Theory, MemberData(nameof(FreshCases))]
     public async Task Apply_RejectsNewNullProtectionAtActualFreshRead(string kind, string field, string phase)
     {
         using var f = new Fixture(kind, field, "safe"); var scope = new Scope(f);

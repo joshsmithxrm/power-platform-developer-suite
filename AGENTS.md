@@ -22,21 +22,24 @@ Most `Category=Integration` tests need a live environment and skip without crede
 
 ## Rules the code will not tell you
 
-These are the rules people break most. Part 1 of the [architecture principles](specs/CONSTITUTION.md) applies to all code.
+These rules apply to all code. A change that breaks one is a defect, not a matter of style.
 
 - Put business logic and persistent state in an Application Service, never in a CLI command, RPC handler, MCP tool or extension panel. Every surface must share one code path.
 - Do not read or write files from command handlers or tools. Call a service.
 - Never construct `ServiceClient`. Use `IDataverseConnectionPool`: get a pooled client inside each parallel branch and dispose it there. One client held across parallel or repeated awaited calls serialises the work.
 - In loops, use the bulk APIs (`CreateMultiple`, `UpdateMultiple`) on supported tables, and count with a FetchXML aggregate instead of retrieving records.
 - CLI stdout carries only data. Status, progress and diagnostics go to stderr.
+- Never hide, cut off or filter data silently. Show "X of Y" with the reason, offer a way to see the rest, and return the total from the service so that every surface can say it. Left-out secrets are counted but stay hidden.
+- A running session keeps its own profile and environment. The saved active profile is only the default for new sessions, and an MCP session changes environment only within its `--allowed-env` list.
 - Services throw `PpdsException` with a code from `ErrorCodes`, never a raw exception. Keep GUIDs, stack traces and secrets out of `UserMessage`.
 - Never log a secret (client secret, password, certificate password, token). Redact secrets before logging or tracing.
 - Accept `IProgressReporter` for anything likely to take more than a second. Services never write to the console.
 - Pass the `CancellationToken` through every async call, and never block on async code (`.Result`, `.GetAwaiter().GetResult()`).
 - Dispose what you create: every `IDisposable`, subscription, event handler and timer.
+- Start a process without a shell. Use `shell: true` only with a comment that says why it is needed.
 - Never hand-edit `src/PPDS.Dataverse/Generated/`. `scripts/Generate-EarlyBoundModels.ps1` regenerates it by reading a live environment, so leave that to maintainers.
 - Never replace `src/PPDS.Plugins/PPDS.Plugins.snk`. It is public on purpose, and a new key breaks every assembly built against PPDS.Plugins.
-- In the extension, call the daemon through `daemonClient.ts` with the panel's `environmentUrl` and `profileName`, and escape untrusted HTML with `escapeHtml` and `escapeAttr`.
+- In the extension, call the daemon through `daemonClient.ts` with the panel's `environmentUrl` and `profileName`, and never put untrusted data into `innerHTML`: use `textContent`, or `escapeHtml` and `escapeAttr`. Name a panel with a plural noun if it lists things (Solutions, Plugin Traces) and with a tool name if it does more (Data Explorer, Metadata Browser).
 
 Most of these have a Roslyn analyzer in `src/PPDS.Analyzers` (PPDS001 to PPDS013). The analyzers run only on PPDS.Cli and PPDS.Mcp, and at suggestion severity, so the build will not stop you.
 PPDS015 and PPDS016 (CLI and MCP descriptions) do fail the build, and so does public API without XML documentation in PPDS.Dataverse, PPDS.Migration, PPDS.Auth and PPDS.Plugins.
@@ -57,6 +60,7 @@ PPDS015 and PPDS016 (CLI and MCP descriptions) do fail the build, and so does pu
 ## Further reading
 
 - [Contributing](CONTRIBUTING.md): setup, writing tests, errors and exit codes, pull requests
+- [Design notes](docs/design): why pooling, sign-in, data migration, metadata changes and the daemon protocol work the way they do
 - [Extension development](src/PPDS.Extension/DEVELOPMENT.md)
 - [Brand assets and product language](docs/BRAND.md)
 - [Operating rules](docs/MERGE-POLICY.md)

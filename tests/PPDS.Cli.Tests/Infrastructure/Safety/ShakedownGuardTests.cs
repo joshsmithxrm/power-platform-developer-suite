@@ -14,8 +14,8 @@ using Xunit;
 namespace PPDS.Cli.Tests.Infrastructure.Safety;
 
 /// <summary>
-/// AC-02 through AC-13 for <see cref="ShakedownGuard"/>. See the spec at
-/// <c>specs/shakedown-guard.md</c> for the rationale behind each case.
+/// Tests for <see cref="ShakedownGuard"/>. <c>docs/SAFE-SHAKEDOWN.md</c> says how the
+/// guard is used and what it does not cover.
 /// </summary>
 /// <remarks>
 /// Tagged with <see cref="CurrentDirectoryMutatingCollection"/> because

@@ -21,8 +21,8 @@ namespace PPDS.Cli.Tests.Services.Metadata.Authoring;
 /// Every label the authoring service writes is written in the organisation's base language (here 1036, as in the
 /// French-base organisation observed live, where 1033 labels were silently ignored, written over the base label or rejected), and
 /// every label write is confirmed by an as-if-published read-back: a label Dataverse did not store, or a read-back that
-/// fails, is WRITE_NOT_CONFIRMED and publication is not attempted (specs/metadata-authoring.md "Label languages",
-/// AC-142, AC-145, AC-147, AC-148).
+/// fails, is WRITE_NOT_CONFIRMED and publication is not attempted (docs/design/metadata-changes.md,
+/// "Check what was stored").
 /// </summary>
 [Trait("Category", "Unit")]
 public sealed class BaseLanguageLabelWriteTests
@@ -50,7 +50,6 @@ public sealed class BaseLanguageLabelWriteTests
 
     [Theory]
     [MemberData(nameof(Paths))]
-    [Trait("AC", "AC-142")]
     public async Task EveryLabel_IsWrittenInTheBaseLanguageOnly(string path)
     {
         var world = new World(French);
@@ -65,7 +64,6 @@ public sealed class BaseLanguageLabelWriteTests
 
     [Theory]
     [MemberData(nameof(Paths))]
-    [Trait("AC", "AC-148")]
     public async Task EveryLabelWrite_IsReadBackOnce_AsIfPublished(string path)
     {
         var world = new World(French);
@@ -77,7 +75,6 @@ public sealed class BaseLanguageLabelWriteTests
 
     [Theory]
     [MemberData(nameof(Paths))]
-    [Trait("AC", "AC-148")]
     public async Task ALabelDataverseDidNotStore_IsWriteNotConfirmed(string path)
     {
         var world = new World(French) { IgnoreWrites = true };
@@ -98,7 +95,6 @@ public sealed class BaseLanguageLabelWriteTests
     [InlineData("create-choice-column", "option 100000000 label: requested 'Un'", "option 100000001 label: requested 'Deux'")]
     [InlineData("create-boolean-column", "true label: requested 'Oui'", "false label: requested 'Non'")]
     [InlineData("create-choice", "option 100000000 label: requested 'Un'", "option 100000001 label: requested 'Deux'")]
-    [Trait("AC", "AC-148")]
     public async Task ACreateWhoseOptionLabelsWereNotStored_IsWriteNotConfirmed_NamingEachOption(string path, string first, string second)
     {
         // The column or choice's own labels are stored; only the option labels the create carried are not.
@@ -114,7 +110,6 @@ public sealed class BaseLanguageLabelWriteTests
 
     [Theory]
     [MemberData(nameof(PublishingPaths))]
-    [Trait("AC", "AC-148")]
     public async Task ALabelDataverseDidNotStore_WithPublish_SaysPublicationWasNotAttempted(string path)
     {
         var world = new World(French) { IgnoreWrites = true, Publish = true };
@@ -126,7 +121,6 @@ public sealed class BaseLanguageLabelWriteTests
 
     [Theory]
     [MemberData(nameof(PublishingPaths))]
-    [Trait("AC", "AC-148")]
     public async Task AConfirmedWrite_WithPublish_PublishesAfterTheReadBack(string path)
     {
         var world = new World(French) { Publish = true };
@@ -148,7 +142,6 @@ public sealed class BaseLanguageLabelWriteTests
 
     [Theory]
     [MemberData(nameof(ReadBackFailures))]
-    [Trait("AC", "AC-148")]
     public async Task AFailedReadBack_IsWriteNotConfirmed_AndKeepsTheCause(string path, string failure)
     {
         Exception cause = failure switch
@@ -182,8 +175,6 @@ public sealed class BaseLanguageLabelWriteTests
     [InlineData("add-column-option")]
     [InlineData("update-column-option")]
     [InlineData("update-state-value")]
-    [Trait("AC", "AC-127")]
-    [Trait("AC", "AC-148")]
     public async Task ACancellationAfterAnOptionWriteIsAcknowledged_IsWriteNotConfirmed(string path)
     {
         // The option write is committed when the SDK acknowledges it: a cancellation from there on is "written, not
@@ -209,7 +200,6 @@ public sealed class BaseLanguageLabelWriteTests
 
     [Theory]
     [MemberData(nameof(ConfirmationLeases))]
-    [Trait("AC", "AC-148")]
     public async Task CancellationAcquiringTheConfirmationLease_SendsNoRead(string path, bool leaseReturned)
     {
         var world = new World(French)
@@ -233,7 +223,6 @@ public sealed class BaseLanguageLabelWriteTests
 
     [Theory]
     [MemberData(nameof(Paths))]
-    [Trait("AC", "AC-148")]
     public async Task ACancellationBetweenTheWriteAndTheReadBack_SaysTheConfirmationDidNotRun(string path)
     {
         // #1761 case 2: the write was acknowledged and the caller cancelled before the read-back started. The outcome is
@@ -251,7 +240,6 @@ public sealed class BaseLanguageLabelWriteTests
 
     [Theory]
     [MemberData(nameof(PublishingPaths))]
-    [Trait("AC", "AC-148")]
     public async Task CancellationWhenThePublishLeaseArrives_SendsNoPublish(string path)
     {
         // Table creation also confirms the primary name column.
@@ -271,7 +259,6 @@ public sealed class BaseLanguageLabelWriteTests
 
     [Theory]
     [MemberData(nameof(PublishingPaths))]
-    [Trait("AC", "AC-148")]
     public async Task ACancelledPublishAfterAConfirmedWrite_IsPublishNotCompleted_NotAPlainCancellation(string path)
     {
         // #1761 case 1: the write was committed and its labels confirmed; the caller cancelled while the publish request
@@ -290,7 +277,6 @@ public sealed class BaseLanguageLabelWriteTests
     }
 
     [Fact]
-    [Trait("AC", "AC-148")]
     public async Task AFailedReadBackOfACreatedGlobalChoice_KeepsItsIdOutOfTheUserMessage()
     {
         // AGENTS.md: no GUID in UserMessage. The read-back is by the returned id, but the message names the choice only.
@@ -307,7 +293,6 @@ public sealed class BaseLanguageLabelWriteTests
     }
 
     [Fact]
-    [Trait("AC", "AC-148")]
     public async Task ACreatedGlobalChoiceWithNoReturnedId_IsReadBackUnderItsStoredName()
     {
         // #1761 case 3: if the create returned no id, the read-back by name resolves the stored (lower-case) name the
@@ -332,7 +317,6 @@ public sealed class BaseLanguageLabelWriteTests
     [InlineData("update-option")]
     [InlineData("update-state-value")]
     [InlineData("create-key")]
-    [Trait("AC", "AC-148")]
     public async Task AReadBackThatNeedsASignIn_KeepsTheReauthenticationSignal(string path)
     {
         var world = new World(French) { ReadBackFailure = new PPDS.Dataverse.Resilience.DataverseAuthenticationException("synthetic", requiresReauthentication: true) };
@@ -352,7 +336,6 @@ public sealed class BaseLanguageLabelWriteTests
 
     [Theory]
     [MemberData(nameof(EmptyReadBacks))]
-    [Trait("AC", "AC-148")]
     public async Task AReadBackThatReturnsNoMetadata_IsWriteNotConfirmed(string path, string shape)
     {
         var world = new World(French) { EmptyReadBack = shape, Publish = Publishing.Contains(path) };
@@ -373,7 +356,6 @@ public sealed class BaseLanguageLabelWriteTests
 
     [Theory]
     [MemberData(nameof(UpdatePaths))]
-    [Trait("AC", "AC-142")]
     public async Task AStoredTranslation_SurvivesEveryUpdatePath(string path)
     {
         // The fake drops every language a write without MergeLabels does not carry (as Dataverse does), so a product
@@ -387,7 +369,6 @@ public sealed class BaseLanguageLabelWriteTests
     }
 
     [Fact]
-    [Trait("AC", "AC-142")]
     public async Task TheFake_DropsOtherLanguages_WhenAWriteIsSentWithoutMergeLabels()
     {
         // Control for the test above: the same English translation is lost by a write without MergeLabels.
@@ -402,7 +383,6 @@ public sealed class BaseLanguageLabelWriteTests
 
     [Theory]
     [MemberData(nameof(Paths))]
-    [Trait("AC", "AC-142")]
     public async Task ABaseLanguageThatCannotBeRead_WritesNothing_AndKeepsItsClassifiedError(string path)
     {
         var failure = new PpdsException(MetadataErrorCodes.SdkOperationFailed, "synthetic: organization.languagecode could not be read");
@@ -413,7 +393,6 @@ public sealed class BaseLanguageLabelWriteTests
     }
 
     [Fact]
-    [Trait("AC", "AC-142")]
     public async Task ChoiceUpdateWithoutALabel_DoesNotReadTheBaseLanguage()
     {
         // Review A-O6: the base language is read only when a label is about to be written. A choice update that writes
@@ -430,7 +409,6 @@ public sealed class BaseLanguageLabelWriteTests
     }
 
     [Fact]
-    [Trait("AC", "AC-145")]
     public async Task OptionDescriptionUpdate_WhoseShownDescriptionIsAStoredTranslation_GivesTheNotice()
     {
         var world = new World(French, translation: English, callerLanguage: English);
@@ -448,7 +426,6 @@ public sealed class BaseLanguageLabelWriteTests
     }
 
     [Fact]
-    [Trait("AC", "AC-148")]
     public async Task OptionLabelAndColour_AreConfirmedByOneRead()
     {
         var world = new World(French);
@@ -462,7 +439,6 @@ public sealed class BaseLanguageLabelWriteTests
     }
 
     [Fact]
-    [Trait("AC", "AC-148")]
     public async Task ColourOnly_IsStillConfirmed_AndAMismatchNamesTheColour()
     {
         var world = new World(French) { IgnoreWrites = true };
@@ -480,7 +456,6 @@ public sealed class BaseLanguageLabelWriteTests
     [InlineData("table-description")]
     [InlineData("column-description")]
     [InlineData("option-description")]
-    [Trait("AC", "AC-142")]
     public async Task Clearing_SendsAnEmptyBaseLanguageLabelOnly_AndIsConfirmedByAnEmptyStoredText(string target)
     {
         var world = new World(French, translation: English);
@@ -507,7 +482,6 @@ public sealed class BaseLanguageLabelWriteTests
 
     [Theory]
     [MemberData(nameof(NoticePaths))]
-    [Trait("AC", "AC-145")]
     public async Task NonBaseShownLabel_ThatIsStored_GivesTheNotice_NamingBothLanguages(string path)
     {
         // A French-base organisation with English provisioned; the caller's UI language is English and an English
@@ -524,7 +498,6 @@ public sealed class BaseLanguageLabelWriteTests
 
     [Theory]
     [MemberData(nameof(NoticePaths))]
-    [Trait("AC", "AC-145")]
     public async Task NonBaseShownLabel_ThatIsOnlyAFallback_GivesNoNotice(string path)
     {
         // The caller's UI language is English, but no English label is stored: Dataverse shows the base text under the
@@ -536,7 +509,6 @@ public sealed class BaseLanguageLabelWriteTests
 
     [Theory]
     [MemberData(nameof(NoticePaths))]
-    [Trait("AC", "AC-145")]
     public async Task BaseShownLabel_OrAStoredTranslationThatAlreadyReadsTheText_GivesNoNotice(string path)
     {
         Assert.Empty((await new World(French, translation: English, callerLanguage: French).RunNoticeAsync(path, "Nouveau")).ValidationMessages);
@@ -545,7 +517,6 @@ public sealed class BaseLanguageLabelWriteTests
 
     [Theory]
     [MemberData(nameof(NoticePaths))]
-    [Trait("AC", "AC-145")]
     public async Task OnAFrenchBaseWithoutTranslations_NoFalseNotice(string path)
     {
         // D2 (a French-base organisation, 2026-11-17): the English write replaced the French base label while the notice said it was
@@ -562,7 +533,6 @@ public sealed class BaseLanguageLabelWriteTests
     [Theory]
     [InlineData("update-option")]
     [InlineData("update-column-option")]
-    [Trait("AC", "AC-145")]
     public async Task OptionDryRun_ReadsTheTarget_ReturnsTheSameNotices_AndWritesNothing(string path)
     {
         var world = new World(French, translation: English, callerLanguage: English) { DryRun = true };
@@ -576,7 +546,6 @@ public sealed class BaseLanguageLabelWriteTests
     [InlineData("update-table")]
     [InlineData("update-column")]
     [InlineData("update-choice")]
-    [Trait("AC", "AC-145")]
     public async Task InputOnlyDryRun_ReadsNothing_AndGivesNoNotice(string path)
     {
         // Table, column and choice update dry-runs are input-only (MetadataDryRunScope.Inputs; AC-143 for the choice
@@ -587,7 +556,6 @@ public sealed class BaseLanguageLabelWriteTests
     }
 
     [Fact]
-    [Trait("AC", "AC-148")]
     public async Task ACreatedGlobalChoice_IsReadBackByTheIdTheCreateReturned_WhateverSpellingIsStored()
     {
         // A mixed-case schema name: the read-back must not depend on how Dataverse stores the name's case.
@@ -605,7 +573,6 @@ public sealed class BaseLanguageLabelWriteTests
     }
 
     [Fact]
-    [Trait("AC", "AC-148")]
     public async Task AnEmptyDescriptionOnCreate_IsNotSent_AndNeedsNoConfirmation()
     {
         var world = new World(French);

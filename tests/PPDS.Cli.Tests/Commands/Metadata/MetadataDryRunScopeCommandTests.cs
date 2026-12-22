@@ -56,7 +56,6 @@ public sealed class MetadataDryRunScopeCommandTests(ITestOutputHelper output)
 
     [Theory]
     [MemberData(nameof(HelpRoutes))]
-    [Trait("AC", "AC-122")]
     public void DryRunHelp_StatesCompletedChecksAndUncheckedConstraints(string route, string scope)
     {
         var command = MetadataCommandGroup.Create(_ => throw new InvalidOperationException("Help must not initialize a connection."));
@@ -100,7 +99,6 @@ public sealed class MetadataDryRunScopeCommandTests(ITestOutputHelper output)
 
     [Theory]
     [MemberData(nameof(Routes))]
-    [Trait("AC", "AC-122")]
     public async Task RealHandlers_ReportOnlyCompletedChecksAndPreserveData(string route, string method, string scope, string extra, bool json)
     {
         var service = new Mock<IMetadataAuthoringService>(MockBehavior.Strict);
@@ -211,7 +209,6 @@ public sealed class MetadataDryRunScopeCommandTests(ITestOutputHelper output)
     [InlineData("choice remove-option --name new_choice --value 17 --force", "DeleteOptionValueAsync")]
     [InlineData("entity update-statusreason --entity new_table --value 17 --new-label Renamed", "UpdateStatusReasonAsync")]
     [InlineData("entity remove-statusreason --entity new_table --value 17 --force", "RemoveStatusReasonAsync")]
-    [Trait("AC", "AC-122")]
     public async Task ExistingWrappersWithoutDryRun_KeepFlagsAndForwardActualToken(string args, string method)
     {
         var service = new Mock<IMetadataAuthoringService>(MockBehavior.Strict); CancellationToken actual = default;
@@ -245,7 +242,6 @@ public sealed class MetadataDryRunScopeCommandTests(ITestOutputHelper output)
     }
 
     [Fact]
-    [Trait("AC", "AC-121")]
     public async Task ServiceWithoutOptionalCapability_FailsClosedBeforeAnyDeleteCall()
     {
         var service = new Mock<IMetadataAuthoringService>(MockBehavior.Strict); var providers = 0;

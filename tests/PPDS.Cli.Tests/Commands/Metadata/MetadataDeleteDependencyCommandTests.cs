@@ -41,7 +41,6 @@ public sealed class MetadataDeleteDependencyCommandTests(ITestOutputHelper outpu
     [InlineData("key", false)]
     [InlineData("optionset", false)]
     [InlineData("choice", false)]
-    [Trait("AC", "AC-120")]
     public async Task AllAliases_BlockedDryRunShowsComponentsAndNonzero(string noun, bool json)
     {
         using var f = new Fixture(Family(noun)) { Blockers = true };
@@ -73,8 +72,6 @@ public sealed class MetadataDeleteDependencyCommandTests(ITestOutputHelper outpu
     [InlineData("key")]
     [InlineData("optionset")]
     [InlineData("choice")]
-    [Trait("AC", "AC-115")]
-    [Trait("AC", "AC-120")]
     public async Task AllAliases_EmptyCompleteObservationDoesNotClaimFeasibility(string noun)
     {
         using var f = new Fixture(Family(noun));
@@ -99,8 +96,6 @@ public sealed class MetadataDeleteDependencyCommandTests(ITestOutputHelper outpu
     [InlineData("key")]
     [InlineData("optionset")]
     [InlineData("choice")]
-    [Trait("AC", "AC-117")]
-    [Trait("AC", "AC-120")]
     public async Task AllAliases_IncompleteDependencyResultIsNeverSuccess(string noun)
     {
         using var f = new Fixture(Family(noun)) { DependencyShape = "more-records" };
@@ -121,7 +116,6 @@ public sealed class MetadataDeleteDependencyCommandTests(ITestOutputHelper outpu
     [InlineData("key")]
     [InlineData("optionset")]
     [InlineData("choice")]
-    [Trait("AC", "AC-119")]
     public async Task Force_DoesNotBypassDependencyRefusal(string noun)
     {
         using var f = new Fixture(Family(noun)) { Blockers = true };
@@ -139,7 +133,6 @@ public sealed class MetadataDeleteDependencyCommandTests(ITestOutputHelper outpu
     [InlineData("key")]
     [InlineData("optionset")]
     [InlineData("choice")]
-    [Trait("AC", "AC-119")]
     public async Task Force_IncompleteDependencyRefusal_ExitsIncompleteAndDeletesNothing(string noun)
     {
         using var f = new Fixture(Family(noun)) { DependencyShape = "more-records" };
@@ -158,7 +151,6 @@ public sealed class MetadataDeleteDependencyCommandTests(ITestOutputHelper outpu
     [InlineData("key")]
     [InlineData("optionset")]
     [InlineData("choice")]
-    [Trait("AC", "AC-119")]
     public async Task Force_RecheckRefusal_ExitsThroughTheCommand(string noun)
     {
         // A clear preflight followed by a refusing service recheck reaches the command's catch path.
@@ -188,7 +180,6 @@ public sealed class MetadataDeleteDependencyCommandTests(ITestOutputHelper outpu
     [InlineData("key")]
     [InlineData("optionset")]
     [InlineData("choice")]
-    [Trait("AC", "AC-118")]
     public async Task DependencyReadFailure_StillExitsFailureNotIncomplete(string noun)
     {
         foreach (var dryRun in new[] { true, false })

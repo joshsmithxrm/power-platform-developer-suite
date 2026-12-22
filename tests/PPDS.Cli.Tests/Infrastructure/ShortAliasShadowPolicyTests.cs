@@ -29,7 +29,6 @@ public sealed class ShortAliasShadowPolicyTests
     }
 
     [Fact]
-    [Trait("AC", "AC-ALIAS-11")]
     public void QuietTwin_IsBuiltWhenCommandSpecificOptionOwnsMinusQ()
     {
         var other = Owner("--other", "-q");
@@ -50,7 +49,6 @@ public sealed class ShortAliasShadowPolicyTests
     }
 
     [Fact]
-    [Trait("AC", "AC-ALIAS-11")]
     public void CsvCapableOutputFormatTwin_KeepsCsvAndResolvesThroughHelpers()
     {
         var force = Owner("--force", "-f");
@@ -74,7 +72,6 @@ public sealed class ShortAliasShadowPolicyTests
     }
 
     [Fact]
-    [Trait("AC", "AC-ALIAS-11")]
     public void OwnerRegisteredBeforeSharedOption_SharedAliasIsStripped()
     {
         var leaf = new Command("leaf", "Leaf") { Owner("--force", "-f") };
@@ -89,7 +86,6 @@ public sealed class ShortAliasShadowPolicyTests
     }
 
     [Fact]
-    [Trait("AC", "AC-ALIAS-11")]
     public void SharedOptionRegisteredBeforeOwner_IsLeftAloneSoTheGuardCanFail()
     {
         var leaf = new Command("leaf", "Leaf");
@@ -109,7 +105,6 @@ public sealed class ShortAliasShadowPolicyTests
     }
 
     [Fact]
-    [Trait("AC", "AC-ALIAS-11")]
     public void TwinLeafUnderParentCarryingSharedOptions_ReadsTheLeafsOutputFormat()
     {
         var parent = new Command("parent", "Parent");

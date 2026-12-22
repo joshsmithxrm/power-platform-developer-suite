@@ -69,7 +69,6 @@ public sealed class EnvironmentConfirmationServiceTests
     [InlineData(EnvironmentType.Unknown, ProtectionLevel.Test, false)]
     [InlineData(EnvironmentType.Production, null, false)]
     [InlineData(EnvironmentType.Test, ProtectionLevel.Production, false)]
-    [Trait("AC", "AC-08")]
     public async Task RequiredMessage_GuidesUnconfiguredEnvironmentsOnly(EnvironmentType? type, ProtectionLevel? protection, bool guidance)
     {
         var (service, _) = Create(type, protection);

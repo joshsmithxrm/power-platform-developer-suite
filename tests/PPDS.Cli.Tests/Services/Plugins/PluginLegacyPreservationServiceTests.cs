@@ -50,7 +50,6 @@ public sealed class PluginLegacyPreservationServiceTests
     };
 
     [Fact]
-    [Trait("AC", "AC-135")]
     public void EveryVersion2ResettableField_HasASharedStoredValueMappingAndIsReported()
     {
         Assert.NotEmpty(PluginRegistrationNormalizer.ResettableStepFields);
@@ -76,7 +75,6 @@ public sealed class PluginLegacyPreservationServiceTests
     }
 
     [Fact]
-    [Trait("AC", "AC-135")]
     public void TryCollect_FailureOmitsTheAdvisoryInsteadOfThrowing()
     {
         var stored = DefaultStep();
@@ -90,7 +88,6 @@ public sealed class PluginLegacyPreservationServiceTests
     }
 
     [Fact]
-    [Trait("AC", "AC-135")]
     public void StepPaths_IncludeTheAssemblySoSameNamedStepsStayDistinct()
     {
         var first = new PreservedLegacyValue(PluginLegacyPreservationService.StepPath("A", "T", "S"), "description", "x", "(none)");

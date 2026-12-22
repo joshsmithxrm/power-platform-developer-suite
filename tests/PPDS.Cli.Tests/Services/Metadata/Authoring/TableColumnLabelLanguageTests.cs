@@ -23,7 +23,6 @@ public sealed class TableColumnLabelLanguageTests
     private const string Column = "new_text";
 
     [Fact]
-    [Trait("AC", "AC-147")]
     public async Task TableUpdate_ForANonEnglishUser_MergesEnglishLabels_AndReportsEachUnchangedShownLabel()
     {
         var f = new Fixture(userLanguage: 1036);
@@ -54,7 +53,6 @@ public sealed class TableColumnLabelLanguageTests
     }
 
     [Fact]
-    [Trait("AC", "AC-147")]
     public async Task TableUpdate_WithoutALabel_ReadsNothing_AndStillMerges()
     {
         var f = new Fixture(userLanguage: 1036);
@@ -73,7 +71,6 @@ public sealed class TableColumnLabelLanguageTests
     }
 
     [Fact]
-    [Trait("AC", "AC-147")]
     public async Task TableUpdate_NoNotice_ForAnEnglishUser_OrWhenTheShownLabelAlreadyReadsTheText()
     {
         Assert.Empty((await new Fixture(userLanguage: 1033).Service.UpdateTableAsync(new UpdateTableRequest
@@ -87,7 +84,6 @@ public sealed class TableColumnLabelLanguageTests
     }
 
     [Fact]
-    [Trait("AC", "AC-147")]
     public async Task TypedColumnUpdate_ForANonEnglishUser_MergesEnglishLabels_AndReportsTheUnchangedShownLabels()
     {
         var f = new Fixture(userLanguage: 1036);
@@ -106,7 +102,6 @@ public sealed class TableColumnLabelLanguageTests
     }
 
     [Fact]
-    [Trait("AC", "AC-147")]
     public async Task TypedColumnUpdate_WithoutALabel_SendsNoLabel_AndGivesNoNotice()
     {
         var f = new Fixture(userLanguage: 1036);
@@ -123,7 +118,6 @@ public sealed class TableColumnLabelLanguageTests
     }
 
     [Fact]
-    [Trait("AC", "AC-147")]
     public async Task DryRuns_ReturnNoNotices_AndSendNothing()
     {
         // Table and column update dry-runs are input-only (their documented scope): they read nothing, so they give

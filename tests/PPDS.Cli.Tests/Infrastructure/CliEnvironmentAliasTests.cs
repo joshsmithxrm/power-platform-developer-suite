@@ -48,7 +48,6 @@ public sealed class CliEnvironmentAliasTests(ITestOutputHelper output)
     private const string Target = "https://fixture.example.test";
 
     [Fact]
-    [Trait("AC", "AC-ALIAS-01")]
     public void LegacyInventory_IsCaptured()
     {
         var nodes = Walk(Root()).ToArray();
@@ -65,7 +64,6 @@ public sealed class CliEnvironmentAliasTests(ITestOutputHelper output)
     }
 
     [Fact]
-    [Trait("AC", "AC-ALIAS-07")]
     public void PureFactory_ExistsAndControlsInternalGroup()
     {
         // Factory presence is an expanded contract; it is not labeled an old parser bug.
@@ -75,7 +73,6 @@ public sealed class CliEnvironmentAliasTests(ITestOutputHelper output)
     }
 
     [Fact]
-    [Trait("AC", "AC-ALIAS-02")]
     public void EveryEnvironmentOption_ExposesConsistentEnvAlias()
     {
         var definitions = Walk(Root()).SelectMany(n => n.Command.Options.Where(o => o.Name == "--environment")
@@ -88,7 +85,6 @@ public sealed class CliEnvironmentAliasTests(ITestOutputHelper output)
     }
 
     [Fact]
-    [Trait("AC", "AC-ALIAS-03")]
     public void CompleteTree_MigrationAliasesHaveUniqueBindings()
     {
         foreach (var node in Walk(Root()))
@@ -128,7 +124,6 @@ public sealed class CliEnvironmentAliasTests(ITestOutputHelper output)
     };
 
     [Fact]
-    [Trait("AC", "AC-ALIAS-10")]
     public void CompleteTree_ShortAliasesDoNotClashAcrossCommandsBeyondLegacyAllowlist()
     {
         var bindings = Walk(Root()).SelectMany(n => n.Command.Options)
@@ -149,7 +144,6 @@ public sealed class CliEnvironmentAliasTests(ITestOutputHelper output)
     // The allowlist is empty (#1536): ShortAliasShadowPolicy strips the shadowed short alias from the shared
     // option on any command where a command-specific option owns it, so any remaining double binding fails.
     [Fact]
-    [Trait("AC", "AC-ALIAS-11")]
     public void EveryCommand_ShortAliasesAreNeverBoundTwice()
     {
         var found = new Dictionary<string, string[]>(StringComparer.Ordinal);
@@ -226,7 +220,6 @@ public sealed class CliEnvironmentAliasTests(ITestOutputHelper output)
     }
 
     [Fact]
-    [Trait("AC", "AC-ALIAS-11")]
     public void ShadowedAliasRemoval_CoversExactlyTheFormerSameCommandClashes()
     {
         var pre = PrePolicyRoot();
@@ -267,7 +260,6 @@ public sealed class CliEnvironmentAliasTests(ITestOutputHelper output)
     }
 
     [Fact]
-    [Trait("AC", "AC-ALIAS-11")]
     public void ShadowedAliasRemoval_DoesNotChangeParsing_ComparedWithPrePolicyTree()
     {
         var pre = PrePolicyRoot();
@@ -308,7 +300,6 @@ public sealed class CliEnvironmentAliasTests(ITestOutputHelper output)
             .Select(r => r.Option.Name + "=" + r.GetValueOrDefault<object?>()).Order(StringComparer.Ordinal).ToArray();
 
     [Fact]
-    [Trait("AC", "AC-ALIAS-11")]
     public void TwinOnViews_KeepsMutualExclusionAndOtherSharedOptions()
     {
         var root = Root();
@@ -330,7 +321,6 @@ public sealed class CliEnvironmentAliasTests(ITestOutputHelper output)
     }
 
     [Fact]
-    [Trait("AC", "AC-ALIAS-11")]
     public void TwinOnPluginsUnregister_KeepsOutputFormatValidationAndDefault()
     {
         var root = Root();
@@ -344,7 +334,6 @@ public sealed class CliEnvironmentAliasTests(ITestOutputHelper output)
     }
 
     [Fact]
-    [Trait("AC", "AC-ALIAS-11")]
     public void ShortAliasShadowPolicy_AppliedTwice_ChangesNothing()
     {
         var root = Root();
@@ -362,7 +351,6 @@ public sealed class CliEnvironmentAliasTests(ITestOutputHelper output)
     [Theory]
     [InlineData("plugins unregister step", "-f")]
     [InlineData("views get", "-v")]
-    [Trait("AC", "AC-ALIAS-11")]
     public void RenderedHelp_ListsEachShortAliasOnce(string path, string alias)
     {
         var root = Root();
@@ -382,7 +370,6 @@ public sealed class CliEnvironmentAliasTests(ITestOutputHelper output)
     [InlineData("deployment-settings sync|-f", "deployment-settings sync -f json", "--file")]
     [InlineData("views get|-v", "views get --entity account -v x", "--view")]
     [InlineData("plugins unregister|-f", "plugins unregister -f json", "--force")]
-    [Trait("AC", "AC-ALIAS-11")]
     public void DoubleBoundShortAlias_ParserOutcome_IsCharacterized(string key, string commandLine, string winner)
     {
         var path = key.Split('|')[0]; var alias = key.Split('|')[1];
@@ -416,7 +403,6 @@ public sealed class CliEnvironmentAliasTests(ITestOutputHelper output)
     [InlineData("views-environment", "--environment", "https://fixture.example.test")]
     [InlineData("flows-environment", "--environment", "https://fixture.example.test")]
     [InlineData("solutions-environment", "--environment", "https://fixture.example.test")]
-    [Trait("AC", "AC-ALIAS-01")]
     public void RealLegacyShortAlias_KeepsItsBoundValue(string scenario, string option, string expected)
     {
         var parsed = Root().Parse(Arguments(scenario, "-e")); Assert.Empty(parsed.Errors);
@@ -437,8 +423,6 @@ public sealed class CliEnvironmentAliasTests(ITestOutputHelper output)
     [InlineData("views-environment", false)]
     [InlineData("flows-environment", false)]
     [InlineData("solutions-environment", false)]
-    [Trait("AC", "AC-ALIAS-04")]
-    [Trait("AC", "AC-ALIAS-05")]
     public void ActualShortAlias_WarnsOnlyForEntityRoles(string scenario, bool warning)
     {
         var parsed = Root().Parse(Arguments(scenario, "-e")); Assert.Empty(parsed.Errors);
@@ -457,7 +441,6 @@ public sealed class CliEnvironmentAliasTests(ITestOutputHelper output)
     [InlineData("solutions", "--environment")]
     [InlineData("metadata", "--environment")]
     [InlineData("data", "--environment")]
-    [Trait("AC", "AC-ALIAS-02")]
     public void RealEnvironmentSpellings_Agree(string group, string spelling)
     {
         var args = group is "metadata" or "data"
@@ -474,7 +457,6 @@ public sealed class CliEnvironmentAliasTests(ITestOutputHelper output)
     [InlineData("literal-value")]
     [InlineData("terminator")]
     [InlineData("unknown-option")]
-    [Trait("AC", "AC-ALIAS-05")]
     public void NonLegacyTokenShapes_DoNotWarn(string shape)
     {
         ParseResult parsed;
@@ -501,7 +483,6 @@ public sealed class CliEnvironmentAliasTests(ITestOutputHelper output)
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    [Trait("AC", "AC-ALIAS-04")]
     public void RepeatedMixedAliases_StillWarnOnce(bool shortFirst)
     {
         var args = Arguments("metadata-entity", shortFirst ? "-e" : "--entity").Concat(shortFirst ? new[] { "--entity", "account" } : new[] { "-e", "account" }).ToArray();
@@ -512,7 +493,6 @@ public sealed class CliEnvironmentAliasTests(ITestOutputHelper output)
     }
 
     [Fact]
-    [Trait("AC", "AC-ALIAS-04")]
     public void AttachedShortAlias_Warns()
     {
         var args = Arguments("metadata-entity", "-e"); var at = Array.IndexOf(args, "-e");
@@ -524,7 +504,6 @@ public sealed class CliEnvironmentAliasTests(ITestOutputHelper output)
     }
 
     [Fact]
-    [Trait("AC", "AC-ALIAS-06")]
     public void ProductionWarningOverload_UsesOnlyStderr()
     {
         var parsed = Root().Parse(Arguments("metadata-entity", "-e")); Assert.Empty(parsed.Errors);
@@ -536,7 +515,6 @@ public sealed class CliEnvironmentAliasTests(ITestOutputHelper output)
     }
 
     [Fact]
-    [Trait("AC", "AC-ALIAS-08")]
     public void HelpMigration_IsVisible()
     {
         foreach (var option in Walk(Root()).SelectMany(n => n.Command.Options).Distinct()
