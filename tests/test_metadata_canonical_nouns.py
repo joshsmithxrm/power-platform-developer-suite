@@ -86,7 +86,7 @@ def test_no_legacy_noun_commands():
 
     files = set(collect_files())
     for example in ("docs/runbooks/verification.md", "docs/SAFE-SHAKEDOWN.md",
-                    "src/PPDS.Extension/tools/webview-cdp.mjs",
+                    "src/PPDS.Extension/tools/panel-browser.mjs",
                     "CONTRIBUTING.md", "specs/spec-governance.md", "scripts/generate-spec-readme.py"):
         assert REPO_ROOT / example in files, f"Missing scan input: {example}"
 
