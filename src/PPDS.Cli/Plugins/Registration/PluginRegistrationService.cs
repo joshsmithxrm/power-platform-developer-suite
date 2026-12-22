@@ -2616,6 +2616,9 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                 stepCount: steps.Count);
         }
 
+        if (alone)
+            await RefuseWhenInUseAsync("Type", pluginType.TypeName, PluginType.EntityLogicalName, pluginTypeId, [], [pluginType], steps, cancellationToken);
+
         var result = new UnregisterResult
         {
             EntityName = pluginType.TypeName,
@@ -2643,9 +2646,78 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         return result;
     }
 
+    /// <inheritdoc />
+    public async Task<IReadOnlyDictionary<Guid, string>> ListDataProvidersByPluginTypeAsync(CancellationToken cancellationToken = default)
+    {
+        // All columns: a data provider names a type in any of about twenty "...plugin" columns, none of them a lookup.
+        var query = new QueryExpression(EntityDataProvider.EntityLogicalName) { ColumnSet = new ColumnSet(true) };
+        await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
+        return (await RetrieveAllPagesAsync(query, client, cancellationToken))
+            .SelectMany(provider => provider.Attributes
+                .Where(column => column.Key.EndsWith("plugin", StringComparison.Ordinal) && column.Value is Guid)
+                .Select(column => (TypeId: (Guid)column.Value, Name: provider.GetAttributeValue<string>(EntityDataProvider.Fields.Name) ?? "(no name)")))
+            .GroupBy(use => use.TypeId)
+            .ToDictionary(uses => uses.Key, uses => string.Join(", ", uses.Select(use => use.Name).Distinct().Select(name => $"\"{name}\"")));
+    }
+
+    /// <summary>
+    /// Refuses, before the first delete, when something that stays behind uses the record or one of its types (GH #2273).
+    /// Dataverse protects a type in a package only as long as the whole package is deleted: it deletes the type alone,
+    /// and a data provider that uses it then points at nothing. So data providers are read here for every case.
+    /// </summary>
+    private async Task RefuseWhenInUseAsync(
+        string entityType, string entityName, string logicalName, Guid id,
+        IReadOnlyCollection<PluginAssemblyInfo> assemblies, IReadOnlyCollection<PluginTypeInfo> types, IReadOnlyCollection<PluginStepInfo> steps,
+        CancellationToken cancellationToken)
+    {
+        if (types.Count > 0)
+        {
+            var providers = await ListDataProvidersByPluginTypeAsync(cancellationToken);
+            var uses = types.Where(type => providers.ContainsKey(type.Id)).Select(type => $"{providers[type.Id]} uses {type.TypeName}").ToList();
+            if (uses.Count > 0)
+                throw new UnregisterException(
+                    $"Cannot unregister {entityType.ToLowerInvariant()}: {entityName}. A data provider still uses {(entityType == "Type" ? "it" : "one of its plugin types")}: {string.Join(", ", uses)}. " +
+                    "Nothing was deleted. Remove that data provider with 'ppds data-providers unregister', or give it another type, then try again. --force does not help.",
+                    entityName, entityType, ErrorCodes.Plugin.InUse)
+                {
+                    InTheWay = string.Join(", ", uses)
+                };
+        }
+
+        // Without steps the record is deleted in one request, which Dataverse refuses as a whole.
+        if (steps.Count == 0) return;
+
+        var goesWithIt = assemblies.Select(a => a.Id).Concat(types.Select(t => t.Id)).Concat(steps.Select(s => s.Id)).ToHashSet();
+        var request = new RetrieveDependenciesForDeleteRequest { ObjectId = id, ComponentType = await ComponentTypeOfAsync(logicalName, cancellationToken) };
+        await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
+        var response = (RetrieveDependenciesForDeleteResponse)await ExecuteAsync(request, client, cancellationToken);
+        var others = response.EntityCollection.Entities
+            .Select(dependency => dependency.GetAttributeValue<Guid>("dependentcomponentobjectid"))
+            .Where(dependent => !goesWithIt.Contains(dependent)).Distinct().Count();
+        if (others > 0)
+            throw new UnregisterException(
+                $"Cannot unregister {entityType.ToLowerInvariant()}: {entityName}. {others} other component(s) still use it, for example a workflow that runs one of its activities. " +
+                "Nothing was deleted. Remove or change them first, then try again. --force does not help.",
+                entityName, entityType, ErrorCodes.Plugin.InUse);
+    }
+
+    private async Task<int> ComponentTypeOfAsync(string logicalName, CancellationToken cancellationToken)
+    {
+        if (logicalName == PluginType.EntityLogicalName) return (int)componenttype.PluginType;
+        if (logicalName == PluginAssembly.EntityLogicalName) return (int)componenttype.PluginAssembly;
+
+        // A package's component type has no fixed number; each environment assigns its own.
+        var query = new QueryExpression("solutioncomponentdefinition") { ColumnSet = new ColumnSet("solutioncomponenttype") };
+        query.Criteria.AddCondition("primaryentityname", ConditionOperator.Equal, logicalName);
+        await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
+        return (await RetrieveMultipleAsync(query, client, cancellationToken)).Entities.FirstOrDefault()?.GetAttributeValue<int?>("solutioncomponenttype")
+            ?? throw new PpdsException(ErrorCodes.Operation.NotSupported,
+                $"This environment lists no component type for '{logicalName}', so PPDS cannot check what still uses it. Nothing was deleted.");
+    }
+
     /// <summary>
     /// Deletes a package, assembly or type that has no step, by that one record. Dataverse removes its assemblies and
-    /// types with it. When something else uses one of them, for example a data provider, it refuses and keeps them all.
+    /// types with it. When something else uses one of them, for example a workflow, it refuses and keeps them all.
     /// Deleting the types first would lose them before that refusal.
     /// </summary>
     private async Task DeleteWithoutStepsAsync(
@@ -2659,8 +2731,8 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         catch (FaultException<OrganizationServiceFault> ex) when (ex.Detail?.ErrorCode == ComponentIsReferenced)
         {
             throw new UnregisterException(
-                $"Cannot unregister {entityType.ToLowerInvariant()}: {entityName}. Something else still uses it, for example a data provider that uses " +
-                $"one of its plugin types. Nothing was deleted. Remove or change that first, then try again.",
+                $"Cannot unregister {entityType.ToLowerInvariant()}: {entityName}. Something else still uses it, for example a workflow that runs one of its activities. " +
+                "Nothing was deleted. Remove or change that first, then try again. --force does not help.",
                 entityName,
                 entityType,
                 ErrorCodes.Plugin.InUse);
@@ -2696,7 +2768,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                 entityType,
                 ErrorCodes.Plugin.HasHiddenSteps)
             {
-                HiddenSteps = string.Join(", ", hidden.Select(h => $"\"{h.Step.Name}\" of {h.TypeName}"))
+                InTheWay = string.Join(", ", hidden.Select(h => $"\"{h.Step.Name}\" of {h.TypeName}"))
             };
         return steps;
     }
@@ -2734,7 +2806,8 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
 
         // Get types and their steps
         var types = await ListTypesForAssemblyAsync(assemblyId, cancellationToken);
-        var totalSteps = (await ListStepsToUnregisterAsync("Assembly", assembly.Name, types, cancellationToken)).Count;
+        var steps = await ListStepsToUnregisterAsync("Assembly", assembly.Name, types, cancellationToken);
+        var totalSteps = steps.Count;
 
         if (totalSteps > 0 && !force)
         {
@@ -2746,6 +2819,10 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                 typeCount: types.Count,
                 stepCount: totalSteps);
         }
+
+        // For a package this was checked for all its assemblies at once.
+        if (deleteAssemblyDirectly)
+            await RefuseWhenInUseAsync("Assembly", assembly.Name, PluginAssembly.EntityLogicalName, assemblyId, [], types, steps, cancellationToken);
 
         var result = new UnregisterResult
         {
@@ -2815,6 +2892,8 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                 typeCount: types.Count,
                 stepCount: steps.Count);
         }
+
+        await RefuseWhenInUseAsync("Package", package.Name, PluginPackage.EntityLogicalName, packageId, assemblies, types, steps, cancellationToken);
 
         var result = new UnregisterResult
         {
@@ -3481,9 +3560,9 @@ public sealed class UnregisterException : PpdsException
     public int ImageCount { get; }
 
     /// <summary>
-    /// The hidden steps in the way, by name and plugin type, for a client that words the refusal itself.
+    /// The hidden steps or data providers in the way, by name and plugin type, for a client that words the refusal itself.
     /// </summary>
-    public string? HiddenSteps { get; init; }
+    public string? InTheWay { get; init; }
 
     public UnregisterException(
         string message,

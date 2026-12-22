@@ -236,6 +236,43 @@ public class CleanCommandTests : IDisposable
         service.Verify(s => s.DeleteStepAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    // GH #2273: Dataverse deletes such a type when it belongs to a package, and the data provider then points at nothing.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExecuteAsync_KeepsATypeThatADataProviderUses(bool dryRun)
+    {
+        var (exit, json, service) = await CleanOneTypeAsync(dryRun, step: null, dataProvider: "\"Contoso data\"");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        var result = json.GetProperty("data")[0];
+        Assert.Empty(result.GetProperty("orphanedTypes").EnumerateArray());
+        Assert.Contains("\"Contoso data\"", Assert.Single(result.GetProperty("warnings").EnumerateArray()).GetString());
+        service.Verify(s => s.DeletePluginTypeAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    // The read came after the orphaned steps were deleted, and the output then did not mention them.
+    [Fact]
+    public async Task CleanAssemblyAsync_DeletesNothing_WhenTheDataProvidersCannotBeRead()
+    {
+        var typeId = Guid.NewGuid();
+        var service = new Mock<IPluginRegistrationService>();
+        service.Setup(s => s.GetAssemblyByNameAsync("MyPlugin", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PluginAssemblyInfo { Id = Guid.NewGuid(), Name = "MyPlugin" });
+        service.Setup(s => s.ListTypesForAssemblyAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new() { Id = typeId, TypeName = "MyPlugin.Orphan" }]);
+        service.Setup(s => s.ListStepsForTypeAsync(typeId, It.IsAny<PluginListOptions?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new PluginStepInfo { Id = Guid.NewGuid(), Name = "Orphan step", Message = "Update", PrimaryEntity = "account", Stage = "PostOperation", Mode = "Synchronous" }]);
+        service.Setup(s => s.ListDataProvidersByPluginTypeAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new PpdsException(ErrorCodes.Operation.Dependency, "The data providers could not be read."));
+
+        await Assert.ThrowsAsync<PpdsException>(() => CleanCommand.CleanAssemblyAsync(service.Object, new PluginAssemblyConfig { Name = "MyPlugin" },
+            dryRun: false, new GlobalOptionValues { OutputFormat = OutputFormat.Json }, CancellationToken.None));
+
+        service.Verify(s => s.DeleteStepAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        service.Verify(s => s.DeletePluginTypeAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     // GH #2396: it exited 0, and the JSON did not mention the failure.
     [Fact]
     public async Task ExecuteAsync_ReportsATypeItCouldNotDelete()
@@ -252,7 +289,7 @@ public class CleanCommandTests : IDisposable
     }
 
     private static async Task<(int Exit, JsonElement Json, Mock<IPluginRegistrationService> Service)> CleanOneTypeAsync(
-        bool dryRun, PluginStepInfo? step, Exception? deleteFailure = null)
+        bool dryRun, PluginStepInfo? step, Exception? deleteFailure = null, string? dataProvider = null)
     {
         var typeId = Guid.NewGuid();
         var service = new Mock<IPluginRegistrationService>();
@@ -264,6 +301,8 @@ public class CleanCommandTests : IDisposable
         service.Setup(s => s.ListStepsForTypeAsync(typeId, It.IsAny<PluginListOptions?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((Guid _, PluginListOptions? options, CancellationToken _) =>
                 step is not null && (!step.IsHidden || options?.IncludeHidden == true) ? [step] : []);
+        service.Setup(s => s.ListDataProvidersByPluginTypeAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(dataProvider is null ? [] : new Dictionary<Guid, string> { [typeId] = dataProvider });
         if (deleteFailure is not null)
             service.Setup(s => s.DeletePluginTypeAsync(typeId, It.IsAny<CancellationToken>())).ThrowsAsync(deleteFailure);
 
@@ -300,6 +339,7 @@ public class CleanCommandTests : IDisposable
             .ReturnsAsync([new() { Id = typeId, TypeName = "MyPlugin.ApiHandler" }]);
         mock.Setup(s => s.ListStepsForTypeAsync(typeId, It.IsAny<PluginListOptions?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync([]);
+        mock.Setup(s => s.ListDataProvidersByPluginTypeAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new Dictionary<Guid, string>());
         List<CustomApiConfig> apis = [new() { UniqueName = "contoso_Api", PluginTypeName = "MyPlugin.ApiHandler" }];
         var assemblyConfig = new PluginAssemblyConfig { Name = "MyPlugin", CustomApis = configured == "nested" ? apis : null };
 

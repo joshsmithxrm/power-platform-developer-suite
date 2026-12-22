@@ -2537,7 +2537,7 @@ public class PluginRegistrationServiceTests
 
         Assert.Equal(target, error.EntityType);
         Assert.Equal(ErrorCodes.Plugin.HasHiddenSteps, error.ErrorCode);
-        Assert.Equal("\"CustomApi 'new_Echo' implementation\" of Contoso.Api", error.HiddenSteps);
+        Assert.Equal("\"CustomApi 'new_Echo' implementation\" of Contoso.Api", error.InTheWay);
         Assert.Contains("CustomApi 'new_Echo' implementation", error.Message);
         Assert.Contains("Contoso.Api", error.Message);
         _mockPooledClient.Verify(s => s.DeleteAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -2705,8 +2705,10 @@ public class PluginRegistrationServiceTests
                 PluginAssembly.EntityLogicalName => assemblyEntities,
                 PluginType.EntityLogicalName => new EntityCollection([type]),
                 SdkMessageProcessingStep.EntityLogicalName => new EntityCollection([step]),
+                "solutioncomponentdefinition" => PackageComponentType(),
                 _ => new EntityCollection()
             });
+        SetupDependents(step.Id, assemblyId, type.Id);
 
         // Act
         var result = await _sut.UnregisterPackageAsync(packageId, force: true);
@@ -2767,7 +2769,77 @@ public class PluginRegistrationServiceTests
         }
     }
 
-    // A data provider that used the last type stopped the delete, after the other types were gone.
+    // The component type of a package has no fixed number.
+    private static EntityCollection PackageComponentType() => new([new Entity("solutioncomponentdefinition") { ["solutioncomponenttype"] = 10061 }]);
+
+    private List<RetrieveDependenciesForDeleteRequest> SetupDependents(params Guid[] dependents)
+    {
+        var asked = new List<RetrieveDependenciesForDeleteRequest>();
+        _mockPooledClient.Setup(s => s.ExecuteAsync(It.IsAny<RetrieveDependenciesForDeleteRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<OrganizationRequest, CancellationToken>((request, _) => asked.Add((RetrieveDependenciesForDeleteRequest)request))
+            .ReturnsAsync(new RetrieveDependenciesForDeleteResponse
+            {
+                Results = { ["EntityCollection"] = new EntityCollection(dependents.Select(id => new Entity("dependency") { ["dependentcomponentobjectid"] = id }).ToList()) }
+            });
+        return asked;
+    }
+
+    // GH #2273: with --force the steps, and in a package any type, were deleted although something else used a type.
+    [Theory]
+    [InlineData("Package", false, false, true)]
+    [InlineData("Package", true, true, true)]
+    [InlineData("Assembly", false, false, true)]
+    [InlineData("Assembly", true, true, true)]
+    [InlineData("Type", false, false, true)]
+    [InlineData("Type", true, true, true)]
+    [InlineData("Package", true, true, false)]
+    [InlineData("Assembly", true, true, false)]
+    [InlineData("Type", true, true, false)]
+    public async Task Unregister_DeletesNothing_WhenSomethingElseUsesAType(string target, bool force, bool hasStep, bool dataProvider)
+    {
+        var package = new PluginPackage { Id = Guid.NewGuid(), Name = "Selected", [PluginPackage.Fields.IsManaged] = false };
+        var assembly = new PluginAssembly { Id = Guid.NewGuid(), Name = "Selected", [PluginAssembly.Fields.IsManaged] = false, [PluginAssembly.Fields.IsHidden] = new BooleanManagedProperty(false) };
+        var plain = new PluginType { Id = Guid.NewGuid(), TypeName = "Contoso.Plain", [PluginType.Fields.IsManaged] = false };
+        var used = new PluginType { Id = Guid.NewGuid(), TypeName = "Contoso.Used", [PluginType.Fields.IsManaged] = false };
+        var step = new SdkMessageProcessingStep { Id = Guid.NewGuid(), Name = "Test step" };
+        _mockPooledClient
+            .Setup(s => s.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryBase query, CancellationToken _) => ((QueryExpression)query).EntityName switch
+            {
+                PluginPackage.EntityLogicalName => new EntityCollection([package]),
+                PluginAssembly.EntityLogicalName => new EntityCollection([assembly]),
+                PluginType.EntityLogicalName => new EntityCollection(target == "Type" ? [used] : [plain, used]),
+                SdkMessageProcessingStep.EntityLogicalName when hasStep => new EntityCollection([step]),
+                // A column that the data provider commands do not show counts too.
+                EntityDataProvider.EntityLogicalName when dataProvider => new EntityCollection(
+                    [new Entity(EntityDataProvider.EntityLogicalName, Guid.NewGuid()) { ["name"] = "Contoso data", ["upsertplugin"] = used.Id }]),
+                "solutioncomponentdefinition" => PackageComponentType(),
+                _ => new EntityCollection()
+            });
+        // What is deleted with the record does not count; the last one stays behind.
+        Guid[] deletedWithIt = target switch { "Package" => [assembly.Id, plain.Id, used.Id, step.Id], "Assembly" => [plain.Id, used.Id, step.Id], _ => [step.Id] };
+        var asked = SetupDependents([.. deletedWithIt, Guid.NewGuid()]);
+
+        var error = await Assert.ThrowsAsync<UnregisterException>(() => target switch
+        {
+            "Package" => _sut.UnregisterPackageAsync(package.Id, force),
+            "Assembly" => _sut.UnregisterAssemblyAsync(assembly.Id, force),
+            _ => _sut.UnregisterPluginTypeAsync(used.Id, force)
+        });
+
+        Assert.Equal((ErrorCodes.Plugin.InUse, target), (error.ErrorCode, error.EntityType));
+        Assert.Contains("Nothing was deleted", error.Message);
+        Assert.Equal(dataProvider ? "\"Contoso data\" uses Contoso.Used" : null, error.InTheWay);
+        if (!dataProvider)
+        {
+            Assert.Contains("1 other component", error.Message);
+            var expected = target switch { "Package" => (package.Id, 10061), "Assembly" => (assembly.Id, 91), _ => (used.Id, 90) };
+            Assert.Equal(expected, Assert.Single(asked.Select(a => (a.ObjectId, a.ComponentType))));
+        }
+        _mockPooledClient.Verify(s => s.DeleteAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    // Something that used the last type stopped the delete, after the other types were gone.
     [Theory]
     [InlineData("Package", false)]
     [InlineData("Package", true)]
@@ -2808,10 +2880,13 @@ public class PluginRegistrationServiceTests
         Assert.Equal((ErrorCodes.Plugin.InUse, target, "Selected"), (error.ErrorCode, error.EntityType, error.EntityName));
         Assert.Contains("Nothing was deleted", error.Message);
         Assert.DoesNotContain(type.Id.ToString(), error.Message);
+        // Data providers were looked up before, and there was none.
+        Assert.DoesNotContain("data provider", error.Message);
         Assert.Equal([target switch { "Package" => package.Id, "Assembly" => assembly.Id, _ => type.Id }], attempted);
     }
 
-    // With --force the step and the first type are gone by then (GH #2273), so the refusal must not say that nothing was deleted.
+    // Something can start to use a type after the check for that (GH #2273). By then the step and the first type are gone,
+    // so the refusal must not say that nothing was deleted.
     [Fact]
     public async Task UnregisterAssemblyAsync_Force_DoesNotSayThatNothingWasDeleted_WhenALaterTypeIsRefused()
     {
@@ -2832,6 +2907,7 @@ public class PluginRegistrationServiceTests
                 { EntityName: SdkMessageProcessingStep.EntityLogicalName } => new EntityCollection([step]),
                 _ => new EntityCollection()
             });
+        SetupDependents(step.Id, first.Id, used.Id);
         var deleted = new List<Guid>();
         _mockPooledClient
             .Setup(s => s.DeleteAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))

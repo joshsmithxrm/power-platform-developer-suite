@@ -392,8 +392,8 @@ public partial class RpcMethodHandler : IDisposable
                     .Select(e => new RpcValidationError { Field = e.Field, Message = e.Message })
                     .ToList();
                 break;
-            case UnregisterException { HiddenSteps: { } hiddenSteps }:
-                data.Target = hiddenSteps;
+            case UnregisterException { InTheWay: { } inTheWay }:
+                data.Target = inTheWay;
                 break;
             case PpdsNotFoundException notFoundEx:
                 data.ResourceType = notFoundEx.ResourceType;
