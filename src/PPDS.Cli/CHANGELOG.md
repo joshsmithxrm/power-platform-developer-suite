@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Breaking: `import-jobs wait` fails when the import failed.** It printed "Import job completed" and exited 0 for every finished job. Now it exits 0 only when the job's own result says success or warning. Otherwise it exits 2 with `Solution.ImportFailed` and the reason, also in JSON. For an import that succeeded with warnings it says so (JSON `hasWarnings`). (#2244)
 - `data update`, `data load`, `data copy` and `data import --continue-on-error` write the good records of a batch when Dataverse refuses one of them, and list the error only for the refused record. They wrote none of the batch and listed that error for all of it (#2356).
 - `query sql`, `api request` and the `connections` commands accept a profile that signs in with a certificate. They refused it, although the same profile could connect (#2350).
 - `auth who` and `env who` take `--profile`. They always reported on the active profile (#2352).

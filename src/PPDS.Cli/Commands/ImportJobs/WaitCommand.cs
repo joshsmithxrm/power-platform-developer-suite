@@ -10,7 +10,7 @@ using PPDS.Cli.Services.ImportJobs;
 namespace PPDS.Cli.Commands.ImportJobs;
 
 /// <summary>
-/// Wait for an import job to complete.
+/// Wait for an import job to complete, and fail when the import failed.
 /// </summary>
 public static class WaitCommand
 {
@@ -33,7 +33,7 @@ public static class WaitCommand
             DefaultValueFactory = _ => 5
         };
 
-        var command = new Command("wait", "Wait for an import job to complete")
+        var command = new Command("wait", "Wait for an import job to complete, and fail when the import failed")
         {
             idArgument,
             timeoutOption,
@@ -90,47 +90,14 @@ public static class WaitCommand
                 Console.Error.WriteLine($"Waiting for import job {importJobId} to complete...");
             }
 
-            var startTime = DateTime.UtcNow;
-            double lastProgress = -1;
-
-            var job = await importJobService.WaitForCompletionAsync(
+            return await WaitAsync(
+                importJobService,
+                writer,
                 importJobId,
                 TimeSpan.FromSeconds(intervalSeconds),
                 TimeSpan.FromMinutes(timeoutMinutes),
-                j =>
-                {
-                    if (!globalOptions.IsJsonMode && Math.Abs(j.Progress - lastProgress) >= 1)
-                    {
-                        Console.Error.WriteLine($"  Progress: {j.Progress:F0}%");
-                        lastProgress = j.Progress;
-                    }
-                },
+                globalOptions.IsJsonMode,
                 cancellationToken);
-
-            var duration = DateTime.UtcNow - startTime;
-
-            if (globalOptions.IsJsonMode)
-            {
-                var output = new WaitOutput
-                {
-                    Id = job.Id,
-                    SolutionName = job.SolutionName,
-                    Progress = job.Progress,
-                    IsComplete = job.IsComplete,
-                    CompletedOn = job.CompletedOn,
-                    DurationSeconds = duration.TotalSeconds
-                };
-                writer.WriteSuccess(output);
-            }
-            else
-            {
-                Console.Error.WriteLine();
-                Console.Error.WriteLine($"Import job completed in {duration.TotalSeconds:F1} seconds.");
-                Console.Error.WriteLine($"  Solution: {job.SolutionName ?? "-"}");
-                Console.Error.WriteLine($"  Progress: {job.Progress:F0}%");
-            }
-
-            return ExitCodes.Success;
         }
         catch (TimeoutException ex)
         {
@@ -150,6 +117,75 @@ public static class WaitCommand
         }
     }
 
+    internal static async Task<int> WaitAsync(
+        IImportJobService importJobService,
+        IOutputWriter writer,
+        Guid importJobId,
+        TimeSpan interval,
+        TimeSpan timeout,
+        bool isJsonMode,
+        CancellationToken cancellationToken)
+    {
+        var startTime = DateTime.UtcNow;
+        double lastProgress = -1;
+
+        var job = await importJobService.WaitForCompletionAsync(
+            importJobId,
+            interval,
+            timeout,
+            j =>
+            {
+                if (!isJsonMode && Math.Abs(j.Progress - lastProgress) >= 1)
+                {
+                    Console.Error.WriteLine($"  Progress: {j.Progress:F0}%");
+                    lastProgress = j.Progress;
+                }
+            },
+            cancellationToken);
+
+        var duration = DateTime.UtcNow - startTime;
+
+        // A finished job can have failed. Only its own record says which.
+        var outcome = ImportJobOutcome.Read(await importJobService.GetDataAsync(importJobId, cancellationToken));
+        if (!outcome.Succeeded)
+        {
+            writer.WriteError(StructuredError.Create(
+                ErrorCodes.Solution.ImportFailed,
+                $"Import job {importJobId} finished, but the import of solution '{job.SolutionName ?? "-"}' did not succeed. " +
+                $"{outcome.Reason} Full result: ppds import-jobs data {importJobId}",
+                target: importJobId.ToString()));
+            return ExitCodes.Failure;
+        }
+
+        if (isJsonMode)
+        {
+            var output = new WaitOutput
+            {
+                Id = job.Id,
+                SolutionName = job.SolutionName,
+                Progress = job.Progress,
+                IsComplete = job.IsComplete,
+                HasWarnings = outcome.HasWarnings,
+                CompletedOn = job.CompletedOn,
+                DurationSeconds = duration.TotalSeconds
+            };
+            writer.WriteSuccess(output);
+        }
+        else
+        {
+            Console.Error.WriteLine();
+            Console.Error.WriteLine($"Import job completed {(outcome.HasWarnings ? "with warnings " : "")}in {duration.TotalSeconds:F1} seconds.");
+            Console.Error.WriteLine($"  Solution: {job.SolutionName ?? "-"}");
+            Console.Error.WriteLine($"  Progress: {job.Progress:F0}%");
+            if (outcome.HasWarnings)
+            {
+                Console.Error.WriteLine($"  Warnings: ppds import-jobs data {importJobId}");
+            }
+        }
+
+        return ExitCodes.Success;
+    }
+
     #region Output Models
 
     private sealed class WaitOutput
@@ -165,6 +201,9 @@ public static class WaitCommand
 
         [JsonPropertyName("isComplete")]
         public bool IsComplete { get; set; }
+
+        [JsonPropertyName("hasWarnings")]
+        public bool HasWarnings { get; set; }
 
         [JsonPropertyName("completedOn")]
         public DateTime? CompletedOn { get; set; }
