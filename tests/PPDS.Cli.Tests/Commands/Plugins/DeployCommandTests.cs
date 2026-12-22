@@ -14,10 +14,12 @@ using PPDS.Cli.Plugins.Registration;
 using PPDS.Cli.Services;
 using PPDS.Cli.Services.Plugins;
 using PPDS.Cli.Tests.Plugins;
+using PPDS.Cli.Tests.TestHelpers;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Commands.Plugins;
 
+[Collection(nameof(CurrentDirectoryMutatingCollection))]
 public class DeployCommandTests : IDisposable
 {
     private readonly Command _command;

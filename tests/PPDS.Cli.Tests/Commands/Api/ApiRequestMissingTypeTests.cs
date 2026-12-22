@@ -10,7 +10,8 @@ namespace PPDS.Cli.Tests.Commands.Api;
 
 /// <summary>
 /// The real <c>api request</c> command. Its profile names a certificate file that does not exist: the file is opened only
-/// for a sign-in, so a refusal shows that the command stopped before one.
+/// for a sign-in, so a refusal shows that the command stopped before one. Windows only: a certificate profile reads the
+/// credential store, which the Linux build machine does not have.
 /// </summary>
 [Trait("Category", "Unit")]
 [Collection(EnvironmentVariableMutatingCollection.Name)]
@@ -18,6 +19,11 @@ public sealed class ApiRequestMissingTypeTests : IDisposable
 {
     private const string Url = "https://a.invalid";
     private const string Refusal = "Error: Mutating request blocked on Production environment '" + Url + "'. Add --confirm to proceed.";
+
+    private sealed class WindowsOnlyTheoryAttribute : TheoryAttribute
+    {
+        public WindowsOnlyTheoryAttribute() => Skip = OperatingSystem.IsWindows() ? null : "Needs the Windows credential store.";
+    }
 
     private readonly DirectoryInfo _config = Directory.CreateTempSubdirectory("ppds-api-type-");
     private readonly Dictionary<string, string?> _original = new();
@@ -47,7 +53,7 @@ public sealed class ApiRequestMissingTypeTests : IDisposable
         _config.Delete(recursive: true);
     }
 
-    [Theory]
+    [WindowsOnlyTheory]
     [InlineData(null, null, true)]
     [InlineData(EnvironmentType.Unknown, null, true)]
     [InlineData(EnvironmentType.Production, null, false)]
@@ -77,7 +83,7 @@ public sealed class ApiRequestMissingTypeTests : IDisposable
         var exit = await new RootCommand { ApiRequestCommand.Create() }
             .Parse(["request", "--path", "/api/data/v9.2/accounts", "--method", "POST", "--body", "{}"]).InvokeAsync();
 
-        Assert.True(exit == ExitCodes.Failure, $"exit {exit}: {_error}");
+        Assert.True(exit == ExitCodes.Failure, $"Exit code {exit}: {_error}");
         var expected = Refusal + (explained ? " This environment has no saved type, so it is treated as Production." : "");
         Assert.Contains(expected + Environment.NewLine, _error.ToString());
 
