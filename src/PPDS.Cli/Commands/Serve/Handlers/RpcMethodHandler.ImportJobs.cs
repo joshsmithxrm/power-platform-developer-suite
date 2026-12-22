@@ -92,12 +92,7 @@ public partial class RpcMethodHandler
         string? profileName = null,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(id) || !Guid.TryParse(id, out var importJobId))
-        {
-            throw new RpcException(
-                ErrorCodes.Validation.RequiredField,
-                "The 'id' parameter must be a valid GUID");
-        }
+        var importJobId = ReadRecordId(id, nameof(id));
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {

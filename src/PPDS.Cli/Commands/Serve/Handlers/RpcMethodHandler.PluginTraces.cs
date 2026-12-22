@@ -70,10 +70,11 @@ public partial class RpcMethodHandler
         string? profileName = null,
         CancellationToken cancellationToken = default)
     {
+        var serviceFilter = MapTraceFilterFromDto(filter);
+
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
             var traceService = sp.GetRequiredService<IPluginTraceService>();
-            var serviceFilter = MapTraceFilterFromDto(filter);
             var result = await traceService.ListAsync(serviceFilter, top, ct);
 
             return new PluginTracesListResponse
@@ -95,12 +96,7 @@ public partial class RpcMethodHandler
         string? profileName = null,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(id) || !Guid.TryParse(id, out var traceId))
-        {
-            throw new RpcException(
-                ErrorCodes.Validation.RequiredField,
-                "The 'id' parameter must be a valid GUID");
-        }
+        var traceId = ReadRecordId(id, nameof(id));
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
@@ -128,12 +124,7 @@ public partial class RpcMethodHandler
         string? profileName = null,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(correlationId) || !Guid.TryParse(correlationId, out var corrId))
-        {
-            throw new RpcException(
-                ErrorCodes.Validation.RequiredField,
-                "The 'correlationId' parameter must be a valid GUID");
-        }
+        var corrId = ReadRecordId(correlationId, nameof(correlationId));
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
@@ -302,7 +293,7 @@ public partial class RpcMethodHandler
             PrimaryEntity = dto.PrimaryEntity,
             Mode = mode,
             HasException = dto.HasException,
-            CorrelationId = dto.CorrelationId != null && Guid.TryParse(dto.CorrelationId, out var corrId) ? corrId : null,
+            CorrelationId = ReadOptionalRecordId(dto.CorrelationId, "filter.correlationId"),
             MinDurationMs = dto.MinDurationMs,
             CreatedAfter = dto.StartDate != null && DateTime.TryParse(dto.StartDate, null, System.Globalization.DateTimeStyles.RoundtripKind, out var startDate) ? startDate : null,
             CreatedBefore = dto.EndDate != null && DateTime.TryParse(dto.EndDate, null, System.Globalization.DateTimeStyles.RoundtripKind, out var endDate) ? endDate : null

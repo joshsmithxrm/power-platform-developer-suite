@@ -35,10 +35,7 @@ public sealed class ImportJobsGetTool : McpToolBase
     {
         try
         {
-            if (!Guid.TryParse(id, out var importJobId))
-            {
-                throw new ArgumentException($"Invalid import job ID: '{id}'. Must be a valid GUID.");
-            }
+            var importJobId = ReadRecordId(id, nameof(id));
 
             await using var serviceProvider = await CreateScopeAsync(cancellationToken, (nameof(id), id)).ConfigureAwait(false);
             var service = serviceProvider.GetRequiredService<IImportJobService>();

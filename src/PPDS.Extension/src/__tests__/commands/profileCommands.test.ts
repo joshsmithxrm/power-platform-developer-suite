@@ -91,4 +91,17 @@ describe('creating a profile', () => {
         expect(daemon.envList).toHaveBeenCalledExactlyOnceWith(undefined, undefined, `new#${IDENTITY}`);
         expect(daemon.envSelect).toHaveBeenCalledExactlyOnceWith(url, `new#${IDENTITY}`);
     });
+
+    it('takes spaces in the optional name field as no name', async () => {
+        vi.clearAllMocks();
+        const daemon = { onDeviceCode: vi.fn(), profilesCreate: vi.fn().mockRejectedValue(new Error('stop here')) };
+        registerProfileCommands({ subscriptions: [] } as unknown as vscodeTypes.ExtensionContext, daemon as unknown as DaemonClient, vi.fn());
+        vi.mocked(vscode.window.showInputBox).mockResolvedValue('  ');
+        vi.mocked(vscode.window.showQuickPick).mockImplementation(async (items: any) =>
+            items.find((item: any) => item.authMethodId === 'DeviceCode') ?? items[0]);
+
+        await host.handlers.get('ppds.createProfile')!();
+
+        expect(daemon.profilesCreate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: undefined }));
+    });
 });
