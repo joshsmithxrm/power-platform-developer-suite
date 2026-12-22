@@ -60,7 +60,7 @@ public partial class RpcMethodHandler
 
     /// <summary>
     /// Lists plugin trace logs with optional filtering.
-    /// Maps to: ppds plugintraces list --json
+    /// Maps to: ppds plugin-traces list --json
     /// </summary>
     [JsonRpcMethod("pluginTraces/list")]
     public async Task<PluginTracesListResponse> PluginTracesListAsync(
@@ -87,7 +87,7 @@ public partial class RpcMethodHandler
 
     /// <summary>
     /// Gets a single plugin trace with full details.
-    /// Maps to: ppds plugintraces get --json
+    /// Maps to: ppds plugin-traces get --json
     /// </summary>
     [JsonRpcMethod("pluginTraces/get")]
     public async Task<PluginTracesGetResponse> PluginTracesGetAsync(
@@ -115,7 +115,7 @@ public partial class RpcMethodHandler
 
     /// <summary>
     /// Builds a timeline hierarchy from traces with the given correlation ID.
-    /// Maps to: ppds plugintraces timeline --json
+    /// Maps to: ppds plugin-traces timeline --json
     /// </summary>
     [JsonRpcMethod("pluginTraces/timeline")]
     public async Task<PluginTracesTimelineResponse> PluginTracesTimelineAsync(
@@ -140,7 +140,7 @@ public partial class RpcMethodHandler
 
     /// <summary>
     /// Deletes plugin traces by IDs, by age, or by filter.
-    /// Maps to: ppds plugintraces delete --json
+    /// Maps to: ppds plugin-traces delete --json
     /// </summary>
     [JsonRpcMethod("pluginTraces/delete")]
     public async Task<PluginTracesDeleteResponse> PluginTracesDeleteAsync(
@@ -216,7 +216,7 @@ public partial class RpcMethodHandler
 
     /// <summary>
     /// Gets the current plugin trace logging level.
-    /// Maps to: ppds plugintraces tracelevel --json
+    /// Maps to: ppds plugin-traces settings get --json
     /// </summary>
     [JsonRpcMethod("pluginTraces/traceLevel")]
     public async Task<PluginTracesTraceLevelResponse> PluginTracesTraceLevelAsync(
@@ -239,7 +239,7 @@ public partial class RpcMethodHandler
 
     /// <summary>
     /// Sets the plugin trace logging level.
-    /// Maps to: ppds plugintraces settracelevel --json
+    /// Maps to: ppds plugin-traces settings set --json
     /// </summary>
     [JsonRpcMethod("pluginTraces/setTraceLevel")]
     public async Task<PluginTracesSetTraceLevelResponse> PluginTracesSetTraceLevelAsync(

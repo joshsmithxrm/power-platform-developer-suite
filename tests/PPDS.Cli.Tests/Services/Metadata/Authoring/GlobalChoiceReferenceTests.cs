@@ -370,11 +370,8 @@ public sealed class GlobalChoiceReferenceTests : IDisposable
         _pool.VerifyNoOtherCalls();
     }
 
-    [Theory]
-    [InlineData(false, "--choice")]
-    [InlineData(false, "--option-set-name")]
-    [InlineData(true, "--option-set-name")]
-    public async Task CliActions_PreserveSpellingAndAttachStoredName(bool deprecatedColumn, string flag)
+    [Fact]
+    public async Task CliActions_PreserveSpellingAndAttachStoredName()
     {
         const string input = "New_sErViCeType";
         var adapter = new Mock<IMetadataAuthoringService>(MockBehavior.Strict);
@@ -388,11 +385,9 @@ public sealed class GlobalChoiceReferenceTests : IDisposable
 
         Task<ServiceProvider> Provider(CancellationToken _) =>
             Task.FromResult(new ServiceCollection().AddSingleton(adapter.Object).BuildServiceProvider());
-        var command = deprecatedColumn
-            ? ColumnCommandGroup.CreateCreateCommand(Provider)
-            : AttributeCommandGroup.CreateCreateCommand(Provider);
+        var command = AttributeCommandGroup.CreateCreateCommand(Provider);
         var parsed = command.Parse(["--solution", "TestSolution", "--entity", "account", "--name", "new_TestField",
-            "--display-name", "Test", "--type", "Choice", flag, input, "--output-format", "Json"]);
+            "--display-name", "Test", "--type", "Choice", "--choice", input, "--output-format", "Json"]);
         Assert.Empty(parsed.Errors);
         var action = Assert.IsAssignableFrom<AsynchronousCommandLineAction>(parsed.Action);
         Assert.Equal(ExitCodes.Success, await action.InvokeAsync(parsed, _cancellation.Token));

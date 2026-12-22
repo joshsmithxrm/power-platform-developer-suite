@@ -108,12 +108,6 @@ public static class AttributeCommandGroup
             Description = "DateTime behavior: UserLocal, DateOnly, or TimeZoneIndependent"
         };
 
-        var optionSetNameOption = new Option<string?>("--option-set-name")
-        {
-            Description = "[Deprecated alias for --choice] Name of an existing global option set",
-            Hidden = true
-        };
-
         var choiceOption = new Option<string?>("--choice")
         {
             Description = "Attach the Choice/Choices column to an existing GLOBAL option set by name (mutually exclusive with --option/--options/--options-file)"
@@ -181,7 +175,6 @@ public static class AttributeCommandGroup
             precisionOption,
             formatOption,
             dateTimeBehaviorOption,
-            optionSetNameOption,
             choiceOption,
             optionsOption,
             optionOption,
@@ -213,7 +206,6 @@ public static class AttributeCommandGroup
             var precision = parseResult.GetValue(precisionOption);
             var format = parseResult.GetValue(formatOption);
             var dateTimeBehavior = parseResult.GetValue(dateTimeBehaviorOption);
-            var optionSetName = parseResult.GetValue(optionSetNameOption);
             var choice = parseResult.GetValue(choiceOption);
             var optionsRaw = parseResult.GetValue(optionsOption);
             var optionArgs = parseResult.GetValue(optionOption);
@@ -230,10 +222,9 @@ public static class AttributeCommandGroup
 
             var writer = ServiceFactory.CreateOutputWriter(globalOptions);
 
-            // --choice (or legacy --option-set-name) attaches a GLOBAL option set; it is mutually
-            // exclusive with the local-option inputs (--option/--options/--options-file). (#1161, AC-53)
-            var resolvedChoice = !string.IsNullOrWhiteSpace(choice) ? choice : optionSetName;
-            var hasGlobal = !string.IsNullOrWhiteSpace(resolvedChoice);
+            // --choice attaches a GLOBAL option set; it is mutually exclusive with the local-option
+            // inputs (--option/--options/--options-file). (#1161, AC-53)
+            var hasGlobal = !string.IsNullOrWhiteSpace(choice);
             var hasLocal = (optionArgs is { Length: > 0 })
                            || !string.IsNullOrWhiteSpace(optionsFile)
                            || !string.IsNullOrWhiteSpace(optionsRaw);
@@ -264,7 +255,7 @@ public static class AttributeCommandGroup
             return await ExecuteCreateAsync(
                 solution, entity, name, displayName, type, description,
                 requiredLevel, maxLength, minValue, maxValue, precision, format,
-                dateTimeBehavior, resolvedChoice, options, defaultValue,
+                dateTimeBehavior, choice, options, defaultValue,
                 trueLabel, falseLabel, maxSizeInKB, dryRun, publish,
                 profileVal, environmentVal, globalOptions, cancellationToken, serviceProviderFactory);
         });

@@ -36,7 +36,6 @@ public static class EnvironmentVariablesCommandGroup
             ExportCommand.Create(),
             UrlCommand.Create()
         };
-        command.Aliases.Add("environmentvariables"); // deprecated pre-#1246 name; see Infrastructure/CommandAliasDeprecation.cs
 
         return command;
     }

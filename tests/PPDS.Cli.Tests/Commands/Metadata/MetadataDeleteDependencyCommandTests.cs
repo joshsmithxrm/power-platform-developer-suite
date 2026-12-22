@@ -26,21 +26,15 @@ public sealed class MetadataDeleteDependencyCommandTests(ITestOutputHelper outpu
 {
     [Theory]
     [InlineData("entity", true)]
-    [InlineData("table", true)]
     [InlineData("attribute", true)]
-    [InlineData("column", true)]
     [InlineData("relationship", true)]
     [InlineData("key", true)]
     [InlineData("optionset", true)]
-    [InlineData("choice", true)]
     [InlineData("entity", false)]
-    [InlineData("table", false)]
     [InlineData("attribute", false)]
-    [InlineData("column", false)]
     [InlineData("relationship", false)]
     [InlineData("key", false)]
     [InlineData("optionset", false)]
-    [InlineData("choice", false)]
     public async Task AllAliases_BlockedDryRunShowsComponentsAndNonzero(string noun, bool json)
     {
         using var f = new Fixture(Family(noun)) { Blockers = true };
@@ -65,13 +59,10 @@ public sealed class MetadataDeleteDependencyCommandTests(ITestOutputHelper outpu
 
     [Theory]
     [InlineData("entity")]
-    [InlineData("table")]
     [InlineData("attribute")]
-    [InlineData("column")]
     [InlineData("relationship")]
     [InlineData("key")]
     [InlineData("optionset")]
-    [InlineData("choice")]
     public async Task AllAliases_EmptyCompleteObservationDoesNotClaimFeasibility(string noun)
     {
         using var f = new Fixture(Family(noun));
@@ -89,13 +80,10 @@ public sealed class MetadataDeleteDependencyCommandTests(ITestOutputHelper outpu
 
     [Theory]
     [InlineData("entity")]
-    [InlineData("table")]
     [InlineData("attribute")]
-    [InlineData("column")]
     [InlineData("relationship")]
     [InlineData("key")]
     [InlineData("optionset")]
-    [InlineData("choice")]
     public async Task AllAliases_IncompleteDependencyResultIsNeverSuccess(string noun)
     {
         using var f = new Fixture(Family(noun)) { DependencyShape = "more-records" };
@@ -109,13 +97,10 @@ public sealed class MetadataDeleteDependencyCommandTests(ITestOutputHelper outpu
 
     [Theory]
     [InlineData("entity")]
-    [InlineData("table")]
     [InlineData("attribute")]
-    [InlineData("column")]
     [InlineData("relationship")]
     [InlineData("key")]
     [InlineData("optionset")]
-    [InlineData("choice")]
     public async Task Force_DoesNotBypassDependencyRefusal(string noun)
     {
         using var f = new Fixture(Family(noun)) { Blockers = true };
@@ -126,13 +111,10 @@ public sealed class MetadataDeleteDependencyCommandTests(ITestOutputHelper outpu
 
     [Theory]
     [InlineData("entity")]
-    [InlineData("table")]
     [InlineData("attribute")]
-    [InlineData("column")]
     [InlineData("relationship")]
     [InlineData("key")]
     [InlineData("optionset")]
-    [InlineData("choice")]
     public async Task Force_IncompleteDependencyRefusal_ExitsIncompleteAndDeletesNothing(string noun)
     {
         using var f = new Fixture(Family(noun)) { DependencyShape = "more-records" };
@@ -144,13 +126,10 @@ public sealed class MetadataDeleteDependencyCommandTests(ITestOutputHelper outpu
 
     [Theory]
     [InlineData("entity")]
-    [InlineData("table")]
     [InlineData("attribute")]
-    [InlineData("column")]
     [InlineData("relationship")]
     [InlineData("key")]
     [InlineData("optionset")]
-    [InlineData("choice")]
     public async Task Force_RecheckRefusal_ExitsThroughTheCommand(string noun)
     {
         // A clear preflight followed by a refusing service recheck reaches the command's catch path.
@@ -173,13 +152,10 @@ public sealed class MetadataDeleteDependencyCommandTests(ITestOutputHelper outpu
 
     [Theory]
     [InlineData("entity")]
-    [InlineData("table")]
     [InlineData("attribute")]
-    [InlineData("column")]
     [InlineData("relationship")]
     [InlineData("key")]
     [InlineData("optionset")]
-    [InlineData("choice")]
     public async Task DependencyReadFailure_StillExitsFailureNotIncomplete(string noun)
     {
         foreach (var dryRun in new[] { true, false })
@@ -193,8 +169,8 @@ public sealed class MetadataDeleteDependencyCommandTests(ITestOutputHelper outpu
 
     private static string Family(string noun) => noun switch
     {
-        "entity" or "table" => "table", "attribute" or "column" => "column",
-        "optionset" or "choice" => "choice", _ => noun
+        "entity" => "table", "attribute" => "column",
+        "optionset" => "choice", _ => noun
     };
 
     private async Task<(int Exit, string Out, string Error)> Run(Fixture fixture, string noun, bool json, bool dryRun)
@@ -212,16 +188,16 @@ public sealed class MetadataDeleteDependencyCommandTests(ITestOutputHelper outpu
         }
         var command = noun switch
         {
-            "entity" => EntityCommand.CreateDeleteCommand(Provider), "table" => TableCommandGroup.CreateDeleteCommand(Provider),
-            "attribute" => AttributeCommandGroup.CreateDeleteCommand(Provider), "column" => ColumnCommandGroup.CreateDeleteCommand(Provider),
+            "entity" => EntityCommand.CreateDeleteCommand(Provider),
+            "attribute" => AttributeCommandGroup.CreateDeleteCommand(Provider),
             "relationship" => RelationshipCommandGroup.CreateDeleteCommand(Provider), "key" => KeyCommandGroup.CreateDeleteCommand(Provider),
-            "optionset" => OptionSetCommand.CreateDeleteCommand(Provider), "choice" => ChoiceCommandGroup.CreateDeleteCommand(Provider),
+            "optionset" => OptionSetCommand.CreateDeleteCommand(Provider),
             _ => throw new ArgumentOutOfRangeException()
         };
         var args = new List<string> { "--solution", "SyntheticSolution" };
-        if (noun is "entity" or "table" or "attribute" or "column" or "key") args.AddRange(["--entity", "new_table"]);
-        if (noun is "attribute" or "column") args.AddRange(["--column", "new_column"]);
-        if (noun is "relationship" or "key" or "optionset" or "choice") args.AddRange(["--name", "new_name"]);
+        if (noun is "entity" or "attribute" or "key") args.AddRange(["--entity", "new_table"]);
+        if (noun is "attribute") args.AddRange(["--column", "new_column"]);
+        if (noun is "relationship" or "key" or "optionset") args.AddRange(["--name", "new_name"]);
         args.Add(dryRun ? "--dry-run" : "--force");
         if (json) args.AddRange(["--output-format", "json"]);
         using var stdout = new StringWriter(); using var stderr = new StringWriter();

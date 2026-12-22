@@ -99,49 +99,4 @@ public class ImportJobsCommandGroupTests
     }
 
     #endregion
-
-    #region Deprecated Alias Tests (#1246)
-
-    [Fact]
-    public void Create_OldNameIsRegisteredAsAlias()
-    {
-        Assert.Contains("importjobs", _command.Aliases);
-    }
-
-    [Fact]
-    public void OldAlias_SubcommandInvocation_ResolvesToSameGroup()
-    {
-        var root = new RootCommand { _command };
-        var parseResult = root.Parse(["importjobs", "list"]);
-
-        Assert.Empty(parseResult.Errors);
-        var groupResult = Assert.IsType<CommandResult>(parseResult.CommandResult.Parent);
-        Assert.Same(_command, groupResult.Command);
-    }
-
-    [Fact]
-    public void OldAlias_Invocation_EmitsDeprecationWarningOnStderr()
-    {
-        var root = new RootCommand { _command };
-        var parseResult = root.Parse(["importjobs", "list"]);
-        using var writer = new StringWriter();
-
-        CommandAliasDeprecation.WarnIfDeprecatedAliasUsed(parseResult, writer);
-
-        Assert.Equal("warning: 'importjobs' is deprecated; use 'import-jobs'" + Environment.NewLine, writer.ToString());
-    }
-
-    [Fact]
-    public void NewName_Invocation_EmitsNoWarning()
-    {
-        var root = new RootCommand { _command };
-        var parseResult = root.Parse(["import-jobs", "list"]);
-        using var writer = new StringWriter();
-
-        CommandAliasDeprecation.WarnIfDeprecatedAliasUsed(parseResult, writer);
-
-        Assert.Equal(string.Empty, writer.ToString());
-    }
-
-    #endregion
 }

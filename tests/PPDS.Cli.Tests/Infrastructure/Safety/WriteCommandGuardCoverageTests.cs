@@ -37,13 +37,10 @@ public sealed class WriteCommandGuardCoverageTests
         logs: dump=local tail=read
         metadata: attributes=read entities=read entity=read keys=read optionset=read optionsets=read publish=metadata.publish relationships=read
         metadata attribute: add-option=metadata.columnOption.add create=metadata.column.create delete=metadata.column.delete remove-option=metadata.columnOption.remove update=metadata.column.update update-option=metadata.columnOption.update
-        metadata choice: add-option=metadata.option.add create=metadata.globalChoice.create delete=metadata.globalChoice.delete remove-option=metadata.option.delete reorder=metadata.option.reorder update=metadata.globalChoice.update update-option=metadata.option.update
-        metadata column: create=metadata.column.create delete=metadata.column.delete update=metadata.column.update
         metadata entity: add-statusreason=metadata.statusReason.add create=metadata.table.create delete=metadata.table.delete list-statusreasons=read remove-statusreason=metadata.statusReason.remove update=metadata.table.update update-statusreason=metadata.statusReason.update
         metadata key: create=metadata.key.create delete=metadata.key.delete reactivate=metadata.key.reactivate
         metadata optionset: add-option=metadata.option.add create=metadata.globalChoice.create delete=metadata.globalChoice.delete remove-option=metadata.option.delete reorder=metadata.option.reorder update=metadata.globalChoice.update update-option=metadata.option.update
         metadata relationship: create=metadata.relationship.createOneToMany delete=metadata.relationship.delete update=metadata.relationship.update
-        metadata table: create=metadata.table.create delete=metadata.table.delete update=metadata.table.update
         model-driven-app: add-copilot=modeldrivenapps.modify add-table=modeldrivenapps.modify get=read inspect-app-assistant=read list=read list-copilots=read remove-copilot=modeldrivenapps.modify remove-table=modeldrivenapps.modify set-charts=modeldrivenapps.modify set-forms=modeldrivenapps.modify set-sitemap-xml=modeldrivenapps.modify set-views=modeldrivenapps.modify sitemap=read
         org: config=local list=read select=local type=local who=read
         plugin-traces: delete=plugintraces.delete get=read list=read related=read timeline=read

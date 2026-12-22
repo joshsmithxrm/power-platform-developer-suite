@@ -23,6 +23,10 @@ internal static class OldSpellings
     internal static readonly IReadOnlyList<OldSpelling> All =
     [
         new("", ["interactive"], "The terminal UI was removed, and `ppds` alone now prints the help. Use PPDS for VS Code, or `ppds query` in a terminal."),
+        new("", ["plugintraces"], "Use `plugin-traces`, which works the same."),
+        new("", ["environmentvariables"], "Use `environment-variables`, which works the same."),
+        new("", ["connectionreferences"], "Use `connection-references`, which works the same."),
+        new("", ["importjobs"], "Use `import-jobs`, which works the same."),
         new("custom-apis unregister", ["--force"], "Use `--cascade` to delete its request parameters and response properties as well. `-f` is now short for `--output-format`."),
         new("data-sources unregister", ["--force"], "Use `--cascade` to delete its data providers as well."),
         new("data delete", ["--limit"], "Use `--max-affected`, which works the same: if more records match, nothing is deleted."),
@@ -30,6 +34,11 @@ internal static class OldSpellings
         new("data update", ["--limit"], "Use `--max-affected`, which works the same: if more records match, nothing is updated."),
         new("forms", ["reorder-fields"],
             "Use `forms reorder-fields-strict` for the order, and `forms add-field`, `forms remove-field` or `forms move-field` to add, remove or move a field."),
+        new("metadata", ["table"], "Use `metadata entity`, which has the same subcommands and options."),
+        new("metadata", ["column"], "Use `metadata attribute`, which has the same subcommands. In `metadata attribute create`, `--option-set-name` is `--choice`."),
+        new("metadata", ["choice"],
+            "Use `metadata optionset`, which has the same subcommands. In `metadata optionset update-option`, `--new-label` is the new label, and `--label` finds the option by its present label."),
+        new("metadata attribute create", ["--option-set-name"], "Use `--choice`, which works the same."),
         new("model-driven-app add-copilot", ["--force"], "Use `--ignore-eligibility` to add the Copilot to an app that is reported as unsupported."),
         new("plugins download assembly", ["--force"], "Use `--overwrite` to replace the file. `-f` is now short for `--output-format`."),
         new("plugins download package", ["--force"], "Use `--overwrite` to replace the file. `-f` is now short for `--output-format`."),

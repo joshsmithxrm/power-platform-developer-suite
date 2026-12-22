@@ -60,7 +60,7 @@ public partial class RpcMethodHandler
 
     /// <summary>
     /// Lists import jobs for an environment.
-    /// Maps to: ppds importjobs list --json
+    /// Maps to: ppds import-jobs list --json
     /// </summary>
     [JsonRpcMethod("importJobs/list")]
     public async Task<ImportJobsListResponse> ImportJobsListAsync(
@@ -83,7 +83,7 @@ public partial class RpcMethodHandler
 
     /// <summary>
     /// Gets a single import job with full detail including XML data.
-    /// Maps to: ppds importjobs get + ppds importjobs data
+    /// Maps to: ppds import-jobs get + ppds import-jobs data
     /// </summary>
     [JsonRpcMethod("importJobs/get")]
     public async Task<ImportJobsGetResponse> ImportJobsGetAsync(

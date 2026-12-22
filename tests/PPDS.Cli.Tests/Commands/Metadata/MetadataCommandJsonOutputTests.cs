@@ -58,21 +58,21 @@ public class MetadataCommandJsonOutputTests
 
     public static IEnumerable<object[]> AllAuthoringCommands()
     {
-        var tableGroup = TableCommandGroup.Create();
-        foreach (var sub in tableGroup.Subcommands)
-            yield return new object[] { "table", sub.Name, sub };
+        var entityGroup = EntityCommand.Create();
+        foreach (var sub in entityGroup.Subcommands)
+            yield return new object[] { "entity", sub.Name, sub };
 
-        var columnGroup = ColumnCommandGroup.Create();
-        foreach (var sub in columnGroup.Subcommands)
-            yield return new object[] { "column", sub.Name, sub };
+        var attributeGroup = AttributeCommandGroup.Create();
+        foreach (var sub in attributeGroup.Subcommands)
+            yield return new object[] { "attribute", sub.Name, sub };
 
         var relGroup = RelationshipCommandGroup.Create();
         foreach (var sub in relGroup.Subcommands)
             yield return new object[] { "relationship", sub.Name, sub };
 
-        var choiceGroup = ChoiceCommandGroup.Create();
-        foreach (var sub in choiceGroup.Subcommands)
-            yield return new object[] { "choice", sub.Name, sub };
+        var optionSetGroup = OptionSetCommand.Create();
+        foreach (var sub in optionSetGroup.Subcommands)
+            yield return new object[] { "optionset", sub.Name, sub };
 
         var keyGroup = KeyCommandGroup.Create();
         foreach (var sub in keyGroup.Subcommands)
@@ -94,15 +94,15 @@ public class MetadataAuthoringRegistrationTests
     }
 
     [Fact]
-    public void MetadataGroup_HasTableSubcommand()
+    public void MetadataGroup_HasEntitySubcommand()
     {
-        Assert.Contains(_command.Subcommands, c => c.Name == "table");
+        Assert.Contains(_command.Subcommands, c => c.Name == "entity");
     }
 
     [Fact]
-    public void MetadataGroup_HasColumnSubcommand()
+    public void MetadataGroup_HasAttributeSubcommand()
     {
-        Assert.Contains(_command.Subcommands, c => c.Name == "column");
+        Assert.Contains(_command.Subcommands, c => c.Name == "attribute");
     }
 
     [Fact]
@@ -112,9 +112,9 @@ public class MetadataAuthoringRegistrationTests
     }
 
     [Fact]
-    public void MetadataGroup_HasChoiceSubcommand()
+    public void MetadataGroup_HasOptionSetSubcommand()
     {
-        Assert.Contains(_command.Subcommands, c => c.Name == "choice");
+        Assert.Contains(_command.Subcommands, c => c.Name == "optionset");
     }
 
     [Fact]
