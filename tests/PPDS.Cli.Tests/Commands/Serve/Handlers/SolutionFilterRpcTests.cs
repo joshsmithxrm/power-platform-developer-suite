@@ -156,7 +156,7 @@ public sealed class SolutionFilterRpcTests : IDisposable
         var pool = new Mock<IDataverseConnectionPool>(MockBehavior.Strict);
         pool.Setup(p => p.GetClientAsync(null, null, It.IsAny<CancellationToken>())).ReturnsAsync(dataverse.Object);
         var variables = new EnvironmentVariableService(pool.Object, Mock.Of<IShakedownGuard>(), NullLogger<EnvironmentVariableService>.Instance);
-        var references = new ConnectionReferenceService(pool.Object, Mock.Of<IFlowService>(), NullLogger<ConnectionReferenceService>.Instance);
+        var references = new ConnectionReferenceService(Mock.Of<IShakedownGuard>(), pool.Object, Mock.Of<IFlowService>(), NullLogger<ConnectionReferenceService>.Instance);
         using var services = new ServiceCollection()
             .AddSingleton<IEnvironmentVariableService>(variables)
             .AddSingleton<IConnectionReferenceService>(references)

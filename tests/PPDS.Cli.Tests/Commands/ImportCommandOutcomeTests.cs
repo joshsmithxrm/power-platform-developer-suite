@@ -8,6 +8,8 @@ using Moq;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Commands.Data;
 using PPDS.Cli.Infrastructure;
+using PPDS.Cli.Tests.Services.Shared;
+using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Tests.TestHelpers;
 using PPDS.Dataverse.Pooling;
 using PPDS.Migration.Import;
@@ -20,6 +22,7 @@ namespace PPDS.Cli.Tests.Commands;
 public sealed class ImportCommandOutcomeTests : IDisposable
 {
     private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("ppds-import-");
+    private IShakedownGuard _shakedown = new InactiveFakeShakedownGuard();
 
     public enum Scenario
     {
@@ -116,6 +119,7 @@ public sealed class ImportCommandOutcomeTests : IDisposable
         var services = new ServiceCollection();
         services.AddSingleton<IDataverseConnectionPool>(_ => pool.Object);
         services.AddSingleton(importer.Object);
+        services.AddSingleton(_shakedown);
         services.AddSingleton(new ResolvedConnectionInfo
         {
             Profile = new AuthProfile(), EnvironmentUrl = "https://test.invalid"
@@ -383,6 +387,24 @@ public sealed class ImportCommandOutcomeTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task DuringAShakedown_IsRefused_AndTheImporterIsNotCalled()
+    {
+        _shakedown = new ActiveFakeShakedownGuard();
+        var imported = false;
+
+        var (exit, output) = await InvokeAsync(Path.Combine(_directory.FullName, "report"), report: false, json: true, cleanupFails: false,
+            (_, _, _) =>
+            {
+                imported = true;
+                return new ImportResult { Success = true };
+            });
+
+        Assert.NotEqual(0, exit);
+        Assert.Contains("refused: shakedown session is active", output);
+        Assert.False(imported);
+    }
+
     // The command reads the archive's schema before it connects, so the archive needs one it can read.
     private string CreateArchive()
     {
@@ -427,6 +449,7 @@ public sealed class ImportCommandOutcomeTests : IDisposable
         var services = new ServiceCollection();
         services.AddSingleton<IDataverseConnectionPool>(_ => pool.Object);
         services.AddSingleton(importer.Object);
+        services.AddSingleton(_shakedown);
         services.AddSingleton(new ResolvedConnectionInfo
         {
             Profile = new AuthProfile(), EnvironmentUrl = "https://test.invalid"
@@ -452,7 +475,8 @@ public sealed class ImportCommandOutcomeTests : IDisposable
             Console.SetError(stderr);
         }
 
-        pool.Verify(p => p.DisposeAsync(), Times.Once);
+        // A shakedown refuses the import before a connection is opened, so there is none to close.
+        pool.Verify(p => p.DisposeAsync(), _shakedown is InactiveFakeShakedownGuard ? Times.Once() : Times.Never());
         Assert.DoesNotContain("private-cleanup-details", output.ToString());
         Assert.Equal(cleanupFails, output.ToString().Contains("Connection cleanup failed"));
         return (exit, output.ToString());

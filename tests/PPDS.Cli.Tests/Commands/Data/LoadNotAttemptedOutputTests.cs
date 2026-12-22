@@ -28,6 +28,7 @@ namespace PPDS.Cli.Tests.Commands.Data;
 [Collection(nameof(ConsoleCaptureCollection))]
 public sealed class LoadNotAttemptedOutputTests : IDisposable
 {
+    private IShakedownGuard _shakedown = new InactiveFakeShakedownGuard();
     private readonly string _csvPath = Path.Combine(Path.GetTempPath(), $"ppds-load-noanswer-{Guid.NewGuid():N}.csv");
 
     public LoadNotAttemptedOutputTests() =>
@@ -39,6 +40,19 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
         {
             File.Delete(_csvPath);
         }
+    }
+
+    [Fact]
+    public async Task DuringAShakedown_IsRefused_AndSendsNoWrite()
+    {
+        _shakedown = new ActiveFakeShakedownGuard();
+        var fake = Fake(1);
+
+        var (exit, stdout, stderr) = await RunAsync(fake, 1, json: true, CancellationToken.None);
+
+        Assert.NotEqual(ExitCodes.Success, exit);
+        Assert.Contains("'data.load' refused: shakedown session is active", stdout + stderr);
+        Assert.Empty(fake.DescribeWriteRequests());
     }
 
     [Theory]
@@ -162,7 +176,7 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
         Task<ServiceProvider> Provider(string? profile, string? environment, CancellationToken ct) =>
             Task.FromResult(new ServiceCollection()
                 .AddSingleton(fake.Pool.Object)
-                .AddSingleton<IShakedownGuard>(new InactiveFakeShakedownGuard())
+                .AddSingleton(_shakedown)
                 .AddSingleton<IBulkOperationExecutor>(fake.CreateExecutor(maxParallelBatches: parallelism))
                 .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "synthetic-only" }, EnvironmentUrl = "https://fixture.example.test" })
                 .BuildServiceProvider());
