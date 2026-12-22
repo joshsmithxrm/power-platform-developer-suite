@@ -51,7 +51,9 @@ Import facts worth knowing (all real flags, see reference):
   (needs `--user-mapping`).
 - The commands that write stop at the first error; `--continue-on-error` goes
   on with the other records. Without it, one refused record fails its whole
-  batch, so the failed count can be higher than the number of bad records.
+  batch in `import`, `copy`, `load` and `update`, so the failed count can be
+  higher than the number of bad records. `delete` and `truncate` stop at that
+  record; the ones before it are already deleted.
 - `--error-report <path>` streams per-record failures to `.errors.jsonl`. Give
   each run a new path: existing reports are never overwritten.
 - Exit code 1 means records failed; report "X of Y". Exit code 12 means a write
