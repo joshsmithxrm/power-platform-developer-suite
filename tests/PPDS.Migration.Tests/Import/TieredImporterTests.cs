@@ -5880,6 +5880,17 @@ public class TieredImporterTests
         var data = await new CmtDataReader(new CmtSchemaReader()).ReadAsync(archive);
 
         SetupSchemaValidatorNoMismatches();
+        // The import compares the amounts with the places the target's column keeps (#2330).
+        var account = new Microsoft.Xrm.Sdk.Metadata.EntityMetadata { LogicalName = "account" };
+        account.GetType().GetProperty("Attributes")!.SetValue(account, new Microsoft.Xrm.Sdk.Metadata.AttributeMetadata[]
+        {
+            new Microsoft.Xrm.Sdk.Metadata.MoneyAttributeMetadata { LogicalName = "revenue", PrecisionSource = 0, Precision = 2 }
+        });
+        var client = new Mock<IPooledClient>();
+        client.Setup(c => c.ExecuteAsync(It.IsAny<RetrieveEntityRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RetrieveEntityResponse { Results = new ParameterCollection { ["EntityMetadata"] = account } });
+        _connectionPool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(client.Object);
         var sent = new List<Entity>();
         BulkOperationResult Record(IEnumerable<Entity> records)
         {
