@@ -33,7 +33,7 @@ public sealed class SolutionFilterRpcTests : IDisposable
 {
     private const string Url = "https://offline.invalid";
     private const string SolutionName = "test_solution";
-    private static readonly Guid SolutionId = new("aaaaaaaa-1111-2222-3333-444444444444");
+    private static readonly Guid SolutionId = new("0aaaaaaa-1111-2222-3333-444444444444");
     private static readonly Guid UnknownId = new("bbbbbbbb-1111-2222-3333-444444444444");
 
     // The daemon only writes below the folder it was started in.
@@ -43,7 +43,8 @@ public sealed class SolutionFilterRpcTests : IDisposable
     public void Dispose() => File.Delete(_file);
 
     public static TheoryData<string> KnownSolution => new() { SolutionId.ToString(), SolutionId.ToString().ToUpperInvariant(), SolutionName };
-    public static TheoryData<string> UnknownSolution => new() { UnknownId.ToString(), "no_such_solution" };
+    // The last is a damaged id, which .NET's GUID parser reads as SolutionId (#1949).
+    public static TheoryData<string> UnknownSolution => new() { UnknownId.ToString(), "no_such_solution", "+aaaaaaa-1111-2222-3333-444444444444" };
 
     [Theory]
     [MemberData(nameof(KnownSolution))]

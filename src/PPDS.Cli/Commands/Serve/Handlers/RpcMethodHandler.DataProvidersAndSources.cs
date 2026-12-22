@@ -71,13 +71,7 @@ public partial class RpcMethodHandler
         string? profileName = null,
         CancellationToken cancellationToken = default)
     {
-        Guid? dataSourceGuid = null;
-        if (!string.IsNullOrWhiteSpace(dataSourceId))
-        {
-            if (!Guid.TryParse(dataSourceId, out var dsGuid))
-                throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'dataSourceId' parameter must be a valid GUID");
-            dataSourceGuid = dsGuid;
-        }
+        var dataSourceGuid = ReadOptionalRecordId(dataSourceId, nameof(dataSourceId));
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
@@ -104,6 +98,7 @@ public partial class RpcMethodHandler
     {
         if (string.IsNullOrWhiteSpace(nameOrId))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'nameOrId' parameter is required");
+        RefuseDamagedRecordId(nameOrId, nameof(nameOrId));
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
@@ -137,22 +132,13 @@ public partial class RpcMethodHandler
     {
         if (string.IsNullOrWhiteSpace(name))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'name' parameter is required");
-        if (string.IsNullOrWhiteSpace(dataSourceId) || !Guid.TryParse(dataSourceId, out var dataSourceGuid))
-            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'dataSourceId' parameter must be a valid GUID");
+        var dataSourceGuid = ReadRecordId(dataSourceId, nameof(dataSourceId));
 
-        static Guid? ParseOptionalGuid(string? value, string paramName)
-        {
-            if (string.IsNullOrWhiteSpace(value)) return null;
-            if (!Guid.TryParse(value, out var g))
-                throw new RpcException(ErrorCodes.Validation.RequiredField, $"The '{paramName}' parameter must be a valid GUID");
-            return g;
-        }
-
-        var retrieveGuid = ParseOptionalGuid(retrievePlugin, "retrievePlugin");
-        var retrieveMultipleGuid = ParseOptionalGuid(retrieveMultiplePlugin, "retrieveMultiplePlugin");
-        var createGuid = ParseOptionalGuid(createPlugin, "createPlugin");
-        var updateGuid = ParseOptionalGuid(updatePlugin, "updatePlugin");
-        var deleteGuid = ParseOptionalGuid(deletePlugin, "deletePlugin");
+        var retrieveGuid = ReadOptionalRecordId(retrievePlugin, "retrievePlugin");
+        var retrieveMultipleGuid = ReadOptionalRecordId(retrieveMultiplePlugin, "retrieveMultiplePlugin");
+        var createGuid = ReadOptionalRecordId(createPlugin, "createPlugin");
+        var updateGuid = ReadOptionalRecordId(updatePlugin, "updatePlugin");
+        var deleteGuid = ReadOptionalRecordId(deletePlugin, "deletePlugin");
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
@@ -188,22 +174,13 @@ public partial class RpcMethodHandler
         string? profileName = null,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(id) || !Guid.TryParse(id, out var providerId))
-            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'id' parameter must be a valid GUID");
+        var providerId = ReadRecordId(id, nameof(id));
 
-        static Guid? ParseOptionalGuid(string? value, string paramName)
-        {
-            if (string.IsNullOrWhiteSpace(value)) return null;
-            if (!Guid.TryParse(value, out var g))
-                throw new RpcException(ErrorCodes.Validation.RequiredField, $"The '{paramName}' parameter must be a valid GUID");
-            return g;
-        }
-
-        var retrieveGuid = ParseOptionalGuid(retrievePlugin, "retrievePlugin");
-        var retrieveMultipleGuid = ParseOptionalGuid(retrieveMultiplePlugin, "retrieveMultiplePlugin");
-        var createGuid = ParseOptionalGuid(createPlugin, "createPlugin");
-        var updateGuid = ParseOptionalGuid(updatePlugin, "updatePlugin");
-        var deleteGuid = ParseOptionalGuid(deletePlugin, "deletePlugin");
+        var retrieveGuid = ReadOptionalRecordId(retrievePlugin, "retrievePlugin");
+        var retrieveMultipleGuid = ReadOptionalRecordId(retrieveMultiplePlugin, "retrieveMultiplePlugin");
+        var createGuid = ReadOptionalRecordId(createPlugin, "createPlugin");
+        var updateGuid = ReadOptionalRecordId(updatePlugin, "updatePlugin");
+        var deleteGuid = ReadOptionalRecordId(deletePlugin, "deletePlugin");
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
@@ -233,8 +210,7 @@ public partial class RpcMethodHandler
         string? profileName = null,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(id) || !Guid.TryParse(id, out var providerId))
-            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'id' parameter must be a valid GUID");
+        var providerId = ReadRecordId(id, nameof(id));
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
@@ -296,6 +272,7 @@ public partial class RpcMethodHandler
     {
         if (string.IsNullOrWhiteSpace(nameOrId))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'nameOrId' parameter is required");
+        RefuseDamagedRecordId(nameOrId, nameof(nameOrId));
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
@@ -363,8 +340,7 @@ public partial class RpcMethodHandler
         string? profileName = null,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(id) || !Guid.TryParse(id, out var sourceId))
-            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'id' parameter must be a valid GUID");
+        var sourceId = ReadRecordId(id, nameof(id));
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
