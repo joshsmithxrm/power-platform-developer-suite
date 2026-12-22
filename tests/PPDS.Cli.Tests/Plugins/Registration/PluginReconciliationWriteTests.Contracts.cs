@@ -60,7 +60,7 @@ public partial class PluginReconciliationWriteTests
     {
         var config = JsonSerializer.Deserialize<PluginStepConfig>("""{"name":"test","message":"Update","stage":"PostOperation","mode":"Asynchronous"}""")!;
         config.OperationIntent = RegistrationOperationIntent.Deploy;
-        await _service.UpsertStepAsync(Guid.NewGuid(), "pluginType", config, Guid.NewGuid(), null);
+        await _service.UpsertStepAsync(Guid.NewGuid(), "pluginType", config, Guid.NewGuid(), null, identity: new StepIdentityResolution(_existing.Id));
         var write = Assert.Single(_writes);
         foreach (var key in new[] { "filteringattributes", "configuration", "description", "impersonatinguserid", "asyncautodelete", "canbebypassed", "canusereadonlyconnection" })
             Assert.False(write.Contains(key), key);
@@ -72,7 +72,7 @@ public partial class PluginReconciliationWriteTests
     {
         _existing["statecode"] = new OptionSetValue(1);
         var config = new PluginStepConfig { Name = "test", Message = "Update", Stage = "PostOperation", Description = "", UnsecureConfiguration = null };
-        await _service.UpsertStepAsync(Guid.NewGuid(), "pluginType", config, Guid.NewGuid(), null);
+        await _service.UpsertStepAsync(Guid.NewGuid(), "pluginType", config, Guid.NewGuid(), null, identity: new StepIdentityResolution(_existing.Id));
         var step = Assert.Single(_writes);
         foreach (var key in new[] { "description", "configuration", "mode", "rank", "supporteddeployment", "invocationsource", "canbebypassed", "asyncautodelete" }) Assert.False(step.Contains(key), key);
         _client.Verify(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -85,7 +85,7 @@ public partial class PluginReconciliationWriteTests
     {
         var config = JsonSerializer.Deserialize<PluginStepConfig>("""{"name":"test","stage":"PostOperation","mode":"Asynchronous","asyncAutoDelete":null,"canBeBypassed":null,"canUseReadOnlyConnection":null}""")!;
         config.OperationIntent = RegistrationOperationIntent.Reconcile;
-        await _service.UpsertStepAsync(Guid.NewGuid(), "pluginType", config, Guid.NewGuid(), null);
+        await _service.UpsertStepAsync(Guid.NewGuid(), "pluginType", config, Guid.NewGuid(), null, identity: new StepIdentityResolution(_existing.Id));
         var write = Assert.Single(_writes);
         Assert.Equal(false, write["asyncautodelete"]); Assert.Equal(true, write["canbebypassed"]); Assert.Equal(false, write["canusereadonlyconnection"]);
     }
@@ -95,7 +95,7 @@ public partial class PluginReconciliationWriteTests
     {
         var root = PluginRegistrationJson.Deserialize("""{"version":"2.0","assemblies":[{"types":[{"steps":[{"name":"test","message":"Update","stage":"PostOperation","mode":"Asynchronous"}]}]}]}""");
         var config = root.Assemblies[0].Types[0].Steps[0];
-        await _service.UpsertStepAsync(Guid.NewGuid(), "pluginType", config, Guid.NewGuid(), null);
+        await _service.UpsertStepAsync(Guid.NewGuid(), "pluginType", config, Guid.NewGuid(), null, identity: new StepIdentityResolution(_existing.Id));
         var write = Assert.Single(_writes);
         foreach (var key in new[] { "filteringattributes", "configuration", "description", "impersonatinguserid" })
         { Assert.True(write.Contains(key), key); Assert.Null(write[key]); }

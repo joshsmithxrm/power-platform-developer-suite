@@ -43,7 +43,7 @@ public partial class PluginReconciliationWriteTests
         _client.Setup(c => c.UpdateAsync(It.Is<Entity>(e => e.LogicalName == "sdkmessageprocessingstep"), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("DO-NOT-ECHO"));
         var step = Step(); step.SecureConfiguration = "PRIVATE-SECRET";
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => _service.UpsertStepAsync(Guid.NewGuid(), "pluginType", step, Guid.NewGuid(), null));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => _service.UpsertStepAsync(Guid.NewGuid(), "pluginType", step, Guid.NewGuid(), null, identity: new StepIdentityResolution(_existing.Id)));
         var outcomes = PluginMutationJournal.Read(error);
         Assert.Contains(outcomes, o => o.Phase == "secureConfiguration" && o.RecordId == secretId && o.Outcome == "acknowledged");
         Assert.Contains(outcomes, o => o.Phase == "row" && o.Outcome == "unknown");
@@ -57,7 +57,7 @@ public partial class PluginReconciliationWriteTests
         var step = Step(); step.Enabled = false;
         var cancellation = new OperationCanceledException("private diagnostic");
         _client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>())).ThrowsAsync(cancellation);
-        var error = await Assert.ThrowsAsync<OperationCanceledException>(() => _service.UpsertStepAsync(Guid.NewGuid(), "pluginType", step, Guid.NewGuid(), null));
+        var error = await Assert.ThrowsAsync<OperationCanceledException>(() => _service.UpsertStepAsync(Guid.NewGuid(), "pluginType", step, Guid.NewGuid(), null, identity: new StepIdentityResolution(_existing.Id)));
         Assert.Same(cancellation, error);
         Assert.Contains(PluginMutationJournal.Read(error), o => o.Phase == "row" && o.Outcome == "acknowledged");
         Assert.Contains(PluginMutationJournal.Read(error), o => o.Phase == "state" && o.Outcome == "unknown");

@@ -90,7 +90,7 @@ public sealed class StepImageNameResolutionTests
             .ReturnsAsync(new UnregisterResult { EntityName = "Only step", EntityType = "Step" });
         registration.Setup(s => s.UpdateStepAsync(StepA, It.Is<StepUpdateRequest>(r => r.Rank == 2), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
-        registration.Setup(s => s.UpsertImageAsync(StepA, It.Is<PluginImageConfig>(c => c.Name == "PreImage"), "Update", It.IsAny<CancellationToken>()))
+        registration.Setup(s => s.UpsertImageAsync(StepA, It.Is<PluginImageConfig>(c => c.Name == "PreImage"), "Update", true, It.IsAny<CancellationToken>()))
             .ReturnsAsync(ImageA);
         registration.Setup(s => s.ListImagesForStepAsync(StepA, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<PluginImageInfo>());
@@ -153,7 +153,7 @@ public sealed class StepImageNameResolutionTests
         var registration = new Mock<IPluginRegistrationService>(MockBehavior.Strict);
         registration.Setup(s => s.GetStepByNameOrIdAsync(StepB.ToString(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new PluginStepInfo { Id = StepB, Name = "Shared step", Message = "Update" });
-        registration.Setup(s => s.UpsertImageAsync(StepB, It.IsAny<PluginImageConfig>(), "Update", It.IsAny<CancellationToken>()))
+        registration.Setup(s => s.UpsertImageAsync(StepB, It.IsAny<PluginImageConfig>(), "Update", true, It.IsAny<CancellationToken>()))
             .ReturnsAsync(ImageB);
         using var output = new StringWriter();
 
@@ -177,9 +177,9 @@ public sealed class StepImageNameResolutionTests
             "disable" => DisableCommand.ExecuteAsync(nameOrId, null, null, options, token, provider, writer),
             "unregister step" => UnregisterCommand.ExecuteAsync("step", nameOrId, true, null, null, options, token, provider, writer),
             "unregister image" => UnregisterCommand.ExecuteAsync("image", nameOrId, false, null, null, options, token, provider, writer),
-            "update step" => UpdateCommand.ExecuteStepUpdateAsync(nameOrId, null, null, 2, null, null, null, null, null, null, null, options, token, provider, writer),
-            "update image" => UpdateCommand.ExecuteImageUpdateAsync(nameOrId, null, "Renamed", null, null, options, token, provider, writer),
-            "register image" => RegisterCommand.ExecuteImageAsync(nameOrId, "PreImage", "pre", null, null, null, null, options, null, token, provider, writer),
+            "update step" => UpdateCommand.ExecuteStepUpdateAsync(nameOrId, null, null, 2, null, null, null, null, null, null, null, null, options, token, provider, writer),
+            "update image" => UpdateCommand.ExecuteImageUpdateAsync(nameOrId, null, "Renamed", null, null, null, null, options, token, provider, writer),
+            "register image" => RegisterCommand.ExecuteImageAsync(nameOrId, "PreImage", "pre", null, null, null, null, options, token, provider, writer),
             "get step" => GetCommand.ExecuteAsync("step", nameOrId, null, null, options, token, provider, writer),
             "get image" => GetCommand.ExecuteAsync("image", nameOrId, null, null, options, token, provider, writer),
             _ => throw new InvalidOperationException(command)

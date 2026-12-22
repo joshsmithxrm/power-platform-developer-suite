@@ -73,7 +73,7 @@ public sealed class DeployReconciliationVerificationTests
         fixture.SetStepProperty("images", new JsonArray(new JsonObject { ["name"] = "Before", ["imageType"] = "PreImage" }));
         // A null stored image name cannot come from the real reader; it makes the advisory computation throw.
         fixture.StoredImages.Add(new PluginImageInfo { Id = Guid.NewGuid(), Name = null! });
-        fixture.Service.Setup(s => s.UpsertImageAsync(fixture.StoredStep.Id, It.IsAny<PluginImageConfig>(), "Update", CancellationToken.None))
+        fixture.Service.Setup(s => s.UpsertImageAsync(fixture.StoredStep.Id, It.IsAny<PluginImageConfig>(), "Update", false, CancellationToken.None))
             .Callback(() => fixture.Events.Add("write-image")).ReturnsAsync(Guid.NewGuid());
 
         Assert.Equal(0, await fixture.RunAsync());

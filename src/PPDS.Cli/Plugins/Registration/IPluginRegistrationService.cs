@@ -444,9 +444,9 @@ public interface IPluginRegistrationService
     /// <param name="filterId">Optional SDK message filter ID.</param>
     /// <param name="solutionName">Optional solution name.</param>
     /// <param name="identity">
-    /// Optional identity-based resolution from <see cref="PluginStepMatcher"/>. When <c>null</c> the
-    /// step is located by <c>(EventHandler, Name)</c> (the legacy path used by ad-hoc registration and
-    /// RPC), and refused if <see cref="PluginStepConfig.NameIsGenerated"/> is set and that name exists. When non-null with a step id, that exact row is updated; when non-null with a null id, the
+    /// Optional identity-based resolution from <see cref="PluginStepMatcher"/>. When <c>null</c> (ad-hoc
+    /// registration and RPC) the step is only ever created: a step of that name on the event handler is refused
+    /// with <c>Operation.Duplicate</c>. When non-null with a step id, that exact row is updated; when non-null with a null id, the
     /// step is force-created without any name lookup so a same-named-but-different-identity row is never
     /// hijacked.
     /// </param>
@@ -467,12 +467,14 @@ public interface IPluginRegistrationService
     /// <param name="stepId">The step ID.</param>
     /// <param name="imageConfig">The image configuration.</param>
     /// <param name="messageName">The SDK message name (e.g., "Create", "Update", "SetState").</param>
+    /// <param name="createOnly">Refuse a name the step's images already use, with <c>Operation.Duplicate</c>, instead of updating that image.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <exception cref="PpdsException">Thrown when the message does not support images.</exception>
     Task<Guid> UpsertImageAsync(
         Guid stepId,
         PluginImageConfig imageConfig,
         string messageName,
+        bool createOnly = false,
         CancellationToken cancellationToken = default);
 
     #endregion
