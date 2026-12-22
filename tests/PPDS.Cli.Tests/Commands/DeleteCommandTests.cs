@@ -89,9 +89,9 @@ public class DeleteCommandTests
     }
 
     [Fact]
-    public void Create_HasLimitOption()
+    public void Create_HasMaxAffectedOption()
     {
-        var option = _command.Options.FirstOrDefault(o => o.Name == "--limit");
+        var option = _command.Options.FirstOrDefault(o => o.Name == "--max-affected");
         Assert.NotNull(option);
         Assert.False(option.Required);
     }
@@ -276,15 +276,15 @@ public class DeleteCommandTests
     [Fact]
     public void Parse_InvalidLimit_Zero_HasError()
     {
-        var result = _command.Parse("--entity account --filter \"name like '%test%'\" --limit 0");
+        var result = _command.Parse("--entity account --filter \"name like '%test%'\" --max-affected 0");
         Assert.NotEmpty(result.Errors);
-        Assert.Contains(result.Errors, e => e.Message.Contains("limit"));
+        Assert.Contains(result.Errors, e => e.Message.Contains("--max-affected must be at least 1"));
     }
 
     [Fact]
     public void Parse_ValidLimit_NoError()
     {
-        var result = _command.Parse("--entity account --filter \"name like '%test%'\" --limit 100");
+        var result = _command.Parse("--entity account --filter \"name like '%test%'\" --max-affected 100");
         var limitErrors = result.Errors.Where(e => e.Message.Contains("limit"));
         Assert.Empty(limitErrors);
     }
@@ -376,7 +376,7 @@ public class DeleteCommandTests
     [Fact]
     public void Parse_FilterWithLimit_NoError()
     {
-        var result = _command.Parse("--entity account --filter \"name like '%test%'\" --limit 500 --force");
+        var result = _command.Parse("--entity account --filter \"name like '%test%'\" --max-affected 500 --force");
         var relevantErrors = result.Errors.Where(e =>
             e.Message.Contains("filter") ||
             e.Message.Contains("limit") ||

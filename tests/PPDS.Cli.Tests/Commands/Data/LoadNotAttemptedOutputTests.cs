@@ -163,6 +163,21 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
         return fake;
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFileWithAnUnknownColumn_IsLoadedOnlyWithSkipUnmapped(bool skipUnmapped)
+    {
+        File.WriteAllText(_csvPath, "name,zzz\nr0,1\nr1,2\n");
+        var fake = Fake(1);
+
+        var (exit, _, stderr) = await RunAsync(fake, 1, json: false, CancellationToken.None, skipUnmapped ? ["--skip-unmapped"] : []);
+
+        Assert.Equal(skipUnmapped ? ExitCodes.Success : ExitCodes.MappingRequired, exit);
+        Assert.Equal(skipUnmapped ? ["r0", "r1"] : [], fake.WrittenNames.Order());
+        Assert.Equal(!skipUnmapped, stderr.Contains("Run with --skip-unmapped to leave the unmatched columns out"));
+    }
+
     /// <summary>The request carrying the named record times out: no answer, and the run is not cancelled.</summary>
     private static void TimeOutTheBatchWith(FakeBulkDataverse fake, string name) =>
         fake.BeforeAnswer = (request, _) =>
@@ -171,7 +186,7 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
                 : Task.CompletedTask;
 
     private async Task<(int Exit, string Stdout, string Stderr)> RunAsync(
-        FakeBulkDataverse fake, int parallelism, bool json, CancellationToken cancellationToken)
+        FakeBulkDataverse fake, int parallelism, bool json, CancellationToken cancellationToken, params string[] options)
     {
         Task<ServiceProvider> Provider(string? profile, string? environment, CancellationToken ct) =>
             Task.FromResult(new ServiceCollection()
@@ -189,7 +204,7 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
         {
             Console.SetOut(stdout);
             Console.SetError(stderr);
-            string[] args = ["--entity", "account", "--file", _csvPath, "--batch-size", "2"];
+            string[] args = ["--entity", "account", "--file", _csvPath, "--batch-size", "2", .. options];
             string[] all = json ? [.. args, "--output-format", "json"] : args;
             var parsed = LoadCommand.Create(Provider).Parse(all);
             Assert.Empty(parsed.Errors);

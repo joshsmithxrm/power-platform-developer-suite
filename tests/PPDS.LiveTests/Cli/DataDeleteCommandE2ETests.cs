@@ -99,7 +99,7 @@ public class DataDeleteCommandE2ETests : CliE2ETestBase
             "data", "delete",
             "--entity", "account",
             "--filter", "name like '%test%'",
-            "--limit", "0");
+            "--max-affected", "0");
 
         result.ExitCode.Should().NotBe(0);
         (result.StdOut + result.StdErr).Should().Contain("limit");

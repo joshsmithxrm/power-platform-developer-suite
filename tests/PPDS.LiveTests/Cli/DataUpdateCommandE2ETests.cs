@@ -116,7 +116,7 @@ public class DataUpdateCommandE2ETests : CliE2ETestBase
             "--entity", "account",
             "--filter", "name like '%test%'",
             "--set", "description=Updated",
-            "--limit", "0");
+            "--max-affected", "0");
 
         result.ExitCode.Should().NotBe(0);
         (result.StdOut + result.StdErr).Should().Contain("limit");

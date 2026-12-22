@@ -115,16 +115,16 @@ public static class UpdateCommand
             DefaultValueFactory = _ => false
         };
 
-        var limitOption = new Option<int?>("--limit")
+        var maxAffectedOption = new Option<int?>("--max-affected")
         {
             Description = "Maximum number of records to update: if more match, nothing is updated"
         };
-        limitOption.Validators.Add(result =>
+        maxAffectedOption.Validators.Add(result =>
         {
-            var value = result.GetValue(limitOption);
+            var value = result.GetValue(maxAffectedOption);
             if (value.HasValue && value.Value < 1)
             {
-                result.AddError("--limit must be at least 1");
+                result.AddError("--max-affected must be at least 1");
             }
         });
 
@@ -173,7 +173,7 @@ public static class UpdateCommand
             forceOption,
             dryRunOption,
             reviewedOption,
-            limitOption,
+            maxAffectedOption,
             batchSizeOption,
             bypassPluginsOption,
             bypassFlowsOption,
@@ -239,7 +239,7 @@ public static class UpdateCommand
             var force = parseResult.GetValue(forceOption);
             var dryRun = parseResult.GetValue(dryRunOption);
             var reviewed = parseResult.GetValue(reviewedOption);
-            var limit = parseResult.GetValue(limitOption);
+            var limit = parseResult.GetValue(maxAffectedOption);
             var batchSize = parseResult.GetValue(batchSizeOption);
             var bypassPluginsValue = parseResult.GetValue(bypassPluginsOption);
             var bypassFlows = parseResult.GetValue(bypassFlowsOption);
@@ -401,8 +401,8 @@ public static class UpdateCommand
             {
                 // With --filter, reading stops once the limit is passed, so the count is a lower bound.
                 WriteError(globalOptions, "LIMIT_EXCEEDED", string.IsNullOrEmpty(filter)
-                    ? $"{entitiesToUpdate.Count} records were given, more than --limit {limit.Value}. Nothing was updated."
-                    : $"At least {entitiesToUpdate.Count} records match the filter, more than --limit {limit.Value}. Nothing was updated.");
+                    ? $"{entitiesToUpdate.Count} records were given, more than --max-affected {limit.Value}. Nothing was updated."
+                    : $"At least {entitiesToUpdate.Count} records match the filter, more than --max-affected {limit.Value}. Nothing was updated.");
                 return ExitCodes.ValidationError;
             }
 

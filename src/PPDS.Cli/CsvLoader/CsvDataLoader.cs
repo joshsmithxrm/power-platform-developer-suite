@@ -302,7 +302,7 @@ public sealed class CsvDataLoader
             warnings.AddRange(autoMappingResult.Warnings);
 
             // Check if auto-mapping is incomplete
-            if (!autoMappingResult.IsComplete && !options.Force)
+            if (!autoMappingResult.IsComplete && !options.SkipUnmapped)
             {
                 throw new MappingIncompleteException(
                     autoMappingResult.MatchedColumns,

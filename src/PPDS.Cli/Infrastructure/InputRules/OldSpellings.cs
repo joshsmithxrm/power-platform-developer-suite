@@ -23,6 +23,9 @@ internal static class OldSpellings
     internal static readonly IReadOnlyList<OldSpelling> All =
     [
         new("", ["interactive"], "The terminal UI was removed. Use PPDS for VS Code, or `ppds query` in a terminal."),
+        new("data delete", ["--limit"], "Use `--max-affected`, which works the same: if more records match, nothing is deleted."),
+        new("data load", ["--force"], "Use `--skip-unmapped`, which works the same: columns that match no column of the table are left out."),
+        new("data update", ["--limit"], "Use `--max-affected`, which works the same: if more records match, nothing is updated."),
         new("forms", ["reorder-fields"],
             "Use `forms reorder-fields-strict` for the order, and `forms add-field`, `forms remove-field` or `forms move-field` to add, remove or move a field."),
         new("plugins register image", ["--solution", "-s"], "Leave it out: an image is in the solution of its step."),
