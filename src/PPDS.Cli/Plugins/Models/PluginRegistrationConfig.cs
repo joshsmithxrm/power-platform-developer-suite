@@ -81,6 +81,7 @@ public sealed class PluginRegistrationConfig
     /// Thrown with <see cref="ErrorCodes.Validation.InvalidValue"/> (CLI exit code 3, invalid arguments) when two
     /// steps of one plugin type resolve to the same name, explicit or auto-generated. The message names every
     /// collision and also lists any other configuration error found in the same pass.
+    /// Also thrown when a PPDS.Tools plugin list would be interpreted as an empty assembly.
     /// </exception>
     /// <exception cref="InvalidOperationException">Thrown when configuration is invalid for any other reason.</exception>
     public void Validate()
@@ -90,6 +91,7 @@ public sealed class PluginRegistrationConfig
 
         foreach (var assembly in Assemblies)
         {
+            assembly.ValidateRegistrationFormat();
             foreach (var type in assembly.Types)
             {
                 // Track step names (resolved — explicit or auto-generated) to detect collisions
@@ -156,6 +158,14 @@ public sealed class PluginRegistrationConfig
 /// </summary>
 public sealed class PluginAssemblyConfig
 {
+    internal void ValidateRegistrationFormat()
+    {
+        if (Types.Count == 0 && ExtensionData?.Keys.Contains("plugins", StringComparer.OrdinalIgnoreCase) == true)
+            throw new PpdsException(ErrorCodes.Validation.InvalidValue,
+                $"Assembly '{Name}' uses the PPDS.Tools 1.x 'plugins' list, which the CLI does not read. " +
+                "Save a copy and re-run 'ppds plugins extract --input <dll-or-nupkg> --output <registrations-file> --force'.");
+    }
+
     /// <summary>Validated file operation intent, including assemblies with no configured steps.</summary>
     [JsonIgnore]
     public RegistrationOperationIntent OperationIntent { get; set; } = RegistrationOperationIntent.Patch;
