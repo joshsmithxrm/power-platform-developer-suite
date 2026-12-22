@@ -86,7 +86,8 @@ public static class GetCommand
 
             var makerUrl = DataverseUrlBuilder.BuildImportJobMakerUrl(connectionInfo.EnvironmentUrl, importJobId);
 
-            WriteJob(job, makerUrl, globalOptions.IsJsonMode, writer);
+            var status = await ReadStatusAsync(importJobService, job, cancellationToken);
+            WriteJob(job, status, makerUrl, globalOptions.IsJsonMode, writer);
 
             return ExitCodes.Success;
         }
@@ -98,7 +99,24 @@ public static class GetCommand
         }
     }
 
-    internal static void WriteJob(ImportJobInfo job, string makerUrl, bool json, IOutputWriter writer)
+    /// <summary>
+    /// How a finished import ended, from its own result, so that this command and <c>import-jobs wait</c> agree.
+    /// Without a readable result it is not a success.
+    /// </summary>
+    internal static async Task<string> ReadStatusAsync(
+        IImportJobService importJobService, ImportJobInfo job, CancellationToken cancellationToken)
+    {
+        if (!job.IsComplete)
+        {
+            return job.Status;
+        }
+
+        return ImportJobOutcome.Read(await importJobService.GetDataAsync(job.Id, cancellationToken)).Succeeded
+            ? "Succeeded"
+            : "Failed";
+    }
+
+    internal static void WriteJob(ImportJobInfo job, string status, string makerUrl, bool json, IOutputWriter writer)
     {
         if (json)
         {
@@ -110,7 +128,7 @@ public static class GetCommand
                 SolutionId = job.SolutionId,
                 Progress = job.Progress,
                 IsComplete = job.IsComplete,
-                Status = job.Status,
+                Status = status,
                 StartedOn = job.StartedOn,
                 CompletedOn = job.CompletedOn,
                 CreatedOn = job.CreatedOn,
@@ -124,7 +142,7 @@ public static class GetCommand
             Console.Error.WriteLine($"  Name:         {job.Name ?? "-"}");
             Console.Error.WriteLine($"  Solution:     {job.SolutionName ?? "-"}");
             Console.Error.WriteLine($"  Progress:     {job.Progress:F0}%");
-            Console.Error.WriteLine($"  Status:       {job.Status}");
+            Console.Error.WriteLine($"  Status:       {status}");
             Console.Error.WriteLine($"  Started:      {job.StartedOn?.ToString("g") ?? "-"}");
             Console.Error.WriteLine($"  Completed:    {job.CompletedOn?.ToString("g") ?? "-"}");
             Console.Error.WriteLine($"  Created:      {job.CreatedOn?.ToString("g") ?? "-"}");

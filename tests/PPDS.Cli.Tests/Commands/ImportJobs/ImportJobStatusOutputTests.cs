@@ -1,5 +1,6 @@
 using System.Text.Json;
 using FluentAssertions;
+using Moq;
 using PPDS.Cli.Commands.ImportJobs;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.ImportJobs;
@@ -21,14 +22,15 @@ public class ImportJobStatusOutputTests
 
     [Theory]
     [MemberData(nameof(Jobs))]
-    public void Get_SaysHowTheImportEnded(double progress, bool ended, string status)
+    public async Task Get_SaysHowTheImportEnded(double progress, bool ended, string status)
     {
         var job = Job(progress, ended);
+        status = await ReadStatusAsync(job, $"<importexportxml succeeded=\"{(progress < 100 ? "failure" : "success")}\" />", status);
 
-        Capture(() => GetCommand.WriteJob(job, "https://example.test", false, new TextOutputWriter())).Should()
+        Capture(() => GetCommand.WriteJob(job, status, "https://example.test", false, new TextOutputWriter())).Should()
             .MatchRegex($@"Status: +{status}\r?\n").And.NotContain("Complete\n").And.NotContain("Complete\r");
 
-        using var json = JsonDocument.Parse(Capture(() => GetCommand.WriteJob(job, "https://example.test", true, new JsonOutputWriter())));
+        using var json = JsonDocument.Parse(Capture(() => GetCommand.WriteJob(job, status, "https://example.test", true, new JsonOutputWriter())));
         var data = json.RootElement.GetProperty("data");
         data.GetProperty("status").GetString().Should().Be(status);
         data.GetProperty("isComplete").GetBoolean().Should().Be(ended);
@@ -48,6 +50,24 @@ public class ImportJobStatusOutputTests
         var item = json.RootElement.GetProperty("data").GetProperty("importJobs")[0];
         item.GetProperty("status").GetString().Should().Be(status);
         item.GetProperty("isComplete").GetBoolean().Should().Be(ended);
+    }
+
+    // The result decides, not the progress, as in import-jobs wait.
+    [Theory]
+    [InlineData("<importexportxml succeeded=\"warning\" />", "Succeeded")]
+    [InlineData("<importexportxml succeeded=\"failure\" />", "Failed")]
+    [InlineData("<importexportxml", "Failed")]
+    [InlineData(null, "Failed")]
+    public async Task Get_AtFullProgress_GoesByTheResult(string? data, string status) =>
+        await ReadStatusAsync(Job(100, true), data, status);
+
+    private static async Task<string> ReadStatusAsync(ImportJobInfo job, string? data, string expected)
+    {
+        var service = new Mock<IImportJobService>();
+        service.Setup(s => s.GetDataAsync(job.Id, It.IsAny<CancellationToken>())).ReturnsAsync(data);
+        var status = await GetCommand.ReadStatusAsync(service.Object, job, CancellationToken.None);
+        status.Should().Be(expected);
+        return status;
     }
 
     private static ImportJobInfo Job(double progress, bool ended)

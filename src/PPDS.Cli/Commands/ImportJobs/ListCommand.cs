@@ -26,7 +26,7 @@ public static class ListCommand
             DefaultValueFactory = _ => 50
         };
 
-        var command = new Command("list", "List import jobs in the environment")
+        var command = new Command("list", "List import jobs in the environment. An import that ended below 100 percent is listed as failed; 'get' and 'wait' read the import's own result")
         {
             ImportJobsCommandGroup.ProfileOption,
             ImportJobsCommandGroup.EnvironmentOption,
@@ -179,7 +179,7 @@ public static class ListCommand
         [JsonPropertyName("isComplete")]
         public bool IsComplete { get; set; }
 
-        /// <summary>Succeeded, Failed or In Progress. A failed import is complete too.</summary>
+        /// <summary>Succeeded, Failed or In Progress, from the progress: reading the result of every job would be slow.</summary>
         [JsonPropertyName("status")]
         public string Status { get; set; } = string.Empty;
 
