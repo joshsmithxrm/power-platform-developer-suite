@@ -358,6 +358,8 @@ public static class CopyCommand
             if (outputFormat != OutputFormat.Json)
             {
                 ImportCommand.WriteUnresolvedLookupWarnings(importResult);
+                DataWriteOutcome.WriteRefusedBatches(
+                    importResult.Errors.Select(e => (e.RefusedBatch, $"{e.EntityLogicalName} {e.RecordId}")), continueOnError, hasBatchSize: false);
             }
 
             return ImportCommand.ToExitCode(importResult);

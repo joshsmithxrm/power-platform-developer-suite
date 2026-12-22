@@ -662,6 +662,50 @@ public sealed class ImportCommandOutcomeTests : IDisposable
         Assert.Equal(continueOnError, _importOptions!.ContinueOnError);
     }
 
+    // An importer that has reported its counts has started to write, so an error after that must not deny it.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnImportThatFailsAfterItReportedItsCounts_DoesNotSayThatNothingWasWritten(bool json)
+    {
+        var (exit, stderr, stdout) = await WithStdoutAsync(() => InvokeAsync(
+            Path.Combine(_directory.FullName, "report"), false, json, false, (_, progress, _) =>
+            {
+                ((IProgress<ImportResult>)progress).Report(new ImportResult { RecordsImported = 1 });
+                throw new InvalidOperationException("The import broke.");
+            }));
+
+        Assert.Equal(2, exit);
+        Assert.Contains("The import broke.", stderr);
+        Assert.DoesNotContain("Nothing was written", stderr + stdout);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ABatchRefusedAsAWhole_IsExplained(bool copy)
+    {
+        ImportResult Refused() => new()
+        {
+            Errors = new[]
+            {
+                new MigrationError { EntityLogicalName = "account", Message = "Refused.", RefusedBatch = new(2, NothingWritten: true, HasIdInError: false) },
+                new MigrationError { EntityLogicalName = "account", Message = "Refused.", RefusedBatch = new(2, NothingWritten: true, HasIdInError: false) }
+            },
+            EntityResults = new[] { new EntityImportResult { FailureCount = 2 } }
+        };
+
+        var (exit, output) = copy
+            ? await InvokeCopyAsync(false, _ => Refused())
+            : await InvokeAsync(Path.Combine(_directory.FullName, "report"), false, false, false, (_, _, _) => Refused());
+
+        Assert.Equal(1, exit);
+        Assert.Contains("2 of these records were in a batch that Dataverse refused as a whole.", output);
+        Assert.Contains("Nothing in such a batch was written.", output);
+        Assert.Contains("--continue-on-error", output);
+        Assert.DoesNotContain("--batch-size", output);
+    }
+
     // Closing the connections can fail after the import: then something was written, and the error must not deny it.
     [Fact]
     public async Task ACopyThatFailsAfterTheImport_DoesNotSayThatNothingWasWritten()

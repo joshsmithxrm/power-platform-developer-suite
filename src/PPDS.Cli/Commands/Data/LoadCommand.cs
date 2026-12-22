@@ -328,7 +328,8 @@ public static class LoadCommand
             else
             {
                 WriteTextResult(result, dryRun);
-                DataWriteOutcome.WriteStoppedAtError(continueOnError, result.Cancelled, result.FailureCount, result.NotAttemptedCount);
+                DataWriteOutcome.WriteRefusedBatches(result.Errors.Select(e => (e.RefusedBatch, $"row {e.RowNumber}")), continueOnError);
+                DataWriteOutcome.WriteStoppedAtError(continueOnError, result.Cancelled, result.FailureCount, result.UnconfirmedCount, result.NotAttemptedCount);
             }
 
             return DataWriteOutcome.ToExitCode(result.Success, result.Cancelled, result.UnconfirmedCount);
@@ -702,7 +703,8 @@ public static class LoadCommand
                 column = e.Column,
                 errorCode = e.ErrorCode,
                 message = e.Message,
-                value = e.Value
+                value = e.Value,
+                refusedBatch = e.RefusedBatch
             })
         };
 

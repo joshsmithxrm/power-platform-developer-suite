@@ -73,6 +73,19 @@ namespace PPDS.Migration.Formats
             }
         }
 
+        /// <summary>Opens the archive. .NET's own error for a file that is not a ZIP archive does not name the file.</summary>
+        private static ZipArchive OpenArchive(Stream stream, string path)
+        {
+            try
+            {
+                return new ZipArchive(stream, ZipArchiveMode.Read);
+            }
+            catch (InvalidDataException ex)
+            {
+                throw new InvalidDataException($"'{Path.GetFileName(path)}' is not a ZIP archive that PPDS can read: {ex.Message}", ex);
+            }
+        }
+
         /// <summary>
         /// Reads only the schema of the data archive at <paramref name="path"/> (its <c>data_schema.xml</c>, else
         /// <c>schema.xml</c>), without reading the records, so a caller can refuse an archive whose schema PPDS cannot
@@ -99,7 +112,7 @@ namespace PPDS.Migration.Formats
 #else
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.Asynchronous);
 #endif
-            using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
+            using var archive = OpenArchive(stream, path);
             try
             {
                 return await ReadArchiveSchemaAsync(archive, cancellationToken).ConfigureAwait(false);

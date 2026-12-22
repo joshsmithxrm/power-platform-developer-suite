@@ -573,14 +573,16 @@ public static class UpdateCommand
                         RecordId = e.RecordId,
                         IsUnconfirmed = e.IsUnconfirmed,
                         ErrorCode = e.ErrorCode.ToString(),
-                        Message = e.Message
+                        Message = e.Message,
+                        RefusedBatch = e.RefusedBatch
                     }).ToList()
                 });
             }
             else
             {
                 WriteTextResult(result, cancelled, unconfirmed);
-                DataWriteOutcome.WriteStoppedAtError(continueOnError, cancelled, result.FailureCount - unconfirmed, result.NotAttemptedCount);
+                DataWriteOutcome.WriteRefusedBatches(result.Errors.Select(e => (e.RefusedBatch, $"record {e.RecordId}")), continueOnError);
+                DataWriteOutcome.WriteStoppedAtError(continueOnError, cancelled, result.FailureCount - unconfirmed, unconfirmed, result.NotAttemptedCount);
             }
 
             return DataWriteOutcome.ToExitCode(result.IsSuccess, cancelled, unconfirmed);
@@ -795,5 +797,6 @@ public static class UpdateCommand
         public bool IsUnconfirmed { get; init; }
         public string? ErrorCode { get; init; }
         public string? Message { get; init; }
+        public RefusedBatch? RefusedBatch { get; init; }
     }
 }

@@ -482,6 +482,16 @@ public class ImportCommandTests : IDisposable
             Success = false, EntityResults = new[] { new PPDS.Migration.Import.EntityImportResult { OutcomeUncertain = true } }
         }));
         Assert.Equal(0, ImportCommand.ToExitCode(new PPDS.Migration.Import.ImportResult { Success = true, RelationshipsSkipped = 1 }));
+
+        // A link left out because its record or role is not confirmed is a failure; one whose source was filtered is not.
+        int WithSkippedLink(string warning) => ImportCommand.ToExitCode(new PPDS.Migration.Import.ImportResult
+        {
+            Success = false, RecordsImported = 1, RelationshipsSkipped = 1,
+            Warnings = new[] { new PPDS.Migration.Progress.ImportWarning { Code = warning, Message = "Left out." } }
+        });
+        Assert.Equal(1, WithSkippedLink("REFERENCES_NOT_SENT"));
+        Assert.Equal(1, WithSkippedLink("ROLE_MAPPING_SKIPPED"));
+        Assert.Equal(2, WithSkippedLink("LINK_SOURCE_SKIPPED"));
     }
 
     [Fact]

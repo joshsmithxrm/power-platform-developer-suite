@@ -140,6 +140,7 @@ namespace PPDS.Migration.Progress
                     Operation = error.Operation,
                     IsUnconfirmed = error.IsUnconfirmed,
                     Message = error.Message,
+                    RefusedBatch = error.RefusedBatch,
                     Pattern = !string.IsNullOrEmpty(pattern) ? pattern : null,
                     Timestamp = error.Timestamp,
                     Diagnostics = ImportErrorClassifier.ReferenceEvidence(error.Diagnostics)

@@ -220,7 +220,7 @@ public static class ImportCommand
     /// <summary>
     /// The exit code of an import or copy that returned its result, as for the other data commands
     /// (<see cref="DataWriteOutcome.ToExitCode"/>): 12 when a write is unconfirmed, 1 when records, links or files
-    /// failed, also by an unresolved lookup, and 2 when something other than a record stopped it.
+    /// failed or links were left out for a record that is not confirmed, also by an unresolved lookup, and 2 when something other than a record stopped it.
     /// </summary>
     internal static int ToExitCode(ImportResult result)
     {
@@ -231,7 +231,8 @@ public static class ImportCommand
         if (result.Success)
             return ExitCodes.Success;
 
-        var recordsFailed = result.RecordsIncomplete > 0 || result.RelationshipsFailed > 0 || result.UnresolvedLookupFailures > 0 ||
+        var linksLeftOut = result.Warnings.Any(w => w.Code is ImportWarningCodes.ReferencesNotSent or ImportWarningCodes.RoleMappingSkipped);
+        var recordsFailed = linksLeftOut || result.RecordsIncomplete > 0 || result.RelationshipsFailed > 0 || result.UnresolvedLookupFailures > 0 ||
             result.EntityResults.Any(entity => entity.FailureCount > 0);
         return recordsFailed ? ExitCodes.PartialSuccess : ExitCodes.Failure;
     }
@@ -641,8 +642,14 @@ public static class ImportCommand
         }
 
         // Publish clears the buffered result.
-        var exitCode = ToExitCode(reports.Result!);
+        var final = reports.Result!;
         reports.Publish();
+        if (outputFormat != OutputFormat.Json)
+        {
+            DataWriteOutcome.WriteRefusedBatches(
+                final.Errors.Select(e => (e.RefusedBatch, $"{e.EntityLogicalName} {e.RecordId}")), continueOnError, hasBatchSize: false);
+        }
+
         if (outputManager != null && outputFormat != OutputFormat.Json)
         {
             Console.Error.WriteLine("Output written to:");
@@ -650,7 +657,7 @@ public static class ImportCommand
             Console.Error.WriteLine($"  Progress: {outputManager.ProgressPath}");
             Console.Error.WriteLine($"  Summary: {outputManager.SummaryPath}");
         }
-        return exitCode;
+        return ToExitCode(final);
     }
 
     private static async ValueTask<Exception?> CloseAsync(IAsyncDisposable? resource)

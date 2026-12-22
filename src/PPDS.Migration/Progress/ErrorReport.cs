@@ -264,6 +264,13 @@ namespace PPDS.Migration.Progress
         /// A match alone does not establish why a write failed.
         /// </summary>
         public IReadOnlyList<BatchFailureDiagnostic>? Diagnostics { get; set; }
+
+        /// <summary>
+        /// Gets or sets the batch that Dataverse refused as a whole with this one error; null when the error is about this
+        /// record alone.
+        /// </summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public RefusedBatch? RefusedBatch { get; set; }
     }
 
     /// <summary>

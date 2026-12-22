@@ -56,15 +56,16 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
     }
 
     [Theory]
-    [InlineData(1)]
-    [InlineData(4)]
-    public async Task SecondBatchGetsNoAnswer_Json_AccountsForEveryRecord(int parallelism)
+    [InlineData(1, "")]
+    [InlineData(1, "--continue-on-error")]
+    [InlineData(4, "--continue-on-error")]
+    public async Task SecondBatchGetsNoAnswer_Json_AccountsForEveryRecord(int parallelism, string option)
     {
         var fake = Fake(parallelism);
         TimeOutTheBatchWith(fake, "r2");
 
         // Side by side the second batch can be answered first; without the option the first one would then not be sent.
-        var (exit, stdout, _) = await RunAsync(fake, parallelism, json: true, CancellationToken.None, "--continue-on-error");
+        var (exit, stdout, _) = await RunAsync(fake, parallelism, json: true, CancellationToken.None, option.Length > 0 ? [option] : []);
 
         Assert.Equal(ExitCodes.Incomplete, exit);
         using var output = JsonDocument.Parse(stdout);
@@ -171,11 +172,69 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
         Assert.Equal(!continueOnError, stderr.Contains("Stopped at the first error. Use --continue-on-error"));
     }
 
-    private static FakeBulkDataverse Fake(int parallelism)
+    // One wrong row fails its whole batch, so the other row is listed with an error that is not about it (#1708).
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ABatchRefusedAsAWhole_IsExplained_WithoutGuessingTheRow(bool standardTable)
+    {
+        var fake = Fake(1, standardTable ? "Standard" : "Elastic");
+        fake.FailingNames.Add("r2");
+
+        var (_, stdout, _) = await RunAsync(fake, 1, json: true, CancellationToken.None);
+        var (exit, _, stderr) = await RunAsync(fake, 1, json: false, CancellationToken.None);
+
+        Assert.Equal(ExitCodes.PartialSuccess, exit);
+        Assert.Contains("2 of these records were in a batch that Dataverse refused as a whole.", stderr);
+        Assert.Contains("a smaller --batch-size", stderr);
+        Assert.DoesNotContain("The error contains an ID", stderr);
+        Assert.Equal(standardTable, stderr.Contains("Nothing in such a batch was written."));
+        Assert.Equal(!standardTable, stderr.Contains("A part of such a batch may have been written"));
+        using var output = JsonDocument.Parse(stdout);
+        var errors = output.RootElement.GetProperty("errors").EnumerateArray().ToList();
+        Assert.Equal([3, 4], errors.Select(e => e.GetProperty("rowNumber").GetInt32()));
+        Assert.All(errors, e =>
+        {
+            var batch = e.GetProperty("refusedBatch");
+            Assert.Equal(2, batch.GetProperty("recordCount").GetInt32());
+            Assert.Equal(standardTable, batch.GetProperty("nothingWritten").GetBoolean());
+            Assert.False(batch.GetProperty("hasIdInError").GetBoolean());
+        });
+    }
+
+    [Fact]
+    public async Task ARowThatFailsOnItsOwn_IsNotCalledPartOfARefusedBatch()
+    {
+        var fake = Fake(1, "Standard");
+        fake.FailingNames.Add("r2");
+
+        var (_, stdout, _) = await RunAsync(fake, 1, json: true, CancellationToken.None, "--continue-on-error");
+
+        using var output = JsonDocument.Parse(stdout);
+        var error = Assert.Single(output.RootElement.GetProperty("errors").EnumerateArray());
+        Assert.Equal(3, error.GetProperty("rowNumber").GetInt32());
+        Assert.Equal(JsonValueKind.Null, error.GetProperty("refusedBatch").ValueKind);
+    }
+
+    [Fact]
+    public async Task ALoadThatStopsForAWriteWithoutAnAnswer_SaysSo()
+    {
+        var fake = Fake(1);
+        TimeOutTheBatchWith(fake, "r1");
+
+        var (exit, _, stderr) = await RunAsync(fake, 1, json: false, CancellationToken.None);
+
+        Assert.Equal(ExitCodes.Incomplete, exit);
+        Assert.Contains("Not attempted: 2", stderr);
+        Assert.Contains("Stopped because Dataverse did not answer for a write.", stderr);
+        Assert.DoesNotContain("refused as a whole", stderr);
+    }
+
+    private static FakeBulkDataverse Fake(int parallelism, string? tableType = null)
     {
         var fake = new FakeBulkDataverse(parallelism);
         fake.OtherRequests = request => request is RetrieveEntityRequest
-            ? new RetrieveEntityResponse { Results = new ParameterCollection { ["EntityMetadata"] = AccountMetadata() } }
+            ? new RetrieveEntityResponse { Results = new ParameterCollection { ["EntityMetadata"] = AccountMetadata(tableType) } }
             : throw new InvalidOperationException($"Unexpected request {request.RequestName}");
         return fake;
     }
@@ -243,9 +302,9 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
         }
     }
 
-    private static EntityMetadata AccountMetadata()
+    private static EntityMetadata AccountMetadata(string? tableType)
     {
-        var metadata = new EntityMetadata { LogicalName = "account" };
+        var metadata = new EntityMetadata { LogicalName = "account", TableType = tableType };
         typeof(EntityMetadata).GetProperty(nameof(EntityMetadata.Attributes))!.SetValue(metadata, new AttributeMetadata[]
         {
             new StringAttributeMetadata { LogicalName = "name" },
