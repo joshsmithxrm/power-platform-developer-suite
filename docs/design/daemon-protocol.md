@@ -67,6 +67,7 @@ a folder must not decide which program runs. The log names the file that was sta
 - **A lost request is never sent again.** When a daemon dies, the extension delivers the complete
   replies it had already written and rejects the rest with error `-32097`. A rejected request may still
   have changed something in Dataverse, so repeating it could do the change twice.
+  The panels say so (`describeWriteError`).
 - **An old daemon cannot affect a new one.** Late replies, errors and heartbeats from a replaced daemon
   are ignored.
 
