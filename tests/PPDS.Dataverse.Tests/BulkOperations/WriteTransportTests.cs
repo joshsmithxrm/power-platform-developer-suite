@@ -19,17 +19,30 @@ public class WriteTransportTests
         Task WriteAsync(string value);
     }
 
+    // Ends a run that hangs. No test waits for it: a busy machine can take more than a minute to connect.
+    private static readonly TimeSpan HangLimit = TimeSpan.FromMinutes(5);
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task CompleteRequestWithoutResponse_IsUnconfirmed(bool reset)
     {
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var sent = new CancellationTokenSource();
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        var receive = ReadAndDropAsync(listener, reset, deadline.Token);
+        var receive = ReadAndDropAsync(listener, reset, sent.Token);
         var error = await SendAsync((IPEndPoint)listener.LocalEndpoint);
-        await receive;
+        // A dropped send ends only after the peer has read the whole request, and then this stops nothing. If the send
+        // ended for another reason, the peer is still waiting: stop it and fail with what the client saw.
+        await sent.CancelAsync();
+        try
+        {
+            await receive;
+        }
+        catch (OperationCanceledException)
+        {
+            Assert.Fail($"The request was not received completely. The client reported: {error}");
+        }
         Assert.IsAssignableFrom<CommunicationException>(error);
         Assert.IsType<HttpRequestException>(error.InnerException);
         Assert.True(WriteTransport.IsUnconfirmed(error), error.ToString());
@@ -67,7 +80,7 @@ public class WriteTransportTests
 
     private static async Task<Exception> SendAsync(IPEndPoint endpoint)
     {
-        var binding = new BasicHttpBinding { UseDefaultWebProxy = false, SendTimeout = TimeSpan.FromSeconds(8) };
+        var binding = new BasicHttpBinding { UseDefaultWebProxy = false, SendTimeout = HangLimit };
         using var factory = new ChannelFactory<IWrite>(binding, new EndpointAddress($"http://{endpoint}/write"));
         var channel = factory.CreateChannel();
         try
