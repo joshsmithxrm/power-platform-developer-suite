@@ -16,6 +16,7 @@ using PPDS.Cli.Tests.Services.WebResources;
 using PPDS.Dataverse.Client;
 using PPDS.Dataverse.Generated;
 using PPDS.Dataverse.Pooling;
+using PPDS.Cli.Tests.TestHelpers;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Commands.Serve.Handlers;
@@ -343,7 +344,7 @@ public sealed class WebResourcesReadFailureRpcTests
         private RpcFixture(string path, ProfileStore store, IWebResourceService service)
         {
             _path = path;
-            _auth = new ServiceCollection().AddSingleton(store).BuildServiceProvider();
+            _auth = new ServiceCollection().AddSingleton(store).AddUnprotectedEnvironments().BuildServiceProvider();
             _services = new ServiceCollection().AddSingleton(service).BuildServiceProvider();
             var daemon = new Mock<IDaemonConnectionPoolManager>(MockBehavior.Strict);
             daemon.Setup(p => p.GetOrCreateCurrentServiceProviderAsync(It.Is<AuthProfile>(profile => profile.Name == "offline"), Url,

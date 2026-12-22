@@ -395,6 +395,7 @@ export type ConnectionReferencesPanelHostToWebview =
     /** How a sync of deployment settings ended. The text names its environment, which may not be the one the page shows. */
     | { command: 'syncEnded'; text: string }
     | { command: 'connectionsLoaded'; logicalName: string; connections: ConnectionPickerOptionDto[] }
+    | { command: 'bindCancelled' }
     | { command: 'connectionsLoadFailed'; logicalName: string; message: string }
     | { command: 'connectionBound'; detail: ConnectionReferenceDetailViewDto; environmentId: string | null }
     | { command: 'error'; message: string }
