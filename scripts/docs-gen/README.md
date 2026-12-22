@@ -18,9 +18,8 @@ All four emit deterministic, byte-identical output on repeat runs (AC-19). All t
 | Tool | Purpose |
 |---|---|
 | [`PPDS.DocsGen.Common/`](./PPDS.DocsGen.Common/) | Shared C# library: `IReferenceGenerator`, `MdxEscape`, `BannerHelper` |
-| [`smoke/`](./smoke/) | CI tool — extracts fenced `csharp` blocks from ppds-docs guides, wraps in one of three forms (complete file / top-level statements / method body), compiles via Roslyn |
+| [`smoke/`](./smoke/) | Extracts fenced `csharp` blocks from guides, wraps in one of three forms (complete file / top-level statements / method body), compiles via Roslyn |
 | [`lint-extension-contributions.js`](./lint-extension-contributions.js) | Checks `command`, `title` and `category` on each `contributes.commands` entry. Run `npm run ext:lint` from the repository root. |
-| [`app-token/`](./app-token/) | Legacy helper, unused by the preview |
 | [`compute-rollover-diff.sh`](./compute-rollover-diff.sh) | Moves `PublicAPI.Unshipped.txt` entries to `PublicAPI.Shipped.txt` at release time |
 | [`check-open-rollover.sh`](./check-open-rollover.sh) | Aborts a release when a prior rollover PR is still open |
 | [`compute-surface-summary.sh`](./compute-surface-summary.sh) | Produces the release-PR body listing added/removed/modified public API |
@@ -123,7 +122,7 @@ The Phase 0 triage decides per type whether it's **customer-facing** (annotate f
 ## Release preview
 
 Follow the [manual preview and separate baseline review](../../docs/runbooks/docs-release.md).
-The workflow generates artifacts only. Leave legacy App and PR helpers unused.
+The workflow generates artifacts only.
 
 ## Recovering a broken `PublicAPI.Shipped.txt` baseline
 

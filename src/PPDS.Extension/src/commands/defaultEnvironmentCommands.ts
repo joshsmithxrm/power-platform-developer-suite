@@ -39,7 +39,7 @@ function describeEnvironment(displayName: string | null | undefined, url: string
 }
 
 /** Shows the modal warning used by both commands. */
-export async function confirmDefaultChange(message: string, detail: string): Promise<boolean> {
+async function confirmDefaultChange(message: string, detail: string): Promise<boolean> {
     const choice = await vscode.window.showWarningMessage(message, { modal: true, detail }, CHANGE_DEFAULT_BUTTON);
     return choice === CHANGE_DEFAULT_BUTTON;
 }

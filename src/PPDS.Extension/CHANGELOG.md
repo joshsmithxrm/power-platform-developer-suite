@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Removed
 
+- Three blank placeholder images that no page showed.
 - The Plugins panel's forms for custom APIs and data providers, which could not register or change anything (#2045). The panel still shows them, and unregisters custom APIs. Register and change them with `ppds custom-apis`, `ppds data-sources` and `ppds data-providers`.
 
 ### Changed

@@ -17,8 +17,8 @@ import { DAEMON_PROTOCOL_VERSION } from '../src/daemonProtocol.js';
  * script that calls `runPeer(stateDir)`.
  */
 
-export const PEER_CONTROL_FILE = 'control.json';
-export const PEER_LOG_FILE = 'peer-log.jsonl';
+const PEER_CONTROL_FILE = 'control.json';
+const PEER_LOG_FILE = 'peer-log.jsonl';
 
 /** How the peer answers one kind of `query/sql` request. */
 export type SqlAnswer =
@@ -133,7 +133,10 @@ function queryResult(records: Record<string, unknown>[], columns: string[]): Rec
     };
 }
 
-/** Runs the peer on this process's stdin/stdout until stdin closes. */
+/**
+ * Runs the peer on this process's stdin/stdout until stdin closes.
+ * @public peer-fixtures.ts calls it by name from the script it starts, which knip cannot see.
+ */
 export function runPeer(stateDir: string): void {
     const logFile = path.join(stateDir, PEER_LOG_FILE);
     let seq = 0;
