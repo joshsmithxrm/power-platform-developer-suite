@@ -184,6 +184,8 @@ public static class PullCommand
                     : $"Pulled {result.Pulled.Count} of {matched} matched web resource(s) to {folder} (filtered from {result.TotalServerCount} total)";
                 Console.Error.WriteLine($"{summary} ({newCount} new, {updatedCount} updated, {result.Skipped.Count} skipped, {result.Errors.Count} errors)");
 
+                WriteSkipped(result.Skipped);
+
                 if (result.Errors.Count > 0)
                 {
                     Console.Error.WriteLine();
@@ -202,6 +204,27 @@ public static class PullCommand
             var error = ExceptionMapper.Map(ex, context: $"pulling web resources to '{folder}'", debug: globalOptions.Debug);
             writer.WriteError(error);
             return ExceptionMapper.ToExitCode(ex);
+        }
+    }
+
+    /// <summary>Names the skipped web resources by reason. There can be hundreds of images, so a long list is cut and says so.</summary>
+    private static void WriteSkipped(IReadOnlyList<SkippedResource> skipped)
+    {
+        const int maxShown = 20;
+        foreach (var group in skipped.GroupBy(s => s.Reason).OrderBy(g => g.Key, StringComparer.Ordinal))
+        {
+            var names = group.Select(s => s.Name).Order(StringComparer.OrdinalIgnoreCase).ToList();
+            Console.Error.WriteLine();
+            Console.Error.WriteLine($"Skipped, {group.Key} ({names.Count}):");
+            foreach (var name in names.Take(maxShown))
+            {
+                Console.Error.WriteLine($"  {name}");
+            }
+
+            if (names.Count > maxShown)
+            {
+                Console.Error.WriteLine($"  ... and {names.Count - maxShown} more. Use -f json to list them all.");
+            }
         }
     }
 

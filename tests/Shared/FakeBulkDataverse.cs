@@ -40,6 +40,7 @@ internal sealed class FakeBulkDataverse
         Pool = new Mock<IDataverseConnectionPool>();
         Pool.Setup(p => p.GetTotalRecommendedParallelism()).Returns(parallelism);
         Pool.Setup(p => p.Statistics).Returns(new PoolStatistics());
+        Pool.AnswerTableTypes();
         Pool
             .Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns((DataverseClientOptions? _, string? _, CancellationToken ct) =>

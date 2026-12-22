@@ -2162,6 +2162,35 @@ public class PluginRegistrationServiceTests
         _mockPooledClient.Verify(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    // #1666: Dataverse finds "pic" for the name "p\u0131c" (dotless i). Updating that row would overwrite another image.
+    [Fact]
+    public async Task UpsertImageAsync_RowWithANameThatOnlyDataverseTreatsAsEqual_IsNotOverwritten()
+    {
+        _retrieveMultipleResult = new EntityCollection([StoredImage(Guid.NewGuid(), "pic", DateTime.UtcNow)]);
+
+        var error = await Assert.ThrowsAsync<PpdsException>(() => _sut.UpsertImageAsync(Guid.NewGuid(),
+            new PluginImageConfig { Name = "p\u0131c", ImageType = "PreImage" }, "Update"));
+
+        Assert.Equal(ErrorCodes.Operation.Duplicate, error.ErrorCode);
+        Assert.Contains("'pic'", error.UserMessage);
+        _mockPooledClient.Verify(s => s.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+        _mockPooledClient.Verify(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData("pr\u00e9image")]
+    [InlineData("PreImage ")]
+    public async Task UpsertImageAsync_AccentOrTrailingSpaceDifference_UpdatesTheRowAndWritesTheConfiguredName(string stored)
+    {
+        var id = Guid.NewGuid();
+        _retrieveMultipleResult = new EntityCollection([StoredImage(id, stored, DateTime.UtcNow)]);
+
+        Assert.Equal(id, await _sut.UpsertImageAsync(Guid.NewGuid(), new PluginImageConfig { Name = "PreImage", ImageType = "PreImage" }, "Update"));
+
+        _mockPooledClient.Verify(s => s.UpdateAsync(It.Is<Entity>(e => e.Id == id &&
+            e.GetAttributeValue<string>(SdkMessageProcessingStepImage.Fields.Name) == "PreImage"), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     [Fact]
     public async Task UpsertImageAsync_SeveralMatchesWithoutExactCase_UpdatesTheEarliestCreatedAndWritesTheConfiguredName()
     {

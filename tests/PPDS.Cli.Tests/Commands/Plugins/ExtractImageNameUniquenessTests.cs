@@ -129,7 +129,7 @@ public sealed class ExtractImageNameUniquenessTests : IDisposable
     private static void AssertCollisionMessage(string text)
     {
         Assert.Contains("[PluginImage] attributes", text);
-        Assert.Contains("equal ignoring case", text);
+        Assert.Contains("equal ignoring case, accents and trailing spaces", text);
         Assert.Contains("'PreImage', 'preimage'", text);
     }
 

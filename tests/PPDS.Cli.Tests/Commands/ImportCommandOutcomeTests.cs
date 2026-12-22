@@ -19,6 +19,7 @@ using PPDS.Migration.Formats;
 using PPDS.Migration.Import;
 using PPDS.Migration.Models;
 using PPDS.Migration.Progress;
+using PPDS.Tests.Shared;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Commands;
@@ -605,6 +606,26 @@ public sealed class ImportCommandOutcomeTests : IDisposable
         Assert.Contains("remove it from the schema", output);
     }
 
+    [Theory]
+    [CombinatorialFlags]
+    public async Task Copy_WithAnElasticTable_IsRefusedBeforeItReadsAnyData(bool inSource, bool known)
+    {
+        Func<string, string?> tableTypes = _ => known ? "Elastic" : null;
+        if (inSource) _sourceTableTypes = tableTypes;
+        else _targetTableTypes = tableTypes;
+
+        var (exit, _, stdout) = await WithStdoutAsync(() => InvokeCopyAsync(true, _ => throw new InvalidOperationException("Unexpected import")));
+
+        Assert.Equal(3, exit);
+        Assert.False(_exported);
+        using var result = JsonDocument.Parse(stdout);
+        var error = result.RootElement.GetProperty("error");
+        Assert.Equal("Validation.SchemaInvalid", error.GetProperty("code").GetString());
+        Assert.Contains("account", error.GetProperty("message").GetString());
+        Assert.Contains($"{(inSource ? "source" : "target")} environment", error.GetProperty("message").GetString());
+        Assert.Equal("Nothing was written to the target environment.", error.GetProperty("details").GetString());
+    }
+
     public static TheoryData<bool, bool, Exception, string, int> Refusals()
     {
         var data = new TheoryData<bool, bool, Exception, string, int>();
@@ -749,6 +770,10 @@ public sealed class ImportCommandOutcomeTests : IDisposable
             select new object[] { copy, json };
     }
 
+    private Func<string, string?>? _sourceTableTypes;
+    private Func<string, string?>? _targetTableTypes;
+    private bool _exported;
+
     private async Task<(int Exit, string Output)> InvokeCopyAsync(bool json, Func<IProgressReporter, ImportResult> finish, params string[] options)
     {
         var schemaPath = Path.Combine(_directory.FullName, "schema.xml");
@@ -758,6 +783,7 @@ public sealed class ImportCommandOutcomeTests : IDisposable
                 It.IsAny<IProgressReporter>(), It.IsAny<CancellationToken>()))
             .Returns((string _, string path, ExportOptions _, IProgressReporter _, CancellationToken _) =>
             {
+                _exported = true;
                 File.WriteAllText(path, "synthetic payload");
                 return Task.FromResult(new ExportResult { Success = true });
             });
@@ -771,14 +797,15 @@ public sealed class ImportCommandOutcomeTests : IDisposable
                 return Task.FromResult(finish(progress));
             });
 
-        ServiceProvider Provider<T>(T instance, string url) where T : class =>
-            new ServiceCollection().AddSingleton(instance).AddSingleton<IShakedownGuard>(_ => _failOnClose ? new FailsOnClose() : _shakedown).AddSingleton(new ResolvedConnectionInfo
+        ServiceProvider Provider<T>(T instance, string url, Func<string, string?>? tableTypes) where T : class =>
+            new ServiceCollection().AddSingleton(instance)
+                .AddSingleton(_ => new Mock<IDataverseConnectionPool>().AnswerTableTypes(tableTypes).Object).AddSingleton<IShakedownGuard>(_ => _failOnClose ? new FailsOnClose() : _shakedown).AddSingleton(new ResolvedConnectionInfo
             {
                 Profile = new AuthProfile(), EnvironmentUrl = url
             }).BuildServiceProvider();
 
         const string source = "https://source.invalid", target = "https://target.invalid";
-        var parsed = CopyCommand.Create(() => Provider(exporter.Object, source), () => Provider(importer.Object, target))
+        var parsed = CopyCommand.Create(() => Provider(exporter.Object, source, _sourceTableTypes), () => Provider(importer.Object, target, _targetTableTypes))
             .Parse(["--schema", schemaPath, "--temp-dir", _directory.FullName, "--source-env", source,
                 "--target-env", target, "--output-format", json ? "json" : "text", .. options]);
         Assert.Empty(parsed.Errors);
