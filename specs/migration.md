@@ -802,7 +802,7 @@ Each value of the types below is written and read in one format per column type,
 | `decimal`, `money` | Optional sign and digits with an optional fractional part after `.`. No group separators or exponent. Must fit a .NET decimal exactly. Extra trailing fractional zeros are allowed. | `-1234.5` |
 | `float`, `double` | As `decimal`, with an optional exponent; finite, and not a non-zero literal that underflows to 0 | `1E-05` |
 | `boolean`, `bool` | `True`, `False` (any case), `1`, `0` | `True` |
-| `datetime` | `yyyy-MM-ddTHH:mm:ss`, up to seven fraction digits, and a zone `Z` or `+hh:mm`/`-hh:mm`; read as that instant in UTC | `2026-01-15T09:30:00.0000000Z` |
+| `datetime` | `yyyy-MM-ddTHH:mm:ss`, up to seven fraction digits, and a zone `Z` or `+hh:mm`/`-hh:mm`; read as that instant in UTC. A value Dataverse returns without a zone (date-only and time-zone-independent columns) is written with its own date and time and `Z`, in XML and JSON, whatever the zone of the exporting machine | `2026-01-15T09:30:00.0000000Z` |
 | `guid`, `uniqueidentifier` | 8-4-4-4-12 hexadecimal digits, optionally in braces | `00000000-0000-0000-0000-000000000001` |
 | `entityreference`, `lookup`, `customer`, `owner` | The id, as for `guid`, in `value` (or the element's text), and the table in `lookupentity` (required) | `value="00000000-0000-0000-0000-000000000002" lookupentity="account"` |
 | Record `id`; many-to-many `sourceid` and `targetid` | As for `guid` | |
