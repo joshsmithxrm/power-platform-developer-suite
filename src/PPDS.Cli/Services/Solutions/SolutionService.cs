@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.ServiceModel;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Crm.Sdk.Messages;
@@ -10,7 +11,9 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Safety;
+using PPDS.Cli.Services.ImportJobs;
 using PPDS.Cli.Services.SolutionComponents;
+using PPDS.Dataverse.Client;
 using PPDS.Dataverse.Generated;
 using PPDS.Dataverse.Metadata;
 using PPDS.Dataverse.Metadata.Models;
@@ -462,15 +465,50 @@ public class SolutionService : ISolutionService
         {
             await client.ExecuteAsync(request, cancellationToken);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (FaultException<OrganizationServiceFault> ex)
         {
             throw new PpdsException(
                 ErrorCodes.Solution.ImportFailed,
-                "Failed to import solution into Dataverse.",
+                $"Dataverse did not import the solution. {await ReadImportFailureAsync(client, importJobId, ex, cancellationToken)}",
+                ex);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Without an answer from Dataverse the import may still run, or be done.
+            throw new PpdsException(
+                ErrorCodes.Solution.ImportFailed,
+                $"The solution import got no answer, so it is not known whether it ran: {ex.Message} " +
+                $"Check it with: ppds import-jobs get {importJobId}",
                 ex);
         }
 
         return importJobId;
+    }
+
+    /// <summary>
+    /// Why Dataverse refused an import: the reason in the import job when there is one, because the fault can be more
+    /// general, else the fault's own message.
+    /// </summary>
+    private async Task<string> ReadImportFailureAsync(
+        IPooledClient client, Guid importJobId, FaultException<OrganizationServiceFault> fault, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var query = new QueryExpression(ImportJob.EntityLogicalName) { ColumnSet = new ColumnSet(ImportJob.Fields.Data), TopCount = 1 };
+            query.Criteria.AddCondition(ImportJob.Fields.ImportJobId, ConditionOperator.Equal, importJobId);
+            var job = (await client.RetrieveMultipleAsync(query, cancellationToken)).Entities.FirstOrDefault();
+            var data = job?.GetAttributeValue<string>(ImportJob.Fields.Data);
+            if (!string.IsNullOrWhiteSpace(data) && ImportJobOutcome.Read(data) is { Succeeded: false, Reason: { } reason })
+            {
+                return $"{reason} Full result: ppds import-jobs data {importJobId}";
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Could not read import job {ImportJobId} for the reason of the failure", importJobId);
+        }
+
+        return string.IsNullOrWhiteSpace(fault.Detail?.Message) ? fault.Message : fault.Detail.Message;
     }
 
     /// <inheritdoc />
