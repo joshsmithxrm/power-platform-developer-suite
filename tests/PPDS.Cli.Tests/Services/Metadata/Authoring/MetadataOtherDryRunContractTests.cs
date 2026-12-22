@@ -58,6 +58,19 @@ public sealed class MetadataOtherDryRunContractTests
         Assert.Single(f.Reads); f.AssertReturned();
     }
 
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("", "")]
+    [InlineData(" \t ", " \t ")]
+    [Trait("AC", "AC-122")]
+    public async Task ColumnCreate_BlankRequiredLevelAndFormat_AreTreatedAsOmitted(string? requiredLevel, string? format)
+    {
+        using var f = new Fixture("column-create");
+        var result = await f.CreateColumn(requiredLevel, format);
+        Assert.True(result.WasDryRun); Assert.Equal("new_column", result.LogicalName);
+        Assert.Equal(f.ExpectedReads, f.Reads); f.AssertReturned();
+    }
+
     private sealed class Fixture : IDisposable
     {
         private static readonly Guid PublisherId = Guid.Parse("77777777-7777-7777-7777-777777777777");
@@ -166,6 +179,8 @@ public sealed class MetadataOtherDryRunContractTests
             }
             return null;
         }
+        internal Task<CreateColumnResult> CreateColumn(string? requiredLevel, string? format) =>
+            _service.CreateColumnAsync(new CreateColumnRequest { SolutionUniqueName = "SyntheticSolution", EntityLogicalName = "new_table", SchemaName = "new_column", DisplayName = "Column", ColumnType = SchemaColumnType.String, RequiredLevel = requiredLevel, Format = format, DryRun = true }, ct: Token);
         internal void AssertReturned()
         {
             Assert.Equal(0, _active); Assert.Equal(_acquired, _returned); Assert.Equal(_acquired, _uses.Count);

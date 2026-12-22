@@ -883,14 +883,19 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             SolutionUniqueName = request.SolutionUniqueName
         };
 
-        try
+        // Until ExecuteAsync is called nothing has been submitted, so a cancellation or a failure while the client is
+        // acquired keeps its own meaning; only a failure of the write itself is reported as a write failure.
+        await using (var client = await GetMetadataClientAsync(ct).ConfigureAwait(false))
         {
-            await using var client = await GetMetadataClientAsync(ct).ConfigureAwait(false);
-            await client.ExecuteAsync(sdkRequest, ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not PpdsException and not MetadataValidationException)
-        {
-            throw RelationshipWriteFailure(ex);
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                await client.ExecuteAsync(sdkRequest, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not PpdsException and not MetadataValidationException)
+            {
+                throw RelationshipWriteFailure(ex);
+            }
         }
 
         // UpdateRelationshipRequest doesn't carry entity logical names, so we must

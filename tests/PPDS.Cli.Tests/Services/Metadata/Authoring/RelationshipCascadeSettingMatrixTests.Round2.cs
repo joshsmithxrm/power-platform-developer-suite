@@ -5,14 +5,17 @@ using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Metadata;
+using Moq;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Commands.Metadata;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Services.Metadata.Authoring;
 using PPDS.Dataverse.Metadata.Authoring;
 using Xunit;
 using AuthoringUpdateRelationshipRequest = PPDS.Dataverse.Metadata.Authoring.UpdateRelationshipRequest;
+using ICachedMetadataProvider = PPDS.Dataverse.Metadata.ICachedMetadataProvider;
 
 namespace PPDS.Cli.Tests.Services.Metadata.Authoring;
 
@@ -371,6 +374,44 @@ public sealed partial class RelationshipCascadeSettingMatrixTests
         Assert.DoesNotContain("synthetic", ex.UserMessage);
         if (failure == "timeout")
             Assert.Equal(ExitCodes.ConnectionError, ExceptionMapper.ToExitCode(ex));
+    }
+
+    /// <summary>
+    /// Cancelled while the write's lease is checked out: nothing was submitted, so the cancellation is reported as
+    /// one. The checkout either throws it or ignores it and returns a lease; the fake client ignores the token too, so
+    /// a write that was attempted would be recorded.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CancelledDuringTheWriteCheckout_StaysACancellation_AndNothingIsSent(bool checkoutThrows)
+    {
+        using var cts = new CancellationTokenSource();
+        var cancellation = new OperationCanceledException("synthetic", cts.Token);
+        var env = new FakeEnvironment(Relationship("mixed"))
+        {
+            OnCheckout = attempt =>
+            {
+                if (attempt != 2) return;
+                cts.Cancel();
+                if (checkoutThrows) throw cancellation;
+            }
+        };
+        var cache = new Mock<ICachedMetadataProvider>();
+        var service = new DataverseMetadataAuthoringService(
+            env.Pool, new SchemaValidator(), Mock.Of<IShakedownGuard>(), cacheProvider: cache.Object);
+
+        var ex = await Assert.ThrowsAsync<OperationCanceledException>(() => service.UpdateRelationshipAsync(
+            Request(Dto(("Delete", CascadeBehavior.Cascade))), ct: cts.Token));
+
+        Assert.Equal(cts.Token, ex.CancellationToken);
+        if (checkoutThrows)
+            Assert.Same(cancellation, ex);
+        Assert.Single(env.Reads);
+        Assert.Empty(env.Sent);
+        Assert.Equal(2, env.CheckoutAttempts);
+        Assert.Equal(checkoutThrows ? 1 : 2, env.LeasesDisposed);
+        cache.VerifyNoOtherCalls();
     }
 
     // ---- Should-fix 4: the read is the relationship asked for ----

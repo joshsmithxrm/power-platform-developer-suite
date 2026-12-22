@@ -421,18 +421,26 @@ public sealed partial class RelationshipCascadeSettingMatrixTests
         internal List<SdkUpdateRelationshipRequest> Sent { get; } = [];
         internal Exception? ReadFailure { get; init; }
         internal Exception? WriteFailure { get; init; }
+        /// <summary>Runs at each lease checkout with its one-based number, before the lease is returned; it may throw.</summary>
+        internal Action<int>? OnCheckout { get; init; }
+        internal int CheckoutAttempts { get; private set; }
+        internal int LeasesDisposed { get; private set; }
         /// <summary>What the environment holds; each read answers with the current value, so it can change between updates.</summary>
         internal RelationshipMetadataBase Stored { get; set; }
+        internal IDataverseConnectionPool Pool { get; }
         internal DataverseMetadataAuthoringService Service { get; }
 
         internal FakeEnvironment(RelationshipMetadataBase stored)
         {
             Stored = stored;
             var pool = new Mock<IDataverseConnectionPool>(MockBehavior.Strict);
+            Pool = pool.Object;
             pool.Setup(p => p.GetClientAsync(null, null, It.IsAny<CancellationToken>())).ReturnsAsync(() =>
             {
+                CheckoutAttempts++;
+                OnCheckout?.Invoke(CheckoutAttempts);
                 var client = new Mock<IPooledClient>(MockBehavior.Strict);
-                client.Setup(c => c.DisposeAsync()).Returns(ValueTask.CompletedTask);
+                client.Setup(c => c.DisposeAsync()).Callback(() => LeasesDisposed++).Returns(ValueTask.CompletedTask);
                 client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
                     .Returns<OrganizationRequest, CancellationToken>((request, _) =>
                     {
