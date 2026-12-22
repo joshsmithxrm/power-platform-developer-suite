@@ -12,7 +12,7 @@ import type {
     ConnectionPickerOptionDto,
 } from './shared/message-types.js';
 import { assertNever } from './shared/assert-never.js';
-import { getVsCodeApi } from './shared/vscode-api.js';
+import { getVsCodeApi, onHostMessage } from './shared/vscode-api.js';
 import { installErrorHandler } from './shared/error-handler.js';
 import { DataTable } from './shared/data-table.js';
 import { SolutionFilter } from './shared/solution-filter.js';
@@ -628,10 +628,7 @@ function renderAnalysis(result: ConnectionReferencesAnalyzeViewDto): void {
 }
 
 // ── Message handling ──
-window.addEventListener('message', (event: MessageEvent<ConnectionReferencesPanelHostToWebview>) => {
-    const msg = event.data;
-    // VS Code sends internal messages that lack 'command' -- ignore them
-    if (!msg || typeof msg !== 'object' || !('command' in msg)) return;
+onHostMessage<ConnectionReferencesPanelHostToWebview>(msg => {
     switch (msg.command) {
         case 'updateEnvironment':
             updateEnvironmentDisplay(msg.profileName, msg.name);

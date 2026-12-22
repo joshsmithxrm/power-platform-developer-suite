@@ -5,7 +5,7 @@
 import { escapeHtml, escapeAttr, cssEscape, formatDateTime } from './shared/dom-utils.js';
 import type { SolutionsPanelWebviewToHost, SolutionsPanelHostToWebview, SolutionViewDto, ComponentGroupDto } from './shared/message-types.js';
 import { assertNever } from './shared/assert-never.js';
-import { getVsCodeApi } from './shared/vscode-api.js';
+import { getVsCodeApi, onHostMessage } from './shared/vscode-api.js';
 import { FilterBar } from './shared/filter-bar.js';
 import { installErrorHandler } from './shared/error-handler.js';
 
@@ -257,10 +257,7 @@ function updateStatusBar(sols: SolutionViewDto[]): void {
 }
 
 // ── Message handling ──
-window.addEventListener('message', (event: MessageEvent<SolutionsPanelHostToWebview>) => {
-    const msg = event.data;
-    // VS Code sends internal messages (e.g., vscodeScheduleAsyncWork) that lack 'command' — ignore them
-    if (!msg || typeof msg !== 'object' || !('command' in msg)) return;
+onHostMessage<SolutionsPanelHostToWebview>(msg => {
     switch (msg.command) {
         case 'updateEnvironment':
             updateEnvironmentDisplay(msg.profileName, msg.name);

@@ -34,13 +34,23 @@ public sealed class CsvRecordParser
         string? csvValue,
         AttributeMetadata attributeMetadata,
         ColumnMappingEntry? mapping = null)
+        => TryCoerceValue(csvValue, attributeMetadata, mapping, null, null);
+
+    /// <summary>As above, with the decimal places of the environment's currencies and the currency the row gives the record.</summary>
+    internal (bool Success, object? Value, string? ErrorMessage) TryCoerceValue(
+        string? csvValue,
+        AttributeMetadata attributeMetadata,
+        ColumnMappingEntry? mapping,
+        CurrencyPlaces? currencyPlaces,
+        Guid? recordCurrency)
     {
         if (string.IsNullOrEmpty(csvValue))
         {
             return (true, null, null);
         }
 
-        var result = ColumnValueConverter.Convert(csvValue, attributeMetadata, ValueOptions(mapping));
+        var result = ColumnValueConverter.Convert(csvValue, attributeMetadata,
+            ValueOptions(mapping) with { CurrencyPlaces = currencyPlaces, RecordCurrency = recordCurrency });
 
         return (result.IsAdmitted, result.Value, result.Refusal);
     }

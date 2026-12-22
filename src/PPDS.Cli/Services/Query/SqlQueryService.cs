@@ -30,6 +30,11 @@ public sealed class SqlQueryService : ISqlQueryService
         ArgumentNullException.ThrowIfNull(request);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.Sql);
 
+        if (request.TopOverride < 1)
+        {
+            throw new PpdsException(ErrorCodes.Validation.InvalidValue, $"The row limit must be 1 or more, not {request.TopOverride}.");
+        }
+
         var statement = await NativeSqlStatement.ReadAsync(request.Sql).ConfigureAwait(false);
 
         var isDefault = request.TopIsDefault || request.TopOverride == null;
@@ -38,7 +43,7 @@ public sealed class SqlQueryService : ISqlQueryService
             : request.TopOverride ?? SqlQueryRequest.DefaultRowLimit;
 
         // One row more than the limit, so that a cut result can be told from a complete one.
-        var sql = maxRows is >= 0 and < int.MaxValue
+        var sql = maxRows is < int.MaxValue
             ? statement.WithServerRowLimit(maxRows.Value + 1) ?? request.Sql
             : request.Sql;
 

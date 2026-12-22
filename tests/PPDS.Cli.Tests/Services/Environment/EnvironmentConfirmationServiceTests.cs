@@ -3,6 +3,7 @@ using Moq;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Environment;
+using PPDS.Cli.Tests.Services.Shared;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Services.Environment;
@@ -20,8 +21,23 @@ public sealed class EnvironmentConfirmationServiceTests
         config.Setup(x => x.GetConfigAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(type is null ? null : new EnvironmentConfig { Url = target, Type = type, Protection = protection });
         return (new EnvironmentConfirmationService(
+            new InactiveFakeShakedownGuard(),
             new EnvironmentConfirmationContext(session, identity, target, readOnly), config.Object,
             store ?? new EnvironmentAcknowledgementStore()), config);
+    }
+
+    [Fact]
+    public async Task DuringAShakedown_EveryWriteIsRefused_EvenWhenTheEnvironmentIsConfirmed()
+    {
+        var service = new EnvironmentConfirmationService(
+            new ActiveFakeShakedownGuard(),
+            new EnvironmentConfirmationContext("session", "identity", Target),
+            Mock.Of<IEnvironmentConfigService>(),
+            new EnvironmentAcknowledgementStore());
+
+        var action = () => service.EnsureConfirmedAsync("write", Target);
+
+        (await action.Should().ThrowAsync<PpdsException>()).Which.ErrorCode.Should().Be(ErrorCodes.Safety.ShakedownActive);
     }
 
     [Theory]

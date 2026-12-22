@@ -17,6 +17,15 @@ public class RecordedStatementTests
 {
     private static readonly Lazy<IReadOnlyDictionary<string, string>> Statements = new(Load);
 
+    /// <summary>
+    /// The only recorded statements PPDS refuses itself: scripts (DECLARE, IF or two SELECTs), and two whose recorded
+    /// text is not SQL. Refusing any other one is a defect.
+    /// </summary>
+    private static readonly Dictionary<string, string> Refused = Enumerable.Range(1, 14)
+        .ToDictionary(n => $"X{n:00}", _ => ErrorCodes.Query.TdsIncompatible)
+        .Concat(new Dictionary<string, string> { ["PG01"] = ErrorCodes.Query.ParseError, ["PG02"] = ErrorCodes.Query.ParseError })
+        .ToDictionary();
+
     public static TheoryData<string> Ids => new(Statements.Value.Keys);
 
     [Fact]
@@ -35,15 +44,16 @@ public class RecordedStatementTests
         var refusal = await Record.ExceptionAsync(() => new SqlQueryService(tds.Object)
             .ExecuteAsync(new SqlQueryRequest { Sql = sql, TopOverride = int.MaxValue }));
 
-        if (refusal == null)
+        if (!Refused.TryGetValue(id, out var code))
         {
+            Assert.Null(refusal);
             Assert.Equal([sql], sent);
             Assert.Matches(@"\A(?:\s|\(|--[^\n]*\n|/\*.*?\*/)*(?i:SELECT|WITH)\b", sql);
         }
         else
         {
             Assert.Empty(sent);
-            Assert.Contains(Assert.IsType<PpdsException>(refusal).ErrorCode, new[] { ErrorCodes.Query.TdsIncompatible, ErrorCodes.Query.ParseError });
+            Assert.Equal(code, Assert.IsType<PpdsException>(refusal).ErrorCode);
         }
     }
 

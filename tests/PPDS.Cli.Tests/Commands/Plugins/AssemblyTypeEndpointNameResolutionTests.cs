@@ -1,3 +1,4 @@
+using PPDS.Cli.Tests.Plugins;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -374,6 +375,9 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
         registration.Setup(s => s.ListTypesForAssemblyAsync(AssemblyV1, It.IsAny<CancellationToken>())).ReturnsAsync([]);
         registration.Setup(s => s.UpsertPluginTypeAsync(AssemblyV1, "Contoso.Unrelated", It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(First);
+        // GH #1517: a type the assembly does not have yet is registered there, not skipped.
+        registration.Setup(s => s.UpsertPluginTypeAsync(AssemblyV1, TypeName, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(First);
         var rows = new List<Entity> { Type(Second, AssemblyV2, "2.0") };
         if (ownerHasType) rows.Add(Type(First, AssemblyV1, "1.0"));
         var client = ClientReturning();
@@ -415,7 +419,9 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
         registration.Verify(s => s.GetPluginTypeByNameAsync(TypeName, It.IsAny<CancellationToken>()), Times.Never);
         registration.Verify(s => s.GetPluginTypeByNameAsync("Contoso.Root.Plugin", It.IsAny<CancellationToken>()), Times.Once);
         customApis.Verify(s => s.RegisterAsync(It.Is<CustomApiRegistration>(r => r.UniqueName == "contoso_Nested" && r.PluginTypeId == First),
-            It.IsAny<PPDS.Cli.Infrastructure.Progress.IProgressReporter?>(), It.IsAny<CancellationToken>()), ownerHasType ? Times.Once() : Times.Never());
+            It.IsAny<PPDS.Cli.Infrastructure.Progress.IProgressReporter?>(), It.IsAny<CancellationToken>()), Times.Once);
+        registration.Verify(s => s.UpsertPluginTypeAsync(AssemblyV1, TypeName, It.IsAny<string?>(), It.IsAny<CancellationToken>()),
+            ownerHasType ? Times.Never() : Times.Once());
         customApis.Verify(s => s.RegisterAsync(It.Is<CustomApiRegistration>(r => r.UniqueName == "contoso_Root" && r.PluginTypeId == Second),
             It.IsAny<PPDS.Cli.Infrastructure.Progress.IProgressReporter?>(), It.IsAny<CancellationToken>()), Times.Once);
         customApis.VerifyNoOtherCalls();
@@ -580,7 +586,7 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
         using var output = new StringWriter();
 
         var exit = await RegisterCommand.ExecuteStepAsync(First.ToString(), "Update", "account", "PostOperation", "Sync",
-            1, null, "shared step", "synthetic config", "serviceEndpoint", null, null, null, Json, null, CancellationToken.None,
+            1, null, "shared step", "synthetic config", "serviceEndpoint", null, null, null, Json, CancellationToken.None,
             provider, new JsonOutputWriter(output));
 
         Assert.Equal(ExitCodes.InvalidArguments, exit);
@@ -588,12 +594,12 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
         AssertOnlyReads(client);
     }
 
-    // GH #2267: without --name the second step used to replace the first one's stage, mode and rank.
+    // GH #2267: registering a second step used to replace the first one's stage, mode and rank.
     [Theory]
-    [InlineData(null, false)]
-    [InlineData("  ", false)]
-    [InlineData("given", true)]
-    public async Task RegisterStep_ExistingName_IsUpdatedOnlyWhenTheNameWasGiven(string? name, bool updates)
+    [InlineData(null)]
+    [InlineData("  ")]
+    [InlineData("given")]
+    public async Task RegisterStep_ExistingName_IsRefusedWhetherGivenOrGenerated(string? name)
     {
         var step = new SdkMessageProcessingStep
         {
@@ -607,17 +613,12 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
         using var output = new StringWriter();
 
         var exit = await RegisterCommand.ExecuteStepAsync(First.ToString(), "Update", "account", "PostOperation", "Sync",
-            1, null, name, null, "serviceEndpoint", null, null, null, Json, null, CancellationToken.None,
+            1, null, name, null, "serviceEndpoint", null, null, null, Json, CancellationToken.None,
             provider, new JsonOutputWriter(output));
 
-        if (updates)
-        {
-            Assert.Equal(ExitCodes.Success, exit);
-            Assert.Single(client.Invocations.Where(i => i.Method.Name == nameof(IPooledClient.UpdateAsync)));
-            return;
-        }
         Assert.NotEqual(ExitCodes.Success, exit);
         AssertError(output, ErrorCodes.Operation.Duplicate);
+        Assert.Contains(Second.ToString(), output.ToString());
         AssertOnlyReads(client);
     }
 
@@ -630,7 +631,7 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
         using var output = new StringWriter();
 
         var exit = await RegisterCommand.ExecuteStepAsync(First.ToString(), "Update", "account", "PostOperation", "Sync",
-            1, null, null, null, "serviceEndpoin", null, null, null, Json, null, CancellationToken.None, provider.Object, new JsonOutputWriter(output));
+            1, null, null, null, "serviceEndpoin", null, null, null, Json, CancellationToken.None, provider.Object, new JsonOutputWriter(output));
 
         Assert.Equal(ExitCodes.InvalidArguments, exit);
         AssertError(output, ErrorCodes.Validation.InvalidValue);
@@ -653,7 +654,7 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
         using var output = new StringWriter();
 
         var exit = await RegisterCommand.ExecuteStepAsync(byId ? First.ToString() : EndpointName, "Update", "account", "PostOperation", "Sync",
-            1, null, null, null, "serviceEndpoint", null, null, null, Json, null, CancellationToken.None, provider, new JsonOutputWriter(output));
+            1, null, null, null, "serviceEndpoint", null, null, null, Json, CancellationToken.None, provider, new JsonOutputWriter(output));
 
         if (!endpointExists)
         {
@@ -785,7 +786,7 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
             "unregister type" => UnregisterCommand.ExecuteAsync("type", nameOrId, allowWrites, null, null, Json, token, provider, writer),
             "get type" => GetCommand.ExecuteAsync("type", nameOrId, null, null, Json, token, provider, writer),
             "register step" => RegisterCommand.ExecuteStepAsync(nameOrId, "Update", "account", "PostOperation", "Sync", 1, null, null, null,
-                "pluginType", null, null, null, Json, null, token, provider, writer),
+                "pluginType", null, null, null, Json, token, provider, writer),
             "data-providers register" => DataProviderRegisterCommand.ExecuteAsync("Contoso provider", Guid.NewGuid().ToString(), nameOrId,
                 null, null, null, null, null, null, Json, token, provider, writer),
             "data-providers update" => DataProviderUpdateCommand.ExecuteAsync("Contoso provider", nameOrId, null, null, null, null,
@@ -815,7 +816,7 @@ public sealed class AssemblyTypeEndpointNameResolutionTests : IDisposable
     private FileInfo AssemblyFile()
     {
         var path = Path.Combine(_directory, AssemblyName + ".dll");
-        if (!File.Exists(path)) File.WriteAllBytes(path, [0x4d, 0x5a, 0x01]);
+        if (!File.Exists(path)) File.WriteAllBytes(path, PluginPackageTestFixture.CreateAssembly(AssemblyName));
         return new FileInfo(path);
     }
 

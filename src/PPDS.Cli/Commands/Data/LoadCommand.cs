@@ -7,6 +7,7 @@ using Microsoft.Xrm.Sdk.Metadata;
 using PPDS.Cli.CsvLoader;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Services.Data;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Pooling;
@@ -296,6 +297,10 @@ public static class LoadCommand
                 Force = force
             };
 
+            // A dry run writes nothing, so a shakedown allows it.
+            if (!dryRun)
+                serviceProvider.GetRequiredService<IShakedownGuard>().EnsureCanMutate("data.load");
+
             // Execute load
             var bulkExecutor = serviceProvider.GetRequiredService<IBulkOperationExecutor>();
             var logger = serviceProvider.GetService<ILogger<CsvDataLoader>>();
@@ -388,6 +393,10 @@ public static class LoadCommand
             Console.Error.WriteLine();
             Console.Error.WriteLine("Load cancelled by user.");
             return ExitCodes.Failure;
+        }
+        catch (ProfileBindingException ex)
+        {
+            return ex.WriteTo(ServiceFactory.CreateOutputWriter(outputFormat, debug));
         }
         catch (Exception ex)
         {

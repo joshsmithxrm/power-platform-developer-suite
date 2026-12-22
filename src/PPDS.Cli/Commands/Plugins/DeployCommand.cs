@@ -213,10 +213,17 @@ public static class DeployCommand
             // Deploy custom APIs
             if (allCustomApis.Count > 0)
             {
+                // Dataverse registers a package's types itself; only a single assembly's types are registered here.
+                var assemblySolutions = new Dictionary<Guid, string?>();
+                foreach (var (assembly, result) in (config.Assemblies ?? []).Zip(results))
+                    if (result.TargetIdentity is { PackageId: null } identity)
+                        assemblySolutions[identity.AssemblyId] = solutionOverride ?? assembly.Solution;
                 await DeployCustomApisAsync(
                     registrationService,
                     customApiService,
                     allCustomApis,
+                    assemblySolutions,
+                    DeployedTypeNames(config.Assemblies ?? [], results),
                     dryRun,
                     globalOptions,
                     cancellationToken);
@@ -368,6 +375,7 @@ public static class DeployCommand
 
             if (!string.Equals(assembly.Type, "Nuget", StringComparison.OrdinalIgnoreCase))
             {
+                PluginRegistrationService.EnsureFileIsAssembly(artifactBytes, assembly.Name);
                 preflights.Add(new AssemblyDeploymentPreflight(assembly, canonicalPath, artifactBytes));
                 continue;
             }
@@ -710,8 +718,10 @@ public static class DeployCommand
                     var messageId = await service.GetSdkMessageIdAsync(stepConfig.Message, cancellationToken);
                     if (messageId == null)
                     {
+                        var messageError = $"Step '{stepName}' was not deployed: Dataverse has no message named '{stepConfig.Message}'.";
+                        stepErrors.Add(messageError);
                         if (!globalOptions.IsJsonMode)
-                            Console.Error.WriteLine($"    [Skip] Unknown message: {stepConfig.Message}");
+                            Console.Error.WriteLine($"    [Error] {messageError}");
                         continue;
                     }
 
@@ -802,7 +812,7 @@ public static class DeployCommand
                         {
                             cancellationToken.ThrowIfCancellationRequested();
                             await calls.RunAsync("sdkmessageprocessingstepimage", "upsert", "image", null,
-                                () => service.UpsertImageAsync(stepId, imageConfig, stepConfig.Message, cancellationToken), cancellationToken);
+                                () => service.UpsertImageAsync(stepId, imageConfig, stepConfig.Message, cancellationToken: cancellationToken), cancellationToken);
                             if (!globalOptions.IsJsonMode)
                                 Console.Error.WriteLine($"      Image {(imageIsNew ? "created" : "updated")}: {imageConfig.Name}");
 
@@ -814,8 +824,9 @@ public static class DeployCommand
             }
 
             // Handle orphan cleanup if requested. Orphans are the environment steps the matcher could
-            // not pair to any configured step; delete exactly those rows by GUID.
-            if (clean && assemblyConfig.OperationIntent != RegistrationOperationIntent.Reconcile)
+            // not pair to any configured step; delete exactly those rows by GUID. When a step failed, delete
+            // none: the orphan can be the live step that the failed one was meant to replace.
+            if (clean && assemblyConfig.OperationIntent != RegistrationOperationIntent.Reconcile && stepErrors.Count == 0)
             {
                 var orphanedSteps = matches.Where(m => m.IsOrphaned).Select(m => m.Env!).ToList();
 
@@ -845,7 +856,7 @@ public static class DeployCommand
             }
             else
             {
-                // Without --clean we must not delete anything. But because a stage/mode change is now
+                // Without --clean, or after a failed step, we must not delete anything. But because a stage/mode change is now
                 // delete+create, the old step lingers in the environment and STILL fires — with no other
                 // signal. Surface orphans loudly so the operator knows to re-run with --clean.
                 var orphanedSteps = matches.Where(m => m.IsOrphaned).Select(m => m.Env!).ToList();
@@ -860,6 +871,7 @@ public static class DeployCommand
                         ? "Version 2 --clean removes owned images only; it never deletes steps. Remove each orphaned step separately with " +
                           "'ppds plugins unregister step <step-id>' (add --force if the step has images). Until they are removed, " +
                           "version 2.0 deploy verification reports drift and exits 1."
+                        : clean ? "--clean deleted no steps because a step failed. Correct it, then run the deployment again."
                         : "Re-run with --clean to remove them.";
                     var warning =
                         $"{orphanedSteps.Count} step(s) in the environment no longer match the configuration and were " +
@@ -957,7 +969,7 @@ public static class DeployCommand
 
     private static void WriteRetainedOutcomes(IReadOnlyList<DeploymentResult> results)
     {
-        if (results.Count == 0) return;
+        if (results.All(r => r.DryRun)) return;
         Console.Error.WriteLine("Retained deployment effects (no rollback was attempted):");
         foreach (var result in results)
         {
@@ -1037,10 +1049,22 @@ public static class DeployCommand
         return selected;
     }
 
+    /// <summary>The plug-in types this deployment registers, so a preview does not look for them in Dataverse.</summary>
+    private static HashSet<string> DeployedTypeNames(
+        IReadOnlyList<PluginAssemblyConfig> assemblies, IReadOnlyList<DeploymentResult> results)
+        => assemblies.Zip(results)
+            .Where(pair => pair.Second.Success)
+            .SelectMany(pair => pair.First.Types.Select(type => type.TypeName)
+                // Dataverse registers every plug-in type of a package itself.
+                .Concat(string.Equals(pair.First.Type, "Nuget", StringComparison.OrdinalIgnoreCase) ? pair.First.AllTypeNames : []))
+            .ToHashSet(StringComparer.Ordinal);
+
     private static async Task DeployCustomApisAsync(
         IPluginRegistrationService registrationService,
         ICustomApiService customApiService,
         List<(CustomApiConfig Api, Guid? AssemblyId)> customApis,
+        IReadOnlyDictionary<Guid, string?> assemblySolutions,
+        IReadOnlySet<string> deployedTypeNames,
         bool dryRun,
         GlobalOptionValues globalOptions,
         CancellationToken cancellationToken)
@@ -1060,12 +1084,27 @@ public static class DeployCommand
                 ? await registrationService.GetPluginTypeByNameAsync(apiConfig.PluginTypeName, owningAssembly, cancellationToken)
                 : await registrationService.GetPluginTypeByNameAsync(apiConfig.PluginTypeName, cancellationToken);
 
-            if (pluginType == null)
+            // A type that only handles a Custom API has no step, so nothing above registered it. When this
+            // deployment uploaded its assembly, the type is registered here; otherwise it must exist already.
+            string? assemblySolution = null;
+            var canRegisterType = assemblyId is Guid owner && assemblySolutions.TryGetValue(owner, out assemblySolution);
+            if (pluginType is null && !canRegisterType && !(dryRun && deployedTypeNames.Contains(apiConfig.PluginTypeName)))
+                throw new PpdsException(ErrorCodes.CustomApi.PluginTypeNotFound,
+                    $"Custom API '{apiConfig.UniqueName}' was not deployed: plugin type '{apiConfig.PluginTypeName}' is not registered.");
+
+            if (dryRun)
             {
+                // Deploy creates Custom APIs and refuses one that exists, so the preview does too.
+                if (await customApiService.GetAsync(apiConfig.UniqueName, cancellationToken) is not null)
+                    throw new PpdsException(ErrorCodes.CustomApi.NameInUse,
+                        $"A Custom API with unique name '{apiConfig.UniqueName}' already exists.");
                 if (!globalOptions.IsJsonMode)
-                    Console.Error.WriteLine($"  [Skip] Plugin type not found: {apiConfig.PluginTypeName}");
+                    Console.Error.WriteLine($"  [Dry-Run] Would register custom API: {apiConfig.UniqueName}");
                 continue;
             }
+
+            var pluginTypeId = pluginType?.Id ?? await registrationService.UpsertPluginTypeAsync(
+                assemblyId!.Value, apiConfig.PluginTypeName, assemblySolution, cancellationToken);
 
             // Build parameter registrations
             List<CustomApiParameterRegistration>? parameters = null;
@@ -1089,7 +1128,7 @@ public static class DeployCommand
                 DisplayName: apiConfig.DisplayName,
                 Name: apiConfig.Name,
                 Description: apiConfig.Description,
-                PluginTypeId: pluginType.Id,
+                PluginTypeId: pluginTypeId,
                 BindingType: apiConfig.BindingType,
                 BoundEntity: apiConfig.BoundEntity,
                 IsFunction: apiConfig.IsFunction,
@@ -1098,18 +1137,10 @@ public static class DeployCommand
                 AllowedProcessingStepType: apiConfig.AllowedProcessingStepType,
                 Parameters: parameters);
 
-            if (dryRun)
-            {
-                if (!globalOptions.IsJsonMode)
-                    Console.Error.WriteLine($"  [Dry-Run] Would register custom API: {apiConfig.UniqueName}");
-            }
-            else
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var apiId = await customApiService.RegisterAsync(registration, cancellationToken: cancellationToken);
-                if (!globalOptions.IsJsonMode)
-                    Console.Error.WriteLine($"  Custom API registered: {apiConfig.UniqueName} ({apiId})");
-            }
+            cancellationToken.ThrowIfCancellationRequested();
+            var apiId = await customApiService.RegisterAsync(registration, cancellationToken: cancellationToken);
+            if (!globalOptions.IsJsonMode)
+                Console.Error.WriteLine($"  Custom API registered: {apiConfig.UniqueName} ({apiId})");
         }
 
         cancellationToken.ThrowIfCancellationRequested();

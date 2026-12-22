@@ -246,18 +246,8 @@ public partial class RpcMethodHandler
             var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
 
             var bytes = Convert.FromBase64String(content);
-            Guid assemblyId;
-            try
-            {
-                assemblyId = await registrationService.UpsertAssemblyAsync(name, bytes, solutionName, ct);
-            }
-            catch (PpdsException ex) when (ex.ErrorCode == ErrorCodes.Validation.InvalidValue)
-            {
-                // GH #2018: a name shared by more than one registered assembly is refused before the
-                // upload. Pass the refusal on with its code and candidate ids instead of the redacted
-                // internal error, so the caller can retry with the assembly it means.
-                throw MapPpdsToRpcException(ex);
-            }
+            // A shared name (GH #2018), a file of another assembly (GH #2286) or a refusal by Dataverse (GH #2162).
+            var assemblyId = await PassOnPpdsErrorsAsync(() => registrationService.UpsertAssemblyAsync(name, bytes, solutionName, ct));
 
             return new PluginsRegisterResponse { Id = assemblyId.ToString() };
         }, cancellationToken);
@@ -308,7 +298,7 @@ public partial class RpcMethodHandler
             var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
 
             var bytes = Convert.FromBase64String(content);
-            var packageId = await registrationService.UpsertPackageAsync(name, bytes, solutionName, ct);
+            var packageId = await PassOnPpdsErrorsAsync(() => registrationService.UpsertPackageAsync(name, bytes, solutionName, ct));
 
             return new PluginsRegisterResponse { Id = packageId.ToString() };
         }, cancellationToken);
@@ -340,7 +330,7 @@ public partial class RpcMethodHandler
     }
 
     /// <summary>
-    /// Registers or updates a plugin step.
+    /// Registers a new plugin step. A name that is in use is refused, and the existing step stays as it is.
     /// </summary>
     [JsonRpcMethod("plugins/registerStep")]
     public async Task<PluginsRegisterResponse> PluginsRegisterStepAsync(
@@ -366,7 +356,6 @@ public partial class RpcMethodHandler
         string? solutionName = null,
         string? environmentUrl = null,
         string? profileName = null,
-        string[]? resetFields = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(eventHandlerId) || !Guid.TryParse(eventHandlerId, out var typeId))
@@ -402,7 +391,6 @@ public partial class RpcMethodHandler
             var stepConfig = new PluginStepConfig
             {
                 Name = string.IsNullOrWhiteSpace(name) ? $"{message} of {entity}" : name,
-                NameIsGenerated = string.IsNullOrWhiteSpace(name),
                 Message = message,
                 Entity = entity,
                 Stage = stage,
@@ -422,7 +410,6 @@ public partial class RpcMethodHandler
             if (mode != null) stepConfig.Mode = mode;
             stepConfig.ExecutionOrder = executionOrder;
             stepConfig.PreserveLegacyPlaceholders();
-            stepConfig.ResetFields = resetFields?.ToList() ?? [];
             Guid stepId;
             try
             {
@@ -431,7 +418,7 @@ public partial class RpcMethodHandler
             catch (PpdsException ex)
             {
                 // Pass a refusal on with its code and message instead of the redacted internal error, so the
-                // caller learns that a name is ambiguous (GH #2018) or that a generated one is taken (GH #2267).
+                // caller learns that a name is ambiguous (GH #2018) or taken (GH #2267).
                 throw MapPpdsToRpcException(ex);
             }
 
@@ -440,7 +427,7 @@ public partial class RpcMethodHandler
     }
 
     /// <summary>
-    /// Registers or updates a step image.
+    /// Registers a new step image. A name the step's images already use is refused (GH #2267).
     /// </summary>
     [JsonRpcMethod("plugins/registerImage")]
     public async Task<PluginsRegisterResponse> PluginsRegisterImageAsync(
@@ -454,7 +441,6 @@ public partial class RpcMethodHandler
         string? profileName = null,
         string? description = null,
         string? messagePropertyName = null,
-        string[]? resetFields = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(stepId) || !Guid.TryParse(stepId, out var parsedStepId))
@@ -488,10 +474,9 @@ public partial class RpcMethodHandler
             };
 
             imageConfig.PreserveLegacyPlaceholders();
-            imageConfig.ResetFields = resetFields?.ToList() ?? [];
             try
             {
-                var imageId = await registrationService.UpsertImageAsync(parsedStepId, imageConfig, resolvedMessageName, ct);
+                var imageId = await registrationService.UpsertImageAsync(parsedStepId, imageConfig, resolvedMessageName, createOnly: true, ct);
                 return new PluginsRegisterResponse { Id = imageId.ToString() };
             }
             catch (PpdsException ex)

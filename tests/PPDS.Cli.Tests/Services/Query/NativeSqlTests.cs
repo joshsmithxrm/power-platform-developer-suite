@@ -40,6 +40,18 @@ public class NativeSqlTests
         .ReturnsAsync(result);
 
     [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public async Task ALimitBelowOne_IsRefused_AndNothingIsSent(int top)
+    {
+        var ex = await Assert.ThrowsAsync<PpdsException>(() => CreateService()
+            .ExecuteAsync(new SqlQueryRequest { Sql = "SELECT name FROM account", TopOverride = top }));
+
+        Assert.Equal(ErrorCodes.Validation.InvalidValue, ex.ErrorCode);
+        _tds.VerifyNoOtherCalls();
+    }
+
+    [Theory]
     [InlineData("SELECT name FROM account WHERE NOT (name = 'x' OR telephone1 LIKE '5%')")]
     [InlineData("SELECT a.name, c.name FROM account a FULL JOIN contact c ON c.parentcustomerid = a.accountid")]
     [InlineData("SELECT * FROM activityparty")]

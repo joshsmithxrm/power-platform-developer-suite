@@ -10,6 +10,7 @@ using ModelContextProtocol.Server;
 using Moq;
 using PPDS.Auth.Credentials;
 using PPDS.Auth.Profiles;
+using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Services.Forms;
 using PPDS.Cli.Services.Metadata.Authoring;
@@ -417,7 +418,7 @@ public sealed class WriteToolEnvironmentConfirmationTests
             {
                 ServiceProviderFactory = (_, target, acknowledgements, mutations) =>
                 {
-                    var confirmation = new EnvironmentConfirmationService(target, Config.Object, acknowledgements);
+                    var confirmation = new EnvironmentConfirmationService(Mock.Of<IShakedownGuard>(), target, Config.Object, acknowledgements);
                     return new ServiceCollection()
                         .AddSingleton<IEnvironmentConfirmationService>(confirmation)
                         .AddSingleton(Config.Object)

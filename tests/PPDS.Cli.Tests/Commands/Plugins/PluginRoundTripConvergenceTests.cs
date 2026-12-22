@@ -1,3 +1,4 @@
+using PPDS.Cli.Tests.Plugins;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
@@ -315,7 +316,7 @@ public sealed class PluginRoundTripConvergenceTests
         public InMemoryRegistrationStore(string version)
         {
             Directory.CreateDirectory(_directory);
-            File.WriteAllBytes(Path.Combine(_directory, "fixture.dll"), [0x4d, 0x5a]);
+            File.WriteAllBytes(Path.Combine(_directory, "fixture.dll"), PluginPackageTestFixture.CreateAssembly(AssemblyName));
             _config = JsonNode.Parse($$"""
                 {"version":"{{version}}","assemblies":[{"name":"{{AssemblyName}}","type":"Assembly","path":"fixture.dll",
                   "types":[{"typeName":"{{TypeName}}","steps":[{"name":"{{StepName}}","message":"Update","entity":"account",
@@ -631,9 +632,9 @@ public sealed class PluginRoundTripConvergenceTests
                 .Returns((Guid handler, string handlerType, PluginStepConfig config, Guid message, Guid? filter, string? solution,
                     StepIdentityResolution? identity, CancellationToken ct) =>
                     real.UpsertStepAsync(handler, handlerType, config, message, filter, solution, identity, ct));
-            _service.Setup(s => s.UpsertImageAsync(It.IsAny<Guid>(), It.IsAny<PluginImageConfig>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                .Returns((Guid step, PluginImageConfig config, string message, CancellationToken ct) =>
-                    real.UpsertImageAsync(step, config, message, ct));
+            _service.Setup(s => s.UpsertImageAsync(It.IsAny<Guid>(), It.IsAny<PluginImageConfig>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Returns((Guid step, PluginImageConfig config, string message, bool createOnly, CancellationToken ct) =>
+                    real.UpsertImageAsync(step, config, message, createOnly, ct));
 
             // Version 2 image cleanup (--clean): ownership reads are stubs; step/image reads and deletes are real.
             _service.Setup(s => s.ListAssembliesAsync(AssemblyName, It.IsAny<PluginListOptions?>(), It.IsAny<CancellationToken>()))

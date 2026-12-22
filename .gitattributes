@@ -12,7 +12,6 @@ tests/PPDS.Query.DifferentialTests/Snapshots/*.tsv text eol=lf
 *.sh text eol=lf
 Dockerfile* text eol=lf
 .dockerignore text eol=lf
-devcontainer.json text eol=lf
 
 # Binary files - do not modify
 *.snk binary
