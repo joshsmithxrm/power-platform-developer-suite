@@ -35,13 +35,11 @@ WRITE_PERMISSION_REASONS = {
     ("dependabot-label.yml", "label-major-updates", "pull-requests"):
         "Apply labels to Dependabot pull requests.",
     ("publish-nuget.yml", "publish", "id-token"):
-        "Exchange the reviewed component-tag publisher identity for a temporary NuGet key.",
+        "Exchange the release tag's identity for a temporary NuGet key.",
     ("extension-publish.yml", "publish", "id-token"):
         "Exchange the release tag's identity for a short-lived Marketplace credential.",
     ("milestone-release-check.yml", "check-milestone-completion", "issues"):
         "Create or update milestone release tracking issues.",
-    ("post-merge-release-check.yml", "extension-corelease-detection", "issues"):
-        "Create or update extension co-release tracking issues.",
     ("full-verification.yml", "report", "issues"): "Report a failed night.",
     ("full-verification.yml", "csharp", "security-events"): "Upload C# results.",
     ("nightly.yml", "full", "issues"): "Delegate nightly issue reporting.",
