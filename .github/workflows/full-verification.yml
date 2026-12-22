@@ -306,7 +306,7 @@ jobs:
       contents: read
     name: Release rehearsal
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
         with:

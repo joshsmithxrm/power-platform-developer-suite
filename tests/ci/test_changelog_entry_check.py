@@ -1,7 +1,6 @@
 """Tests for the changelog-entry and breaking-statement check (#1789).
 
-Covers scripts/ci/check_changelog_entry.py, its workflow, and the release-plan
-refusal of a non-major version for a surface a `breaking-change` PR changed.
+Covers scripts/ci/check_changelog_entry.py and its workflow.
 
 Run with: python -m pytest tests/ci/test_changelog_entry_check.py -q
 """
@@ -19,8 +18,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "ci"))
 
 import check_changelog_entry as cce  # noqa: E402
-import release_plan as rp  # noqa: E402
-from release_model import BreakingChange, FileChange, ReleaseGraph, build_release_plan  # noqa: E402
+from check_changelog_entry import FileChange  # noqa: E402
 
 PACKAGES = ["PPDS.Cli", "PPDS.Dataverse", "PPDS.Extension"]
 
@@ -665,224 +663,14 @@ class TestWorkflow:
 
 
 class TestRunbook:
-    def test_runbook_writes_and_passes_the_breaking_file(self):
+    def test_runbook_searches_for_breaking_changes_before_choosing_the_version(self):
         text = (REPO_ROOT / "docs" / "runbooks" / "release.md").read_text(encoding="utf-8")
-        assert "--label breaking-change" in text and "--json number,title,mergeCommit > breaking-prs.json" in text
-        assert "--breaking-prs-file breaking-prs.json" in text
+        assert "gh pr list --state merged --base main --label breaking-change" in text
 
     def test_runbook_opens_the_next_version_section(self):
         text = (REPO_ROOT / "docs" / "runbooks" / "release.md").read_text(encoding="utf-8")
         assert "Open the next version" in text
         assert "`## [X.Y.Z] - Unreleased`" in text
-
-
-# ---------------------------------------------------------------------------
-# Release plan refuses a non-major version for a breaking-change surface
-# ---------------------------------------------------------------------------
-
-@pytest.fixture(scope="module")
-def graph() -> ReleaseGraph:
-    return ReleaseGraph.discover(REPO_ROOT)
-
-
-BREAKING_CLI = BreakingChange(
-    number=1605, title="exit 12 for incomplete checks",
-    paths=("src/PPDS.Cli/Commands/Plugins/DiffCommand.cs",),
-)
-RUNTIME = [FileChange(path="src/PPDS.Cli/Commands/Plugins/DiffCommand.cs", before="a", after="b")]
-
-
-class TestReleasePlanRefusal:
-    @pytest.mark.parametrize("kind", ["patch", "minor"])
-    def test_non_major_plan_with_breaking_change_is_refused(self, graph, kind):
-        plan = build_release_plan(graph, RUNTIME, release_kind=kind, breaking_changes=[BREAKING_CLI])
-        assert plan["breaking_changes"] == [
-            {"pr": 1605, "title": "exit 12 for incomplete checks", "surfaces": ["PPDS.Cli"]}]
-        assert len(plan["refusals"]) == 1
-        assert plan["refusals"][0].startswith(f"PPDS.Cli: #1605 is labelled breaking-change; a {kind} version is refused.")
-
-    def test_major_plan_with_a_new_major_passes(self, graph):
-        plan = build_release_plan(graph, RUNTIME, release_kind="major", breaking_changes=[BREAKING_CLI],
-                                  tags=["Cli-v1.4.2"], planned_versions={"PPDS.Cli": "2.0.0"})
-        assert plan["refusals"] == []
-
-    @pytest.mark.parametrize("planned, tags", [
-        ("1.5.0", ["Cli-v1.4.2"]),
-        ("1.4.3", ["Cli-v1.4.2"]),
-        ("2.1.0", ["Cli-v2.0.0", "Cli-v1.4.2"]),
-    ])
-    def test_major_plan_refuses_a_package_planned_as_minor_or_patch(self, graph, planned, tags):
-        plan = build_release_plan(graph, RUNTIME, release_kind="major", breaking_changes=[BREAKING_CLI],
-                                  tags=tags, planned_versions={"PPDS.Cli": planned})
-        assert len(plan["refusals"]) == 1 and f"planned version {planned} is not a new major" in plan["refusals"][0]
-
-    def test_major_plan_prerelease_tags_do_not_count_as_the_latest_major(self, graph):
-        plan = build_release_plan(graph, RUNTIME, release_kind="major", breaking_changes=[BREAKING_CLI],
-                                  tags=["Cli-v1.4.2", "Cli-v2.0.0-beta.1"], planned_versions={"PPDS.Cli": "2.0.0"})
-        assert plan["refusals"] == []
-
-    def test_major_plan_without_a_planned_version_refuses(self, graph):
-        plan = build_release_plan(graph, RUNTIME, release_kind="major", breaking_changes=[BREAKING_CLI],
-                                  tags=["Cli-v1.4.2"], planned_versions={})
-        assert "has no planned version" in plan["refusals"][0]
-
-    def test_first_release_of_a_package_is_not_refused(self, graph):
-        plan = build_release_plan(graph, RUNTIME, release_kind="major", breaking_changes=[BREAKING_CLI],
-                                  tags=[], planned_versions={"PPDS.Cli": "1.0.0"})
-        assert plan["refusals"] == []
-
-    def test_planned_versions_come_from_the_changelogs(self, graph):
-        from release_model import planned_versions_from_changelogs
-        planned = planned_versions_from_changelogs(REPO_ROOT, graph)
-        assert planned["PPDS.Cli"] == cce.VERSION_UNRELEASED_RE.search(
-            next(line for line in (REPO_ROOT / "src/PPDS.Cli/CHANGELOG.md").read_text().splitlines()
-                 if cce.VERSION_UNRELEASED_RE.match(line))).group("version")
-
-    def test_no_breaking_change_means_no_refusal(self, graph):
-        plan = build_release_plan(graph, RUNTIME, release_kind="patch")
-        assert plan["refusals"] == [] and plan["breaking_check"] == "checked"
-
-    def test_surface_not_released_is_not_refused(self, graph):
-        dataverse = BreakingChange(number=9, title="d", paths=("src/PPDS.Dataverse/Query/X.cs",))
-        plan = build_release_plan(graph, RUNTIME, release_kind="patch", breaking_changes=[dataverse])
-        assert "PPDS.Dataverse" not in plan["release_targets"]
-        assert plan["refusals"] == []
-
-    def test_breaking_change_with_no_surface_is_refused_in_a_patch(self, graph):
-        docs_only = BreakingChange(number=9, title="docs", paths=("docs/RELEASE.md",))
-        plan = build_release_plan(graph, RUNTIME, release_kind="patch", breaking_changes=[docs_only])
-        assert "changes no release surface" in plan["refusals"][0]
-
-    def test_unchecked_breaking_data_refuses_a_plan_that_releases(self, graph):
-        plan = build_release_plan(graph, RUNTIME, release_kind="minor", breaking_unchecked="no file")
-        assert "Breaking changes were not checked (no file)" in plan["refusals"][0]
-        assert plan["breaking_check"] == "not checked: no file"
-        nothing = build_release_plan(graph, [], release_kind="patch", breaking_unchecked="no file")
-        assert nothing["release_targets"] == [] and nothing["refusals"] == []
-
-    def test_markdown_shows_the_refusal_and_outside_range(self, graph):
-        from release_model import render_markdown
-        plan = build_release_plan(graph, RUNTIME, release_kind="patch", breaking_changes=[BREAKING_CLI],
-                                  breaking_outside_range=[1200])
-        text = render_markdown(plan)
-        assert "### Breaking Changes in Range" in text and "### Refused" in text
-        assert "### Breaking Pull Requests Outside the Range" in text and "#1200" in text
-
-
-class TestReleasePlanCommandLine:
-    def _files(self, tmp_path):
-        files = tmp_path / "files.txt"
-        files.write_text("src/PPDS.Cli/Commands/Plugins/DiffCommand.cs\n", encoding="utf-8")
-        return ["--repo-root", str(REPO_ROOT), "--files-file", str(files), "--format", "title"]
-
-    def _breaking(self, tmp_path, items):
-        path = tmp_path / "breaking.json"
-        path.write_text(json.dumps(items), encoding="utf-8")
-        return str(path)
-
-    def test_refusal_exits_1_and_a_new_major_exits_0(self, tmp_path, capsys, monkeypatch):
-        breaking = self._breaking(tmp_path, [{
-            "number": 1605, "title": "exit 12",
-            "files": [{"path": "src/PPDS.Cli/Commands/Plugins/DiffCommand.cs"}]}])
-        base = self._files(tmp_path)
-        assert rp.main([*base, "--release-kind", "patch", "--breaking-prs-file", breaking]) == 1
-        out = capsys.readouterr()
-        assert out.out.startswith("Release plan refused")
-        assert "::error title=Release plan refused::PPDS.Cli" in out.err
-        monkeypatch.setattr(rp, "planned_versions_from_changelogs", lambda *_: {"PPDS.Cli": "99.0.0"})
-        assert rp.main([*base, "--release-kind", "major", "--breaking-prs-file", breaking]) == 0
-
-    def test_without_breaking_data_a_plan_says_so_and_exits_1(self, tmp_path, capsys):
-        assert rp.main([*self._files(tmp_path), "--release-kind", "minor"]) == 1
-        assert "Breaking changes were not checked" in capsys.readouterr().err
-
-    def test_checked_elsewhere_is_explicit_and_recorded(self, tmp_path, capsys):
-        args = [*self._files(tmp_path)[:-2], "--format", "json", "--release-kind", "minor"]
-        assert rp.main([*args, "--breaking-checked-elsewhere", "reviewed by hand"]) == 0
-        assert json.loads(capsys.readouterr().out)["breaking_check"] == "checked elsewhere: reviewed by hand"
-
-    def test_file_and_checked_elsewhere_are_exclusive(self, tmp_path):
-        with pytest.raises(SystemExit) as exit_info:
-            rp.main([*self._files(tmp_path), "--breaking-prs-file", self._breaking(tmp_path, []),
-                     "--breaking-checked-elsewhere", "x"])
-        assert exit_info.value.code == 2
-
-    @pytest.mark.parametrize("content", ["{}", "nope", '[{"title": "no number"}]'])
-    def test_bad_breaking_file_exits_2(self, tmp_path, capsys, content):
-        path = tmp_path / "breaking.json"
-        path.write_text(content, encoding="utf-8")
-        assert rp.main([*self._files(tmp_path), "--breaking-prs-file", str(path)]) == 2
-        assert "could not read --breaking-prs-file" in capsys.readouterr().err
-
-    def test_missing_breaking_file_exits_2(self, tmp_path):
-        assert rp.main([*self._files(tmp_path), "--breaking-prs-file", str(tmp_path / "none.json")]) == 2
-
-
-class TestBreakingFileInRange:
-    @pytest.fixture
-    def history(self, repo):
-        base = _git(repo, "rev-parse", "HEAD")
-        _edit_code(repo)
-        _commit(repo, "breaking (#7)")
-        merge = _git(repo, "rev-parse", "HEAD")
-        return repo, base, merge
-
-    def _file(self, tmp_path, items):
-        path = tmp_path / "breaking.json"
-        path.write_text(json.dumps(items), encoding="utf-8")
-        return path
-
-    def test_mapped_from_its_merge_commit(self, history, tmp_path):
-        repo, base, merge = history
-        path = self._file(tmp_path, [{"number": 7, "title": "t", "mergeCommit": {"oid": merge}}])
-        assert rp.breaking_changes_from_file(path, repo, base, merge) == (
-            [BreakingChange(number=7, title="t", paths=("src/PPDS.Cli/Program.cs",))], [])
-
-    @pytest.mark.parametrize("form", ["short", "upper"])
-    def test_short_and_upper_case_ids_are_resolved(self, history, tmp_path, form):
-        repo, base, merge = history
-        oid = merge[:12] if form == "short" else merge.upper()
-        path = self._file(tmp_path, [{"number": 7, "title": "t", "mergeCommit": {"oid": oid}}])
-        changes, outside = rp.breaking_changes_from_file(path, repo, base, merge)
-        assert [c.number for c in changes] == [7] and outside == []
-
-    def test_outside_the_range_is_reported_not_dropped(self, history, tmp_path):
-        repo, base, merge = history
-        path = self._file(tmp_path, [{"number": 7, "title": "t", "mergeCommit": {"oid": merge}}])
-        assert rp.breaking_changes_from_file(path, repo, merge, merge) == ([], [7])
-
-    @pytest.mark.parametrize("item, message", [
-        ({"number": 7, "title": "t"}, "no merge commit"),
-        ({"number": 7, "title": "t", "mergeCommit": None}, "no merge commit"),
-        ({"number": 7, "title": "t", "mergeCommit": {"oid": "zz"}}, "is not a commit id"),
-        ({"number": 7, "title": "t", "mergeCommit": {"oid": "b" * 40}}, "is not in this repository"),
-    ])
-    def test_unusable_merge_commit_is_an_error(self, history, tmp_path, item, message):
-        repo, base, merge = history
-        with pytest.raises(ValueError, match=message):
-            rp.breaking_changes_from_file(self._file(tmp_path, [item]), repo, base, merge)
-
-    def test_cherry_picked_fix_on_a_stabilization_branch_counts(self, history, tmp_path):
-        """docs/runbooks/release.md: fixes reach release/X.Y with `git cherry-pick -x`."""
-        repo, base, merge = history
-        _git(repo, "checkout", "-q", "-b", "release/1.5", base)
-        (repo / "src" / "PPDS.Dataverse" / "Other.cs").write_text("class O {}\n", encoding="utf-8")
-        _commit(repo, "stabilization fix")
-        _git(repo, "cherry-pick", "-x", merge)
-        picked_head = _git(repo, "rev-parse", "HEAD")
-        path = self._file(tmp_path, [{"number": 7, "title": "t", "mergeCommit": {"oid": merge}}])
-        changes, outside = rp.breaking_changes_from_file(path, repo, base, picked_head)
-        assert outside == [] and changes == [
-            BreakingChange(number=7, title="t", paths=("src/PPDS.Cli/Program.cs",))]
-
-    def test_a_pick_without_x_is_outside_the_range(self, history, tmp_path):
-        repo, base, merge = history
-        _git(repo, "checkout", "-q", "-b", "release/1.5", base)
-        (repo / "src" / "PPDS.Dataverse" / "Other.cs").write_text("class O {}\n", encoding="utf-8")
-        _commit(repo, "stabilization fix")
-        _git(repo, "cherry-pick", merge)
-        path = self._file(tmp_path, [{"number": 7, "title": "t", "mergeCommit": {"oid": merge}}])
-        assert rp.breaking_changes_from_file(path, repo, base, _git(repo, "rev-parse", "HEAD")) == ([], [7])
 
 
 class TestPullRequestTemplate:

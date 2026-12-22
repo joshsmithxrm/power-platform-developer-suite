@@ -23,6 +23,15 @@ The steps of a release are in [docs/runbooks/release.md](runbooks/release.md). T
 - 1.x releases used one tag per package, such as `Cli-v1.4.2`, and no such tag publishes from `main` any more.
 - To find out what shipped, trust the tag and not a branch.
 
+## When to release
+
+- **A patch** when a merged fix is worth one: wrong behavior, lost data, a crash, a security vulnerability of any severity,
+  or a regression. The maintainer decides, and may collect several fixes. Documentation, tests, refactoring and polish need
+  no release.
+- **A minor or major** when its milestone is finished. `milestone-release-check.yml` then opens an issue that says so.
+
+There is no calendar, and nothing is published by a merge. Releases are made from `main`; there are no release branches.
+
 ## Publishing pipeline
 
 Every release workflow first runs `scripts/ci/require_full_verification.py`. It stops unless the tagged commit is on
