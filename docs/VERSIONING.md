@@ -4,26 +4,21 @@ How PPDS packages are versioned, what counts as a breaking change, and how chang
 
 ## 1. Packages and versions
 
-Each package has its own version line and its own tag prefix. Versions follow Semantic Versioning 2.0.0, applied to the contract in section 2.
+Versions follow Semantic Versioning 2.0.0, applied to the contract in section 2.
 
-| Package | Tag prefix | Notes |
+| Tag prefix | What gets the version | Notes |
 |---|---|---|
-| PPDS.Cli (CLI, daemon) | `Cli-v` | |
-| PPDS.Mcp | `Mcp-v` | |
-| VS Code extension | `Extension-v` | Bundles exactly one CLI |
-| PPDS.Query | `Query-v` | Retired: 1.x on NuGet is the last line, and nothing publishes the tag any more |
-| PPDS.Dataverse | `Dataverse-v` | |
-| PPDS.Migration | `Migration-v` | Follows a PPDS.Dataverse major |
-| PPDS.Auth | `Auth-v` | |
-| PPDS.Plugins | `Plugins-v` | Strong-named; its assembly identity changes only with its major |
+| `v` | PPDS.Cli (CLI, daemon), PPDS.Mcp, PPDS.Dataverse and PPDS.Migration | One shared version, released together |
+| `Extension-v` | VS Code extension | Bundles exactly one CLI, from the `v` tag on the same commit |
+| `Plugins-v` | PPDS.Plugins | Strong-named; its assembly identity changes only with its major |
 
-1.1 A package takes a new major version when its own contract breaks. Packages do not change major together unless section 1.2 requires it.
+1.1 The four packages with the shared version are always released together, also when only one of them changed. When the contract of one of them breaks, all four take a new major. The extension and PPDS.Plugins take a new major when their own contract breaks.
 
-1.2 PPDS.Migration exposes PPDS.Dataverse types. When PPDS.Dataverse takes a major, PPDS.Migration takes a major in the same release.
+1.2 PPDS.Auth and PPDS.Query are not published any more; their 1.x versions on nuget.org are the last. PPDS.Auth is now a part of the CLI and the MCP server and has no contract of its own.
 
 1.3 A version number that has been tagged is never used again, whether or not it was published.
 
-1.4 A suite release is named after the extension version (for example "PPDS 2.0") and has a unified tag `vX.Y.Z` on the same commit as every package tag in it. The release notes for a suite release list the version of every package.
+1.4 A PPDS release is named after the shared version (for example "PPDS 2.0"). Its release notes name the versions of the extension and PPDS.Plugins that belong to it.
 
 1.5 Odd and even minor versions select the Marketplace channel for the extension only: an odd minor is a pre-release, an even minor is stable. No other package gives the minor's parity a meaning; pre-releases of the other packages carry a pre-release label.
 
@@ -50,7 +45,7 @@ Each package has its own version line and its own tag prefix. Versions follow Se
 
 3.3 Only a major removes or changes something in the contract.
 
-Rules 3.1 to 3.3 are applied to every pull request: its description carries the required "Breaking" line, a pull request that is breaking carries the `breaking-change` label, and the release-plan check refuses a patch or minor version of a package whose release contains a pull request with that label.
+Rules 3.1 to 3.3 are applied to every pull request: its description carries the required "Breaking" line, a pull request that is breaking carries the `breaking-change` label, and whoever prepares a release looks for that label before choosing the version.
 
 3.4 A data-safety fix is the exception to 3.1 to 3.3. A change that stops PPDS writing wrong data, changing rows the statement did not select, writing to the wrong environment, or returning a silently wrong result may ship in any release, even when it refuses something that was accepted before. It always comes with an advisory (section 6).
 
@@ -78,7 +73,7 @@ Rule 3.4 applies to the refusals that keep PPDS from losing or mixing up saved p
 
 5.2 The extension checks the daemon's protocol version when it connects and refuses a daemon with a different one. It does not fall back to a `ppds` found on PATH unless a setting says so.
 
-5.3 A library's dependency on another PPDS library names a published version.
+5.3 PPDS.Migration depends on the PPDS.Dataverse version of the same release, which is published before it.
 
 ## 6. Data-correctness advisories
 
@@ -112,12 +107,9 @@ The rules above are the policy. The checks below are not built yet; until one is
 
 | Rule | Not built yet | Issue |
 |---|---|---|
-| 1.2 | The release verifier does not check that PPDS.Migration takes a major in the same release as PPDS.Dataverse | None yet |
-| 1.6 | The release-input verifier expects exactly one tag per package on the release commit, so it refuses a stable tag that shares a commit with its candidate tags | None yet |
-| 3.1 to 3.3 | The Changelog Check reads the "Breaking" statement and the `breaking-change` label, and the release plan refuses a patch or minor plan for a package a labelled pull request changed ([RELEASE.md](RELEASE.md#breaking-changes-refuse-a-non-major-plan)); the Changelog Check is not yet a required status check, so a failure does not stop a merge | [#1789](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1789) |
+| 3.1 to 3.3 | The Changelog Check reads the "Breaking" statement and the `breaking-change` label, but no check compares the label with the version of a release; the [runbook](runbooks/release.md#1-prepare) has the search for it. The Changelog Check is not a required status check, so a failure does not stop a merge | [#1789](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1789) |
 | 3.6 | The values of the exit codes are pinned by a test; the table of the codes each command returns, and the test that checks it, are not built | [#1672](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1672) |
 | 3.7 | The frozen example files catch a change only to the values they contain, and no check compares the registration or mapping schema with the schema of the previous CLI release or refuses an edit to a frozen file | None yet |
-| 5.3 | The release-input verifier checks that each internal package dependency matches that package's tag on the same commit; it does not check that the version is published | None yet |
 | 6.3 | The extension's one-time notice is not built | [#1665](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1665) |
 | 7.2 | The security policy states no targets for releasing a merged fix, and nothing opens the check-in issue | [#1791](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1791) |
-| Section 2 (Libraries), 8.1, 8.2 | Only PPDS.Auth has API baseline files and the analyzer; PPDS.Dataverse, PPDS.Migration and PPDS.Plugins have none | [#1219](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1219) |
+| Section 2 (Libraries), 8.1, 8.2 | PPDS.Dataverse, PPDS.Migration and PPDS.Plugins have no API baseline files. Only PPDS.Auth, which is not published any more, has them and the analyzer | [#1219](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1219) |

@@ -934,14 +934,15 @@ namespace PPDS.Dataverse.BulkOperations
 
         /// <summary>
         /// What the batches of one call share: with <see cref="BulkOperationOptions.ContinueOnError"/> off, no batch is sent
-        /// after one has failed, was left unconfirmed or did not run to its end. Batches already sent finish (#2103).
+        /// after one has failed, was left unconfirmed or did not run to its end, nor once the caller asks for a stop
+        /// (<see cref="BulkOperationOptions.StopRequested"/>). Batches already sent finish (#2103, #2403).
         /// </summary>
         private sealed class BatchRun(BulkOperationOptions options)
         {
             private readonly bool _stopOnFailure = !options.ContinueOnError;
             private volatile bool _stopped;
 
-            public bool Stopped => _stopped;
+            public bool Stopped => _stopped || options.StopRequested?.Invoke() == true;
 
             public void Record(BulkOperationResult result)
             {

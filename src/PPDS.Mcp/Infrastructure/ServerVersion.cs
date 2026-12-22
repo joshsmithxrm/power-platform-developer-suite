@@ -8,8 +8,8 @@ namespace PPDS.Mcp.Infrastructure;
 /// <c>initialize</c> handshake.
 /// </summary>
 /// <remarks>
-/// PPDS.Mcp is versioned with MinVer (<c>MinVerTagPrefix=Mcp-v</c> in
-/// <c>PPDS.Mcp.csproj</c>). MinVer stamps <see cref="AssemblyInformationalVersionAttribute"/>
+/// PPDS.Mcp is versioned with MinVer (<c>MinVerTagPrefix</c> in
+/// <c>Directory.Build.props</c>). MinVer stamps <see cref="AssemblyInformationalVersionAttribute"/>
 /// and <see cref="AssemblyFileVersionAttribute"/> from git tags/describe, but it deliberately
 /// leaves the classic <see cref="AssemblyName.Version"/> (AssemblyVersion) fixed at
 /// <c>{major}.0.0.0</c> for binding-compatibility reasons. The ModelContextProtocol SDK

@@ -209,7 +209,7 @@ public sealed class ColumnRequiredLevelAndFormatTextTests
 
     private static async Task<(int Exit, string Stdout)> RunCliAsync(FakeColumnEnvironment env, string[] args)
     {
-        Task<ServiceProvider> Provider(CancellationToken _) => Task.FromResult(new ServiceCollection()
+        Task<ServiceProvider> Provider(CancellationToken _) => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
             .AddSingleton<IMetadataAuthoringService>(env.Service)
             .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "synthetic-only" }, EnvironmentUrl = "https://fixture.example.test" })
             .BuildServiceProvider());

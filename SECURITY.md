@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Each package has its own version line ([docs/VERSIONING.md](docs/VERSIONING.md), section 1). Security and data-correctness fixes are released for the current major version of each package only:
+From PPDS 2.0, the CLI, the MCP server, PPDS.Dataverse and PPDS.Migration share one version ([docs/VERSIONING.md](docs/VERSIONING.md), section 1). Security and data-correctness fixes are released for the current major version of each package only:
 
 | Package | Supported |
 |---------|-----------|
@@ -12,7 +12,7 @@ Each package has its own version line ([docs/VERSIONING.md](docs/VERSIONING.md),
 | PPDS.Query | 1.x, until PPDS 2.0 ships. It is retired then, with no 2.x |
 | PPDS.Dataverse | 1.x |
 | PPDS.Migration | 1.x |
-| PPDS.Auth | 1.x |
+| PPDS.Auth | 1.x, until PPDS 2.0 ships. It is not published after that; the code is part of the CLI and the MCP server |
 | PPDS.Plugins | 3.x |
 
 A version not listed, such as PPDS.Plugins 2.x or 1.x, is not supported.
@@ -141,7 +141,6 @@ dotnet tool update -g PPDS.Cli
 # Update NuGet packages
 dotnet add package PPDS.Dataverse  # Gets latest version
 dotnet add package PPDS.Migration
-dotnet add package PPDS.Auth
 ```
 
 ---

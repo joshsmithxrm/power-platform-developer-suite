@@ -96,7 +96,9 @@ def marketplace_payload(version: str, targets: list[str]) -> dict[str, Any]:
 @pytest.mark.parametrize(
     ("tag", "expected"),
     [
-        ("Cli-v1.6.1", ("Cli", "1.6.1")),
+        ("v1.6.1", ("", "1.6.1")),
+        ("v2.0.0-rc.1", ("", "2.0.0-rc.1")),
+        ("Plugins-v3.1.1", ("Plugins", "3.1.1")),
         ("Extension-v1.7.0-beta.2", ("Extension", "1.7.0-beta.2")),
         ("Migration-v2.0.0-rc.1+build.7", ("Migration", "2.0.0-rc.1+build.7")),
     ],
@@ -108,12 +110,13 @@ def test_release_tag_parsing(tag: str, expected: tuple[str, str]) -> None:
 @pytest.mark.parametrize(
     "tag",
     [
-        "v1.6.1",
-        "Cli-1.6.1",
-        "Cli-v01.6.1",
-        "Cli-v1.6",
-        "Cli-v1.6.1-01",
-        "Cli-v1.6.1!",
+        "1.6.1",
+        "-v1.6.1",
+        "Plugins-1.6.1",
+        "v01.6.1",
+        "v1.6",
+        "v1.6.1-01",
+        "v1.6.1!",
     ],
 )
 def test_release_tag_parsing_fails_closed(tag: str) -> None:
@@ -153,9 +156,80 @@ def test_cli_version_output_rejects_partial_or_malformed_versions(output: str) -
         verifier.extract_cli_version(output)
 
 
-def test_tag_must_match_selected_nuget_package() -> None:
-    with pytest.raises(verifier.VerificationError, match="maps to PPDS.Migration"):
-        verifier.verify_nuget("Migration-v1.6.1", "PPDS.Auth", attempts=1)
+@pytest.mark.parametrize("tag", ["Auth-v2.0.0", "Cli-v2.0.0", "Extension-v2.0.0", "Query-v2.0.0"])
+def test_a_tag_without_packages_is_refused(tag: str) -> None:
+    with pytest.raises(verifier.VerificationError, match="Unsupported NuGet release tag"):
+        verifier.verify_nuget(tag, attempts=1)
+
+
+def nupkg(content: bytes = b"library", *, signed: bool = False) -> bytes:
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w") as archive:
+        archive.writestr("lib/net8.0/library.dll", content)
+        if signed:
+            archive.writestr(".signature.p7s", b"added by nuget.org")
+    return stream.getvalue()
+
+
+def shared_release(folder: Path, changed: str | None = None) -> tuple[Any, Any]:
+    """Public packages that match the built ones in ``folder``, except ``changed``."""
+
+    for package in verifier.RELEASES["v"]:
+        (folder / f"{package}.2.0.0.nupkg").write_bytes(nupkg())
+
+    def fetch(url: str, method: str, headers: dict[str, str], body: bytes | None) -> bytes:
+        if url.endswith("/index.json"):
+            return json.dumps({"versions": ["2.0.0"]}).encode()
+        replaced = changed is not None and f"/{changed.casefold()}/" in url
+        return nupkg(b"something else" if replaced else b"library", signed=True)
+
+    def runner(command: list[str], cwd: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        return completed(command, stdout="2.0.0\n")
+
+    return fetch, runner
+
+
+def test_every_package_of_the_shared_tag_is_checked(tmp_path: Path) -> None:
+    fetch, runner = shared_release(tmp_path)
+    results = verifier.verify_nuget("v2.0.0", built=tmp_path, attempts=1, fetch=fetch, runner=runner)
+    assert [row["package"] for row in results] == list(verifier.RELEASES["v"])
+
+
+@pytest.mark.parametrize("changed", verifier.RELEASES["v"])
+def test_a_public_package_that_this_release_did_not_build_is_refused(tmp_path: Path, changed: str) -> None:
+    fetch, runner = shared_release(tmp_path, changed)
+    with pytest.raises(verifier.VerificationError, match=f"Public {changed} 2.0.0 is not the package"):
+        verifier.verify_nuget("v2.0.0", built=tmp_path, attempts=1, fetch=fetch, runner=runner)
+
+
+def test_a_rehearsal_takes_ppds_packages_from_the_folder_only(tmp_path: Path) -> None:
+    configs: list[str] = []
+
+    def no_network(*args: Any) -> bytes:
+        pytest.fail("a rehearsal must not look for the packages on nuget.org")
+
+    def runner(command: list[str], cwd: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        if "--configfile" in command:
+            configs.append(Path(command[command.index("--configfile") + 1]).read_text())
+        return completed(command, stdout="999.0.0\n")
+
+    results = verifier.verify_nuget("v999.0.0", feed=tmp_path, fetch=no_network, runner=runner)
+
+    assert {row["channel"] for row in results} == {"rehearsal"} and len(configs) == 4
+    for config in configs:
+        assert str(tmp_path.resolve()) in config
+        assert '<packageSource key="rehearsal"><package pattern="PPDS.*" />' in config
+
+
+def test_a_library_that_does_not_compile_is_refused() -> None:
+    def fetch(url: str, method: str, headers: dict[str, str], body: bytes | None) -> bytes:
+        return json.dumps({"versions": ["1.6.1"]}).encode()
+
+    def runner(command: list[str], cwd: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        return completed(command, returncode=int(command[1] == "build"), stdout="error CS0246")
+
+    with pytest.raises(verifier.VerificationError, match="does not compile: error CS0246"):
+        verifier.verify_nuget_once("PPDS.Dataverse", "1.6.1", fetch=fetch, runner=runner)
 
 
 def test_polling_retries_at_two_minute_intervals_then_succeeds() -> None:
@@ -212,6 +286,9 @@ def test_nuget_library_restore_uses_only_clean_public_feed() -> None:
         return json.dumps({"versions": ["1.6.1"]}).encode()
 
     def runner(command: list[str], cwd: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        if command[1] == "build":
+            observed["source"] = (cwd / "Verify.cs").read_text()
+            return completed(command)
         observed["command"] = command
         observed["config"] = Path(command[command.index("--configfile") + 1]).read_text()
         observed["project"] = Path(command[2]).read_text()
@@ -230,6 +307,7 @@ def test_nuget_library_restore_uses_only_clean_public_feed() -> None:
     assert verifier.NUGET_SOURCE in observed["config"]
     assert 'PackageReference Include="PPDS.Migration" Version="1.6.1"' in observed["project"]
     assert observed["packages"] in observed["command"]
+    assert "typeof(PPDS.Migration.Export.IExporter)" in observed["source"]
 
 
 def test_public_cli_is_installed_to_temp_and_version_checked() -> None:
@@ -347,7 +425,7 @@ def test_github_release_checksum_mismatch_fails_before_execution() -> None:
 
     with pytest.raises(verifier.VerificationError, match="checksum mismatch"):
         verifier.verify_github_release_once(
-            "Cli-v1.6.1", fetch=fetch, runner=should_not_run
+            "v1.6.1", fetch=fetch, runner=should_not_run
         )
 
 
@@ -410,7 +488,7 @@ def test_failure_exits_with_escalation_and_no_rollback(monkeypatch: pytest.Monke
 
     monkeypatch.setattr(verifier, "verify_github_release", fail_verification)
     with pytest.raises(SystemExit) as exit_info:
-        verifier.main(["--attempts", "1", "github", "--tag", "Cli-v1.6.1"])
+        verifier.main(["--attempts", "1", "github", "--tag", "v1.6.1"])
 
     assert exit_info.value.code == 1
     error = capsys.readouterr().err
@@ -448,9 +526,10 @@ def test_publish_workflows_run_verification_in_follow_on_jobs() -> None:
         nuget, "verify-public-artifact", "publish"
     )
     assert "verify_public_release.py nuget" in nuget_job["steps"][-1]["run"]
+    assert '--built "$RUNNER_TEMP/nuget-built"' in nuget_job["steps"][-1]["run"]
     assert nuget["jobs"]["publish"]["outputs"] == {
         "tag": "${{ steps.verify-handoff.outputs.tag }}",
-        "package": "${{ steps.verify-handoff.outputs.package }}",
+        "artifact-id": "${{ needs.build-package.outputs.artifact-id }}",
     }
     checkout = next(step for step in nuget_job["steps"] if str(step.get("uses", "")).startswith("actions/checkout@"))
     assert checkout["with"]["ref"] == "${{ github.sha }}"
@@ -459,6 +538,8 @@ def test_publish_workflows_run_verification_in_follow_on_jobs() -> None:
     cli = load_workflow("release-cli.yml")
     assert cli["permissions"] == {"contents": "read"}
     assert cli["jobs"]["release"]["permissions"] == {"contents": "write"}
+    # The same gate as the NuGet upload, so a tag that one refuses cannot be published by the other.
+    assert cli["jobs"]["release"]["environment"] == nuget["jobs"]["publish"]["environment"] == "release"
     cli_job = assert_isolated_verifier_job(
         cli, "verify-public-release", "release"
     )

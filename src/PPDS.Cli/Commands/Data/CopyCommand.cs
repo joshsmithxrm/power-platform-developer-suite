@@ -99,7 +99,7 @@ public static class CopyCommand
             DefaultValueFactory = _ => false
         };
 
-        var continueOnErrorOption = DataWriteOutcome.CreateContinueOnErrorOption();
+        var continueOnErrorOption = DataWriteOutcome.CreateContinueOnErrorOption(severalTables: true);
 
         var stripOwnerFieldsOption = new Option<bool>("--strip-owner-fields")
         {

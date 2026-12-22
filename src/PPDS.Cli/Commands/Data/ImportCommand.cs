@@ -44,7 +44,7 @@ public static class ImportCommand
             DefaultValueFactory = _ => false
         };
 
-        var continueOnErrorOption = DataWriteOutcome.CreateContinueOnErrorOption();
+        var continueOnErrorOption = DataWriteOutcome.CreateContinueOnErrorOption(severalTables: true);
 
         var modeOption = new Option<ImportMode>("--mode", "-m")
         {
