@@ -40,6 +40,7 @@ public static class UpdateCommand
             fileArgument,
             publishOption,
             WebResourcesCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             WebResourcesCommandGroup.EnvironmentOption
         };
 
@@ -90,6 +91,7 @@ public static class UpdateCommand
                 globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "web-resources.update", globalOptions, cancellationToken);
 
             if (!globalOptions.IsJsonMode)
             {

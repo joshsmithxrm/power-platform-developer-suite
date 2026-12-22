@@ -160,7 +160,8 @@ public static class ColumnCommandGroup
             maxSizeInKBOption,
             dryRunOption,
             MetadataCommandGroup.ProfileOption,
-            MetadataCommandGroup.EnvironmentOption
+            MetadataCommandGroup.EnvironmentOption,
+            EnvironmentConfirmation.Option
         };
 
         GlobalOptions.AddToCommand(command);
@@ -291,7 +292,8 @@ public static class ColumnCommandGroup
             maxLengthOption,
             dryRunOption,
             MetadataCommandGroup.ProfileOption,
-            MetadataCommandGroup.EnvironmentOption
+            MetadataCommandGroup.EnvironmentOption,
+            EnvironmentConfirmation.Option
         };
 
         GlobalOptions.AddToCommand(command);
@@ -361,7 +363,8 @@ public static class ColumnCommandGroup
             forceOption,
             dryRunOption,
             MetadataCommandGroup.ProfileOption,
-            MetadataCommandGroup.EnvironmentOption
+            MetadataCommandGroup.EnvironmentOption,
+            EnvironmentConfirmation.Option
         };
 
         GlobalOptions.AddToCommand(command);

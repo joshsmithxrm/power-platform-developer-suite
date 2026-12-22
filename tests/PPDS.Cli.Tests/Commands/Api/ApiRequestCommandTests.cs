@@ -304,42 +304,13 @@ public class ApiRequestCommandTests
 
     #endregion
 
-    #region AC-02: write-blocked returns exit code 2
-
-    [Fact]
-    public async Task WriteBlocked_ReturnsExitCode2()
-    {
-        // Drive the real command path: a production mutating request whose service raises
-        // the write-guard PpdsException must map to exit code 2 (distinct from non-2xx = 1).
-        var service = new Mock<IRawWebApiService>();
-        service
-            .Setup(s => s.SendAsync(It.IsAny<RawWebApiRequest>(), null, It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new PpdsException(
-                "Api.WriteBlocked",
-                "Mutating request blocked on Production environment. Add --confirm to proceed."));
-
-        var request = new RawWebApiRequest
-        {
-            EnvironmentUrl = "https://org.crm.dynamics.com",
-            Path = "/api/data/v9.2/accounts",
-            Method = HttpMethod.Post,
-            Body = "{}",
-            IsConfirmed = false,
-            ProtectionLevel = ProtectionLevel.Production
-        };
-
-        var exitCode = await ApiRequestCommand.RunRequestAsync(
-            service.Object, request, include: false, CancellationToken.None);
-
-        Assert.Equal(2, exitCode);
-        Assert.Equal(2, ExitCodes.Failure); // contract: write-blocked exit code is exactly 2
-    }
+    #region Response exit codes
 
     [Fact]
     public async Task Non2xxResponse_ReturnsExitCode1()
     {
-        // A non-2xx response (not a write block) routes to stderr and maps to exit 1,
-        // keeping it distinguishable from the write-blocked exit code (2).
+        // A non-2xx response routes to stderr and maps to exit 1. A write that was not confirmed is exit 11, see
+        // WritingCommandConfirmationTests.
         var service = new Mock<IRawWebApiService>();
         service
             .Setup(s => s.SendAsync(It.IsAny<RawWebApiRequest>(), null, It.IsAny<CancellationToken>()))
@@ -361,50 +332,6 @@ public class ApiRequestCommandTests
             service.Object, request, include: false, CancellationToken.None);
 
         Assert.Equal(1, exitCode);
-    }
-
-    #endregion
-
-    #region AC-02/write-guard fail-safe: unknown environment blocks mutating requests
-
-    [Fact]
-    public void ResolveProtectionLevel_UnknownEnvironment_IsProduction()
-    {
-        // Fail-safe: an undetectable environment must resolve to Production so the write
-        // guard is conservative.
-        var level = ApiRequestCommand.ResolveProtectionLevel(EnvironmentType.Unknown, configuredProtection: null);
-        Assert.Equal(ProtectionLevel.Production, level);
-    }
-
-    [Fact]
-    public void UnknownEnvironment_BlocksMutatingRequestWithoutConfirm()
-    {
-        // End-to-end through the real guard: Unknown env -> Production -> POST without
-        // --confirm is blocked.
-        var level = ApiRequestCommand.ResolveProtectionLevel(EnvironmentType.Unknown, configuredProtection: null);
-
-        var blocked = WebApiWriteGuard.IsBlocked(HttpMethod.Post, level, isConfirmed: false);
-
-        Assert.True(blocked, "Unknown environment must block a mutating request without --confirm");
-    }
-
-    [Fact]
-    public void UnknownEnvironment_AllowsMutatingRequestWithConfirm()
-    {
-        var level = ApiRequestCommand.ResolveProtectionLevel(EnvironmentType.Unknown, configuredProtection: null);
-
-        var blocked = WebApiWriteGuard.IsBlocked(HttpMethod.Post, level, isConfirmed: true);
-
-        Assert.False(blocked, "--confirm must bypass the write guard even on an unknown environment");
-    }
-
-    [Fact]
-    public void ConfiguredProtection_OverridesUnknownFailSafe()
-    {
-        // An explicit per-environment protection override always wins over the Unknown fail-safe.
-        var level = ApiRequestCommand.ResolveProtectionLevel(
-            EnvironmentType.Unknown, configuredProtection: ProtectionLevel.Development);
-        Assert.Equal(ProtectionLevel.Development, level);
     }
 
     #endregion

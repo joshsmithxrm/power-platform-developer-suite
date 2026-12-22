@@ -30,6 +30,7 @@ public static class SetCommand
             schemaNameArgument,
             valueArgument,
             EnvironmentVariablesCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             EnvironmentVariablesCommandGroup.EnvironmentOption
         };
 
@@ -68,6 +69,7 @@ public static class SetCommand
                 globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "environment-variables.set", globalOptions, cancellationToken);
 
             var envVarService = serviceProvider.GetRequiredService<IEnvironmentVariableService>();
 

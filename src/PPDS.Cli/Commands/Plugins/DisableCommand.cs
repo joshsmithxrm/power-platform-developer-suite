@@ -24,6 +24,7 @@ public static class DisableCommand
         {
             nameOrIdArg,
             PluginsCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             PluginsCommandGroup.EnvironmentOption
         };
 
@@ -64,6 +65,7 @@ public static class DisableCommand
                 globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "plugins.disable", globalOptions, cancellationToken);
 
             var registrationService = serviceProvider.GetRequiredService<IPluginRegistrationService>();
 
