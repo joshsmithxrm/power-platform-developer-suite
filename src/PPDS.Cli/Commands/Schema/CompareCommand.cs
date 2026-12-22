@@ -22,7 +22,7 @@ public static class CompareCommand
         Description = "[Required with --environment] Path to a data package zip whose schema is compared against the target environment."
     };
 
-    private static readonly Option<string?> EnvOption = new("--environment", "-e")
+    private static readonly Option<string?> EnvOption = new("--environment", "-e", "-env")
     {
         Description = "[Required with --data] Target environment - URL, friendly name, unique name, or ID."
     };

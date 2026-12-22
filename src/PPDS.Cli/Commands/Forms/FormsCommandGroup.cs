@@ -18,7 +18,7 @@ public static class FormsCommandGroup
     };
 
     /// <summary>Environment URL option shared across all forms subcommands.</summary>
-    public static readonly Option<string?> EnvironmentOption = new("--environment", "-env")
+    public static readonly Option<string?> EnvironmentOption = new("--environment", "-e", "-env")
     {
         Description = "Override the environment URL. Takes precedence over profile's bound environment."
     };

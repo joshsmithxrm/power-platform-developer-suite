@@ -94,7 +94,7 @@ ppds plugin-traces settings set all
 
 # 3. Find the trace
 ppds plugin-traces list --errors-only --last-hour --entity account
-ppds plugin-traces list --type AccountUpdatePlugin --message Update -n 20
+ppds plugin-traces list --type AccountUpdatePlugin --message Update --top 20
 
 # 4. Read it — message block + exception detail
 ppds plugin-traces get <trace-id>
@@ -121,7 +121,7 @@ list, `plugin-traces list` takes `--output-format Json` or `Csv`.
 | Wrong | Correct |
 |-------|---------|
 | `ppds plugins deploy --assembly My.dll` | `extract --input My.dll` first, then `deploy --config registrations.json` |
-| `ppds plugins deploy --file registrations.json` | the flag is `--config` (alias `-c`) |
+| `ppds plugins deploy --file registrations.json` | the flag is `--config` |
 | `ppds plugins register --assembly ...` for updates | `register` is first-time direct registration, and refuses a step or image that exists; the maintained loop is extract → diff → deploy |
 | `ppds plugin-traces list --query "..."` / `--filter-xml` | `--filter <json-file>`, or the typed flags (`--entity`, `--message`, `--errors-only`, ...) |
 | `ppds traces ...` | the group is `ppds plugin-traces` |

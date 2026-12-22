@@ -65,7 +65,7 @@ flags are supplied.
 ppds auth create --environment https://yourorg.crm.dynamics.com
 ```
 
-`--environment` (short: `-env`) accepts a URL, environment ID, unique name, or
+`--environment` (short: `-e`) accepts a URL, environment ID, unique name, or
 a partial display name — PPDS resolves partial names via Global Discovery.
 
 ### Device code

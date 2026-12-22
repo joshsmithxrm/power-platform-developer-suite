@@ -64,7 +64,6 @@ public class CleanCommandTests : IDisposable
         var option = _command.Options.FirstOrDefault(o => o.Name == "--config");
         Assert.NotNull(option);
         Assert.True(option.Required);
-        Assert.Contains("-c", option.Aliases);
     }
 
     [Fact]
@@ -113,7 +112,7 @@ public class CleanCommandTests : IDisposable
     [Fact]
     public void Parse_WithShortAliases_Succeeds()
     {
-        var result = _command.Parse($"-c \"{_tempConfigFile}\"");
+        var result = _command.Parse($"--config \"{_tempConfigFile}\"");
         Assert.Empty(result.Errors);
     }
 
@@ -127,28 +126,28 @@ public class CleanCommandTests : IDisposable
     [Fact]
     public void Parse_WithOptionalProfile_Succeeds()
     {
-        var result = _command.Parse($"-c \"{_tempConfigFile}\" --profile dev");
+        var result = _command.Parse($"--config \"{_tempConfigFile}\" --profile dev");
         Assert.Empty(result.Errors);
     }
 
     [Fact]
     public void Parse_WithOptionalEnvironment_Succeeds()
     {
-        var result = _command.Parse($"-c \"{_tempConfigFile}\" --environment https://org.crm.dynamics.com");
+        var result = _command.Parse($"--config \"{_tempConfigFile}\" --environment https://org.crm.dynamics.com");
         Assert.Empty(result.Errors);
     }
 
     [Fact]
     public void Parse_WithOptionalDryRun_Succeeds()
     {
-        var result = _command.Parse($"-c \"{_tempConfigFile}\" --dry-run");
+        var result = _command.Parse($"--config \"{_tempConfigFile}\" --dry-run");
         Assert.Empty(result.Errors);
     }
 
     [Fact]
     public void Parse_WithOptionalJson_Succeeds()
     {
-        var result = _command.Parse($"-c \"{_tempConfigFile}\" --output-format Json");
+        var result = _command.Parse($"--config \"{_tempConfigFile}\" --output-format Json");
         Assert.Empty(result.Errors);
     }
 
@@ -156,7 +155,7 @@ public class CleanCommandTests : IDisposable
     public void Parse_WithAllOptions_Succeeds()
     {
         var result = _command.Parse(
-            $"-c \"{_tempConfigFile}\" " +
+            $"--config \"{_tempConfigFile}\" " +
             "--profile dev " +
             "--environment https://org.crm.dynamics.com " +
             "--dry-run " +

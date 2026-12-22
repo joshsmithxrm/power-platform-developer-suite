@@ -44,7 +44,7 @@ public static class AttributeCommandGroup
             Required = true
         };
 
-        var entityOption = new Option<string>("--entity", "-e")
+        var entityOption = new Option<string>("--entity")
         {
             Description = "Logical name of the entity to add the attribute to",
             Required = true
@@ -532,7 +532,7 @@ public static class AttributeCommandGroup
             Required = true
         };
 
-        var entityOption = new Option<string>("--entity", "-e")
+        var entityOption = new Option<string>("--entity")
         {
             Description = "Logical name of the entity containing the attribute",
             Required = true
@@ -728,7 +728,7 @@ public static class AttributeCommandGroup
             Required = true
         };
 
-        var entityOption = new Option<string>("--entity", "-e")
+        var entityOption = new Option<string>("--entity")
         {
             Description = "Logical name of the entity containing the attribute",
             Required = true
@@ -923,7 +923,7 @@ public static class AttributeCommandGroup
     internal static Command CreateAddOptionCommand(Func<CancellationToken, Task<ServiceProvider>>? serviceProviderFactory)
     {
         var solutionOption = new Option<string?>("--solution", "-s") { Description = "Solution unique name (required for value derivation when --option has no explicit value)" };
-        var entityOption = new Option<string>("--entity", "-e") { Description = "Logical name of the entity", Required = true };
+        var entityOption = new Option<string>("--entity") { Description = "Logical name of the entity", Required = true };
         var columnOption = new Option<string>("--column", "-c") { Description = "Logical name of the Choice/Choices column", Required = true };
         var optionOption = new Option<string>("--option") { Description = "Option to add: \"Label[:Value][:#Color]\"", Required = true };
         var publishOption = new Option<bool>("--publish") { Description = "Publish the entity after the change", DefaultValueFactory = _ => false };
@@ -1023,7 +1023,7 @@ public static class AttributeCommandGroup
     internal static Command CreateUpdateOptionCommand(Func<CancellationToken, Task<ServiceProvider>>? serviceProviderFactory)
     {
         var solutionOption = new Option<string?>("--solution", "-s") { Description = "Solution unique name" };
-        var entityOption = new Option<string>("--entity", "-e") { Description = "Logical name of the entity", Required = true };
+        var entityOption = new Option<string>("--entity") { Description = "Logical name of the entity", Required = true };
         var columnOption = new Option<string>("--column", "-c") { Description = "Logical name of the Choice/Choices column", Required = true };
         var valueOption = new Option<int?>("--value") { Description = "Target option by value (mutually exclusive with --label)" };
         var labelOption = new Option<string?>("--label") { Description = "Target option by current label (mutually exclusive with --value)" };
@@ -1138,7 +1138,7 @@ public static class AttributeCommandGroup
     internal static Command CreateRemoveOptionCommand(Func<CancellationToken, Task<ServiceProvider>>? serviceProviderFactory)
     {
         var solutionOption = new Option<string?>("--solution", "-s") { Description = "Solution unique name" };
-        var entityOption = new Option<string>("--entity", "-e") { Description = "Logical name of the entity", Required = true };
+        var entityOption = new Option<string>("--entity") { Description = "Logical name of the entity", Required = true };
         var columnOption = new Option<string>("--column", "-c") { Description = "Logical name of the Choice/Choices column", Required = true };
         var valueOption = new Option<int?>("--value") { Description = "Target option by value (mutually exclusive with --label)" };
         var labelOption = new Option<string?>("--label") { Description = "Target option by label (mutually exclusive with --value)" };

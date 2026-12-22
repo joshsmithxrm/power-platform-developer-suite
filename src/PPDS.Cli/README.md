@@ -223,10 +223,10 @@ ppds data export --schema schema.xml --output data.zip
 ```
 
 Options:
-- `--schema`, `-s` (required) - Path to schema.xml
+- `--schema` (required) - Path to schema.xml
 - `--output`, `-o` (required) - Output ZIP file path
 - `--profile`, `-p` - Profile name(s), comma-separated for pooling
-- `--environment`, `-env` - Override environment URL
+- `--environment`, `-e` - Override environment URL
 - `--parallel` - Max concurrent entity exports (default: CPU * 2)
 - `--batch-size` - Records per API request (default: 5000)
 - `--output-format`, `-f` - Output format (Text or Json)
@@ -247,10 +247,10 @@ The data commands that write (`load`, `update`, `delete`, `truncate`, `import` a
 
 Options:
 - `--data`, `-d` (required) - Path to data.zip
-- `--mode`, `-m` - Named modes are Create, Update and Upsert (default). Use `importMode="skip"` only on individual tables.
+- `--mode` - Named modes are Create, Update and Upsert (default). Use `importMode="skip"` only on individual tables.
 - `--profile`, `-p` - Profile name(s), comma-separated for pooling
-- `--environment`, `-env` - Override environment URL
-- `--user-mapping`, `-u` - User mapping XML file
+- `--environment`, `-e` - Override environment URL
+- `--user-mapping` - User mapping XML file
 - `--strip-owner-fields` - Let Dataverse assign current user as owner
 - `--skip-missing-columns` - Skip columns not in target environment
 - `--skip-unresolved-lookups` leaves an unresolved optional lookup unset and reports it. By default an unresolved lookup fails its row. User mapping takes priority for immediate lookups. A confirmed write supplies the mapped ID. If this import tried to write the referenced row and could not confirm it, the lookup is unresolved. Otherwise the importer sends the source ID, including for rows outside the data, filtered rows, skipped tables and rows still being processed. A lookup to a row written later in the same import is set by a second update, under the same rules, once the row that carries it is confirmed. With stop-on-error, a row rejected for an immediate lookup stops the import before any row of its table is sent. A rejection for a deferred lookup stops it after the primary writes and before any deferred update. The importer counts and lists every withheld link. A skipped source table or filtered source row is an expected skip. An unconfirmed source write or unresolved target makes the import unsuccessful. For a role it did not try to write, the importer checks the target by role ID. These rules also apply to `data copy`. After correcting the data, rerun in Upsert mode to update those records by ID. If a write outcome cannot be matched to its records, their deferred updates are withheld and their deferred lookups are listed as warnings regardless of this option.
@@ -291,11 +291,11 @@ ppds data schema --entities account,contact --output schema.xml
 ```
 
 Options:
-- `--entities` (required) - Entity logical names (comma-separated). `-e` still works but is deprecated for entities and prints a notice on stderr; use `--entities`
+- `--entities` (required) - Entity logical names (comma-separated)
 - `--output`, `-o` (required) - Output schema file path
 - `--include-audit-fields` - Include createdon, createdby, etc.
 - `--disable-plugins` - Emit the legacy `disableplugins=true` attribute. For PPDS import and copy, regenerate without this option or set the attribute to false on each active table. PPDS leaves shared plug-in registrations untouched.
-- `--include-attributes`, `-a` - Whitelist specific attributes
+- `--include-attributes` - Whitelist specific attributes
 - `--exclude-attributes` - Blacklist specific attributes
 - `--output-format`, `-f` - Output format (Text or Json)
 
@@ -368,8 +368,8 @@ ppds data load --entity account --file accounts.csv
 ```
 
 Options:
-- `--entity` (required) - Target entity logical name. `-e` still works but is deprecated for entities; use `--entity`
-- `--file`, `-f` (required) - Path to CSV file
+- `--entity` (required) - Target entity logical name
+- `--file` (required) - Path to CSV file
 - `--key`, `-k` - Alternate key field(s) for upsert (comma-separated for composite)
 - `--mapping`, `-m` - Path to column mapping JSON file
 - `--generate-mapping` - Generate mapping template to file
@@ -381,8 +381,8 @@ Options:
 - `--continue-on-error` - Go on with the other records when a record fails (default: false). When Dataverse refuses a record, the others of its batch are then sent again one at a time, so only the refused record fails. Without it, nothing of that batch is written and no further batch is sent; batches already sent finish
 - `--skip-unmapped` - Leave out the columns of the file that match no column of the table
 - `--profile`, `-p` - Profile name
-- `--environment`, `-env` - Override environment URL
-- `--output-format`, `-o` - Output format (Text or Json)
+- `--environment`, `-e` - Override environment URL
+- `--output-format`, `-f` - Output format (Text or Json)
 
 ##### Values in `data load` and `data update`
 
@@ -441,13 +441,13 @@ ppds data update --entity account --filter "statecode = 0" --set "description=Up
 ```
 
 Options:
-- `--entity` (required) - Target entity logical name. `-e` still works but is deprecated for entities; use `--entity`
+- `--entity` (required) - Target entity logical name
 - `--id` - Single record GUID to update
 - `--key`, `-k` - Alternate key for lookup (field=value, comma-separated for composite)
 - `--file` - Path to CSV file containing IDs and values to update
 - `--id-column` - Column name for ID in CSV file (default: the table's primary id column from metadata)
 - `--filter` - SQL-like filter expression to match records
-- `--set`, `-s` - Field values to set (field=value, comma-separated)
+- `--set` - Field values to set (field=value, comma-separated)
 - `--mapping`, `-m` - Path to column mapping JSON file (for --file mode)
 - `--force` - Skip the question about the records (required for non-interactive). A protected environment still needs `--confirm-env`
 - `--confirm-env` - Confirm a protected environment by its full URL
@@ -458,7 +458,7 @@ Options:
 - `--bypass-flows` - Bypass Power Automate flows
 - `--continue-on-error` - Go on with the other records when a record fails (default: false). When Dataverse refuses a record, the others of its batch are then sent again one at a time, so only the refused record fails. Without it, nothing of that batch is written and no further batch is sent; batches already sent finish
 - `--profile`, `-p` - Profile name
-- `--environment`, `-env` - Override environment URL
+- `--environment`, `-e` - Override environment URL
 - `--output-format`, `-f` - Output format (Text or Json)
 
 **Safety Features:**
@@ -491,7 +491,7 @@ ppds data delete --entity account --filter "name like '%test%'" --force --max-af
 ```
 
 Options:
-- `--entity` (required) - Target entity logical name. `-e` still works but is deprecated for entities; use `--entity`
+- `--entity` (required) - Target entity logical name
 - `--id` - Single record GUID to delete
 - `--key`, `-k` - Alternate key for lookup (field=value, comma-separated for composite)
 - `--file` - Path to file containing record IDs (JSON array or CSV)
@@ -506,7 +506,7 @@ Options:
 - `--bypass-flows` - Bypass Power Automate flows
 - `--continue-on-error` - Go on with the other records when a record fails (default: false). Without it, a batch stops at its first failure and no further batch is sent; batches already sent finish, and the records left are listed as not attempted
 - `--profile`, `-p` - Profile name
-- `--environment`, `-env` - Override environment URL
+- `--environment`, `-e` - Override environment URL
 - `--output-format`, `-f` - Output format (Text or Json)
 
 **Safety Features:**
@@ -534,7 +534,7 @@ ppds data truncate --entity account --batch-size 500 --force
 ```
 
 Options:
-- `--entity` (required) - Target entity logical name. `-e` still works but is deprecated for entities; use `--entity`
+- `--entity` (required) - Target entity logical name
 - `--dry-run` - Preview record count without deleting
 - `--force` - Skip the question about the records (required for non-interactive). A protected environment still needs `--confirm-env`
 - `--confirm-env` - Confirm a protected environment by its full URL
@@ -543,7 +543,7 @@ Options:
 - `--bypass-flows` - Bypass Power Automate flows
 - `--continue-on-error` - Go on with the other records when a record fails (default: false). Without it, a batch stops at its first failure and no further records are read; batches already sent finish
 - `--profile`, `-p` - Profile name
-- `--environment`, `-env` - Override environment URL
+- `--environment`, `-e` - Override environment URL
 - `--output-format`, `-f` - Output format (Text or Json)
 
 **Safety Features:**
@@ -590,11 +590,11 @@ Options:
 - `--file` - Read FetchXML from file
 - `--stdin` - Read FetchXML from stdin
 - `--profile`, `-p` - Profile name
-- `--environment`, `-env` - Override environment URL
-- `--top`, `-t` - Limit number of results (at most 5,000 per request)
+- `--environment`, `-e` - Override environment URL
+- `--top` - Limit number of results (at most 5,000 per request)
 - `--page` - Page number (1-based)
 - `--paging-cookie` - Paging cookie for continuation
-- `--count`, `-c` - Include total record count
+- `--count` - Include total record count
 - `--output-format`, `-f` - Output format (Text, Json, or Csv)
 
 #### SQL
@@ -627,9 +627,9 @@ Options:
 - `--file` - Read SQL from file
 - `--stdin` - Read SQL from stdin
 - `--profile`, `-p` - Profile name
-- `--environment`, `-env` - Override environment URL
-- `--top`, `-t` - Limit number of results. The default is 5,000, unless the statement has its own `TOP` or `FETCH`
-- `--count`, `-c` - Include total record count, when the result is complete
+- `--environment`, `-e` - Override environment URL
+- `--top` - Limit number of results. The default is 5,000, unless the statement has its own `TOP` or `FETCH`
+- `--count` - Include total record count, when the result is complete
 - `--output-format`, `-f` - Output format (Text, Json, or Csv)
 
 **What works:** joins, subqueries, `UNION`, `EXCEPT`, `GROUP BY`, window functions, `TOP`, and `OFFSET … FETCH`. Labels of choices and lookups are separate columns with `name` added, such as `statecodename`.
@@ -867,7 +867,7 @@ ppds plugin-traces list --entity account --errors-only --last-24h --top 50
 
 Options:
 - `--type`, `-t` - Filter by plugin type name (contains)
-- `--message`, `-m` - Filter by message name (Create, Update, Delete, etc.)
+- `--message` - Filter by message name (Create, Update, Delete, etc.)
 - `--entity` - Filter by primary entity
 - `--mode` - Filter by mode (Synchronous, Asynchronous)
 - `--errors-only` - Show only traces with exceptions
@@ -879,9 +879,9 @@ Options:
 - `--recursive` - Show only nested traces (depth > 1)
 - `--record` - Filter by record (entity name)
 - `--filter` - Path to filter file (JSON)
-- `--top`, `-n` - Maximum results (default: 50)
+- `--top` - Maximum results (default: 50)
 - `--profile`, `-p` - Profile name
-- `--environment`, `-env` - Override environment URL
+- `--environment`, `-e` - Override environment URL
 
 #### Get
 
@@ -909,9 +909,9 @@ ppds plugin-traces related --record account
 ```
 
 Options:
-- `--correlation-id`, `-c` - Look up by correlation ID
+- `--correlation-id` - Look up by correlation ID
 - `--record` - Filter by record (entity name)
-- `--top`, `-n` - Maximum results (default: 1000)
+- `--top` - Maximum results (default: 1000)
 
 #### Timeline
 
@@ -1034,16 +1034,15 @@ These options are available on all commands:
 |--------|-------|-------------|
 | `--output-format` | `-f` | Output format: `text` (default) or `json`. On `data load`, `-f` is `--file`, so use `-o` there. On commands where `-f` belongs to another option (`--force` on `query history clear`; `--file` on `deployment-settings sync`) use the long form `--output-format` |
 | `--quiet` | `-q` | Show only warnings and errors |
-| `--verbose` | `-v` | Show debug messages. On the `views` commands that take `--view` (`-v`), use the long form `--verbose` |
+| `--verbose` | `-v` | Show debug messages |
 | `--debug` | | Show trace-level diagnostics |
 | `--correlation-id` | | Correlation ID for distributed tracing |
 
-### Short alias for `--environment`
+### Short options
 
-Use `-env` as the short form of `--environment` on every command that accepts it. `-e` keeps its existing
-meaning per command (entity, entity list, or environment depending on the command); using `-e` to
-select an entity is deprecated and prints a notice on stderr, so prefer `--entity`, `--entities` and
-`--environment` in scripts. Use `--environment` or `-env` for environments.
+A short option means the same on every command: `-e` (or `-env`) is `--environment`, `-p` is `--profile`,
+`-f` is `--output-format`, `-s` is `--solution` and `-v` is `--verbose`. Before 2.0 some stood for other options
+on some commands. The [upgrade guide](https://joshsmithxrm.github.io/ppds-docs/docs/guides/upgrade-to-2.0#short-options-with-one-meaning) lists them.
 
 A mistyped option, or an empty `--environment` or `--profile`, stops the command with exit code 3 before it connects.
 To pass a value that starts with a dash, put the options first, then `--` and the value:

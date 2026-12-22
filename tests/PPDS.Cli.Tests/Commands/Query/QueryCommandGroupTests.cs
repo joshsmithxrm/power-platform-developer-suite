@@ -77,7 +77,6 @@ public class QuerySharedOptionsTests
     public void TopOption_HasCorrectNameAndAlias()
     {
         Assert.Equal("--top", QueryCommandGroup.TopOption.Name);
-        Assert.Contains("-t", QueryCommandGroup.TopOption.Aliases);
     }
 
     [Fact]
@@ -114,7 +113,6 @@ public class QuerySharedOptionsTests
     public void CountOption_HasCorrectNameAndAlias()
     {
         Assert.Equal("--count", QueryCommandGroup.CountOption.Name);
-        Assert.Contains("-c", QueryCommandGroup.CountOption.Aliases);
     }
 
     [Fact]

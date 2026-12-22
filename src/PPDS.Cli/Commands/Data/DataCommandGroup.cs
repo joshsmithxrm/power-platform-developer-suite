@@ -26,7 +26,7 @@ public static class DataCommandGroup
     /// <summary>
     /// Environment option for overriding the profile's bound environment.
     /// </summary>
-    public static readonly Option<string?> EnvironmentOption = new("--environment", "-env")
+    public static readonly Option<string?> EnvironmentOption = new("--environment", "-e", "-env")
     {
         Description = "Override the environment URL. Takes precedence over profile's bound environment."
     };

@@ -55,7 +55,7 @@ public static class AuthCommandGroup
         };
         AddProfileNameValidator(nameOption);
 
-        var environmentOption = new Option<string?>("--environment", "-env")
+        var environmentOption = new Option<string?>("--environment", "-e", "-env")
         {
             Description = "Default environment, named exactly: URL, unique name, display name or ID"
         };
@@ -66,7 +66,7 @@ public static class AuthCommandGroup
             DefaultValueFactory = _ => CloudEnvironment.Public
         };
 
-        var tenantOption = new Option<string?>("--tenant", "-t")
+        var tenantOption = new Option<string?>("--tenant")
         {
             Description = "Tenant ID if using application ID/client secret or application ID/client certificate"
         };
@@ -113,7 +113,7 @@ public static class AuthCommandGroup
             Description = "Optional: The username to authenticate with; shows a Microsoft Entra ID dialog if not specified"
         };
 
-        var passwordOption = new Option<string?>("--password", "-p")
+        var passwordOption = new Option<string?>("--password")
         {
             Description = "Optional: The password to authenticate with"
         };
@@ -985,7 +985,7 @@ public static class AuthCommandGroup
         };
         AddProfileNameValidator(nameOption);
 
-        var envOption = new Option<string?>("--environment", "-env")
+        var envOption = new Option<string?>("--environment", "-e", "-env")
         {
             Description = "Default environment, named exactly: URL, unique name, display name or ID"
         };
