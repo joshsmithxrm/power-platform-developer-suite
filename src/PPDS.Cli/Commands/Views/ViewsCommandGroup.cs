@@ -1,5 +1,6 @@
 using System.CommandLine;
 using Microsoft.Extensions.DependencyInjection;
+using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Services.Environment;
 
 namespace PPDS.Cli.Commands.Views;
@@ -19,15 +20,11 @@ public static class ViewsCommandGroup
         Description = "Override the environment URL."
     };
 
-    /// <summary>Exact target acknowledgement, separate from target selection and publication.</summary>
-    public static readonly Option<string?> ConfirmEnvironmentOption = new("--confirm-env")
-    {
-        Description = "Acknowledge writing to this exact resolved environment URL"
-    };
+    /// <summary>The option every command that writes takes, separate from --force.</summary>
+    public static Option<string?> ConfirmEnvironmentOption => EnvironmentConfirmation.Option;
 
     internal static Task ConfirmEnvironmentAsync(IServiceProvider provider, string? confirmedEnvironment, CancellationToken ct)
-        => provider.GetRequiredService<IEnvironmentConfirmationService>()
-            .EnsureConfirmedAsync("modify view", confirmedEnvironment, ct);
+        => EnvironmentConfirmation.EnsureAsync(provider, "modify view", confirmedEnvironment, ct);
 
     public static readonly Option<string> EntityOption = new("--entity")
     {

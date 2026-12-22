@@ -12,6 +12,7 @@ using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Services.Metadata.Authoring;
+using PPDS.Cli.Tests.TestHelpers;
 using PPDS.Dataverse.Metadata.Authoring;
 using PPDS.Dataverse.Resilience;
 using Xunit;
@@ -535,7 +536,7 @@ public sealed partial class RelationshipCascadeSettingMatrixTests
         Task<ServiceProvider> Provider(CancellationToken _)
         {
             calls++;
-            return Task.FromResult(new ServiceCollection()
+            return Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
                 .AddSingleton<IMetadataAuthoringService>(env.Service)
                 .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "synthetic-only" }, EnvironmentUrl = "https://fixture.example.test" })
                 .BuildServiceProvider());

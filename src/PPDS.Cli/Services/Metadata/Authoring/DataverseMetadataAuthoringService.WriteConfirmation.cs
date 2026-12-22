@@ -43,23 +43,32 @@ public partial class DataverseMetadataAuthoringService
     /// <summary>One label to confirm: what it is called, the text that was sent, and where it is on the read target.</summary>
     private readonly record struct LabelExpectation<T>(string Noun, string? Expected, Func<T, Label?> Select);
 
+    /// <summary>One option colour to confirm. Only colours that were sent are expected.</summary>
+    private readonly record struct ColorExpectation<T>(string Noun, string Expected, Func<T, string?> Select);
+
     /// <summary>
     /// Reads <paramref name="target"/> once and confirms every expectation whose text was sent. Sends nothing when no
     /// label was sent.
     /// </summary>
     /// <returns>True when a label was sent and confirmed; false when no label was sent.</returns>
-    private async Task<bool> ConfirmLabelsAsync<T>(
+    private Task<bool> ConfirmLabelsAsync<T>(
         string targetNoun, string written, bool publishRequested, int baseLanguage,
         Func<PostWriteRequest, Task<T>> target, CancellationToken ct, params LabelExpectation<T>[] labels)
+        => ConfirmLabelsAndColorsAsync(targetNoun, written, publishRequested, baseLanguage, target, labels, [], ct);
+
+    /// <summary>As <see cref="ConfirmLabelsAsync"/>, and confirms the option colours that were sent with the same read (#1763).</summary>
+    private async Task<bool> ConfirmLabelsAndColorsAsync<T>(
+        string targetNoun, string written, bool publishRequested, int baseLanguage,
+        Func<PostWriteRequest, Task<T>> target, LabelExpectation<T>[] labels, ColorExpectation<T>[] colors, CancellationToken ct)
     {
         var sent = labels.Where(l => l.Expected != null).ToArray();
-        if (sent.Length == 0)
+        if (sent.Length == 0 && colors.Length == 0)
             return false;
 
         var notPublished = publishRequested ? " Publication (--publish) was not attempted." : "";
-        var parts = string.Join(" and ", sent.Select(l => l.Noun));
+        var parts = string.Join(" and ", sent.Select(l => l.Noun).Concat(colors.Select(c => $"{c.Noun} '{c.Expected}'")));
         var read = await ReadCommittedWriteAsync(targetNoun, written, parts, notPublished, target, ct).ConfigureAwait(false);
-        VerifyStoredLabels(targetNoun, written, notPublished, baseLanguage, read, sent);
+        VerifyStoredLabels(targetNoun, written, notPublished, baseLanguage, read, sent, colors);
         return true;
     }
 
@@ -83,12 +92,15 @@ public partial class DataverseMetadataAuthoringService
     }
 
     private void VerifyStoredLabels<T>(string targetNoun, string written, string notPublished, int baseLanguage, T read,
-        LabelExpectation<T>[] sent)
+        LabelExpectation<T>[] sent, ColorExpectation<T>[]? colors = null)
     {
         var mismatches = sent
             .Select(l => (l.Noun, l.Expected!, Stored: BaseText(l.Select(read), baseLanguage)))
             .Where(l => !BaseTextMatches(l.Stored, l.Item2))
             .Select(l => $"{l.Noun}: requested '{l.Item2}' (LCID {baseLanguage}), stored '{l.Stored ?? "none"}'")
+            .Concat((colors ?? []).Select(c => (c.Noun, c.Expected, Stored: c.Select(read)))
+                .Where(c => !ColorsMatch(c.Stored, c.Expected))
+                .Select(c => $"{c.Noun}: requested '{c.Expected}', stored '{c.Stored ?? "none"}'"))
             .ToList();
         if (mismatches.Count > 0)
             throw new PpdsException(MetadataErrorCodes.WriteNotConfirmed,
@@ -241,12 +253,12 @@ public partial class DataverseMetadataAuthoringService
         where T : class
     {
         OrganizationResponse response;
-        await using (var client = await GetMetadataClientAsync(confirmation.Token).ConfigureAwait(false))
+        await using (var lease = await GetSendingLeaseAsync(confirmation.Token).ConfigureAwait(false))
         {
             try
             {
                 confirmation.BeforeSend();
-                response = await client.ExecuteAsync(request, confirmation.Token).ConfigureAwait(false);
+                response = await lease.SendAsync(client => client.ExecuteAsync(request, confirmation.Token), confirmation.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {

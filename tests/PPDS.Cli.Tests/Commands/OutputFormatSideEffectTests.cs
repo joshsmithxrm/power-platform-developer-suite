@@ -186,6 +186,6 @@ public sealed class OutputFormatSideEffectTests : IDisposable
             : DownloadCommand.ExecuteAssemblyAsync(id.ToString(), path, force, null, null, options, CancellationToken.None, connect);
     }
 
-    private static IServiceCollection Services() => new ServiceCollection()
+    private static IServiceCollection Services() => new ServiceCollection().AddEnvironmentConfirmation()
         .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "test" }, EnvironmentUrl = Url });
 }

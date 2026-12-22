@@ -1972,7 +1972,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
 
         await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
         var results = await RetrieveMultipleAsync(query, client, cancellationToken);
-        // Dataverse string conditions are case-insensitive by default (PluginImageNames), so several rows can match.
+        // Dataverse ignores case, accents and trailing spaces here (PluginImageNames), so several rows can match.
         // Choose independently of server order: the exact-case row, otherwise the earliest created, then the lowest
         // ID. The update writes the configured name, so a case-only difference converges.
         var existing = results.Entities
@@ -1981,6 +1981,12 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             .ThenBy(e => e.GetAttributeValue<DateTime?>(SdkMessageProcessingStepImage.Fields.CreatedOn) ?? DateTime.MaxValue)
             .ThenBy(e => e.Id)
             .FirstOrDefault();
+        var storedName = existing?.GetAttributeValue<string>(SdkMessageProcessingStepImage.Fields.Name);
+        // Dataverse equates names that PluginImageNames keeps apart. The row can be another configured image.
+        if (!createOnly && storedName != null && !PluginImageNames.Same(storedName, imageConfig.Name))
+            throw new PpdsException(ErrorCodes.Operation.Duplicate,
+                $"Dataverse treats the image name '{imageConfig.Name}' as the same as '{storedName}', which this step already has. " +
+                "The image was not written. Give the images names that differ in more than accents or similar letters.");
         // Registering never changes an existing image (GH #2267).
         if (createOnly && existing != null)
             throw new PpdsException(ErrorCodes.Operation.Duplicate,

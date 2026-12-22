@@ -360,21 +360,17 @@ public sealed partial class MetadataLeaseLifetimeTests
             if (stage.Contains("color", StringComparison.Ordinal) || stage.EndsWith("confirm", StringComparison.Ordinal))
                 return MetadataErrorCodes.WriteNotConfirmed; // After the committed write (AC-146, AC-148).
             // #1761: a cancelled publish after the committed write is PUBLISH_NOT_COMPLETED, never a plain cancellation.
-            // (A status-reason remove writes no label and is outside #1761: its cancelled publish still propagates.)
-            if (stage == "publish" && fault is "cancel" or "checkout-cancel" && route != "status-remove") return MetadataErrorCodes.PublishNotCompleted;
-            if (stage == "publish" && IsOptionWriteRoute(route)) return PublishAfterWrite;
-            if (route == "column-add" && stage == "insert")
-                return fault == "coded" ? null : MetadataErrorCodes.SdkOperationFailed; // Existing try also owns checkout.
-            if (fault == "checkout" && CodedAcquisitionBoundaries().Any(row => (string)row[0] == route && (string)row[1] == stage))
+            if (stage == "publish" && fault is "cancel" or "checkout-cancel") return MetadataErrorCodes.PublishNotCompleted;
+            if (stage == "publish") return PublishAfterWrite;
+            var isWrite = stage is "insert" or "option-update" or "option-remove" or "status-insert" or "table-create";
+            if (fault == "cancel" && isWrite) return MetadataErrorCodes.SdkOperationFailed; // Sent, so the outcome is unknown (#2047).
+            if (fault == "checkout" && (isWrite || CodedAcquisitionBoundaries().Any(row => (string)row[0] == route && (string)row[1] == stage)))
                 return ErrorCodes.Connection.Timeout;
             if (fault.StartsWith("checkout", StringComparison.Ordinal)) return null;
             if (stage is "status-target" or "local-target")
                 return fault == "cancel" ? null : MetadataErrorCodes.EntityNotFound; // Existing list readers wrap coded errors too.
             if (fault == "coded") return null;
-            // Status/local update and remove writes let cancellation propagate rather than
-            // reporting it as SDK_OPERATION_FAILED.
-            if (fault == "cancel" && stage is "option-update" or "option-remove") return null;
-            return stage is "option-update" or "option-remove" or "status-insert"
+            return stage is "option-update" or "option-remove" or "status-insert" || (route == "column-add" && stage == "insert")
                 ? MetadataErrorCodes.SdkOperationFailed : null;
         }
 
@@ -578,8 +574,6 @@ public sealed partial class MetadataLeaseLifetimeTests
 
         /// <summary>Marker: a publish failure after a committed option write (message names what was written).</summary>
         internal const string PublishAfterWrite = "publish-after-write";
-
-        internal static bool IsOptionWriteRoute(string route) => route is "status-add" or "status-update" or "column-add" or "column-update";
 
         private void AssertColorParameter(OrganizationRequest request)
         {

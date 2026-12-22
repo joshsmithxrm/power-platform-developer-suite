@@ -1,3 +1,4 @@
+using PPDS.Cli.Tests.TestHelpers;
 using System.ServiceModel;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
@@ -226,7 +227,7 @@ public partial class PluginReconciliationWriteTests
             using var output = new StringWriter();
             var exit = await DeployCommand.ExecuteAsync(new(configFile), null, null, null, false, false,
                 new() { OutputFormat = OutputFormat.Json }, CancellationToken.None,
-                _ => Task.FromResult(new ServiceCollection().AddSingleton(registration.Object).AddSingleton(Mock.Of<ICustomApiService>()).BuildServiceProvider()),
+                _ => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton(registration.Object).AddSingleton(Mock.Of<ICustomApiService>()).BuildServiceProvider()),
                 outputWriter: new JsonOutputWriter(output));
             Assert.True(exit == ExitCodes.Failure, output.ToString());
             using var json = JsonDocument.Parse(output.ToString());

@@ -107,7 +107,7 @@ public sealed class GlobalChoiceNotFoundCommandTests
     {
         Task<ServiceProvider> Provider(CancellationToken _)
         {
-            var services = new ServiceCollection()
+            var services = new ServiceCollection().AddEnvironmentConfirmation()
                 .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "synthetic-only" }, EnvironmentUrl = "https://fixture.example.test" });
             if (authoring != null) services.AddSingleton(authoring);
             if (query != null) services.AddSingleton(query);

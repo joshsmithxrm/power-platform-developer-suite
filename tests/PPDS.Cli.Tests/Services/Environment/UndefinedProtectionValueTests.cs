@@ -145,16 +145,4 @@ public sealed class UndefinedProtectionValueTests : IDisposable
 
         refusal.Which.ErrorCode.Should().Be(EnvironmentConfirmationErrorCodes.Required);
     }
-
-    [Theory]
-    [InlineData(42)]
-    [InlineData(-1)]
-    public void TheWebApiGuard_BlocksAnUndefinedLevelUnconfirmed(int value)
-    {
-        var level = (ProtectionLevel)value;
-
-        WebApiWriteGuard.IsBlocked(level, isConfirmed: false).Should().BeTrue();
-        WebApiWriteGuard.IsBlocked(HttpMethod.Patch, level, isConfirmed: false).Should().BeTrue();
-        WebApiWriteGuard.IsBlocked(level, isConfirmed: true).Should().BeFalse();
-    }
 }

@@ -83,7 +83,7 @@ export function stepFormValues(step?: PluginStepDetail, contractType?: string): 
         unsecureConfiguration: step?.configuration ?? '',
         secureConfiguration: '',
         asyncAutoDelete: step?.asyncAutoDelete ?? false,
-        canBeBypassed: step ? step.canBeBypassed ?? false : true,
+        canBeBypassed: step?.canBeBypassed ?? false,
         canUseReadOnlyConnection: step?.canUseReadOnlyConnection ?? false,
     };
 }

@@ -201,7 +201,7 @@ public sealed class RelationshipCascadeUpdateTests
     public async Task CliShape_CascadeDeleteRestrict_SendsTheOtherFiveAsRead_AndReportsThem(bool dryRun)
     {
         var env = new FakeEnvironment(Parental());
-        Task<ServiceProvider> Provider(CancellationToken _) => Task.FromResult(new ServiceCollection()
+        Task<ServiceProvider> Provider(CancellationToken _) => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
             .AddSingleton<IMetadataAuthoringService>(env.Service)
             .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "synthetic-only" }, EnvironmentUrl = "https://fixture.example.test" })
             .BuildServiceProvider());
