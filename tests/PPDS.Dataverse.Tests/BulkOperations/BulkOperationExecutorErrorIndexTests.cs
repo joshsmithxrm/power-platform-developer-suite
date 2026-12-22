@@ -2,7 +2,10 @@ using System.Net.Http;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using Moq;
+using PPDS.Dataverse.Client;
 using PPDS.Dataverse.BulkOperations;
+using PPDS.Dataverse.Progress;
 using PPDS.Tests.Shared;
 using Xunit;
 
@@ -42,6 +45,190 @@ public class BulkOperationExecutorErrorIndexTests
         }
 
         return data;
+    }
+
+    [Theory]
+    [InlineData(Operation.Create, false)]
+    [InlineData(Operation.Update, false)]
+    [InlineData(Operation.Upsert, false)]
+    [InlineData(Operation.Create, true)]
+    [InlineData(Operation.Update, true)]
+    [InlineData(Operation.Upsert, true)]
+    public async Task DispatchedWcfFailure_RetriesOnlyWhenNeverSent(Operation operation, bool refused)
+    {
+        Exception cause = refused
+            ? new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionRefused)
+            : new HttpIOException(HttpRequestError.ResponseEnded);
+        var failure = new System.ServiceModel.CommunicationException("Write failed",
+            new HttpRequestException(HttpRequestError.ConnectionError, "Connection interrupted", cause));
+        var fake = new FakeBulkDataverse
+        {
+            BeforeAnswer = (_, attempt) => attempt == 1 ? throw failure : Task.CompletedTask
+        };
+        var executor = fake.CreateExecutor();
+        var rows = Records(2);
+        var result = await (operation switch
+        {
+            Operation.Create => executor.CreateMultipleAsync(Entity, rows),
+            Operation.Update => executor.UpdateMultipleAsync(Entity, rows),
+            _ => executor.UpsertMultipleAsync(Entity, rows)
+        });
+
+        fake.Requests.Should().HaveCount(refused ? 2 : 1);
+        result.TotalCount.Should().Be(2);
+        result.SuccessCount.Should().Be(refused ? 2 : 0);
+        result.FailureCount.Should().Be(refused ? 0 : 2);
+        if (!refused)
+        {
+            result.Errors.Select(error => error.RecordId).Should().Equal(IdFor(0), IdFor(1));
+            result.Errors.Should().OnlyContain(error => error.IsUnconfirmed);
+        }
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("Connection interrupted", false)]
+    [InlineData("401 Unauthorized", false)]
+    [InlineData(null, true)]
+    [InlineData("Connection interrupted", true)]
+    [InlineData("401 Unauthorized", true)]
+    public async Task DispatchedTimeout_WithInnerTransportException_IsNotResent(string? httpMessage, bool sdkCancellation)
+    {
+        Exception inner = httpMessage == null ? new System.Net.Sockets.SocketException() : new HttpRequestException(httpMessage);
+        Exception timeout = sdkCancellation
+            ? new TaskCanceledException("No response", inner)
+            : new TimeoutException("No response", inner);
+        var fake = new FakeBulkDataverse
+        {
+            BeforeAnswer = (_, attempt) => attempt == 1
+                ? throw timeout
+                : Task.CompletedTask
+        };
+
+        var result = await fake.CreateExecutor().UpdateMultipleAsync(Entity, Records(2));
+
+        fake.Requests.Should().ContainSingle();
+        result.IsSuccess.Should().BeFalse();
+        result.FailureCount.Should().Be(2);
+        result.Errors.Should().OnlyContain(error => error.IsUnconfirmed);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TimeoutBeforeDispatch_WithInnerTransportException_KeepsConnectionRetry(bool sdkCancellation)
+    {
+        var fake = new FakeBulkDataverse();
+        var client = await fake.Pool.Object.GetClientAsync();
+        fake.Pool.SetupSequence(pool => pool.GetClientAsync(
+                It.IsAny<DataverseClientOptions>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(client) // pool information
+            .ThrowsAsync(sdkCancellation
+                ? new TaskCanceledException("Acquiring client", new HttpRequestException())
+                : new TimeoutException("Acquiring client", new HttpRequestException()))
+            .ReturnsAsync(client);
+
+        var result = await fake.CreateExecutor().UpdateMultipleAsync(Entity, Records(2));
+
+        fake.Requests.Should().ContainSingle();
+        result.SuccessCount.Should().Be(2);
+        result.IsSuccess.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AcquisitionFailure_WithoutPartialResults_CountsUnsentRows(bool parallel)
+    {
+        // Select the parallel executor via options, but limit its pool to one worker
+        // so the failed acquisition deterministically belongs to the second input batch.
+        var fake = new FakeBulkDataverse();
+        await FailSecondBatchAcquisition(fake);
+        IProgress<ProgressSnapshot>? progress = parallel ? Mock.Of<IProgress<object>>() : null;
+
+        var result = await fake.CreateExecutor().UpdateMultipleAsync(
+            Entity, Records(6), Options(parallel, elastic: false), progress: progress);
+
+        result.SuccessCount.Should().Be(4);
+        result.FailureCount.Should().Be(2);
+        result.Errors.Select(error => error.Index).Should().Equal(2, 3);
+        result.Errors.Should().OnlyContain(error => !error.IsUnconfirmed);
+        fake.Requests.OfType<UpdateMultipleRequest>().SelectMany(request => request.Targets.Entities)
+            .Select(entity => entity.Id).Should().Equal(IdFor(0), IdFor(1), IdFor(4), IdFor(5));
+    }
+
+    [Fact]
+    public async Task DeleteAcquisitionFailure_KeepsCompletedBatchesAndCountsUnsentRows()
+    {
+        var fake = new FakeBulkDataverse();
+        await FailSecondBatchAcquisition(fake);
+
+        var result = await fake.CreateExecutor().DeleteMultipleAsync(
+            Entity, Enumerable.Range(0, 6).Select(IdFor).ToList(), Options(parallel: false, elastic: false));
+
+        result.SuccessCount.Should().Be(4);
+        result.FailureCount.Should().Be(2);
+        result.NotAttemptedCount.Should().Be(0);
+        result.Errors.Select(error => error.Index).Should().Equal(2, 3);
+        result.Errors.Should().OnlyContain(error => !error.IsUnconfirmed);
+        fake.DeletedIds.Should().Equal(IdFor(0), IdFor(1), IdFor(4), IdFor(5));
+    }
+
+    [Fact]
+    public async Task AcquisitionFailure_WithPartialResults_ReportsCompletedBatchAndRethrows()
+    {
+        var fake = new FakeBulkDataverse();
+        var failure = await FailSecondBatchAcquisition(fake);
+        var progress = new Mock<IProgress<ProgressSnapshot>>();
+        var partial = progress.As<IProgress<BulkOperationResult>>();
+
+        Func<Task> act = () => fake.CreateExecutor().UpdateMultipleAsync(
+            Entity, Records(6), Options(parallel: false, elastic: false), progress: progress.Object);
+
+        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Should().BeSameAs(failure);
+        partial.Verify(sink => sink.Report(It.Is<BulkOperationResult>(
+            result => result.SuccessCount == 2 && result.FailureCount == 0)), Times.Once);
+        fake.Requests.Should().ContainSingle();
+    }
+
+    private static async Task<InvalidOperationException> FailSecondBatchAcquisition(FakeBulkDataverse fake)
+    {
+        var client = await fake.Pool.Object.GetClientAsync();
+        var failure = new InvalidOperationException("Batch client unavailable");
+        fake.Pool.SetupSequence(pool => pool.GetClientAsync(
+                It.IsAny<DataverseClientOptions>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(client) // pool information
+            .ReturnsAsync(client)
+            .ThrowsAsync(failure)
+            .ReturnsAsync(client);
+        return failure;
+    }
+
+    [Theory]
+    [MemberData(nameof(OperationsAndModes))]
+    public async Task InterruptedBatch_CountsDispatchedRowsWithoutInventingOutcomes(Operation operation, bool parallel)
+    {
+        var fake = new FakeBulkDataverse(parallelism: parallel ? 4 : 1)
+        {
+            BeforeAnswer = (request, _) => request.Parameters["Targets"] is EntityCollection targets
+                && targets.Entities[0].Id == IdFor(2)
+                ? throw new TaskCanceledException("Response lost")
+                : Task.CompletedTask
+        };
+
+        var result = await RunAsync(fake, operation, parallel, elastic: false);
+
+        result.TotalCount.Should().Be(RecordCount);
+        result.SuccessCount.Should().Be(RecordCount - BatchSize);
+        result.FailureCount.Should().Be(BatchSize, "CSV loading and DML use this count to detect unsuccessful writes");
+        (result.SuccessCount + result.FailureCount).Should().Be(RecordCount);
+        result.Errors.Should().HaveCount(BatchSize).And.OnlyContain(error => error.IsUnconfirmed);
+        result.Errors.Select(error => error.Index).Should().Equal(2, 3);
+        result.Errors.Select(error => error.RecordId).Should().Equal(IdFor(2), IdFor(3));
+        System.Text.Json.JsonSerializer.Serialize(result.Errors[0]).Should().Contain("\"IsUnconfirmed\":true");
+        System.Text.Json.JsonSerializer.Serialize(new BulkOperationError()).Should().NotContain("IsUnconfirmed");
+        result.IsSuccess.Should().BeFalse();
+        fake.Requests.Should().HaveCount(4);
     }
 
     [Theory]
@@ -110,7 +297,7 @@ public class BulkOperationExecutorErrorIndexTests
     [Fact]
     public async Task RetriedBatch_KeepsItsInputPosition()
     {
-        // The second batch [2,3] hits a transient connection failure on its first attempt and is sent again.
+        // DNS resolution fails on the first attempt for batch [2,3], so it is safe to retry.
         var fake = CreateFake(parallel: false);
         fake.FailingNames.Add("r3");
         fake.FailingNames.Add("r6");
@@ -121,7 +308,7 @@ public class BulkOperationExecutorErrorIndexTests
                 && u.Targets.Entities.Any(e => e.GetAttributeValue<string>("name") == "r2")
                 && Interlocked.Exchange(ref failedOnce, 1) == 0)
             {
-                throw new HttpRequestException("simulated transient network failure");
+                throw new HttpRequestException(HttpRequestError.NameResolutionError, "Host not found");
             }
 
             return Task.CompletedTask;

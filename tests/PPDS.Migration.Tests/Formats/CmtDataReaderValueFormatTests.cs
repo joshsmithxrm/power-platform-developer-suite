@@ -139,11 +139,11 @@ public class CmtDataReaderValueFormatTests
             ("bigint", "-9223372036854775808", long.MinValue),
             // A leading U+2212 minus sign, as PPDS wrote whole numbers before #1943 under Swedish, Norwegian or Finnish.
             ("integer", "−5", -5), ("bigint", "−9000000000", -9000000000L),
-            ("decimal", "1.5", 1.5m), ("decimal", "-1234.5678", -1234.5678m), ("decimal", "100", 100m), ("money", "100.0000", 100.0000m),
+            ("decimal", "1.5", 1.5m), ("decimal", "-1234.5678", -1234.5678m), ("decimal", "100", 100m), ("money", "100.0000", new Money(100.0000m)),
             ("decimal", "1.50000000000000000000000000000", 1.5m),
-            ("money", "-0001.50000000000000000000000000000", -1.5m),
+            ("money", "-0001.50000000000000000000000000000", new Money(-1.5m)),
             ("decimal", "0.0000000000000000000000000001", 0.0000000000000000000000000001m),
-            ("money", "+79228162514264337593543950335.00", decimal.MaxValue),
+            ("money", "+79228162514264337593543950335.00", new Money(decimal.MaxValue)),
             ("float", "1.5", 1.5d), ("float", "-1234.5", -1234.5d), ("float", "1E-05", 1E-05d), ("float", "1.5E+20", 1.5E+20d),
             ("double", "2.5e3", 2500d), ("float", "0.0", 0d), ("float", "0e-400", 0d),
             ("boolean", "True", true), ("boolean", "False", false), ("boolean", "true", true), ("bool", "1", true), ("bool", "0", false),
@@ -541,7 +541,7 @@ public class CmtDataReaderValueFormatTests
         record["new_count"].Should().Be(1234567);
         record["new_bignumber"].Should().Be(-9000000000L);
         record["new_rate"].Should().Be(-1234.5678m);
-        record["revenue"].Should().Be(1234.50m, "a money column is read as its decimal amount, as before");
+        record["revenue"].Should().Be(new Money(1234.50m), "the SDK value for a money column is Money");
         record["new_ratio"].Should().Be(1E-05d);
         record["new_large"].Should().Be(-1.5E+20d);
         record["new_plain"].Should().Be(1234.5d);
@@ -653,7 +653,7 @@ public class CmtDataReaderValueFormatTests
 
             var record = result.EntityData["account"].Single();
             record["numberofemployees"].Should().Be(250);
-            record["revenue"].Should().Be(1500000m);
+            record["revenue"].Should().Be(new Money(1500000m));
             record["new_rate"].Should().Be(0.075m);
             record["new_ratio"].Should().Be(0.25d);
             record["donotemail"].Should().Be(true);
@@ -696,6 +696,81 @@ public class CmtDataReaderValueFormatTests
 
             schema.GeneratedAt.Should().BeNull();
         });
+    }
+
+    // ---- #2281: a field's own type, a blank table name and a trailing line break ----
+
+    [Fact]
+    public async Task FieldWithItsOwnType_IsStillReadInTheSchemaTypesFormat()
+    {
+        static string WithType(string value) =>
+            $@"<record id=""{RecordId1}""><field name=""testfield"" type=""string"" value=""{value}"" /></record>";
+
+        var read = await NewReader().ReadAsync(CreateArchive("decimal", WithType("1.5")));
+        var act = async () => await NewReader().ReadAsync(CreateArchive("decimal", WithType("1,5")));
+
+        read.EntityData["test"].Single()["testfield"].Should().Be(1.5m);
+        (await act.Should().ThrowAsync<ArchiveValueFormatException>()).Which.ColumnType.Should().Be("decimal");
+    }
+
+    [Theory]
+    [InlineData("string")]
+    [InlineData("new_unknown")]
+    public async Task FieldWithItsOwnType_DecidesWhenTheSchemaTypeHasNoFixedFormat(string schemaType)
+    {
+        var record = $@"<record id=""{RecordId1}""><field name=""testfield"" type=""integer"" value=""42"" /></record>";
+
+        var read = await NewReader().ReadAsync(CreateArchive(schemaType, record));
+
+        read.EntityData["test"].Single()["testfield"].Should().Be(42);
+    }
+
+    [Theory]
+    [InlineData("integer", @"lookupentity=""account""")]
+    [InlineData("integer", @"type=""lookup""")]
+    [InlineData("entityreference", @"type=""string"" lookupentity=""account""")]
+    public async Task ValueMarkedAsALookup_IsNeverRepeatedInTheError(string schemaType, string marks)
+    {
+        // An id without hyphens is recognized only by the marks on its field.
+        var record = $@"<record id=""{RecordId1}""><field name=""testfield"" {marks} value=""55555555555555555555555555555555"" /></record>";
+
+        var act = async () => await NewReader().ReadAsync(CreateArchive(schemaType, record));
+
+        var error = (await act.Should().ThrowAsync<ArchiveValueFormatException>()).Which;
+        error.ColumnType.Should().Be(schemaType);
+        error.Message.Should().NotContain("5555");
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("  ")]
+    [InlineData("&#10;")]
+    public async Task Lookup_WithABlankTable_RefusesTheArchive(string table)
+    {
+        var record = $@"<record id=""{RecordId1}""><field name=""testfield"" lookupentity=""{table}"" value=""{RecordId2}"" /></record>";
+
+        var act = async () => await NewReader().ReadAsync(CreateArchive("entityreference", record));
+
+        await act.Should().ThrowAsync<ArchiveValueFormatException>();
+    }
+
+    [Theory]
+    [InlineData("record")]
+    [InlineData("guid")]
+    [InlineData("lookup")]
+    public async Task IdWithATrailingLineBreak_RefusesTheArchive(string where)
+    {
+        var id = "66666666-6666-6666-6666-666666666666&#10;";
+        var record = where switch
+        {
+            "record" => $@"<record id=""{id}""><field name=""testfield"" value=""{RecordId2}"" /></record>",
+            "guid" => $@"<record id=""{RecordId1}""><field name=""testfield"" value=""{id}"" /></record>",
+            _ => $@"<record id=""{RecordId1}""><field name=""testfield"" lookupentity=""account"" value=""{id}"" /></record>"
+        };
+
+        var act = async () => await NewReader().ReadAsync(CreateArchive(where == "lookup" ? "lookup" : "guid", record));
+
+        (await act.Should().ThrowAsync<ArchiveValueFormatException>()).Which.Message.Should().NotContain("6666");
     }
 
     // ---------------------------------------------------------------------------------------------

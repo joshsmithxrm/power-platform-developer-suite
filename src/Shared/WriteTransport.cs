@@ -1,0 +1,41 @@
+using System;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Net.Sockets;
+using System.Security.Authentication;
+using System.ServiceModel;
+using System.ServiceModel.Security;
+using PPDS.Dataverse.Security;
+
+namespace PPDS.Internal;
+
+/// <summary>Classifies transport failures after dispatch, when resending could repeat a write.</summary>
+internal static class WriteTransport
+{
+    internal static bool IsUnconfirmed(Exception error)
+    {
+        var transportFailure = false;
+        for (Exception? cause = error; cause != null; cause = cause.InnerException)
+        {
+            switch (cause)
+            {
+                // The server answered, or the transport failed before it could send the request.
+                case FaultException or MessageSecurityException or ServerTooBusyException:
+                case HttpRequestException { StatusCode: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
+                    or HttpStatusCode.ServiceUnavailable or HttpStatusCode.TooManyRequests }:
+                case EndpointNotFoundException or AuthenticationException:
+                case HttpRequestException { HttpRequestError: HttpRequestError.NameResolutionError or HttpRequestError.SecureConnectionError }:
+                case SocketException { SocketErrorCode: SocketError.HostNotFound or SocketError.ConnectionRefused }:
+                    return false;
+
+                case CommunicationException or HttpRequestException or IOException or SocketException
+                    or DataverseConnectionException or OperationCanceledException or TimeoutException:
+                    transportFailure = true;
+                    break;
+            }
+        }
+
+        return transportFailure;
+    }
+}
