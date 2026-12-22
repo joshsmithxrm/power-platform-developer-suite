@@ -120,6 +120,8 @@ interface PluginsGetResponse {
     step?: PluginStepDetail;
     image?: PluginImageDetail;
 }
+interface PluginsMessagesResponse { messages: string[] }
+interface PluginsEntityAttributesResponse { attributes: { logicalName: string; displayName: string; attributeType: string }[] }
 interface PluginsToggleStepResponse { id: string; enabled: boolean }
 interface PluginsRegisterResponse { id: string }
 interface PluginsUpdateResponse { success: boolean }
@@ -1690,6 +1692,24 @@ export class DaemonClient implements vscode.Disposable {
         if (profileName !== undefined) params.profileName = profileName;
         this.log.info(`Calling plugins/get for ${type} ${id}...`);
         return await this.connection!.sendRequest<PluginsGetResponse>('plugins/get', params);
+    }
+
+    async pluginsMessages(environmentUrl?: string, profileName?: string): Promise<PluginsMessagesResponse> {
+        await this.ensureConnected();
+        const params: Record<string, unknown> = {};
+        if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
+        if (profileName !== undefined) params.profileName = profileName;
+        this.log.info('Calling plugins/messages...');
+        return await this.connection!.sendRequest<PluginsMessagesResponse>('plugins/messages', params);
+    }
+
+    async pluginsEntityAttributes(entityLogicalName: string, environmentUrl?: string, profileName?: string): Promise<PluginsEntityAttributesResponse> {
+        await this.ensureConnected();
+        const params: Record<string, unknown> = { entityLogicalName };
+        if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
+        if (profileName !== undefined) params.profileName = profileName;
+        this.log.info(`Calling plugins/entityAttributes for ${entityLogicalName}...`);
+        return await this.connection!.sendRequest<PluginsEntityAttributesResponse>('plugins/entityAttributes', params);
     }
 
     async pluginsToggleStep(id: string, enabled: boolean, environmentUrl?: string, profileName?: string): Promise<PluginsToggleStepResponse> {

@@ -583,11 +583,12 @@ public class CustomApiServiceTests
         var entity = BuildApiEntity(id, "MyApi", "Old Name", isManaged: false);
         _retrieveMultipleResult = new EntityCollection { Entities = { entity } };
 
-        await _sut.UpdateAsync(id, new CustomApiUpdateRequest(DisplayName: "New Name", Description: "New Desc"));
+        await _sut.UpdateAsync(id, new CustomApiUpdateRequest(DisplayName: "New Name", Description: "New Desc", Name: "NewApi"));
 
         Assert.NotNull(_updatedEntity);
         Assert.Equal("New Name", _updatedEntity!.GetAttributeValue<string>(CustomAPI.Fields.DisplayName));
         Assert.Equal("New Desc", _updatedEntity.GetAttributeValue<string>(CustomAPI.Fields.Description));
+        Assert.Equal("NewApi", _updatedEntity.GetAttributeValue<string>(CustomAPI.Fields.Name));
     }
 
     [Fact]

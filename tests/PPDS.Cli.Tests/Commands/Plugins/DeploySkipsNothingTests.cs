@@ -28,6 +28,8 @@ public sealed class DeploySkipsNothingTests : IDisposable
     private static readonly Guid AssemblyId = Guid.NewGuid();
     private static readonly Guid HandlerId = Guid.NewGuid();
     private static readonly Guid ApiHandlerId = Guid.NewGuid();
+    private static readonly Guid ApiId = Guid.NewGuid();
+    private static readonly Guid InputId = Guid.NewGuid();
 
     private readonly string _directory = Directory.CreateTempSubdirectory("ppds-deploy-").FullName;
     private readonly Mock<IPluginRegistrationService> _registration = new();
@@ -118,7 +120,36 @@ public sealed class DeploySkipsNothingTests : IDisposable
 
         Assert.Equal(ExitCodes.Failure, exit);
         Assert.Equal(ErrorCodes.CustomApi.PluginTypeNotFound, ErrorCode(output));
-        VerifyRegistered(null, Times.Never());
+        VerifyNoWrites();
+    }
+
+    // Deploy registers a single assembly's types only from "types", so the first write must not happen.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RootApiWhoseTypeIsOnlyListed_IsRefusedBeforeTheFirstWrite(bool withPackage)
+    {
+        var assembly = Assembly();
+        assembly.AllTypeNames = [Handler, ApiHandler];
+        assembly.Types = [new PluginTypeConfig { TypeName = Handler }];
+        List<PluginAssemblyConfig> assemblies = withPackage ? [assembly, new() { Name = "Package", Type = "Nuget" }] : [assembly];
+
+        var error = await Assert.ThrowsAsync<PpdsException>(() => DeployCommand.PlanCustomApisAsync(_registration.Object, _customApis.Object,
+            new PluginRegistrationConfig { Assemblies = assemblies, CustomApis = [Api(ApiHandler)] }, CancellationToken.None));
+
+        Assert.Equal(ErrorCodes.CustomApi.PluginTypeNotFound, error.ErrorCode);
+    }
+
+    // Dataverse registers a package's types itself, also those the file does not list.
+    [Fact]
+    public async Task RootApi_WithAPackageInTheFile_IsNotRefusedBeforeTheUpload()
+    {
+        var package = new PluginAssemblyConfig { Name = Name, Type = "Nuget" };
+
+        var plans = await DeployCommand.PlanCustomApisAsync(_registration.Object, _customApis.Object,
+            new PluginRegistrationConfig { Assemblies = [package], CustomApis = [Api(ApiHandler)] }, CancellationToken.None);
+
+        Assert.Single(plans);
     }
 
     // The preview must not refuse a root-level API whose type the same deployment registers first.
@@ -134,20 +165,192 @@ public sealed class DeploySkipsNothingTests : IDisposable
         VerifyNoWrites();
     }
 
-    [Fact]
-    public async Task ExistingApi_PreviewFailsAsTheDeploymentWould()
+    // GH #2313: deploying the same file again succeeds and leaves the Custom API alone.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UnchangedApi_IsNotWritten(bool dryRun)
     {
-        _customApis.Setup(s => s.GetAsync("contoso_Api", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new CustomApiInfo { Id = Guid.NewGuid(), UniqueName = "contoso_Api" });
-        var assembly = Assembly();
-        assembly.CustomApis = [Api(ApiHandler)];
+        var (exit, output) = await DeployExistingAsync(ApiWithParameters(), dryRun);
 
-        var (exit, output) = await DeployAsync(new PluginRegistrationConfig { Assemblies = [assembly] }, dryRun: true);
+        Assert.True(exit == ExitCodes.Success, output);
+        Assert.Empty(CustomApiWrites());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ChangedApi_IsUpdatedInPlace(bool dryRun)
+    {
+        var api = ApiWithParameters();
+        api.Description = "New description";
+        api.IsPrivate = true;
+        api.Parameters![0].DisplayName = "New input name";
+        api.Parameters.Add(new() { Name = "Added", Type = "String", Direction = "Input", IsOptional = true });
+
+        var (exit, output) = await DeployExistingAsync(api, dryRun);
+
+        Assert.True(exit == ExitCodes.Success, output);
+        if (dryRun)
+        {
+            Assert.Empty(CustomApiWrites());
+            return;
+        }
+        Assert.Equal(["UpdateAsync", "UpdateParameterAsync", "AddParameterAsync"], CustomApiWrites());
+        var update = new CustomApiUpdateRequest(Description: "New description", IsPrivate: true);
+        var inputUpdate = new CustomApiParameterUpdateRequest(DisplayName: "New input name");
+        _customApis.Verify(s => s.UpdateAsync(ApiId, update, It.IsAny<CancellationToken>()), Times.Once);
+        _customApis.Verify(s => s.UpdateParameterAsync(InputId, inputUpdate, It.IsAny<CancellationToken>()), Times.Once);
+        _customApis.Verify(s => s.AddParameterAsync(ApiId, It.Is<CustomApiParameterRegistration>(p => p.UniqueName == "Added" && p.Direction == "Request"), It.IsAny<CancellationToken>()));
+    }
+
+    [Fact]
+    public async Task ApiWithAnotherPluginType_IsPointedAtTheTypeInTheFile()
+    {
+        var (exit, output) = await DeployExistingAsync(ApiWithParameters(), dryRun: false, stored => stored with { PluginTypeId = Guid.NewGuid() });
+
+        Assert.True(exit == ExitCodes.Success, output);
+        Assert.Equal(["UpdateAsync"], CustomApiWrites());
+        var update = new CustomApiUpdateRequest(PluginTypeId: ApiHandlerId);
+        _customApis.Verify(s => s.UpdateAsync(ApiId, update, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    // Dataverse sets these values only when the row is created, so nothing in the file may be written.
+    [Theory]
+    [InlineData("bindingType")]
+    [InlineData("isFunction")]
+    [InlineData("allowedProcessingStepType")]
+    [InlineData("type")]
+    [InlineData("isOptional")]
+    public async Task ChangeDataverseCannotMake_IsRefusedBeforeTheFirstWrite(string field)
+    {
+        foreach (var dryRun in new[] { false, true })
+        {
+            var api = ApiWithParameters();
+            switch (field)
+            {
+                case "bindingType": api.BindingType = "Entity"; api.BoundEntity = "account"; break;
+                case "isFunction": api.IsFunction = true; break;
+                case "allowedProcessingStepType": api.AllowedProcessingStepType = "AsyncOnly"; break;
+                case "type": api.Parameters![1].Type = "Decimal"; break;
+                case "isOptional": api.Parameters![0].IsOptional = false; break;
+            }
+
+            var (exit, output) = await DeployExistingAsync(api, dryRun);
+
+            Assert.Equal(ExitCodes.Failure, exit);
+            Assert.Equal(ErrorCodes.CustomApi.ValidationFailed, ErrorCode(output));
+            Assert.Contains($"cannot change {field} after registration", output);
+            VerifyNoWrites();
+        }
+    }
+
+    [Fact]
+    public async Task ParameterThatIsNotInTheFile_IsReportedAndKept()
+    {
+        var api = ApiWithParameters();
+        api.Parameters!.RemoveAt(1);
+
+        var (exit, output) = await DeployExistingAsync(api, dryRun: false);
+
+        Assert.True(exit == ExitCodes.Success, output);
+        Assert.Empty(CustomApiWrites());
+        Assert.Contains("Total", output);
+        Assert.Contains("which is not in the file", output);
+        Assert.Contains("remove-parameter contoso_Api Total --direction output", output);
+    }
+
+    // GH #2315: an older version stored the input as an output. Both now share a name, so the warning says which one to remove.
+    [Fact]
+    public async Task InputStoredAsAnOutput_IsAddedAndTheOutputReported()
+    {
+        var (exit, output) = await DeployExistingAsync(ApiWithParameters(), dryRun: false, stored => stored with
+        {
+            RequestParameters = [], ResponseProperties = [.. stored.RequestParameters, .. stored.ResponseProperties]
+        });
+
+        Assert.True(exit == ExitCodes.Success, output);
+        Assert.Equal(["AddParameterAsync"], CustomApiWrites());
+        Assert.Contains("an older PPDS version registered inputs as outputs", output);
+        Assert.Contains("remove-parameter contoso_Api Value --direction output", output);
+    }
+
+    // The service reads a type back as its name, so a number in the file must not look like a change.
+    [Fact]
+    public async Task TypeGivenAsItsNumber_IsUnchanged()
+    {
+        var api = ApiWithParameters();
+        api.Parameters![0].Type = "10";
+
+        var (exit, output) = await DeployExistingAsync(api, dryRun: false);
+
+        Assert.True(exit == ExitCodes.Success, output);
+        Assert.Empty(CustomApiWrites());
+    }
+
+    // GH #2315: the file says Input and Output, the service Request and Response.
+    [Theory]
+    [InlineData("Input", "Request")]
+    [InlineData("Output", "Response")]
+    [InlineData("output", "Response")]
+    public async Task NewApi_RegistersEachParameterInItsDirection(string direction, string expected)
+    {
+        var api = Api(ApiHandler);
+        api.Parameters = [new() { Name = "Value", Type = "String", Direction = direction }];
+        var assembly = Assembly();
+        assembly.CustomApis = [api];
+
+        var (exit, output) = await DeployAsync(new PluginRegistrationConfig { Assemblies = [assembly] }, dryRun: false);
+
+        Assert.True(exit == ExitCodes.Success, output);
+        _customApis.Verify(s => s.RegisterAsync(It.Is<CustomApiRegistration>(r => r.Parameters!.Single().Direction == expected),
+            It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData("direction")]
+    [InlineData("type")]
+    [InlineData("typeNumber")]
+    [InlineData("bindingType")]
+    [InlineData("duplicate")]
+    public async Task ValuePpdsDoesNotKnow_IsRefusedBeforeTheFirstWrite(string problem)
+    {
+        var api = ApiWithParameters();
+        var assembly = Assembly();
+        assembly.CustomApis = [api];
+        switch (problem)
+        {
+            case "direction": api.Parameters![0].Direction = "Inward"; break;
+            case "type": api.Parameters![0].Type = "Text"; break;
+            case "typeNumber": api.Parameters![0].Type = "99"; break;
+            case "bindingType": api.BindingType = "Table"; break;
+            case "duplicate": assembly.CustomApis.Add(ApiWithParameters()); break;
+        }
+
+        var (exit, output) = await DeployAsync(new PluginRegistrationConfig { Assemblies = [assembly] }, dryRun: false);
 
         Assert.Equal(ExitCodes.Failure, exit);
-        Assert.Equal(ErrorCodes.CustomApi.NameInUse, ErrorCode(output));
+        Assert.Equal(ErrorCodes.CustomApi.ValidationFailed, ErrorCode(output));
         VerifyNoWrites();
     }
+
+    private Task<(int Exit, string Output)> DeployExistingAsync(CustomApiConfig api, bool dryRun, Func<CustomApiInfo, CustomApiInfo>? change = null)
+    {
+        var stored = new CustomApiInfo
+        {
+            Id = ApiId, UniqueName = "contoso_Api", DisplayName = "Api", Name = "Api", Description = "Description", PluginTypeId = ApiHandlerId,
+            RequestParameters = [new() { Id = InputId, UniqueName = "Value", Name = "Value", DisplayName = "Value", Type = "String", IsOptional = true }],
+            ResponseProperties = [new() { Id = Guid.NewGuid(), UniqueName = "Total", Name = "Total", DisplayName = "Total", Type = "Integer" }]
+        };
+        _customApis.Setup(s => s.GetAsync("contoso_Api", It.IsAny<CancellationToken>())).ReturnsAsync(change?.Invoke(stored) ?? stored);
+        _registration.Setup(s => s.GetPluginTypeByNameAsync(ApiHandler, AssemblyId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PluginTypeInfo { Id = ApiHandlerId, TypeName = ApiHandler });
+        var assembly = Assembly();
+        assembly.CustomApis = [api];
+        return DeployAsync(new PluginRegistrationConfig { Assemblies = [assembly] }, dryRun);
+    }
+
+    private IEnumerable<string> CustomApiWrites() => _customApis.Invocations.Select(call => call.Method.Name).Where(name => name != "GetAsync");
 
     private static PluginAssemblyConfig Assembly() => new() { Name = Name, Type = "Assembly", Path = "plugins.dll" };
 
@@ -159,12 +362,24 @@ public sealed class DeploySkipsNothingTests : IDisposable
         return json.RootElement.GetProperty("error").GetProperty("code").GetString();
     }
 
+    private static CustomApiConfig ApiWithParameters()
+    {
+        var api = Api(ApiHandler);
+        api.Description = "Description";
+        api.Parameters =
+        [
+            new() { Name = "Value", Type = "String", Direction = "Input", IsOptional = true },
+            new() { Name = "Total", Type = "Integer", Direction = "Output" }
+        ];
+        return api;
+    }
+
     private void VerifyRegistered(Guid? typeId, Times times) => _customApis.Verify(s => s.RegisterAsync(
         It.Is<CustomApiRegistration>(r => typeId == null || r.PluginTypeId == typeId), It.IsAny<IProgressReporter?>(), It.IsAny<CancellationToken>()), times);
 
     private void VerifyNoWrites()
     {
-        VerifyRegistered(null, Times.Never());
+        Assert.Empty(CustomApiWrites());
         Assert.DoesNotContain(_registration.Invocations, call => call.Method.Name.StartsWith("Upsert", StringComparison.Ordinal));
     }
 

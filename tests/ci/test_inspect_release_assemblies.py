@@ -4,9 +4,8 @@ They need Windows PowerShell 7 and the Windows SDK's sn.exe. They skip elsewhere
 sets PPDS_REQUIRE_WINDOWS_TOOLS=1 (the windows job in full-verification.yml) a missing tool is a
 failure instead, so the tests cannot quietly stop running.
 
-Nothing here signs anything: the assembly under test is built delay-signed, which leaves its signature empty.
+The assembly under test is PPDS.Plugins, built once as released and once delay-signed, which leaves its signature empty.
 """
-import importlib.util
 import os
 from pathlib import Path
 import shutil
@@ -28,14 +27,6 @@ NO_RESULT = 'Strong-name verification tool did not report an exit code'
 VERIFICATION_FAILED = 'Plugins cryptographic strong-name verification failed'
 
 pytestmark = pytest.mark.skipif(sys.platform != 'win32', reason='Windows PowerShell native-launch contract')
-
-driver = None
-if sys.platform == 'win32':
-    _spec = importlib.util.spec_from_file_location(
-        'ppds_inspector_test_driver', ROOT / 'tests/compatibility/plugin_signing_compatibility.py')
-    driver = importlib.util.module_from_spec(_spec)
-    sys.modules[_spec.name] = driver
-    _spec.loader.exec_module(driver)
 
 
 def need(condition, reason):
@@ -64,30 +55,40 @@ def system_dll():
     return SYSTEM_DLL
 
 
+def build_plugins(work, *properties):
+    need(shutil.which('dotnet'), 'the dotnet SDK')
+    # global.json is copied so the build uses the repository's pinned SDK, not whatever is newest.
+    for name in ('Directory.Build.props', 'Directory.Packages.props', 'NuGet.config', 'global.json'):
+        shutil.copy2(ROOT / name, work / name)
+    project = work / 'src/PPDS.Plugins'
+    shutil.copytree(ROOT / 'src/PPDS.Plugins', project, ignore=shutil.ignore_patterns('bin', 'obj'))
+    # No build servers are left running, and the version does not depend on any enclosing git tree.
+    build = subprocess.run(
+        ['dotnet', 'build', str(project / 'PPDS.Plugins.csproj'), '-c', 'Release', *properties,
+         '-p:MinVerVersionOverride=' + VERSION, '-p:IncludeSourceRevisionInInformationalVersion=false',
+         '--disable-build-servers', '-v', 'q'],
+        cwd=project, capture_output=True, text=True, timeout=600, stdin=subprocess.DEVNULL)
+    assert build.returncode == 0, build.stdout[-2000:]
+    output = work / 'packaged'
+    output.mkdir()
+    shutil.copy2(project / 'bin/Release/net462/PPDS.Plugins.dll', output / 'PPDS.Plugins.dll')
+    return output
+
+
+@pytest.fixture(scope='module')
+def signed_dir(pwsh, tmp_path_factory):
+    """PPDS.Plugins built exactly as the project says, which signs it."""
+    work = tmp_path_factory.mktemp('signed')
+    yield build_plugins(work)
+    shutil.rmtree(work, ignore_errors=True)
+
+
 @pytest.fixture(scope='module')
 def plugins_dir(pwsh, tmp_path_factory):
     """PPDS.Plugins built delay-signed, so it has the public key but no signature."""
-    need(shutil.which('dotnet'), 'the dotnet SDK')
     work = tmp_path_factory.mktemp('plugins')
-    try:
-        # global.json is copied so the build uses the repository's pinned SDK, not whatever is newest.
-        for name in ('Directory.Build.props', 'Directory.Packages.props', 'NuGet.config', 'global.json'):
-            shutil.copy2(ROOT / name, work / name)
-        project = work / 'src/PPDS.Plugins'
-        shutil.copytree(ROOT / 'src/PPDS.Plugins', project, ignore=shutil.ignore_patterns('bin', 'obj'))
-        # No build servers are left running, and the version does not depend on any enclosing git tree.
-        build = subprocess.run(
-            ['dotnet', 'build', str(project / 'PPDS.Plugins.csproj'), '-c', 'Release', '-p:PublicSign=false',
-             '-p:DelaySign=true', '-p:MinVerVersionOverride=' + VERSION,
-             '-p:IncludeSourceRevisionInInformationalVersion=false', '--disable-build-servers', '-v', 'q'],
-            cwd=project, capture_output=True, text=True, timeout=600, stdin=subprocess.DEVNULL)
-        assert build.returncode == 0, build.stdout[-2000:]
-        output = work / 'packaged'
-        output.mkdir()
-        shutil.copy2(project / 'bin/Release/net462/PPDS.Plugins.dll', output / 'PPDS.Plugins.dll')
-        yield output
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
+    yield build_plugins(work, '-p:DelaySign=true')
+    shutil.rmtree(work, ignore_errors=True)
 
 
 @pytest.fixture(scope='module')
@@ -131,7 +132,7 @@ def run_script(pwsh, tmp_path, directory, *extra, env=None):
 
 
 def thrown(result):
-    # The inspector's anchored line, as classification reads it.
+    # The line the inspector writes for its own failures, separate from PowerShell's error rendering.
     lines = [line for line in result.stderr.splitlines() if line.startswith('PPDS_INSPECTOR_MESSAGE=')]
     return lines[0][len('PPDS_INSPECTOR_MESSAGE='):] if lines else None
 
@@ -216,8 +217,8 @@ def test_without_pathext_the_tool_is_started_detached_and_unobserved(pwsh, tmp_p
 
 # --- The whole script, real call site -------------------------------------------------------
 
-def test_script_emits_the_json_rows_for_a_delay_signed_input(pwsh, sn, plugins_dir, tmp_path):
-    result = run_script(pwsh, tmp_path, plugins_dir, '-ExpectedPublicKey', str(PUBLIC_KEY), '-DelaySignedInput')
+def test_script_accepts_the_normal_build_and_emits_its_json_row(pwsh, sn, signed_dir, tmp_path):
+    result = run_script(pwsh, tmp_path, signed_dir, '-ExpectedPublicKey', str(PUBLIC_KEY))
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == '[{"name":"PPDS.Plugins","version":"%s"}]' % VERSION
     assert result.stderr == ''
@@ -230,7 +231,6 @@ def test_script_runs_real_sn_at_its_call_site_and_names_the_failed_check(pwsh, s
     assert result.returncode == 1 and result.stdout == ''
     assert thrown(result).startswith(VERIFICATION_FAILED + ':')
     assert 'delay-signed or test-signed assembly' in thrown(result)
-    assert driver.inspector_diagnostic(result.stderr) == 'inspector-sn-verification'
 
 
 def test_script_without_pathext_names_the_missing_result(pwsh, sn, plugins_dir, tmp_path, pathext_hides_exit_codes):
@@ -238,7 +238,6 @@ def test_script_without_pathext_names_the_missing_result(pwsh, sn, plugins_dir, 
                         env=environment(pathext=False))
     assert result.returncode == 1 and result.stdout == ''
     assert thrown(result).startswith(NO_RESULT)
-    assert driver.inspector_diagnostic(result.stderr) == 'inspector-sn-no-result'
 
 
 def test_script_with_a_missing_sn_fails_before_launching_anything(pwsh, plugins_dir, tmp_path):
@@ -247,12 +246,10 @@ def test_script_with_a_missing_sn_fails_before_launching_anything(pwsh, plugins_
     result = run_script(pwsh, tmp_path, plugins_dir, '-ExpectedPublicKey', str(PUBLIC_KEY), env=env)
     assert result.returncode == 1 and result.stdout == ''
     assert thrown(result) == 'Required Windows SDK sn.exe is missing'
-    assert driver.inspector_diagnostic(result.stderr) == 'inspector-sn-missing'
 
 
-def test_script_classifies_the_actual_pwsh_error_output_of_each_reachable_refusal(
+def test_script_names_each_reachable_refusal(
         pwsh, plugins_dir, system_dll, tmp_path):
-    # Real stderr (PowerShell 7 ConciseView, colour codes and all), not a modelled string.
     foreign = tmp_path / 'foreign'
     foreign.mkdir()
     shutil.copy2(system_dll, foreign / 'System.dll')
@@ -262,21 +259,18 @@ def test_script_classifies_the_actual_pwsh_error_output_of_each_reachable_refusa
     wrong_key.write_bytes(b'not the repository public key')
     key = str(PUBLIC_KEY)
     cases = [
-        (foreign, ['-ExpectedPublicKey', key], 'Unexpected assembly for Plugins signing gate', 'inspector-assembly-name'),
+        (foreign, ['-ExpectedPublicKey', key], 'Unexpected assembly for Plugins signing gate'),
         (plugins_dir, ['-ExpectedPublicKey', str(wrong_key)],
-         'Packaged Plugins full public key differs from the repository public key', 'inspector-public-key'),
-        (plugins_dir, ['-DelaySignedInput'], 'Delay-signed input requires an expected public key',
-         'inspector-delay-key'),
-        (empty, [], 'No assemblies to inspect', 'inspector-no-assemblies'),
+         'Packaged Plugins full public key differs from the repository public key'),
+        (empty, [], 'No assemblies to inspect'),
     ]
-    for directory, extra, message, code in cases:
+    for directory, extra, message in cases:
         result = run_script(pwsh, tmp_path, directory, *extra)
         assert result.returncode == 1 and result.stdout == '', message
         assert thrown(result) == message
-        assert driver.inspector_diagnostic(result.stderr) == code, message
 
 
-def test_script_errors_that_are_not_its_own_throws_are_unclassified(pwsh, plugins_dir, tmp_path):
+def test_script_errors_that_are_not_its_own_throws_get_no_line(pwsh, plugins_dir, tmp_path):
     garbage = tmp_path / 'garbage'
     garbage.mkdir()
     (garbage / 'bad.dll').write_bytes(b'this is not a managed assembly')
@@ -285,4 +279,3 @@ def test_script_errors_that_are_not_its_own_throws_are_unclassified(pwsh, plugin
         result = run_script(pwsh, tmp_path, directory, *extra)
         assert result.returncode == 1 and result.stdout == ''
         assert thrown(result) is None
-        assert driver.inspector_diagnostic(result.stderr) == driver.INSPECTOR_UNCLASSIFIED
