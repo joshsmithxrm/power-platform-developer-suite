@@ -328,7 +328,10 @@ One operator owns final verification through the post-merge checkpoint.
 Verify current authority, rights and any required contributor consent. Confirm
 both required checks and every affected job passed.
 Wait for code scanning and confirm no new alerts. Investigate failures in
-release or security checks.
+release or security checks. For the [root instruction PR pilot](../specs/test-gates.md#root-instruction-pr-pilot),
+verify the CodeQL classifier succeeded on the reviewed head, reported the instruction-only
+decision and intentionally skipped both language scans. Confirm the full landed scans
+completed with no new alerts at the post-merge checkpoint.
 Resolve applicable changelog failures. Never bypass checks or supersede a
 queued or running suite on the same ref.
 

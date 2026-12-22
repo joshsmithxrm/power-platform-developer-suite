@@ -171,6 +171,15 @@ def test_selected_vsix_matrix_must_succeed(result):
     assert any("vsix-artifacts" in error for error in gate.failures(payload))
 
 
+@pytest.mark.parametrize("status", ["success", "skipped", "failure", "cancelled", None])
+def test_instruction_pr_requires_policy_job(status):
+    payload = needs("false", "skipped")
+    payload["changes"]["outputs"]["instructions_only"] = "true"
+    if status:
+        payload["instruction-policy"] = {"result": status}
+    assert (not gate.failures(payload)) == (status == "success")
+
+
 def test_reusable_python_suite_feeds_always_reporting_gate():
     workflow = yaml.safe_load((ROOT / ".github/workflows/test.yml").read_text())
     trigger = workflow.get("on", workflow.get(True))
@@ -178,8 +187,10 @@ def test_reusable_python_suite_feeds_always_reporting_gate():
     jobs = workflow["jobs"]
     assert jobs["python-tests"]["uses"] == "./.github/workflows/workflow-tests.yml"
     assert jobs["python-tests"]["if"] == "needs.changes.outputs.python == 'true'"
-    assert jobs["changes"]["outputs"]["python"] == "true"
-    assert "python-tests" in jobs["test-status"]["needs"]
+    assert jobs["changes"]["outputs"]["python"] == "${{ steps.impact.outputs.instructions_only != 'true' }}"
+    assert {"python-tests", "instruction-policy"} <= set(jobs["test-status"]["needs"])
+    assert jobs["instruction-policy"]["if"] == "needs.changes.outputs.instructions_only == 'true'"
+    assert jobs["instruction-policy"]["steps"][-1]["run"] == "python -m pytest tests/ci/test_recovery_delegation.py -q"
     assert jobs["test-status"]["if"] == "always()"
     step = jobs["test-status"]["steps"][-1]
     assert step["env"]["TEST_NEEDS_JSON"] == "${{ toJSON(needs) }}"
