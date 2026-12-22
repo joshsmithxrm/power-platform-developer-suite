@@ -31,6 +31,7 @@ public sealed class MetadataAddOptionValueTool : McpToolBase
     /// <param name="value">The numeric value for the new option. Auto-assigned if not provided.</param>
     /// <param name="description">Description for the new option.</param>
     /// <param name="color">Color associated with the option (hex string, e.g., '#FF0000').</param>
+    /// <param name="confirmEnvironment">URL of the session's environment, acknowledging a protected target (#1720).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Result containing the assigned integer value.</returns>
     [McpServerTool(Name = "ppds_metadata_add_option_value")]
@@ -42,17 +43,20 @@ public sealed class MetadataAddOptionValueTool : McpToolBase
         [Description("Numeric value for the new option. Auto-assigned if omitted (optional).")] int? value = null,
         [Description("Description for the new option (optional).")] string? description = null,
         [Description("Color associated with the option as hex string, e.g., '#FF0000' (optional).")] string? color = null,
+        [Description(ConfirmEnvironmentDescription)] string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         try
         {
             if (Context.IsReadOnly)
-                throw new InvalidOperationException("Cannot modify metadata: this MCP session is read-only.");
+                throw ReadOnlyRefusal("Cannot modify metadata: this MCP session is read-only.");
 
             await using var serviceProvider = await CreateScopeAsync(cancellationToken,
                 (nameof(solution), solution),
                 (nameof(optionSetName), optionSetName),
                 (nameof(label), label)).ConfigureAwait(false);
+
+            await ConfirmEnvironmentAsync(serviceProvider, "ppds_metadata_add_option_value", confirmEnvironment, dryRun: false, cancellationToken).ConfigureAwait(false);
 
             var service = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 

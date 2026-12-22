@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, beforeAll, afterAll } from 'vitest';
 
 // ── Mock: vscode ────────────────────────────────────────────────────────────
 
@@ -17,9 +17,16 @@ const mockLogChannel: Record<string, ReturnType<typeof vi.fn>> = {
     replace: vi.fn(),
 };
 
+// These tests start the daemon from PATH (no bundled binary under /test/extension), so the
+// PATH fallback setting is on here. The handshake and fallback rules are in daemonHandshake.test.ts.
 vi.mock('vscode', () => ({
     window: {
         showErrorMessage: vi.fn(),
+    },
+    workspace: {
+        getConfiguration: () => ({
+            get: (key: string, fallback: unknown) => (key === 'daemon.allowPathFallback' ? true : fallback),
+        }),
     },
     EventEmitter: class {
         event = vi.fn();
@@ -37,8 +44,17 @@ const mockConnection = {
     dispose: vi.fn(),
 };
 
+// The start-up handshake (daemon/hello) is answered here with a compatible daemon, so the
+// per-test mocks on mockConnection.sendRequest see only the calls the tests make.
+const HELLO_OK = { protocolVersion: 1, capabilities: [], daemonVersion: '2.0.0-test' };
+const wireConnection = {
+    ...mockConnection,
+    sendRequest: (method: unknown, ...rest: unknown[]): unknown =>
+        method === 'daemon/hello' ? Promise.resolve(HELLO_OK) : mockConnection.sendRequest(method, ...rest),
+};
+
 vi.mock('vscode-jsonrpc/node', () => ({
-    createMessageConnection: vi.fn(() => mockConnection),
+    createMessageConnection: vi.fn(() => wireConnection),
     StreamMessageReader: vi.fn(),
     StreamMessageWriter: vi.fn(),
     RequestType: class { constructor(public method: string, public paramStructures?: unknown) {} },
@@ -70,6 +86,10 @@ const HANDSHAKE_MOCK = { activeProfile: null, activeProfileIndex: null, profiles
 describe('DaemonClient', () => {
     let client: DaemonClient;
 
+    // No PATH directory holds a ppds, so the PATH fallback starts the bare name "ppds".
+    beforeAll(() => { vi.stubEnv('PATH', ''); });
+    afterAll(() => { vi.unstubAllEnvs(); });
+
     beforeEach(async () => {
         vi.clearAllMocks();
         client = new DaemonClient('/test/extension', mockLogChannel as any);
@@ -93,9 +113,8 @@ describe('DaemonClient', () => {
                 activeProfileIndex: null,
                 profiles: [],
             };
-            // First call: startup handshake (auth/list from start())
-            // Second call: the actual authList RPC
-            mockConnection.sendRequest.mockResolvedValueOnce(mockResult);
+            // The startup handshake (daemon/hello) is answered by wireConnection;
+            // this is the actual authList RPC
             mockConnection.sendRequest.mockResolvedValueOnce(mockResult);
 
             await client.authList();
@@ -104,6 +123,7 @@ describe('DaemonClient', () => {
             const { spawn } = await import('child_process');
             expect(spawn).toHaveBeenCalledWith('ppds', ['serve'], {
                 stdio: ['pipe', 'pipe', 'pipe'],
+                windowsHide: true,
             });
             expect(mockConnection.listen).toHaveBeenCalled();
         });
@@ -150,8 +170,8 @@ describe('DaemonClient', () => {
             const { spawn } = await import('child_process');
             expect(spawn).toHaveBeenCalledTimes(1);
 
-            // Startup handshake (auth/list) + both RPC requests = 3 total
-            expect(mockConnection.sendRequest).toHaveBeenCalledTimes(3);
+            // Both RPC requests; the startup handshake (daemon/hello) goes through wireConnection
+            expect(mockConnection.sendRequest).toHaveBeenCalledTimes(2);
         });
 
         it('should not restart if already connected', async () => {
@@ -841,8 +861,7 @@ describe('DaemonClient', () => {
             expect(mockConnection.onNotification).not.toHaveBeenCalled();
 
             // Now connect — handler should be flushed
-            // Two mocks: one for the startup handshake, one for authList RPC
-            mockConnection.sendRequest.mockResolvedValueOnce({ profiles: [] });
+            // The startup handshake is answered by wireConnection; this is the authList RPC
             mockConnection.sendRequest.mockResolvedValueOnce({ profiles: [] });
             await unconnectedClient.authList();
 
@@ -987,6 +1006,42 @@ describe('DaemonClient', () => {
                 'environmentVariables/syncDeploymentSettings',
                 { solutionId: 'MySolution', filePath: '/test/file.json' },
             );
+        });
+    });
+
+    // GH #2142: the daemon requires a name or an id for an assembly or package upload.
+    describe('pluginsRegisterAssembly and pluginsRegisterPackage', () => {
+        const ID = '0f8fad5b-d9cb-469f-a165-70867728950e';
+
+        it('sends the selected assembly id with the content, and no name', async () => {
+            mockConnection.sendRequest.mockResolvedValueOnce({ id: ID });
+
+            const result = await client.pluginsRegisterAssembly({ id: ID }, 'TVqQ', undefined, 'https://a.crm.dynamics.com', 'dev');
+
+            expect(mockConnection.sendRequest).toHaveBeenCalledWith('plugins/registerAssembly', {
+                id: ID, content: 'TVqQ', environmentUrl: 'https://a.crm.dynamics.com', profileName: 'dev',
+            });
+            expect(result).toEqual({ id: ID });
+        });
+
+        it('sends the selected package id with the content and solution, and no name', async () => {
+            mockConnection.sendRequest.mockResolvedValueOnce({ id: ID });
+
+            await client.pluginsRegisterPackage({ id: ID }, 'UEsD', 'MySolution');
+
+            expect(mockConnection.sendRequest).toHaveBeenCalledWith('plugins/registerPackage', {
+                id: ID, content: 'UEsD', solutionName: 'MySolution',
+            });
+        });
+
+        it('sends a name, and no id, when the target is a name', async () => {
+            mockConnection.sendRequest.mockResolvedValueOnce({ id: ID });
+
+            await client.pluginsRegisterAssembly({ name: 'Contoso.Plugins' }, 'TVqQ');
+
+            expect(mockConnection.sendRequest).toHaveBeenCalledWith('plugins/registerAssembly', {
+                name: 'Contoso.Plugins', content: 'TVqQ',
+            });
         });
     });
 });

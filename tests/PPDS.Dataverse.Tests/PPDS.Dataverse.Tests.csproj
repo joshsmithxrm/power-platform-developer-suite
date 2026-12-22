@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFrameworks>net8.0;net9.0;net10.0</TargetFrameworks>
+    <TargetFrameworks>$(TestTargetFrameworks)</TargetFrameworks>
     <RootNamespace>PPDS.Dataverse.Tests</RootNamespace>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -30,6 +30,11 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\PPDS.Dataverse\PPDS.Dataverse.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- In-process Dataverse stand-in behind the real bulk executor (#1946). -->
+    <Compile Include="..\Shared\FakeBulkDataverse.cs" Link="Shared\FakeBulkDataverse.cs" />
   </ItemGroup>
 
 </Project>

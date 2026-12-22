@@ -2,6 +2,7 @@ using System.CommandLine;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.Forms;
 
@@ -24,11 +25,11 @@ public static class RepairBindingsCommand
             Required = true
         };
 
-        var formOption = new Option<string>("--form")
+        var formOption = RecordIdValues.IdOrName(new Option<string>("--form")
         {
             Description = "Name or ID of the Main form",
             Required = true
-        };
+        });
 
         var dryRunOption = new Option<bool>("--dry-run")
         {
@@ -226,7 +227,10 @@ public static class RepairBindingsCommand
             BindingRepairReasons.RelatedOrUnboundControl =>
                 $"Left unchanged: {control} is bound to '{item.Binding}' but has a relationship or isunbound, so its binding is not treated as a column of '{entity}'.",
             BindingRepairReasons.BindingNotPlainText =>
-                $"Left unchanged: {control} is bound to '{item.Binding}', but the stored text spells it with character references; edit it with 'forms get --raw' and 'forms set-xml'.",
+                $"Left unchanged: {control} is bound to '{item.Binding}', but the stored text spells it with character references. To edit it by hand, export the draft with " +
+                "'forms get --unpublished --raw', keep that file and edit a copy: the published version lacks edits that are not published yet. " +
+                "'forms set-xml' replaces the whole draft, so export again from the same environment, table and form just before writing " +
+                "and bring in anything that changed. An edit someone saves after that can still be lost.",
             BindingRepairReasons.CustomControlParameterCaseDiffers =>
                 $"Left unchanged: a custom-control datafieldname parameter for {control} is '{item.Binding}', {differs}.{owner}",
             BindingRepairReasons.EventAttributeCaseDiffers =>

@@ -15,6 +15,7 @@ namespace PPDS.Migration.Progress
         ///   <item><c>COLUMN_SKIPPED</c> - Column in source but not in target</item>
         ///   <item><c>SCHEMA_MISMATCH</c> - Non-fatal schema differences</item>
         ///   <item><c>USER_MAPPING_FALLBACK</c> - User reference fell back to current user</item>
+        ///   <item><c>TEAM_REFERENCE_NOT_IMPORTED</c> - Records reference a team the import does not write</item>
         ///   <item><c>PLUGIN_REENABLE_FAILED</c> - Failed to re-enable plugin steps</item>
         /// </list>
         /// </remarks>
@@ -42,6 +43,15 @@ namespace PPDS.Migration.Progress
     /// </summary>
     public static class ImportWarningCodes
     {
+        /// <summary>Later writes withheld for unconfirmed rows.</summary>
+        public const string LaterPhasesSkipped = "LATER_PHASES_SKIPPED";
+
+        /// <summary>The source of an association was filtered or its table was skipped.</summary>
+        public const string SourceSkipped = "LINK_SOURCE_SKIPPED";
+
+        /// <summary>A requested association had an unresolved endpoint.</summary>
+        public const string ReferencesNotSent = "REFERENCES_NOT_SENT";
+
         /// <summary>Entity does not support bulk operations, fell back to individual operations.</summary>
         public const string BulkNotSupported = "BULK_NOT_SUPPORTED";
 
@@ -54,6 +64,12 @@ namespace PPDS.Migration.Progress
         /// <summary>User reference fell back to current user.</summary>
         public const string UserMappingFallback = "USER_MAPPING_FALLBACK";
 
+        /// <summary>
+        /// Records reference a team that the import does not write; the team reference was sent with the
+        /// source team id. One warning per entity, with the record count and the team names, no ids.
+        /// </summary>
+        public const string TeamReferenceNotImported = "TEAM_REFERENCE_NOT_IMPORTED";
+
         /// <summary>Failed to re-enable plugin steps after import.</summary>
         public const string PluginReenableFailed = "PLUGIN_REENABLE_FAILED";
 
@@ -62,5 +78,19 @@ namespace PPDS.Migration.Progress
         /// Emitted by RelationshipProcessor when cross-environment role lookup by ID fails.
         /// </summary>
         public const string RoleMappingSkipped = "ROLE_MAPPING_SKIPPED";
+
+        /// <summary>
+        /// A deferred lookup was left unset, either because it could not be resolved and
+        /// <see cref="Import.ImportOptions.SkipUnresolvedLookups"/> is true, or, whatever that option,
+        /// because the outcome of the record's entity-phase write could not be matched to its records,
+        /// so it is not known whether the record was written. One warning per lookup.
+        /// </summary>
+        public const string UnresolvedLookupSkipped = "UNRESOLVED_LOOKUP_SKIPPED";
+
+        /// <summary>
+        /// <see cref="Import.ImportOptions.ResolveExternalLookups"/> was set, but the importer does not resolve
+        /// lookups through the target, so it had no effect. One warning per import.
+        /// </summary>
+        public const string ResolveExternalLookupsNotSupported = "RESOLVE_EXTERNAL_LOOKUPS_NOT_SUPPORTED";
     }
 }

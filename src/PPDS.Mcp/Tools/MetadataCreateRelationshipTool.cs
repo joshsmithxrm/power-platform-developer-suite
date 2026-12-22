@@ -33,6 +33,7 @@ public sealed class MetadataCreateRelationshipTool : McpToolBase
     /// <param name="lookupDisplayName">The display name of the lookup column (required for oneToMany).</param>
     /// <param name="relationshipType">The type of relationship: 'oneToMany' or 'manyToMany'.</param>
     /// <param name="dryRun">If true, validates the request without persisting changes.</param>
+    /// <param name="confirmEnvironment">URL of the session's environment, acknowledging a protected target (#1720).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Result containing the schema name and metadata ID of the created relationship.</returns>
     [McpServerTool(Name = "ppds_metadata_create_relationship")]
@@ -46,12 +47,13 @@ public sealed class MetadataCreateRelationshipTool : McpToolBase
         [Description("Schema name of the lookup column on the referencing entity (required for oneToMany, ignored for manyToMany).")] string? lookupSchemaName = null,
         [Description("Display name of the lookup column (required for oneToMany, ignored for manyToMany).")] string? lookupDisplayName = null,
         [Description("If true, validates without persisting changes.")] bool dryRun = false,
+        [Description(ConfirmEnvironmentDescription)] string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         try
         {
             if (Context.IsReadOnly)
-                throw new InvalidOperationException("Cannot modify metadata: this MCP session is read-only.");
+                throw ReadOnlyRefusal("Cannot modify metadata: this MCP session is read-only.");
 
             await using var serviceProvider = await CreateScopeAsync(cancellationToken,
                 (nameof(solution), solution),
@@ -59,6 +61,8 @@ public sealed class MetadataCreateRelationshipTool : McpToolBase
                 (nameof(referencingEntity), referencingEntity),
                 (nameof(schemaName), schemaName),
                 (nameof(relationshipType), relationshipType)).ConfigureAwait(false);
+
+            await ConfirmEnvironmentAsync(serviceProvider, "ppds_metadata_create_relationship", confirmEnvironment, dryRun, cancellationToken).ConfigureAwait(false);
 
             var service = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
@@ -104,7 +108,13 @@ public sealed class MetadataCreateRelationshipTool : McpToolBase
             {
                 SchemaName = result.SchemaName,
                 MetadataId = result.MetadataId == Guid.Empty ? null : result.MetadataId.ToString(),
-                WasDryRun = result.WasDryRun
+                WasDryRun = result.WasDryRun,
+                CascadeSettings = result.CascadeSettings?.Select(s => new MetadataCascadeSettingValue
+                {
+                    Setting = s.Setting,
+                    After = s.After,
+                    Requested = s.Requested
+                }).ToList()
             };
         }
         catch (PpdsException ex)
@@ -137,4 +147,27 @@ public sealed class MetadataCreateRelationshipResult
     /// <summary>Whether the operation was a dry run.</summary>
     [JsonPropertyName("wasDryRun")]
     public bool WasDryRun { get; set; }
+
+    /// <summary>The six cascade settings as stored, or as a dry run would send them. Absent for manyToMany.</summary>
+    [JsonPropertyName("cascadeSettings")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<MetadataCascadeSettingValue>? CascadeSettings { get; set; }
+}
+
+/// <summary>
+/// One cascade setting of a created relationship, with the names a relationship update uses.
+/// </summary>
+public sealed class MetadataCascadeSettingValue
+{
+    /// <summary>The setting: Assign, Delete, Merge, Reparent, Share or Unshare.</summary>
+    [JsonPropertyName("setting")]
+    public string Setting { get; set; } = "";
+
+    /// <summary>The value stored or, in a dry run, the value that would be sent.</summary>
+    [JsonPropertyName("after")]
+    public string After { get; set; } = "";
+
+    /// <summary>Whether the caller gave this setting.</summary>
+    [JsonPropertyName("requested")]
+    public bool Requested { get; set; }
 }

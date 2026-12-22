@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Plugins.Registration;
 
@@ -65,20 +66,24 @@ public static class UpdateCommand
         return command;
     }
 
-    private static async Task<int> ExecuteAssemblyUpdateAsync(
+    internal static async Task<int> ExecuteAssemblyUpdateAsync(
         string name,
         FileInfo path,
         string? profile,
         string? environment,
         string? solution,
         GlobalOptionValues globalOptions,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<CancellationToken, Task<ServiceProvider>>? serviceProviderFactory = null,
+        IOutputWriter? outputWriter = null)
     {
-        var writer = ServiceFactory.CreateOutputWriter(globalOptions);
+        var writer = outputWriter ?? ServiceFactory.CreateOutputWriter(globalOptions);
 
         try
         {
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
+            await using var serviceProvider = serviceProviderFactory is not null
+                ? await serviceProviderFactory(cancellationToken)
+                : await ProfileServiceFactory.CreateFromProfilesAsync(
                 profile,
                 environment,
                 globalOptions.Verbose,
@@ -144,10 +149,10 @@ public static class UpdateCommand
 
     private static Command CreatePackageSubcommand()
     {
-        var nameArgument = new Argument<string>("name")
+        var nameArgument = RecordIdValues.IdOrName(new Argument<string>("name")
         {
             Description = "Package name or unique name"
-        };
+        });
         var pathArgument = new Argument<FileInfo>("path")
         {
             Description = "Path to the .nupkg file"
@@ -211,12 +216,7 @@ public static class UpdateCommand
 
             // Resolve the explicit selector once and retain its exact GUID through upload.
             var content = await File.ReadAllBytesAsync(path.FullName, cancellationToken);
-            var resolution = await registrationService.ResolvePackageAsync(content, solution, name,
-                cancellationToken, null);
-            var packageId = await registrationService.UpsertResolvedPackageAsync(resolution, content,
-                cancellationToken, null);
-            cancellationToken.ThrowIfCancellationRequested();
-            await registrationService.VerifyUploadedPackageAsync(resolution, packageId, cancellationToken, null);
+            var packageId = await registrationService.UpdatePackageAsync(name, content, solution, cancellationToken);
 
             var result = new UpdateResult
             {
@@ -266,10 +266,10 @@ public static class UpdateCommand
 
     private static Command CreateStepSubcommand()
     {
-        var nameOrIdArgument = new Argument<string>("name-or-id")
+        var nameOrIdArgument = RecordIdValues.IdOrName(new Argument<string>("name-or-id")
         {
             Description = "Step name or GUID"
-        };
+        });
 
         var modeOption = new Option<string?>("--mode")
         {
@@ -488,10 +488,10 @@ public static class UpdateCommand
 
     private static Command CreateImageSubcommand()
     {
-        var nameOrIdArgument = new Argument<string>("name-or-id")
+        var nameOrIdArgument = RecordIdValues.IdOrName(new Argument<string>("name-or-id")
         {
             Description = "Image name or GUID"
-        };
+        });
 
         var attributesOption = new Option<string?>("--attributes")
         {
@@ -531,20 +531,24 @@ public static class UpdateCommand
         return command;
     }
 
-    private static async Task<int> ExecuteImageUpdateAsync(
+    internal static async Task<int> ExecuteImageUpdateAsync(
         string nameOrId,
         string? attributes,
         string? newName,
         string? profile,
         string? environment,
         GlobalOptionValues globalOptions,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<CancellationToken, Task<ServiceProvider>>? serviceProviderFactory = null,
+        IOutputWriter? outputWriter = null)
     {
-        var writer = ServiceFactory.CreateOutputWriter(globalOptions);
+        var writer = outputWriter ?? ServiceFactory.CreateOutputWriter(globalOptions);
 
         try
         {
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
+            await using var serviceProvider = serviceProviderFactory is not null
+                ? await serviceProviderFactory(cancellationToken)
+                : await ProfileServiceFactory.CreateFromProfilesAsync(
                 profile,
                 environment,
                 globalOptions.Verbose,

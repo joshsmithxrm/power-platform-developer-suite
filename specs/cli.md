@@ -9,7 +9,7 @@
 
 ## Overview
 
-The PPDS CLI provides a command-line interface for Power Platform development operations. Built on System.CommandLine, it offers 18 command groups for managing authentication, querying Dataverse, deploying plugins, and automating DevOps workflows. All commands delegate to Application Services for business logic, ensuring consistency with TUI and RPC interfaces.
+The PPDS CLI provides a command-line interface for Power Platform development operations. Built on System.CommandLine, it offers 18 command groups for managing authentication, querying Dataverse, deploying plugins, and automating DevOps workflows. All commands delegate to Application Services for business logic, ensuring consistency with the RPC interface.
 
 ### Goals
 
@@ -20,7 +20,6 @@ The PPDS CLI provides a command-line interface for Power Platform development op
 ### Non-Goals
 
 - Individual command documentation (self-documenting via `--help`)
-- TUI implementation details (covered in [tui.md](./tui.md))
 - Application Services internals (covered in [architecture.md](./architecture.md))
 
 ---
@@ -58,7 +57,7 @@ The PPDS CLI provides a command-line interface for Power Platform development op
 
 | Component | Responsibility |
 |-----------|----------------|
-| `Program.cs` | Entry point, command registration, TUI dispatch |
+| `Program.cs` | Entry point, command registration, default help |
 | Command Groups | Static factories creating related commands |
 | `GlobalOptions` | Shared options (verbosity, output format, correlation ID) |
 | `IOutputWriter` | Output formatting (text vs JSON) |
@@ -82,12 +81,13 @@ The PPDS CLI provides a command-line interface for Power Platform development op
 3. Commands return structured exit codes for automation
 4. Long operations must accept `CancellationToken` for Ctrl+C handling
 5. Commands must validate inputs before connecting to Dataverse
+6. The text table of `query sql`, `query fetch` and `query history execute` prints an id (a value that is a GUID) whole and shortens long values in other columns. A result with a single column prints every value whole. A long value does not widen the header, the separator or other rows. An id longer than 68 characters (the longest standard GUID text) is printed exactly as it is and makes only its own row wider. The layout does not depend on the terminal width, so a table can be wider than the terminal
 
 ### Entry Point
 
 The CLI entry point ([`Program.cs:39-95`](../src/PPDS.Cli/Program.cs#L39-L95)) handles three modes:
 
-1. **TUI Mode**: No arguments → launches Terminal.Gui interface
+1. **Help**: No arguments show root command help
 2. **Help Mode**: `--help`, `-h`, `--version` → skips version header
 3. **CLI Mode**: Arguments present → executes command with version header
 
@@ -341,7 +341,9 @@ Standard exit codes ([`ExitCodes.cs:6-46`](../src/PPDS.Cli/Infrastructure/Errors
 | 9 | `Forbidden` | Managed component protection |
 | 10 | `PreconditionFailed` | State prevents operation |
 | 11 | `ConfirmationRequired` | Interactive confirmation needed but stdin is redirected; use `--force` |
-| 12 | `Incomplete` | The check could not be completed; the result is unknown (neither match nor drift). Used by `plugins diff` (0 match, 1 drift, 12 incomplete), version 2.0 `plugins deploy` post-deploy verification, and schema-delete dependency checks, both for `--dry-run` and for a real delete that is refused (blocked is 10) |
+| 12 | `Incomplete` | `data import` and `data copy` require verification of unconfirmed writes before retry. For other commands, the check could not be completed; the result is unknown (neither match nor drift). Used by `plugins diff` (0 match, 1 drift, 12 incomplete), version 2.0 `plugins deploy` post-deploy verification, and schema-delete dependency checks, both for `--dry-run` and for a real delete that is refused (blocked is 10) |
+
+For `data import` and `data copy`, an optional unresolved lookup can be omitted with `--skip-unresolved-lookups`. User mapping takes priority for immediate lookups. A confirmed write supplies the mapped ID. If this import tried to write the referenced row and could not confirm it, the lookup is unresolved. Otherwise the importer sends the source ID, including for filtered rows, skipped tables and rows still being processed. Deferred lookups require a confirmed write for both rows. With stop-on-error, a row rejected for an immediate lookup stops the import before any row of its table is sent. A rejection for a deferred lookup stops it after the primary writes and before any deferred update. The importer counts and lists every withheld link. A skipped source table or filtered source row is an expected skip. An unconfirmed source write or unresolved target makes the import unsuccessful. For a role it did not try to write, the importer checks the target by role ID.
 
 ### Exception Mapping
 
@@ -586,7 +588,6 @@ public async Task ExitCode_IsAuthError_WhenProfileNotFound()
 - [architecture.md](./architecture.md) - Application Services that commands delegate to
 - [authentication.md](./authentication.md) - Profile management commands use these
 - [connection-pooling.md](./connection-pooling.md) - How commands connect to Dataverse
-- [tui.md](./tui.md) - TUI launched when no arguments provided
 - [mcp.md](./mcp.md) - MCP server shares Application Services with CLI
 
 ---

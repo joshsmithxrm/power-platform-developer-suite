@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.Forms;
 
@@ -25,11 +26,11 @@ public static class SetXmlCommand
             Required = true
         };
 
-        var formOption = new Option<string>("--form")
+        var formOption = RecordIdValues.IdOrName(new Option<string>("--form")
         {
             Description = "Name or ID of the form",
             Required = true
-        };
+        });
 
         var xmlOption = new Option<string>("--xml")
         {
@@ -52,7 +53,7 @@ public static class SetXmlCommand
         };
 
         var command = new Command("set-xml",
-            "Write raw form XML to a Dataverse systemform record. " +
+            "Write raw form XML to a Dataverse systemform record. Replacing the current document overwrites changes others saved since you exported your copy. " +
             "Schema validation is applied before writing. " +
             "GUID format is defined by the schema. Instance id and labelid GUIDs must be unique; " +
             "customControl type IDs under controlDescriptions may repeat.")

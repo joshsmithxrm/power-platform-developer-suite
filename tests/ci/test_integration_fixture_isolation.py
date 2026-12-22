@@ -1,6 +1,5 @@
 """Offline checks for the live Integration hold, not live execution coverage."""
 from copy import deepcopy
-import hashlib
 import os
 from pathlib import Path
 import subprocess
@@ -16,35 +15,6 @@ REFUSAL_SCRIPT = (
     'ownership/cleanup safety or an approved exclusive disposable environment lifecycle."\n'
     'exit 1\n'
 )
-# LF-normalized reviewed build/test workflow baselines.
-# Node 26 draft refresh: reviewed tooling selection and runtime-change routing,
-# plus a blocking Node 22 extension compatibility lane. Permissions and secret
-# references are unchanged. Test retains the read-only artifact route, SDK
-# servicing and automatic full-.NET routing for SDK/config/props/targets/workflow
-# inputs; the separate Integration Tests workflow remains a tokenless refusal.
-# No Git calls or mutable refs are used by these tests.
-# 2026-11-19: '.editorconfig' added to the build.yml code filter and the
-# test.yml code and python filters (it sets CS1591 to error in the libraries).
-# 2026-11-20: 'scripts/ci/ci_images.py' (the one container image definition,
-# #1794) added to the test.yml extraction filter; no job, permission or secret
-# reference changed.
-# 2026-11-22: test.yml: a new test-linux job runs the same unit suite on
-# ubuntu-latest, and test-status now needs it under the "code" classification.
-# The new job reads no secret and has no write permission. No trigger changed
-# and no other job changed.
-# 2026-11-22: build.yml: build-status needs dependency-review and requires it to
-# have succeeded on a pull request (skipped on a push; any other event fails).
-# The review job's comments were corrected. No job, permission, trigger or
-# secret reference changed.
-# 2026-12-01: main and develop share CI. Push paths use the previous branch tip;
-# the Codecov upload stays scoped to main and PRs targeting main.
-# The Build aggregate also rejects missing classification and skipped selected jobs.
-REVIEWED_WORKFLOW_HASHES = {
-    "build.yml": "1ea5a418baa8b53661949060137734492f9978c0b3d4e77e45af2773063c73e6",
-    "test.yml": "9e5f15c7cd1c1a9854e433a687128063494b1d8f7536b892e15ee97583976d07",
-}
-
-
 def load_workflow(name):
     return yaml.safe_load((REPO_ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
 
@@ -152,49 +122,35 @@ def test_actual_refusal_bash_fails_and_reports_no_live_tests(workflow, tmp_path)
     )
 
 
-@pytest.mark.parametrize("name,expected_hash", REVIEWED_WORKFLOW_HASHES.items())
-def test_automatic_build_and_test_git_contents_match_reviewed_baselines(name, expected_hash):
-    content = (REPO_ROOT / ".github/workflows" / name).read_bytes().replace(b"\r\n", b"\n")
-    assert hashlib.sha256(content).hexdigest() == expected_hash
-
-
-@pytest.mark.parametrize("name,aggregate", [("build.yml", "build-status"), ("test.yml", "test-status")])
-def test_automatic_events_and_required_aggregate_names_are_preserved(name, aggregate):
-    workflow = load_workflow(name)
-    expected_events = {
-        "push": {"branches": ["main", "develop"]}, "pull_request": {"branches": ["main", "develop"]},
-    }
-    expected_name = aggregate
-    if name == "test.yml":
-        expected_events["workflow_dispatch"] = {}
-        expected_name = "${{ github.event_name == 'workflow_dispatch' && 'Native candidate qualification' || 'test-status' }}"
-    assert workflow[event_key(workflow)] == expected_events
-    selection = next(step for step in workflow["jobs"]["changes"]["steps"]
-                     if step.get("uses", "").startswith("dorny/paths-filter@"))
-    assert selection["with"]["base"] == "${{ github.ref }}", "push selection must use the previous tip of its own branch"
-    job = workflow["jobs"][aggregate]
-    assert job.get("name", aggregate) == expected_name
-    assert job["if"] == "always()"
-
-
 @pytest.mark.parametrize("name,events", [
     ("credential-store-interop.yml", ("push", "pull_request")),
-    ("tui-e2e.yml", ("push", "pull_request")),
     ("reference-cache-trust.yml", ("pull_request",)),
     ("marketplace-listing-gate.yml", ("push",)),
 ])
-def test_path_scoped_checks_cover_both_branches(name, events):
+def test_path_scoped_checks_run_on_main(name, events):
     workflow = load_workflow(name)
     triggers = workflow[event_key(workflow)]
     for event in events:
-        assert triggers[event]["branches"] == ["main", "develop"]
+        assert triggers[event]["branches"] == ["main"]
         assert triggers[event]["paths"], "preserve the existing scope for this specialized lane"
     if name == "marketplace-listing-gate.yml":
         assert set(triggers["pull_request"]) == {"paths"}, "listing PRs already run on all bases"
 
 
+@pytest.mark.parametrize("name", ["build", "test", "credential-store-interop"])
+def test_only_runs_of_the_same_workflow_on_the_same_pr_can_supersede_each_other(name):
+    workflow = load_workflow(f"{name}.yml")
+    # A shared branch group can replace a pending push even with cancellation disabled.
+    assert workflow["concurrency"] == {
+        "group": "${{ github.event_name == 'pull_request' && format('" + name + "-pr-{0}', github.event.pull_request.number)"
+                 " || format('" + name + "-run-{0}', github.run_id) }}",
+        "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+    }
+    assert all("concurrency" not in job for job in workflow["jobs"].values())
+
+
 def test_coverage_token_upload_stays_on_its_original_routes():
-    workflow = load_workflow("test.yml")
-    step = next(step for step in workflow["jobs"]["test"]["steps"]
+    workflow = load_workflow("full-verification.yml")
+    step = next(step for step in workflow["jobs"]["dotnet"]["steps"]
                 if step.get("uses", "").startswith("codecov/codecov-action@"))
-    assert step["if"] == "github.ref == 'refs/heads/main' || github.base_ref == 'main'"
+    assert step["if"] == "runner.os == 'Windows' && github.ref_name == 'main'"

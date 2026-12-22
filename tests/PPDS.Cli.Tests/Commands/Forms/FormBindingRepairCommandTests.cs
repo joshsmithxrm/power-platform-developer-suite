@@ -241,26 +241,40 @@ public sealed class FormBindingRepairCommandTests
         Assert.Contains("table", command.Options.Single(o => o.Name == "--publish").Description);
     }
 
+    // #2194: an export without --unpublished lacks pending edits, and set-xml would then discard them.
+    [Fact]
+    [Trait("AC", "AC-74")]
+    public async Task Text_ManualEditAdvice_KeepsUnpublishedEdits()
+    {
+        var raw = ContributorFormFixture.Build("base").Replace("datafieldname=\"name\"", "datafieldname=\"&#78;ame\"");
+
+        var (h, exit, _, stderr) = await Run(ct => new ContributorFormHarness(readBackById: true, token: ct, rawXml: raw), []);
+
+        Assert.True(exit == ExitCodes.Success, stderr);
+        Assert.Contains("spells it with character references", stderr);
+        Assert.Contains("'forms get --unpublished --raw', keep that file and edit a copy", stderr);
+        Assert.Contains("'forms set-xml' replaces the whole draft, so export again from the same environment, table and form just before writing", stderr);
+        Assert.Contains("can still be lost", stderr);
+        Assert.DoesNotContain("forms get --raw", stderr);
+        Assert.Empty(h!.Writes);
+    }
+
     [Fact]
     [Trait("AC", "AC-79")]
-    public async Task CaseVariantWarning_FromAddFieldAndLegacyReorder_PointsToRepairBindings()
+    public async Task CaseVariantWarning_FromAddField_PointsToRepairBindings()
     {
         static void CaseVariant(XDocument doc) =>
             doc.Descendants("control").First(c => (string?)c.Attribute("datafieldname") == "name").SetAttributeValue("datafieldname", "Name");
 
         var addField = AddFieldCommand.Create((_, _, _, ct) => Task.FromResult(new ContributorFormHarness(ct, transform: CaseVariant).CreateTextProvider()));
-        var reorder = ReorderFieldsCommand.Create((_, _, _, ct) => Task.FromResult(new ContributorFormHarness(ct, transform: CaseVariant).CreateTextProvider()));
-        foreach (var (command, args) in new[] { (addField, new[] { "--field", "name" }), (reorder, new[] { "--fields", "name" }) })
-        {
-            var (exit, stdout, stderr) = await Invoke(command,
-                ["--entity", "account", "--form", "Fixture", "--section", "General", .. args, "--confirm-env", Target]);
-            Assert.True(exit == ExitCodes.Success, stderr);
-            Assert.Equal(string.Empty, stdout);
-            Assert.Contains("bound to 'Name'", stderr);
-            Assert.Contains("'ppds forms repair-bindings' rewrites the control bindings in this form's layout that differ from their column's logical name only by case", stderr);
-            Assert.Contains("--dry-run", stderr);
-            Assert.DoesNotContain("forms get --raw", stderr);
-        }
+        var (exit, stdout, stderr) = await Invoke(addField,
+            ["--entity", "account", "--form", "Fixture", "--section", "General", "--field", "name", "--confirm-env", Target]);
+        Assert.True(exit == ExitCodes.Success, stderr);
+        Assert.Equal(string.Empty, stdout);
+        Assert.Contains("bound to 'Name'", stderr);
+        Assert.Contains("'ppds forms repair-bindings' rewrites the control bindings in this form's layout that differ from their column's logical name only by case", stderr);
+        Assert.Contains("--dry-run", stderr);
+        Assert.DoesNotContain("forms get --raw", stderr);
     }
 
     [Fact]

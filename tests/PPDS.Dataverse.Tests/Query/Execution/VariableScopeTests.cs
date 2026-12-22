@@ -4,7 +4,7 @@ using Xunit;
 
 namespace PPDS.Dataverse.Tests.Query.Execution;
 
-[Trait("Category", "TuiUnit")]
+[Trait("Category", "Unit")]
 public class VariableScopeTests
 {
     [Fact]

@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services;
 
@@ -15,10 +16,10 @@ public static class UpdateCommand
 {
     public static Command Create()
     {
-        var nameOrIdArgument = new Argument<string>("name-or-id")
+        var nameOrIdArgument = RecordIdValues.IdOrName(new Argument<string>("name-or-id")
         {
             Description = "Service endpoint name or GUID"
-        };
+        });
 
         var nameOption = new Option<string?>("--name")
         {
@@ -37,7 +38,7 @@ public static class UpdateCommand
 
         var authTypeOption = new Option<string?>("--auth-type")
         {
-            Description = "New authentication type"
+            Description = "New authentication type. Webhooks: WebhookKey, HttpHeader or HttpQueryString. Service Bus: SASKey or SASToken"
         };
 
         var authValueOption = new Option<string?>("--auth-value")
@@ -77,7 +78,7 @@ public static class UpdateCommand
         return command;
     }
 
-    private static async Task<int> ExecuteAsync(
+    internal static async Task<int> ExecuteAsync(
         string nameOrId,
         string? name,
         string? description,
@@ -87,9 +88,11 @@ public static class UpdateCommand
         string? profile,
         string? environment,
         GlobalOptionValues globalOptions,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<CancellationToken, Task<ServiceProvider>>? serviceProviderFactory = null,
+        IOutputWriter? outputWriter = null)
     {
-        var writer = ServiceFactory.CreateOutputWriter(globalOptions);
+        var writer = outputWriter ?? ServiceFactory.CreateOutputWriter(globalOptions);
 
         // Check that at least one change was specified
         if (name == null && description == null && url == null && authType == null && authValue == null)
@@ -103,7 +106,9 @@ public static class UpdateCommand
 
         try
         {
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
+            await using var serviceProvider = serviceProviderFactory is not null
+                ? await serviceProviderFactory(cancellationToken)
+                : await ProfileServiceFactory.CreateFromProfilesAsync(
                 profile,
                 environment,
                 globalOptions.Verbose,

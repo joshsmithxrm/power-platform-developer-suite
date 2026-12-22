@@ -30,7 +30,7 @@ The connection pooling system manages Dataverse client lifecycle with intelligen
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
 │                         Application Layer                                 │
-│                  (CLI, TUI, RPC, MCP, Migration)                         │
+│                  (CLI, RPC, MCP, Migration)                         │
 └────────────────────────────────┬─────────────────────────────────────────┘
                                  │
                                  ▼
@@ -458,6 +458,7 @@ public class MyConnectionSource : IConnectionSource
 | ID | Contract | Test | Status |
 |---|---|---|---|
 | AC-DAEMON-AUTH-01 | The original three-argument daemon pool constructor retains its binary signature, optional defaults and normal DI behavior. It supplies no interactive-auth policy. An explicitly supplied four-argument callback is forwarded unchanged to `ProfileConnectionSource`; it controls InteractiveBrowser fallback after silent authentication fails, not other providers such as DeviceCode. | `DaemonConnectionPoolManagerTests.OriginalConstructor_PreservesNoInteractivePolicy`, `ExplicitInteractivePolicy_IsForwardedToConnectionSource`, `ServiceProvider_StillResolvesDefaultConstructorWithoutInteractivePolicy` (construction-only tests; no claim of live authentication). | ✅ |
+| AC-DAEMON-IDENTITY-01 | Pool selection uses the normalized environment URL and each member’s authentication identity and exact certificate references. Names and indexes select profiles. The daemon checks a name-selected snapshot against the current store and requires one match. Recording a previously absent HomeAccountId with the profile’s own ObjectId followed by a dot preserves the pool, its waiters and the earlier snapshot. Any other authentication or certificate change, including profile replacement or clearing a recorded ID, retires pools containing the old identity and rejects stale selections. Daemon delete and rename invalidate affected pools, and explicit profile invalidation accepts a name or index. | `RecordingAccount_KeepsWaitingRequestsOnOneBuild`, `RecordingAccount_AcceptsEarlierSnapshot_UntilIdentityChanges`, `MultiProfilePool_RequiresEvidenceForEachRecordedAccount` and `DaemonPoolProfileIdentityTests` | ✅ |
 
 The optional callback lets a validation host reject an interactive login without changing the daemon's default authentication behavior. It does not suppress silent token acquisition or replace environment/profile identity checks.
 

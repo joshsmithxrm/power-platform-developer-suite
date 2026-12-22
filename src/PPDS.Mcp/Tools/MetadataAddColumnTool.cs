@@ -37,6 +37,7 @@ public sealed class MetadataAddColumnTool : McpToolBase
     /// <param name="precision">Precision for Decimal, Double, and Money columns.</param>
     /// <param name="format">Format for String, Integer, or DateTime columns.</param>
     /// <param name="dryRun">If true, validates the request without persisting changes.</param>
+    /// <param name="confirmEnvironment">URL of the session's environment, acknowledging a protected target (#1720).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Result containing the logical name and metadata ID of the created column.</returns>
     [McpServerTool(Name = "ppds_metadata_add_column")]
@@ -54,12 +55,13 @@ public sealed class MetadataAddColumnTool : McpToolBase
         [Description("Precision for Decimal, Double, and Money columns (optional).")] int? precision = null,
         [Description("Format for String, Integer, or DateTime columns (optional).")] string? format = null,
         [Description("If true, validates without persisting changes.")] bool dryRun = false,
+        [Description(ConfirmEnvironmentDescription)] string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         try
         {
             if (Context.IsReadOnly)
-                throw new InvalidOperationException("Cannot modify metadata: this MCP session is read-only.");
+                throw ReadOnlyRefusal("Cannot modify metadata: this MCP session is read-only.");
 
             await using var serviceProvider = await CreateScopeAsync(cancellationToken,
                 (nameof(solution), solution),
@@ -74,6 +76,8 @@ public sealed class MetadataAddColumnTool : McpToolBase
                     $"Invalid column type '{type}'. Valid types: {string.Join(", ", Enum.GetNames<SchemaColumnType>())}",
                     nameof(type));
             }
+
+            await ConfirmEnvironmentAsync(serviceProvider, "ppds_metadata_add_column", confirmEnvironment, dryRun, cancellationToken).ConfigureAwait(false);
 
             var service = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 

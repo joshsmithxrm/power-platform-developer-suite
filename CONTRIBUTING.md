@@ -1,9 +1,14 @@
 # Contributing to PPDS
 
-Thank you for your interest in contributing to Power Platform Developer Suite.
-This guide covers setup, building and testing each surface, and what to expect
-when you open a pull request. The project rules that are easy to miss in the code
-are summarised in [AGENTS.md](AGENTS.md); read it whether or not you use an AI tool.
+PPDS provides a CLI, RPC daemon, MCP server, VS Code extension and .NET
+libraries for Microsoft Dataverse. You can build, test and submit a fix using
+your own tools without a Dataverse account. Start with the [project
+structure](#project-structure) or jump to [build and test](#build-and-test).
+
+**Report vulnerabilities privately** using [the security policy](SECURITY.md).
+If a change risks wrong results, data loss or a write to the wrong environment,
+stop the affected operation and alert a maintainer immediately. Keep credentials,
+private environment details and personal information out of reports and logs.
 
 ## Prerequisites
 
@@ -11,9 +16,8 @@ Install only what the surface you are changing needs:
 
 | You are changing | You need |
 |------------------|----------|
-| CLI, TUI, MCP server or a NuGet library | .NET SDK 10.0.115 or a later 10.0.1xx patch (selected by `global.json`), plus the .NET 8 and 9 runtimes to run the test commands below |
+| CLI, MCP server or a NuGet library | .NET SDK 10.0.115 or a later 10.0.1xx patch (selected by `global.json`), plus the .NET 8 and 9 runtimes to run the test commands below |
 | VS Code extension | The .NET SDK above, Node.js 26 (the version in `.nvmrc`) and VS Code |
-| TUI snapshot tests | The .NET SDK and Node.js |
 | Python scripts under `scripts/` or `tests/` | Python 3 with `pytest` and `pyyaml` |
 | PowerShell scripts under `scripts/` | PowerShell 7 |
 
@@ -37,12 +41,131 @@ cd power-platform-developer-suite
 
 Opening `ppds.code-workspace` in VS Code gives you solution navigation and the
 debug configurations below. You can also open the root folder for .NET-only work,
-or `src/PPDS.Extension/` for extension-only work. A dev container is defined in
-`.devcontainer/`.
+or `src/PPDS.Extension/` for extension-only work.
+
+For a dev container, install Docker and the Dev Container CLI, then run
+`./scripts/devcontainer.ps1 up` followed by `./scripts/devcontainer.ps1 shell`
+in PowerShell. The helper clones the default branch into a separate Docker
+volume on first use. Use the helper before opening the container directly.
+It can retry an empty volume after a failed clone. If the volume contains
+an incomplete checkout or a different origin, inspect and back up its
+contents before repairing it. The helper leaves those files in place.
+Subsequent `up` calls leave existing branches and worktrees alone. In
+another host terminal, run `./scripts/devcontainer.ps1 sync` to fetch
+the public PPDS origin from inside the container. Like the first clone,
+this needs network access. It leaves local branches, working files and
+stale tracking refs in place.
+
+Inside the volume, keep the clone URL above as `origin` and add your fork
+as a separate remote. Even `shell root` requires that exact origin and a
+tracked `PPDS.sln` in the main checkout. This does not constrain your
+host checkout.
+
+### Worktree dashboard
+
+The optional `dev` shortcut shows local Git status for checkouts under
+`.worktrees`. Use Tab to complete a checkout name or `dev status <name>`
+for details. Ahead and behind counts use each checkout’s local tracking ref
+for `origin/main` or, if absent, `origin/master`. A question mark means
+the comparison is unavailable. The dashboard no longer
+reads personal workflow files or reports pipeline and PR state. The
+`dev pr` shortcut and `scripts/workflow-state.py` have been retired.
+To inspect a pull request, run `gh pr view --web` in its worktree or use GitHub.
+Existing ignored `.workflow` files stay local and are left untouched.
+
+### Working with existing container changes
+
+Use the direct launcher in the updated checkout. A previously loaded
+`dev` function, a personal copy or an older checkout can still start an
+older launcher. If you use the optional shortcut, review and dot-source
+`./scripts/dev-profile.ps1` again from the updated checkout. It now uses
+the adjacent `dev.ps1` without searching personal folders. Container
+shortcuts require that same checkout.
+
+The helper no longer provides `send`, `push`, `rebase` or `reset`.
+The `dev push` and `dev reset` shortcuts are also retired. Your host
+checkout and the container volume are independent. Prefer editing in
+the checkout where you plan to commit.
+
+Inside the container, check `git worktree list`, `git status --ignored`
+and `git branch -vv`. For an ordinary contribution, start from the
+verified `origin/main` after syncing. For example, at the repository
+root, use `git worktree add --no-track -b <feature> .worktrees/<feature> origin/main`
+with a new, simple branch name. Substitute your own names for placeholders.
+
+The picker offers registered direct children of `.worktrees` whose Git
+pointers match in both directions. Use `./scripts/devcontainer.ps1 shell root`
+on the host to open the main checkout even if a linked checkout is stale.
+If a directory is missing from the picker, back it up before inspecting
+`git worktree list --porcelain` and the checkout's `.git` file. A copied
+folder may still share the original's index. Avoid staging, pruning or
+repairing it until you have verified the original checkout and registration.
+Create a new worktree and recover intended edits from your backup.
+
+To update an existing private feature branch, first save and back up
+your work, including ignored files. Confirm the checkout and intended
+base with `git branch --show-current` and `git log --oneline --left-right HEAD...origin/main`.
+Start with a clean worktree. Create a recovery ref with
+`git branch <unused-backup-name> HEAD`. If you choose to replay your own
+commits, use `git rebase --no-update-refs --no-autostash origin/main`
+on a Git version that supports those options. Stop on errors. For a
+conflict, inspect `git status` and use `git rebase --abort` to abandon
+an in-progress rebase. Avoid rewriting shared branches.
+
+To move a change between them, use a feature branch on a remote you trust.
+
+1. In the source checkout, check `git status`, stage the intended paths and
+   review `git diff --cached` before committing. Check that the branch history
+   contains only work you intend to share.
+2. Check `git remote get-url --push --all <remote>`. Stop unless there is
+   exactly one intended, trusted push destination.
+   Preview with `git push --dry-run <remote> HEAD:refs/heads/<new-branch>`.
+   If the destination and commits are correct and you have permission, repeat
+   without `--dry-run`. Use a new branch name. Stop on rejection.
+   Record the source commit ID with `git rev-parse HEAD`.
+3. In the other checkout, verify the remote, fetch that branch with
+   `git fetch <remote> <new-branch>` and inspect `git log HEAD..FETCH_HEAD`
+   and `git diff HEAD...FETCH_HEAD`. Check that `git rev-parse FETCH_HEAD`
+   matches the recorded source commit ID. Review that ID in a new directory with
+   `git worktree add -b <new-local-branch> <new-directory> <commit-id>`.
+   Keep the original branches and any local changes intact.
+
+Use your own authenticated remote only in a trusted checkout. If you do
+not have credentials in the container, keep work there local or use the
+host for new work. Never mount your host credential store for this purpose.
+
+Setup restores the solution without requiring a host Git identity or a
+personal account. Configure your Git identity before committing.
+
+The container uses the fixed `vscode` user (UID and GID 1000) for its named
+volumes, independent of the host UID. Workspace, NuGet cache and PPDS
+profile volumes persist across rebuilds.
+Use them only with trusted code. Existing containers retain their original
+mounts. If you see a legacy mount warning, do not enter that container.
+Use one container and one host checkout at a time. Named volumes are shared
+across checkouts. An older launcher can still remove work from a shared
+volume. Stop using older launchers, including from linked checkouts.
+Inventory all mounts, including old session volumes and host bind mounts.
+Use Docker's volume backup tools to save each volume to a protected
+location outside Docker. Check `ppds-workspace`, `ppds-nuget-cache`,
+`ppds-auth-cache` and any additional volumes such as the legacy
+`ppds-claude-sessions`. Keep session data and profile backups private.
+Stop writers before backing up, and verify a restore to separate volumes
+before cleanup. Save any work outside the mounted volumes separately.
+
+For a rebuild, verify the container and its mounts in Docker first.
+From the host, `./scripts/devcontainer.ps1 down` forcibly removes the
+verified container for this checkout, including its writable layer, while
+retaining named volumes. If another container uses one of these volumes,
+even while stopped, inspect it separately. The helper refuses shared use.
+After a successful removal, run `./scripts/devcontainer.ps1 up` from
+the updated checkout. Inspect the resulting mounts and use `git status`
+in the new container to verify your work. No volume deletion is required.
+
+### Debugging in VS Code
 
 | Debug configuration (F5) | Purpose |
 |--------------------------|---------|
-| `.NET: Debug TUI` | Launch the interactive TUI |
 | `.NET: Debug CLI` | Debug the CLI with custom arguments |
 | `.NET: Debug Daemon` | Run the RPC daemon the extension talks to |
 | `Extension: Run` | Launch the extension development host |
@@ -50,9 +173,11 @@ or `src/PPDS.Extension/` for extension-only work. A dev container is defined in
 
 ## Build and test
 
-Unit tests need no Dataverse environment and no credentials.
+After restoring dependencies, start with a local test for the surface you changed.
+Unit tests need no Dataverse environment or credentials. Isolate temporary test
+homes and configuration so a test cannot change the user's real settings.
 
-### .NET (CLI, TUI, MCP, libraries)
+### .NET (CLI, MCP, libraries)
 
 ```bash
 dotnet build PPDS.sln -v q
@@ -61,15 +186,12 @@ dotnet test PPDS.sln --filter "Category!=Integration" -v q
 # One test project, which is much faster
 dotnet test tests/PPDS.Cli.Tests/PPDS.Cli.Tests.csproj --filter "Category!=Integration"
 
-# TUI logic only
-dotnet test PPDS.sln --filter "Category=TuiUnit"
-```
 
 To try your build as the installed `ppds` tool, run `pwsh scripts/Install-LocalCli.ps1`.
 It packs the CLI and reinstalls it as a global tool.
 
 If a Windows build fails with "used by another process", something (often a
-running `ppds` daemon, TUI or VS Code window) holds files under `bin/`. Close it,
+running `ppds` daemon, or VS Code window) holds files under `bin/`. Close it,
 or build only the projects you changed, for example
 `dotnet build src/PPDS.Cli/PPDS.Cli.csproj -v q`.
 
@@ -83,8 +205,11 @@ npm run ext:test
 npm run ext:compile
 ```
 
-The `npm install` also turns on the [pre-commit hook](#the-optional-pre-commit-hook)
-for your clone. `npm run ext:compile` runs esbuild, which does not type-check. Run
+`npm run ext:lint` checks command metadata and runs ESLint. PPDS no longer
+configures Git hooks during extension setup. See [older installations](#older-installations)
+if an earlier install enabled a hook in your clone.
+
+`npm run ext:compile` runs esbuild, which does not type-check. Run
 `typecheck:all` too, or type errors reach CI (and users) unnoticed. CI also runs
 the end-to-end suite (`npm run ext:test:e2e`, which downloads VS Code) and an
 advisory dead-code check (`npm run dead-code --prefix src/PPDS.Extension`).
@@ -93,18 +218,6 @@ To install a dev-versioned build into your own VS Code, run `npm run ext:local`.
 See [src/PPDS.Extension/DEVELOPMENT.md](src/PPDS.Extension/DEVELOPMENT.md) for how
 the extension is put together and how to add panels and daemon methods.
 
-### TUI snapshot tests
-
-```bash
-npm install --prefix tests/PPDS.Tui.E2eTests
-dotnet build src/PPDS.Cli/PPDS.Cli.csproj -f net10.0
-npm run tui:test
-```
-
-Snapshots in `tests/PPDS.Tui.E2eTests/tests/__snapshots__/` are committed
-baselines. After an intentional visual change, regenerate them with
-`npm run tui:test:update` and commit them with the code that changed them.
-
 ### Python scripts and CI policy
 
 ```bash
@@ -112,19 +225,28 @@ pip install pytest pyyaml
 python -m pytest tests/ -q
 ```
 
+### Checking a running surface
+
+The [verification guide](docs/runbooks/verification.md) covers the CLI,
+extension and MCP server. The tools can use your active profile.
+Use the isolated offline setup and leave connected checks to an authorized
+maintainer. See [Phase 0](docs/SAFE-SHAKEDOWN.md#phase-0) before any live read.
+
 ### Live and integration tests
 
-Tests marked `[Trait("Category", "Integration")]`, mostly in `tests/PPDS.LiveTests`,
-run against a real Dataverse environment and skip themselves when no credentials
-are configured. You do not need to run them. No workflow that runs on pull
-requests uses Dataverse credentials, so they never run on fork PRs; the
-`Integration Tests` workflow is currently held and runs no live tests at all.
-If you do run them locally, do not point them at an environment you care about.
+Leave tests marked `[Trait("Category", "Integration")]` to maintainers. Many
+require a real environment and skip when credentials are missing. PR workflows
+use no Dataverse credentials and the `Integration Tests` workflow is on hold.
+A skip provides no live evidence. Describe the expected behaviour and gaps in
+your PR. A change that affects what PPDS reads from or writes to Dataverse is tested against
+a real development environment before it merges. If you have one, say what you ran and what
+you saw. If you don't, say so and a maintainer will [run it](specs/test-gates.md#live-proof)
+after reviewing your code. Never share credentials.
 
 ### Single-file plugin extraction
 
 Changes to plugin extraction are checked by the `single-file-extraction` job in
-`.github/workflows/test.yml`, which publishes the real single-file CLI for every
+`.github/workflows/full-verification.yml`, which publishes the real single-file CLI for every
 shipped runtime and runs `scripts/ci/smoke_single_file_extraction.py` against it.
 The job's steps are the commands to reproduce it locally. The smoke script requires
 the account's reference-assembly cache to be absent and never removes an existing
@@ -139,7 +261,6 @@ check, which does not prove cold creation.
 | Dataverse SDK behaviour | FakeXrmEasy | none needed | In `tests/PPDS.Dataverse.IntegrationTests`, based on `FakeXrmEasyTestsBase`; runs in the unit filter |
 | Query engine | Unit, pure functions | `Unit` | Deterministic transforms |
 | CLI commands and MCP tools | Unit, mocked services | `Unit` | Handlers are thin; test the service, plus parameter validation |
-| TUI logic | Unit | `TuiUnit` | Extracted logic, not Terminal.Gui rendering |
 | Extension panels | Vitest | n/a | Message contracts and handler behaviour |
 | Live Dataverse | Integration | `Integration` | In `tests/PPDS.LiveTests` |
 
@@ -155,29 +276,32 @@ When a test covers an acceptance criterion from a spec in `specs/`, tag it with
 `[Trait("AC", "AC-12")]` and reference the test from the spec's AC table.
 
 `codecov.yml` configures a non-informational patch-coverage status for new code
-with an 80% target and a 5% threshold, so Codecov reports it as pass or fail. Branch protection requires
-only `build-status` and `test-status`, so the Codecov status does not block merging.
+with an 80% target and a 5% threshold, so Codecov reports it as pass or fail. GitHub requires
+`build-status` and `test-status`. Review Codecov results alongside them.
 `scripts/Test-NewCodeCoverage.ps1` gives a similar local view.
 
-## The optional pre-commit hook
+## Older installations
 
-`scripts/hooks/pre-commit` runs checks on what you have staged. It is not
-installed when you clone. Running `npm install --prefix src/PPDS.Extension` turns
-it on (the extension's `prepare` script sets `core.hooksPath`), or enable it yourself:
+The repository no longer ships a pre-commit hook. Run the [build and test
+commands](#build-and-test) for the components you change. If your team used
+the old helper to launch local scripts in `scripts/hooks/pre-commit.d`, arrange
+to run those scripts separately. Review them first.
 
-```bash
-git config core.hooksPath scripts/hooks
-```
+Older extension installs could set the repository's `core.hooksPath` to
+`scripts/hooks`, replacing a custom local path or masking inherited hooks.
+An old setting can still mask other hooks even after the helper is gone.
+Updating leaves existing settings in place. Installing from an older branch
+can set the path again. Check the values and their sources in the affected
+worktree with
+`git config --show-origin --show-scope --get-all core.hooksPath`. An unset key
+returns no value and exit status 1. Git can still use its default hooks directory.
 
-When any `.cs` or `.csproj` file is staged it runs `dotnet build PPDS.sln` and then
-the whole .NET unit suite, so such a commit takes a couple of minutes. When
-`.ts`, `.tsx` or `.js` files under `src/PPDS.Extension/` are staged it runs
-`typecheck:all`, ESLint and Vitest (skipped with a warning if the extension's
-`node_modules` is missing), and a staged `src/PPDS.Extension/package.json` has its
-contributions linted. A commit of other files, such as documentation, runs none of
-these. Skip it for one commit with
-`git commit --no-verify`, or turn it off with `git config --unset core.hooksPath`.
-CI runs the same checks either way.
+Keep intentional settings. If you recognize an unwanted entry from an old
+install in the repository config, back up that file first. Restore the prior
+path from a trusted record, or remove only that exact entry if you know there
+was no previous local value. Review the hooks that would take effect first.
+Local config can affect all linked worktrees. If the origin or prior path is
+unclear, check with whoever manages the hooks before editing anything.
 
 ## Making changes
 
@@ -186,8 +310,9 @@ focused, follow the patterns in the surrounding code, and add or update tests.
 
 Maintainers follow the shared [contributor lifecycle](docs/CONTRIBUTOR-LIFECYCLE.md)
 when choosing where work lands, verifying actual squash credit, and assigning
-post-landing communication and source-PR disposition. This policy applies with
-any tool; the local provenance check does not require an AI client.
+post-landing communication and source-PR disposition. Whatever tools you use,
+you are responsible for understanding the change, having the right to contribute
+it and reporting what you actually verified.
 
 ### Changes that cross surfaces
 
@@ -232,15 +357,15 @@ phantom API-drift conflicts.
 - Open an issue before starting a new feature, a new command or panel, a change
   to public library API, or anything that changes behaviour across surfaces, so
   we can agree on the approach before you invest time.
-- Keep each PR to one fix or feature. PRs over 50 files or 2000 changed lines are
-  flagged as large; they are not blocked, but split them where you can.
+- Keep each PR focused on one fix or feature. Split independently testable
+  changes when that makes them easier to review.
 
 ### Do I need a spec?
 
 Not for a bug fix or a small change. Specs in `specs/` describe larger features;
 if your change affects one, say so in the PR and a maintainer will update the spec.
 If you are proposing a substantial new feature, the issue is the place to discuss
-whether it needs one.
+whether it needs one. Maintainers can use the [spec maintenance guide](specs/spec-governance.md#maintaining-specs).
 
 If your bug fix changes behaviour that an existing test or a spec's acceptance
 criterion asserts, even one described as deliberate, change the test in the same
@@ -249,64 +374,76 @@ description so a maintainer can, and say in the PR what changed and why.
 
 ### Checks
 
-Branch protection requires two checks: `build-status` (dependency review on pull requests, the .NET build and the
-extension's typecheck, lint, build, unit and end-to-end tests) and `test-status`
-(the .NET unit tests on Windows and on Linux, single-file extraction, VSIX and
-Python checks). Everything else is advisory: Codecov, CodeQL, the Pre-Merge Gate
-(PR size reporting and a rule for Dependabot major updates), the TUI end-to-end
-workflow, and any automated review comments. No approving review is required by
-branch protection, but the maintainer reviews every outside contribution and
-decides it before it merges. Agent sessions that work for him merge ordinary
-changes to the project; they never merge an outside contribution without his
-answer ([docs/MERGE-POLICY.md](docs/MERGE-POLICY.md#who-merges)). If your change
-needs a run against a real Dataverse environment, the maintainer or one of his
-sessions does it before the merge and records it in the PR. You are never asked
-to.
+GitHub requires `build-status`, `test-status` and resolved conversations on
+`main`. The workflows select suites based on the change. Check
+which jobs ran. A passing aggregate alone cannot show that a particular test ran.
+
+The [operating rules](docs/MERGE-POLICY.md) cover the rest. The maintainer decides on outside contributions.
 
 ### Process
 
-1. Open the PR against `main` and fill in the template: a summary, what you ran
-   to test it, and any breaking changes. Put `Closes #N` on its own line for
-   each issue it resolves. Use conventional-commit form,
-   `type(scope): summary` (for example `fix(cli): ...` or `docs: ...`), for the PR
-   title and for your commit subjects: PRs are squash-merged, and the squash commit
-   on `main` takes its subject from the PR title, or from the commit subject when
-   the PR has a single commit.
-2. For user-visible changes, add an entry to the affected package's
+1. Open the PR against `main` and fill in the template with a summary, what you
+   ran to test it, and any breaking changes. Put `Closes #N` on its own line for
+   each issue the PR resolves, and GitHub closes it on merge. Write `Refs #N` if
+   work remains. Use conventional-commit form, `type(scope): summary` (for example `fix(cli): ...` or
+   `docs: ...`), for the PR title and for your commit subjects. PRs are
+   squash-merged, and the squash commit on `main` takes its subject from the PR
+   title, or from the commit subject when the PR has a single commit.
+2. For each package with a user-visible change, add an entry to its
    `src/<package>/CHANGELOG.md` under the right heading (Added, Changed, Fixed and
    so on) of the `## [X.Y.Z] - Unreleased` section near the top, citing the PR or
    issue as `(#NNN)`. Leave the empty `## [Unreleased]` heading above it as it is;
-   the release process keeps it empty. Do not change version numbers; versions
-   come from git tags (MinVer). What counts as a breaking change, and which
+   the release process keeps it empty. Leave version changes to the release process. NuGet
+   package versions come from git tags (MinVer). What counts as a breaking change, and which
    release may contain one, is in [docs/VERSIONING.md](docs/VERSIONING.md).
-3. Wait for CI, then respond to review comments.
-4. Once the maintainer has decided, the PR is squash-merged, by him or by one of
-   his agent sessions after his answer. Merge mechanics are in
-   [docs/MERGE-POLICY.md](docs/MERGE-POLICY.md).
+3. In **Breaking changes**, put only `Breaking: no` if nothing breaks. Otherwise
+   write `Breaking: yes` followed by the impact and migration steps. Start each
+   affected breaking entry with `**Breaking:**`. Ask a maintainer to apply
+   `breaking-change` if you cannot. A maintainer can use `internal` only for
+   changes with no user-visible effect, never alongside `breaking-change`.
+4. Respond to review comments and check CI after revisions. Maintainers
+   [verify and squash](docs/MERGE-POLICY.md#every-change) the final
+   change.
 
 Workflow changes must follow the [Actions token permission policy](docs/CI-PERMISSIONS.md).
 Never commit secrets (`.env` files, credentials, certificates or key files).
 
-## AI-assisted contributions
-
-AI-assisted contributions are welcome. You are responsible for the change: you
-should understand it, run the tests, and say in the PR what you verified.
-
-[AGENTS.md](AGENTS.md) holds the project rules and commands for any coding agent;
-`CLAUDE.md` imports it for Claude Code. The `.claude/` folder contains skills and
-two safety hooks used by the maintainer (one refuses edits to strong-name `.snk`
-key files; one guards `ppds` commands against live environments and is off until
-you configure an allowlist, see `docs/SAFE-SHAKEDOWN.md`). All of it is optional,
-and nothing in it is needed to get a PR merged. Put your own Claude Code
-permission preferences in `.claude/settings.local.json`, which is gitignored.
-The `ppds` guard does not read that file: set your own safe environments in the
-`PPDS_SAFE_ENVS` environment variable, and keep the tracked `.claude/settings.json`
-list for environments the whole team shares.
-
 ## Code standards
 
-The architecture rules are in [AGENTS.md](AGENTS.md) and, in full, in
-[specs/CONSTITUTION.md](specs/CONSTITUTION.md). For C# in addition:
+Follow the [architecture principles](specs/CONSTITUTION.md). Trace a request
+from its surface through the shared Application Service and back.
+
+- Keep business logic and persistent state in Application Services. Let
+  services and libraries handle file I/O and SDK calls. CLI commands, RPC handlers, MCP tools and
+  extension panels share that path. Check for duplicated logic and races.
+- Use `IDataverseConnectionPool`. Acquire and dispose a client per operation
+  inside each parallel branch. Never share a checkout across requests or
+  construct `ServiceClient` directly. Prefer `CreateMultiple` and
+  `UpdateMultiple` on supported tables. Use FetchXML aggregates for counts.
+  `BulkOperationOptions.BatchSize` defaults to 100 records and accepts
+  values from 1 through 1,000.
+- Pass `CancellationToken` through each async call. Avoid blocking on async
+  code and dispose subscriptions and other resources. Services take
+  `IProgressReporter` for operations expected to exceed a second. Keep console
+  and UI frameworks out of services. CLI stdout carries only data. Send
+  diagnostics, progress and status to stderr.
+- Throw coded `PpdsException` errors from services. Keep technical details,
+  GUIDs and stack traces out of `UserMessage`. Redact secrets before logging.
+- Regenerate `src/PPDS.Dataverse/Generated/` with
+  `scripts/Generate-EarlyBoundModels.ps1` after authorized schema access.
+  Never hand-edit generated entities.
+- For SQL value computation, use no code from other projects. Derive expected
+  results independently. Maintainers verify changes against real SQL Server.
+- In the [extension](src/PPDS.Extension/DEVELOPMENT.md), use `daemonClient.ts`
+  with the panel's `environmentUrl` and `profileName` on every call. Handle
+  typed messages exhaustively with `assertNever`. Prefer `textContent`, escape
+  untrusted HTML and attributes with `escapeHtml` and `escapeAttr`, and use
+  `getNonce()` for the Content Security Policy script nonce.
+  Open **PPDS: Show Logs** for diagnostics. In the VS Code logs directory,
+  look for `exthost/<extensionId>/PPDS.log`. Redact private details before
+  sharing excerpts.
+
+For C# in addition:
 
 - Use file-scoped namespaces.
 - Use the early-bound entity classes with their `EntityLogicalName` and `Fields.*`
@@ -340,12 +477,12 @@ power-platform-developer-suite/
 │   ├── PPDS.Dataverse/    # Connection pooling, bulk operations, metadata
 │   ├── PPDS.Migration/    # Data migration engine
 │   ├── PPDS.Auth/         # Authentication profiles and credential storage
-│   ├── PPDS.Query/        # SQL query engine and ADO.NET provider
-│   ├── PPDS.Cli/          # CLI, TUI, RPC daemon and Application Services (command: ppds)
+│   ├── PPDS.Query/        # SQL query engine
+│   ├── PPDS.Cli/          # CLI, RPC daemon and Application Services (command: ppds)
 │   ├── PPDS.Mcp/          # MCP server
 │   ├── PPDS.Analyzers/    # Roslyn analyzers for the project's rules
 │   └── PPDS.Extension/    # VS Code extension
-├── tests/                 # Test projects, TUI snapshot tests, Python CI tests
+├── tests/                 # Test projects, Python CI tests
 ├── scripts/               # Build, install and CI helper scripts
 ├── specs/                 # Feature specifications and the constitution
 └── docs/                  # Maintainer and process documentation

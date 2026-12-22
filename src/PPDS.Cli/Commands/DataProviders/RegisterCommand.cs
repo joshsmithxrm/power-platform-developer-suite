@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Plugins.Registration;
 using PPDS.Cli.Services;
@@ -21,36 +22,36 @@ public static class RegisterCommand
             Description = "Display name for the data provider"
         };
 
-        var dataSourceOption = new Option<string>("--data-source")
+        var dataSourceOption = RecordIdValues.IdOrName(new Option<string>("--data-source")
         {
             Description = "Data source name or GUID",
             Required = true
-        };
+        });
 
-        var retrieveOption = new Option<string?>("--retrieve")
+        var retrieveOption = RecordIdValues.IdOrName(new Option<string?>("--retrieve")
         {
             Description = "Plugin type name for Retrieve operations"
-        };
+        });
 
-        var retrieveMultipleOption = new Option<string?>("--retrieve-multiple")
+        var retrieveMultipleOption = RecordIdValues.IdOrName(new Option<string?>("--retrieve-multiple")
         {
             Description = "Plugin type name for RetrieveMultiple operations"
-        };
+        });
 
-        var createOption = new Option<string?>("--create")
+        var createOption = RecordIdValues.IdOrName(new Option<string?>("--create")
         {
             Description = "Plugin type name for Create operations"
-        };
+        });
 
-        var updateOption = new Option<string?>("--update")
+        var updateOption = RecordIdValues.IdOrName(new Option<string?>("--update")
         {
             Description = "Plugin type name for Update operations"
-        };
+        });
 
-        var deleteOption = new Option<string?>("--delete")
+        var deleteOption = RecordIdValues.IdOrName(new Option<string?>("--delete")
         {
             Description = "Plugin type name for Delete operations"
-        };
+        });
 
         var command = new Command("register", "Register a new data provider with plugin operation bindings")
         {
@@ -88,7 +89,7 @@ public static class RegisterCommand
         return command;
     }
 
-    private static async Task<int> ExecuteAsync(
+    internal static async Task<int> ExecuteAsync(
         string name,
         string dataSource,
         string? retrieveTypeName,
@@ -99,13 +100,17 @@ public static class RegisterCommand
         string? profile,
         string? environment,
         GlobalOptionValues globalOptions,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<CancellationToken, Task<ServiceProvider>>? serviceProviderFactory = null,
+        IOutputWriter? outputWriter = null)
     {
-        var writer = ServiceFactory.CreateOutputWriter(globalOptions);
+        var writer = outputWriter ?? ServiceFactory.CreateOutputWriter(globalOptions);
 
         try
         {
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
+            await using var serviceProvider = serviceProviderFactory is not null
+                ? await serviceProviderFactory(cancellationToken)
+                : await ProfileServiceFactory.CreateFromProfilesAsync(
                 profile,
                 environment,
                 globalOptions.Verbose,

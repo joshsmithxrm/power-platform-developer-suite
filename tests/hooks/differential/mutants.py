@@ -13,7 +13,7 @@ M = {}
 
 M["m01_colon_delim"] = [(H, 'r"^(-{1,2}[^=:]*)[=:](.*)$"', 'r"^(-{1,2}[^=]*)[=](.*)$"')]
 M["m02a_bare_start_shakedown"] = [(H,
-    '        return True, "ppds with no arguments (starts the interactive TUI; treated as a write)"',
+    '        return True, "ppds with no arguments (legacy interactive launch; treated as a write)"',
     '        return False, ""')]
 M["m02b_bare_start_envgate"] = [(H,
     '    args = list(argv[1:])\n\n    def refuse(why):',

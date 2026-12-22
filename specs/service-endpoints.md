@@ -13,7 +13,7 @@ Service endpoints enable event-driven integration by delivering Dataverse pipeli
 
 ### Goals
 
-- **Register and manage**: Full CRUD for service endpoints and webhooks across all surfaces (CLI, TUI, Extension, MCP)
+- **Register and manage**: Full CRUD for service endpoints and webhooks across all surfaces (CLI, Extension, MCP)
 - **Full transparency**: Show all endpoints — no hiding, no artificial gatekeeping on managed components
 
 ### Non-Goals
@@ -27,25 +27,9 @@ Service endpoints enable event-driven integration by delivering Dataverse pipeli
 ## Architecture
 
 ```
-┌──────────────────┐     ┌──────────────────┐     ┌──────────────────┐
-│   CLI Commands   │     │  Extension Panel  │     │    TUI Screen    │
-│  service-endpts  │     │  (PluginsPanel)   │     │ (PluginReg...)   │
-└────────┬─────────┘     └────────┬──────────┘     └────────┬─────────┘
-         │                        │                         │
-         │              ┌─────────▼──────────┐              │
-         └─────────────▶│   RPC Endpoints    │◀─────────────┘
-                        │ serviceEndpoints/* │
-                        └─────────┬──────────┘
-                                  │
-                        ┌─────────▼──────────┐
-                        │ IServiceEndpoint   │
-                        │     Service        │
-                        └─────────┬──────────┘
-                                  │
-                        ┌─────────▼──────────┐
-                        │     Dataverse      │
-                        │  serviceendpoint   │
-                        └────────────────────┘
+ppds service-endpoints --------------------+
+                                           |
+Plugins panel --> serviceEndpoints/* RPC --+--> IServiceEndpointService --> Dataverse (serviceendpoint)
 ```
 
 Service endpoints share the Plugins panel container defined in [plugins.md](./plugins.md). The service layer is `IServiceEndpointService` (new, follows the Application Services pattern). CLI commands live under `ppds service-endpoints`. RPC endpoints use the `serviceEndpoints/` namespace.
@@ -57,7 +41,6 @@ Service endpoints share the Plugins panel container defined in [plugins.md](./pl
 | `IServiceEndpointService` | CRUD operations for `serviceendpoint` entity |
 | `ServiceEndpointCommands` | CLI command group under `ppds service-endpoints` |
 | `PluginsPanel` | Shared Extension webview — renders endpoint nodes alongside assemblies |
-| `PluginRegistrationScreen` | Shared TUI screen — renders endpoint nodes in tree |
 
 ### Dependencies
 
@@ -78,14 +61,14 @@ All service endpoints and webhooks are stored in the same Dataverse entity. The 
 | Contract | Value | Description |
 |----------|-------|-------------|
 | OneWay | 1 | One-way Service Bus contract (legacy) |
-| Queue | 2 | Azure Service Bus Queue |
+| Queue | 6 | Azure Service Bus Queue. Dataverse no longer registers the older value 2; an endpoint that still holds it is also shown as Queue |
 | Rest | 3 | REST endpoint (legacy) |
 | TwoWay | 4 | Two-way Service Bus contract (legacy) |
 | Topic | 5 | Azure Service Bus Topic |
 | EventHub | 7 | Azure Event Hub |
 | Webhook | 8 | HTTP Webhook |
 
-PPDS focuses on Queue (2), Topic (5), EventHub (7), and Webhook (8). Legacy contracts (OneWay, TwoWay, Rest) are displayed read-only.
+PPDS focuses on Queue (6), Topic (5), EventHub (7), and Webhook (8). Legacy contracts (OneWay, TwoWay, Rest) are displayed read-only.
 
 #### Common Fields
 
@@ -106,8 +89,8 @@ PPDS focuses on Queue (2), Topic (5), EventHub (7), and Webhook (8). Legacy cont
 | `SASKeyName` | string | Conditional | Required when AuthType = SASKey |
 | `SASKey` | string | Conditional | Required when AuthType = SASKey (exactly 44 characters) |
 | `SASToken` | string | Conditional | Required when AuthType = SASToken |
-| `MessageFormat` | OptionSet | Yes | .NETBinary (1), XML (2), JSON (3) |
-| `UserClaim` | OptionSet | Yes | None (0) or UserId (1) |
+| `MessageFormat` | OptionSet | Yes | BinaryXML (1, shown as .NET Binary), Json (2), TextXML (3) |
+| `UserClaim` | OptionSet | Yes | None (1) or UserId (2) |
 | `ConnectionMode` | OptionSet | Yes | Normal (1) or Federated (2) — always Normal |
 
 EventHub excludes .NETBinary from MessageFormat options.
@@ -138,6 +121,7 @@ EventHub excludes .NETBinary from MessageFormat options.
 | URL | Well-formed absolute URI (http:// or https://) | "URL must be a valid absolute URI" |
 | AuthValue (HttpHeader/QueryString) | At least one key/value pair in XML settings | "At least one auth key/value pair is required" |
 | Path | Non-empty for Queue, Topic, EventHub | "Path is required" |
+| Contract, AuthType, MessageFormat, UserClaim | A known name in any letter case, or a number Dataverse defines. AuthType must fit the kind of endpoint | `ServiceEndpoint.ValidationFailed` naming the setting and the accepted values; nothing is written |
 | MessageFormat | Not .NETBinary when Contract = EventHub | ".NETBinary format is not supported for Event Hub" |
 
 ### Core Requirements
@@ -179,6 +163,14 @@ EventHub excludes .NETBinary from MessageFormat options.
 3. **Cascade**: If steps exist and `force` is true, delete steps first; if `force` is false, return error with child count
 4. **Delete**: Delete `serviceendpoint` record
 5. **Confirm**: Return deletion summary
+
+**Lookup by name (#2018):** `get`, `update` and `unregister` resolve a name with one `Equal` condition on
+`name` (Dataverse's comparison rules apply). One match selects it and none is not found. A name that
+matches more than one endpoint is never resolved to the first: the command selects none, changes nothing and
+fails with `Validation.InvalidValue` (exit 3), listing up to 20 candidate ids with each contract type (and
+the ids in the exception's `Context`), as plugin step names do (`specs/plugins.md`, "Step and image
+names"), so the user can retry with an id. Registering a webhook or endpoint under a name already in use is
+still refused as `ServiceEndpoint.NameInUse`, however many endpoints share it.
 
 ### Surface-Specific Behavior
 
@@ -327,9 +319,9 @@ Service endpoints and webhooks appear as root-level nodes in the Assembly view o
 
 | Action | Behavior |
 |--------|----------|
-| Update | Opens endpoint update form |
-| Unregister | Confirmation dialog with cascade preview → `serviceEndpoints/unregister` RPC |
-| Register Step | Opens step registration form pre-bound to this endpoint |
+| Update | Opens the update form: name, URL and credentials of a webhook; name and description of a queue, topic or event hub |
+| Unregister | Confirmation → `serviceEndpoints/unregister` RPC, never with `force` |
+| Register Step | Opens the step form for this endpoint |
 
 **Registration forms:**
 
@@ -364,35 +356,6 @@ For Service Bus:
 **Detail panel:**
 
 Selecting an endpoint node shows its properties in the detail panel. Webhook detail shows Name, Description, URL, Auth Type (auth values are write-only — not displayed). Service Bus detail shows Name, Description, Contract, Namespace, Path, Message Format, User Claim, Connection Mode.
-
-#### TUI Surface
-
-Service endpoints and webhooks appear as root-level nodes in the `PluginRegistrationScreen` tree, loaded alongside packages and standalone assemblies.
-
-**Tree display:**
-
-```
-├─ Package A
-│  └─ Assembly A1
-│     └─ ...
-├─ Assembly B
-├─ 🌐 My Webhook
-│  └─ Step S1
-├─ 📡 Order Queue
-│  ├─ Step S2
-│  └─ Step S3
-└─ 📡 Audit Topic
-```
-
-**Interactions:**
-
-| Hotkey | Action |
-|--------|--------|
-| Delete | Open `ConfirmDestructiveActionDialog` with cascade preview |
-| Enter | Show detail panel for selected endpoint |
-| F5 | Refresh tree (reloads endpoints alongside assemblies) |
-
-No creation from TUI — use CLI or Extension to register new endpoints. Update and unregister are available.
 
 #### MCP Surface
 
@@ -496,7 +459,7 @@ public record ServiceEndpointUpdateRequest(
 public enum ServiceEndpointContract
 {
     OneWay = 1,
-    Queue = 2,
+    Queue = 6,
     Rest = 3,
     TwoWay = 4,
     Topic = 5,
@@ -689,13 +652,9 @@ Response:
 | Error | Condition | Recovery |
 |-------|-----------|----------|
 | `ServiceEndpoint.NotFound` | Endpoint name or ID doesn't exist | Use `list` to find valid names/IDs |
-| `ServiceEndpoint.DuplicateName` | Name already used by another endpoint | Choose a unique name |
-| `ServiceEndpoint.InvalidUrl` | Webhook URL is not a well-formed absolute URI | Fix URL format |
-| `ServiceEndpoint.InvalidSasKey` | SAS key is not exactly 44 characters | Provide correct SAS key |
-| `ServiceEndpoint.InvalidNamespace` | Namespace address doesn't start with `sb://` | Use `sb://` prefix |
-| `ServiceEndpoint.MissingAuth` | No auth key/value pair for HttpHeader/HttpQueryString | Provide at least one key/value pair |
-| `ServiceEndpoint.CascadeConstraint` | Child steps exist on unregister without force | Use `--force` to delete children |
-| `ServiceEndpoint.InvalidMessageFormat` | .NETBinary used with EventHub | Use XML or JSON for EventHub |
+| `ServiceEndpoint.NameInUse` | Name already used by another endpoint | Choose a unique name |
+| `ServiceEndpoint.ValidationFailed` | A value is not valid: a webhook URL that is not an absolute URI, a SAS key that is not 44 characters, a namespace address without `sb://`, a missing key/value pair, or .NET Binary with an event hub. The message names it | Correct that value |
+| `ServiceEndpoint.HasDependents` | Child steps exist on unregister without force | Unregister the steps first, or use `--force` |
 
 ### Recovery Strategies
 
@@ -721,7 +680,7 @@ Response:
 | AC-01 | `register webhook` with WebhookKey auth creates `serviceendpoint` record with Contract=8, correct URL and auth value | `ServiceEndpointServiceTests.Register_Webhook_WebhookKey_CreatesRecord` | 🔲 |
 | AC-02 | `register webhook` with HttpHeader auth creates `serviceendpoint` with XML-formatted AuthValue containing key/value pair | `ServiceEndpointServiceTests.Register_Webhook_HttpHeader_CreatesXmlAuth` | 🔲 |
 | AC-03 | `register webhook` with HttpQueryString auth creates `serviceendpoint` with XML-formatted AuthValue | `ServiceEndpointServiceTests.Register_Webhook_HttpQueryString_CreatesXmlAuth` | 🔲 |
-| AC-04 | `register queue` creates `serviceendpoint` with Contract=2, namespace, path, SAS auth, message format | `ServiceEndpointServiceTests.Register_Queue_CreatesRecord` | 🔲 |
+| AC-04 | `register queue` creates `serviceendpoint` with Contract=6, namespace, path, SAS auth, message format | `ServiceEndpointServiceTests.Register_Queue_CreatesRecord` | 🔲 |
 | AC-05 | `register topic` creates `serviceendpoint` with Contract=5 | `ServiceEndpointServiceTests.Register_Topic_CreatesRecord` | 🔲 |
 | AC-06 | `register eventhub` creates `serviceendpoint` with Contract=7 and rejects .NETBinary format | `ServiceEndpointServiceTests.Register_EventHub_RejectsNETBinary` | 🔲 |
 | AC-07 | `list` returns all endpoints and webhooks with contract type, URL/namespace, and step counts | `ServiceEndpointServiceTests.List_ReturnsAllEndpoints` | 🔲 |
@@ -737,9 +696,9 @@ Response:
 | AC-17 | RPC: `serviceEndpoints/list` returns all endpoints with child step counts | `ServiceEndpointRpcTests.List_ReturnsEndpoints` | 🔲 |
 | AC-18 | RPC: `serviceEndpoints/register` creates endpoint and returns ID | `ServiceEndpointRpcTests.Register_CreatesAndReturnsId` | 🔲 |
 | AC-19 | RPC: `serviceEndpoints/unregister` with force deletes endpoint and children | `ServiceEndpointRpcTests.Unregister_CascadeDeletes` | 🔲 |
-| AC-20 | TUI: Service endpoints appear as root nodes alongside packages and assemblies | `PluginRegistrationScreenTests.TreeShowsServiceEndpoints` | 🔲 |
 | AC-21 | MCP: `serviceEndpoints_list` returns all endpoints (read-only) | `McpServiceEndpointTests.List_ReturnsAll` | 🔲 |
 | AC-22 | No managed component gatekeeping — all operations available on managed endpoints; no IsManaged check before update/unregister. Dataverse is the authority. | `ServiceEndpointServiceTests.ManagedEndpoint_OperationsNotBlocked` | 🔲 |
+| AC-23 | `get`, `update` and `unregister` refuse an endpoint name that matches more than one endpoint with `Validation.InvalidValue` (exit 3) and the candidate ids, before any write; one match acts on it, none is not found; a name already used twice still refuses registration as `ServiceEndpoint.NameInUse` (#2018) | `AssemblyTypeEndpointNameResolutionTests` (endpoint commands with two, one and no matches; `RegisterWebhook_WithANameAlreadyUsedTwice_StillReportsNameInUse`) | ✅ |
 
 ### Edge Cases
 
@@ -871,6 +830,7 @@ public async Task Unregister_WithChildren_NoForce_ThrowsCascadeError()
 
 | Date | Change |
 |------|--------|
+| 2026-12-04 | An endpoint name matching more than one endpoint is refused instead of resolved to the first match (#2018); AC-23 |
 | 2026-03-26 | v1 completion: remove IsManaged gatekeeping (#660), clarify step registration cross-reference (#65) |
 | 2026-03-23 | Initial spec |
 

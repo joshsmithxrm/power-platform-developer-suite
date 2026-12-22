@@ -8,6 +8,7 @@ using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
+using PPDS.Cli.Services.Metadata.Authoring;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Services.Forms;
@@ -45,6 +46,7 @@ public sealed class FormAuthoringTests
         h.Publications.Should().Be(0);
         h.Published.Should().Be(TimelineFormFixture.Xml);
         h.Queries.Should().OnlyContain(q => q.EntityName != "systemform" ||
+            (q.ColumnSet.Columns.Count == 1 && q.ColumnSet.Columns.Contains("versionnumber") && q.Criteria.Conditions.Any(c => c.AttributeName == "formid" && (Guid)c.Values[0] == Harness.FormId)) ||
             q.Criteria.Conditions.Any(c => c.AttributeName == "objecttypecode" && (string)c.Values[0] == "account"));
     }
 
@@ -246,14 +248,26 @@ public sealed class FormAuthoringTests
     }
 
     [Fact]
+    public async Task DraftResavedWithSameXml_StopsAddFieldBeforeWriteOrAssociation()
+    {
+        using var h = new Harness { Optimistic = true, ResaveDraftDuringVersionRead = true };
+        var error = await Assert.ThrowsAsync<PpdsException>(() => h.Service.AddFieldDraftAsync(h.Request() with { SolutionUniqueName = "solution" }));
+        Assert.Equal(FormErrorCodes.StaleDraft, error.ErrorCode);
+        Assert.Equal(0, h.Writes);
+        Assert.Null(h.UpdateRequest);
+        Assert.Equal(0, h.Associations + h.Publications);
+    }
+
+    [Fact]
     public async Task SupportedRowVersion_UsesSdkConcurrencyCondition()
     {
         using var h = new Harness { Optimistic = true };
         var result = await h.Service.AddFieldDraftAsync(h.Request());
-        result.ConcurrencyMode.Should().Be("row-version");
+        result.ConcurrencyMode.Should().Be("draft-preflight-and-publish-row-version");
+        result.Warnings.Should().Contain(w => w.Contains("Avoid concurrent editors"));
         h.UpdateRequest.Should().NotBeNull();
         h.UpdateRequest!.ConcurrencyBehavior.Should().Be(ConcurrencyBehavior.IfRowVersionMatches);
-        h.UpdateRequest.Target.RowVersion.Should().Be("42");
+        h.UpdateRequest.Target.RowVersion.Should().Be("444");
         h.Client.Verify(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -306,6 +320,47 @@ public sealed class FormAuthoringTests
     }
 
     [Fact]
+    [Trait("AC", "AC-80")]
+    public async Task PublicationPreparationFailure_HasItsOwnCode_AndNothingIsWrittenOrPublished()
+    {
+        // #1654: a failure before the publish request is sent is not Forms.PublicationFailed, which means
+        // "the form XML step was done and the publication then failed".
+        using var h = new Harness();
+        var hash = FormService.ComputeDraftHash(h.Draft);
+        h.ReadFailure = new IOException("connection lost");
+        var act = () => h.Service.PublishFormEntityAsync(new("account", Harness.FormId, hash, "account"));
+        var error = (await act.Should().ThrowAsync<PpdsException>()).Which;
+        error.ErrorCode.Should().Be(FormErrorCodes.PublicationPreparationFailed).And.Be("Forms.PublicationPreparationFailed");
+        error.UserMessage.Should().Contain("nothing was written or published");
+        AssertNoGuidOrStackTrace(error.UserMessage);
+        ExceptionMapper.Map(error).Code.Should().Be("Forms.PublicationPreparationFailed");
+        ExceptionMapper.ToExitCode(error).Should().Be(ExitCodes.Failure);
+        h.Writes.Should().Be(0);
+        h.Publications.Should().Be(0);
+    }
+
+    [Fact]
+    [Trait("AC", "AC-80")]
+    public async Task DraftSolutionThatDoesNotResolve_IsInvalidSolution_BeforeAnyWrite()
+    {
+        // #1654: the MCP draft path checks the solution before writing; an unknown name is Forms.InvalidSolution, never Solution.NotFound.
+        using var h = new Harness { MissingSolution = true };
+        var act = () => h.Service.AddFieldDraftAsync(h.Request() with { SolutionUniqueName = "nonexistent" });
+        var error = (await act.Should().ThrowAsync<PpdsException>()).Which;
+        error.ErrorCode.Should().Be("Forms.InvalidSolution");
+        AssertNoGuidOrStackTrace(error.UserMessage);
+        ExceptionMapper.ToExitCode(error).Should().Be(ExitCodes.Failure);
+        h.Writes.Should().Be(0);
+        h.Associations.Should().Be(0);
+    }
+
+    private static void AssertNoGuidOrStackTrace(string message)
+    {
+        message.Should().NotMatchRegex(@"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
+        message.Should().NotContain(" at ").And.NotContain("   at ");
+    }
+
+    [Fact]
     public async Task CancelledBeforePlanning_PropagatesCancellation_AndDoesNotAcquireClient()
     {
         using var h = new Harness();
@@ -326,13 +381,15 @@ public sealed class FormAuthoringTests
         public FormService Service { get; }
         public string Draft = TimelineFormFixture.Xml;
         public string Published = TimelineFormFixture.Xml;
-        public bool Managed, ManagedSolution, Optimistic, IgnoreWrite, IgnorePublish, Associated, MissingForm;
+        public bool Managed, ManagedSolution, MissingSolution, Optimistic, IgnoreWrite, IgnorePublish, Associated, MissingForm;
+        public bool ResaveDraftDuringVersionRead;
+        private string _draftVersion = "42";
         public int FormType = 2;
         public string[] Columns = ["name", "telephone1"];
         public bool Customizable = true;
         public int Writes, Associations, Publications;
         public string? PublishXml;
-        public Exception? WriteFailure, AssociationFailure;
+        public Exception? WriteFailure, AssociationFailure, ReadFailure;
         public Func<Task>? BeforeWrite;
         public UpdateRequest? UpdateRequest;
         public readonly List<QueryExpression> Queries = [];
@@ -350,6 +407,7 @@ public sealed class FormAuthoringTests
                     {
                         case RetrieveUnpublishedMultipleRequest read:
                             Queries.Add((QueryExpression)read.Query);
+                            if (ReadFailure is not null) throw ReadFailure;
                             return new RetrieveUnpublishedMultipleResponse { Results = new ParameterCollection { ["EntityCollection"] = Forms(Draft) } };
                         case RetrieveEntityRequest:
                             var entityMetadata = new EntityMetadata();
@@ -370,10 +428,14 @@ public sealed class FormAuthoringTests
                 .Returns<QueryBase, CancellationToken>((query, _) =>
                 {
                     var q = (QueryExpression)query; Queries.Add(q);
+                    if (ResaveDraftDuringVersionRead && q.EntityName == "systemform" && q.ColumnSet.Columns.SequenceEqual(["versionnumber"]))
+                        _draftVersion = "43";
                     return Task.FromResult(q.EntityName switch
                     {
+                        "systemform" when q.ColumnSet.Columns.SequenceEqual(["versionnumber"]) => new EntityCollection([new Entity("systemform", FormId) { RowVersion = "444" }]),
                         "systemform" => Forms(Published),
-                        "solution" => new EntityCollection([new Entity("solution", Guid.NewGuid()) { ["ismanaged"] = ManagedSolution }]),
+                        "solution" => MissingSolution ? new EntityCollection()
+                            : new EntityCollection([new Entity("solution", Guid.NewGuid()) { ["ismanaged"] = ManagedSolution }]),
                         "solutioncomponent" => new EntityCollection(Associated ? [new Entity("solutioncomponent", Guid.NewGuid())] : []),
                         _ => throw new InvalidOperationException(q.EntityName)
                     });
@@ -384,10 +446,10 @@ public sealed class FormAuthoringTests
                     .Select(n => new AttributeMetadataDto { LogicalName = n, SchemaName = n, DisplayName = n, AttributeType = "String" }).ToArray()));
             Confirmation.SetupGet(c => c.Context).Returns(new EnvironmentConfirmationContext("test-session", "test-identity", "https://forms.example.test"));
             Confirmation.Setup(c => c.EnsureConfirmedAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
-            Service = new FormService(Pool.Object, metadata.Object, NullLogger<FormService>.Instance, Confirmation.Object, _coordinator);
+            Service = new FormService(Pool.Object, metadata.Object, NullLogger<FormService>.Instance, Confirmation.Object, _coordinator, new FixedOrganizationBaseLanguage(1036));
         }
         public AddFieldDraftRequest Request() => new("account", FormId, new("44444444-4444-4444-4444-444444444444"), "telephone1", FormService.ComputeDraftHash(Draft));
-        private EntityCollection Forms(string xml) => MissingForm ? new() : new([new Entity("systemform", FormId) { RowVersion = "42", ["formid"] = FormId,
+        private EntityCollection Forms(string xml) => MissingForm ? new() : new([new Entity("systemform", FormId) { RowVersion = _draftVersion, ["formid"] = FormId,
             ["formxml"] = xml, ["name"] = "Fixture", ["type"] = new OptionSetValue(FormType), ["ismanaged"] = Managed,
             ["iscustomizable"] = new BooleanManagedProperty(Customizable) }]);
         private async Task Write(Entity entity)

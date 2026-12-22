@@ -1,9 +1,22 @@
 import * as vscode from 'vscode';
 
 import type { DaemonClient } from '../daemonClient.js';
+import type { ProfileInfo } from '../types.js';
 import { showErrorWithReport } from '../utils/errorNotify.js';
+import { profileSelector } from '../utils/profileSelector.js';
 
-import { showContextPicker } from './environmentPicker.js';
+import { type ContextPickerResult, showContextPicker } from './environmentPicker.js';
+
+function organizationUrlKey(value: string | undefined): string | undefined {
+    if (!value) return undefined;
+    try {
+        const url = new URL(value);
+        if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password || url.search || url.hash) return undefined;
+        return url.origin + url.pathname.replace(/\/+$/, '');
+    } catch {
+        return undefined;
+    }
+}
 
 /**
  * Base class for webview panels with safe messaging, lifecycle management,
@@ -27,6 +40,7 @@ export abstract class WebviewPanelBase<
     private readonly _abortController = new AbortController();
     private readonly _requestGenerations = new Map<string, number>();
     private _environmentEpoch = 0;
+    private _acceptedPicks = 0;
 
     // ── Shared environment state ──────────────────────────────────────
     protected environmentUrl: string | undefined;
@@ -35,6 +49,23 @@ export abstract class WebviewPanelBase<
     protected environmentColor: string | null = null;
     protected environmentId: string | null = null;
     protected profileName: string | undefined;
+    /** True when the panel was opened for a given profile (a tree node's), which initialization keeps. */
+    private _profilePreset = false;
+
+    /**
+     * Opens the panel for `profileName` (as the daemon resolves it, see `profileSelector`) instead
+     * of the active profile. Call from the constructor; `initializePanel` keeps it (#1727).
+     */
+    protected presetProfile(profileName: string | undefined): void {
+        if (!profileName) return;
+        this.profileName = profileName;
+        this._profilePreset = true;
+    }
+
+    /** True when the panel was opened for a given profile rather than the active one. */
+    protected get isProfilePreset(): boolean {
+        return this._profilePreset;
+    }
 
     /** Human-readable panel label for the title bar (e.g., "Import Jobs"). */
     protected abstract readonly panelLabel: string;
@@ -74,8 +105,11 @@ export abstract class WebviewPanelBase<
         return () => !this._disposed && epoch === this._environmentEpoch;
     }
 
-    /** Invalidate every in-flight request. Called whenever the panel's environment changes. */
-    private invalidateRequests(): void {
+    /**
+     * Invalidate every in-flight request. Called whenever the panel's environment changes;
+     * a panel with its own environment picker (`QueryPanel`) calls it when its target changes.
+     */
+    protected invalidateRequests(): void {
         this._environmentEpoch++;
     }
 
@@ -154,18 +188,20 @@ export abstract class WebviewPanelBase<
 
     /**
      * Resolve the environment ID (GUID) from the current environment URL.
-     * Used for Maker Portal deep links. Maps via `daemon.envList()`.
+     * Used for Maker Portal deep links and web resource documents. Maps via `daemon.envList()`.
+     * Returns null rather than guess when two listed environments share the URL with different ids.
      */
     protected async resolveEnvironmentId(daemon: DaemonClient): Promise<string | null> {
         if (!this.environmentUrl) return null;
         try {
-            const normalise = (u: string): string => u.replace(/\/+$/, '').toLowerCase();
-            const targetUrl = normalise(this.environmentUrl);
+            const targetUrl = organizationUrlKey(this.environmentUrl);
+            if (!targetUrl) return null;
             const envResult = await daemon.envList(undefined, undefined, this.profileName);
-            const match = envResult.environments.find(
-                e => normalise(e.apiUrl) === targetUrl || (e.url && normalise(e.url) === targetUrl)
-            );
-            return match?.environmentId ?? null;
+            const ids = new Set(envResult.environments
+                .filter(e => organizationUrlKey(e.apiUrl) === targetUrl || organizationUrlKey(e.url ?? undefined) === targetUrl)
+                .map(e => e.environmentId)
+                .filter((id): id is string => !!id));
+            return ids.size === 1 ? [...ids][0] : null;
         } catch {
             return null;
         }
@@ -192,20 +228,7 @@ export abstract class WebviewPanelBase<
      */
     protected async initializePanel(daemon: DaemonClient, panelId: number, multipleInstances: boolean): Promise<void> {
         try {
-            const list = await daemon.authList();
-            const active = list.profiles.find(p => p.isActive);
-            this.profileName = active?.name ?? (active ? `Profile ${active.index}` : list.activeProfile ?? undefined);
-            const env = active?.environment ?? null;
-            if (!this.environmentUrl && env?.url) {
-                this.environmentUrl = env.url;
-                this.environmentDisplayName = env.displayName || env.url;
-            }
-            this.environmentType = null;
-            if (env?.environmentId) {
-                this.environmentId = env.environmentId;
-            } else {
-                this.environmentId = await this.resolveEnvironmentId(daemon);
-            }
+            await this.resolveOwnTarget(daemon);
             if (this.environmentUrl) {
                 try {
                     const config = await daemon.envConfigGet(this.environmentUrl);
@@ -235,28 +258,78 @@ export abstract class WebviewPanelBase<
     }
 
     /**
+     * Show the environment picker. Returns undefined when it was cancelled, or when the user
+     * accepted another choice in this panel while this one's manual URL was being saved: the most
+     * recently accepted choice wins, not the one whose save finishes last (#2076).
+     */
+    protected async pickContext(daemon: DaemonClient): Promise<ContextPickerResult | undefined> {
+        let superseded = (): boolean => false;
+        const result = await showContextPicker(daemon, this.profileName, this.environmentUrl, () => {
+            const pick = ++this._acceptedPicks;
+            superseded = (): boolean => pick !== this._acceptedPicks;
+        });
+        return superseded() ? undefined : result;
+    }
+
+    /**
+     * Resolves the panel's own profile (the one it was opened for, #1727, otherwise the active one),
+     * its environment when none was given, and the environment id for its own URL (#1826).
+     */
+    private async resolveOwnTarget(daemon: DaemonClient): Promise<void> {
+        const list = await daemon.authList();
+        let own: ProfileInfo | undefined;
+        if (this._profilePreset) {
+            own = list.profiles.find(p => profileSelector(p) === this.profileName);
+        } else {
+            own = list.profiles.find(p => p.isActive);
+            this.profileName = own?.name ?? (own ? `Profile ${own.index}` : list.activeProfile ?? undefined);
+        }
+        const env = own?.environment ?? null;
+        if (!this.environmentUrl && env?.url) {
+            this.environmentUrl = env.url;
+            this.environmentDisplayName = env.displayName || env.url;
+        }
+        this.environmentType = null;
+        // The profile's saved environment id is used only when it is this panel's environment;
+        // otherwise the id is looked up by the panel's own URL.
+        const targetUrl = organizationUrlKey(this.environmentUrl);
+        if (env?.environmentId && targetUrl && organizationUrlKey(env.url) === targetUrl) {
+            this.environmentId = env.environmentId;
+        } else {
+            this.environmentId = await this.resolveEnvironmentId(daemon);
+        }
+    }
+
+    /**
      * Standard environment picker flow: pick → update state → config → title → data reload.
      * Called from subclass `handleMessage` when receiving 'requestEnvironmentList'.
      */
     protected async handleEnvironmentPickerClick(daemon: DaemonClient, panelId: number, multipleInstances: boolean): Promise<void> {
-        const result = await showContextPicker(daemon, this.profileName, this.environmentUrl);
+        const result = await this.pickContext(daemon);
         if (!result) return;
 
         // Invalidate in-flight loads now: the awaits below give them time to land on the new state.
         this.invalidateRequests();
+        // A later pick makes this one stale: after each await below, it stops before touching the
+        // panel's state, title or toolbar, which belong to the later pick (#2076).
+        const pickCurrent = this.captureEnvironment();
         this.profileName = result.profileName;
         this.environmentUrl = result.url;
         this.environmentDisplayName = result.displayName;
         this.environmentType = result.type;
-        this.environmentId = await this.resolveEnvironmentId(daemon);
+        const environmentId = await this.resolveEnvironmentId(daemon);
+        if (!pickCurrent()) return;
+        this.environmentId = environmentId;
+        let config: Awaited<ReturnType<DaemonClient['envConfigGet']>> | undefined;
         try {
-            const config = await daemon.envConfigGet(result.url);
-            this.environmentColor = config.resolvedColor ?? null;
-            if (!this.environmentType && config.resolvedType) {
-                this.environmentType = config.resolvedType;
-            }
+            config = await daemon.envConfigGet(result.url);
         } catch {
-            this.environmentColor = null;
+            config = undefined;
+        }
+        if (!pickCurrent()) return;
+        this.environmentColor = config?.resolvedColor ?? null;
+        if (!this.environmentType && config?.resolvedType) {
+            this.environmentType = config.resolvedType;
         }
         this.updatePanelTitle(panelId, multipleInstances);
         this.postMessage({

@@ -12,20 +12,20 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 CHECKOUT_JOBS = (
-    ("audit-capture.yml", "capture"),
     ("build.yml", "build"),
-    ("codeql.yml", "analyze"),
+    ("full-verification.yml", "csharp"),
     ("credential-store-interop.yml", "interop"),
+    ("full-verification.yml", "python"),
     ("docs-release.yml", "release"),
     ("docs-smoke.yml", "smoke"),
     ("extension-publish.yml", "publish"),
     ("publish-nuget.yml", "build-package"),
     ("reference-cache-trust.yml", "native"),
     ("release-cli.yml", "build"),
-    ("test.yml", "test"),
-    ("test.yml", "single-file-extraction"),
-    ("test.yml", "vsix-artifacts"),
-    ("tui-e2e.yml", "tui-e2e"),
+    ("full-verification.yml", "dotnet"),
+    ("test.yml", "test-linux"),
+    ("full-verification.yml", "single-file-extraction"),
+    ("full-verification.yml", "vsix-artifacts"),
 )
 # Microsoft advisory CVE-2026-105544, fixed SDK feature bands used by this repo.
 FIXED_SDK_FLOORS = {(8, 0, 4): 428, (9, 0, 3): 321,
@@ -103,7 +103,7 @@ def test_checkout_jobs_install_compatible_serviced_sdks(workflow, job):
     "8.0.427\n10.0.115", "9.0.320\n10.0.115", "10.0.403\n10.0.115",
 ])
 def test_incompatible_or_vulnerable_installations_are_rejected(versions):
-    job = deepcopy(workflow_job("test.yml", "test"))
+    job = deepcopy(workflow_job("test.yml", "test-linux"))
     setup = next(s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/setup-dotnet@"))
     setup["with"] = {"dotnet-version": versions}
     with pytest.raises(AssertionError):
@@ -111,7 +111,7 @@ def test_incompatible_or_vulnerable_installations_are_rejected(versions):
 
 
 def test_missing_sdk_installation_is_rejected():
-    job = deepcopy(workflow_job("test.yml", "test"))
+    job = deepcopy(workflow_job("test.yml", "test-linux"))
     job["steps"] = [s for s in job["steps"] if not str(s.get("uses", "")).startswith("actions/setup-dotnet@")]
     with pytest.raises(AssertionError):
         checkout_sdk_contract(config(), job)

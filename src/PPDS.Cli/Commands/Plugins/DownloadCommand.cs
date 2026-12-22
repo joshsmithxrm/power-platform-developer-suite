@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Plugins.Registration;
 
@@ -25,10 +26,10 @@ public static class DownloadCommand
 
     private static Command CreateAssemblySubcommand()
     {
-        var nameArgument = new Argument<string>("name-or-id")
+        var nameArgument = RecordIdValues.IdOrName(new Argument<string>("name-or-id")
         {
             Description = "Assembly name or GUID"
-        };
+        });
 
         var outputOption = new Option<string>("--output", "-o")
         {
@@ -69,10 +70,10 @@ public static class DownloadCommand
 
     private static Command CreatePackageSubcommand()
     {
-        var nameArgument = new Argument<string>("name-or-id")
+        var nameArgument = RecordIdValues.IdOrName(new Argument<string>("name-or-id")
         {
             Description = "Package name, unique name, or GUID"
-        };
+        });
 
         var outputOption = new Option<string>("--output", "-o")
         {
@@ -111,20 +112,24 @@ public static class DownloadCommand
         return command;
     }
 
-    private static async Task<int> ExecuteAssemblyAsync(
+    internal static async Task<int> ExecuteAssemblyAsync(
         string nameOrId,
         string output,
         bool force,
         string? profile,
         string? environment,
         GlobalOptionValues globalOptions,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<CancellationToken, Task<ServiceProvider>>? serviceProviderFactory = null,
+        IOutputWriter? outputWriter = null)
     {
-        var writer = ServiceFactory.CreateOutputWriter(globalOptions);
+        var writer = outputWriter ?? ServiceFactory.CreateOutputWriter(globalOptions);
 
         try
         {
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
+            await using var serviceProvider = serviceProviderFactory is not null
+                ? await serviceProviderFactory(cancellationToken)
+                : await ProfileServiceFactory.CreateFromProfilesAsync(
                 profile,
                 environment,
                 globalOptions.Verbose,

@@ -1,9 +1,12 @@
+using Microsoft.Xrm.Sdk.Query;
+using Microsoft.Xrm.Sdk.Messages;
 using System.Xml.Linq;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Moq;
+using PPDS.Cli.Services.Metadata.Authoring;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Services.Forms;
@@ -42,77 +45,39 @@ public sealed class FormFieldBindingTests
     }
 
     [Theory]
-    [InlineData("new_canonicalfield")]
-    [InlineData("NEW_CANONICALFIELD")]
-    [InlineData("new_CanonicalField")]
-    public async Task Reorder_CanonicalizesOnlyNewCells(string requested)
+    [InlineData("missing")]
+    [InlineData("unsupported")]
+    [InlineData("")]
+    public async Task InvalidFields_DoNotWrite(string field)
     {
         var h = new FormFieldBindingHarness();
-        await h.Service.ReorderFieldsAsync(new("account", "Fixture", "General", [requested, "NAME"]));
-        var original = XDocument.Parse(h.Original);
-        var doc = h.WrittenDocument();
-        var controls = doc.Descendants("control").ToList();
-        Assert.Equal(new[] { FormFieldBindingHarness.Canonical, "name", null }, controls.Select(c => (string?)c.Attribute("datafieldname")));
-        Assert.Equal(FormFieldBindingHarness.Canonical, (string?)controls[0].Attribute("id"));
-        Assert.Equal("Canonical display label", (string?)controls[0].Parent!.Element("labels")!.Element("label")!.Attribute("description"));
-        Assert.True(XNode.DeepEquals(original.Descendants("cell").First(), controls[1].Parent));
-        Assert.True(XNode.DeepEquals(original.Descendants("control").Single(c => (string?)c.Attribute("id") == "notescontrol").Parent, controls[2].Parent));
-        Assert.DoesNotContain(doc.Descendants("control"), c => (string?)c.Attribute("datafieldname") == "telephone1");
-        // Removing only the rows from both documents leaves identical surrounding XML/references.
-        original.Descendants("rows").Single().Remove();
-        doc.Descendants("rows").Single().Remove();
-        Assert.True(XNode.DeepEquals(original, doc));
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Reorder_ExistingFieldNeedsNoSupportedMetadata(bool unsupported)
-    {
-        var h = new FormFieldBindingHarness();
-        h.Attributes.Clear();
-        if (unsupported) h.Attributes.Add(new AttributeMetadataDto
-            { LogicalName = "name", SchemaName = "Name", DisplayName = "Name", AttributeType = "BigInt" });
-        await h.Service.ReorderFieldsAsync(new("account", "Fixture", "General", ["NAME"]));
-        Assert.True(XNode.DeepEquals(XDocument.Parse(h.Original).Descendants("cell").First(), h.WrittenDocument().Descendants("cell").First()));
+        string[] fields = field.Length == 0 ? [] : ["name", field];
+        var error = await Record.ExceptionAsync(() =>
+            h.Service.AddFieldAsync(new("account", "Fixture", "General", fields, "solution", true)));
+        Assert.IsAssignableFrom<PpdsException>(error);
+        h.AssertNoWrites();
     }
 
     [Theory]
     [InlineData("missing")]
     [InlineData("unsupported")]
-    public async Task Reorder_RowlessInvalidField_DoesNotWrite(string field)
+    public async Task Add_RowlessSection_InvalidField_DoesNotWrite(string field)
     {
         var h = new FormFieldBindingHarness(rowless: true);
-        var error = await Record.ExceptionAsync(() => h.Service.ReorderFieldsAsync(
-            new("account", "Fixture", "General", [field], "solution", true)));
-        h.AssertNoWrites();
+        var error = await Record.ExceptionAsync(() =>
+            h.Service.AddFieldAsync(new("account", "Fixture", "General", [field], "solution", true)));
         Assert.IsAssignableFrom<PpdsException>(error);
+        h.AssertNoWrites();
     }
 
     [Fact]
-    public async Task Reorder_RowlessValidField_PreservesNoNewCellBehavior()
+    public async Task Add_RowlessSection_ValidField_CreatesRowsAndAddsTheControl()
     {
         var h = new FormFieldBindingHarness(rowless: true);
-        await h.Service.ReorderFieldsAsync(new("account", "Fixture", "General", ["NEW_CANONICALFIELD"]));
-        Assert.True(XNode.DeepEquals(XDocument.Parse(h.Original), h.WrittenDocument()));
-    }
-
-    [Theory]
-    [InlineData(false, "missing")]
-    [InlineData(true, "missing")]
-    [InlineData(false, "unsupported")]
-    [InlineData(true, "unsupported")]
-    [InlineData(false, "")]
-    [InlineData(true, "")]
-    public async Task InvalidFields_DoNotWrite(bool reorder, string field)
-    {
-        var h = new FormFieldBindingHarness();
-        string[] fields = field.Length == 0 ? [] : ["name", field];
-        var error = await Record.ExceptionAsync(() => reorder
-            ? h.Service.ReorderFieldsAsync(new("account", "Fixture", "General", fields, "solution", true))
-            : h.Service.AddFieldAsync(new("account", "Fixture", "General", fields, "solution", true)));
-        Assert.IsAssignableFrom<PpdsException>(error);
-        h.AssertNoWrites();
+        Assert.Empty(XDocument.Parse(h.Original).Descendants("rows"));
+        await h.Service.AddFieldAsync(new("account", "Fixture", "General", ["NEW_CANONICALFIELD"]));
+        var control = Assert.Single(h.WrittenDocument().Descendants("rows").Single().Descendants("control"));
+        Assert.Equal(FormFieldBindingHarness.Canonical, (string?)control.Attribute("datafieldname"));
     }
 }
 
@@ -136,25 +101,28 @@ internal sealed class FormFieldBindingHarness
             existing.SetAttributeValue("disabled", "true");
             doc.Root!.Add(new XElement("controlDescriptions",
                 new XElement("controlDescription", new XAttribute("forControl", "existing_custom_control_id"))));
-            FormXmlEditor.AddField(doc, "General", "telephone1", ClassIdResolver.ResolveForField("String"), "Existing phone label");
+            FormXmlEditor.AddField(doc, "General", "telephone1", ClassIdResolver.ResolveForField("String"), "Existing phone label", 1033);
         }
         if (rowless) doc.Descendants("rows").Single().Remove();
         Original = doc.ToString(SaveOptions.DisableFormatting);
         var formId = Guid.NewGuid();
         var state = new Entity("systemform", formId)
         {
+            RowVersion = "418",
             ["formid"] = formId, ["name"] = "Fixture", ["type"] = new OptionSetValue(2),
             ["ismanaged"] = false, ["iscustomizable"] = new BooleanManagedProperty(true), ["formxml"] = Original
         };
         var client = new Mock<IPooledClient>(MockBehavior.Strict);
+        client.Setup(c => c.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.ColumnSet.Columns.Contains("versionnumber")), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection());
         client.Setup(c => c.DisposeAsync()).Returns(ValueTask.CompletedTask);
         client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
             .Callback<OrganizationRequest, CancellationToken>((r, _) => Requests.Add(r))
             .ReturnsAsync((OrganizationRequest r, CancellationToken _) => r is RetrieveUnpublishedMultipleRequest
                 ? new RetrieveUnpublishedMultipleResponse { Results = new ParameterCollection { ["EntityCollection"] = new EntityCollection([state]) } }
                 : new OrganizationResponse());
-        client.Setup(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
-            .Callback<Entity, CancellationToken>((entity, _) => Writes.Add(entity)).Returns(Task.CompletedTask);
+        client.Setup(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<OrganizationRequest, CancellationToken>((request, _) => Writes.Add(((UpdateRequest)request).Target)).ReturnsAsync(new UpdateResponse());
         var pool = new Mock<IDataverseConnectionPool>();
         pool.Setup(p => p.GetClientAsync(null, null, It.IsAny<CancellationToken>())).ReturnsAsync(client.Object);
         foreach (var name in new[] { "name", "telephone1", Canonical, "unsupported" })
@@ -163,7 +131,7 @@ internal sealed class FormFieldBindingHarness
         var metadata = new Mock<IMetadataQueryService>();
         metadata.Setup(m => m.GetAttributesAsync("account", null, It.IsAny<CancellationToken>())).ReturnsAsync(() => Attributes);
         Confirmation.Setup(c => c.EnsureConfirmedAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
-        Service = new FormService(pool.Object, metadata.Object, NullLogger<FormService>.Instance, Confirmation.Object);
+        Service = new FormService(pool.Object, metadata.Object, NullLogger<FormService>.Instance, Confirmation.Object, baseLanguage: new FixedOrganizationBaseLanguage(1036));
     }
 
     internal XDocument WrittenDocument()

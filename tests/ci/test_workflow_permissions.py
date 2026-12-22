@@ -18,16 +18,15 @@ WORKFLOW_NAMES = sorted(
     if path.suffix in {".yml", ".yaml"}
 )
 UNPRIVILEGED_WORKFLOWS = (
+    "authoring.yml",
     "build.yml",
     "test.yml",
     "docs-smoke.yml",
+    "docs-release.yml",
     "marketplace-listing-gate.yml",
-    "tui-e2e.yml",
-    "workflow-tests.yml",
     "reference-cache-trust.yml",
     "changelog-check.yml",
 )
-
 # Each entry is a required, bounded exception, not permission to give writes
 # to every job in the same workflow. New read-only jobs need no allowlist edit.
 WRITE_PERMISSION_REASONS = {
@@ -36,20 +35,16 @@ WRITE_PERMISSION_REASONS = {
         "Maintain dependency labels using the trusted base workflow.",
     ("dependabot-label.yml", "label-major-updates", "pull-requests"):
         "Apply labels to Dependabot pull requests.",
-    ("docs-release.yml", "release", "contents"):
-        "Preserve the existing documentation release write grant.",
-    ("docs-release.yml", "release", "pull-requests"):
-        "Preserve the existing documentation release PR write grant.",
     ("publish-nuget.yml", "publish", "id-token"):
         "Exchange the reviewed component-tag publisher identity for a temporary NuGet key.",
     ("milestone-release-check.yml", "check-milestone-completion", "issues"):
         "Create or update milestone release tracking issues.",
-    ("post-merge-release-check.yml", "patch-release-detection", "issues"):
-        "Create or update patch release tracking issues.",
     ("post-merge-release-check.yml", "extension-corelease-detection", "issues"):
         "Create or update extension co-release tracking issues.",
-    ("release-cadence-check.yml", "cadence-check", "issues"):
-        "Create or update release cadence tracking issues.",
+    ("full-verification.yml", "report", "issues"): "Report a failed night.",
+    ("full-verification.yml", "csharp", "security-events"): "Upload C# results.",
+    ("nightly.yml", "full", "issues"): "Delegate nightly issue reporting.",
+    ("nightly.yml", "full", "security-events"): "Delegate the C# upload.",
     ("release-cli.yml", "release", "contents"):
         "Publish the CLI GitHub release and assets.",
 }
@@ -119,7 +114,7 @@ def test_unprivileged_workflows_use_minimum_permissions(workflow_name: str) -> N
 
 
 @pytest.mark.parametrize(
-    "workflow_name", (*UNPRIVILEGED_WORKFLOWS, "integration-tests.yml")
+    "workflow_name", (*UNPRIVILEGED_WORKFLOWS, "codeql.yml", "integration-tests.yml", "full-verification.yml")
 )
 def test_unprivileged_checkouts_do_not_persist_credentials(workflow_name: str) -> None:
     workflow = _load_workflow(workflow_name)

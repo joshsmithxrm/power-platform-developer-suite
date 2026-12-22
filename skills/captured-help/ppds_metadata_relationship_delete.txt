@@ -1,0 +1,20 @@
+Description:
+  Delete a Dataverse relationship
+
+Usage:
+  ppds metadata relationship delete [options]
+
+Options:
+  -s, --solution <solution>          [Required] Solution unique name containing the relationship
+  --name <name>                      [Required] Schema name of the relationship to delete
+  --force                            Skip confirmation prompt
+  --dry-run                          Show dependencies without deleting
+  -p, --profile <profile>            Authentication profile name
+  -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  -q, --quiet                        Show only warnings and errors
+  -v, --verbose                      Show detailed output including debug messages
+  --debug                            Show trace-level diagnostic output
+  --correlation-id <correlation-id>  Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>    Output format [default: Text]
+  -?, -h, --help                     Show help and usage information
+

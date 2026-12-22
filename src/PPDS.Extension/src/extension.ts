@@ -1,13 +1,16 @@
 import * as vscode from 'vscode';
 
 import { DaemonClient } from './daemonClient.js';
+import { claimStartFailureReport, daemonStartFailureMessage } from './daemonProtocol.js';
 import type { ProfileInfo } from './types.js';
-import { ProfileTreeDataProvider, ProfileTreeItem, getProfileId } from './views/profileTreeView.js';
+import { type EnvironmentTreeItem, ProfileTreeDataProvider, ProfileTreeItem, getProfileId } from './views/profileTreeView.js';
 import { ToolsTreeDataProvider } from './views/toolsTreeView.js';
 import { registerProfileCommands } from './commands/profileCommands.js';
 import { registerEnvironmentConfigCommand } from './commands/environmentConfigCommand.js';
+import { registerDefaultEnvironmentCommands } from './commands/defaultEnvironmentCommands.js';
 import { registerBrowserCommands } from './commands/browserCommands.js';
 import { registerEnvironmentDetailsCommand } from './commands/environmentDetailsCommand.js';
+import { registerPluginTreeCommands } from './commands/pluginTreeCommands.js';
 import { ExplainDocumentProvider } from './providers/explainDocumentProvider.js';
 import { WebResourceFileSystemProvider } from './providers/WebResourceFileSystemProvider.js';
 import { WEB_RESOURCE_SCHEME } from './providers/webResourceUri.js';
@@ -35,6 +38,15 @@ import { logCommand, newClientCorrelationId } from './utils/structuredLog.js';
 
 let daemonClient: DaemonClient | undefined;
 let logChannel: vscode.LogOutputChannel | undefined;
+let notebookControllerInstance: DataverseNotebookController | undefined;
+/** Closes the PPDS log of the current activation; see createLogCloser. */
+let closeLog: (() => Promise<void>) | undefined;
+
+/**
+ * An environment node of the Profiles tree, as the "for environment" commands receive it. Its
+ * `profileName` is the profile it is listed under; panels opened from it use that profile (#1727).
+ */
+type EnvironmentNode = Pick<EnvironmentTreeItem, 'envUrl' | 'envDisplayName' | 'profileName'>;
 
 /**
  * Wraps a command handler with structured start/end/error logging.
@@ -50,11 +62,14 @@ let logChannel: vscode.LogOutputChannel | undefined;
  *
  * @param commandName Stable identifier written into every log line. When
  *     omitted, the handler name (if any) or the literal `anonymous` is used.
+ * @param shouldNotify Decides whether a failure is also shown to the user. It
+ *     is always logged. When omitted, every failure is shown.
  */
 function cmd(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generic command wrapper accepts arbitrary args
     handler: (...args: any[]) => any,
     commandName?: string,
+    shouldNotify: (err: unknown) => boolean = () => true,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- generic command wrapper accepts arbitrary args
 ): (...args: any[]) => Promise<void> {
     const resolvedName = commandName ?? handler.name ?? 'anonymous';
@@ -89,7 +104,7 @@ function cmd(
                 errorMessage: msg,
             });
             if (stack) logChannel?.debug(stack);
-            void showErrorWithReport(`PPDS: ${msg}`);
+            if (shouldNotify(err)) void showErrorWithReport(`PPDS: ${msg}`);
         }
     };
 }
@@ -131,24 +146,8 @@ function registerPanelCommands(
         vscode.commands.registerCommand('ppds.openPlugins', () => {
             PluginsPanel.show(context.extensionUri, client);
         }),
-        vscode.commands.registerCommand('ppds.pluginTreeEnableStep', () => {
-            // Context menu command — the active PluginsPanel handles this via data-vscode-context nodeId
-            vscode.window.showInformationMessage('Use the plugin tree to enable a step (right-click a step node).');
-        }),
-        vscode.commands.registerCommand('ppds.pluginTreeDisableStep', () => {
-            vscode.window.showInformationMessage('Use the plugin tree to disable a step (right-click a step node).');
-        }),
-        vscode.commands.registerCommand('ppds.pluginTreeUnregister', () => {
-            vscode.window.showInformationMessage('Use the plugin tree to unregister (right-click a node).');
-        }),
-        vscode.commands.registerCommand('ppds.pluginTreeDownload', () => {
-            vscode.window.showInformationMessage('Use the plugin tree to download a binary (right-click an assembly or package).');
-        }),
         vscode.commands.registerCommand('ppds.openQueryInNotebook', (sql?: string) => {
             void openQueryInNotebook(sql ?? '');
-        }),
-        vscode.commands.registerCommand('ppds.openNotebooks', () => {
-            void createNewNotebook();
         }),
         vscode.commands.registerCommand('ppds.showLogs', () => {
             logChannel?.show();
@@ -172,7 +171,12 @@ export function activate(context: vscode.ExtensionContext): void {
 
     // Create structured log channel
     logChannel = vscode.window.createOutputChannel('PPDS', { log: true });
-    context.subscriptions.push(logChannel);
+    // VS Code disposes the subscriptions right after it calls deactivate, without awaiting it. The log is
+    // therefore not registered itself: what is registered closes it after the last waiting answer is written.
+    notebookControllerInstance = undefined;
+    const closeThisLog = createLogCloser(logChannel);
+    closeLog = closeThisLog;
+    context.subscriptions.push({ dispose: () => { void closeThisLog(); } });
 
     // Global unhandled rejection logging — catches async errors that escape
     // individual command handlers so they appear in the PPDS log for diagnostics
@@ -212,18 +216,22 @@ export function activate(context: vscode.ExtensionContext): void {
     );
 
     // ── Restart Daemon Command ───────────────────────────────────────
+    // Activation may be waiting for the same start-up, and the client shows a refusal itself, so the command
+    // shows a failed start-up only when nobody has shown it yet.
     context.subscriptions.push(
         vscode.commands.registerCommand('ppds.restartDaemon', cmd(async () => {
             await client.restart();
             vscode.window.showInformationMessage('PPDS daemon restarted.');
-        }, 'ppds.restartDaemon'))
+        }, 'ppds.restartDaemon', claimStartFailureReport))
     );
 
     // Auto-start daemon if configured (default: true)
     if (config.get<boolean>('autoStartDaemon', true)) {
         void client.start().catch(err => {
-            const msg = err instanceof Error ? err.message : String(err);
-            void showErrorWithReport(`PPDS daemon failed to start: ${msg}`);
+            // A refused start-up (no usable binary, or another protocol version) was already shown by the client.
+            // A failed restart that replaced this start-up was already shown by the restart command.
+            const message = daemonStartFailureMessage(err);
+            if (message && claimStartFailureReport(err)) void showErrorWithReport(message);
         });
     }
 
@@ -303,74 +311,63 @@ export function activate(context: vscode.ExtensionContext): void {
     // ── Profile Commands ────────────────────────────────────────────────
     registerProfileCommands(context, client, () => { profileTreeProvider.refresh(); refreshToolsState(); statusBar.refresh(); });
 
+    // ── Default Environment Commands (confirmed, never a tree click) ────
+    registerDefaultEnvironmentCommands(context, client, () => { profileTreeProvider.refresh(); refreshToolsState(); });
+
     // ── Environment Commands (tree context menu) ────────────────────────
     context.subscriptions.push(
-        // Set as Default — persists environment to profile
-        vscode.commands.registerCommand('ppds.setDefaultEnvironment', async (item: { envUrl: string; envDisplayName: string }) => {
-            if (!item?.envUrl) return;
-            try {
-                await client.envSelect(item.envUrl);
-                profileTreeProvider.refresh();
-                refreshToolsState();
-                vscode.window.showInformationMessage(`Default environment set to ${item.envDisplayName}`);
-            } catch (err) {
-                const msg = err instanceof Error ? err.message : String(err);
-                void showErrorWithReport(`Failed to set environment: ${msg}`);
-            }
-        }),
-
         // Open Data Explorer targeting this environment
-        vscode.commands.registerCommand('ppds.openDataExplorerForEnv', cmd((item: { envUrl: string; envDisplayName: string }) => {
+        vscode.commands.registerCommand('ppds.openDataExplorerForEnv', cmd((item: EnvironmentNode) => {
             if (!item?.envUrl) return;
-            QueryPanel.show(context.extensionUri, client, undefined, item.envUrl, item.envDisplayName);
+            QueryPanel.show(context.extensionUri, client, undefined, item.envUrl, item.envDisplayName, item.profileName ? { profileName: item.profileName } : undefined);
         })),
 
         // Open Solutions targeting this environment
-        vscode.commands.registerCommand('ppds.openSolutionsForEnv', cmd((item: { envUrl: string; envDisplayName: string }) => {
+        vscode.commands.registerCommand('ppds.openSolutionsForEnv', cmd((item: EnvironmentNode) => {
             if (!item?.envUrl) return;
-            SolutionsPanel.show(context.extensionUri, client, item.envUrl, item.envDisplayName);
+            SolutionsPanel.show(context.extensionUri, client, item.envUrl, item.envDisplayName, item.profileName);
         })),
 
         // Open Import Jobs targeting this environment
-        vscode.commands.registerCommand('ppds.openImportJobsForEnv', cmd((item: { envUrl: string; envDisplayName: string }) => {
+        vscode.commands.registerCommand('ppds.openImportJobsForEnv', cmd((item: EnvironmentNode) => {
             if (!item?.envUrl) return;
-            ImportJobsPanel.show(context.extensionUri, client, item.envUrl, item.envDisplayName);
+            ImportJobsPanel.show(context.extensionUri, client, item.envUrl, item.envDisplayName, item.profileName);
         })),
 
         // Open Plugin Traces targeting this environment
-        vscode.commands.registerCommand('ppds.openPluginTracesForEnv', cmd((item: { envUrl: string; envDisplayName: string }) => {
+        vscode.commands.registerCommand('ppds.openPluginTracesForEnv', cmd((item: EnvironmentNode) => {
             if (!item?.envUrl) return;
-            PluginTracesPanel.show(context.extensionUri, client, item.envUrl, item.envDisplayName);
+            PluginTracesPanel.show(context.extensionUri, client, item.envUrl, item.envDisplayName, item.profileName);
         })),
 
         // Open Connection References targeting this environment
-        vscode.commands.registerCommand('ppds.openConnectionReferencesForEnv', cmd((item: { envUrl: string; envDisplayName: string }) => {
+        vscode.commands.registerCommand('ppds.openConnectionReferencesForEnv', cmd((item: EnvironmentNode) => {
             if (!item?.envUrl) return;
-            ConnectionReferencesPanel.show(context.extensionUri, client, item.envUrl, item.envDisplayName);
+            ConnectionReferencesPanel.show(context.extensionUri, client, item.envUrl, item.envDisplayName, item.profileName);
         })),
 
         // Open Environment Variables targeting this environment
-        vscode.commands.registerCommand('ppds.openEnvironmentVariablesForEnv', cmd((item: { envUrl: string; envDisplayName: string }) => {
+        vscode.commands.registerCommand('ppds.openEnvironmentVariablesForEnv', cmd((item: EnvironmentNode) => {
             if (!item?.envUrl) return;
-            EnvironmentVariablesPanel.show(context.extensionUri, client, context, item.envUrl, item.envDisplayName);
+            EnvironmentVariablesPanel.show(context.extensionUri, client, context, item.envUrl, item.envDisplayName, item.profileName);
         })),
 
         // Open Web Resources targeting this environment
-        vscode.commands.registerCommand('ppds.openWebResourcesForEnv', cmd((item: { envUrl: string; envDisplayName: string }) => {
+        vscode.commands.registerCommand('ppds.openWebResourcesForEnv', cmd((item: EnvironmentNode) => {
             if (!item?.envUrl) return;
-            WebResourcesPanel.show(context.extensionUri, client, context, item.envUrl, item.envDisplayName, webResourceFsp);
+            WebResourcesPanel.show(context.extensionUri, client, context, item.envUrl, item.envDisplayName, webResourceFsp, item.profileName);
         })),
 
         // Open Plugins targeting this environment
-        vscode.commands.registerCommand('ppds.openPluginsForEnv', cmd((item: { envUrl: string; envDisplayName: string }) => {
+        vscode.commands.registerCommand('ppds.openPluginsForEnv', cmd((item: EnvironmentNode) => {
             if (!item?.envUrl) return;
-            PluginsPanel.show(context.extensionUri, client, item.envUrl, item.envDisplayName);
+            PluginsPanel.show(context.extensionUri, client, item.envUrl, item.envDisplayName, item.profileName);
         })),
 
         // Open Metadata Browser targeting this environment
-        vscode.commands.registerCommand('ppds.openMetadataBrowserForEnv', cmd((item: { envUrl: string; envDisplayName: string }) => {
+        vscode.commands.registerCommand('ppds.openMetadataBrowserForEnv', cmd((item: EnvironmentNode) => {
             if (!item?.envUrl) return;
-            MetadataBrowserPanel.show(context.extensionUri, client, item.envUrl, item.envDisplayName);
+            MetadataBrowserPanel.show(context.extensionUri, client, item.envUrl, item.envDisplayName, item.profileName);
         })),
 
         // Copy environment URL to clipboard
@@ -381,7 +378,7 @@ export function activate(context: vscode.ExtensionContext): void {
         }),
 
         // Test connection to environment (uses a lightweight query against the target env)
-        vscode.commands.registerCommand('ppds.testConnection', async (item: { envUrl: string; envDisplayName: string }) => {
+        vscode.commands.registerCommand('ppds.testConnection', async (item: EnvironmentNode) => {
             if (!item?.envUrl) return;
             await vscode.window.withProgress(
                 { location: vscode.ProgressLocation.Notification, title: `Testing connection to ${item.envDisplayName}\u2026` },
@@ -391,6 +388,7 @@ export function activate(context: vscode.ExtensionContext): void {
                             sql: 'SELECT TOP 1 name FROM organization',
                             top: 1,
                             environmentUrl: item.envUrl,
+                            profileName: item.profileName,
                         });
                         const orgName = String(result.records[0]?.['name'] ?? 'unknown');
                         vscode.window.showInformationMessage(
@@ -421,35 +419,6 @@ export function activate(context: vscode.ExtensionContext): void {
                 void showErrorWithReport(`Failed to remove environment: ${msg}`);
             }
         }),
-
-        // Manual URL entry — saves to environments.json + sets as default
-        vscode.commands.registerCommand('ppds.switchProfileEnvironmentManual', async () => {
-            const url = await vscode.window.showInputBox({
-                title: 'Dataverse Environment URL',
-                prompt: 'Enter the full URL (e.g., https://myorg.crm.dynamics.com)',
-                placeHolder: 'https://myorg.crm.dynamics.com',
-                ignoreFocusOut: true,
-                validateInput: (value) => {
-                    if (!value.trim()) return 'URL is required';
-                    try { new URL(value.trim()); return undefined; }
-                    catch { return 'Enter a valid URL'; }
-                },
-            });
-            if (!url) return;
-            const trimmedUrl = url.trim();
-            try {
-                // Save to environments.json so it persists
-                await client.envConfigSet({ environmentUrl: trimmedUrl });
-                // Set as default
-                await client.envSelect(trimmedUrl);
-                profileTreeProvider.refresh();
-                refreshToolsState();
-                vscode.window.showInformationMessage(`Environment set to ${trimmedUrl}`);
-            } catch (err) {
-                const msg = err instanceof Error ? err.message : String(err);
-                void showErrorWithReport(`Failed to set environment: ${msg}`);
-            }
-        }),
     );
 
     // ── Notebook Serializer ───────────────────────────────────────────
@@ -460,7 +429,8 @@ export function activate(context: vscode.ExtensionContext): void {
     );
 
     // ── Notebook Controller ───────────────────────────────────────────
-    const notebookController = new DataverseNotebookController(client);
+    const notebookController = new DataverseNotebookController(client, logChannel);
+    notebookControllerInstance = notebookController;
     context.subscriptions.push(notebookController);
 
     // ── Environment Config Command ────────────────────────────────────
@@ -518,8 +488,35 @@ export function activate(context: vscode.ExtensionContext): void {
 
     // ── Panel Commands ───────────────────────────────────────────────
     registerPanelCommands(context, client, webResourceFsp);
+    registerPluginTreeCommands(context);
 }
 
-export function deactivate(): void {
-    // Cleanup is handled by disposables
+/**
+ * Returns a function that starts shutdown and closes `channel` exactly once, however often and from
+ * wherever it is called (deactivate, or the registered subscription when activation failed).
+ *
+ * The confirmed notebook statements still waiting are logged synchronously. The channel closes only
+ * after each of them has settled and its answer is logged, and never before the subscriptions that VS Code
+ * disposes in the same turn. No timeout is needed: one of those subscriptions is the daemon client, and
+ * closing its connection rejects every request still pending.
+ */
+function createLogCloser(channel: vscode.LogOutputChannel): () => Promise<void> {
+    let closing: Promise<void> | undefined;
+    const close = async (): Promise<void> => {
+        try {
+            await notebookControllerInstance?.logWaitingConfirmedRequests();
+        } finally {
+            channel.dispose();
+        }
+    };
+    return () => {
+        closing ??= close();
+        return closing;
+    };
+}
+
+export function deactivate(): Promise<void> | undefined {
+    // Other cleanup is handled by disposables. VS Code awaits this result after it has disposed them, so
+    // an answer that has already reached the extension is logged before the process ends.
+    return closeLog?.();
 }

@@ -8,8 +8,6 @@ Run with: python -m pytest tests/ci/test_changelog_entry_check.py -q
 from __future__ import annotations
 
 import json
-import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -115,6 +113,7 @@ class TestChangelogEntry:
         result = run([CODE, changelog_change("PPDS.Cli", after)])
         assert not result.passed
         assert "empty `## [Unreleased]`" in result.failures[0]
+        assert "CONTRIBUTING.md" in result.failures[0]
 
     def test_entry_under_released_section_fails(self):
         after = add_under(BASE_CHANGELOG, "## [1.4.2] - 2026-10-30", "- Late entry (#3).")
@@ -194,7 +193,7 @@ class TestScope:
         assert any("no package CHANGELOG" in note for note in result.notes)
 
     def test_changes_outside_src_are_not_checked(self):
-        result = run([FileChange(path="scripts/ci/check_pr_size.py"),
+        result = run([FileChange(path="scripts/ci/check_changelog_entry.py"),
                       FileChange(path="docs/RELEASE.md")], body="")
         assert result.passed
 
@@ -633,18 +632,17 @@ class TestInputJson:
 # ---------------------------------------------------------------------------
 
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "changelog-check.yml"
-POST_MERGE = REPO_ROOT / ".github" / "workflows" / "post-merge-release-check.yml"
 
 
-def _workflow(path: Path = WORKFLOW) -> dict:
-    return yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+def _workflow() -> dict:
+    return yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
 
 
 class TestWorkflow:
     def test_runs_on_every_input_change(self):
         trigger = _workflow()["on"]["pull_request"]
         assert {"opened", "synchronize", "edited", "labeled", "unlabeled"} <= set(trigger["types"])
-        assert trigger["branches"] == ["main", "develop"]
+        assert trigger["branches"] == ["main"]
         assert "paths" not in trigger
 
     def test_runs_the_script_with_the_event_and_full_history(self):
@@ -664,41 +662,6 @@ class TestWorkflow:
 
     def test_reads_only(self):
         assert _workflow()["permissions"] == {"contents": "read"}
-
-    def test_is_not_part_of_the_pre_merge_gate_aggregate(self):
-        gate = _workflow(REPO_ROOT / ".github" / "workflows" / "pre-merge-gate.yml")
-        assert "changelog-entry" not in gate["jobs"]["pre-merge-gate"]["needs"]
-
-
-def _post_merge_step(name: str) -> dict:
-    steps = _workflow(POST_MERGE)["jobs"]["patch-release-detection"]["steps"]
-    return next(s for s in steps if s.get("name") == name)
-
-
-@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
-class TestPostMergeLabelStep:
-    STEP = "Record the breaking-change label for the release plan"
-
-    def _run(self, tmp_path, labels):
-        event = {"pull_request": {"number": 42, "title": "t", "merge_commit_sha": "a" * 40,
-                                  "labels": [{"name": label} for label in labels]}}
-        (tmp_path / "event.json").write_text(json.dumps(event), encoding="utf-8")
-        completed = subprocess.run(["bash", "-e", "-c", _post_merge_step(self.STEP)["run"]], cwd=tmp_path,
-                                   env={**os.environ, "GITHUB_EVENT_PATH": str(tmp_path / "event.json")},
-                                   capture_output=True, text=True)
-        assert completed.returncode == 0, completed.stderr
-        return json.loads((tmp_path / "breaking-prs.json").read_text())
-
-    def test_labelled_pull_request_is_written(self, tmp_path):
-        assert self._run(tmp_path, ["release:patch", "breaking-change"]) == [
-            {"number": 42, "title": "t", "mergeCommit": {"oid": "a" * 40}}]
-
-    def test_unlabelled_pull_request_writes_an_empty_list(self, tmp_path):
-        assert self._run(tmp_path, ["release:patch"]) == []
-
-    def test_both_plan_runs_read_the_file(self):
-        build = _post_merge_step("Build explained release advisory")["run"]
-        assert build.count("--breaking-prs-file breaking-prs.json") == 2
 
 
 class TestRunbook:

@@ -8,11 +8,19 @@ This document explains how code scanning tools are configured for the PPDS repos
 |------|---------------|---------|
 | **CodeQL** (C#) | `.github/codeql/codeql-config.yml` | Security analysis (style rules disabled) |
 | **CodeQL** (TypeScript) | `.github/codeql/codeql-typescript-config.yml` | Security analysis of the VS Code extension |
-| **Copilot** | `.github/copilot-instructions.md` | PR review guidance |
-| **CodeRabbit** | `.coderabbit.yaml` | PR review |
+| **CodeRabbit** | `.coderabbit.yaml` | On-demand PR review via `@coderabbitai review` |
 | **Roslyn Analyzers** | `src/PPDS.Analyzers/` | Compile-time enforcement |
 
 ## CodeQL Configuration
+
+TypeScript runs on pushes and pull requests to main. C# runs in Full verification.
+
+A pull request has no C# results, so its CodeQL check is neutral and reports "1 configuration not found".
+That check then does not say whether the pull request adds an alert. Before merging, list the pull request's open alerts:
+
+```bash
+gh api "repos/{owner}/{repo}/code-scanning/alerts?ref=refs/pull/<number>/merge&state=open"
+```
 
 For C#, CodeQL runs the `security-and-quality` query suite with style rules disabled.
 
@@ -39,14 +47,12 @@ Test code is excluded from analysis:
 - `**/*Tests/**`
 - `**/*.Tests/**`
 
-## Bot Review Assessment
+## Reviewing results
 
-Based on PR feedback analysis:
-
-| Bot | Value | Notes |
-|-----|-------|-------|
-| **Copilot** | MIXED | Good for duplication, resource leaks; noisy for style |
-| **CodeQL** | LOW | Mostly style noise for this codebase |
+Use the [code standards](../CONTRIBUTING.md#code-standards) and the
+[operating rules](../docs/MERGE-POLICY.md).
+Investigate security findings even when a status is advisory. Automated
+comments do not replace independent review.
 
 ## Roslyn Analyzers (PPDS.Analyzers)
 
@@ -96,7 +102,7 @@ dotnet_diagnostic.PPDS006.severity = none
 When an analyzer flags code, follow this decision tree:
 
 1. **Is this a real bug?**
-   - YES → Create GitHub issue, fix the code
+   - YES → Follow the reporting guidance below and fix the cause
    - NO → Continue to step 2
 
 2. **Is it a framework/API constraint?**
@@ -117,7 +123,9 @@ When an analyzer flags code, follow this decision tree:
 
 ### Creating GitHub Issues for Real Bugs
 
-If a finding reveals a real bug:
+Report vulnerabilities privately under the [security policy](../SECURITY.md).
+For a non-sensitive bug that requires tracking:
+
 1. Create issue with `bug` label
 2. Reference the analyzer rule (e.g., "Found by PPDS012")
 3. Include the file and line number

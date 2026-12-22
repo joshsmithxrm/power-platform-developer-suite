@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -10,6 +11,8 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Metadata;
 using PPDS.Dataverse.Pooling;
+using PPDS.Dataverse.Security;
+using PPDS.Migration.Models;
 using PPDS.Migration.Progress;
 
 namespace PPDS.Migration.Import
@@ -95,6 +98,8 @@ namespace PPDS.Migration.Import
             var successCount = 0;
             var failureCount = 0;
             var skippedDuplicateCount = 0;
+            var unverifiedLinks = 0;
+            var expectedSkips = 0;
 
             // Get parallelism from connection pool
             var parallelism = _connectionPool.GetTotalRecommendedParallelism();
@@ -103,8 +108,14 @@ namespace PPDS.Migration.Import
 
             // Track all exceptions for non-ContinueOnError mode
             var exceptions = new ConcurrentBag<Exception>();
+            var errors = new ConcurrentQueue<MigrationError>();
             var shouldStop = false;
 
+            // The first tracked reporting interruption of this run, captured where the tick throws it (#2218).
+            var interruption = new ReportingInterruption();
+
+            try
+            {
             await Parallel.ForEachAsync(
                 allOperations,
                 new ParallelOptions
@@ -122,58 +133,62 @@ namespace PPDS.Migration.Import
 
                     var (entityName, m2mData) = operation;
 
-                    // Get mapped source ID
-                    if (!context.IdMappings.TryGetNewId(entityName, m2mData.SourceId, out var sourceNewId))
-                    {
-                        _logger?.LogDebug("Skipping M2M for unmapped source {Entity}:{Id}",
-                            entityName, m2mData.SourceId);
-                        return;
-                    }
-
-                    // Map target IDs - special handling for role entity
+                    var skippedTable = context.Data.Schema.GetEntity(entityName)?.ImportMode == ImportMode.Skip;
+                    var filtered = context.WrittenRecords?.IsFiltered(entityName, m2mData.SourceId) == true &&
+                        !context.WrittenRecords.WasAttempted(entityName, m2mData.SourceId);
+                    var written = context.TryGetWrittenId(entityName, m2mData.SourceId, out var sourceNewId)
+                        && !skippedTable && !filtered;
                     var mappedTargetIds = new List<Guid>();
-                    var isRoleTarget = m2mData.TargetEntityName.Equals("role", StringComparison.OrdinalIgnoreCase);
-
                     foreach (var targetId in m2mData.TargetIds)
                     {
-                        Guid? mappedId = null;
-
-                        // First try direct ID mapping
-                        if (context.IdMappings.TryGetNewId(m2mData.TargetEntityName, targetId, out var directMappedId))
+                        if (written && context.TryGetWrittenId(m2mData.TargetEntityName, targetId, out var mappedId))
                         {
-                            mappedId = directMappedId;
+                            mappedTargetIds.Add(mappedId);
+                            continue;
                         }
-                        // For role entity, check if same ID exists in target
-                        else if (isRoleTarget)
-                        {
-                            mappedId = await LookupRoleByIdAsync(targetId, ct).ConfigureAwait(false);
 
-                            // F4: surface role mapping skips so users can detect silent drops
-                            // (cross-environment role mapping is a documented limitation).
-                            // Emitted here, on the role lookup path, so the guard tracks the
-                            // actual failure rather than re-testing isRoleTarget in the shared
-                            // else branch below (which CodeQL flags as a constant condition).
-                            if (!mappedId.HasValue)
+                        var externalRole = written && m2mData.TargetEntityName.Equals("role", StringComparison.OrdinalIgnoreCase)
+                            && context.WrittenRecords?.WasAttempted(m2mData.TargetEntityName, targetId) != true;
+                        var code = ImportWarningCodes.ReferencesNotSent;
+                        var reason = written ? "target identity was not confirmed" : "source write was not confirmed";
+                        if (externalRole)
+                        {
+                            code = ImportWarningCodes.RoleMappingSkipped;
+                            try
                             {
-                                context.Warnings.AddWarning(new ImportWarning
+                                if (await RoleExistsAsync(targetId, ct).ConfigureAwait(false))
                                 {
-                                    Code = ImportWarningCodes.RoleMappingSkipped,
-                                    Entity = entityName,
-                                    Message = $"Role {targetId} could not be mapped in target environment for relationship '{m2mData.RelationshipName}' — association skipped. Cross-environment role mapping by ID requires matching role IDs; export role names to enable mapping by name.",
-                                    Impact = $"1 role association skipped for {entityName}:{m2mData.SourceId}"
-                                });
+                                    mappedTargetIds.Add(targetId);
+                                    continue;
+                                }
+                                reason = "role was not found";
+                            }
+                            catch (Exception ex) when (ex is not OperationCanceledException)
+                            {
+                                _logger?.LogWarning(ex, "Could not read role {RoleId}", targetId);
+                                reason = $"role lookup failed: {ex.Message}";
                             }
                         }
 
-                        if (mappedId.HasValue)
+                        if (skippedTable || filtered)
                         {
-                            mappedTargetIds.Add(mappedId.Value);
+                            code = ImportWarningCodes.SourceSkipped;
+                            reason = skippedTable ? "source table was skipped" : "source row was filtered";
+                            Interlocked.Increment(ref expectedSkips);
                         }
                         else
                         {
-                            _logger?.LogDebug("Could not map target {Entity}:{Id} for relationship {Relationship}",
-                                m2mData.TargetEntityName, targetId, m2mData.RelationshipName);
+                            Interlocked.Increment(ref unverifiedLinks);
                         }
+                        Interlocked.Increment(ref processedAssociations);
+                        context.Warnings.AddWarning(new ImportWarning
+                        {
+                            Code = code,
+                            Entity = entityName,
+                            Message = $"{m2mData.RelationshipName}: {entityName}:{m2mData.SourceId} to " +
+                                $"{m2mData.TargetEntityName}:{targetId} skipped because the {reason}.",
+                            Impact = "1 association skipped"
+                        });
                     }
 
                     if (mappedTargetIds.Count == 0)
@@ -201,16 +216,20 @@ namespace PPDS.Migration.Import
                     };
                     request.ApplyBypassOptions(context.Options);
 
+                    var accepted = false;
                     try
                     {
                         await client.ExecuteAsync(request).ConfigureAwait(false);
+                        accepted = true;
                         var newSuccess = Interlocked.Add(ref successCount, mappedTargetIds.Count);
+                        // Settled before the notice, so an interrupted import still reports it.
+                        context.RelationshipOutcomes?.AddSucceeded(mappedTargetIds.Count);
                         var current = Interlocked.Add(ref processedAssociations, mappedTargetIds.Count);
 
                         // Report progress (throttled to reduce log verbosity)
                         if (ShouldReportProgress(current, totalTargetAssociations))
                         {
-                            context.Progress.Report(new ProgressEventArgs
+                            ReportAssociationProgress(context, new ProgressEventArgs
                             {
                                 Phase = MigrationPhase.ProcessingRelationships,
                                 Entity = entityName,
@@ -219,10 +238,14 @@ namespace PPDS.Migration.Import
                                 Total = totalTargetAssociations,
                                 SuccessCount = newSuccess,
                                 Message = $"[M2M] {resolvedRelationshipName}"
-                            });
+                            }, interruption, cancellationToken);
                         }
                     }
-                    catch (Exception ex)
+                    // A failure to notify about a settled association is not an association outcome. It
+                    // escapes: this import's own report-write failure always, a cancellation the progress
+                    // observer threw always, and any other progress observer failure after a settled file
+                    // rejection (the tick lets through only what it does not drop).
+                    catch (Exception ex) when (!IsNotificationFailure(context, ex))
                     {
                         // Check if this is a "duplicate key" error - association already exists
                         // This is idempotent success: the desired state (association exists) is achieved
@@ -233,13 +256,14 @@ namespace PPDS.Migration.Import
 
                             // Count as success since the association exists (idempotent)
                             var newSuccess = Interlocked.Add(ref successCount, mappedTargetIds.Count);
+                            context.RelationshipOutcomes?.AddSucceeded(mappedTargetIds.Count);
                             var current = Interlocked.Add(ref processedAssociations, mappedTargetIds.Count);
                             Interlocked.Increment(ref skippedDuplicateCount);
 
                             // Report progress (throttled to reduce log verbosity)
                             if (ShouldReportProgress(current, totalTargetAssociations))
                             {
-                                context.Progress.Report(new ProgressEventArgs
+                                ReportAssociationProgress(context, new ProgressEventArgs
                                 {
                                     Phase = MigrationPhase.ProcessingRelationships,
                                     Entity = entityName,
@@ -248,7 +272,7 @@ namespace PPDS.Migration.Import
                                     Total = totalTargetAssociations,
                                     SuccessCount = newSuccess,
                                     Message = $"[M2M] {resolvedRelationshipName}"
-                                });
+                                }, interruption, cancellationToken);
                             }
                         }
                         else
@@ -257,6 +281,10 @@ namespace PPDS.Migration.Import
                             _logger?.LogDebug(ex, "Failed to associate {Source} with {TargetCount} targets via {Relationship}",
                                 sourceNewId, mappedTargetIds.Count, m2mData.RelationshipName);
                             Interlocked.Increment(ref failureCount);
+                            context.RelationshipOutcomes?.AddFailed();
+                            // A progress observer can also fail here, after the target accepted the link.
+                            if (!accepted)
+                                errors.Enqueue(DescribeFailure(entityName, m2mData, mappedTargetIds, ex));
 
                             if (!context.Options.ContinueOnError)
                             {
@@ -266,6 +294,18 @@ namespace PPDS.Migration.Import
                         }
                     }
                 }).ConfigureAwait(false);
+            }
+            // The interruption escaped its worker, so the loop failed. Once every worker has drained, the loop
+            // may surface something else instead: the client release that ran while the interruption unwound
+            // (await using), a sibling's ordinary release or acquisition fault recorded first, or a caller
+            // cancellation requested later (the loop then discards every recorded exception). The same exception
+            // object is restored, so the importer handles it exactly as if it had surfaced alone (#2218).
+            catch (Exception drained) when (interruption.First is { } first &&
+                                            !ReferenceEquals(drained, first.SourceException))
+            {
+                _logger?.LogDebug(drained, "M2M association phase stopped by a reporting interruption; this failure is logged, not surfaced");
+                first.Throw();
+            }
 
             // If we stopped due to errors in non-ContinueOnError mode, rethrow all
             if (!exceptions.IsEmpty)
@@ -279,12 +319,12 @@ namespace PPDS.Migration.Import
             // Report final completion (parallel counting may not hit exact total)
             if (totalTargetAssociations > 0)
             {
-                context.Progress.Report(new ProgressEventArgs
+                context.TrackedProgress.Report(new ProgressEventArgs
                 {
                     Phase = MigrationPhase.ProcessingRelationships,
                     Entity = "M2M",
                     Relationship = "All relationships",
-                    Current = successCount + failureCount,
+                    Current = successCount + failureCount + unverifiedLinks + expectedSkips,
                     Total = totalTargetAssociations,
                     SuccessCount = successCount,
                     FailureCount = failureCount,
@@ -312,66 +352,136 @@ namespace PPDS.Migration.Import
 
             return new PhaseResult
             {
-                Success = failureCount == 0 && !_metadataCacheLoadFailed,
+                Success = failureCount == 0 && unverifiedLinks == 0 && !_metadataCacheLoadFailed,
+                NotAttemptedCount = unverifiedLinks + expectedSkips,
                 RecordsProcessed = successCount + failureCount,
                 SuccessCount = successCount,
                 FailureCount = failureCount,
-                Duration = stopwatch.Elapsed
+                Duration = stopwatch.Elapsed,
+                Errors = errors.ToArray()
+            };
+        }
+
+        // One request can carry many links. Name the first few so the row stays readable.
+        private static MigrationError DescribeFailure(
+            string entityName, ManyToManyRelationshipData link, IReadOnlyList<Guid> targetIds, Exception ex)
+        {
+            const int maxIdsShown = 5;
+            var ids = string.Join(", ", targetIds.Take(maxIdsShown));
+            var more = targetIds.Count > maxIdsShown ? $" and {targetIds.Count - maxIdsShown} more" : "";
+            return new MigrationError
+            {
+                Phase = MigrationPhase.ProcessingRelationships,
+                EntityLogicalName = entityName,
+                RecordId = link.SourceId,
+                ErrorCode = (ex as System.ServiceModel.FaultException<OrganizationServiceFault>)?.Detail?.ErrorCode,
+                Message = $"Link request for {link.RelationshipName} to {link.TargetEntityName} {ids}{more} failed: " +
+                    ConnectionStringRedactor.RedactExceptionMessage(ex.Message)
             };
         }
 
         /// <summary>
-        /// Attempts to find a matching role in the target environment by ID.
+        /// Reports a throttled association tick. Before any file rejection is settled, or without the
+        /// importer's tracker, this is a plain report and a failure keeps its existing handling, except
+        /// for this import's own report-write failure and a cancellation (see <see cref="IsNotificationFailure"/>).
         /// </summary>
         /// <remarks>
+        /// Once this import has settled a rejected file, a failure thrown by the progress observer for the
+        /// tick is dropped: it is neither an association failure nor (through the duplicate-key text check)
+        /// an association success, and it does not stop the phase. Cancellation is not dropped, and neither
+        /// is this import's own report-write failure (<see cref="ImportOutputManager.IdentifyWriteFailure"/>,
+        /// matched by the manager's identity): it stops the import, which reports the incomplete report.
+        /// Anything the observer did not throw keeps its existing handling. The tick goes through the
+        /// internal <see cref="ImportContext.TrackedProgress"/>, which records the observer's exception by
+        /// reference.
         /// <para>
-        /// This method only succeeds when the source and target environments share the same role IDs
-        /// (e.g., same tenant or restored from backup). For cross-environment migrations where role IDs
-        /// differ, this returns null because we don't have the source role name to look up by name.
-        /// </para>
-        /// <para>
-        /// Known limitation: Proper role mapping requires exporting role names alongside IDs in the
-        /// migration schema. This is tracked for future enhancement.
+        /// A reporting interruption the tick lets through (see <see cref="ReportingInterruption"/>) is also captured
+        /// in an exception filter, before the worker's client scope unwinds, unless the caller's
+        /// <paramref name="cancellationToken"/> was already cancelled when the tick started: an earlier caller
+        /// cancellation keeps its precedence. Nothing is caught or wrapped here.
         /// </para>
         /// </remarks>
-        private async Task<Guid?> LookupRoleByIdAsync(
-            Guid sourceRoleId,
+        private static void ReportAssociationProgress(
+            ImportContext context, ProgressEventArgs args, ReportingInterruption interruption,
             CancellationToken cancellationToken)
         {
-            // First, we need to get the role name from source environment
-            // Since we only have the source ID, we need to query for it
+            // Read before the tick, so a cancellation requested by the observer itself is not an earlier one.
+            var cancelledBefore = cancellationToken.IsCancellationRequested;
             try
             {
-                await using var client = await _connectionPool.GetClientAsync(null, cancellationToken: cancellationToken).ConfigureAwait(false);
-
-                // Try to retrieve the role by ID - if it exists in target, we can use it directly
-                var fetchXml = $@"<fetch top='1'>
-                    <entity name='role'>
-                        <attribute name='name' />
-                        <filter>
-                            <condition attribute='roleid' operator='eq' value='{sourceRoleId}' />
-                        </filter>
-                    </entity>
-                </fetch>";
-
-                var response = await client.RetrieveMultipleAsync(
-                    new Microsoft.Xrm.Sdk.Query.FetchExpression(fetchXml)).ConfigureAwait(false);
-
-                if (response.Entities.Count > 0)
-                {
-                    // Role exists with same ID in target
-                    return sourceRoleId;
-                }
+                context.TrackedProgress.Report(args);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!cancelledBefore && interruption.Capture(context, ex))
             {
-                _logger?.LogWarning(ex, "Role lookup by ID {RoleId} failed — role may not exist in target environment", sourceRoleId);
+                // Unreachable: Capture always returns false, so the exception is never caught here.
+                throw;
             }
+            catch (Exception ex) when (ex is not OperationCanceledException &&
+                                       !IsOwnReportFailure(context, ex) &&
+                                       context.ObserverFailures?.IsSettledProgressFailure(ex) == true)
+            {
+                // The rejection is already recorded and reported; only this progress tick is lost.
+            }
+        }
 
-            // Role doesn't exist with source ID - this is the common case
-            // We need to find it by name, but we don't have the source name here
-            // For now, return null - proper solution requires exporting role names
-            return null;
+        // This import's own report-write failure, by the manager's identity, not by type or message.
+        private static bool IsOwnReportFailure(ImportContext context, Exception ex) =>
+            context.Options.OutputManager?.IdentifyWriteFailure(ex) is not null;
+
+        /// <summary>
+        /// True when <paramref name="ex"/> stopped a notification about an association outcome that is already
+        /// counted, so it must not be counted again as a failed (or, by its text, an existing) association.
+        /// </summary>
+        /// <remarks>
+        /// This import's own report-write failure and a cancellation thrown by the progress observer qualify
+        /// with or without a file rejection. Any other progress observer failure qualifies only after a settled
+        /// file rejection; before one, it keeps its existing handling. Anything an observer did not throw
+        /// (an association failure, including a cancellation from the request) never qualifies.
+        /// </remarks>
+        private static bool IsNotificationFailure(ImportContext context, Exception ex)
+        {
+            if (IsOwnReportFailure(context, ex))
+                return true;
+            if (context.ObserverFailures is not { } observers)
+                return false;
+            return (ex is OperationCanceledException && observers.SourceOf(ex) == ObserverSource.Progress)
+                || observers.IsSettledProgressFailure(ex);
+        }
+
+        /// <summary>
+        /// The first tracked reporting interruption thrown by an association tick in one
+        /// <see cref="ProcessAsync"/> run: this import's own report-write failure (either stream, matched by the
+        /// manager's identity) or a cancellation the progress observer threw (matched by reference through
+        /// <see cref="ImportContext.ObserverFailures"/>). A cancellation raised anywhere else, such as one a
+        /// sibling worker induced, is never captured. Set once, by compare-exchange. Thread-safe.
+        /// </summary>
+        private sealed class ReportingInterruption
+        {
+            private ExceptionDispatchInfo? _first;
+
+            internal ExceptionDispatchInfo? First => Volatile.Read(ref _first);
+
+            // Runs in an exception filter, before any scope unwinds. Always returns false.
+            internal bool Capture(ImportContext context, Exception ex)
+            {
+                if (Volatile.Read(ref _first) == null &&
+                    (IsOwnReportFailure(context, ex) ||
+                     (ex is OperationCanceledException &&
+                      context.ObserverFailures?.SourceOf(ex) == ObserverSource.Progress)))
+                {
+                    Interlocked.CompareExchange(ref _first, ExceptionDispatchInfo.Capture(ex), null);
+                }
+                return false;
+            }
+        }
+
+        private async Task<bool> RoleExistsAsync(Guid id, CancellationToken cancellationToken)
+        {
+            await using var client = await _connectionPool.GetClientAsync(null, cancellationToken: cancellationToken).ConfigureAwait(false);
+            var query = new Microsoft.Xrm.Sdk.Query.QueryExpression("role") { TopCount = 1 };
+            query.Criteria.AddCondition("roleid", Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal, id);
+            var roles = await client.RetrieveMultipleAsync(query, cancellationToken).ConfigureAwait(false);
+            return roles.Entities.Count > 0;
         }
 
         /// <summary>

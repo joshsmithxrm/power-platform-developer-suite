@@ -14,6 +14,8 @@ using PPDS.Cli.Services.Solutions;
 using PPDS.Dataverse.Generated;
 using PPDS.Dataverse.Models;
 using PPDS.Dataverse.Pooling;
+using RetrieveUnpublishedRequest = Microsoft.Crm.Sdk.Messages.RetrieveUnpublishedRequest;
+using RetrieveUnpublishedResponse = Microsoft.Crm.Sdk.Messages.RetrieveUnpublishedResponse;
 
 namespace PPDS.Cli.Services.WebResources;
 
@@ -305,81 +307,191 @@ public class WebResourceService : IWebResourceService
         bool published = false,
         CancellationToken cancellationToken = default)
     {
-        await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
-
         var contentColumns = new ColumnSet(
             WebResource.Fields.Content,
             WebResource.Fields.Name,
             WebResource.Fields.WebResourceType,
             WebResource.Fields.ModifiedOn);
 
-        Entity entity;
-        if (published)
-        {
-            // Standard retrieve returns published content
-            var query = new QueryExpression(WebResource.EntityLogicalName)
-            {
-                ColumnSet = contentColumns,
-                TopCount = 1
-            };
-            query.Criteria.AddCondition(WebResource.Fields.WebResourceId, ConditionOperator.Equal, id);
+        var what = published
+            ? "the published content of the web resource"
+            : "the unpublished content of the web resource";
 
-            var results = await client.RetrieveMultipleAsync(query, cancellationToken);
-            if (results.Entities.FirstOrDefault() is not { } found)
+        Entity? entity;
+        try
+        {
+            await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
+
+            // Only the resource request can tell us that this ID is absent. Acquiring or
+            // releasing the client can fail independently of the requested resource.
+            if (published)
             {
-                return null;
+                // Standard retrieve returns published content. Only zero rows establish absence: a query
+                // answers "no such record" with an empty result, so a missing-record fault from it is a
+                // failed read, and a null reply is not "zero rows" either (#2084).
+                var query = new QueryExpression(WebResource.EntityLogicalName)
+                {
+                    ColumnSet = contentColumns,
+                    TopCount = 1
+                };
+                query.Criteria.AddCondition(WebResource.Fields.WebResourceId, ConditionOperator.Equal, id);
+
+                EntityCollection? results;
+                try
+                {
+                    results = await client.RetrieveMultipleAsync(query, cancellationToken);
+                }
+                catch (Exception ex) when (WebResourceReadFailure.IsDoesNotExist(ex))
+                {
+                    throw new PpdsException(ErrorCodes.External.ServiceUnavailable,
+                        $"Dataverse returned an error, so {what} could not be read.", ex);
+                }
+
+                entity = (results ?? throw IncompleteReply(what)).Entities.FirstOrDefault();
             }
-            entity = found;
+            else
+            {
+                // RetrieveUnpublished returns latest saved (unpublished) content. Only its missing-record fault
+                // establishes absence; a null, wrongly typed or entity-less reply is a service failure (#2084).
+                var request = new RetrieveUnpublishedRequest
+                {
+                    Target = new EntityReference(WebResource.EntityLogicalName, id),
+                    ColumnSet = contentColumns
+                };
+
+                OrganizationResponse? response;
+                try
+                {
+                    response = await client.ExecuteAsync(request, cancellationToken);
+                }
+                catch (Exception ex) when (WebResourceReadFailure.IsDoesNotExist(ex))
+                {
+                    _logger.LogDebug("Web resource {Id} does not exist", id);
+                    return null;
+                }
+
+                entity = DraftEntity(response) ?? throw IncompleteReply(what);
+            }
+
+            // A row for another record or table is not an answer about this one.
+            if (entity is not null && !IsReplyFor(entity, id))
+            {
+                throw IncompleteReply(what);
+            }
+        }
+        catch (Exception ex) when (WebResourceReadFailure.Translate(ex, what, cancellationToken) is { } failure)
+        {
+            _logger.LogDebug(ex, "Reading {What} {Id} failed", what, id);
+            throw failure;
+        }
+
+        // An empty published query establishes absence. An incomplete draft reply cannot.
+        if (entity is null)
+        {
+            return null;
+        }
+
+        var webResourceType = entity.GetAttributeValue<OptionSetValue>(WebResource.Fields.WebResourceType)?.Value ?? 0;
+
+        // The requested content is missing from the reply. A binary resource keeps its metadata without text;
+        // for any other type (text, or a type the reply did not state) an empty editor or file would look like a
+        // successful read of an empty resource, so the read fails instead (#2084). Valid empty text is "" and
+        // decodes to "".
+        string? decodedContent;
+        if (entity.Attributes.TryGetValue(WebResource.Fields.Content, out var raw) && raw is string base64Content)
+        {
+            decodedContent = Encoding.UTF8.GetString(Convert.FromBase64String(base64Content));
+        }
+        else if (WebResourceInfo.IsBinaryType(webResourceType))
+        {
+            decodedContent = null;
         }
         else
         {
-            // RetrieveUnpublished returns latest saved (unpublished) content
-            try
-            {
-                entity = await client.RetrieveUnpublishedAsync(
-                    WebResource.EntityLogicalName, id, contentColumns, cancellationToken);
-            }
-            catch (Exception) when (!cancellationToken.IsCancellationRequested)
-            {
-                // RetrieveUnpublished throws if the resource doesn't exist;
-                // return null for consistency with the published path
-                return null;
-            }
+            _logger.LogDebug("Reading {What} {Id} returned no content", what, id);
+            throw new PpdsException(ErrorCodes.External.ServiceUnavailable,
+                $"Dataverse returned {what} without its content. Retry the read.");
         }
-
-        var base64Content = entity.GetAttributeValue<string>(WebResource.Fields.Content);
-        var decodedContent = base64Content != null
-            ? Encoding.UTF8.GetString(Convert.FromBase64String(base64Content))
-            : null;
 
         return new WebResourceContent(
             id,
             entity.GetAttributeValue<string>(WebResource.Fields.Name) ?? "",
-            entity.GetAttributeValue<OptionSetValue>(WebResource.Fields.WebResourceType)?.Value ?? 0,
+            webResourceType,
             decodedContent,
             entity.GetAttributeValue<DateTime?>(WebResource.Fields.ModifiedOn));
     }
 
-    /// <inheritdoc />
-    public async Task<DateTime?> GetModifiedOnAsync(Guid id, CancellationToken cancellationToken = default)
-    {
-        await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
+    private static PpdsException IncompleteReply(string what)
+        => new(ErrorCodes.External.ServiceUnavailable,
+            $"Dataverse returned an incomplete reply for {what}. Retry the read.");
 
+    /// <summary>The entity of a RetrieveUnpublished reply, or null when the reply is null, of another type or carries no entity.</summary>
+    private static Entity? DraftEntity(OrganizationResponse? response)
+        => response is RetrieveUnpublishedResponse { Results: { } results }
+           && results.TryGetValue("Entity", out var value)
+           && value is Entity entity
+            ? entity
+            : null;
+
+    /// <summary>Whether a returned row can be the requested web resource (an unset id or table name is not contradicted).</summary>
+    private static bool IsReplyFor(Entity entity, Guid id)
+        => (string.IsNullOrEmpty(entity.LogicalName) || entity.LogicalName == WebResource.EntityLogicalName)
+           && (entity.Id == Guid.Empty || entity.Id == id);
+
+    /// <inheritdoc />
+    public async Task<WebResourceVersion?> GetModifiedOnAsync(Guid id, CancellationToken cancellationToken = default)
+    {
         var query = new QueryExpression(WebResource.EntityLogicalName)
         {
-            ColumnSet = new ColumnSet(WebResource.Fields.ModifiedOn),
+            ColumnSet = new ColumnSet(WebResource.Fields.ModifiedOn, "versionnumber"),
             TopCount = 1
         };
         query.Criteria.AddCondition(WebResource.Fields.WebResourceId, ConditionOperator.Equal, id);
 
         _logger.LogDebug("Getting modifiedOn for web resource: {Id}", id);
 
-        var results = await client.RetrieveMultipleAsync(query, cancellationToken);
-        return results.Entities.FirstOrDefault()?.GetAttributeValue<DateTime?>(WebResource.Fields.ModifiedOn);
+        const string what = "the modified time of the web resource";
+        EntityCollection? results;
+        try
+        {
+            await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
+            results = await client.RetrieveMultipleAsync(query, cancellationToken);
+        }
+        catch (Exception ex) when (WebResourceReadFailure.Translate(ex, what, cancellationToken) is { } failure)
+        {
+            // The conflict check of push and of the extension's save: a failed read is reported as itself (#2010).
+            _logger.LogDebug(ex, "Reading {What} {Id} failed", what, id);
+            throw failure;
+        }
+
+        // Only an actual empty result means the resource does not exist. A null reply, a row for another record or
+        // table, or a row without a modified time is not an answer the conflict check can compare, so it fails
+        // instead of reading as "deleted" or "changed" (#2084).
+        if (results?.Entities is not { } rows)
+        {
+            _logger.LogDebug("Reading {What} {Id} returned no reply", what, id);
+            throw IncompleteReply(what);
+        }
+
+        var row = rows.FirstOrDefault();
+        if (row is null)
+        {
+            return null;
+        }
+
+        if (!IsReplyFor(row, id)
+            || !row.Attributes.TryGetValue(WebResource.Fields.ModifiedOn, out var raw)
+            || raw is not DateTime modifiedOn)
+        {
+            _logger.LogDebug("Reading {What} {Id} returned an incomplete row", what, id);
+            throw IncompleteReply(what);
+        }
+
+        return new WebResourceVersion(modifiedOn, row.RowVersion);
     }
 
     /// <inheritdoc />
-    public async Task UpdateContentAsync(Guid id, string content, CancellationToken cancellationToken = default)
+    public async Task UpdateContentAsync(Guid id, string content, CancellationToken cancellationToken = default, string? expectedRowVersion = null)
     {
         _guard.EnsureCanMutate("webresources.updateContent");
 
@@ -387,12 +499,16 @@ public class WebResourceService : IWebResourceService
         var info = await GetAsync(id, cancellationToken);
         if (info == null)
         {
-            throw new KeyNotFoundException($"Web resource '{id}' not found.");
+            throw new PpdsException(
+                ErrorCodes.WebResource.NotFound,
+                "Web resource not found.",
+                new Dictionary<string, object> { ["id"] = id.ToString() });
         }
 
         if (!info.IsTextType)
         {
-            throw new InvalidOperationException(
+            throw new PpdsException(
+                ErrorCodes.WebResource.NotEditable,
                 $"Web resource '{info.Name}' is a {info.TypeName} file and cannot be edited. Binary types are read-only.");
         }
 
@@ -405,7 +521,10 @@ public class WebResourceService : IWebResourceService
             [WebResource.Fields.Content] = base64Content
         };
 
-        await client.UpdateAsync(update, cancellationToken);
+        if (expectedRowVersion is null)
+            await client.UpdateAsync(update, cancellationToken);
+        else
+            await ConditionalUpdate.SendAsync(client, update, expectedRowVersion, "web resource", ErrorCodes.WebResource.Conflict, cancellationToken);
 
         _logger.LogInformation("Updated web resource content: {Name} ({Id})", info.Name, id);
     }

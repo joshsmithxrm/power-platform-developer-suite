@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json.Serialization;
+using PPDS.Migration.Import;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Pooling;
 
@@ -19,6 +22,9 @@ namespace PPDS.Migration.Progress
         /// Gets or sets the number of records in the source data file.
         /// </summary>
         public int? SourceRecordCount { get; set; }
+
+        // Source totals include filtered rows, and SuccessCount also includes later phases.
+        internal int? RecordsImported { get; set; }
 
         /// <summary>
         /// Gets or sets the total records processed.
@@ -69,6 +75,53 @@ namespace PPDS.Migration.Progress
         /// </summary>
         public int? RelationshipsFailed { get; set; }
 
+        /// <summary>All withheld links, including expected skips for filtered sources and skipped source tables.</summary>
+        public int? RelationshipsSkipped { get; set; }
+
+        /// <summary>Rows excluded by a record filter rather than by per-table skip.</summary>
+        public int? FilteredRecordCount { get; set; }
+
+        /// <summary>Rejected entity rows excluding later phases.</summary>
+        public int? EntityFailureCount { get; set; }
+
+        /// <summary>
+        /// Gets or sets the number of records that failed because a deferred lookup could not be resolved.
+        /// They are included in <see cref="FailureCount"/>; their entity-phase write is not undone.
+        /// Only populated for import operations; null otherwise.
+        /// </summary>
+        public int? UnresolvedLookupFailures { get; set; }
+
+        /// <summary>
+        /// Gets or sets the number of record writes known not to have run.
+        /// </summary>
+        public int? NotAttemptedCount { get; set; }
+
+        /// <summary>Number of deferred updates known not to have run.</summary>
+        public int? DeferredUpdatesNotAttempted { get; set; }
+
+        /// <summary>Number of primary writes awaiting confirmation in the target.</summary>
+        public int? RecordsUnconfirmed { get; set; }
+
+        /// <summary>Number of deferred writes awaiting confirmation in the target.</summary>
+        public int? DeferredUpdatesUnconfirmed { get; set; }
+
+        internal int UnconfirmedCount => Math.Max(
+            RecordsUnconfirmed.GetValueOrDefault() + DeferredUpdatesUnconfirmed.GetValueOrDefault(),
+            Errors?.Count(error => error.IsUnconfirmed) ?? 0);
+
+        /// <summary>
+        /// Gets or sets the number of unresolved lookups left unset instead of failing the record.
+        /// Only populated for import operations; null otherwise.
+        /// </summary>
+        public int? UnresolvedLookupsSkipped { get; set; }
+
+        /// <summary>
+        /// Gets or sets the number of source records in tables marked <c>importMode="skip"</c>:
+        /// read from the data file and counted in <see cref="SourceRecordCount"/>, but never written.
+        /// Only populated for import operations when such a table has records; null otherwise.
+        /// </summary>
+        public int? SkippedRecordCount { get; set; }
+
         /// <summary>
         /// Gets or sets the connection pool statistics at the end of the operation.
         /// </summary>
@@ -88,6 +141,10 @@ namespace PPDS.Migration.Progress
     /// </summary>
     public class MigrationError
     {
+        /// <summary>True if the write outcome must be verified in the target before retrying.</summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+        public bool IsUnconfirmed { get; init; }
+
         /// <summary>
         /// Gets or sets the phase where the error occurred.
         /// </summary>
@@ -99,7 +156,8 @@ namespace PPDS.Migration.Progress
         public string? EntityLogicalName { get; set; }
 
         /// <summary>
-        /// Gets or sets the record index (position in batch).
+        /// Gets or sets the record index: the zero-based position of the record among the records
+        /// of its entity sent for import (after record filters), across all batches.
         /// </summary>
         public int? RecordIndex { get; set; }
 
@@ -125,12 +183,37 @@ namespace PPDS.Migration.Progress
         public DateTime Timestamp { get; set; } = DateTime.UtcNow;
 
         /// <summary>
-        /// Gets or sets diagnostics identifying which record(s) caused the batch failure.
+        /// Gets or sets fields in the failed batch whose reference IDs match IDs in the fault.
+        /// A match alone does not establish why a write failed.
         /// </summary>
-        /// <remarks>
-        /// Populated when a batch fails with a "Does Not Exist" error. Contains details
-        /// about which record contains the problematic reference and the pattern detected.
-        /// </remarks>
         public IReadOnlyList<BatchFailureDiagnostic>? Diagnostics { get; set; }
+
+        /// <summary>
+        /// The error pattern the importer assigned to this error. When set, error reports use it instead
+        /// of classifying the message text.
+        /// </summary>
+        internal string? Pattern { get; set; }
+
+        /// <summary>The effective write operation, when known.</summary>
+        internal string? Operation { get; set; }
+
+        /// <summary>
+        /// A client release failure during primary or deferred writes is a run-level diagnostic.
+        /// Keep the error in the report stream without treating it as a failed record.
+        /// Internal and never serialized.
+        /// </summary>
+        [JsonIgnore]
+        internal bool CleanupDiagnostic { get; set; }
+
+        // The strict lookup stop follows the affected rows. Neither this line nor client cleanup
+        // can turn a confirmed write into a row rejection or a retry candidate.
+        internal bool IsRunDiagnostic => CleanupDiagnostic || this is
+        {
+            Phase: MigrationPhase.Importing, Pattern: UnresolvedLookupException.ErrorPattern,
+            RecordId: null, RecordIndex: null
+        };
+
+        internal bool IsRecordFailure => !IsUnconfirmed && !IsRunDiagnostic &&
+            Phase != MigrationPhase.ProcessingRelationships;
     }
 }

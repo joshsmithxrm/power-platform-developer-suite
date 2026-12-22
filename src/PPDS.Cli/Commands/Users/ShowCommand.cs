@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.Users;
 
@@ -13,12 +14,16 @@ namespace PPDS.Cli.Commands.Users;
 /// </summary>
 public static class ShowCommand
 {
-    public static Command Create()
+    public static Command Create() => Create(null);
+
+    /// <summary>Creates the command; tests pass <paramref name="providerFactory"/> to supply the services.</summary>
+    internal static Command Create(
+        Func<string?, string?, GlobalOptionValues, CancellationToken, Task<ServiceProvider>>? providerFactory)
     {
-        var userArgument = new Argument<string>("user")
+        var userArgument = RecordIdValues.IdOrName(new Argument<string>("user")
         {
             Description = "User ID (GUID) or domain name (e.g., user@domain.com)"
-        };
+        });
 
         var command = new Command("show", "Show user details")
         {
@@ -36,7 +41,7 @@ public static class ShowCommand
             var environment = parseResult.GetValue(UsersCommandGroup.EnvironmentOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
-            return await ExecuteAsync(user, profile, environment, globalOptions, cancellationToken);
+            return await ExecuteAsync(user, profile, environment, globalOptions, cancellationToken, providerFactory);
         });
 
         return command;
@@ -47,19 +52,22 @@ public static class ShowCommand
         string? profile,
         string? environment,
         GlobalOptionValues globalOptions,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<string?, string?, GlobalOptionValues, CancellationToken, Task<ServiceProvider>>? providerFactory = null)
     {
         var writer = ServiceFactory.CreateOutputWriter(globalOptions);
 
         try
         {
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
-                profile,
-                environment,
-                globalOptions.Verbose,
-                globalOptions.Debug,
-                ProfileServiceFactory.DefaultDeviceCodeCallback,
-                cancellationToken);
+            await using var serviceProvider = providerFactory is null
+                ? await ProfileServiceFactory.CreateFromProfilesAsync(
+                    profile,
+                    environment,
+                    globalOptions.Verbose,
+                    globalOptions.Debug,
+                    ProfileServiceFactory.DefaultDeviceCodeCallback,
+                    cancellationToken)
+                : await providerFactory(profile, environment, globalOptions, cancellationToken);
 
             var userService = serviceProvider.GetRequiredService<IUserService>();
             var connectionInfo = serviceProvider.GetRequiredService<ResolvedConnectionInfo>();

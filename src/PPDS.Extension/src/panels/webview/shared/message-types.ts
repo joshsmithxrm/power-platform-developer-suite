@@ -41,8 +41,14 @@ export type QueryPanelHostToWebview =
     | { command: 'queryResult'; data: QueryResultResponse; dmlFailure?: string }
     /** message: why nothing ran (declined, review dismissed); the webview shows it instead of the default text. */
     | { command: 'queryCancelled'; message?: string }
+    /** The cancel was sent to the daemon, which has not answered yet; message states no outcome. */
+    | { command: 'queryCancelling'; message: string }
     | { command: 'queryError'; error: string; diagnostics?: Array<{ start: number; length: number; severity: string; message: string }> }
     | { command: 'appendResults'; data: QueryResultResponse }
+    /** The panel's environment or profile changed: the previous target's rows and paging state are dropped; message says why. */
+    | { command: 'resultsCleared'; message: string }
+    /** Cancel stopped a Load More page request: the rows already loaded stay and Load More is offered again. */
+    | { command: 'loadMoreCancelled'; message: string }
     | { command: 'clipboardContent'; text: string }
     | { command: 'completionResult'; requestId: number; items: CompletionItemDto[] }
     | { command: 'validationResult'; requestId: number; diagnostics: Array<{ start: number; length: number; severity: string; message: string }> }
@@ -378,9 +384,10 @@ export type ConnectionReferencesPanelHostToWebview =
     | { command: 'connectionReferencesLoaded'; references: ConnectionReferenceViewDto[]; totalCount: number; filtersApplied: string[] }
     | { command: 'connectionReferenceDetailLoaded'; detail: ConnectionReferenceDetailViewDto; environmentId: string | null }
     | { command: 'analyzeResult'; result: ConnectionReferencesAnalyzeViewDto }
-    | { command: 'solutionListLoaded'; solutions: SolutionOptionDto[] }
+    | { command: 'solutionListLoaded'; solutions: SolutionOptionDto[]; selectedSolutionId: string | null }
     | { command: 'deploymentSettingsSynced'; filePath: string; envVars: DeploymentSettingsSyncStatsDto; connectionRefs: DeploymentSettingsSyncStatsDto }
     | { command: 'connectionsLoaded'; logicalName: string; connections: ConnectionPickerOptionDto[] }
+    | { command: 'connectionsLoadFailed'; logicalName: string; message: string }
     | { command: 'connectionBound'; detail: ConnectionReferenceDetailViewDto; environmentId: string | null }
     | { command: 'error'; message: string }
     | { command: 'daemonReconnected' };
@@ -439,7 +446,7 @@ export type EnvironmentVariablesPanelHostToWebview =
     | { command: 'environmentVariableDetailLoaded'; detail: EnvironmentVariableDetailViewDto }
     | { command: 'editVariableDialog'; schemaName: string; displayName: string | null; type: string; currentValue: string | null }
     | { command: 'variableSaved'; schemaName: string; success: boolean }
-    | { command: 'solutionListLoaded'; solutions: SolutionOptionDto[] }
+    | { command: 'solutionListLoaded'; solutions: SolutionOptionDto[]; selectedSolutionId: string | null }
     | { command: 'deploymentSettingsExported'; filePath: string }
     | { command: 'deploymentSettingsSynced'; filePath: string; envVars: DeploymentSettingsSyncStatsDto; connectionRefs: DeploymentSettingsSyncStatsDto }
     | { command: 'error'; message: string }
@@ -476,83 +483,4 @@ export type WebResourcesPanelHostToWebview =
     | { command: 'publishResult'; count: number; error?: string }
     | { command: 'daemonReconnected' };
 
-// ── Plugins Panel ────────────────────────────────────────────────────────────
-
-/** Messages the Plugins Panel webview sends to the extension host. */
-export type PluginsPanelWebviewToHost =
-    | { command: 'ready' }
-    | { command: 'setViewMode'; mode: 'assembly' | 'message' | 'entity' }
-    | { command: 'expandNode'; nodeId: string; nodeType: string }
-    | { command: 'selectNode'; nodeId: string; nodeType: string }
-    | { command: 'search'; text: string }
-    | { command: 'applyFilter'; hideHidden: boolean; hideMicrosoft: boolean }
-    | { command: 'registerEntity'; entityType: string; parentId?: string; fields: Record<string, unknown> }
-    | { command: 'updateEntity'; entityType: string; id: string; fields: Record<string, unknown> }
-    | { command: 'toggleStep'; id: string; enabled: boolean }
-    | { command: 'unregister'; entityType: string; id: string; force: boolean }
-    | { command: 'downloadBinary'; entityType: string; id: string }
-    | { command: 'requestEnvironmentList' }
-    | { command: 'openHelp' }
-    | { command: 'webviewError'; error: string; stack?: string }
-    | { command: 'copyToClipboard'; text: string };
-
-/** Messages the extension host sends to the Plugins Panel webview. */
-export type PluginsPanelHostToWebview =
-    | { command: 'updateEnvironment'; name: string; profileName?: string; envType: string | null; envColor: string | null }
-    | { command: 'treeLoaded'; data: PluginTreeData }
-    | { command: 'childrenLoaded'; parentId: string; children: PluginTreeNode[] }
-    | { command: 'nodeUpdated'; node: PluginTreeNode }
-    | { command: 'nodeRemoved'; nodeId: string }
-    | { command: 'detailLoaded'; detail: Record<string, unknown> }
-    | { command: 'messagesLoaded'; messages: string[] }
-    | { command: 'entitiesLoaded'; entities: string[] }
-    | { command: 'attributesLoaded'; attributes: AttributeViewDto[] }
-    | { command: 'showRegisterForm'; formType: 'step' | 'image' | 'assembly' | 'package' | 'webhook' | 'serviceendpoint' | 'customapi' | 'dataprovider'; parentId?: string; contract?: string }
-    | { command: 'showUpdateForm'; formType: 'step' | 'image' | 'assembly' | 'package' | 'webhook' | 'serviceendpoint' | 'customapi' | 'dataprovider'; id: string; data: Record<string, unknown>; contract?: string }
-    | { command: 'loading' }
-    | { command: 'error'; message: string }
-    | { command: 'detailError'; message: string }
-    | { command: 'daemonReconnected' };
-
-/** Tree data sent on initial load. */
-export interface PluginTreeData {
-    assemblies: PluginTreeNode[];
-    packages: PluginTreeNode[];
-    serviceEndpoints: PluginTreeNode[];
-    customApis: PluginTreeNode[];
-    dataSources: PluginTreeNode[];
-    /** Human-readable summary e.g. "2 packages — 3 assemblies — 336 custom APIs" */
-    statusSummary?: string;
-}
-
-/** A single node in the plugin tree. */
-export interface PluginTreeNode {
-    id: string;
-    name: string;
-    nodeType: string;
-    icon?: string;
-    badge?: string;
-    isEnabled?: boolean;
-    isManaged?: boolean;
-    isHidden?: boolean;
-    children?: PluginTreeNode[];
-    hasChildren?: boolean;
-}
-
-/** Attribute info sent when entity attributes are loaded. */
-export interface AttributeViewDto {
-    logicalName: string;
-    displayName: string;
-    attributeType: string;
-}
-
-/** Shape of a child entity returned by the daemon for lazy tree loading. */
-export interface PluginEntityChild {
-    id: string;
-    name?: string;
-    typeName?: string;
-    nodeType?: string;
-    isEnabled?: boolean;
-    isManaged?: boolean;
-    hasChildren?: boolean;
-}
+// The Plugins Panel's messages are in plugin-messages.ts.

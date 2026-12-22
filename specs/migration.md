@@ -2,8 +2,8 @@
 
 **Status:** Draft
 **Last Updated:** 2026-03-25
-**Surfaces:** CLI, TUI
-**Code:** [src/PPDS.Migration/](../src/PPDS.Migration/), TUI: [src/PPDS.Cli/Tui/Screens/MigrationScreen.cs](../src/PPDS.Cli/Tui/Screens/MigrationScreen.cs)
+**Surfaces:** CLI
+**Code:** [src/PPDS.Migration/](../src/PPDS.Migration/)
 
 ---
 
@@ -18,7 +18,7 @@ The system achieves full parity with Microsoft's Configuration Migration Tool wh
 - **Performance**: Parallel export with entity-level concurrency; parallel import with tier-level and entity-level parallelism; bulk APIs (`CreateMultiple`/`UpdateMultiple`) that are significantly faster than the `ExecuteMultiple` path CMT uses (see `docs/BULK_OPERATIONS_BENCHMARKS.md`)
 - **Correctness**: Dependency-aware import ordering via topological sort; deferred fields for circular references; state machine entity transitions via SDK messages
 - **Interoperability**: Full CMT format support including date shifting modes, file column data, and schema attributes
-- **Resilience**: Entity-specific handlers for special cases; external lookup resolution; owner preservation; failure cascading
+- **Resilience**: Entity-specific handlers for special cases; owner preservation; failure cascading
 
 ### Non-Goals
 
@@ -35,7 +35,7 @@ The system achieves full parity with Microsoft's Configuration Migration Tool wh
 ```
 ┌─────────────────────────────────────────────────────────────────────────────────┐
 │                            Application Layer                                    │
-│               (CLI: ppds data export/import, TUI, MCP)                         │
+│               (CLI: ppds data export/import, MCP     )                         │
 └────────────────────────────────────┬────────────────────────────────────────────┘
                                      │
          ┌───────────────────────────┴───────────────────────────┐
@@ -89,13 +89,13 @@ The system achieves full parity with Microsoft's Configuration Migration Tool wh
 | `DeferredFieldProcessor` | Updates self-referential lookups after entity creation |
 | `StateTransitionProcessor` | Applies state/status transitions via SetStateRequest or SDK messages |
 | `RelationshipProcessor` | Creates M2M associations after all entities exist |
-| `EntityReferenceMapper` | Centralized lookup resolution: ID mapping, direct ID check, name-based fallback |
+| `EntityReferenceMapper` | Lookup resolution helper (ID mapping, direct ID check, name-based fallback); not used by the importer (#2060) |
 | `StateTransitionCollection` | Thread-safe collection of deferred state transition data |
 | `SchemaValidator` | Validates export schema against target environment |
 | `BulkOperationProber` | Detects per-entity bulk API support |
 | `CmtDataReader/Writer` | CMT format serialization including file column data |
 | `CmtSchemaReader/Writer` | CMT schema XML handling with date mode and import mode attributes |
-| `PluginStepManager` | Disable/enable plugin steps during import |
+| `PluginStepManager` | Retained SDK service. The importer never changes shared registrations. |
 | `FileColumnTransferHelper` | Chunked upload/download for file column data (4MB blocks) |
 | `DateShifter` | Applies date offset based on schema `dateMode` and export timestamp |
 
@@ -131,7 +131,7 @@ The system achieves full parity with Microsoft's Configuration Migration Tool wh
 3. **Four-phase import**: Entity create (respecting tier order), deferred field update, state transitions, M2M relationships
 4. **State machine handling**: Strip `statecode`/`statuscode` from create payloads; collect transition data; apply via `SetStateRequest` for normal entities or specialized SDK messages for state machine entities
 5. **Entity-specific handlers**: Extensible handler interfaces for record filtering, transformation, state transitions, and post-import actions
-6. **External lookup resolution**: Cascading resolution — ID mapping first, then direct ID check in target, then name-based query with caching
+6. **External lookup resolution**: Not implemented. `ImportOptions.ResolveExternalLookups` is accepted and has no effect. When it is set, the import reports one `RESOLVE_EXTERNAL_LOOKUPS_NOT_SUPPORTED` warning (#2060)
 7. **Date shifting**: Four modes on schema fields — `absolute`, `relative` (weeks), `relativeDaily` (days), `relativeExact` (exact elapsed time)
 8. **File column data**: Opt-in export/import of file column binary data with chunked transfer (4MB blocks)
 9. **Per-entity import mode**: Schema-level `importMode` attribute overrides global `ImportOptions.Mode`
@@ -154,10 +154,20 @@ The system achieves full parity with Microsoft's Configuration Migration Tool wh
    - Query intersect entity for associations
    - Filter to exported source records
    - Group by source ID
-4. **Write output**: Create data.zip with data.xml, data_schema.xml, files/ directory, [Content_Types].xml
+4. **Write output**. Create data.zip with data.xml, data_schema.xml, files/ and [Content_Types].xml. If a table or relationship fails, skip file downloads. If any requested read fails, leave the destination untouched. Return `Success = false`, `OutputPath = null` and an error for each failure, with its table name. Deliver one error summary through the progress reporter. Use the logger if the reporter is absent or fails.
+   - Write a temporary file beside the final target. The folder must allow file creation. Name the folder if it does not. Follow a symbolic link at the output path and leave the link intact. Apply the prior Unix mode before writing. On Windows use `File.Replace` to retain access control.
+   - Check cancellation after the writer returns and before moving the file into place. A failed or cancelled write leaves the old destination intact. Remove the temporary file on failure and report the requested output path. Once replacement succeeds, late cancellation or a failed notification cannot reverse the successful result (#2087).
 5. **Record export timestamp**: Store `ExportedAt` in data.xml for date shifting calculations
 
-`ExportOptions.MaxRecordsPerEntity` (CLI `--max-records-per-entity`) optionally sets a positive cap on retained primary rows for each entity. The default is unlimited and preserves existing export behavior. Bounded export skips whole-table count queries and GUID partitioning, pages each entity sequentially, and requests no more than its remaining row budget. Continuation requires a nonempty paging cookie; bounded mode refuses unsupported simple paging before the next query because reducing the page size would change its offsets. An over-budget response, an empty page claiming more records, or a full budget with more records fails the export instead of truncating. Any bounded entity failure prevents all artifact writers from running. Relationship schemas and binary/file expansion are rejected before acquiring a pooled client. Every bounded schema's FetchXML fragment is also validated before any pool access: only nested `filter` (`type=and/or`), `condition` (`attribute`, `operator`, optional scalar `value`) and text-only child `value` elements are accepted. Projected attributes, joined entities and any other fragment structure or attributes are rejected. The cap does not control server response allocation, request duration or payload bytes; callers requiring a byte budget must validate artifacts separately.
+`ExportOptions.MaxRecordsPerEntity` (CLI `--max-records-per-entity`) optionally sets a positive cap on retained primary rows for each entity. The default is unlimited and preserves existing export behavior. Bounded export skips whole-table count queries and GUID partitioning, pages each entity sequentially, and requests no more than its remaining row budget. Continuation requires a nonempty paging cookie; bounded mode refuses unsupported simple paging before the next query because reducing the page size would change its offsets. An over-budget response, an empty page claiming more records, or a full budget with more records fails the export instead of truncating. Any bounded entity failure prevents all artifact writers from running. Relationship schemas and binary/file expansion are rejected before acquiring a pooled client. The cap does not control server response allocation, request duration or payload bytes; callers requiring a byte budget must validate artifacts separately.
+
+**Schema filters (#47).** A table's `<filter>` in the schema limits which of its records are exported. All filters are checked before the first query, in every export and in `data copy`, and the same records are selected whether the table is read sequentially, in partitions or with a cap. The element can contain, as XML or as XML-encoded text:
+
+- one or more FetchXML `<filter>` elements, which must all match;
+- one complete `<fetch>` query on that table, as CMT writes it. Its filters are used. Its columns and order are ignored, because the schema names the columns;
+- `<condition>` elements directly, with an optional `type` on the schema's own element.
+
+Filters can be nested with `type` `and` (the default) or `or`. A condition has `attribute`, `operator` and at most one of `value`, `valueof` or child `<value>` elements. PPDS passes the operator on, and Dataverse decides whether it is valid for the column; if it is not, the table fails and no archive is written. Anything else is refused with a message that names the table: a second `<filter>` element on the table, an empty filter or group, text or malformed XML, a query on another table, `<link-entity>`, and `<fetch>` settings that limit the result, such as `top` or `page`. Leave out the `<filter>` element to export every record.
 
 **Import Flow:**
 
@@ -167,7 +177,7 @@ The system achieves full parity with Microsoft's Configuration Migration Tool wh
 4. **Resolve entity-specific handlers**: Match registered handlers to entities in the import data
 5. **Phase 1 — Entity Import** (sequential tiers, parallel within tier):
    - Validate schema against target environment
-   - Optionally disable plugins
+   - Before any target writes, refuse a shared plug-in disable request on an active table. Skipped tables have no effect. Run with normal logic by removing `disableplugins=true` or explicitly ignoring it in the SDK.
    - For each tier (sequential):
      - For each entity (parallel, default 4):
        - Resolve per-entity import mode (schema attribute -> global fallback)
@@ -175,7 +185,7 @@ The system achieves full parity with Microsoft's Configuration Migration Tool wh
        - Apply `IRecordTransformer` handlers (remap root BU, remap duplicate rule ETCs, strip state/status for state machine entities)
        - Apply generic state/status stripping for all entities; collect `StateTransitionData` (default `SetStateRequest` path or handler-provided SDK message)
        - Apply date shifting based on schema field `dateMode` and elapsed time since export
-       - Resolve lookups via `EntityReferenceMapper` cascading strategy (ID mapping -> direct ID -> name-based)
+       - Remap lookups through the ID mapping (records imported in this run) and the user mapping. Lookups to records outside the imported data are not resolved by name and are handled by the other import rules (see [External Lookup Resolution](#external-lookup-resolution))
        - If `ImpersonateOwners=true`, group records by owner and clone client with `CallerAADObjectId` per group
        - Execute via bulk API with probe fallback
        - Track ID mappings (source -> target)
@@ -194,8 +204,7 @@ The system achieves full parity with Microsoft's Configuration Migration Tool wh
      - Map source/target IDs
      - Execute associate requests
      - Handle duplicates as idempotent success
-9. **Re-enable plugins** if disabled
-10. **Upload file column data**: For records with file fields, execute chunked upload via `InitializeFileBlocksUploadRequest` / `UploadBlockRequest` / `CommitFileBlocksUploadRequest`
+9. Report entity, deferred and link outcomes separately. Uploads run before state transitions and require a confirmed entity write.
 
 ### State Machine Entity Handling
 
@@ -218,6 +227,8 @@ For all other entities, `SetStateRequest` via `UpdateStateAndStatusForEntity` ha
 
 ### External Lookup Resolution
 
+**Not wired (#2060).** No import phase calls `EntityReferenceMapper`. `ImportOptions.ResolveExternalLookups` (CLI `--resolve-lookups`) is accepted and currently has no effect. Lookups to records outside the imported data are not resolved by name and are handled by the other import rules (such as filtering, mapping and deferral) exactly as if the option were not set. When it is set, each import adds one `RESOLVE_EXTERNAL_LOOKUPS_NOT_SUPPORTED` warning to `ImportResult.Warnings` and reports it once as progress. The exit code does not change. The rest of this section describes `EntityReferenceMapper` on its own.
+
 The `EntityReferenceMapper` resolves lookup references using a cascading strategy:
 
 1. **ID Mapping** (fastest, no network): Check `IdMappingCollection` for source->target GUID from records imported in this session
@@ -234,7 +245,16 @@ Entity-specific match fields override the default primary name field:
 | `uom` / `uomschedule` | `name` |
 | All others | Primary name field from entity metadata |
 
-Controlled by `ImportOptions.ResolveExternalLookups` (default: `false`). When `false`, only strategy 1 runs (current behavior). When enabled and a lookup still cannot be resolved, `ImportOptions.SkipUnresolvedLookups` determines whether to null the field (default: `true`) or fail the record.
+Within `EntityReferenceMapper`, `ImportOptions.ResolveExternalLookups` (default: `false`) gates strategies 2 and 3; when `false`, only strategy 1 runs.
+
+**Unresolved lookups (`ImportOptions.SkipUnresolvedLookups`, default `false`).** User mapping takes priority for immediate lookups. A confirmed write supplies the mapped ID. If this import tried to write the referenced row and could not confirm it, the lookup is unresolved. Otherwise the importer sends the source ID, including for filtered rows, skipped tables and rows still being processed. Dataverse decides whether the source ID exists. An unresolved immediate lookup rejects its row unless the field is optional and omission is enabled. With stop-on-error, a row rejected for an immediate lookup stops the import before any row of its table is sent. A rejection for a deferred lookup stops it after the primary writes and before any deferred update. With continue-on-error, other rows can still be sent.
+
+Deferred lookups require confirmed writes for both records. Files, state changes, duplicate-rule publishing and outgoing associations require a confirmed source write. If duplicate rows share an ID and one write is unconfirmed, later phases withhold writes for that ID. The importer counts and lists every withheld link. A skipped source table or filtered source row is an expected skip. An unconfirmed source write or unresolved target makes the import unsuccessful. For a role it did not try to write, the importer checks the target by role ID.
+
+For a written record with an unresolved deferred lookup:
+
+- `false` (default): the record fails. No deferred update is sent for it, so none of its deferred lookups is set; its entity-phase write (which never includes deferred lookups) is not undone and stays counted in `RecordsImported`. One `MigrationError` per record (phase `ProcessingDeferredFields`, the record ID in `RecordId`, each unresolved field and referenced ID in the message) goes to `ImportResult.Errors`; the CLI console shows the message, not the record ID, which is in the `--error-report` error file. `ImportResult.UnresolvedLookupFailures` counts them, `Success` is `false` and the CLI exits 2 (`ExitCodes.Failure`, as for any failed record). With `ContinueOnError = false` all deferred lookups are checked before any is written, and the run stops after Phase 1 with one further error giving the number of failed records and the first one's message (the console shows that error and no completion summary; the error report classifies it `UNRESOLVED_LOOKUP`): no deferred lookup is set, no file column is uploaded, no state transition is applied (records inactive in the source stay active in the target), no post-import handler runs (imported duplicate rules are not published) and no M2M association is created. The user fixes the data or sets the option and imports again: in `Upsert` mode the records are written again by their IDs without duplicates, existing associations count as success and records already in their target state are skipped; in `Create` mode a second run fails on records already created and can fail the other records of the same bulk batch.
+- `true`: the unresolved lookup is not written (the field is left as the entity phase left it; no null is sent); the record's other deferred lookups are written. Each skipped lookup is one `UNRESOLVED_LOOKUP_SKIPPED` warning in `ImportResult.Warnings` (and the `--error-report` summary), and `ImportResult.UnresolvedLookupsSkipped` and the completion summary count them.
 
 ### Date Shifting
 
@@ -293,6 +313,30 @@ The schema `<entity>` element supports an optional `importMode` attribute:
 
 When not specified, falls back to `ImportOptions.Mode`. The `skip` mode is a PPDS extension not present in CMT (CMT uses `skipupdate` and `forcecreate` boolean attributes; we normalize to a single enum).
 
+Export writes each table's `importMode` into the archive's `data_schema.xml`, so `data copy` and an export followed by an import apply the schema file's modes. Export still reads and writes the records of a table marked `skip`; the import leaves them out, does not disable that table's plugin steps even when `disableplugins` is set on it, and reports its records as skipped rather than imported. An archive without the attribute (as written before PPDS.Migration 1.3.0) imports every table in `ImportOptions.Mode`.
+
+#### Reading per-table and per-field settings
+
+The settings whose misreading changes what is written are read strictly, from a schema file and from the `data_schema.xml` of a data archive alike (`CmtSchemaReader`, which `CmtDataReader` uses): `importMode`, `disableplugins` and `etc` on `<entity>`, and `dateMode` on `<field>`.
+
+- **Value.** Read in any case, with surrounding white space ignored (`importMode=" SKIP "` is `skip`). Any other value is refused, an empty one included: `importMode="skipp"`, `importMode=""`, `disableplugins="ture"`, `dateMode="relativ"`, `etc="1x"`. An empty `etc` is read as no code, as before. Each attribute is checked wherever it is written, whether or not the import uses it (`etc` is checked also on a table that does not disable plugins).
+- **Name.** Read only as spelled above. A name that differs from one of them only by case (`importmode`, `ImportMode`, `disablePlugins`, `datemode`, `ETC`) is refused, with the spelling PPDS reads; it is not ignored and not read as the known attribute.
+- **Table names.** Each table logical name may appear only once, ignoring case. Repeated definitions are refused even if they have identical settings. Keep one definition with the intended import mode.
+- **Unknown attributes.** Any other attribute (CMT's `skipupdate`, `forcecreate` or `updateCompare`, an attribute of a later version, an attribute in another XML namespace) is ignored, as before. No other near-miss is matched.
+- **Refusal.** `SchemaAttributeException` (code `Validation.SchemaAttributeInvalid`), thrown while the schema is read, before any record is exported or imported. The message names the table (and the field for `dateMode`), the attribute as written, the spelling PPDS reads, the accepted values and the file that was read (the schema file's path, or the archive's schema entry and, when known, the archive's path). The CLI reports it as that coded error with exit code 3 from `data export`, `data import`, `data copy`, `data analyze` and `schema compare --data`; `data export`, `data copy` and `data import` read the schema (for an archive, only its schema entry, with `CmtDataReader.ReadSchemaAsync`) before they sign in.
+
+Accepted values: `importMode` `create`, `update`, `upsert`, `skip`; `disableplugins` `true`, `false`, `1`, `0`, `yes`, `no`; `dateMode` `absolute`, `relative`, `relativeDaily`, `relativeExact`; `etc` a whole number. Files written by `CmtSchemaWriter` and `CmtDataWriter`, and CMT files, use only these forms and read as before.
+
+### Conflicting user identities
+
+`ppds data users` includes disabled sources and excludes disabled targets. A matching Entra object ID takes priority. An absent or all-zero ID permits a unique domain fallback. With no exact ID match, a domain candidate with a different known ID from the source is a conflict. A source can be ambiguous and conflicted at once. Return partial success (exit 1) for either, count each source once in `notMappedCount`, and retain valid mappings.
+
+Generated XML records the count and a sorted index of conflicted source IDs to detect accidental edits. Keep both attributes on the root. Place each `identityConflict` and `mapping` directly under the root. Reject nested decisions or misplaced markers. Keep one `identityConflict` per conflicted source. Keep the element when adding a sibling `mapping` with a nonempty target system user ID. Alternatively, set `useCurrentUser="true"` on that element to accept the importing identity for this source. This choice takes precedence over general defaults. Regenerate older files and use an importer that understands these markers.
+
+After reading target metadata and before writing data, validate source references in the planned entities. Skip entities marked for exclusion in the loaded schema. This depends on the archive preserving that setting. Reject unresolved or contradictory choices. Both an explicit mapping and an acknowledgement require a writable owner field when deciding ownership. Refuse either choice if owner stripping would discard it. For an acknowledgement, verify the current user against the single target connection and refuse a mismatch with any supplied importer ID. Scope that verified identity to this operation alone. Preserve ordinary fallback behavior for unrelated references.
+
+The reference mapping cannot apply a decision to a deferred lookup, a nested activity party or a many-to-many membership. Reject those conflicted references when present in the loaded data. An archive that has already lost a recipient list cannot be repaired from the mapping file. A team reference with the same ID as a conflicted user remains a team.
+
 ### Owner Impersonation
 
 When `ImportOptions.ImpersonateOwners = true` and `UserMappings` is provided:
@@ -304,6 +348,9 @@ When `ImportOptions.ImpersonateOwners = true` and `UserMappings` is provided:
    - Execute that owner's records through the clone
    - Dispose the clone
 3. Records whose owner cannot be mapped fall back to the import service principal
+4. A record owned by a team is not impersonated: it is written as the import identity, with `ownerid` still the team
+
+**User and team references.** Only `systemuser` references use user mappings and configured user fallback. Without a mapping or fallback, an external user keeps its source ID, including in the owner field. Conflicting identities still require explicit resolution. Teams follow the ordinary lookup rules.
 
 **Limitation:** Within a single `CreateMultiple`/`UpdateMultiple` batch, all records execute under the same impersonation context. Records are grouped by owner before batching.
 
@@ -350,52 +397,12 @@ New and modified flags for `ppds data import`:
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--resolve-lookups` | bool | false | Enable external lookup resolution |
-| `--skip-unresolved-lookups` | bool | true | Null unresolved lookups instead of failing |
+| `--resolve-lookups` | bool | false | Accepted and currently has no effect except one warning that says so (#2060) |
+| `--skip-unresolved-lookups` | bool | false | Omit an unresolved optional lookup and report it. Required lookups still fail. With stop-on-error, a row rejected for an immediate lookup stops the import before any row of its table is sent. A rejection for a deferred lookup stops it after the primary writes and before any deferred update. Also applies to `ppds data copy`. |
 | `--impersonate-owners` | bool | false | Preserve ownership via CallerId impersonation |
 | `--include-file-data` | bool | false | Export: include file column binary data |
 
 Per-entity import mode and date shifting are schema-level attributes — configured in the schema XML, not via CLI flags.
-
-#### TUI Surface
-
-The `MigrationScreen` provides an interactive Terminal.Gui interface for configuring and monitoring export/import operations. It lives under **Tools > Data Migration** in TuiShell.
-
-**Key components:**
-
-| Component | Responsibility |
-|-----------|----------------|
-| `MigrationScreen` | Main screen: mode selection, configuration panel, real-time progress, results display |
-| `ExecutionPlanPreviewDialog` | Modal showing tier ordering, deferred fields, state transitions, and M2M relationships before import starts |
-| `TuiMigrationProgressReporter` | Adapts `IProgressReporter` to TUI by marshaling all callbacks via `Application.MainLoop.Invoke()` |
-
-**Layout:** RadioGroup (Export/Import) at top; configuration panel below (file paths, options per mode including new options); progress area with phase label (now 4 phases), entity progress bars, rate/ETA; results area showing per-entity success/failure/warning/skip counts.
-
-**Hotkeys:**
-
-| Key | Action |
-|-----|--------|
-| Ctrl+Enter | Start export or import operation |
-| Ctrl+P | Open ExecutionPlanPreviewDialog (import mode only) |
-| Escape | Cancel running operation (with confirmation) |
-
-**Core types:**
-
-- `MigrationScreen` — implements `ITuiScreen` and `ITuiStateCapture<MigrationScreenState>`; title is "Data Migration - {environment}"
-- `MigrationScreenState` — captures mode, operation state, paths, current phase/entity, record counts, rate, ETA, elapsed, error/warning/skip counts
-- `MigrationMode` — `Export` | `Import`
-- `MigrationOperationState` — `Idle` | `Configuring` | `PreviewingPlan` | `Running` | `Completed` | `Failed` | `Cancelled`
-- `ExecutionPlanPreviewDialog` — extends `TuiDialog`, implements `ITuiStateCapture<ExecutionPlanPreviewDialogState>`; `IsApproved` indicates proceed vs. cancel; now shows state transition summary
-- `ExecutionPlanPreviewDialogState` — captures tier count, entity count, deferred field count, state transition count, M2M relationship count, tier summaries
-- `TuiMigrationProgressReporter` — implements `IProgressReporter`; all `Report()`, `Complete()`, and `Error()` calls dispatched to UI thread
-
-**Key TUI constraints:**
-
-- Only one operation (export or import) may run at a time; UI blocks Start while running
-- All migration work runs on a background thread; UI updates are marshaled via `Application.MainLoop.Invoke()`
-- File paths are validated before the Start button is enabled
-- Import options cannot be modified while an operation is running
-- Cancellation fires the `CancellationToken`; the operation completes its current batch then stops; partial results are displayed
 
 ### Constraints
 
@@ -418,8 +425,10 @@ The `MigrationScreen` provides an interactive Terminal.Gui interface for configu
 | Output path | Must be valid file path | `ArgumentException` |
 | Import data | Must have schema and entity data | `InvalidDataException` |
 | Target environment | Must have entities defined | `SchemaMismatchException` |
-| `importMode` attribute | Must be `create`, `update`, `upsert`, or `skip` | `InvalidDataException` |
-| `dateMode` attribute | Must be `absolute`, `relative`, `relativeDaily`, or `relativeExact` | `InvalidDataException` |
+| `importMode` attribute | Must be `create`, `update`, `upsert`, or `skip` (any case, surrounding white space ignored); empty is refused; a name differing only by case is refused | `SchemaAttributeException` |
+| `dateMode` attribute | Must be `absolute`, `relative`, `relativeDaily`, or `relativeExact` (same rules) | `SchemaAttributeException` |
+| `disableplugins` attribute | Must be `true`, `false`, `1`, `0`, `yes`, or `no` (same rules) | `SchemaAttributeException` |
+| `etc` attribute | A whole number when not empty; a name differing only by case is refused | `SchemaAttributeException` |
 | `ImpersonateOwners` | Requires `UserMappings` to be set | `InvalidOperationException` |
 
 ---
@@ -479,8 +488,16 @@ The `MigrationScreen` provides an interactive Terminal.Gui interface for configu
 | AC-49 | Export progress reports include `FilterApplied` flag per entity | `ProgressEventArgsTests.FilterApplied_DefaultsFalse` | ✅ |
 | AC-50 | Export progress shows "(filtered)" suffix when entity has FetchXmlFilter | `ConsoleProgressReporterTests.Report_ExportWithFilter_ShowsFilteredSuffix` | ✅ |
 | AC-51 | Export logs filter description on first progress report for filtered entity | `ConsoleProgressReporterTests.Report_ExportWithFilter_ShowsFilterDescription` | ✅ |
-| AC-52 | Empty `<filter>` element in schema produces warning via progress message | `ParallelExporterFilterFeedbackTests.SummarizeFilter_EmptyFilter_ReturnsNoConditionsMessage` | ✅ |
+| AC-52 | A schema `<filter>` that is empty, malformed, unsupported or on another table stops the export before any query and writes nothing; a valid one selects the same records in every form and every read mode | `ParallelExporterSchemaFilterTests.FilterThatCannotBeApplied_StopsTheExportBeforeAnyQuery`, `EveryFormAndEveryWayOfReading_SelectsTheSameRecords` | ✅ |
 | AC-53 | An opt-in positive per-entity export row cap skips count/partition reads, bounds each sequential request by remaining rows, requires a nonempty cookie before continuation, fails closed on row/paging overflow or any entity failure before artifact writing, and rejects declared relationship/binary expansion and fragment-based projection/join expansion before any pool access; CLI parsing preserves the unlimited default and rejects nonpositive caps. | `ParallelExporterBoundedTests.BoundedPagingHonorsRemainingBudget`, `BoundedContinuationWithoutCookieIsRefusedBeforeNextQuery`, `BoundedFilterExpansionRejectedBeforePoolAccess`, `BoundedFailureNeverWritesArtifact`, `OneBoundedEntityFailurePreventsAllWriting`, `BoundedFailureDoesNotInvokeJsonWriter`, `RowBudgetIsPerEntity`, `ExpansionRejectedBeforePoolAccess`; `ExportCommandTests.Parse_MaxRecordsPerEntity_ValidatesPositiveNullableCap` | ✅ |
+| AC-54 | An unresolved deferred lookup fails its record by default (no deferred update sent for it, error in the result, `Success=false`, CLI exit 2; a lookup to a record that a filter skipped or whose first write failed is unresolved too; a record the import did not write gets no deferred update, and one whose write could not be attributed has each deferred lookup listed as a warning; with `ContinueOnError=false` no deferred lookup is written); with `SkipUnresolvedLookups=true` only that lookup is left unset and each one is listed and counted; immediate lookups use the user mapping first, then the confirmed ID, fail on attempted writes without confirmation, and otherwise retain the source ID; `data import` and `data copy` default `--skip-unresolved-lookups` to off | `UnresolvedLookupTests`, `UnresolvedLookupReportingTests`, `ImportCommandTests.SkipUnresolvedLookups_IsOffByDefault_AndCanBeTurnedOn`, `CopyCommandTests.SkipUnresolvedLookups_IsOffByDefault_AndCanBeTurnedOn`, `ImportCommandTests.ExitCode_FailedImportIsTwo` | ✅ |
+| AC-55 | `ResolveExternalLookups` is accepted and has no effect on filtering, mapping, deferral or the import outcome. When set, each import adds one result warning and reports one progress message. When not set, neither appears. The CLI help says it has no effect | `ResolveExternalLookupsTests`, `ImportCommandTests.ResolveLookups_HelpSaysItHasNoEffect_AndNoLongerPromisesResolution` | ✅ |
+| AC-56 | Read and report disabled source users separately. Only enabled targets are eligible. Prefer exact Entra ID matches. Treat all-zero IDs as missing. A domain match between different known IDs is a conflict. | `UserMappingGeneratorTests.GenerateAsync_ReadsDisabledSourceUsers_ButOnlyEnabledTargetUsers`, `UserMappingGeneratorTests.DisabledSource_ExactEntraMatchWinsOverDifferentIdentityWithReusedDomain`, `UserMappingGeneratorTests.ReusedDomain_OneMissingEntraId_MatchesUniqueDomain`, `UserMappingGeneratorTests.ReusedDomain_DifferentNonemptyEntraIds_NoWrongAssignment` | ✅ |
+| AC-57 | Return exit 1 for ambiguity or conflict and keep valid mappings. Count each source once in `notMappedCount`. For `data import --user-mapping`, report how many would default to the importer in text and JSON (`defaultToImporterCount`), excluding all conflicts. | `UsersCommandDisabledUsersTests.MixedOutcomes_CountOnce_KeepAmbiguityAndMarkDomainOnlyPairs`, `UsersCommandDisabledUsersTests.MixedOutcomes_AmbiguousConflictIsExcludedFromDefaultCountOnce`, `UserMappingGeneratorTests.MixedSources_WriteOneMarkerPerConflictedSource_AndKeepOrdinaryDefaults` | ✅ |
+| AC-58 | Refuse unresolved references before any write. For each affected source require an explicit target or acknowledgement of the verified importer. Reject misplaced decisions, stale callers and choices that cannot be applied. | `UserMappingReaderTests.ReadAsync_RejectsMisplacedConflictDecisions`, `TieredImporterTests.IdentityConflict_StopsBeforeAnyWrites`, `TieredImporterTests.IdentityConflict_OnlyAffectedUsersRequireResolution`, `TieredImporterTests.IdentityConflict_RefusesWhenTheChoiceCannotBeHonored`, `TieredImporterTests.IdentityConflict_SavedMappingBlocksImportUntilAcknowledged` | ✅ |
+| AC-59 | Publish an export only after all reads and the write succeed. Preserve the prior file on failure or cancellation before replacement. Keep a published result despite late cancellation or notification errors. Report each failed table and write one CLI JSON result on returned failure. Stop copy before target resolution on failure or cancellation. | `ParallelExporterFailedTableTests`, `ExportCommandFailureTests`, `CopyCommandTests` | ✅ |
+| AC-60 | An `importMode`, `disableplugins`, `etc` or `dateMode` value PPDS cannot read, or one of those names written in another case, is refused with `SchemaAttributeException` when a schema file or archive is read, before any record is exported or imported; a value in another case or with surrounding spaces is read; unknown attributes are ignored; released-format files read as before | `SchemaAttributeRulesTests` (PPDS.Migration.Tests), `SchemaAttributeRefusalTests` (PPDS.Cli.Tests) | ✅ |
+| AC-61 | Reject duplicate table names in schemas and archives before sign-in or requests, regardless of case or order. | `SchemaAttributeRulesTests`, `SchemaAttributeRefusalTests` (#2110) | ✅ |
 
 ### Edge Cases
 
@@ -495,9 +512,11 @@ The `MigrationScreen` provides an interactive Terminal.Gui interface for configu
 | State machine entity with state=0 | Active opportunity | No state transition needed, no SDK message |
 | Lead disqualified (state=2) | Lead with statecode=2 | `SetStateRequest`, not `QualifyLeadRequest` |
 | Product parent fails, 5 children | Parent create fails | All 5 children skipped with root cause |
-| External lookup to nonexistent record | Currency "XYZ" not in target | Field nulled (if `SkipUnresolvedLookups=true`) or record fails |
+| External lookup to nonexistent record | Currency "XYZ" missing | Block the row by default. Only an explicitly optional omission may proceed with a warning. |
+| Deferred lookup to a record the import did not write | `parentaccountid` -> account not exported, filtered out, in a skipped entity, or whose first write failed (even if it exists in the target) | Record fails, none of its deferred lookups set (default); with `SkipUnresolvedLookups=true` the lookup is left unset and listed as `UNRESOLVED_LOOKUP_SKIPPED` |
 | File column on BYOK org | 128MB limit, no chunking | Single block upload; fail if file > 128MB |
 | No dateMode attribute | Field without `dateMode` | Treated as `absolute` (default) |
+| Misspelled importMode | `importMode="skipp"`, `importMode=""` or `importmode="skip"` | `SchemaAttributeException` naming the table; nothing exported or imported |
 | importMode="skip" on all entities | All entities skipped | Return success with 0 counts |
 
 ---
@@ -560,7 +579,7 @@ public class StateTransitionData
 
 ### EntityReferenceMapper
 
-Centralized lookup resolution with cascading strategy and caching.
+Lookup resolution with cascading strategy and caching. Not used by the importer (#2060).
 
 ```csharp
 public class EntityReferenceMapper
@@ -699,7 +718,6 @@ var importResult = await importer.ImportAsync(
     new ImportOptions
     {
         Mode = ImportMode.Upsert,
-        ResolveExternalLookups = true,
         ImpersonateOwners = true,
         UserMappings = userMappings,
         BypassCustomPlugins = CustomLogicBypass.Synchronous,
@@ -753,7 +771,12 @@ data.zip
                     relatedEntityName="role" m2mTargetEntity="role"
                     m2mTargetEntityPrimaryKey="roleid"/>
     </relationships>
-    <filter><!-- Optional FetchXML filter --></filter>
+    <!-- Optional. Leave it out to export every record. -->
+    <filter>
+      <filter type="and">
+        <condition attribute="statecode" operator="eq" value="0"/>
+      </filter>
+    </filter>
   </entity>
 </entities>
 ```
@@ -787,6 +810,26 @@ data.zip
 </entities>
 ```
 
+#### Value formats
+
+Each value of the types below is written and read in one format per column type, independent of the machine's culture (#1943). `CmtDataReader` refuses an archive holding such a value in another form, or a number outside its type's range, with `ArchiveValueFormatException` (`Validation.ArchiveValueInvalid`) before returning any record; the message names the table, the column (for a record id, `id`; for a many-to-many id, the relationship) and the record's position among the table's records (for a many-to-many id, the entry's position among the table's `m2mrelationship` entries), and repeats no id. `data import` and `data copy` stop with exit code 2 and that message, and write no record; they do not yet report the code (#2118).
+
+| Column type (schema `type`) | Format | Example |
+|---|---|---|
+| `integer`, `int`, `number`, `bigint`; `picklist`, `optionsetvalue`, `optionset`, `state`, `status` | Optional sign and digits. A leading U+2212 minus sign is read as `-` (earlier PPDS versions wrote it under some cultures) | `-42` |
+| `decimal`, `money` | Optional sign and digits with an optional fractional part after `.`. No group separators or exponent. Must fit a .NET decimal exactly. Extra trailing fractional zeros are allowed. `CmtDataReader` returns `money` as `Money`, which Dataverse requires to store the amount. | `-1234.5` |
+| `float`, `double` | As `decimal`, with an optional exponent; finite, and not a non-zero literal that underflows to 0 | `1E-05` |
+| `boolean`, `bool` | `True`, `False` (any case), `1`, `0` | `True` |
+| `datetime` | `yyyy-MM-ddTHH:mm:ss`, up to seven fraction digits, and a zone `Z` or `+hh:mm`/`-hh:mm`; read as that instant in UTC. A value Dataverse returns without a zone (date-only and time-zone-independent columns) is written with its own date and time and `Z`, in XML and JSON, whatever the zone of the exporting machine | `2026-01-15T09:30:00.0000000Z` |
+| `guid`, `uniqueidentifier` | 8-4-4-4-12 hexadecimal digits, optionally in braces | `00000000-0000-0000-0000-000000000001` |
+| `entityreference`, `lookup`, `customer`, `owner` | The id, as for `guid`, in `value` (or the element's text), and the table in `lookupentity` (required) | `value="00000000-0000-0000-0000-000000000002" lookupentity="account"` |
+| Record `id`; many-to-many `sourceid` and `targetid` | As for `guid` | |
+| `string`, `memo`, `nvarchar` | The text as written | |
+
+The schema's type decides the format. A `type` on the field itself counts only when the schema has no type from this table for the column, or has a text type. Values marked as lookups are never repeated in an error. White space around an id, a trailing line break included, is refused, and so is a blank `lookupentity`.
+
+Other types are not covered by this table: `file` carries the path of the file in the archive; party-list and multi-select values do not yet round-trip (#2117), and a value of an unknown type is kept as text.
+
 ### Format Interfaces
 
 | Interface | Implementation | Purpose |
@@ -816,8 +859,9 @@ data.zip
 - **Schema mismatch**: Set `SkipMissingColumns=true` to warn and continue
 - **Record failure**: Set `ContinueOnError=true` to process remaining records
 - **User reference missing**: Provide `UserMappings` or enable `UseCurrentUserAsDefault`
-- **State transition failure**: Record exists in default state; transition logged as error; can be retried manually
-- **External lookup unresolved**: `SkipUnresolvedLookups=true` nulls the field; `false` fails the record
+- **State transition failure**: Record exists in default state; the error, with the record and reason, is in `ImportResult.Errors` and sent to `ErrorCallback`; the import is not a success; can be retried manually
+- **Rejected association**: the record exists without the link; the error, with the record and reason, is in `ImportResult.Errors` and sent to `ErrorCallback`; the import is not a success, and `data import` and `data copy` exit 2. With `ContinueOnError=false` the first rejection stops the import with an error that does not name the record
+- **Deferred lookup unresolved**: by default the record fails and none of its deferred lookups is set (with `ContinueOnError=false` the run stops after Phase 1, so state transitions, file uploads, post-import handlers and M2M associations are not applied either); fix the data or set `SkipUnresolvedLookups=true` (which leaves that lookup unset and lists it as a warning) and re-run in `Upsert` mode
 - **Product parent failure**: Children automatically skipped; re-import after fixing parent
 
 ### Warning Collection
@@ -829,12 +873,17 @@ Non-fatal issues are collected via `IWarningCollector` ([`Progress/IWarningColle
 | `BULK_NOT_SUPPORTED` | Entity fell back to individual operations |
 | `COLUMN_SKIPPED` | Column in source but not in target |
 | `USER_MAPPING_FALLBACK` | User reference fell back to current user |
-| `PLUGIN_REENABLE_FAILED` | Failed to re-enable plugin steps |
-| `LOOKUP_RESOLVED_BY_NAME` | External lookup resolved by name (potential duplicate risk) |
+| `LINK_SOURCE_SKIPPED` | Link withheld because its source row was filtered or its source table was skipped. |
+| `REFERENCES_NOT_SENT` | Association withheld because an endpoint was unresolved. |
+| `LATER_PHASES_SKIPPED` | Later effects withheld pending verification of ambiguous or unconfirmed outcomes. |
+| `LOOKUP_RESOLVED_BY_NAME` | Not emitted, because the importer does not resolve external lookups by name (#2060) |
+| `UNRESOLVED_LOOKUP_SKIPPED` | Optional lookup omitted because `SkipUnresolvedLookups=true`, or, whatever the option, because the outcome of the record's entity-phase write could not be matched to its records (one per lookup) |
 | `RECORD_SKIPPED_CASCADE` | Record skipped due to parent failure |
 | `STATE_TRANSITION_SKIPPED` | Record already in target state |
 | `FILE_UPLOAD_FAILED` | File attachment failed but record was created |
 | `BYOK_FILE_LIMIT` | File exceeds 128MB BYOK limit |
+| `TEAM_REFERENCE_NOT_IMPORTED` | Records reference a team the import does not write; sent with the source team id (one per entity: record count and team names, no ids) |
+| `RESOLVE_EXTERNAL_LOOKUPS_NOT_SUPPORTED` | `ResolveExternalLookups` was set and had no effect (one per import) |
 
 ### Edge Cases
 
@@ -903,7 +952,7 @@ Non-fatal issues are collected via `IWarningCollector` ([`Progress/IWarningColle
 
 **Context:** Cross-environment imports fail when lookup targets exist in the target but with different GUIDs.
 
-**Decision:** Three-strategy cascade in `EntityReferenceMapper`: ID mapping (no network) -> direct ID check -> name-based query. Results cached per target record.
+**Decision:** Three-strategy cascade in `EntityReferenceMapper`: ID mapping (no network) -> direct ID check -> name-based query. Results cached per target record. The importer does not call it yet, so the option has no effect (#2060).
 
 **Alternatives considered:**
 - Pluggable strategy pattern: Only three strategies in a fixed order; over-engineering
@@ -1016,7 +1065,7 @@ private static readonly Dictionary<string, string> MatchFields = new()
 | `PageLevelParallelism` | int | No | 0 (auto) | GUID range partitions per entity (0=auto, 1=disabled) |
 | `PageLevelParallelismThreshold` | int | No | 5000 | Minimum records before page-level parallelism activates |
 | `IncludeFileData` | bool | No | false | Download and include file column binary data |
-| `MaxRecordsPerEntity` | int? | No | null (unlimited) | Positive primary-row cap per entity; fails closed instead of truncating and skips counts and partitioning; relationship schemas, image/binary/file columns, `IncludeFileData` and non-plain FetchXML filters are refused before export starts |
+| `MaxRecordsPerEntity` | int? | No | null (unlimited) | Positive primary-row cap per entity; fails closed instead of truncating and skips counts and partitioning; relationship schemas, image/binary/file columns and `IncludeFileData` are refused before export starts |
 
 ### ImportOptions
 
@@ -1032,10 +1081,10 @@ private static readonly Dictionary<string, string> MatchFields = new()
 | `StripOwnerFields` | bool | No | false | Remove owner-related fields |
 | `UserMappings` | collection | No | null | Source->target user mappings |
 | `CurrentUserId` | Guid? | No | null | Fallback for unmapped users |
-| `RespectDisablePluginsSetting` | bool | No | true | Honor schema `disableplugins` |
+| `RespectDisablePluginsSetting` | bool | No | true | Refuse active tables requesting shared step changes. False ignores the legacy attribute. |
 | `SuppressDuplicateDetection` | bool | No | false | Suppress duplicate detection rules |
-| `ResolveExternalLookups` | bool | No | false | Enable cascading external lookup resolution |
-| `SkipUnresolvedLookups` | bool | No | true | Null unresolved lookups instead of failing record |
+| `ResolveExternalLookups` | bool | No | false | Accepted and currently has no effect except one `RESOLVE_EXTERNAL_LOOKUPS_NOT_SUPPORTED` warning per import when true (#2060) |
+| `SkipUnresolvedLookups` | bool | No | false | Omit an unresolved optional lookup and list it as a warning |
 | `ImpersonateOwners` | bool | No | false | Clone client per owner with CallerAADObjectId |
 | `ErrorCallback` | Action | No | null | Real-time error streaming (thread-safe) |
 | `OutputManager` | ImportOutputManager? | No | null | Checkpoint logging for structured progress |
@@ -1050,6 +1099,44 @@ private static readonly Dictionary<string, string> MatchFields = new()
 | `DisablePluginsByDefault` | bool | No | false | Set `disableplugins=true` |
 | `IncludeAttributes` | list | No | null | Whitelist specific attributes |
 | `ExcludeAttributes` | list | No | null | Blacklist specific attributes |
+| `EntityFilters` | dictionary | No | null | FetchXML `<filter>` per entity, stored in the schema as given |
+
+`ppds data schema --filter entity:condition` fills `EntityFilters` from a SQL-like condition (#1923). The condition is translated exactly or refused, naming the part: a closed list of comparisons, `IN`, `LIKE`, `IS NULL` and `BETWEEN` joined by `AND`, `OR`, `NOT` and parentheses; anything else is refused before connecting. After connecting, and before the schema is generated or written, the columns of each filtered table are read and the filter is checked against them: a column the table does not have is refused, and a value compared with a date and time column must be the one form whose meaning does not depend on the user's time zone or culture, by the column's behaviour:
+
+| Date behaviour | Accepted form |
+|----------------|---------------|
+| User local | UTC date and time `yyyy-MM-ddTHH:mm:ssZ`, optionally with 1 to 7 digits of fractional seconds before the `Z` |
+| Date only | Date `yyyy-MM-dd` |
+| Time-zone independent | Date and time without a zone `yyyy-MM-ddTHH:mm:ss`, fractional seconds allowed |
+| Missing or unknown | No value; `IS [NOT] NULL` only |
+
+`LIKE` on a date and time column is refused. A value compared with a number column must be a number whose meaning does not depend on the number format of the user who runs the export (#2029), whatever the regional settings of the machine that runs `data schema`:
+
+| Column type | Accepted form |
+|-------------|---------------|
+| Whole number (Integer), big whole number (BigInt) | An optional `-`, then ASCII digits: `1500`, `-3`, `'1500'` |
+| Decimal, floating point (Double), currency (Money) | The same, optionally followed by `.` and digits: `1500`, `-3`, `1.5`, `'-0.25'` |
+
+The only sign is `-`: a leading plus is refused, quoted or not. Every value of an `IN` list and both ends of a `BETWEEN` must have the accepted form, also under `NOT`. `IS [NOT] NULL` is accepted on every number column. An accepted value is stored as typed, without its quotes.
+
+| Refused on a number column | Why |
+|----------------------------|-----|
+| `'+5'`, `'5-'`, `'−5'` (U+2212) | A sign other than a leading `-` |
+| `'1,5'`, `'1,000.5'`, `'1 000'`, `'1_000'` | A decimal comma, separator or space. `IN (1,5)` is accepted: it is a list of two values |
+| `.5`, `'5.'` | No digits before or after the `.` |
+| `1.5`, `1.0`, `'1.000'` on a whole-number column | A decimal point |
+| `'1e5'`, `'$5'`, `'0x10'`, `'١٥'`, `'NaN'` | Anything other than ASCII digits |
+| `LIKE '15%'`, `NOT LIKE '15%'` | A text pattern |
+
+Unquoted `= 1,5` and `= 1 000` do not parse, and unquoted `+5`, `1e5` and `$5` are not supported literals on any column; these are refused before connecting. Values compared with any column that is neither a number nor a date and time column are stored as typed, so `'+5'`, `'1,5'` and `LIKE '15%'` remain accepted on a text column.
+
+**Limits.** The check looks only at how the value is written. It does not check the column's range or precision, so Dataverse can still refuse an accepted value, and it does not interpret a value by any locale. It does not promise the same rules as #1912; parity with it is left to future work.
+
+**Refusal.** The number check needs the column types, so it runs after the metadata read and before the schema generator starts, generation progress is reported or the schema file is written. The command exits 3 with `Validation.InvalidValue` for `--filter`. The message names the table, the column, its type in words (such as "currency") and the accepted form with an example. It repeats a refused value, but for `LIKE` or `NOT LIKE` it names the `LIKE` operator and not the pattern. One refused filter stops the command, even when the filters of earlier tables pass; no file is created and an existing one is left unchanged. If a table's columns cannot be read, the filter is not accepted either: the command fails with `Query.ExecutionFailed` (exit 2).
+
+**Recovery.** Rewrite the value in the accepted form and run the command again: `'1,5'` as `1.5` if a decimal was meant, `'1 000'` as `1000`, `'+5'` as `5`. Replace `LIKE` on a number column with a comparison, `IN` or `BETWEEN`.
+
+**Compatibility.** Before #2029, values on number columns were stored as typed and `LIKE` was accepted on them. The quoted forms in the table above, unquoted `.5` and `5.`, unquoted `1.5` and `1.0` on a whole-number column, and `LIKE` and `NOT LIKE` are therefore refused where they used to be accepted. The check does not change the XML stored for a filter that is still accepted.
 
 ---
 

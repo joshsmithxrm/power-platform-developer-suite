@@ -85,12 +85,12 @@ public static class AttributeCommandGroup
 
         var minValueOption = new Option<double?>("--min-value")
         {
-            Description = "Minimum value for numeric columns"
+            Description = "Minimum value for Integer, Decimal, Double and Money columns; refused when the type cannot hold it"
         };
 
         var maxValueOption = new Option<double?>("--max-value")
         {
-            Description = "Maximum value for numeric columns"
+            Description = "Maximum value for Integer, Decimal, Double and Money columns; refused when the type cannot hold it"
         };
 
         var precisionOption = new Option<int?>("--precision")
@@ -562,7 +562,7 @@ public static class AttributeCommandGroup
 
         var requiredLevelOption = new Option<string?>("--required-level")
         {
-            Description = "Updated requirement level: None, Recommended, or Required"
+            Description = "Requested level: None, Recommended, Required, ApplicationRequired or SystemRequired. A change is checked before publish. File columns above None require explicit None to accept the reset."
         };
 
         var maxLengthOption = new Option<int?>("--max-length")

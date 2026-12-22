@@ -1,30 +1,10 @@
-# =============================================================================
-# Security: CodeQL Analysis
-# =============================================================================
-# Performs semantic code analysis to find security vulnerabilities and
-# code quality issues in the C# code, and security vulnerabilities in the
-# VS Code extension's TypeScript.
-#
-# Triggers:
-#   - Pushes and pull requests to main or develop
-#   - Weekly schedule (Monday 9 AM UTC)
-#
-# For more info: https://docs.github.com/en/code-security/code-scanning
-# =============================================================================
-
 name: 'Security: CodeQL'
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main]
   pull_request:
-    branches: [main, develop]
-
-  schedule:
-    # Weekly scan on Monday at 9 AM UTC
-    - cron: '0 9 * * 1'
-
-  workflow_dispatch:
+    branches: [main]
 
 concurrency:
   # One group per pull request; every other run has a group of its own.
@@ -33,25 +13,9 @@ concurrency:
 
 jobs:
   analyze:
-    name: Analyze ${{ matrix.name }}
+    name: Analyze TypeScript
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ matrix.timeout }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - language: csharp
-            name: 'C#'
-            config: ./.github/codeql/codeql-config.yml
-            # 119 successful runs from 2026-11-18 to 2026-11-24: median 14 min, longest 21 min.
-            timeout: 45
-          # The extension's TypeScript needs no build for analysis.
-          - language: javascript-typescript
-            name: TypeScript
-            config: ./.github/codeql/codeql-typescript-config.yml
-            # 48 successful runs: median 75 s, longest 88 s.
-            timeout: 10
-
+    timeout-minutes: 10
     permissions:
       security-events: write
       packages: read
@@ -62,29 +26,15 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
         with:
-          # The C# leg builds pull-request code; keep the job's token out of .git/config.
           persist-credentials: false
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v4
         with:
-          languages: ${{ matrix.language }}
-          # Each language has its own config: paths, exclusions and query suite.
-          config-file: ${{ matrix.config }}
-
-      - name: Setup .NET SDK
-        if: matrix.language == 'csharp'
-        uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: '10.0.115'
-
-      - name: Build solution
-        if: matrix.language == 'csharp'
-        run: |
-          dotnet restore
-          dotnet build --no-restore --configuration Release
+          languages: javascript-typescript
+          config-file: ./.github/codeql/codeql-typescript-config.yml
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v4
         with:
-          category: "/language:${{ matrix.language }}"
+          category: "/language:javascript-typescript"

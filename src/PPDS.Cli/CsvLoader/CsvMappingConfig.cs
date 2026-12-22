@@ -41,7 +41,8 @@ public sealed class CsvMappingConfig
     public Dictionary<string, ColumnMappingEntry> Columns { get; set; } = new();
 
     /// <summary>
-    /// Default values applied to all rows. Keys are attribute logical names.
+    /// Reserved for default values. No command applies them, so a file that gives any is refused
+    /// (<see cref="CsvMappingFile"/>).
     /// </summary>
     [JsonPropertyName("defaults")]
     public Dictionary<string, JsonElement>? Defaults { get; set; }
@@ -55,7 +56,7 @@ public sealed class CsvMappingConfig
     /// <summary>
     /// Schema URL for generated mapping files.
     /// </summary>
-    public const string SchemaUrl = "https://raw.githubusercontent.com/joshsmithxrm/power-platform-developer-suite/main/schemas/csv-mapping.schema.json";
+    public const string SchemaUrl = CsvMappingSchema.SchemaUrl;
 }
 
 /// <summary>

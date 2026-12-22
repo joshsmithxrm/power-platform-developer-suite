@@ -16,7 +16,9 @@ namespace PPDS.Cli.Commands.Data;
 /// </summary>
 public static class CopyCommand
 {
-    public static Command Create()
+    public static Command Create() => Create(null, null);
+
+    internal static Command Create(Func<ServiceProvider>? sourceFactory, Func<ServiceProvider>? targetFactory)
     {
         var schemaOption = new Option<FileInfo>("--schema", "-s")
         {
@@ -106,6 +108,8 @@ public static class CopyCommand
             DefaultValueFactory = _ => false
         };
 
+        var skipUnresolvedLookupsOption = ImportCommand.CreateSkipUnresolvedLookupsOption();
+
         var userMappingOption = new Option<FileInfo?>("--user-mapping", "-u")
         {
             Description = "Path to user mapping XML file for remapping user references"
@@ -146,6 +150,7 @@ public static class CopyCommand
             skipMissingColumnsOption,
             continueOnErrorOption,
             stripOwnerFieldsOption,
+            skipUnresolvedLookupsOption,
             userMappingOption,
             outputFormatOption,
             verboseOption,
@@ -167,6 +172,7 @@ public static class CopyCommand
             var skipMissingColumns = parseResult.GetValue(skipMissingColumnsOption);
             var continueOnError = parseResult.GetValue(continueOnErrorOption);
             var stripOwnerFields = parseResult.GetValue(stripOwnerFieldsOption);
+            var skipUnresolvedLookups = parseResult.GetValue(skipUnresolvedLookupsOption);
             var userMappingFile = parseResult.GetValue(userMappingOption);
             var outputFormat = parseResult.GetValue(outputFormatOption);
             var verbose = parseResult.GetValue(verboseOption);
@@ -179,11 +185,26 @@ public static class CopyCommand
                 sourceEnv, targetEnv,
                 schema, tempDir, parallel, batchSize,
                 bypassPlugins, bypassFlows, skipMissingColumns,
-                continueOnError, stripOwnerFields, userMappingFile,
-                outputFormat, verbose, debug, cancellationToken);
+                continueOnError, stripOwnerFields, skipUnresolvedLookups, userMappingFile,
+                outputFormat, verbose, debug, sourceFactory, targetFactory, cancellationToken);
         });
 
         return command;
+    }
+
+    internal static bool PrepareImportPhase(
+        ExportResult exportResult, IProgressReporter progressReporter, CancellationToken cancellationToken)
+    {
+        if (!exportResult.Success)
+            return false;
+
+        // The archive can finish just as the user cancels. Check again after progress
+        // callbacks, immediately before handing control to target resolution.
+        cancellationToken.ThrowIfCancellationRequested();
+        progressReporter.Reset();
+        progressReporter.OperationName = "Copy";
+        cancellationToken.ThrowIfCancellationRequested();
+        return true;
     }
 
     private static async Task<int> ExecuteAsync(
@@ -200,10 +221,13 @@ public static class CopyCommand
         bool skipMissingColumns,
         bool continueOnError,
         bool stripOwnerFields,
+        bool skipUnresolvedLookups,
         FileInfo? userMappingFile,
         OutputFormat outputFormat,
         bool verbose,
         bool debug,
+        Func<ServiceProvider>? sourceFactory,
+        Func<ServiceProvider>? targetFactory,
         CancellationToken cancellationToken)
     {
         string? tempDataFile = null;
@@ -218,10 +242,14 @@ public static class CopyCommand
                 return ExitCodes.InvalidArguments;
             }
 
+            // Refuse a schema setting PPDS cannot read before signing in to either environment (#2081)
+            var importSchema = await SchemaAttributeRefusal.CheckSchemaFileAsync(schema.FullName, cancellationToken);
+            ImportPlanGuard.ValidateSchema(importSchema, new ImportOptions());
+
             tempDataFile = Path.Combine(tempDirectory, $"ppds-copy-{Guid.NewGuid():N}.zip");
 
             // Create source service provider - factory handles environment resolution
-            await using var sourceProvider = await ProfileServiceFactory.CreateFromProfileAsync(
+            await using var sourceProvider = sourceFactory?.Invoke() ?? await ProfileServiceFactory.CreateFromProfileAsync(
                 sourceProfileName,
                 sourceEnv,
                 verbose,
@@ -254,17 +282,11 @@ public static class CopyCommand
                 progressReporter,
                 cancellationToken);
 
-            if (!exportResult.Success)
-            {
+            if (!PrepareImportPhase(exportResult, progressReporter, cancellationToken))
                 return ExitCodes.Failure;
-            }
-
-            // Reset progress reporter for import phase (restarts stopwatch)
-            progressReporter.Reset();
-            progressReporter.OperationName = "Copy";
 
             // Target supports comma-separated profiles for parallel import scaling
-            await using var targetProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
+            await using var targetProvider = targetFactory?.Invoke() ?? await ProfileServiceFactory.CreateFromProfilesAsync(
                 targetProfileName,
                 targetEnv,
                 verbose,
@@ -317,6 +339,7 @@ public static class CopyCommand
                 SkipMissingColumns = skipMissingColumns,
                 ContinueOnError = continueOnError,
                 StripOwnerFields = stripOwnerFields,
+                SkipUnresolvedLookups = skipUnresolvedLookups,
                 UserMappings = userMappings
             };
 
@@ -326,7 +349,12 @@ public static class CopyCommand
                 progressReporter,
                 cancellationToken);
 
-            return importResult.Success ? ExitCodes.Success : ExitCodes.Failure;
+            if (outputFormat != OutputFormat.Json)
+            {
+                ImportCommand.WriteUnresolvedLookupWarnings(importResult);
+            }
+
+            return ImportCommand.ToExitCode(importResult);
         }
         catch (OperationCanceledException)
         {
@@ -339,6 +367,15 @@ public static class CopyCommand
             Console.Error.WriteLine();
             Console.Error.WriteLine(ex.Message);
             return ExitCodes.Failure;
+        }
+        catch (ImportRefusedException ex)
+        {
+            return SchemaAttributeRefusal.Report(ex, outputFormat);
+        }
+        catch (SchemaAttributeException ex)
+        {
+            // The schema holds a setting PPDS cannot read; nothing was exported or imported (#2081)
+            return SchemaAttributeRefusal.Report(ex, outputFormat, debug);
         }
         catch (Exception ex)
         {
@@ -356,12 +393,8 @@ public static class CopyCommand
             {
                 try
                 {
+                    // Do not emit a second completion event after the import result.
                     File.Delete(tempDataFile);
-                    progressReporter.Report(new ProgressEventArgs
-                    {
-                        Phase = MigrationPhase.Complete,
-                        Message = "Cleaned up temporary file."
-                    });
                 }
                 catch
                 {

@@ -14,7 +14,7 @@ Custom APIs let developers define new Dataverse messages backed by plugin implem
 ### Goals
 
 - **Code-First Registration**: Define Custom APIs via `CustomApiAttribute` and `CustomApiParameterAttribute` annotations, following the same philosophy as `PluginStepAttribute`
-- **Full CRUD**: Create, read, update, and delete Custom APIs across all surfaces (CLI, TUI, Extension, MCP)
+- **Full CRUD**: Create, read, update, and delete Custom APIs across all surfaces (CLI, Extension, MCP)
 - **Extract/Deploy Workflow**: Integrate with `ppds plugins extract` and `ppds plugins deploy` for configuration-driven deployment
 
 ### Non-Goals
@@ -66,7 +66,6 @@ Custom APIs use three Dataverse entities: `customapi` (the API definition), `cus
 | `ICustomApiService` | CRUD operations for `customapi`, `customapirequestparameter`, `customapiresponseproperty` |
 | `CustomApiCommands` | CLI command group under `ppds custom-apis` |
 | `PluginsPanel` | Shared Extension webview — renders Custom API nodes alongside assemblies |
-| `PluginRegistrationScreen` | Shared TUI screen — renders Custom API nodes in tree |
 
 ### Dependencies
 
@@ -237,8 +236,8 @@ ppds custom-apis register myorg_ApproveInvoice \
 | Option | Required | Description |
 |--------|----------|-------------|
 | `<unique-name>` | Yes | API unique name (format: `{prefix}_{name}`) |
-| `--plugin` | Yes | Implementing plugin type name |
-| `--assembly` | Yes | Assembly containing the plugin type |
+| `--plugin` | Yes | Implementing plugin type name (matched within the assembly; a name two types in it share is refused) |
+| `--assembly` | Yes | Name or ID of the assembly containing the plugin type (a name matching more than one assembly is refused, #2018) |
 | `--display-name` | No | Display name (defaults to unique name) |
 | `--binding-type` | No | Global (default), Entity, or EntityCollection |
 | `--bound-entity` | Conditional | Required when binding-type is Entity or EntityCollection |
@@ -314,8 +313,8 @@ ppds custom-apis set-plugin myorg_ApproveInvoice --none
 | Option | Required | Description |
 |--------|----------|-------------|
 | `<unique-name-or-id>` | Yes | Custom API unique name or ID |
-| `--plugin` | Conditional | Plugin type name (required unless `--none`) |
-| `--assembly` | Conditional | Assembly containing the plugin type (required with `--plugin`) |
+| `--plugin` | Conditional | Plugin type name or ID (required unless `--none`). A name matching more than one plugin type is refused with `Validation.InvalidValue` (exit 3) and the candidate ids, and nothing is changed (#2018) |
+| `--assembly` | No | Assembly name that narrows a `--plugin` name lookup to types in that assembly |
 | `--none` | No | Clear the plugin type (unlink) |
 
 #### Extension Surface
@@ -369,72 +368,9 @@ Custom APIs appear alongside standard SDK messages. Each custom API is a message
 
 | Action | Node Types | Behavior |
 |--------|-----------|----------|
-| Register Custom API | Root | Opens custom API registration form |
-| Update | Custom API | Opens update form |
-| Add Parameter | Custom API | Opens parameter form |
-| Edit Parameter | Parameter | Opens parameter edit form |
-| Remove Parameter | Parameter | Confirmation dialog, then deletes |
-| Unregister | Custom API | Confirmation dialog with cascade preview |
+| Unregister | Custom API | Confirmation → `customApis/unregister` RPC, never with `force` |
 
-**Registration form:**
-
-| Field | Type | Required | Notes |
-|-------|------|----------|-------|
-| Unique Name | Text | Yes | Format: `{prefix}_{name}` |
-| Display Name | Text | Yes | |
-| Name | Text | Yes | |
-| Description | Textarea | No | |
-| Plugin Type | Autocomplete | Yes | Loaded from registered plugin types |
-| Binding Type | Select | Yes | Global (default), Entity, EntityCollection |
-| Bound Entity | Autocomplete | Conditional | Enabled only when BindingType = Entity or EntityCollection |
-| Allowed Processing | Select | Yes | None (default), AsyncOnly, SyncAndAsync |
-| Is Function | Checkbox | No | GET vs POST semantics |
-| Is Private | Checkbox | No | Hide from public API docs |
-| Execute Privilege Name | Text | No | Security privilege name |
-
-**Parameter form (sub-form with add/edit/delete rows):**
-
-| Field | Type | Required | Notes |
-|-------|------|----------|-------|
-| Name | Text | Yes | Parameter unique name |
-| Display Name | Text | Yes | |
-| Type | Select | Yes | All 13 parameter types |
-| Direction | Radio | Yes | Input or Output |
-| Is Optional | Checkbox | No | Enabled only when Direction = Input |
-| Logical Entity Name | Autocomplete | Conditional | Enabled only when Type is Entity, EntityCollection, or EntityReference |
-| Description | Text | No | |
-
-#### TUI Surface
-
-Custom APIs appear as root-level nodes in the `PluginRegistrationScreen` tree, loaded alongside packages, standalone assemblies, and service endpoints.
-
-**Tree display:**
-
-```
-├─ Package A
-│  └─ Assembly A1
-│     └─ ...
-├─ Assembly B
-├─ 🌐 My Webhook
-│  └─ Step S1
-├─ 📨 myorg_ApproveInvoice
-│  ├─ → ApproverNote (String, optional)
-│  └─ ← ApprovalId (Guid)
-└─ 📨 myorg_CalculateDiscount
-```
-
-**Interactions:**
-
-| Hotkey | Action |
-|--------|--------|
-| Enter | Show detail panel for selected custom API or parameter |
-| F5 | Refresh tree (reloads custom APIs alongside assemblies and endpoints) |
-
-Read-only browsing — detail panel shows API info and parameters. No creation or modification from TUI; use CLI or Extension.
-
-**Detail panel (Custom API selected):**
-
-Displays UniqueName, DisplayName, Name, Description, BindingType, BoundEntityLogicalName, AllowedCustomProcessingStepType, IsFunction, IsPrivate, ExecutePrivilegeName, PluginTypeName, IsManaged, request parameter count, response property count.
+The panel shows a custom API with its request parameters and response properties. It has no registration or edit form: use `ppds custom-apis`.
 
 #### MCP Surface
 
@@ -1010,16 +946,11 @@ Custom APIs are added to the existing `registrations.json` schema (defined in [p
 | AC-13 | `ppds custom-apis unregister --force` deletes parameters and properties before deleting API | `CustomApiServiceTests.Unregister_Force_DeletesChildren` | 🔲 |
 | AC-14 | `ppds custom-apis add-parameter` with entity-typed parameter validates LogicalEntityName is provided | `CustomApiServiceTests.AddParameter_EntityType_RequiresLogicalEntityName` | 🔲 |
 | AC-15 | Extension: Custom APIs appear as root-level mail-icon nodes in Assembly view | `PluginsPanelTests.CustomApis_ShowInAssemblyView` | 🔲 |
-| AC-16 | Extension: Registration form disables BoundEntityLogicalName when BindingType = Global | `PluginsPanelTests.CustomApiForm_ConditionalBoundEntity` | 🔲 |
-| AC-17 | Extension: Parameter form disables IsOptional when Direction = Output | `PluginsPanelTests.CustomApiParamForm_DisablesOptionalForOutput` | 🔲 |
-| AC-18 | Extension: Parameter form enables LogicalEntityName only for Entity/EntityCollection/EntityReference types | `PluginsPanelTests.CustomApiParamForm_ConditionalEntityName` | 🔲 |
 | AC-19 | RPC: `customApis/list` returns all APIs with parameter counts | `CustomApiRpcTests.List_ReturnsApis` | 🔲 |
 | AC-20 | RPC: `customApis/get` returns full detail with request parameters and response properties | `CustomApiRpcTests.Get_ReturnsDetailWithParams` | 🔲 |
 | AC-21 | RPC: `customApis/register` creates API and returns ID | `CustomApiRpcTests.Register_CreatesAndReturnsId` | 🔲 |
 | AC-22 | RPC: `customApis/addParameter` creates parameter and returns ID | `CustomApiRpcTests.AddParameter_CreatesAndReturnsId` | 🔲 |
 | AC-23 | RPC: `customApis/removeParameter` deletes parameter | `CustomApiRpcTests.RemoveParameter_Deletes` | 🔲 |
-| AC-24 | TUI: Custom APIs appear as root nodes alongside packages, assemblies, and endpoints | `PluginRegistrationScreenTests.TreeShowsCustomApis` | 🔲 |
-| AC-25 | TUI: Selecting custom API node shows detail panel with API info and parameter counts | `PluginRegistrationScreenTests.CustomApiDetail_ShowsInfo` | 🔲 |
 | AC-26 | MCP: `customApis_list` returns all APIs (read-only) | `McpCustomApiTests.List_ReturnsAll` | 🔲 |
 | AC-27 | No managed component gatekeeping — all operations available on managed custom APIs; no IsManaged check before update/unregister/remove-parameter. Dataverse is the authority. | `CustomApiServiceTests.ManagedApi_OperationsNotBlocked` | 🔲 |
 | AC-28 | `ppds custom-apis set-plugin <api> --plugin <type> --assembly <name>` sets PluginTypeId on the Custom API | `CustomApiServiceTests.SetPlugin_SetsPluginTypeId` | 🔲 |
@@ -1027,6 +958,7 @@ Custom APIs are added to the existing `registrations.json` schema (defined in [p
 | AC-30 | `set-plugin` with non-existent plugin type throws `PpdsException` with `CustomApi.PluginTypeNotFound` | `CustomApiServiceTests.SetPlugin_InvalidType_ThrowsNotFound` | 🔲 |
 | AC-31 | RPC: `customApis/setPlugin` with pluginTypeName+assemblyName sets plugin type and returns success | `CustomApiRpcTests.SetPlugin_Link_ReturnsSuccess` | 🔲 |
 | AC-32 | RPC: `customApis/setPlugin` with pluginTypeName=null clears plugin type and returns success | `CustomApiRpcTests.SetPlugin_Unlink_ReturnsSuccess` | 🔲 |
+| AC-33 | `set-plugin`, `customApis/setPlugin` and `register --assembly` refuse a plugin type or assembly name that matches more than one record with `Validation.InvalidValue` and the candidate ids, and change nothing; `--assembly` narrows the type query (#2018) | `CustomApiServiceTests.SetPlugin_AmbiguousTypeName_IsRefusedAndNothingIsUpdated`, `PluginReconciliationWriteTests.Rpc_SetPlugin_AmbiguousPluginTypeName_IsReportedWithItsCodeAndCandidates`, `AssemblyTypeEndpointNameResolutionTests` | ✅ |
 
 ### Edge Cases
 
@@ -1200,6 +1132,7 @@ If Dataverse adds new parameter types in future:
 
 | Date | Change |
 |------|--------|
+| 2026-12-04 | Ambiguous plugin type and assembly names are refused instead of resolved to the first match; `--plugin` and `register --assembly` take an id; `set-plugin --assembly` narrows the lookup; AC-33 (#2018) |
 | 2026-03-26 | v1 completion: add set-plugin command (#427), remove IsManaged gatekeeping (#660), add new ACs |
 | 2026-03-23 | Initial spec |
 

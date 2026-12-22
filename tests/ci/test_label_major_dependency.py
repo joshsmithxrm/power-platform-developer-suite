@@ -1,6 +1,8 @@
 """Behavior tests for shared-classifier dependency labeling."""
 from __future__ import annotations
 
+import json
+import runpy
 import subprocess
 import sys
 from pathlib import Path
@@ -17,110 +19,166 @@ WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "dependabot-label.yml"
 import label_major_dependency as labeler  # noqa: E402
 
 
-def make_pr(*, number=1, title="", labels=None, head_ref="", files=None, author="dependabot[bot]"):
+REPO = "joshsmithxrm/power-platform-developer-suite"
+PULLS = f"repos/{REPO}/pulls"
+LABEL = {"name": "status:needs-evaluation"}
+
+
+def make_pr(**fields):
     return {
-        "number": number,
-        "title": title,
-        "body": "",
-        "labels": [{"name": name} for name in (labels or ["dependencies"])],
-        "headRefName": head_ref,
-        "files": [{"path": path} for path in (files or [])],
-        "author": {"login": author},
+        "number": 1, "state": "open",
+        "user": {"login": "dependabot[bot]", "type": "Bot", "id": 49699333},
+        "head": {"ref": "dependabot/nuget/example", "sha": "a" * 40,
+                 "repo": {"full_name": REPO}},
+        "base": {"ref": "main", "sha": "b" * 40, "repo": {"full_name": REPO}},
+        "title": "Bump example from 1 to 2", "body": "", "changed_files": 1,
+        "labels": [{"name": "dependencies"}],
+        **fields,
     }
 
 
-class TestEvaluateAndLabel:
-    def test_realistic_github_actions_major_gets_label(self):
-        pr = make_pr(
-            number=1380,
-            title="ci: bump actions/setup-dotnet from 5 to 6",
-            head_ref="dependabot/github_actions/actions/setup-dotnet-6",
-            files=[".github/workflows/build.yml", ".github/workflows/test.yml"],
-        )
-        with patch.object(labeler, "apply_evaluation_label") as apply_label:
-            changed, message = labeler.evaluate_and_label(pr)
-        assert changed
-        assert "major github-actions" in message
-        apply_label.assert_called_once_with(1380)
+def run(*responses, expected=0):
+    """Provide exactly the expected REST responses. No live gh commands."""
+    replies = [r if isinstance(r, Exception) else json.dumps(r) for r in responses]
+    with patch.object(labeler, "_run_gh", side_effect=replies) as gh:
+        assert labeler.main() == expected
+    assert gh.call_count == len(replies)
+    calls = [call.args[0] for call in gh.call_args_list]
+    assert calls[0] == [
+        "api", "--paginate", "--slurp",
+        f"{PULLS}?state=open&sort=created&direction=asc&per_page=100",
+    ]
+    return calls
 
-    def test_npm_major_uses_same_classifier_and_gets_label(self):
-        pr = make_pr(
-            number=1338,
-            title="deps(extension): bump vscode-jsonrpc from 8.2.1 to 9.0.1",
-            head_ref="dependabot/npm_and_yarn/src/PPDS.Extension/vscode-jsonrpc-9.0.1",
-            files=["src/PPDS.Extension/package.json"],
-        )
-        with patch.object(labeler, "apply_evaluation_label") as apply_label:
-            changed, message = labeler.evaluate_and_label(pr)
-        assert changed
-        assert "major npm" in message
-        apply_label.assert_called_once_with(1338)
 
-    def test_minor_update_is_not_labeled(self):
-        pr = make_pr(
-            title="deps: Bump example from 1.2.0 to 1.3.0",
-            head_ref="dependabot/nuget/example-1.3.0",
-            files=["Directory.Packages.props"],
-        )
-        with patch.object(labeler, "apply_evaluation_label") as apply_label:
-            changed, message = labeler.evaluate_and_label(pr)
-        assert not changed
-        assert "minor" in message
-        apply_label.assert_not_called()
+FILES = [[{"filename": "Directory.Packages.props"}]]
 
-    def test_minor_update_removes_stale_evaluation_label(self):
-        pr = make_pr(
-            title="deps: Bump example from 1.2.0 to 1.3.0",
-            labels=["dependencies", "status:needs-evaluation"],
-            head_ref="dependabot/nuget/example-1.3.0",
-            files=["Directory.Packages.props"],
-        )
-        with patch.object(labeler, "apply_evaluation_label") as apply_label, \
-             patch.object(labeler, "remove_evaluation_label") as remove_label:
-            changed, message = labeler.evaluate_and_label(pr)
-        assert not changed
-        assert "minor" in message
-        apply_label.assert_not_called()
-        remove_label.assert_called_once_with(1)
 
-    def test_unclassifiable_update_is_labeled_fail_closed(self):
-        pr = make_pr(
-            title="Update internal dependency",
-            files=["src/PPDS.Extension/package.json"],
-        )
-        with patch.object(labeler, "apply_evaluation_label") as apply_label:
-            changed, message = labeler.evaluate_and_label(pr)
-        assert changed
-        assert "unknown npm" in message
-        apply_label.assert_called_once_with(1)
+@pytest.mark.parametrize("title,branch,path", [
+    ("ci: bump actions/setup-dotnet from 5 to 6", "dependabot/github_actions/setup-dotnet",
+     ".github/workflows/build.yml"),
+    ("deps(extension): bump vscode-jsonrpc from 8.2.1 to 9.0.1",
+     "dependabot/npm_and_yarn/vscode-jsonrpc", "src/PPDS.Extension/package.json"),
+    ("Update internal dependency", "dependabot/nuget/example", "Directory.Packages.props"),
+])
+def test_major_and_unknown_add_only_evaluation_label(title, branch, path):
+    pr = make_pr(title=title)
+    pr["head"]["ref"] = branch
+    after = {**pr, "labels": [LABEL, *pr["labels"]]}
+    calls = run([[pr]], pr, [[{"filename": path}]], pr, "", after)
+    assert calls[1:] == [
+        ["api", f"{PULLS}/1"],
+        ["api", "--paginate", "--slurp", f"{PULLS}/1/files?per_page=100"],
+        ["api", f"{PULLS}/1"],
+        ["api", "--method", "POST", f"repos/{REPO}/issues/1/labels",
+         "--field", "labels[]=status:needs-evaluation", "--silent"],
+        ["api", f"{PULLS}/1"],
+    ]
 
-    def test_non_dependency_pr_is_not_labeled(self):
-        pr = make_pr(
-            title="fix: improve output",
-            labels=["bug"],
-            files=["src/PPDS.Cli/Program.cs"],
-            author="alice",
-        )
-        with patch.object(labeler, "apply_evaluation_label") as apply_label:
-            changed, message = labeler.evaluate_and_label(pr)
-        assert not changed
-        assert "Not a dependency-update PR" in message
-        apply_label.assert_not_called()
 
-    def test_invalid_pr_number_fails_before_mutation(self):
-        pr = make_pr(
-            number=0,
-            title="Bump example from 1.0.0 to 2.0.0",
-            files=["Directory.Packages.props"],
-        )
-        with patch.object(labeler, "apply_evaluation_label") as apply_label:
-            try:
-                labeler.evaluate_and_label(pr)
-            except RuntimeError as error:
-                assert "no valid pull request number" in str(error)
-            else:
-                raise AssertionError("expected invalid PR number to fail")
-        apply_label.assert_not_called()
+def test_minor_removes_only_stale_evaluation_label():
+    after = make_pr(title="Bump example from 1.0 to 1.1")
+    pr = {**after, "labels": [*after["labels"], LABEL]}
+    calls = run([[pr]], pr, FILES, pr, "", after)
+    assert calls[4] == ["api", "--method", "DELETE",
+                        f"repos/{REPO}/issues/1/labels/status%3Aneeds-evaluation", "--silent"]
+
+
+def test_no_writes_for_correct_labels_across_all_pages():
+    humans = [make_pr(number=n, user={"login": "alice"}) for n in range(2, 102)]
+    major = make_pr(labels=[LABEL], changed_files=101)
+    minor = make_pr(number=102, title="Bump example from 1.0 to 1.1")
+    files = [{"filename": f"{i}.cs"} for i in range(101)]
+    calls = run([humans, [major, minor]], major, [files[:100], files[100:]], major,
+                minor, FILES, minor)
+    assert all("--method" not in call for call in calls)
+
+
+def test_no_authority_from_dependencies_label_or_branch_or_bot_alias():
+    fork = make_pr(number=1)
+    fork["head"]["repo"]["full_name"] = "someone/fork"
+    run([[fork, make_pr(number=2, user={"login": "app/dependabot"}),
+          make_pr(number=3, user={"login": "alice"}), make_pr(number=4, state="closed")]])
+    run([[]])
+
+
+@pytest.mark.parametrize("bad", [
+    [], {}, [[], [make_pr()]], [[make_pr(), make_pr()]],
+    [[make_pr(number=0)]], [[make_pr(number=True)]],
+    [[make_pr(user={"login": "dependabot[bot]", "type": "User", "id": 49699333})]],
+    [[make_pr(user={"login": "dependabot[bot]", "type": "Bot", "id": 42})]],
+    [[make_pr(head=None)]],
+])
+def test_invalid_inventory_fails_before_any_write(bad):
+    run(bad, expected=2)
+
+
+@pytest.mark.parametrize("edit", [
+    {"number": 2}, {"state": "closed"}, {"user": {"login": "alice"}},
+    {"title": "changed"}, {"body": "changed"}, {"labels": [LABEL]},
+    {"head": {**make_pr()["head"], "sha": "c" * 40}},
+    {"base": {**make_pr()["base"], "sha": "c" * 40}},
+    {"head": {**make_pr()["head"], "repo": {"full_name": "owner/fork"}}},
+    {"base": {**make_pr()["base"], "repo": {"full_name": "owner/fork"}}},
+])
+def test_race_before_mutation_fails_closed(edit):
+    pr = make_pr()
+    calls = run([[pr]], pr, FILES, {**pr, **edit}, expected=2)
+    assert all("--method" not in call for call in calls)
+
+
+def test_inventory_head_is_pinned():
+    pr = make_pr()
+    moved = make_pr()
+    moved["head"]["sha"] = "c" * 40
+    run([[pr]], moved, expected=2)
+
+
+@pytest.mark.parametrize("files", [[], [[]], FILES, [[*FILES[0], *FILES[0]]]])
+def test_incomplete_or_duplicate_files_fail_closed(files):
+    pr = make_pr(changed_files=2)
+    run([[pr]], pr, files, expected=2)
+
+
+def test_unconfirmed_write_does_not_report_success():
+    pr = make_pr()
+    run([[pr]], pr, FILES, pr, "", pr, expected=2)
+
+
+def test_rebase_during_write_is_reported_without_compensating_write():
+    pr = make_pr()
+    moved = make_pr(labels=[*pr["labels"], LABEL])
+    moved["head"]["sha"] = "c" * 40
+    calls = run([[pr]], pr, FILES, pr, "", moved, expected=2)
+    assert sum("--method" in call for call in calls) == 1
+
+
+@pytest.mark.parametrize("event,repo,args", [
+    ("pull_request", REPO, []), ("schedule", "owner/fork", []),
+    ("schedule", REPO, ["--pr", "1"]),
+])
+def test_refuses_other_cli_invocations(monkeypatch, event, repo, args):
+    monkeypatch.setenv("GITHUB_EVENT_NAME", event)
+    monkeypatch.setenv("GITHUB_REPOSITORY", repo)
+    monkeypatch.setattr(sys, "argv", ["label_major_dependency.py", *args])
+    with patch.object(subprocess, "run") as gh, pytest.raises(SystemExit, match="scheduled"):
+        runpy.run_path(labeler.__file__, run_name="__main__")
+    gh.assert_not_called()
+
+
+def test_404_without_confirmed_absence_fails():
+    pr = make_pr(labels=[LABEL], title="Bump example from 1.0 to 1.1")
+    failure = labeler.GitHubCliError(["api"], 1, "gh: Not Found (HTTP 404)")
+    run([[pr]], pr, FILES, pr, failure, pr, expected=2)
+
+
+def test_failed_write_is_reported_and_does_not_starve_later_prs(capsys):
+    pr, other = make_pr(), make_pr(number=2, labels=[LABEL])
+    denied = labeler.GitHubCliError(["api"], 1, "denied (HTTP 403)")
+    run([[pr, other]], pr, FILES, pr, denied, other, FILES, other, expected=2)
+    output = capsys.readouterr()
+    assert "#1" in output.err and "403" in output.err
+    assert "#2: unchanged" in output.out
 
 
 class TestApplyEvaluationLabel:
@@ -129,7 +187,7 @@ class TestApplyEvaluationLabel:
             labeler.apply_evaluation_label(42)
         run_gh.assert_called_once_with([
             "api", "--method", "POST",
-            "repos/{owner}/{repo}/issues/42/labels",
+            f"repos/{REPO}/issues/42/labels",
             "--field", "labels[]=status:needs-evaluation",
             "--silent",
         ])
@@ -139,7 +197,7 @@ class TestApplyEvaluationLabel:
             labeler.remove_evaluation_label(42)
         run_gh.assert_called_once_with([
             "api", "--method", "DELETE",
-            "repos/{owner}/{repo}/issues/42/labels/status%3Aneeds-evaluation",
+            f"repos/{REPO}/issues/42/labels/status%3Aneeds-evaluation",
             "--silent",
         ])
 
@@ -209,64 +267,25 @@ class TestWorkflowSecurityContract:
             Loader=yaml.BaseLoader,
         )
 
-    def test_keeps_pull_request_target_and_least_privilege_permissions(self):
+    def test_scheduled_only_with_existing_permissions(self):
         workflow = self._workflow()
-
-        assert workflow["on"] == {
-            "pull_request_target": {
-                "types": ["opened", "reopened", "synchronize"],
-            },
-        }
+        assert workflow["on"] == {"schedule": [{"cron": "37 0,12 * * *"}]}
         assert workflow["permissions"] == {
-            "contents": "read",
-            "issues": "write",
-            "pull-requests": "write",
+            "contents": "read", "issues": "write", "pull-requests": "write",
         }
+        assert workflow["concurrency"]["cancel-in-progress"] == "false"
 
-    def test_runs_only_for_dependabot_owned_prs(self):
+    def test_only_default_branch_code_gets_token(self):
         job = self._workflow()["jobs"]["label-major-updates"]
-
         assert job["if"] == (
-            "github.event.pull_request.user.login == 'dependabot[bot]'"
+            f"github.repository == '{REPO}' && "
+            "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
         )
-
-    def test_checks_out_only_the_trusted_base_revision(self):
-        job = self._workflow()["jobs"]["label-major-updates"]
-        checkout = next(
-            step for step in job["steps"]
-            if step.get("uses", "").startswith("actions/checkout@")
-        )
-
-        assert checkout["with"]["ref"] == (
-            "${{ github.event.pull_request.base.sha }}"
-        )
-        assert "github.event.pull_request.head" not in WORKFLOW_PATH.read_text(
-            encoding="utf-8",
-        )
-
-
-class TestMain:
-    def test_label_failure_returns_two(self):
-        pr = make_pr(
-            title="Bump example from 1.0.0 to 2.0.0",
-            files=["Directory.Packages.props"],
-        )
-        with patch.object(labeler, "fetch_pr_payload", return_value=pr), \
-             patch.object(
-                 labeler,
-                 "apply_evaluation_label",
-                 side_effect=RuntimeError("label denied"),
-             ):
-            result = labeler.main(["--pr", "1"])
-        assert result == 2
-
-    def test_minor_update_returns_zero_without_label(self):
-        pr = make_pr(
-            title="Bump example from 1.0.0 to 1.0.1",
-            files=["Directory.Packages.props"],
-        )
-        with patch.object(labeler, "fetch_pr_payload", return_value=pr), \
-             patch.object(labeler, "apply_evaluation_label") as apply_label:
-            result = labeler.main(["--pr", "1"])
-        assert result == 0
-        apply_label.assert_not_called()
+        checkout, setup, reconcile = job["steps"]
+        assert checkout["uses"].startswith("actions/checkout@")
+        assert checkout["with"] == {
+            "ref": "${{ github.sha }}", "persist-credentials": "false",
+        }
+        assert setup["uses"].startswith("actions/setup-python@")
+        assert reconcile["run"] == "python scripts/ci/label_major_dependency.py"
+        assert reconcile["env"] == {"GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}

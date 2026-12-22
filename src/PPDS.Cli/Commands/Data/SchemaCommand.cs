@@ -4,6 +4,7 @@ using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.Data;
+using PPDS.Dataverse.Metadata;
 using PPDS.Migration.Formats;
 using PPDS.Migration.Progress;
 using PPDS.Migration.Schema;
@@ -44,7 +45,7 @@ public static class SchemaCommand
 
         var disablePluginsOption = new Option<bool>("--disable-plugins")
         {
-            Description = "Set disableplugins=true on all entities",
+            Description = "Emit legacy disableplugins=true for other tools. PPDS refuses active tables with this setting.",
             DefaultValueFactory = _ => false
         };
 
@@ -146,7 +147,7 @@ public static class SchemaCommand
                 profile, environment, entityList, output,
                 includeAuditFields, disablePlugins,
                 includeAttrList, excludeAttrList, entityFilters,
-                outputFormat, verbose, debug, cancellationToken);
+                outputFormat, outputWriter, verbose, debug, cancellationToken);
         });
 
         return command;
@@ -232,6 +233,7 @@ public static class SchemaCommand
         List<string>? excludeAttributes,
         Dictionary<string, string>? entityFilters,
         OutputFormat outputFormat,
+        IOutputWriter outputWriter,
         bool verbose,
         bool debug,
         CancellationToken cancellationToken)
@@ -240,10 +242,6 @@ public static class SchemaCommand
 
         try
         {
-            var optionsMsg = new List<string>();
-            if (includeAttributes is { Count: > 0 }) optionsMsg.Add($"include: {string.Join(",", includeAttributes)}");
-            if (excludeAttributes is { Count: > 0 }) optionsMsg.Add($"exclude: {string.Join(",", excludeAttributes)}");
-
             await using var serviceProvider = await ProfileServiceFactory.CreateFromProfileAsync(
                 profile,
                 environment,
@@ -259,16 +257,6 @@ public static class SchemaCommand
                 Console.Error.WriteLine();
             }
 
-            progressReporter.Report(new ProgressEventArgs
-            {
-                Phase = MigrationPhase.Analyzing,
-                Message = $"Generating schema for {entities.Count} entities..." +
-                          (optionsMsg.Count > 0 ? $" ({string.Join(", ", optionsMsg)})" : "")
-            });
-
-            var generator = serviceProvider.GetRequiredService<ISchemaGenerator>();
-            var schemaWriter = serviceProvider.GetRequiredService<ICmtSchemaWriter>();
-
             var options = new SchemaGeneratorOptions
             {
                 IncludeAuditFields = includeAuditFields,
@@ -278,40 +266,8 @@ public static class SchemaCommand
                 EntityFilters = entityFilters
             };
 
-            var schema = await generator.GenerateAsync(
-                entities, options, progressReporter, cancellationToken);
-
-            // Fail if no entities were successfully processed
-            if (schema.Entities.Count == 0)
-            {
-                var failedEntities = string.Join(", ", entities);
-                progressReporter.Error(
-                    new InvalidOperationException($"No valid entities found: {failedEntities}"),
-                    $"None of the specified entities could be found or accessed: {failedEntities}");
-                return ExitCodes.Failure;
-            }
-
-            await schemaWriter.WriteAsync(schema, output.FullName, cancellationToken);
-
-            var totalFields = schema.Entities.Sum(e => e.Fields.Count);
-            var totalRelationships = schema.Entities.Sum(e => e.Relationships.Count);
-
-            progressReporter.Complete(new MigrationResult
-            {
-                Success = true,
-                RecordsProcessed = schema.Entities.Count,
-                SuccessCount = schema.Entities.Count,
-                FailureCount = 0,
-                Duration = TimeSpan.Zero
-            });
-
-            progressReporter.Report(new ProgressEventArgs
-            {
-                Phase = MigrationPhase.Complete,
-                Message = $"Output: {output.FullName} ({schema.Entities.Count} entities, {totalFields} fields, {totalRelationships} relationships)"
-            });
-
-            return ExitCodes.Success;
+            return await GenerateAndWriteAsync(
+                serviceProvider, entities, output, options, outputWriter, progressReporter, cancellationToken);
         }
         catch (OperationCanceledException)
         {
@@ -327,5 +283,73 @@ public static class SchemaCommand
             }
             return ExitCodes.Failure;
         }
+    }
+
+    /// <summary>
+    /// After connecting: checks the filters against the tables' columns, generates the schema and writes it. The
+    /// "Generating schema" progress line is the generator's own; this method does not report another (#2088).
+    /// </summary>
+    internal static async Task<int> GenerateAndWriteAsync(
+        IServiceProvider serviceProvider,
+        List<string> entities,
+        FileInfo output,
+        SchemaGeneratorOptions options,
+        IOutputWriter outputWriter,
+        IProgressReporter progressReporter,
+        CancellationToken cancellationToken)
+    {
+        // The type of each column a filter names is known only from the table's metadata: check the filters
+        // against it before the schema is generated or written (#1923).
+        if (options.EntityFilters is { Count: > 0 } entityFilters)
+        {
+            try
+            {
+                await FilterTranspiler.CheckColumnsAsync(
+                    serviceProvider.GetRequiredService<IMetadataQueryService>(), entityFilters, cancellationToken);
+            }
+            catch (PpdsException ex) when (ex.ErrorCode == ErrorCodes.Validation.InvalidValue)
+            {
+                outputWriter.WriteError(new StructuredError(ex.ErrorCode, ex.UserMessage, Target: "--filter"));
+                return ExitCodes.InvalidArguments;
+            }
+        }
+
+        var generator = serviceProvider.GetRequiredService<ISchemaGenerator>();
+        var schemaWriter = serviceProvider.GetRequiredService<ICmtSchemaWriter>();
+
+        var schema = await generator.GenerateAsync(
+            entities, options, progressReporter, cancellationToken);
+
+        // Fail if no entities were successfully processed
+        if (schema.Entities.Count == 0)
+        {
+            var failedEntities = string.Join(", ", entities);
+            progressReporter.Error(
+                new InvalidOperationException($"No valid entities found: {failedEntities}"),
+                $"None of the specified entities could be found or accessed: {failedEntities}");
+            return ExitCodes.Failure;
+        }
+
+        await schemaWriter.WriteAsync(schema, output.FullName, cancellationToken);
+
+        var totalFields = schema.Entities.Sum(e => e.Fields.Count);
+        var totalRelationships = schema.Entities.Sum(e => e.Relationships.Count);
+
+        progressReporter.Complete(new MigrationResult
+        {
+            Success = true,
+            RecordsProcessed = schema.Entities.Count,
+            SuccessCount = schema.Entities.Count,
+            FailureCount = 0,
+            Duration = TimeSpan.Zero
+        });
+
+        progressReporter.Report(new ProgressEventArgs
+        {
+            Phase = MigrationPhase.Complete,
+            Message = $"Output: {output.FullName} ({schema.Entities.Count} entities, {totalFields} fields, {totalRelationships} relationships)"
+        });
+
+        return ExitCodes.Success;
     }
 }

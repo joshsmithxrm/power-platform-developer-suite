@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -75,14 +76,31 @@ namespace PPDS.Migration.Progress
         /// <inheritdoc />
         public void Complete(MigrationResult result)
         {
+            var unconfirmed = result.UnconfirmedCount;
             var output = new
             {
                 phase = "complete",
                 operation = OperationName,
                 duration = result.Duration.ToString(),
                 recordsProcessed = result.RecordsProcessed,
+                recordsImported = result.RecordsImported,
+                createdCount = result.CreatedCount,
+                updatedCount = result.UpdatedCount,
+                skippedRecordCount = result.SkippedRecordCount,
+                filteredRecordCount = result.FilteredRecordCount,
+                relationshipsProcessed = result.M2MCount,
+                relationshipsFailed = result.RelationshipsFailed,
+                relationshipsSkipped = result.RelationshipsSkipped,
                 successCount = result.SuccessCount,
                 failureCount = result.FailureCount,
+                unconfirmedCount = unconfirmed > 0 ? (int?)unconfirmed : null,
+                guidance = unconfirmed > 0 ? "Verify unconfirmed writes in the target before retrying." : null,
+                recordsUnconfirmed = result.RecordsUnconfirmed,
+                deferredUpdatesUnconfirmed = result.DeferredUpdatesUnconfirmed,
+                notAttemptedCount = result.NotAttemptedCount,
+                deferredUpdatesNotAttempted = result.DeferredUpdatesNotAttempted,
+                unresolvedLookupFailures = result.UnresolvedLookupFailures,
+                unresolvedLookupsSkipped = result.UnresolvedLookupsSkipped,
                 rps = Math.Round(result.RecordsPerSecond, 1),
                 success = result.Success,
                 timestamp = DateTime.UtcNow.ToString("O")
@@ -97,10 +115,16 @@ namespace PPDS.Migration.Progress
             // Redact any potential connection strings in exception messages
             var safeMessage = PPDS.Dataverse.Security.ConnectionStringRedactor.RedactExceptionMessage(exception.Message);
 
+            var failure = exception as ImportFailureException;
             var output = new
             {
                 phase = "error",
                 message = safeMessage,
+                failureCount = failure?.RejectedCount,
+                notAttemptedCount = failure?.NotAttemptedCount,
+                isUnconfirmed = failure?.Error.IsUnconfirmed == true ? (bool?)true : null,
+                unconfirmedCount = failure?.UnconfirmedCount > 0 ? failure.UnconfirmedCount : (int?)null,
+                guidance = failure?.UnconfirmedCount > 0 ? "Verify unconfirmed writes in the target before retrying." : null,
                 context,
                 timestamp = DateTime.UtcNow.ToString("O")
             };

@@ -7,6 +7,7 @@ using Microsoft.Xrm.Sdk.Metadata;
 using PPDS.Cli.CsvLoader;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Services.Data;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Pooling;
 using PPDS.Dataverse.Progress;
@@ -24,7 +25,10 @@ public static class LoadCommand
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
 
-    public static Command Create()
+    public static Command Create() => Create(null);
+
+    /// <summary>Creates the command; tests pass <paramref name="providerFactory"/> to supply the services.</summary>
+    internal static Command Create(Func<string?, string?, CancellationToken, Task<ServiceProvider>>? providerFactory)
     {
         var entityOption = new Option<string>("--entity", "-e")
         {
@@ -46,7 +50,7 @@ public static class LoadCommand
 
         var fileOption = new Option<FileInfo>("--file", "-f")
         {
-            Description = "Path to CSV file",
+            Description = "Path to the CSV file: UTF-8, with or without a byte order mark; comma-separated, RFC 4180 quoting",
             Required = true
         }.AcceptExistingOnly();
 
@@ -57,7 +61,7 @@ public static class LoadCommand
 
         var mappingOption = new Option<FileInfo?>("--mapping", "-m")
         {
-            Description = "Path to column mapping JSON file"
+            Description = "Path to column mapping JSON file. Names are case-sensitive; repeated or unknown entries are refused. A lookup with matchBy 'field' compares the key field's text ignoring case"
         };
         mappingOption.Validators.Add(result =>
         {
@@ -192,7 +196,7 @@ public static class LoadCommand
                 entity, file, key, mappingFile, generateMappingFile,
                 dryRun, batchSize, bypassPlugins, bypassFlows, continueOnError, force, analyze,
                 profile, environment, outputFormat, verbose, debug,
-                cancellationToken);
+                cancellationToken, providerFactory);
         });
 
         return command;
@@ -216,20 +220,23 @@ public static class LoadCommand
         OutputFormat outputFormat,
         bool verbose,
         bool debug,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<string?, string?, CancellationToken, Task<ServiceProvider>>? providerFactory = null)
     {
         try
         {
             // Connect to Dataverse
             Console.Error.WriteLine($"Connecting to Dataverse...");
 
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
-                profileName,
-                environment,
-                verbose,
-                debug,
-                ProfileServiceFactory.DefaultDeviceCodeCallback,
-                cancellationToken);
+            await using var serviceProvider = providerFactory is null
+                ? await ProfileServiceFactory.CreateFromProfilesAsync(
+                    profileName,
+                    environment,
+                    verbose,
+                    debug,
+                    ProfileServiceFactory.DefaultDeviceCodeCallback,
+                    cancellationToken)
+                : await providerFactory(profileName, environment, cancellationToken);
 
             if (outputFormat != OutputFormat.Json)
             {
@@ -262,7 +269,7 @@ public static class LoadCommand
             {
                 Console.Error.WriteLine($"Loading mapping from {mappingFile.Name}...");
                 var mappingJson = await File.ReadAllTextAsync(mappingFile.FullName, cancellationToken);
-                mapping = JsonSerializer.Deserialize<CsvMappingConfig>(mappingJson, JsonOptions);
+                mapping = CsvMappingFile.Read(mappingJson); // duplicates, unknown names and bad JSON refused
 
                 // Validate schema version
                 if (mapping != null)
@@ -322,7 +329,20 @@ public static class LoadCommand
                 WriteTextResult(result, dryRun);
             }
 
+            // As for data delete and update: a load that a cancellation cut short (one batch at a time; a parallel
+            // run throws) exits 2 with its counts so far; records that got no answer otherwise make it exit 1.
+            if (result.Cancelled)
+            {
+                return ExitCodes.Failure;
+            }
+
             return result.Success ? ExitCodes.Success : ExitCodes.PartialSuccess;
+        }
+        catch (DataValuesRefusedException ex)
+        {
+            Console.Error.WriteLine();
+            WriteRefusal(ex, outputFormat);
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (MappingIncompleteException ex)
         {
@@ -549,7 +569,7 @@ public static class LoadCommand
         }
         else
         {
-            Console.Error.WriteLine("Load complete");
+            Console.Error.WriteLine(result.Cancelled ? "Load cancelled." : "Load complete");
         }
 
         Console.Error.WriteLine();
@@ -565,6 +585,16 @@ public static class LoadCommand
         if (result.FailureCount > 0)
         {
             Console.Error.WriteLine($"  Failed: {result.FailureCount:N0}");
+        }
+
+        if (result.NotAttemptedCount > 0)
+        {
+            Console.Error.WriteLine($"  Not attempted: {result.NotAttemptedCount:N0}");
+        }
+
+        if (result.UnconfirmedCount > 0)
+        {
+            Console.Error.WriteLine($"  Unconfirmed: {result.UnconfirmedCount:N0} (verify the target before retrying)");
         }
 
         if (result.SkippedCount > 0)
@@ -620,14 +650,47 @@ public static class LoadCommand
         }
     }
 
+    private static void WriteRefusal(DataValuesRefusedException ex, OutputFormat outputFormat)
+    {
+        if (outputFormat == OutputFormat.Json)
+        {
+            // The problems name rows and columns only; no cell's content is written out.
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                success = false,
+                refused = true,
+                error = new { code = ex.ErrorCode, message = $"{ex.Problems.Count} problem(s) in the input; nothing was written." },
+                problems = ex.Problems.Select(p => new { row = p.Row, column = p.Column, message = p.Message })
+            }, JsonOptions));
+            return;
+        }
+
+        const int shown = 20;
+        Console.Error.WriteLine($"Load refused: {ex.Problems.Count:N0} problem(s) in the file. Nothing was written.");
+        Console.Error.WriteLine("The whole file is checked before any row is written; correct these and run the load again.");
+        Console.Error.WriteLine();
+        foreach (var problem in ex.Problems.Take(shown))
+        {
+            Console.Error.WriteLine($"  {problem}");
+        }
+
+        if (ex.Problems.Count > shown)
+        {
+            Console.Error.WriteLine($"  ... and {ex.Problems.Count - shown:N0} more");
+        }
+    }
+
     private static void WriteJsonResult(LoadResult result)
     {
         var output = new
         {
             success = result.Success,
+            cancelled = result.Cancelled,
             totalRows = result.TotalRows,
             successCount = result.SuccessCount,
             failureCount = result.FailureCount,
+            notAttemptedCount = result.NotAttemptedCount,
+            unconfirmedCount = result.UnconfirmedCount,
             createdCount = result.CreatedCount,
             updatedCount = result.UpdatedCount,
             skippedCount = result.SkippedCount,
@@ -636,6 +699,7 @@ public static class LoadCommand
             errors = result.Errors.Select(e => new
             {
                 rowNumber = e.RowNumber,
+                isUnconfirmed = e.IsUnconfirmed,
                 column = e.Column,
                 errorCode = e.ErrorCode,
                 message = e.Message,

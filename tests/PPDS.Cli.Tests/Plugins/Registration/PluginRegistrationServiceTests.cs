@@ -107,6 +107,58 @@ public class PluginRegistrationServiceTests
 
     #region Core Assembly Tests
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GetStepByNameOrId_ReadsTheValuesTheEditFormNeeds(bool stored)
+    {
+        var row = new Entity(SdkMessageProcessingStep.EntityLogicalName, Guid.NewGuid());
+        if (stored)
+        {
+            row[SdkMessageProcessingStep.Fields.CanBeBypassed] = false;
+            row[SdkMessageProcessingStep.Fields.CanUseReadOnlyConnection] = true;
+            row[SdkMessageProcessingStep.Fields.SdkMessageProcessingStepSecureConfigId] =
+                new EntityReference("sdkmessageprocessingstepsecureconfig", Guid.NewGuid());
+        }
+        ReturnOnlyRequestedColumns(row);
+
+        var step = await _sut.GetStepByNameOrIdAsync(row.Id.ToString());
+
+        Assert.NotNull(step);
+        Assert.Equal(stored ? false : null, step.CanBeBypassed);
+        Assert.Equal(stored ? true : null, step.CanUseReadOnlyConnection);
+        Assert.Equal(stored, step.HasSecureConfiguration);
+    }
+
+    [Fact]
+    public async Task GetImageByNameOrId_ReadsTheDescription()
+    {
+        var row = new Entity(SdkMessageProcessingStepImage.EntityLogicalName, Guid.NewGuid());
+        row[SdkMessageProcessingStepImage.Fields.Description] = "why";
+        ReturnOnlyRequestedColumns(row);
+
+        var image = await _sut.GetImageByNameOrIdAsync(row.Id.ToString());
+
+        Assert.Equal("why", image?.Description);
+    }
+
+    /// <summary>As Dataverse does: a column that the query does not ask for is not in the row.</summary>
+    private void ReturnOnlyRequestedColumns(Entity row)
+    {
+        _mockPooledClient
+            .Setup(s => s.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryBase query, CancellationToken _) =>
+            {
+                var answer = new Entity(row.LogicalName, row.Id);
+                var columns = ((QueryExpression)query).ColumnSet;
+                foreach (var (name, value) in row.Attributes)
+                {
+                    if (columns.AllColumns || columns.Columns.Contains(name)) answer[name] = value;
+                }
+                return new EntityCollection([answer]);
+            });
+    }
+
     [Fact]
     public async Task ListAssembliesAsync_ReturnsEmptyList_WhenNoAssembliesExist()
     {
@@ -184,6 +236,8 @@ public class PluginRegistrationServiceTests
         Assert.Equal(existingId, result);
         Assert.NotNull(_updatedEntity);
         Assert.Equal(existingId, _updatedEntity!.Id);
+        // Only the build is written, so the registered name, isolation mode and source type are not reset.
+        Assert.Equal(["content"], _updatedEntity.Attributes.Keys.Where(k => k != "pluginassemblyid"));
     }
 
     #endregion
@@ -945,6 +999,187 @@ public class PluginRegistrationServiceTests
 
     #endregion
 
+    #region Ambiguous step and image names (GH #1714)
+
+    private static SdkMessageProcessingStep AmbiguousStep(Guid id, string name, string pluginType)
+    {
+        var step = new SdkMessageProcessingStep
+        {
+            Id = id,
+            Name = name,
+            Stage = sdkmessageprocessingstep_stage.Preoperation,
+            Mode = sdkmessageprocessingstep_mode.Synchronous,
+            StateCode = sdkmessageprocessingstep_statecode.Enabled
+        };
+        step["message.name"] = new AliasedValue(SdkMessage.EntityLogicalName, SdkMessage.Fields.Name, "Update");
+        step["filter.primaryobjecttypecode"] = new AliasedValue(SdkMessageFilter.EntityLogicalName, SdkMessageFilter.Fields.PrimaryObjectTypeCode, "account");
+        step["plugintype.typename"] = new AliasedValue(PluginType.EntityLogicalName, PluginType.Fields.TypeName, pluginType);
+        return step;
+    }
+
+    private static SdkMessageProcessingStepImage AmbiguousImage(Guid id, string name, Guid stepId, string stepName)
+    {
+        var image = new SdkMessageProcessingStepImage
+        {
+            Id = id,
+            Name = name,
+            ImageType = sdkmessageprocessingstepimage_imagetype.PreImage,
+            SdkMessageProcessingStepId = new EntityReference(SdkMessageProcessingStep.EntityLogicalName, stepId)
+        };
+        image["step.name"] = new AliasedValue(SdkMessageProcessingStep.EntityLogicalName, SdkMessageProcessingStep.Fields.Name, stepName);
+        return image;
+    }
+
+    [Fact]
+    public async Task GetStepByNameOrIdAsync_NameMatchingTwoSteps_IsRefusedWithEveryCandidateId()
+    {
+        var first = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        var second = Guid.Parse("22222222-2222-2222-2222-222222222222");
+        _retrieveMultipleResult = new EntityCollection(new List<Entity>
+        {
+            AmbiguousStep(second, "Shared step", "Contoso.PluginB"),
+            AmbiguousStep(first, "Shared step", "Contoso.PluginA")
+        });
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(() => _sut.GetStepByNameOrIdAsync("Shared step"));
+
+        Assert.Equal(ErrorCodes.Validation.InvalidValue, ex.ErrorCode);
+        Assert.Equal(
+            "Step name 'Shared step' is ambiguous: it matches 2 steps, so none was selected. Use the id of the one you mean: " +
+            $"{first} (Update of account, plugin type Contoso.PluginA); {second} (Update of account, plugin type Contoso.PluginB).",
+            ex.UserMessage);
+        Assert.Equal($"{first},{second}", ex.Context![PluginNameAmbiguity.CandidateIdsKey]);
+        Assert.Equal(2, ex.Context[PluginNameAmbiguity.MatchCountKey]);
+        Assert.Equal(false, ex.Context[PluginNameAmbiguity.MoreMatchesKey]);
+    }
+
+    [Fact]
+    public async Task GetImageByNameOrIdAsync_ManyMatches_ListsTwentyAndCountsTheRest()
+    {
+        var images = Enumerable.Range(1, 25)
+            .Select(i => (Entity)AmbiguousImage(new Guid(i, 0, 0, new byte[8]), "PreImage", Guid.NewGuid(), $"Step {i}"))
+            .ToList();
+        _retrieveMultipleResult = new EntityCollection(images);
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(() => _sut.GetImageByNameOrIdAsync("PreImage"));
+
+        Assert.Contains("it matches 25 images, so none was selected.", ex.UserMessage);
+        Assert.EndsWith("; and 5 others.", ex.UserMessage);
+        Assert.Contains(new Guid(20, 0, 0, new byte[8]).ToString(), ex.UserMessage);
+        Assert.DoesNotContain(new Guid(21, 0, 0, new byte[8]).ToString(), ex.UserMessage);
+        Assert.Equal(20, ((string)ex.Context![PluginNameAmbiguity.CandidateIdsKey]).Split(',').Length);
+        Assert.Equal(25, ex.Context[PluginNameAmbiguity.MatchCountKey]);
+    }
+
+    [Fact]
+    public async Task GetImageByNameOrIdAsync_FullPageWithMoreRecords_DoesNotStateATotal()
+    {
+        var images = Enumerable.Range(1, 30)
+            .Select(i => (Entity)AmbiguousImage(new Guid(i, 0, 0, new byte[8]), "PreImage", Guid.NewGuid(), $"Step {i}"))
+            .ToList();
+        _retrieveMultipleResult = new EntityCollection(images) { MoreRecords = true };
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(() => _sut.GetImageByNameOrIdAsync("PreImage"));
+
+        Assert.Contains("it matches more than 30 images, so none was selected.", ex.UserMessage);
+        Assert.EndsWith("; and more than 10 others.", ex.UserMessage);
+        Assert.Equal(true, ex.Context![PluginNameAmbiguity.MoreMatchesKey]);
+    }
+
+    [Fact]
+    public async Task GetStepByNameOrIdAsync_NameLookup_SendsOneExactNameConditionWithoutRowLimit()
+    {
+        QueryBase? sent = null;
+        _mockPooledClient
+            .Setup(s => s.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .Callback<QueryBase, CancellationToken>((q, _) => sent = q)
+            .ReturnsAsync(new EntityCollection());
+
+        await _sut.GetStepByNameOrIdAsync("Shared step");
+
+        var query = Assert.IsType<QueryExpression>(sent);
+        Assert.Null(query.TopCount);
+        var condition = Assert.Single(query.Criteria.Conditions);
+        Assert.Equal(SdkMessageProcessingStep.Fields.Name, condition.AttributeName);
+        Assert.Equal(ConditionOperator.Equal, condition.Operator);
+        Assert.Equal("Shared step", Assert.Single(condition.Values));
+    }
+
+    [Fact]
+    public async Task GetStepByNameAsync_NameMatchingTwoSteps_IsRefusedWithEveryCandidateId()
+    {
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        _retrieveMultipleResult = new EntityCollection(new List<Entity>
+        {
+            AmbiguousStep(first, "Shared step", "Contoso.PluginA"),
+            AmbiguousStep(second, "Shared step", "Contoso.PluginB")
+        });
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(() => _sut.GetStepByNameAsync("Shared step"));
+
+        Assert.Equal(ErrorCodes.Validation.InvalidValue, ex.ErrorCode);
+        Assert.Contains(first.ToString(), ex.UserMessage);
+        Assert.Contains(second.ToString(), ex.UserMessage);
+    }
+
+    [Fact]
+    public async Task GetImageByNameOrIdAsync_NameMatchingImagesOnTwoSteps_IsRefusedWithIdsAndParentSteps()
+    {
+        var imageA = Guid.Parse("aaaaaaaa-0000-0000-0000-000000000001");
+        var imageB = Guid.Parse("bbbbbbbb-0000-0000-0000-000000000002");
+        var stepA = Guid.Parse("cccccccc-0000-0000-0000-000000000003");
+        var stepB = Guid.Parse("dddddddd-0000-0000-0000-000000000004");
+        _retrieveMultipleResult = new EntityCollection(new List<Entity>
+        {
+            AmbiguousImage(imageB, "PreImage", stepB, "Update of contact"),
+            AmbiguousImage(imageA, "PreImage", stepA, "Update of account")
+        });
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(() => _sut.GetImageByNameOrIdAsync("PreImage"));
+
+        Assert.Equal(ErrorCodes.Validation.InvalidValue, ex.ErrorCode);
+        Assert.Equal(
+            "Image name 'PreImage' is ambiguous: it matches 2 images, so none was selected. Use the id of the one you mean: " +
+            $"{imageA} (step 'Update of account' {stepA}); {imageB} (step 'Update of contact' {stepB}).",
+            ex.UserMessage);
+    }
+
+    [Fact]
+    public async Task GetImageByNameOrIdAsync_NamesDifferingOnlyByCase_AreBothCandidates()
+    {
+        // Dataverse compares names ignoring case, the rule #1977 applies to image names elsewhere,
+        // so "PreImage" and "preimage" are both matches for the name and the lookup is refused.
+        var imageA = Guid.NewGuid();
+        var imageB = Guid.NewGuid();
+        _retrieveMultipleResult = new EntityCollection(new List<Entity>
+        {
+            AmbiguousImage(imageA, "PreImage", Guid.NewGuid(), "Step A"),
+            AmbiguousImage(imageB, "preimage", Guid.NewGuid(), "Step B")
+        });
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(() => _sut.GetImageByNameOrIdAsync("PreImage"));
+
+        Assert.Contains(imageA.ToString(), ex.UserMessage);
+        Assert.Contains(imageB.ToString(), ex.UserMessage);
+    }
+
+    [Fact]
+    public async Task GetImageByNameOrIdAsync_ById_IsNotSubjectToTheNameRule()
+    {
+        var imageId = Guid.NewGuid();
+        _retrieveMultipleResult = new EntityCollection(new List<Entity>
+        {
+            AmbiguousImage(imageId, "PreImage", Guid.NewGuid(), "Step A")
+        });
+
+        var result = await _sut.GetImageByNameOrIdAsync(imageId.ToString());
+
+        Assert.Equal(imageId, result!.Id);
+    }
+
+    #endregion
+
     #region UpdateStepAsync Tests
 
     [Fact]
@@ -1246,6 +1481,7 @@ public class PluginRegistrationServiceTests
         var existingStep = new SdkMessageProcessingStep
         {
             Id = existingStepId,
+            EventHandler = new EntityReference(PluginType.EntityLogicalName, pluginTypeId),
             Name = "TestPlugin: Create of account"
         };
         existingStep[SdkMessageProcessingStep.Fields.StateCode] = new OptionSetValue((int)sdkmessageprocessingstep_statecode.Disabled);
@@ -1286,6 +1522,7 @@ public class PluginRegistrationServiceTests
         var existingStep = new SdkMessageProcessingStep
         {
             Id = existingStepId,
+            EventHandler = new EntityReference(PluginType.EntityLogicalName, pluginTypeId),
             Name = "TestPlugin: Create of account"
         };
         existingStep[SdkMessageProcessingStep.Fields.StateCode] = new OptionSetValue((int)sdkmessageprocessingstep_statecode.Enabled);
@@ -1326,6 +1563,7 @@ public class PluginRegistrationServiceTests
         var existingStep = new SdkMessageProcessingStep
         {
             Id = existingStepId,
+            EventHandler = new EntityReference(PluginType.EntityLogicalName, pluginTypeId),
             Name = "TestPlugin: Create of account"
         };
         existingStep[SdkMessageProcessingStep.Fields.StateCode] = new OptionSetValue((int)sdkmessageprocessingstep_statecode.Enabled);
@@ -1862,6 +2100,7 @@ public class PluginRegistrationServiceTests
         var existingStep = new SdkMessageProcessingStep
         {
             Id = existingStepId,
+            EventHandler = new EntityReference(PluginType.EntityLogicalName, pluginTypeId),
             Name = "TestPlugin: Create of account"
         };
         existingStep[SdkMessageProcessingStep.Fields.StateCode] = new OptionSetValue((int)sdkmessageprocessingstep_statecode.Enabled);
@@ -1916,6 +2155,7 @@ public class PluginRegistrationServiceTests
         var existingStep = new SdkMessageProcessingStep
         {
             Id = existingStepId,
+            EventHandler = new EntityReference(PluginType.EntityLogicalName, pluginTypeId),
             Name = "TestPlugin: Create of account"
         };
         existingStep[SdkMessageProcessingStep.Fields.StateCode] = new OptionSetValue((int)sdkmessageprocessingstep_statecode.Enabled);
@@ -3561,6 +3801,60 @@ public class PluginRegistrationServiceTests
         Assert.Contains(capturedQuery.Criteria.Conditions, c =>
             c.AttributeName == SdkMessageProcessingStep.Fields.Name
             && c.Values.Contains("MyPlugin: Update of account"));
+    }
+
+    // GH #2018: the legacy name lookup inside one event handler refuses a name two steps share
+    // instead of updating the first one returned.
+    [Fact]
+    public async Task UpsertStepAsync_LegacyNullIdentity_NameSharedByTwoSteps_IsRefusedAndNothingIsWritten()
+    {
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        _retrieveMultipleResult = new EntityCollection(new List<Entity>
+        {
+            new(SdkMessageProcessingStep.EntityLogicalName, first),
+            new(SdkMessageProcessingStep.EntityLogicalName, second)
+        });
+        var stepConfig = new PluginStepConfig
+        {
+            Name = "MyPlugin: Update of account",
+            Message = "Update",
+            Entity = "account",
+            Stage = "PostOperation",
+            Mode = "Synchronous"
+        };
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(() =>
+            _sut.UpsertStepAsync(Guid.NewGuid(), "pluginType", stepConfig, Guid.NewGuid(), Guid.NewGuid()));
+
+        Assert.Equal(ErrorCodes.Validation.InvalidValue, ex.ErrorCode);
+        Assert.Contains(first.ToString(), ex.UserMessage);
+        Assert.Contains(second.ToString(), ex.UserMessage);
+        _mockPooledClient.Verify(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+        _mockPooledClient.Verify(s => s.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    // GH #2018: a type name two plugin types share inside one assembly is refused rather than
+    // the first one being reused.
+    [Fact]
+    public async Task UpsertPluginTypeAsync_NameSharedByTwoTypesInTheAssembly_IsRefusedAndNothingIsWritten()
+    {
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        _retrieveMultipleResult = new EntityCollection(new List<Entity>
+        {
+            new(PluginType.EntityLogicalName, first),
+            new(PluginType.EntityLogicalName, second)
+        });
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(() =>
+            _sut.UpsertPluginTypeAsync(Guid.NewGuid(), "MyPlugin.Plugin", "TestSolution"));
+
+        Assert.Equal(ErrorCodes.Validation.InvalidValue, ex.ErrorCode);
+        Assert.Contains(first.ToString(), ex.UserMessage);
+        Assert.Contains(second.ToString(), ex.UserMessage);
+        _mockPooledClient.Verify(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+        _mockPooledClient.Verify(s => s.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     #endregion

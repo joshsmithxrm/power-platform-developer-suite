@@ -27,13 +27,13 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
         return MetadataBrowserPanel.instances.length;
     }
 
-    static show(extensionUri: vscode.Uri, daemon: DaemonClient, envUrl?: string, envDisplayName?: string): MetadataBrowserPanel {
+    static show(extensionUri: vscode.Uri, daemon: DaemonClient, envUrl?: string, envDisplayName?: string, profileName?: string): MetadataBrowserPanel {
         if (MetadataBrowserPanel.instances.length >= MetadataBrowserPanel.MAX_PANELS) {
             const oldest = MetadataBrowserPanel.instances[0];
             oldest.panel?.reveal();
             return oldest;
         }
-        const panel = new MetadataBrowserPanel(extensionUri, daemon, envUrl, envDisplayName);
+        const panel = new MetadataBrowserPanel(extensionUri, daemon, envUrl, envDisplayName, profileName);
         return panel;
     }
 
@@ -42,6 +42,7 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
         private readonly daemon: DaemonClient,
         initialEnvUrl?: string,
         initialEnvDisplayName?: string,
+        initialProfileName?: string,
     ) {
         super();
 
@@ -49,6 +50,7 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
             this.environmentUrl = initialEnvUrl;
             this.environmentDisplayName = initialEnvDisplayName ?? initialEnvUrl;
         }
+        this.presetProfile(initialProfileName);
 
         this.panelId = MetadataBrowserPanel.nextId++;
         MetadataBrowserPanel.instances.push(this);
@@ -168,7 +170,7 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
             if (!isCurrent()) return;
             const msg = error instanceof Error ? error.message : String(error);
 
-            if (await handleAuthError(this.daemon, error, isRetry, () => this.loadEntities(true))) {
+            if (await handleAuthError(this.daemon, error, isRetry, () => this.loadEntities(true), this.profileName)) {
                 return;
             }
             if (!isCurrent()) return;
@@ -188,7 +190,7 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
             });
         } catch (error) {
             if (!isCurrent()) return;
-            if (await handleAuthError(this.daemon, error, isRetry, () => this.loadGlobalChoices(true))) {
+            if (await handleAuthError(this.daemon, error, isRetry, () => this.loadGlobalChoices(true), this.profileName)) {
                 return;
             }
             if (!isCurrent()) return;
@@ -212,7 +214,7 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
             if (!isCurrent()) return;
             const msg = error instanceof Error ? error.message : String(error);
 
-            if (await handleAuthError(this.daemon, error, isRetry, () => this.loadGlobalChoiceDetail(name, true))) {
+            if (await handleAuthError(this.daemon, error, isRetry, () => this.loadGlobalChoiceDetail(name, true), this.profileName)) {
                 return;
             }
             if (!isCurrent()) return;
@@ -235,7 +237,7 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
             if (!isCurrent()) return;
             const msg = error instanceof Error ? error.message : String(error);
 
-            if (await handleAuthError(this.daemon, error, isRetry, () => this.loadEntityDetail(logicalName, true))) {
+            if (await handleAuthError(this.daemon, error, isRetry, () => this.loadEntityDetail(logicalName, true), this.profileName)) {
                 return;
             }
             if (!isCurrent()) return;

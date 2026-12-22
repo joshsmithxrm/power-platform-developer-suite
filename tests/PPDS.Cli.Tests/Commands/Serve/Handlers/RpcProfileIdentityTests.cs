@@ -92,6 +92,65 @@ public sealed class RpcProfileIdentityTests
     }
 
     [Fact]
+    public void ResolveSnapshot_FollowsTheProfilesOwnHomeAccountIdRecordedBySignIn()
+    {
+        // The daemon's store reads the file on every load (#1828), so a sign-in by another process that records the
+        // account's HomeAccountId (its ObjectId, a dot and its tenant) is seen after the extension captured the identity.
+        var profile = Profile();
+        var identity = RpcProfileIdentity.Create(profile);
+        profile.HomeAccountId = "principal.tenant";
+        var collection = new ProfileCollection { Profiles = new() { profile } };
+        Assert.Equal("principal.tenant", RpcProfileIdentity.ResolveSnapshot(collection, identity).HomeAccountId);
+
+        // An identity captured with one HomeAccountId does not lead to a profile with another.
+        var captured = RpcProfileIdentity.Create(profile);
+        profile.HomeAccountId = "principal.other-tenant";
+        Assert.Equal(ErrorCodes.Auth.ProfileNotFound, Assert.Throws<RpcException>(
+            () => RpcProfileIdentity.ResolveSnapshot(collection, captured)).StructuredErrorCode);
+
+        // Nor does any other identity field that changed along with it.
+        profile.HomeAccountId = "different.tenant";
+        profile.ObjectId = "different";
+        Assert.Equal(ErrorCodes.Auth.ProfileNotFound, Assert.Throws<RpcException>(
+            () => RpcProfileIdentity.ResolveSnapshot(collection, identity)).StructuredErrorCode);
+    }
+
+    /// <summary>
+    /// Sign-in records whatever account it got: another account's id recorded on the profile (whose Username and
+    /// ObjectId still name the first account) is refused, whether or not the first account's id was recorded before.
+    /// </summary>
+    [Fact]
+    public void ResolveSnapshot_RefusesAnotherAccountsHomeAccountId_RecordedOnTheProfile()
+    {
+        var profile = Profile();
+        var capturedWithoutId = RpcProfileIdentity.Create(profile);
+        var collection = new ProfileCollection { Profiles = new() { profile } };
+
+        profile.HomeAccountId = "principal.tenant";
+        var capturedWithFirstId = RpcProfileIdentity.Create(profile);
+        Assert.Equal("principal.tenant", RpcProfileIdentity.ResolveSnapshot(collection, capturedWithFirstId).HomeAccountId);
+
+        profile.HomeAccountId = "second-account.tenant";
+        foreach (var captured in new[] { capturedWithoutId, capturedWithFirstId })
+        {
+            Assert.Equal(ErrorCodes.Auth.ProfileNotFound, Assert.Throws<RpcException>(
+                () => RpcProfileIdentity.ResolveSnapshot(collection, captured)).StructuredErrorCode);
+        }
+    }
+
+    [Fact]
+    public void ResolveSnapshot_RefusesARecordedHomeAccountId_OnAProfileWithoutAnObjectId()
+    {
+        var profile = Profile();
+        profile.ObjectId = null;
+        var identity = RpcProfileIdentity.Create(profile);
+        profile.HomeAccountId = "principal.tenant";
+        var collection = new ProfileCollection { Profiles = new() { profile } };
+        Assert.Equal(ErrorCodes.Auth.ProfileNotFound, Assert.Throws<RpcException>(
+            () => RpcProfileIdentity.ResolveSnapshot(collection, identity)).StructuredErrorCode);
+    }
+
+    [Fact]
     public void ResolveSnapshot_RejectsAmbiguousIdentity()
     {
         var profile = Profile();
@@ -183,8 +242,8 @@ public sealed class RpcProfileIdentityTests
         fixture.Pools.Verify(p => p.GetOrCreateCapturedServiceProviderAsync(
             It.Is<AuthProfile>(captured => captured.ObjectId == "principal" && captured.Index == 2),
             "https://explicit.crm.dynamics.com", It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>()), Times.Once);
-        fixture.Pools.Verify(p => p.GetOrCreateServiceProviderAsync(
-            It.IsAny<IReadOnlyList<string>>(), It.IsAny<string>(), It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>()), Times.Never);
+        fixture.Pools.Verify(p => p.GetOrCreateCurrentServiceProviderAsync(
+            It.IsAny<PPDS.Auth.Profiles.AuthProfile>(), It.IsAny<string>(), It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>()), Times.Never);
         Assert.Equal("https://explicit.crm.dynamics.com", await HangBackstop.WaitAsync(historySaved.Task, "the background query-history save"));
     }
 
@@ -196,8 +255,8 @@ public sealed class RpcProfileIdentityTests
         {
             FetchXml = "<fetch><entity name='account'/></fetch>", ProfileName = "first"
         });
-        fixture.Pools.Verify(p => p.GetOrCreateServiceProviderAsync(
-            It.Is<IReadOnlyList<string>>(names => names.Count == 1 && names[0] == "first"),
+        fixture.Pools.Verify(p => p.GetOrCreateCurrentServiceProviderAsync(
+            It.Is<AuthProfile>(p => p.Name == "first"),
             "https://default.crm.dynamics.com", It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>()), Times.Once);
         fixture.Pools.Verify(p => p.GetOrCreateCapturedServiceProviderAsync(
             It.IsAny<AuthProfile>(), It.IsAny<string>(), It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -245,7 +304,7 @@ public sealed class RpcProfileIdentityTests
             executor.Setup(e => e.ExecuteFetchXmlAsync(It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new QueryResult { EntityLogicalName = "account", Columns = Array.Empty<QueryColumn>(), Records = Array.Empty<IReadOnlyDictionary<string, QueryValue>>(), Count = 0 });
             _queryServices = new ServiceCollection().AddSingleton(executor.Object).BuildServiceProvider();
-            Pools.Setup(p => p.GetOrCreateServiceProviderAsync(It.IsAny<IReadOnlyList<string>>(), It.IsAny<string>(), It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>()))
+            Pools.Setup(p => p.GetOrCreateCurrentServiceProviderAsync(It.IsAny<PPDS.Auth.Profiles.AuthProfile>(), It.IsAny<string>(), It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(_queryServices);
             Pools.Setup(p => p.GetOrCreateCapturedServiceProviderAsync(It.IsAny<AuthProfile>(), It.IsAny<string>(), It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(_queryServices);

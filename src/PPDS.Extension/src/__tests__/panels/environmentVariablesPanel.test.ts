@@ -39,7 +39,7 @@ describe('EnvironmentVariablesPanel message types', () => {
         const messages: EnvironmentVariablesPanelHostToWebview[] = [
             { command: 'updateEnvironment', name: 'test', envType: null, envColor: null },
             { command: 'loading' },
-            { command: 'environmentVariablesLoaded', variables: [] },
+            { command: 'environmentVariablesLoaded', variables: [], totalCount: 0, filtersApplied: [] },
             { command: 'environmentVariableDetailLoaded', detail: {
                 schemaName: 'test_var',
                 displayName: 'Test Variable',
@@ -52,10 +52,11 @@ describe('EnvironmentVariablesPanel message types', () => {
                 isMissing: false,
                 modifiedOn: null,
                 description: 'A test variable',
+                createdOn: null,
             } },
             { command: 'editVariableDialog', schemaName: 'test_var', displayName: 'Test', type: 'String', currentValue: 'value' },
             { command: 'variableSaved', schemaName: 'test_var', success: true },
-            { command: 'solutionListLoaded', solutions: [] },
+            { command: 'solutionListLoaded', solutions: [], selectedSolutionId: null },
             { command: 'deploymentSettingsExported', filePath: '/path/to/file.json' },
             { command: 'deploymentSettingsSynced', filePath: '/path/to/file.json', envVars: { added: 1, removed: 0, preserved: 2 }, connectionRefs: { added: 0, removed: 0, preserved: 1 } },
             { command: 'error', message: 'test' },

@@ -54,7 +54,7 @@ function makeProfile(overrides: Partial<ProfileInfo> = {}): ProfileInfo {
         identity: 'user@example.com',
         authMethod: 'DeviceCode',
         cloud: 'Public',
-        environment: { url: 'https://dev.crm.dynamics.com', displayName: 'Dev Org' },
+        environment: { url: 'https://dev.crm.dynamics.com', displayName: 'Dev Org', environmentId: null },
         isActive: false,
         createdAt: '2026-01-01T00:00:00Z',
         lastUsedAt: '2026-03-01T00:00:00Z',
@@ -103,7 +103,7 @@ describe('ProfileTreeItem', () => {
     });
 
     it('sets description to environment displayName', () => {
-        const profile = makeProfile({ environment: { url: 'https://dev.crm.dynamics.com', displayName: 'Dev Org' } });
+        const profile = makeProfile({ environment: { url: 'https://dev.crm.dynamics.com', displayName: 'Dev Org', environmentId: null } });
         const item = new ProfileTreeItem(profile);
         expect(item.description).toBe('Dev Org');
     });
@@ -138,7 +138,7 @@ describe('ProfileTreeItem', () => {
             identity: 'dev@example.com',
             authMethod: 'ClientSecret',
             cloud: 'Public',
-            environment: { url: 'https://dev.crm.dynamics.com', displayName: 'Dev Org' },
+            environment: { url: 'https://dev.crm.dynamics.com', displayName: 'Dev Org', environmentId: null },
             isActive: true,
         });
         const item = new ProfileTreeItem(profile);
@@ -214,6 +214,14 @@ describe('ProfileTreeDataProvider', () => {
         expect(children).toHaveLength(2);
         expect(children[0]).toBeInstanceOf(EnvironmentTreeItem);
         expect(children[1]).toBeInstanceOf(ManualUrlTreeItem);
+    });
+
+    it('environment nodes have no click command, default or not (#1726)', () => {
+        const nonDefault = new EnvironmentTreeItem('https://prod.crm.dynamics.com', 'Prod Org', null, false, 'discovered');
+        const isDefault = new EnvironmentTreeItem('https://dev.crm.dynamics.com', 'Dev Org', null, true, 'saved');
+        expect((nonDefault as { command?: unknown }).command).toBeUndefined();
+        expect((isDefault as { command?: unknown }).command).toBeUndefined();
+        expect(new ManualUrlTreeItem().label).toBe('Set Default Environment by URL...');
     });
 
     it('getChildren returns empty array for a leaf element', async () => {
@@ -334,6 +342,41 @@ describe('ProfileTreeDataProvider', () => {
             expect(children).toHaveLength(2);
             expect(children[0].label).toBe('alpha');
             expect(children[1].label).toBe('beta');
+        });
+    });
+
+    describe('the profile an environment node belongs to (#1727)', () => {
+        it('a non-active profile\'s environment node carries that profile, not the active one', async () => {
+            const daemon = { envList: vi.fn() };
+            const provider = new ProfileTreeDataProvider(daemon as any, makeLogChannel() as any);
+            const other = new ProfileTreeItem(makeProfile({ index: 2, name: 'test-b', isActive: false,
+                environment: { url: 'https://b.crm.dynamics.com', displayName: 'B Org', environmentId: 'id-b' } }));
+            const [node] = await provider.getChildren(other) as EnvironmentTreeItem[];
+            expect(node).toBeInstanceOf(EnvironmentTreeItem);
+            expect(node.envUrl).toBe('https://b.crm.dynamics.com');
+            expect(node.profileName).toBe('test-b');
+            expect(daemon.envList).not.toHaveBeenCalled();
+        });
+
+        it('an unnamed profile\'s node carries its index in the form the daemon reads as an index', async () => {
+            const provider = new ProfileTreeDataProvider({ envList: vi.fn() } as any, makeLogChannel() as any);
+            const unnamed = new ProfileTreeItem(makeProfile({ index: 3, name: null, isActive: false }));
+            const [node] = await provider.getChildren(unnamed) as EnvironmentTreeItem[];
+            expect(node.profileName).toBe('[3]');
+        });
+
+        it('the active profile\'s discovered and saved nodes carry the active profile', async () => {
+            const daemon = { envList: vi.fn().mockResolvedValue({ environments: [
+                { apiUrl: 'https://a.crm.dynamics.com', friendlyName: 'A', environmentId: 'id-a', source: 'discovered' },
+            ] }) };
+            const provider = new ProfileTreeDataProvider(daemon as any, makeLogChannel() as any);
+            const active = new ProfileTreeItem(makeProfile({ index: 1, name: 'main', isActive: true,
+                environment: { url: 'https://saved.crm.dynamics.com', displayName: 'Saved', environmentId: null } }));
+            const nodes = (await provider.getChildren(active)).filter((c): c is EnvironmentTreeItem => c instanceof EnvironmentTreeItem);
+            expect(nodes.map(n => [n.envUrl, n.profileName])).toEqual([
+                ['https://saved.crm.dynamics.com', 'main'],
+                ['https://a.crm.dynamics.com', 'main'],
+            ]);
         });
     });
 });

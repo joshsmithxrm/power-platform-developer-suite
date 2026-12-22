@@ -3,17 +3,17 @@
 **Status:** Draft
 **Last Updated:** 2026-03-18
 **Code:** [src/PPDS.Dataverse/Services/SolutionService.cs](../src/PPDS.Dataverse/Services/SolutionService.cs) | [src/PPDS.Extension/src/panels/SolutionsPanel.ts](../src/PPDS.Extension/src/panels/SolutionsPanel.ts)
-**Surfaces:** CLI, TUI, Extension
+**Surfaces:** CLI, Extension
 
 ---
 
 ## Overview
 
-Solutions management across all PPDS surfaces — browsing, component inspection, export, import monitoring. The Solutions domain covers listing Dataverse solutions, resolving component types and names to human-readable labels, exporting solutions, and tracking import job progress. Surface-specific behavior (TUI screen layout, Extension webview panel, CLI commands) is defined in dedicated sections below.
+Solutions management across all PPDS surfaces — browsing, component inspection, export, import monitoring. The Solutions domain covers listing Dataverse solutions, resolving component types and names to human-readable labels, exporting solutions, and tracking import job progress. Surface-specific behavior (Extension webview panel, CLI commands) is defined in dedicated sections below.
 
 ### Goals
 
-- **Solution Browsing**: List all solutions with filtering by name, publisher, and managed status across CLI, TUI, and Extension
+- **Solution Browsing**: List all solutions with filtering by name, publisher, and managed status across CLI, and Extension
 - **Component Inspection**: View solution component breakdown by type with resolved names instead of raw GUIDs
 - **Component Type Resolution**: Resolve all component types including the 10000+ range via runtime metadata queries
 - **Export Workflow**: Trigger solution export with progress tracking and file output (TUI, CLI)
@@ -77,7 +77,6 @@ Solutions management across all PPDS surfaces — browsing, component inspection
 | `ComponentNameResolver` | Maps component objectId GUIDs to names via type-specific table queries |
 | `CachedMetadataProvider` | Provides entity names for type 1 components (existing, cached) |
 | `IImportJobService` | Import job polling and progress reporting |
-| `SolutionScreen` | TUI: solution table, component panel, export/import actions |
 | `SolutionsPanel.ts` | Extension: webview panel for solution browsing and component inspection |
 
 ### Dependencies
@@ -303,116 +302,6 @@ The extension host `SolutionsPanel.ts` must pass the three new name fields from 
 
 `SolutionsPanel.loadSolutions()` makes a redundant second RPC call when `includeManaged` is false solely to count managed solutions. This should be addressed: either have the daemon return `totalCount` alongside the filtered list, or accept the double-call as a known cost.
 
-### TUI Surface
-
-The Solutions screen provides an interactive browser for Dataverse solutions in the TUI.
-
-#### Screen Design
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                        TuiShell                                  │
-│    Tools > Solutions  (replaces "Coming Soon" placeholder)       │
-└──────────────────────────────┬──────────────────────────────────┘
-                               │
-                               ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                     SolutionScreen                                │
-│           (ITuiScreen + ITuiStateCapture)                        │
-│                                                                  │
-│  ┌──────────────────────────────────────────────────────────┐   │
-│  │ DataTableView: Solutions list                              │   │
-│  │   Name | UniqueName | Version | Publisher | Managed | Mod  │   │
-│  ├──────────────────────────────────────────────────────────┤   │
-│  │ Component Panel (on Enter):                                │   │
-│  │   Plugin Assemblies: 3  | Flows: 12  | Env Vars: 5        │   │
-│  │   Connection Refs: 2   | Web Resources: 45  | ...          │   │
-│  ├──────────────────────────────────────────────────────────┤   │
-│  │ Status: 24 solutions | Selected: MySolution v1.2.0         │   │
-│  └──────────────────────────────────────────────────────────┘   │
-└─────────────────────────────────────────────────────────────────┘
-```
-
-#### Core Requirements
-
-1. Screen implements `ITuiScreen` and `ITuiStateCapture<SolutionScreenState>`
-2. Solution list displays in `DataTableView` with columns: Name, UniqueName, Version, Publisher, IsManaged, ModifiedOn
-3. Enter on a solution row shows component breakdown in a detail panel below the table
-4. Export action triggers `ISolutionService.ExportAsync()` with progress feedback
-5. Import monitor shows active import job progress using `IImportJobService.WaitForCompletionAsync()`
-6. Filter bar for searching solutions by name
-7. All service calls run on background thread; UI updates via `Application.MainLoop.Invoke()`
-
-#### Flows
-
-**Browse Solutions:**
-
-1. **Screen opens**: Load solutions via `ISolutionService.ListAsync()`
-2. **Filter**: Type in filter bar to search by solution name (debounced)
-3. **Toggle managed**: Checkbox or hotkey to include/exclude managed solutions
-4. **Select solution**: Arrow keys navigate table; status line shows selected solution details
-5. **Refresh**: F5 reloads solution list
-
-**View Solution Components:**
-
-1. **Select solution**: Navigate to solution row
-2. **Open components**: Enter loads components via `ISolutionService.GetComponentsAsync(solutionId)`
-3. **Display**: Component panel shows grouped counts by component type
-4. **Detail table**: Optional second DataTableView listing individual components (name, type, managed)
-5. **Navigate**: Future integration point — select a component to navigate to its dedicated screen
-
-**Export Solution:**
-
-1. **Select solution**: Navigate to solution row
-2. **Trigger export**: Ctrl+E or menu item
-3. **Choose type**: Dialog asks managed/unmanaged export
-4. **Export**: `ISolutionService.ExportAsync(uniqueName, managed)` runs on background thread
-5. **Save**: File save dialog for output path (defaults to `{uniqueName}_{managed/unmanaged}.zip`)
-6. **Progress**: Status line shows "Exporting..." with spinner
-7. **Complete**: Status line shows "Exported to {path}" with file size
-
-**Monitor Import:**
-
-1. **Trigger**: Ctrl+I or menu item to check for active imports
-2. **List jobs**: `IImportJobService.ListAsync()` shows recent import jobs
-3. **Poll active**: If active job found, poll via `WaitForCompletionAsync` with onProgress callback
-4. **Display**: Progress bar shows import percentage; status line shows current phase
-5. **Complete**: Status line shows final result; refresh solution list to see imported solution
-
-#### State Capture
-
-```csharp
-public sealed record SolutionScreenState(
-    int SolutionCount,
-    string? SelectedSolutionName,
-    string? SelectedSolutionVersion,
-    bool? SelectedIsManaged,
-    int? ComponentCount,
-    bool IsLoading,
-    bool IsExporting,
-    bool IsMonitoringImport,
-    double? ImportProgress,
-    bool ShowManaged,
-    string? FilterText,
-    string? ErrorMessage);
-```
-
-#### TUI Constraints
-
-- Import monitoring is read-only — this screen does not trigger imports (use CLI or admin center)
-- Component counts may be expensive for large solutions; load on demand
-- Maximum 500 solutions per query (practical limit for DataTableView)
-- Solution export can produce files >100MB; status line feedback is essential
-
-#### TUI Configuration
-
-| Setting | Type | Default | Description |
-|---------|------|---------|-------------|
-| ShowManaged | bool | true | Include managed solutions in list |
-| ImportPollInterval | TimeSpan | 5s | Import job polling interval |
-
----
-
 ## Acceptance Criteria
 
 ### Core Service
@@ -448,21 +337,6 @@ public sealed record SolutionScreenState(
 | AC-22 | Managed toggle state persists across panel close/reopen via globalState | Manual verification | |
 | AC-23 | Component type group headers show resolved type names for 10000+ range | Manual verification | |
 
-### TUI Surface
-
-| ID | Criterion | Test | Status |
-|----|-----------|------|--------|
-| AC-24 | Screen loads solutions from ISolutionService.ListAsync on activation | TuiUnit test | |
-| AC-25 | Filter bar searches solutions by name (debounced) | TuiUnit test | |
-| AC-26 | Managed toggle includes/excludes managed solutions | TuiUnit test | |
-| AC-27 | Enter on solution loads component breakdown via GetComponentsAsync | TuiUnit test | |
-| AC-28 | Ctrl+E triggers export with managed/unmanaged choice | TuiUnit test | |
-| AC-29 | Export saves .zip file to selected path | TuiUnit test | |
-| AC-30 | Import monitor polls active jobs with progress callback | TuiUnit test | |
-| AC-31 | Status line shows solution count and selected solution info | TuiUnit test | |
-| AC-32 | State capture returns accurate SolutionScreenState | TuiUnit test | |
-| AC-33 | F5 refreshes solution list | TuiUnit test | |
-
 ### Edge Cases
 
 | Scenario | Expected Behavior |
@@ -490,6 +364,8 @@ public sealed record SolutionScreenState(
 ## API/Contracts
 
 ### RPC: solutions/list
+
+All parameters are optional: `filter`, `includeManaged` (default false), `includeInternal` (default false; also lists solutions that Dataverse marks as not visible), `environmentUrl` and `profileName`.
 
 ```json
 {
@@ -688,7 +564,6 @@ No new RPC methods. New fields are nullable and additive — no breaking changes
 
 - [dataverse-services.md](./dataverse-services.md) — ISolutionService, IImportJobService, IMetadataQueryService
 - [connection-pooling.md](./connection-pooling.md) — Connection pool used for batch queries
-- [tui.md](./tui.md) — TUI framework: ITuiScreen, DataTableView, state capture
 - [plugins.md](./plugins.md) — Navigate from solution component to plugin registrations
 - [environment-dashboard.md](./environment-dashboard.md) — Navigate from solution component to env vars, flows
 - [architecture.md](./architecture.md) — Application Service boundary pattern

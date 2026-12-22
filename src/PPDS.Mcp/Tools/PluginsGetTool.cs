@@ -5,6 +5,7 @@ using ModelContextProtocol.Server;
 using PPDS.Dataverse.Query;
 using PPDS.Mcp.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Plugins.Registration;
 
 namespace PPDS.Mcp.Tools;
 
@@ -68,7 +69,7 @@ public sealed class PluginsGetTool : McpToolBase
         }
     }
 
-    private static async Task<PluginsGetResult> GetAssemblyAsync(
+    internal static async Task<PluginsGetResult> GetAssemblyAsync(
         string nameOrId,
         IQueryExecutor queryExecutor,
         CancellationToken cancellationToken)
@@ -78,8 +79,9 @@ public sealed class PluginsGetTool : McpToolBase
             ? $@"<condition attribute=""pluginassemblyid"" operator=""eq"" value=""{id}"" />"
             : $@"<condition attribute=""name"" operator=""eq"" value=""{QueryValueExtensions.EscapeXml(nameOrId)}"" />";
 
+        // A name lookup reads the first page of matches (no top="1") so that an ambiguous name is refused (GH #2018).
         var fetchXml = $@"
-            <fetch top=""1"">
+            <fetch{(isGuid ? @" top=""1""" : string.Empty)}>
                 <entity name=""pluginassembly"">
                     <attribute name=""pluginassemblyid"" />
                     <attribute name=""name"" />
@@ -98,7 +100,7 @@ public sealed class PluginsGetTool : McpToolBase
             </fetch>";
 
         var result = await queryExecutor.ExecuteFetchXmlAsync(fetchXml, null, null, false, cancellationToken).ConfigureAwait(false);
-        var record = result.Records.FirstOrDefault();
+        var record = isGuid ? result.Records.FirstOrDefault() : SelectSingleNameMatch(result, "Assembly", nameOrId, "pluginassemblyid", DescribeAssemblyCandidate, "assemblies");
 
         if (record == null)
             return new PluginsGetResult { Found = false };
@@ -123,7 +125,7 @@ public sealed class PluginsGetTool : McpToolBase
         };
     }
 
-    private static async Task<PluginsGetResult> GetPackageAsync(
+    internal static async Task<PluginsGetResult> GetPackageAsync(
         string nameOrId,
         IQueryExecutor queryExecutor,
         CancellationToken cancellationToken)
@@ -137,7 +139,7 @@ public sealed class PluginsGetTool : McpToolBase
                 </filter>";
 
         var fetchXml = $@"
-            <fetch top=""1"">
+            <fetch{(isGuid ? @" top=""1""" : string.Empty)}>
                 <entity name=""pluginpackage"">
                     <attribute name=""pluginpackageid"" />
                     <attribute name=""name"" />
@@ -146,6 +148,7 @@ public sealed class PluginsGetTool : McpToolBase
                     <attribute name=""ismanaged"" />
                     <attribute name=""createdon"" />
                     <attribute name=""modifiedon"" />
+                    <order attribute=""pluginpackageid"" />
                     <filter type=""and"">
                         {condition}
                     </filter>
@@ -153,7 +156,22 @@ public sealed class PluginsGetTool : McpToolBase
             </fetch>";
 
         var result = await queryExecutor.ExecuteFetchXmlAsync(fetchXml, null, null, false, cancellationToken).ConfigureAwait(false);
-        var record = result.Records.FirstOrDefault();
+        var records = result.Records.ToList();
+        var page = 1;
+        string? previousCookie = null;
+        while (!isGuid && result.MoreRecords)
+        {
+            if (result.Records.Count == 0)
+                throw new PpdsException(ErrorCodes.Query.ExecutionFailed, $"Package lookup returned an empty page {page} with more records pending.");
+
+            if (!string.IsNullOrEmpty(result.PagingCookie) && result.PagingCookie == previousCookie)
+                throw new PpdsException(ErrorCodes.Query.ExecutionFailed, $"Package lookup returned the previous paging cookie on page {page}.");
+
+            previousCookie = result.PagingCookie;
+            result = await queryExecutor.ExecuteFetchXmlAsync(fetchXml, ++page, previousCookie, false, cancellationToken).ConfigureAwait(false);
+            records.AddRange(result.Records);
+        }
+        var record = isGuid ? records.FirstOrDefault() : SelectSinglePackageMatch(records, nameOrId);
 
         if (record == null)
             return new PluginsGetResult { Found = false };
@@ -175,7 +193,7 @@ public sealed class PluginsGetTool : McpToolBase
         };
     }
 
-    private static async Task<PluginsGetResult> GetPluginTypeAsync(
+    internal static async Task<PluginsGetResult> GetPluginTypeAsync(
         string nameOrId,
         IQueryExecutor queryExecutor,
         CancellationToken cancellationToken)
@@ -185,8 +203,9 @@ public sealed class PluginsGetTool : McpToolBase
             ? $@"<condition attribute=""plugintypeid"" operator=""eq"" value=""{id}"" />"
             : $@"<condition attribute=""typename"" operator=""eq"" value=""{QueryValueExtensions.EscapeXml(nameOrId)}"" />";
 
+        // A name lookup reads the first page of matches (no top="1") so that an ambiguous name is refused (GH #2018).
         var fetchXml = $@"
-            <fetch top=""1"">
+            <fetch{(isGuid ? @" top=""1""" : string.Empty)}>
                 <entity name=""plugintype"">
                     <attribute name=""plugintypeid"" />
                     <attribute name=""typename"" />
@@ -201,12 +220,13 @@ public sealed class PluginsGetTool : McpToolBase
                     </filter>
                     <link-entity name=""pluginassembly"" from=""pluginassemblyid"" to=""pluginassemblyid"" link-type=""outer"" alias=""asm"">
                         <attribute name=""name"" alias=""assemblyname"" />
+                        <attribute name=""version"" alias=""assemblyversion"" />
                     </link-entity>
                 </entity>
             </fetch>";
 
         var result = await queryExecutor.ExecuteFetchXmlAsync(fetchXml, null, null, false, cancellationToken).ConfigureAwait(false);
-        var record = result.Records.FirstOrDefault();
+        var record = isGuid ? result.Records.FirstOrDefault() : SelectSingleNameMatch(result, "Plugin type", nameOrId, "plugintypeid", DescribePluginTypeCandidate);
 
         if (record == null)
             return new PluginsGetResult { Found = false };
@@ -230,7 +250,7 @@ public sealed class PluginsGetTool : McpToolBase
         };
     }
 
-    private static async Task<PluginsGetResult> GetStepAsync(
+    internal static async Task<PluginsGetResult> GetStepAsync(
         string nameOrId,
         IQueryExecutor queryExecutor,
         CancellationToken cancellationToken)
@@ -240,8 +260,9 @@ public sealed class PluginsGetTool : McpToolBase
             ? $@"<condition attribute=""sdkmessageprocessingstepid"" operator=""eq"" value=""{id}"" />"
             : $@"<condition attribute=""name"" operator=""eq"" value=""{QueryValueExtensions.EscapeXml(nameOrId)}"" />";
 
+        // A name lookup reads the first page of matches (no top="1") so that an ambiguous name is refused, not resolved to the first row.
         var fetchXml = $@"
-            <fetch top=""1"">
+            <fetch{(isGuid ? @" top=""1""" : string.Empty)}>
                 <entity name=""sdkmessageprocessingstep"">
                     <attribute name=""sdkmessageprocessingstepid"" />
                     <attribute name=""name"" />
@@ -275,7 +296,7 @@ public sealed class PluginsGetTool : McpToolBase
             </fetch>";
 
         var result = await queryExecutor.ExecuteFetchXmlAsync(fetchXml, null, null, false, cancellationToken).ConfigureAwait(false);
-        var record = result.Records.FirstOrDefault();
+        var record = isGuid ? result.Records.FirstOrDefault() : SelectSingleNameMatch(result, "Step", nameOrId, "sdkmessageprocessingstepid", DescribeStepCandidate);
 
         if (record == null)
             return new PluginsGetResult { Found = false };
@@ -310,7 +331,7 @@ public sealed class PluginsGetTool : McpToolBase
         };
     }
 
-    private static async Task<PluginsGetResult> GetImageAsync(
+    internal static async Task<PluginsGetResult> GetImageAsync(
         string nameOrId,
         IQueryExecutor queryExecutor,
         CancellationToken cancellationToken)
@@ -320,8 +341,9 @@ public sealed class PluginsGetTool : McpToolBase
             ? $@"<condition attribute=""sdkmessageprocessingstepimageid"" operator=""eq"" value=""{id}"" />"
             : $@"<condition attribute=""name"" operator=""eq"" value=""{QueryValueExtensions.EscapeXml(nameOrId)}"" />";
 
+        // A name lookup reads the first page of matches (no top="1") so that an ambiguous name is refused, not resolved to the first row.
         var fetchXml = $@"
-            <fetch top=""1"">
+            <fetch{(isGuid ? @" top=""1""" : string.Empty)}>
                 <entity name=""sdkmessageprocessingstepimage"">
                     <attribute name=""sdkmessageprocessingstepimageid"" />
                     <attribute name=""name"" />
@@ -344,7 +366,7 @@ public sealed class PluginsGetTool : McpToolBase
             </fetch>";
 
         var result = await queryExecutor.ExecuteFetchXmlAsync(fetchXml, null, null, false, cancellationToken).ConfigureAwait(false);
-        var record = result.Records.FirstOrDefault();
+        var record = isGuid ? result.Records.FirstOrDefault() : SelectSingleNameMatch(result, "Image", nameOrId, "sdkmessageprocessingstepimageid", DescribeImageCandidate);
 
         if (record == null)
             return new PluginsGetResult { Found = false };
@@ -370,6 +392,111 @@ public sealed class PluginsGetTool : McpToolBase
         };
     }
 
+    /// <summary>
+    /// Returns the only record a step or image name matched, or null when none matched. A name that matches
+    /// several records (or a full page with more to come) is refused through <see cref="PluginNameAmbiguity"/>,
+    /// the same rule and message the CLI uses (GH #1714).
+    /// </summary>
+    private static IReadOnlyDictionary<string, QueryValue>? SelectSingleNameMatch(
+        PPDS.Dataverse.Query.QueryResult result,
+        string kind,
+        string name,
+        string idColumn,
+        Func<IReadOnlyDictionary<string, QueryValue>, string> describeCandidate,
+        string? plural = null)
+    {
+        var records = result.Records;
+        if (records.Count <= 1 && !result.MoreRecords)
+            return records.FirstOrDefault();
+
+        throw PluginNameAmbiguity.Create(
+            kind,
+            name,
+            records.Select(r => (r.GetGuid(idColumn), describeCandidate(r))).ToList(),
+            result.MoreRecords,
+            plural);
+    }
+
+    /// <summary>
+    /// Applies the CLI's package rule: a unique name match is preferred over a display name match, and what remains
+    /// must be one package. Several are refused through <see cref="PluginNameAmbiguity"/> (GH #2018).
+    /// </summary>
+    private static IReadOnlyDictionary<string, QueryValue>? SelectSinglePackageMatch(
+        IReadOnlyList<IReadOnlyDictionary<string, QueryValue>> records,
+        string name)
+    {
+        var byUniqueName = records
+            .Where(r => string.Equals(r.GetString("uniquename"), name, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        var matches = byUniqueName.Count > 0 ? byUniqueName : records.Where(r => string.Equals(r.GetString("name"), name, StringComparison.OrdinalIgnoreCase));
+        var candidates = matches.DistinctBy(r => r.GetGuid("pluginpackageid")).ToList();
+        if (candidates.Count <= 1)
+            return candidates.FirstOrDefault();
+
+        throw PluginNameAmbiguity.Create(
+            "Package",
+            name,
+            candidates.Select(r => (r.GetGuid("pluginpackageid"), DescribePackageCandidate(r))).ToList(),
+            moreRecords: false);
+    }
+
+    private static string DescribeAssemblyCandidate(IReadOnlyDictionary<string, QueryValue> assembly)
+    {
+        var id = assembly.GetGuid("pluginassemblyid");
+        var version = assembly.GetString("version");
+        return string.IsNullOrEmpty(version) ? id.ToString() : $"{id} (version {version})";
+    }
+
+    private static string DescribePackageCandidate(IReadOnlyDictionary<string, QueryValue> package)
+    {
+        var id = package.GetGuid("pluginpackageid");
+        var uniqueName = package.GetString("uniquename");
+        var version = package.GetString("version");
+        var details = new List<string>();
+        if (!string.IsNullOrEmpty(uniqueName)) details.Add($"unique name {uniqueName}");
+        if (!string.IsNullOrEmpty(version)) details.Add($"version {version}");
+        return details.Count == 0 ? id.ToString() : $"{id} ({string.Join(", ", details)})";
+    }
+
+    private static string DescribePluginTypeCandidate(IReadOnlyDictionary<string, QueryValue> type)
+    {
+        var id = type.GetGuid("plugintypeid");
+        var assemblyName = type.GetString("assemblyname");
+        var assemblyVersion = type.GetString("assemblyversion");
+        if (string.IsNullOrEmpty(assemblyName))
+            return id.ToString();
+        return string.IsNullOrEmpty(assemblyVersion)
+            ? $"{id} (assembly '{assemblyName}')"
+            : $"{id} (assembly '{assemblyName}' version {assemblyVersion})";
+    }
+
+    private static string DescribeStepCandidate(IReadOnlyDictionary<string, QueryValue> step)
+    {
+        var id = step.GetGuid("sdkmessageprocessingstepid");
+        var message = step.GetString("messagename");
+        var entity = step.GetString("primaryentity") ?? "none";
+        var pluginType = step.GetString("plugintypename");
+
+        var details = new List<string>();
+        if (!string.IsNullOrEmpty(message)) details.Add($"{message} of {entity}");
+        if (!string.IsNullOrEmpty(pluginType)) details.Add($"plugin type {pluginType}");
+
+        return details.Count == 0 ? id.ToString() : $"{id} ({string.Join(", ", details)})";
+    }
+
+    private static string DescribeImageCandidate(IReadOnlyDictionary<string, QueryValue> image)
+    {
+        var id = image.GetGuid("sdkmessageprocessingstepimageid");
+        var stepId = image.GetGuidNullable("sdkmessageprocessingstepid");
+        var stepName = image.GetString("stepname");
+
+        if (stepId is null)
+            return id.ToString();
+
+        return string.IsNullOrEmpty(stepName)
+            ? $"{id} (step {stepId})"
+            : $"{id} (step '{stepName}' {stepId})";
+    }
 }
 
 /// <summary>

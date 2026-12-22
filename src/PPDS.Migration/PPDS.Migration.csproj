@@ -41,6 +41,7 @@ dependency-aware tiered import, and CMT format compatibility for automated pipel
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\Shared\WriteTransport.cs" Link="Shared\WriteTransport.cs" />
     <ProjectReference Include="..\PPDS.Dataverse\PPDS.Dataverse.csproj" />
   </ItemGroup>
 
@@ -57,6 +58,7 @@ dependency-aware tiered import, and CMT format compatibility for automated pipel
 
   <ItemGroup>
     <InternalsVisibleTo Include="PPDS.Migration.Tests" />
+    <InternalsVisibleTo Include="PPDS.Cli.Tests" />
   </ItemGroup>
 
 </Project>

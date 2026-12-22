@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Xrm.Sdk;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Services.Data;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Progress;
@@ -23,7 +24,11 @@ public static class UpdateCommand
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
 
-    public static Command Create()
+    public static Command Create() => Create(null);
+
+    /// <summary>Creates the command; tests pass <paramref name="providerFactory"/> to supply the services.</summary>
+    internal static Command Create(
+        Func<string?, string?, GlobalOptionValues, CancellationToken, Task<ServiceProvider>>? providerFactory)
     {
         var entityOption = new Option<string>("--entity", "-e")
         {
@@ -43,10 +48,10 @@ public static class UpdateCommand
             }
         });
 
-        var idOption = new Option<Guid?>("--id")
+        var idOption = RecordIdValues.Id(new Option<string?>("--id")
         {
-            Description = "Record ID (GUID) to update"
-        };
+            Description = $"Record ID to update: {RecordIdText.Rule}"
+        });
 
         var keyOption = new Option<string?>("--key", "-k")
         {
@@ -55,7 +60,7 @@ public static class UpdateCommand
 
         var fileOption = new Option<FileInfo?>("--file")
         {
-            Description = "Path to CSV file containing records to update (must include ID column and columns to update)"
+            Description = "Path to a CSV file of records to update, UTF-8 with or without a byte order mark: a header row, the table's primary id column (or --id-column) and the columns to update; RFC 4180 quoting. An empty cell clears its column. A file that is not UTF-8, a malformed row, a bad or repeated id or a value not in its column's form refuses the whole file before anything is written"
         };
         fileOption.Validators.Add(result =>
         {
@@ -73,17 +78,17 @@ public static class UpdateCommand
 
         var filterOption = new Option<string?>("--filter")
         {
-            Description = "SQL-like filter expression to match records for update (e.g., \"statecode eq 0\")"
+            Description = "SQL condition selecting the records to update (e.g., \"statecode = 0 AND name like 'Contoso%'\"): a column compared with a literal, IN, LIKE, IS NULL or BETWEEN, joined by AND and OR; a choice or status column by its number, a yes/no column by 0 or 1; anything else is refused before any record is read"
         };
 
         var setOption = new Option<string?>("--set", "-s")
         {
-            Description = "Field values to set. Format: field=value or field1=value1,field2=value2. Required for --id, --key, or --filter modes."
+            Description = "Field values to set: field=value pairs separated by commas. A value with no comma and no double quote is written as is; otherwise wrap the whole value in double quotes and double each quote in it (name=\"Smith, \"\"Jr\"\"\"). Unquoted null clears the column. Each value must be in its column's form (numbers as 1234.5, dates as 2024-01-15T09:30:00Z); anything else is refused before any record is read. Required for --id, --key, or --filter modes."
         };
 
         var mappingOption = new Option<FileInfo?>("--mapping", "-m")
         {
-            Description = "Path to column mapping JSON file (for --file mode)"
+            Description = "Path to column mapping JSON file (for --file mode): each entry renames a header (field), leaves it out (skip), or gives its dateFormat or optionsetMap; a lookup takes the record's GUID only; names are case-sensitive, and repeated or unknown entries, or an entry for a header the file does not have, are refused"
         };
         mappingOption.Validators.Add(result =>
         {
@@ -96,7 +101,7 @@ public static class UpdateCommand
 
         var forceOption = new Option<bool>("--force")
         {
-            Description = "Skip confirmation prompt (required for non-interactive execution)",
+            Description = "Skip confirmation prompt (required for non-interactive execution). With --filter, the records are selected again when this runs and are not compared with an earlier --dry-run. To update exactly the records you reviewed, pass a CSV of their ids (from the --dry-run JSON output) and the new values with --file.",
             DefaultValueFactory = _ => false
         };
 
@@ -108,7 +113,7 @@ public static class UpdateCommand
 
         var limitOption = new Option<int?>("--limit")
         {
-            Description = "Maximum number of records to update (fails if query returns more)"
+            Description = "Maximum number of records to update: if more match, nothing is updated"
         };
         limitOption.Validators.Add(result =>
         {
@@ -177,13 +182,14 @@ public static class UpdateCommand
         // Validate input modes and --set requirement
         command.Validators.Add(result =>
         {
-            var id = result.GetValue(idOption);
+            // Whether --id was given: its value is checked by the option itself.
+            var idGiven = result.GetResult(idOption) is not null;
             var key = result.GetValue(keyOption);
             var file = result.GetValue(fileOption);
             var filter = result.GetValue(filterOption);
             var set = result.GetValue(setOption);
 
-            var modeCount = (id.HasValue ? 1 : 0) +
+            var modeCount = (idGiven ? 1 : 0) +
                            (!string.IsNullOrEmpty(key) ? 1 : 0) +
                            (file != null ? 1 : 0) +
                            (!string.IsNullOrEmpty(filter) ? 1 : 0);
@@ -197,6 +203,12 @@ public static class UpdateCommand
                 result.AddError("Only one input mode allowed: --id, --key, --file, or --filter");
             }
 
+            // The file gives the values: --set beside --file would be ignored, so it is refused (#1917).
+            if (file != null && !string.IsNullOrEmpty(set))
+            {
+                result.AddError("--set cannot be combined with --file: the file gives the values to write.");
+            }
+
             // --set is required for --id, --key, and --filter modes (not for --file which has values in the file)
             if (file == null && string.IsNullOrEmpty(set) && modeCount == 1)
             {
@@ -207,7 +219,7 @@ public static class UpdateCommand
         command.SetAction(async (parseResult, cancellationToken) =>
         {
             var entity = parseResult.GetValue(entityOption)!;
-            var id = parseResult.GetValue(idOption);
+            var id = RecordIdValues.Read(parseResult, idOption);
             var key = parseResult.GetValue(keyOption);
             var file = parseResult.GetValue(fileOption);
             var idColumn = parseResult.GetValue(idColumnOption);
@@ -232,7 +244,7 @@ public static class UpdateCommand
                 force, dryRun, limit, batchSize,
                 bypassPlugins, bypassFlows, continueOnError,
                 profile, environment, globalOptions,
-                cancellationToken);
+                cancellationToken, providerFactory);
         });
 
         return command;
@@ -257,23 +269,32 @@ public static class UpdateCommand
         string? profileName,
         string? environment,
         GlobalOptionValues globalOptions,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<string?, string?, GlobalOptionValues, CancellationToken, Task<ServiceProvider>>? providerFactory = null)
     {
         try
         {
+            // A filter FetchXML cannot express exactly is refused before signing in or reading anything (#1705).
+            if (!string.IsNullOrEmpty(filter))
+            {
+                DataFilter.Translate(entity, filter);
+            }
+
             // Connect to Dataverse
             if (!globalOptions.IsJsonMode)
             {
                 Console.Error.WriteLine("Connecting to Dataverse...");
             }
 
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
-                profileName,
-                environment,
-                globalOptions.Verbose,
-                globalOptions.Debug,
-                ProfileServiceFactory.DefaultDeviceCodeCallback,
-                cancellationToken);
+            await using var serviceProvider = providerFactory is null
+                ? await ProfileServiceFactory.CreateFromProfilesAsync(
+                    profileName,
+                    environment,
+                    globalOptions.Verbose,
+                    globalOptions.Debug,
+                    ProfileServiceFactory.DefaultDeviceCodeCallback,
+                    cancellationToken)
+                : await providerFactory(profileName, environment, globalOptions, cancellationToken);
 
             if (!globalOptions.IsJsonMode)
             {
@@ -284,6 +305,12 @@ public static class UpdateCommand
 
             var dataQueryService = serviceProvider.GetRequiredService<IDataQueryService>();
             var bulkExecutor = serviceProvider.GetRequiredService<IBulkOperationExecutor>();
+            var valueService = serviceProvider.GetRequiredService<IDataUpdateValueService>();
+
+            // The --set values are converted by each column's type from metadata before any record is read (#1917).
+            var setValues = file == null
+                ? await valueService.ConvertSetValuesAsync(entity, set!, cancellationToken)
+                : null;
 
             // Build entities to update based on input mode
             List<Entity> entitiesToUpdate;
@@ -291,7 +318,7 @@ public static class UpdateCommand
             if (id.HasValue)
             {
                 var updateEntity = new Entity(entity, id.Value);
-                ApplySetValues(updateEntity, set!);
+                ApplySetValues(updateEntity, setValues!);
                 entitiesToUpdate = [updateEntity];
             }
             else if (!string.IsNullOrEmpty(key))
@@ -303,12 +330,13 @@ public static class UpdateCommand
                     return ExitCodes.NotFoundError;
                 }
                 var updateEntity = new Entity(entity, resolvedId.Value);
-                ApplySetValues(updateEntity, set!);
+                ApplySetValues(updateEntity, setValues!);
                 entitiesToUpdate = [updateEntity];
             }
             else if (file != null)
             {
-                entitiesToUpdate = await LoadEntitiesFromFileAsync(file, idColumn, entity, mapping, cancellationToken);
+                entitiesToUpdate = (await valueService.ReadUpdateFileAsync(
+                    entity, file.FullName, idColumn, mapping?.FullName, cancellationToken)).ToList();
                 if (entitiesToUpdate.Count == 0)
                 {
                     WriteError(globalOptions, "NO_RECORDS", "No records found in file");
@@ -339,7 +367,7 @@ public static class UpdateCommand
                 entitiesToUpdate = ids.Select(recordId =>
                 {
                     var updateEntity = new Entity(entity, recordId);
-                    ApplySetValues(updateEntity, set!);
+                    ApplySetValues(updateEntity, setValues!);
                     return updateEntity;
                 }).ToList();
             }
@@ -352,8 +380,10 @@ public static class UpdateCommand
             // Check limit
             if (limit.HasValue && entitiesToUpdate.Count > limit.Value)
             {
-                WriteError(globalOptions, "LIMIT_EXCEEDED",
-                    $"Query returned {entitiesToUpdate.Count} records, exceeds --limit {limit.Value}");
+                // With --filter, reading stops once the limit is passed, so the count is a lower bound.
+                WriteError(globalOptions, "LIMIT_EXCEEDED", string.IsNullOrEmpty(filter)
+                    ? $"{entitiesToUpdate.Count} records were given, more than --limit {limit.Value}. Nothing was updated."
+                    : $"At least {entitiesToUpdate.Count} records match the filter, more than --limit {limit.Value}. Nothing was updated.");
                 return ExitCodes.ValidationError;
             }
 
@@ -412,7 +442,7 @@ public static class UpdateCommand
             // Confirmation prompt (unless --force)
             if (!force)
             {
-                if (!Console.IsInputRedirected)
+                if (!DataCommandGroup.IsInputRedirected())
                 {
                     Console.Error.Write($"Type 'update {entitiesToUpdate.Count}' to confirm, or Ctrl+C to cancel: ");
                     var confirmation = Console.ReadLine();
@@ -423,6 +453,13 @@ public static class UpdateCommand
                         return ExitCodes.Success;
                     }
                     Console.Error.WriteLine();
+
+                    // Records can start or stop matching while the confirmation waits.
+                    if (!string.IsNullOrEmpty(filter))
+                    {
+                        await dataQueryService.EnsureFilterSelectionUnchangedAsync(
+                            entity, filter, limit, entitiesToUpdate.Select(e => e.Id).ToList(), cancellationToken);
+                    }
                 }
                 else
                 {
@@ -464,6 +501,12 @@ public static class UpdateCommand
                 progress: progress,
                 cancellationToken: cancellationToken);
 
+            // A run of one batch at a time returns its partial counts when cancelled (a parallel run throws). Report it
+            // as a cancellation, with the counts so far, when the cancellation cut a batch short; a run whose every
+            // batch was answered before the cancellation arrived finished, and is reported as such.
+            var cancelled = result.WasCancelled;
+            var unconfirmed = result.Errors.Count(e => e.IsUnconfirmed);
+
             if (!globalOptions.IsJsonMode)
             {
                 Console.Error.WriteLine();
@@ -475,13 +518,17 @@ public static class UpdateCommand
             {
                 WriteJsonResult(new UpdateResult
                 {
-                    Success = result.IsSuccess,
+                    Success = result.IsSuccess && !cancelled,
+                    Cancelled = cancelled,
                     UpdatedCount = result.SuccessCount,
-                    FailedCount = result.FailureCount,
+                    FailedCount = result.FailureCount - unconfirmed,
+                    UnconfirmedCount = unconfirmed,
+                    NotAttemptedCount = result.NotAttemptedCount,
                     DurationMs = result.Duration.TotalMilliseconds,
                     Errors = result.Errors.Select(e => new UpdateErrorInfo
                     {
                         RecordId = e.RecordId,
+                        IsUnconfirmed = e.IsUnconfirmed,
                         ErrorCode = e.ErrorCode.ToString(),
                         Message = e.Message
                     }).ToList()
@@ -489,7 +536,12 @@ public static class UpdateCommand
             }
             else
             {
-                WriteTextResult(result);
+                WriteTextResult(result, cancelled, unconfirmed);
+            }
+
+            if (cancelled)
+            {
+                return ExitCodes.Failure;
             }
 
             return result.IsSuccess ? ExitCodes.Success : ExitCodes.PartialSuccess;
@@ -522,260 +574,34 @@ public static class UpdateCommand
         }
     }
 
-    private static void ApplySetValues(Entity entity, string setString)
+    private static void ApplySetValues(Entity entity, IReadOnlyDictionary<string, object?> values)
     {
-        // Parse field=value pairs from --set option, respecting quoted values
-        // Format: field1=value1,field2="value with, comma",field3=value3
-        foreach (var pair in ParseSetPairs(setString))
+        foreach (var (field, value) in values)
         {
-            var eqIndex = pair.IndexOf('=');
-            if (eqIndex < 0)
-            {
-                throw new ArgumentException($"Invalid --set format: {pair}. Expected field=value.");
-            }
-
-            var field = pair[..eqIndex].Trim();
-            var value = pair[(eqIndex + 1)..].Trim();
-
-            // Handle special values
-            if (value.Equals("null", StringComparison.OrdinalIgnoreCase))
-            {
-                entity[field] = null;
-            }
-            else if (value.Equals("true", StringComparison.OrdinalIgnoreCase))
-            {
-                entity[field] = true;
-            }
-            else if (value.Equals("false", StringComparison.OrdinalIgnoreCase))
-            {
-                entity[field] = false;
-            }
-            else if (int.TryParse(value, out var intValue))
-            {
-                entity[field] = intValue;
-            }
-            else if (decimal.TryParse(value, out var decimalValue))
-            {
-                entity[field] = decimalValue;
-            }
-            else if (Guid.TryParse(value, out var guidValue))
-            {
-                entity[field] = guidValue;
-            }
-            else if (DateTime.TryParse(value, out var dateValue))
-            {
-                entity[field] = dateValue;
-            }
-            else
-            {
-                // Default to string
-                entity[field] = value;
-            }
+            entity[field] = value;
         }
     }
 
-    /// <summary>
-    /// Parses field=value pairs, respecting quoted values that may contain commas.
-    /// </summary>
-    private static List<string> ParseSetPairs(string setString)
+    private static void WriteTextResult(BulkOperationResult result, bool cancelled, int unconfirmed)
     {
-        var pairs = new List<string>();
-        var current = new System.Text.StringBuilder();
-        var inQuotes = false;
-
-        foreach (var c in setString)
-        {
-            if (c == '"')
-            {
-                inQuotes = !inQuotes;
-                // Don't include quotes in output
-            }
-            else if (c == ',' && !inQuotes)
-            {
-                var pair = current.ToString().Trim();
-                if (!string.IsNullOrEmpty(pair))
-                {
-                    pairs.Add(pair);
-                }
-                current.Clear();
-            }
-            else
-            {
-                current.Append(c);
-            }
-        }
-
-        // Add final pair
-        var finalPair = current.ToString().Trim();
-        if (!string.IsNullOrEmpty(finalPair))
-        {
-            pairs.Add(finalPair);
-        }
-
-        return pairs;
-    }
-
-    private static async Task<List<Entity>> LoadEntitiesFromFileAsync(
-        FileInfo file,
-        string? idColumn,
-        string entity,
-        FileInfo? mappingFile,
-        CancellationToken cancellationToken)
-    {
-        var content = await File.ReadAllTextAsync(file.FullName, cancellationToken);
-        content = content.Trim();
-
-        // Load mapping if provided
-        Dictionary<string, string>? columnMappings = null;
-        if (mappingFile != null)
-        {
-            var mappingContent = await File.ReadAllTextAsync(mappingFile.FullName, cancellationToken);
-            var mappingDoc = JsonDocument.Parse(mappingContent);
-            if (mappingDoc.RootElement.TryGetProperty("columns", out var columns))
-            {
-                columnMappings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var col in columns.EnumerateObject())
-                {
-                    if (col.Value.TryGetProperty("field", out var field))
-                    {
-                        columnMappings[col.Name] = field.GetString()!;
-                    }
-                }
-            }
-        }
-
-        // Parse CSV
-        var lines = content.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
-        if (lines.Length == 0) return new List<Entity>();
-
-        // Parse header using same CSV parser as data rows for consistency
-        var headers = ParseCsvLine(lines[0]).Select(h => h.Trim()).ToList();
-
-        // Find ID column
-        var idColIndex = -1;
-        var actualIdColumn = idColumn ?? $"{entity}id";
-
-        idColIndex = headers.FindIndex(h => h.Equals(actualIdColumn, StringComparison.OrdinalIgnoreCase));
-        if (idColIndex < 0)
-        {
-            // Try common alternatives
-            idColIndex = headers.FindIndex(h => h.Equals("id", StringComparison.OrdinalIgnoreCase));
-        }
-
-        if (idColIndex < 0)
-        {
-            throw new ArgumentException($"Could not find ID column '{actualIdColumn}'. Specify --id-column. Available: {string.Join(", ", headers)}");
-        }
-
-        var entities = new List<Entity>();
-
-        // Parse data rows
-        for (var i = 1; i < lines.Length; i++)
-        {
-            var line = lines[i].Trim();
-            if (string.IsNullOrEmpty(line)) continue;
-
-            var values = ParseCsvLine(line);
-            if (values.Count <= idColIndex) continue;
-
-            if (!Guid.TryParse(values[idColIndex].Trim().Trim('"'), out var recordId))
-            {
-                continue; // Skip rows with invalid IDs
-            }
-
-            var updateEntity = new Entity(entity, recordId);
-
-            // Add all columns except the ID column
-            for (var j = 0; j < Math.Min(headers.Count, values.Count); j++)
-            {
-                if (j == idColIndex) continue;
-
-                var header = headers[j];
-                var value = values[j].Trim().Trim('"');
-
-                // Apply mapping if available
-                var fieldName = columnMappings != null && columnMappings.TryGetValue(header, out var mapped)
-                    ? mapped
-                    : header;
-
-                // Set the value (basic type inference)
-                if (string.IsNullOrEmpty(value))
-                {
-                    updateEntity[fieldName] = null;
-                }
-                else if (value.Equals("true", StringComparison.OrdinalIgnoreCase))
-                {
-                    updateEntity[fieldName] = true;
-                }
-                else if (value.Equals("false", StringComparison.OrdinalIgnoreCase))
-                {
-                    updateEntity[fieldName] = false;
-                }
-                else if (int.TryParse(value, out var intVal))
-                {
-                    updateEntity[fieldName] = intVal;
-                }
-                else if (decimal.TryParse(value, out var decVal))
-                {
-                    updateEntity[fieldName] = decVal;
-                }
-                else if (Guid.TryParse(value, out var guidVal))
-                {
-                    updateEntity[fieldName] = guidVal;
-                }
-                else if (DateTime.TryParse(value, out var dateVal))
-                {
-                    updateEntity[fieldName] = dateVal;
-                }
-                else
-                {
-                    updateEntity[fieldName] = value;
-                }
-            }
-
-            entities.Add(updateEntity);
-        }
-
-        return entities;
-    }
-
-    private static List<string> ParseCsvLine(string line)
-    {
-        var values = new List<string>();
-        var current = new System.Text.StringBuilder();
-        var inQuotes = false;
-
-        foreach (var c in line)
-        {
-            if (c == '"')
-            {
-                inQuotes = !inQuotes;
-                // Don't append quotes - just toggle state
-            }
-            else if (c == ',' && !inQuotes)
-            {
-                values.Add(current.ToString());
-                current.Clear();
-            }
-            else
-            {
-                current.Append(c);
-            }
-        }
-
-        values.Add(current.ToString());
-        return values;
-    }
-
-    private static void WriteTextResult(BulkOperationResult result)
-    {
-        Console.Error.WriteLine("Update complete");
+        Console.Error.WriteLine(cancelled ? "Update cancelled." : "Update complete");
         Console.Error.WriteLine();
         Console.Error.WriteLine($"  Updated: {result.SuccessCount:N0}");
 
-        if (result.FailureCount > 0)
+        var rejected = result.FailureCount - unconfirmed;
+        if (rejected > 0)
         {
-            Console.Error.WriteLine($"  Failed: {result.FailureCount:N0}");
+            Console.Error.WriteLine($"  Failed: {rejected:N0}");
+        }
+
+        if (result.NotAttemptedCount > 0)
+        {
+            Console.Error.WriteLine($"  Not attempted: {result.NotAttemptedCount:N0}");
+        }
+
+        if (unconfirmed > 0)
+        {
+            Console.Error.WriteLine($"  Unconfirmed: {unconfirmed:N0} (verify the target before retrying)");
         }
 
         Console.Error.WriteLine($"  Duration: {result.Duration:mm\\:ss\\.fff}");
@@ -834,10 +660,13 @@ public static class UpdateCommand
     private sealed class UpdateResult
     {
         public bool Success { get; init; }
+        public bool Cancelled { get; init; }
         public bool DryRun { get; init; }
         public int RecordCount { get; init; }
         public int UpdatedCount { get; init; }
         public int FailedCount { get; init; }
+        public int NotAttemptedCount { get; init; }
+        public int UnconfirmedCount { get; init; }
         public double DurationMs { get; init; }
         public List<Guid>? RecordIds { get; init; }
         public List<UpdateErrorInfo>? Errors { get; init; }
@@ -846,6 +675,7 @@ public static class UpdateCommand
     private sealed class UpdateErrorInfo
     {
         public Guid? RecordId { get; init; }
+        public bool IsUnconfirmed { get; init; }
         public string? ErrorCode { get; init; }
         public string? Message { get; init; }
     }

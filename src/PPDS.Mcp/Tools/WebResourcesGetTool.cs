@@ -32,7 +32,7 @@ public sealed class WebResourcesGetTool : McpToolBase
     public async Task<WebResourceGetResult> ExecuteAsync(
         [Description("The web resource ID (GUID) from ppds_web_resources_list")]
         string id,
-        [Description("If true, gets published content; if false, gets unpublished/draft content (default false)")]
+        [Description("If true, gets published content; if false, gets unpublished/draft content (default false). A missing web resource is reported as WebResource.NotFound; a failed read keeps its own code (Connection.Throttled, Connection.Timeout, Connection.Failed, Auth.Expired, Auth.InsufficientPermissions or External.ServiceUnavailable).")]
         bool published = false,
         CancellationToken cancellationToken = default)
     {
@@ -46,8 +46,22 @@ public sealed class WebResourcesGetTool : McpToolBase
             await using var serviceProvider = await CreateScopeAsync(cancellationToken, (nameof(id), id)).ConfigureAwait(false);
             var service = serviceProvider.GetRequiredService<IWebResourceService>();
 
-            var content = await service.GetContentAsync(resourceId, published, cancellationToken).ConfigureAwait(false)
-                ?? throw new KeyNotFoundException($"Web resource '{id}' not found.");
+            var content = await service.GetContentAsync(resourceId, published, cancellationToken).ConfigureAwait(false);
+            if (content is null)
+            {
+                // The service returns null only when the web resource does not exist, on either path (#1719, #2010);
+                // a failed read arrives as a PpdsException with its own code.
+                throw new PpdsException(ErrorCodes.WebResource.NotFound, "Web resource not found.",
+                    new Dictionary<string, object> { ["id"] = id });
+            }
+
+            if (content.Content is null && !WebResourceInfo.IsBinaryType(content.WebResourceType))
+            {
+                // The resource exists but its text did not come back: a failed read, never an empty or
+                // metadata-only result for a text resource (#2084).
+                throw new PpdsException(ErrorCodes.External.ServiceUnavailable,
+                    "Dataverse returned the web resource without its content. Retry the read.");
+            }
 
             var info = new WebResourceInfo(
                 content.Id, content.Name, null, content.WebResourceType,

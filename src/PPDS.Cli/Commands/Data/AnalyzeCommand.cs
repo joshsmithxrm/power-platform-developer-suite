@@ -6,6 +6,7 @@ using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Migration.Analysis;
 using PPDS.Migration.Formats;
+using PPDS.Migration.Import;
 using PPDS.Migration.Models;
 
 namespace PPDS.Cli.Commands.Data;
@@ -73,15 +74,19 @@ public static class AnalyzeCommand
             await using var serviceProvider = ServiceFactory.CreateAnalysisProvider();
             var schemaReader = serviceProvider.GetRequiredService<ICmtSchemaReader>();
             var graphBuilder = serviceProvider.GetRequiredService<IDependencyGraphBuilder>();
+            var planBuilder = serviceProvider.GetRequiredService<IExecutionPlanBuilder>();
 
             // Parse schema
             var migrationSchema = await schemaReader.ReadAsync(schema.FullName, cancellationToken);
 
-            // Build dependency graph
+            ImportPlanGuard.ValidateSchema(migrationSchema, new ImportOptions());
+
+            // Build dependency graph, and the execution plan the import builds from it
             var graph = graphBuilder.Build(migrationSchema);
+            var plan = planBuilder.Build(graph, migrationSchema);
 
             // Convert to analysis result
-            var analysis = BuildAnalysis(graph, migrationSchema);
+            var analysis = BuildAnalysis(graph, plan, migrationSchema);
 
             if (outputFormat == OutputFormat.Json)
             {
@@ -101,6 +106,15 @@ public static class AnalyzeCommand
                 "Analysis cancelled by user."));
             return ExitCodes.Failure;
         }
+        catch (ImportRefusedException ex)
+        {
+            return SchemaAttributeRefusal.Report(ex, outputFormat);
+        }
+        catch (SchemaAttributeException ex)
+        {
+            // The schema holds a setting PPDS cannot read (#2081)
+            return SchemaAttributeRefusal.Report(ex, outputFormat, debug);
+        }
         catch (Exception ex)
         {
             var error = ExceptionMapper.Map(ex, context: "analyzing schema", debug: debug);
@@ -109,7 +123,7 @@ public static class AnalyzeCommand
         }
     }
 
-    private static SchemaAnalysis BuildAnalysis(DependencyGraph graph, MigrationSchema schema)
+    private static SchemaAnalysis BuildAnalysis(DependencyGraph graph, ExecutionPlan plan, MigrationSchema schema)
     {
         // Build tier info
         var tierInfos = new List<TierInfo>();
@@ -127,25 +141,11 @@ public static class AnalyzeCommand
             });
         }
 
-        // Extract deferred fields from circular references
-        var deferredFields = new Dictionary<string, string[]>();
-        foreach (var circular in graph.CircularReferences)
-        {
-            foreach (var edge in circular.Edges)
-            {
-                if (!deferredFields.ContainsKey(edge.FromEntity))
-                {
-                    deferredFields[edge.FromEntity] = [];
-                }
-
-                var existing = deferredFields[edge.FromEntity].ToList();
-                if (!existing.Contains(edge.FieldName))
-                {
-                    existing.Add(edge.FieldName);
-                    deferredFields[edge.FromEntity] = existing.ToArray();
-                }
-            }
-        }
+        // The deferred fields are the ones the import's execution plan holds back from the first write (#2120)
+        var deferredFields = plan.DeferredFields.ToDictionary(
+            kvp => kvp.Key,
+            kvp => kvp.Value.ToArray(),
+            StringComparer.OrdinalIgnoreCase);
 
         // Extract M2M relationships from schema
         var m2mRelationships = schema.Entities

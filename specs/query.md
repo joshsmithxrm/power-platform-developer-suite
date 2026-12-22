@@ -2,7 +2,7 @@
 
 **Status:** Implemented
 **Last Updated:** 2026-11-20
-**Surfaces:** CLI, TUI, Extension, MCP
+**Surfaces:** CLI, Extension, MCP
 **Code:** [src/PPDS.Dataverse/Query/](../src/PPDS.Dataverse/Query/), [src/PPDS.Dataverse/Sql/](../src/PPDS.Dataverse/Sql/), [src/PPDS.Cli/Services/Query/](../src/PPDS.Cli/Services/Query/), [src/PPDS.Cli/Services/History/](../src/PPDS.Cli/Services/History/), [src/PPDS.Cli/Commands/Serve/Handlers/](../src/PPDS.Cli/Commands/Serve/Handlers/), [src/PPDS.Extension/src/](../src/PPDS.Extension/src/)
 
 ---
@@ -28,15 +28,17 @@ The query system enables SQL-like queries against Dataverse through automatic tr
 
 ## Architecture
 
-All interfaces (CLI, TUI, VS Code Extension via daemon, MCP) use `SqlQueryService` as the single code path (Constitution A2). The daemon's RPC handlers are thin wrappers that map requests/responses — no bespoke query pipelines.
+All interfaces (CLI, VS Code Extension via daemon, MCP) use `SqlQueryService` as the single code path (Constitution A2). The daemon's RPC handlers are thin wrappers that map requests/responses — no bespoke query pipelines.
 
 ```
 CLI ─────┐
-TUI ─────┤
 Daemon ──┤
 MCP ─────┘
     │
     ▼
+SqlQueryService.TryExecuteNativeAsync() ── TDS asked for → one SELECT, sent as typed plus any row limit → result as returned
+    │
+    ▼ (otherwise)
 SqlQueryService.PrepareExecutionAsync()
     │
     ├─ Parse (QueryParser)
@@ -44,7 +46,6 @@ SqlQueryService.PrepareExecutionAsync()
     ├─ DML Safety (DmlSafetyGuard)
     ├─ Build plan (ExecutionPlanBuilder)
     │    ├─ Cross-env → RemoteScanNode
-    │    ├─ TDS → TdsScanNode
     │    ├─ Aggregates → partitioned plan
     │    └─ Standard → FetchXmlScanNode → ProjectNode
     ├─ Execute plan (with hint-influenced options)
@@ -134,7 +135,7 @@ The plan-based pipeline (introduced by the v2 execution plan layer) replaces the
 1. **Parse**: `SqlLexer` tokenizes input → `SqlParser` builds `ISqlStatement` AST
 2. **Extract hints**: `QueryHintParser.Parse(fragment)` extracts `-- ppds:*` hints
 3. **DML safety**: `DmlSafetyGuard.Check()` blocks unsafe DML (no-WHERE DELETE/UPDATE) and requires confirmation for execution. `--dry-run` is the side-effect-free preview path and never requires execution confirmation, while hard blocks (including cross-environment read-only policy) remain enforced.
-4. **Plan**: `ExecutionPlanBuilder` builds `IQueryPlanNode` tree (FetchXmlScanNode → ProjectNode for standard queries; RemoteScanNode for cross-env; TdsScanNode for TDS)
+4. **Plan**: `ExecutionPlanBuilder` builds `IQueryPlanNode` tree (FetchXmlScanNode → ProjectNode for standard queries; RemoteScanNode for cross-env)
 5. **Execute plan**: For dry-run, return the plan without dispatching any executor; otherwise walk the plan tree and dispatch to the appropriate executors
 6. **Expand**: `SqlQueryResultExpander` adds `*name` columns from formatted values
 7. **Return**: `SqlQueryResult` with original SQL, transpiled FetchXML, expanded `QueryResult`, `DataSources` metadata, and `ExecutionMode`
@@ -214,7 +215,11 @@ The VS Code extension surfaces query capabilities through webview panels served 
 
 **Data source banner:** When a query touches 2+ environments, a banner appears above results showing each source label styled with its environment color (e.g., "Data from: Contoso Dev (local) / QA (remote)"). Single-environment queries show no banner.
 
-**TDS Read Replica toggle:** The query panel menu includes a TDS Read Replica toggle. When enabled, queries route through the TDS Endpoint. The status text reflects the actual execution mode ("via TDS" or "via Dataverse") based on `SqlQueryResult.ExecutionMode`, not the toggle state.
+**TDS Read Replica toggle:** The query panel menu includes a TDS Read Replica toggle. When enabled, queries route through the TDS Endpoint. The request must be exactly one SELECT without INTO; anything else is refused before it is sent (`Query.TdsIncompatible`). The text is sent as typed, except that a row limit is added to it (see below). The result holds the columns and rows Dataverse returned, with no `*name` columns added. The endpoint has no result pages, so Load More is not offered and a request for a later page is refused; a result cut by the row limit reports `moreRecords`. The status text reflects the actual execution mode ("via TDS" or "via Dataverse") based on `SqlQueryResult.ExecutionMode`, not the toggle state.
+
+**TDS row limits and stopping a query:** A row limit (`top`, `MAX_ROWS`) is written into the statement as `TOP`, or as `OFFSET … FETCH` for a UNION or a SELECT in parentheses, one row above the limit so that `moreRecords` is known. A statement with its own TOP or FETCH is sent unchanged and read up to the limit. Without an `ORDER BY`, a limited UNION is ordered by its first column. PPDS does not cancel a query to enforce a limit, because of how the endpoint behaved in a live check (#1799): after a query was cancelled part-way, the next connection was refused or held for up to 29 seconds, although the whole query took 2 seconds; after queries limited by TOP or read to the end it was not. Whether the cancelled query itself goes on running could not be seen from outside. When the user cancels, PPDS returns at once and asks the server to stop, and SQL in that environment can be slow or refused for a while afterwards. Dataverse ends any query after five minutes.
+
+**TDS refusals:** `OPENQUERY`, `OPENROWSET`, `OPENDATASOURCE` and `NEXT VALUE FOR` are refused although they are part of a SELECT, because they can do more than read this environment. So is text the parser did not read to its end. Dry runs, execution plans and FetchXML are refused on this route, which has none.
 
 **DML dry-run response:** A `query/sql` request with `dmlSafety.isDryRun=true` returns the side-effect-free preview through the standard response contract. The response sets `dryRun`, `plan`, `executedFetchXml`, `rowCap`, and `requiresConfirmationForExecution`; no executor is dispatched, so `queryMode` is omitted. Compound scripts recursively expose each control-flow branch and planned data statement, with per-statement FetchXML. The dry-run fields are omitted for ordinary query responses. Service-level streaming previews expose the same plan and DML safety metadata on their single completion chunk.
 
@@ -240,10 +245,18 @@ public interface IQueryExecutor
 
     Task<QueryResult> ExecuteFetchXmlAllPagesAsync(
         string fetchXml,
-        int maxRecords = 5000,
+        int? maxRecords = null,
+        CancellationToken cancellationToken = default);
+
+    Task<QueryResult> ExecuteFetchXmlAllPagesAsync(
+        string fetchXml,
+        int? maxRecords,
+        QueryExecutionOptions? executionOptions,
         CancellationToken cancellationToken = default);
 }
 ```
+
+`ExecuteFetchXmlAllPagesAsync` reads every page unless the caller passes `maxRecords`, and holds the whole result in memory. For very large tables, pass a cap to limit the number of rows retained. When the cap stops the read while rows remain, the result has `MoreRecords = true` and `PageNumber` is the last page read. The read can be continued with `ExecuteFetchXmlAsync(fetchXml, PageNumber + 1, PagingCookie)` only when `PagingCookie` is not null (the cap fell on a page boundary and the server supplied a non-empty cookie). When `MoreRecords` is true and `PagingCookie` is null, the cap cut into a page, the server supplied no usable cookie, or the query has `top` and the read cannot be continued from that result; run it again with a larger cap or none. During paging, a page that reports more rows but returns none, or returns a non-empty cookie that an earlier page returned, throws `QueryExecutionException` (`Query.ExecutionFailed`), even when the page reaches the cap. A query with `top` returns at most `top` rows: up to 5,000 it is sent once, as written and unpaged; above 5,000 it is read in pages of 5,000 and trimmed to `top`. Its result has `MoreRecords = false` only when it holds `top` rows or the server reports no more. On an elastic table, whose pages hold at most 500 rows, a `top` from 501 to 5,000 can return fewer rows with `MoreRecords = true`; use `maxRecords` there instead of `top`. For a query that names no columns, `Columns` holds the columns of every page. A `page` or `paging-cookie` already in a query that is read in pages is ignored. Rows can be missed or repeated between pages when the query's order is not unique or rows change during the read. The options overload applies `QueryExecutionOptions` to every page request and, like the `ExecuteFetchXmlAsync` options overload, has no default implementation (#1736).
 
 The implementation ([`QueryExecutor.cs:37-122`](../src/PPDS.Dataverse/Query/QueryExecutor.cs#L37-L122)) parses FetchXML to extract column metadata, applies paging attributes, executes via `IDataverseConnectionPool`, and maps SDK entities to `QueryValue` dictionaries with formatted values preserved.
 
@@ -337,6 +350,8 @@ public sealed record QueryExecutionOptions
 }
 ```
 
+`IQueryExecutor` takes them through an `ExecuteFetchXmlAsync` overload with a `QueryExecutionOptions?` parameter. `IQueryExecutor` supplies no default implementation of that overload, so a class that implements `IQueryExecutor` directly must implement it. An implementation should apply the options to the request it sends, or throw if it cannot (#1741).
+
 ### QueryDataSource
 
 Identifies an environment that contributed data to a query result.
@@ -405,8 +420,9 @@ The implementation ([`QueryHistoryService.cs:52-98`](../src/PPDS.Cli/Services/Hi
 | `FileNotFoundException` | History file missing | Return empty list |
 | `PpdsException(DmlBlocked)` | DML without WHERE clause | Block execution, tell user to add WHERE or use `ppds truncate` |
 | `PpdsException(DmlConfirmationRequired)` | Actual DML was requested without confirmation | Require `--confirm` for execution (CLI exit code 11); `--dry-run` previews without confirmation |
-| `PpdsException(TdsIncompatible)` | TDS requested but query can't use TDS | Fail with reason (DML, incompatible entity, unsupported feature) |
-| `PpdsException(TdsConnectionFailed)` | TDS endpoint disabled or unreachable | Fail with clear error, suggest disabling TDS mode |
+| `PpdsException(TdsIncompatible)` | TDS requested and the text is not one read-only SELECT, or asks for a later page | Fail with the reason; nothing is sent |
+| `PpdsException(TdsConnectionFailed)` | TDS endpoint switched off or unreachable, or the user lacks the privilege | Fail with the reason and say that FetchXML still works |
+| `PpdsException(ExecutionFailed)` on TDS | Dataverse refused or stopped the statement | Show the reason Dataverse gave |
 | Unknown environment label | `[LABEL].entity` where label not in `EnvironmentConfigStore` | Error: "No environment found matching label '{label}'" |
 
 ### SqlParseException Details
@@ -532,7 +548,7 @@ public sealed class SqlParseException : Exception
 - [ ] Paging works across multiple pages with cookies
 - [ ] History deduplicates on normalized SQL
 - [ ] Parse errors include line/column information
-- [ ] All interfaces (CLI, TUI, Extension, MCP) use `SqlQueryService` — no bespoke query pipelines
+- [ ] All interfaces (CLI, Extension, MCP) use `SqlQueryService` — no bespoke query pipelines
 - [ ] `-- ppds:NOLOCK` hint produces `<fetch no-lock="true">` in executed FetchXML
 - [ ] `-- ppds:BYPASS_PLUGINS` sets `BypassCustomPluginExecution` header
 - [ ] `-- ppds:BYPASS_FLOWS` sets `SuppressCallbackRegistrationExpanderJob` header
@@ -560,7 +576,7 @@ public sealed class SqlParseException : Exception
 | Hint on TDS query | `-- ppds:NOLOCK` + `-- ppds:USE_TDS` | TDS wins; NOLOCK irrelevant for TDS |
 | BATCH_SIZE on SELECT | `-- ppds:BATCH_SIZE 500` on SELECT | Hint has no effect, no error |
 | Malformed hint value | `-- ppds:BATCH_SIZE abc` | Hint silently ignored, query proceeds |
-| TDS + DML | `DELETE FROM account` with `useTds=true` | Error: DML not supported via TDS |
+| TDS + DML | `DELETE FROM account` with `useTds=true` | Error: SQL is read-only here; nothing is sent |
 | Empty environment color | No color configured, type is Sandbox | Toolbar shows Brown (Sandbox default) |
 
 ### Test Coverage
@@ -610,7 +626,6 @@ public void Transpile_SelectWithJoin_GeneratesLinkEntity()
 
 ## Roadmap
 
-- **Query builder TUI**: Interactive query construction with autocomplete
 - **Explain plan**: Show how FetchXML will be executed (`ExplainAsync()` infrastructure exists)
 - **Query templates**: Parameterized saved queries
 - **Advanced SQL features**: Subqueries, UNION/INTERSECT/EXCEPT, window functions, variables. `CASE`/`IIF` and scalar functions (string, date, `CAST`) belong to [sql-values.md](./sql-values.md), whose rule table will say which are supported

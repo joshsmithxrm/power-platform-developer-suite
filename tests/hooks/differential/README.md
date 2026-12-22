@@ -234,22 +234,7 @@ Caught: 36 of 39 at CI size (the review counted 22 of 39 at a39e7e68). Counts ar
 
 ## Where it runs in CI
 
-The Python tests job (`.github/workflows/workflow-tests.yml`, `ubuntu-latest`) runs `python -m pytest tests/`, so it collects these tests.
-
-- Oracle 2 needs `bash` and `pwsh`; the hosted Ubuntu image has both.
-- **Always run there:** oracle 2 in the unlisted-environment modes (`gate-unlisted`, `gate-unknown`, `gate-profile-named`), the timing oracle, the raw timing check and the ordinary-mention check. They need only Python, `bash` and `pwsh`, which the hosted Ubuntu image has.
-- **Run only if the image's preinstalled .NET SDK satisfies `global.json` (10.0.115, `latestPatch`):** oracle 1 in all eight modes, the write-path coverage test, and oracle 2 in the five other modes. That job does not run `actions/setup-dotnet`, so when the image's SDK does not match, these skip and the job stays green; the end of the log lists each skip in red.
-- **To make oracle 1 mandatory** (not done here; workflow files are not changed by this pull request), add to the `workflow-tests` job, before the pytest step:
-
-  ```yaml
-  - uses: actions/setup-dotnet@v6
-    with:
-      global-json-file: global.json
-  ```
-
-  and run the step with `env: PPDS_DIFF_REQUIRE: "1"`, so a missing tool fails instead of skipping.
-- Shell ground truth starts one fresh `bash` and one fresh `pwsh` per text. On a heavily loaded machine a `pwsh` start can take tens of seconds; the CI sample of oracle 2 (700 random, 500 shell-feed and 400 round-4 texts) is sized for an unloaded runner. `differential.py shell --round4` runs only the round-4 blocks, all of them.
-- The timing oracle runs two hook runs at a time so the measured time is the hook's; on a loaded runner the budget check can fail for load alone. Each run is stopped 5 s after the registered timeout.
+Full verification runs this directory with the pinned SDK and `PPDS_DIFF_REQUIRE=1`.
 
 ## What is not covered
 

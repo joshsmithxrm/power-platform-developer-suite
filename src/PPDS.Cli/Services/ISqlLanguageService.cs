@@ -6,12 +6,12 @@ using PPDS.Dataverse.Sql.Intellisense;
 namespace PPDS.Cli.Services;
 
 /// <summary>
-/// Application service providing SQL language features for the TUI editor:
+/// Application service providing SQL language features for editors:
 /// tokenization (syntax highlighting), completions (IntelliSense), and validation (diagnostics).
 /// </summary>
 /// <remarks>
 /// Wraps <see cref="SqlSourceTokenizer"/> and <see cref="SqlCompletionEngine"/>
-/// into a single service interface shared by CLI, TUI, and RPC consumers.
+/// into a single service interface shared by CLI and RPC consumers.
 /// </remarks>
 public interface ISqlLanguageService
 {

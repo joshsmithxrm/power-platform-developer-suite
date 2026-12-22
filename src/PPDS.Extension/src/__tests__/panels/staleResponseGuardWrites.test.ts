@@ -14,7 +14,9 @@ vi.mock('vscode', () => ({
     env: { clipboard: { writeText: vi.fn() }, openExternal: vi.fn() },
     window: {
         showInformationMessage: vi.fn(),
-        showWarningMessage: vi.fn(),
+        showErrorMessage: vi.fn(),
+        // Every write asks first; these tests confirm it (the first button is the confirm label).
+        showWarningMessage: vi.fn((_message: string, _options: unknown, ...items: string[]) => Promise.resolve(items[0])),
         withProgress: (_options: unknown, task: (progress: unknown, token: unknown) => unknown) =>
             task({}, { onCancellationRequested: () => ({ dispose: vi.fn() }) }),
         createWebviewPanel: vi.fn(() => {
@@ -83,13 +85,13 @@ describe('Plugins toggle: a write\'s outcome is never gated', () => {
             pluginsGet: vi.fn().mockResolvedValue({ step: { name: 's' } }),
         });
 
-        const a = panel.handleMessage({ command: 'toggleStep', id: 'A', enabled: false });
-        await panel.handleMessage({ command: 'toggleStep', id: 'B', enabled: false });
+        const a = panel.runTreeAction('disableStep', 'A', 'step', 'A');
+        await panel.runTreeAction('disableStep', 'B', 'step', 'B');
         writeA.reject(new Error('write A failed'));
         await a;
 
-        expect(of('error').map((m: any) => m.message)).toEqual(['Failed to toggle step: write A failed']);
-        expect(of('nodeUpdated').map((m: any) => m.node.id)).toEqual(['B']);
+        expect(of('actionError').map((m: any) => m.message)).toEqual(['Failed to disable step "A": write A failed']);
+        expect(of('stepToggled').map((m: any) => m.nodeId)).toEqual(['B']);
     });
 
     it('updates both nodes when overlapping toggles both succeed', async () => {
@@ -99,31 +101,31 @@ describe('Plugins toggle: a write\'s outcome is never gated', () => {
             pluginsGet: vi.fn().mockResolvedValue({ step: { name: 's' } }),
         });
 
-        const a = panel.handleMessage({ command: 'toggleStep', id: 'A', enabled: false });
-        await panel.handleMessage({ command: 'toggleStep', id: 'B', enabled: false });
+        const a = panel.runTreeAction('disableStep', 'A', 'step', 'A');
+        await panel.runTreeAction('disableStep', 'B', 'step', 'B');
         writeA.resolve({});
         await a;
 
-        expect(of('nodeUpdated').map((m: any) => m.node.id).sort()).toEqual(['A', 'B']);
+        expect(of('stepToggled').map((m: any) => m.nodeId).sort()).toEqual(['A', 'B']);
     });
 
-    it('still reports a write that fails after an environment switch, and posts no nodeUpdated for the old environment', async () => {
+    it('still reports a write that fails after an environment switch, and posts no stepToggled for the old environment', async () => {
         const write = deferred();
         const pluginsGet = vi.fn().mockResolvedValue({ step: { name: 's' } });
         const panel = pluginsPanel({ pluginsToggleStep: vi.fn().mockReturnValueOnce(write.promise), pluginsGet });
         vi.mocked(showContextPicker).mockResolvedValue(toEnv(ENV_B));
 
-        const toggle = panel.handleMessage({ command: 'toggleStep', id: 'A', enabled: false });
+        const toggle = panel.runTreeAction('disableStep', 'A', 'step', 'A');
         await flush();
         await panel.handleMessage({ command: 'requestEnvironmentList' });
         write.reject(new Error('write failed'));
         await toggle;
 
-        expect(of('error').map((m: any) => m.message)).toContain('Failed to toggle step: write failed');
-        expect(of('nodeUpdated')).toEqual([]);
+        expect(of('actionError').map((m: any) => m.message)).toEqual(['Failed to disable step "A": write failed']);
+        expect(of('stepToggled')).toEqual([]);
     });
 
-    it('posts no nodeUpdated for the old environment when the write succeeds after a switch', async () => {
+    it('posts no stepToggled for the old environment when the write succeeds after a switch', async () => {
         const write = deferred();
         const panel = pluginsPanel({
             pluginsToggleStep: vi.fn().mockReturnValueOnce(write.promise),
@@ -131,14 +133,14 @@ describe('Plugins toggle: a write\'s outcome is never gated', () => {
         });
         vi.mocked(showContextPicker).mockResolvedValue(toEnv(ENV_B));
 
-        const toggle = panel.handleMessage({ command: 'toggleStep', id: 'A', enabled: false });
+        const toggle = panel.runTreeAction('disableStep', 'A', 'step', 'A');
         await flush();
         await panel.handleMessage({ command: 'requestEnvironmentList' });
         write.resolve({});
         await toggle;
 
-        expect(of('nodeUpdated')).toEqual([]);
-        expect(of('error')).toEqual([]);
+        expect(of('stepToggled')).toEqual([]);
+        expect(of('actionError')).toEqual([]);
     });
 });
 
@@ -151,13 +153,15 @@ describe('Plugins update: a write\'s outcome is never gated', () => {
             pluginsGet: vi.fn().mockResolvedValue({ step: { name: 's' } }),
         });
 
-        const update = panel.handleMessage({ command: 'updateEntity', entityType: 'step', id: 'A', fields: {} });
-        await panel.handleMessage({ command: 'toggleStep', id: 'B', enabled: true });
+        const update = panel.handleMessage({ 
+            command: 'updateStep', requestId: 7, target: { environmentUrl: ENV_A }, id: 'A', currentName: 'A', changes: { name: 'B' },
+        });
+        await panel.runTreeAction('enableStep', 'B', 'step', 'B');
         writeUpdate.reject(new Error('update failed'));
         await update;
 
-        expect(of('error').map((m: any) => m.message)).toEqual(['Failed to update step: update failed']);
-        expect(of('nodeUpdated').map((m: any) => m.node.id)).toEqual(['B']);
+        expect(of('formResult')).toEqual([{ command: 'formResult', requestId: 7, ok: false, message: 'update failed', settledSeq: 1 }]);
+        expect(of('stepToggled').map((m: any) => m.nodeId)).toEqual(['B']);
     });
 });
 

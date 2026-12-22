@@ -1,3 +1,5 @@
+using Microsoft.Xrm.Sdk.Query;
+using Microsoft.Xrm.Sdk.Messages;
 using System.Xml.Linq;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -160,12 +162,15 @@ public sealed class ViewReorderSafetyTests
             _originalLayout = layout;
             State = new Entity("savedquery", Guid.NewGuid())
             {
+                RowVersion = "418",
                 ["layoutxml"] = layout, ["fetchxml"] = Fetch, ["ismanaged"] = false,
                 ["returnedtypecode"] = "account", ["querytype"] = 0, ["description"] = "retained-description"
             };
             State["savedqueryid"] = State.Id;
             var client = new Mock<IPooledClient>(MockBehavior.Strict);
             client.Setup(c => c.DisposeAsync()).Returns(ValueTask.CompletedTask);
+        client.Setup(c => c.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.ColumnSet.Columns.Contains("versionnumber")), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection());
             client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
                 .Callback<OrganizationRequest, CancellationToken>((request, _) => Requests.Add(request))
                 .ReturnsAsync((OrganizationRequest request, CancellationToken _) => request is RetrieveUnpublishedMultipleRequest
@@ -174,12 +179,13 @@ public sealed class ViewReorderSafetyTests
                         Results = new ParameterCollection { ["EntityCollection"] = new EntityCollection([State]) }
                     }
                     : new OrganizationResponse());
-            client.Setup(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
-                .Callback<Entity, CancellationToken>((update, _) =>
+            client.Setup(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()))
+                .Callback<OrganizationRequest, CancellationToken>((request, _) =>
                 {
+                    var update = ((UpdateRequest)request).Target;
                     Writes.Add(update);
                     foreach (var field in update.Attributes) State[field.Key] = field.Value;
-                }).Returns(Task.CompletedTask);
+                }).ReturnsAsync(new UpdateResponse());
             var pool = new Mock<IDataverseConnectionPool>();
             pool.Setup(p => p.GetClientAsync(null, null, It.IsAny<CancellationToken>())).ReturnsAsync(client.Object);
             var metadata = new Mock<ICachedMetadataProvider>();

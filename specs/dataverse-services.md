@@ -188,7 +188,7 @@ Queries system users with filtering and role lookups.
 |--------|---------|
 | `ListAsync(filter?, includeDisabled, top)` | List users with multi-field search |
 | `GetByIdAsync(userId)` | Get user by ID |
-| `GetByDomainNameAsync(domainName)` | Get user by domain name |
+| `GetByDomainNameAsync(domainName)` | Get user by domain name; refuses a name that matches more than one user |
 | `GetUserRolesAsync(userId)` | Get roles assigned to user |
 
 **Filter searches:** FullName, DomainName, InternalEmailAddress (OR logic with LIKE)
@@ -203,7 +203,9 @@ Manages security roles and user-role assignments.
 |--------|---------|
 | `ListAsync(filter?)` | List root security roles |
 | `GetByIdAsync(roleId)` | Get role by ID |
-| `GetByNameAsync(name)` | Get role by name |
+| `ResolveAsync(role, businessUnit?)` | Resolve a role id, or a name that matches exactly one root role (or one role of the business unit) |
+| `ResolveForAssignAsync(role, user, businessUnit?)` | Resolve a role id, or a name that matches exactly one role of the given business unit; else of the user's business unit when record ownership across business units is off (read from `orgdborgsettings`), refused when another business unit holds a different role of that name (not a copy of the same root role), or of any business unit when it is on |
+| `ResolveForRemoveAsync(role, user, businessUnit?)` | Resolve a role id, or a name that matches exactly one role the user holds |
 | `GetRoleUsersAsync(roleId)` | List users with role |
 | `AssignRoleAsync(userId, roleId)` | Assign role to user |
 | `RemoveRoleAsync(userId, roleId)` | Remove role from user |

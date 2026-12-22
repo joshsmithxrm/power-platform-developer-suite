@@ -1,95 +1,60 @@
 # Power Platform Developer Suite
 
+![PPDS. One Power Platform toolkit for you and your AI agent.](website/static/img/ppds-banner.png)
+
+**Power Platform Developer Suite (PPDS)** gives developers and AI agents tools to query Microsoft Dataverse, investigate plug-in failures, and move data between environments. Explore a problem in VS Code, repeat the work from a terminal, or embed it in a C# application.
+
+[Install PPDS for VS Code](https://marketplace.visualstudio.com/items?itemName=JoshSmithXRM.power-platform-developer-suite) · [Read the docs](https://joshsmithxrm.github.io/ppds-docs/) · [Set up an AI agent](https://joshsmithxrm.github.io/ppds-docs/docs/getting-started/ai-agent-skills)
+
 [![Build](https://github.com/joshsmithxrm/power-platform-developer-suite/actions/workflows/build.yml/badge.svg)](https://github.com/joshsmithxrm/power-platform-developer-suite/actions/workflows/build.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![.NET](https://img.shields.io/badge/.NET-8.0%2B-512BD4)](https://dotnet.microsoft.com/)
-[![Docs](https://img.shields.io/badge/docs-ppds--docs-blue)](https://joshsmithxrm.github.io/ppds-docs/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-486337)](LICENSE)
 
-Developer platform for Microsoft Power Platform and Dataverse. PPDS ships a CLI, TUI, [VS Code extension](https://marketplace.visualstudio.com/items?itemName=JoshSmithXRM.power-platform-developer-suite), MCP server, and NuGet libraries — each surface independently consumable, all developed in parallel. Install only what you need.
+> [!NOTE]
+> **This branch is PPDS 2.0, which is not released yet.** The Marketplace and NuGet have PPDS 1.x. For the source and guides that match them, use the [Extension-v1.6.2](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/Extension-v1.6.2) or [Cli-v1.4.2](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/Cli-v1.4.2) tag.
 
-## v1.0 Highlights
+> [!WARNING]
+> **Data-correctness notice: SQL in PPDS 1.x.** SQL run through PPDS can return rows the statement did not ask for, and an UPDATE or DELETE can change rows the WHERE clause did not select. This affects PPDS CLI 1.4.2 and earlier, the VS Code extension 1.6.2 and earlier, the MCP server 1.2.2 and earlier, and PPDS.Query 1.0.2 and earlier. There is no fixed 1.x version. Do not run SQL INSERT, UPDATE, DELETE or MERGE with these versions. [Read the full notice](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1678#issuecomment-7927497135).
 
-- SQL query engine with an SSMS-like experience, TDS endpoint routing, and DML support
-- VS Code extension with profile/environment management, solutions browser, and `.ppdsnb` notebooks
-- Interactive TUI with menu-driven workflows for exploration and one-off tasks
-- MCP server exposing 20+ Dataverse tools to AI assistants
-- Declarative plugin registration via attributes — no Plugin Registration Tool required
-- Fast bulk data operations over pooled Dataverse connections
+## Choose your starting point
 
-See [docs/whats-new-v1.md](docs/whats-new-v1.md) for the full v1.0 feature inventory.
+| I want to… | Start with |
+| --- | --- |
+| Query records or inspect a failing plug-in in my editor | [PPDS for VS Code](https://marketplace.visualstudio.com/items?itemName=JoshSmithXRM.power-platform-developer-suite) for notebooks, traces, and registration |
+| Repeat an operation from a terminal or pipeline | [PPDS CLI](https://joshsmithxrm.github.io/ppds-docs/docs/reference/cli), the `ppds` command |
+| Give my agent tools to inspect an environment | [PPDS MCP](https://joshsmithxrm.github.io/ppds-docs/docs/reference/mcp), the Model Context Protocol server (`ppds-mcp-server`) |
+| Teach my agent how to use the CLI or MCP | [PPDS Skills](https://joshsmithxrm.github.io/ppds-docs/docs/getting-started/ai-agent-skills), installable workflow instructions |
+| Use pooled connections, bulk operations, or migration in C# | [PPDS .NET SDK](https://joshsmithxrm.github.io/ppds-docs/docs/reference/libraries), available as NuGet libraries |
 
-## Quick Start
+## Quick start
 
-```bash
-# Install the CLI tool
-dotnet tool install -g PPDS.Cli
+To try PPDS in a terminal, install the CLI and sign in to an environment where you can read accounts. Replace the example URL in both commands with your own Dataverse URL.
 
-# Launch interactive TUI
-ppds
-
-# Or run commands directly
-ppds auth create --name dev
-ppds env select --environment "My Environment"
-ppds data export --schema schema.xml --output data.zip
+```sh
+dotnet tool install --global PPDS.Cli
+ppds auth create --environment https://yourorg.crm.dynamics.com
+ppds query sql "SELECT TOP 1 name, accountid FROM account" --environment https://yourorg.crm.dynamics.com
 ```
 
-## Platform Overview
+A successful read returns up to one account visible to your identity. In VS Code you can run the same SQL in a PPDS notebook using the bundled daemon. [Authentication guide](https://joshsmithxrm.github.io/ppds-docs/docs/guides/authentication) · [CLI installation and runtime support](docs/RELEASE.md#distributed-native-runtime)
 
-| Component | Type | Install | Requirement |
-|-----------|------|---------|-------------|
-| **ppds** | CLI + TUI | `dotnet tool install -g PPDS.Cli` | .NET 8.0+ (Windows / macOS / Linux) |
-| **VS Code Extension** | IDE Extension | [Marketplace](https://marketplace.visualstudio.com/items?itemName=JoshSmithXRM.power-platform-developer-suite) | VS Code 1.116+ |
-| **ppds-mcp-server** | MCP Server | `dotnet tool install -g PPDS.Mcp` | .NET 8.0+ |
+## NuGet libraries
 
-Native CLI downloads and the CLI bundled in platform-specific VSIX packages use
-self-contained .NET 10; they need no separately installed .NET runtime. NuGet
-libraries and CLI/MCP tool packages retain their net8.0/net9.0/net10.0 assets.
-.NET 8/9 runtime servicing ends November 10, 2026; use a supported runtime for
-framework-dependent tools. See [distribution support](docs/RELEASE.md#distributed-native-runtime).
+| Package | Use it for |
+| --- | --- |
+| [PPDS.Dataverse](https://www.nuget.org/packages/PPDS.Dataverse/) | Connection pooling and bulk operations |
+| [PPDS.Migration](https://www.nuget.org/packages/PPDS.Migration/) | Schema-driven data migration |
+| [PPDS.Auth](https://www.nuget.org/packages/PPDS.Auth/) | Authentication profiles and credential management |
+| [PPDS.Plugins](https://www.nuget.org/packages/PPDS.Plugins/) | Declarative plug-in registration attributes |
+| [PPDS.Query](https://www.nuget.org/packages/PPDS.Query/) | Dataverse query APIs |
 
-### NuGet Libraries
+## Related projects
 
-| Package | NuGet | Description |
-|---------|-------|-------------|
-| **PPDS.Plugins** | [![NuGet](https://img.shields.io/nuget/v/PPDS.Plugins.svg)](https://www.nuget.org/packages/PPDS.Plugins/) | Declarative plugin registration attributes (net462) |
-| **PPDS.Dataverse** | [![NuGet](https://img.shields.io/nuget/v/PPDS.Dataverse.svg)](https://www.nuget.org/packages/PPDS.Dataverse/) | High-performance connection pooling and bulk operations |
-| **PPDS.Migration** | [![NuGet](https://img.shields.io/nuget/v/PPDS.Migration.svg)](https://www.nuget.org/packages/PPDS.Migration/) | High-performance data migration engine |
-| **PPDS.Auth** | [![NuGet](https://img.shields.io/nuget/v/PPDS.Auth.svg)](https://www.nuget.org/packages/PPDS.Auth/) | Authentication profiles and credential management |
-| **PPDS.Query** | [![NuGet](https://img.shields.io/nuget/v/PPDS.Query.svg)](https://www.nuget.org/packages/PPDS.Query/) | SQL query engine with FetchXML transpilation and ADO.NET provider |
-| **PPDS.Cli** | [![NuGet](https://img.shields.io/nuget/v/PPDS.Cli.svg)](https://www.nuget.org/packages/PPDS.Cli/) | CLI tool with TUI (.NET tool) |
-| **PPDS.Mcp** | [![NuGet](https://img.shields.io/nuget/v/PPDS.Mcp.svg)](https://www.nuget.org/packages/PPDS.Mcp/) | MCP server for AI assistants (.NET tool) |
-
-All libraries except PPDS.Plugins target net8.0, net9.0, and net10.0. Per-package documentation lives in each package's README.
-
-## CLI Commands
-
-| Command | Purpose |
-|---------|---------|
-| `ppds auth` | Authentication profiles (create, list, select, delete, update, who) |
-| `ppds env` | Environment discovery and selection (list, select, who) |
-| `ppds data` | Data operations (export, import, copy, schema, users, load, truncate) |
-| `ppds plugins` | Plugin registration (extract, deploy, diff, list, clean) |
-| `ppds metadata` | Schema browsing and authoring (entities, attributes, relationships, keys, optionsets) |
-| `ppds query` | Execute queries (fetch, sql, explain, history) |
-| `ppds serve` | Run RPC daemon for VS Code extension |
-
-## Related Projects
-
-| Project | Description |
-|---------|-------------|
-| [ppds-docs](https://joshsmithxrm.github.io/ppds-docs/) | Documentation site ([source](https://github.com/joshsmithxrm/ppds-docs)) |
-| [ppds-tools](https://github.com/joshsmithxrm/ppds-tools) | PowerShell deployment module |
-| [ppds-alm](https://github.com/joshsmithxrm/ppds-alm) | CI/CD pipeline templates |
-| [ppds-demo](https://github.com/joshsmithxrm/ppds-demo) | Reference implementation |
-| [ppds-skills](https://github.com/joshsmithxrm/ppds-skills) | Agent skills for driving the PPDS CLI and MCP server |
+[CI/CD templates](https://github.com/joshsmithxrm/ppds-alm) · [Reference implementation](https://github.com/joshsmithxrm/ppds-demo) · [Move from PPDS.Tools to the CLI](website/docs/guides/migrate-from-ppds-tools.md) · [Release history](docs/whats-new-v1.md)
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, build instructions, and guidelines.
-Versioning and deprecation rules are in [docs/VERSIONING.md](docs/VERSIONING.md).
+Start with the [contributor guide](CONTRIBUTING.md). Website and skill changes live alongside the product code. See [website authoring](website/README.md), [PPDS Skills source](skills/README.md), [brand assets and product language](docs/BRAND.md), [distribution boundaries](docs/CROSS-REPO.md), and [versioning](docs/VERSIONING.md).
 
 ## License
 
-PPDS is distributed under the MIT License — see [LICENSE](LICENSE) for the full text.
-
-Third-party components and vendored source (including a subset of `microsoft/git-credential-manager` for credential storage) are attributed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+PPDS uses the [MIT license](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for component licenses and attribution.

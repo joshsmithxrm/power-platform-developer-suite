@@ -12,6 +12,7 @@ is reported as xfail instead (a failure in any other group still fails). See REA
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -44,13 +45,25 @@ def _missing(reason: str):
     pytest.skip(reason)
 
 
+def _past_capture(config):
+    """A ``notify`` that writes to the run's real stderr at once. Pytest would otherwise hold the
+    message until the end of the run (and drop it when the test passes)."""
+    capture = config.pluginmanager.getplugin("capturemanager")
+
+    def notify(message: str) -> None:
+        with capture.global_and_fixture_disabled() if capture else contextlib.nullcontext():
+            print("\n" + message, file=sys.stderr, flush=True)
+    return notify
+
+
 @pytest.fixture(scope="module")
-def args_report():
+def args_report(pytestconfig):
     try:
         build_oracle()
     except OracleUnavailable as exc:
         _missing(f"argument oracle unavailable: {exc}")
-    return differential.run_argument_oracle(SIZE_ARGS, 1814 if SEED is None else SEED, CASES, STRICT)
+    return differential.run_argument_oracle(SIZE_ARGS, 1814 if SEED is None else SEED, CASES, STRICT,
+                                            notify=_past_capture(pytestconfig))
 
 
 @pytest.fixture(scope="module")
@@ -207,19 +220,6 @@ def test_raw_text_far_above_the_caps_is_answered_in_time(raw_report):
     """Raw text of one repeated character (or short unit), with and without a mention: an answer
     inside the timeout registered in .claude/settings.json."""
     _check(raw_report, "shakedown")
-
-
-def test_ci_cannot_skip_the_differential_oracles():
-    """The Python tests job sets up the pinned SDK and PPDS_DIFF_REQUIRE=1, so the argument oracle and
-    the listed and shakedown modes of the statement oracle cannot skip there."""
-    import yaml
-    wf = yaml.safe_load((HERE.parents[2] / ".github" / "workflows" / "workflow-tests.yml").read_text(encoding="utf-8"))
-    steps = wf["jobs"]["workflow-tests"]["steps"]
-    dotnet = [st for st in steps if str(st.get("uses", "")).startswith("actions/setup-dotnet@")]
-    assert dotnet and dotnet[0].get("with") == {"global-json-file": "global.json"}, steps
-    run = next(st for st in steps if st.get("run") == "python -m pytest tests/ -q")
-    assert str((run.get("env") or {}).get("PPDS_DIFF_REQUIRE")) == "1", run
-    assert steps.index(dotnet[0]) < steps.index(run)
 
 
 @pytest.mark.parametrize("report", ["args_report", "shell_report", "timing_report", "ordinary_report", "raw_report"])

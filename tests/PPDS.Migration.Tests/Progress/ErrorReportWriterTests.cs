@@ -242,7 +242,7 @@ public class ErrorReportWriterTests : IDisposable
     #endregion
 
     [Fact]
-    public async Task WriteAsync_WithMissingParentError_ClassifiesPattern()
+    public async Task WriteAsync_BareMissingReference_DoesNotInferParent()
     {
         var filePath = Path.Combine(_tempDir, "report.json");
         var result = new ImportResult
@@ -261,7 +261,7 @@ public class ErrorReportWriterTests : IDisposable
         await ErrorReportWriter.WriteAsync(filePath, result, null, null);
 
         var json = await File.ReadAllTextAsync(filePath);
-        json.Should().Contain("MISSING_PARENT");
+        json.Should().Contain("MISSING_REFERENCE").And.NotContain("MISSING_PARENT");
     }
 
     #region Helper Methods

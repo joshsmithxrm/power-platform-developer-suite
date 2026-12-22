@@ -17,16 +17,13 @@ MANIFEST = REPO_ROOT / "scripts" / "ci" / "release_labels.json"
 WORKFLOWS = [
     REPO_ROOT / ".github" / "workflows" / "post-merge-release-check.yml",
     REPO_ROOT / ".github" / "workflows" / "milestone-release-check.yml",
-    REPO_ROOT / ".github" / "workflows" / "release-cadence-check.yml",
 ]
 
 
-def test_manifest_defines_exactly_four_workflow_owned_release_labels() -> None:
+def test_manifest_defines_exactly_two_workflow_owned_release_labels() -> None:
     labels = srl.load_manifest(MANIFEST)
     assert {label.name for label in labels} == {
-        "release:patch",
         "release:minor",
-        "release:cadence-check",
         "release:extension-corelease",
     }
     assert all(label.description for label in labels)
@@ -58,11 +55,11 @@ def test_sync_failure_names_exact_label_and_cli_error() -> None:
             stderr="HTTP 403: Resource not accessible by integration",
         )
 
-    label = srl.ReleaseLabel("release:patch", "0E8A16", "Patch release")
+    label = srl.ReleaseLabel("release:minor", "5319E7", "Minor release")
     with pytest.raises(srl.LabelSyncError) as error:
         srl.sync_labels("owner/repo", [label], runner=runner)
 
-    assert "release:patch" in str(error.value)
+    assert "release:minor" in str(error.value)
     assert "owner/repo" in str(error.value)
     assert "HTTP 403" in str(error.value)
 

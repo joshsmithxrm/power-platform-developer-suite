@@ -50,6 +50,108 @@ public class CmtDataReaderTests
         await act.Should().ThrowAsync<FileNotFoundException>();
     }
 
+    [Fact]
+    public async Task ReadAsync_RoundTripPreservesExplicitEmptyTableAlongsidePopulatedAndAbsentTables()
+    {
+        var id = Guid.NewGuid();
+        var data = new MigrationData
+        {
+            Schema = new MigrationSchema
+            {
+                Entities = new[]
+                {
+                    new EntitySchema { LogicalName = "account", PrimaryIdField = "accountid" },
+                    new EntitySchema { LogicalName = "contact", PrimaryIdField = "contactid" },
+                    new EntitySchema { LogicalName = "lead", PrimaryIdField = "leadid" }
+                }
+            },
+            EntityData = new Dictionary<string, IReadOnlyList<Entity>>
+            {
+                ["account"] = new[] { new Entity("account", id) },
+                ["contact"] = Array.Empty<Entity>()
+            }
+        };
+        using var archive = new MemoryStream();
+        await new CmtDataWriter().WriteAsync(data, archive);
+        archive.Position = 0;
+
+        var result = await new CmtDataReader(new CmtSchemaReader()).ReadAsync(archive);
+
+        result.Schema.Entities.Should().HaveCount(3);
+        result.EntityData["account"].Should().ContainSingle().Which.Id.Should().Be(id);
+        result.EntityData["CONTACT"].Should().BeEmpty();
+        result.EntityData.Should().NotContainKey("lead");
+        result.TotalRecordCount.Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData("", false)]
+    [InlineData("<m2mrelationships/>", false)]
+    [InlineData("<records/>", true)]
+    [InlineData("<records>  <!-- no rows -->  </records>", true)]
+    public async Task ReadAsync_OnlyExplicitRecordsProveEmptyTable(string contents, bool present)
+    {
+        using var archive = CreateTestArchive(
+            "<entities><entity name='contact'/></entities>",
+            $"<entities><entity name='contact'>{contents}</entity></entities>");
+
+        var result = await new CmtDataReader(new CmtSchemaReader()).ReadAsync(archive);
+
+        result.EntityData.ContainsKey("contact").Should().Be(present);
+        result.TotalRecordCount.Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData("<records><record/></records>", 1)]
+    [InlineData("<records><record id='bad-id'/></records>", 1)]
+    [InlineData("<records><record id='00000000-0000-0000-0000-000000000000'/></records>", 1)]
+    [InlineData("<records><record id='11111111-1111-1111-1111-111111111111'/><record id='bad-id'/></records>", 2)]
+    [InlineData("<records><record id='bad-id'/><record id='11111111-1111-1111-1111-111111111111'/></records>", 1)]
+    public async Task ReadAsync_RejectsARecordWithoutAUsableId(string contents, int position)
+    {
+        using var archive = CreateTestArchive(
+            "<entities><entity name='account'/><entity name='contact'/></entities>",
+            "<entities><entity name='account'><records><record id='22222222-2222-2222-2222-222222222222'/></records></entity>" +
+            $"<entity name='contact'>{contents}</entity></entities>");
+
+        var failure = await Assert.ThrowsAsync<ArchiveValueFormatException>(() =>
+            new CmtDataReader(new CmtSchemaReader()).ReadAsync(archive));
+
+        failure.Message.Should().Contain("contact").And.Contain("data.xml").And.Contain($"record {position},");
+        failure.Message.Should().NotContain("bad-id");
+    }
+
+    [Theory]
+    [InlineData("<records><row/></records>")]
+    [InlineData("<records>unexpected</records>")]
+    [InlineData("<records/><record id='11111111-1111-1111-1111-111111111111'/>")]
+    public async Task ReadAsync_RejectsMalformedRecordsInsteadOfReturningEmptyOrPartialData(string contents)
+    {
+        using var archive = CreateTestArchive(
+            "<entities><entity name='account'/><entity name='contact'/></entities>",
+            "<entities><entity name='account'><records><record id='22222222-2222-2222-2222-222222222222'/></records></entity>" +
+            $"<entity name='contact'>{contents}</entity></entities>");
+
+        var failure = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            new CmtDataReader(new CmtSchemaReader()).ReadAsync(archive));
+
+        failure.Message.Should().Contain("contact").And.Contain("data.xml").And.Contain("Re-export");
+    }
+
+    [Fact]
+    public async Task ReadAsync_RejectsDuplicateDataInsteadOfOverwritingPopulatedTableWithEmptyTable()
+    {
+        using var archive = CreateTestArchive(
+            "<entities><entity name='account'/></entities>",
+            "<entities><entity name='account'><records><record id='22222222-2222-2222-2222-222222222222'/></records></entity>" +
+            "<entity name='ACCOUNT'><records/></entity></entities>");
+
+        var failure = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            new CmtDataReader(new CmtSchemaReader()).ReadAsync(archive));
+
+        failure.Message.Should().Contain("Duplicate").And.Contain("ACCOUNT");
+    }
+
     [Theory]
     [InlineData("int", "42")]
     [InlineData("integer", "42")]

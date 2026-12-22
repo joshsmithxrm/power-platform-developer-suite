@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Plugins.Registration;
 using PPDS.Cli.Services;
@@ -16,35 +17,35 @@ public static class UpdateCommand
 {
     public static Command Create()
     {
-        var nameOrIdArgument = new Argument<string>("name-or-id")
+        var nameOrIdArgument = RecordIdValues.IdOrName(new Argument<string>("name-or-id")
         {
             Description = "Data provider name or GUID"
-        };
+        });
 
-        var retrieveOption = new Option<string?>("--retrieve")
+        var retrieveOption = RecordIdValues.IdOrName(new Option<string?>("--retrieve")
         {
             Description = "Plugin type name for Retrieve operations"
-        };
+        });
 
-        var retrieveMultipleOption = new Option<string?>("--retrieve-multiple")
+        var retrieveMultipleOption = RecordIdValues.IdOrName(new Option<string?>("--retrieve-multiple")
         {
             Description = "Plugin type name for RetrieveMultiple operations"
-        };
+        });
 
-        var createOption = new Option<string?>("--create")
+        var createOption = RecordIdValues.IdOrName(new Option<string?>("--create")
         {
             Description = "Plugin type name for Create operations"
-        };
+        });
 
-        var updateOption = new Option<string?>("--update")
+        var updateOption = RecordIdValues.IdOrName(new Option<string?>("--update")
         {
             Description = "Plugin type name for Update operations"
-        };
+        });
 
-        var deleteOption = new Option<string?>("--delete")
+        var deleteOption = RecordIdValues.IdOrName(new Option<string?>("--delete")
         {
             Description = "Plugin type name for Delete operations"
-        };
+        });
 
         var command = new Command("update", "Update plugin bindings on an existing data provider")
         {
@@ -80,7 +81,7 @@ public static class UpdateCommand
         return command;
     }
 
-    private static async Task<int> ExecuteAsync(
+    internal static async Task<int> ExecuteAsync(
         string nameOrId,
         string? retrieveTypeName,
         string? retrieveMultipleTypeName,
@@ -90,9 +91,11 @@ public static class UpdateCommand
         string? profile,
         string? environment,
         GlobalOptionValues globalOptions,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<CancellationToken, Task<ServiceProvider>>? serviceProviderFactory = null,
+        IOutputWriter? outputWriter = null)
     {
-        var writer = ServiceFactory.CreateOutputWriter(globalOptions);
+        var writer = outputWriter ?? ServiceFactory.CreateOutputWriter(globalOptions);
 
         // Check that at least one change was specified
         if (retrieveTypeName == null && retrieveMultipleTypeName == null && createTypeName == null
@@ -107,7 +110,9 @@ public static class UpdateCommand
 
         try
         {
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
+            await using var serviceProvider = serviceProviderFactory is not null
+                ? await serviceProviderFactory(cancellationToken)
+                : await ProfileServiceFactory.CreateFromProfilesAsync(
                 profile,
                 environment,
                 globalOptions.Verbose,

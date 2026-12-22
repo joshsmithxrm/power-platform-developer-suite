@@ -44,7 +44,7 @@ public sealed partial class FormService
             var classId = ClassIdResolver.ResolveForField(attribute.AttributeType);
             var present = FormXmlEditor.ContainsField(section, attribute.LogicalName);
             var controlId = present ? null : FormXmlEditor.AddFieldControl(doc, request.SectionId.ToString(), attribute.LogicalName,
-                classId, attribute.DisplayName, attributes.Select(a => a.LogicalName));
+                classId, attribute.DisplayName, await _language.GetBaseLanguageAsync(ct), attributes.Select(a => a.LogicalName));
             FormXmlValidator.Validate(doc);
             var associate = await NeedsSolutionAssociationAsync(request.FormId, request.SolutionUniqueName, ct).ConfigureAwait(false);
             var result = NewResult(request.EntityLogicalName, request.FormId) with
@@ -61,17 +61,17 @@ public sealed partial class FormService
                 return result;
             }
 
+            var optimistic = !present && await SupportsOptimisticConcurrencyAsync(ct).ConfigureAwait(false);
             // Re-read immediately before submission; this also detects a cooperating writer's change.
+            var version = present ? null : await ReadFormVersionAsync(request.FormId, ct);
             var current = await FetchFormEntityAsync(request.EntityLogicalName, request.FormId.ToString(), true, ct,
                 requireCustomizable: true).ConfigureAwait(false);
             RequireExpectedHash(RequireFormXml(current), request.ExpectedDraftHash);
             var expected = doc.ToString(SaveOptions.DisableFormatting);
             if (!present)
             {
-                var optimistic = await SupportsOptimisticConcurrencyAsync(ct).ConfigureAwait(false)
-                    && !string.IsNullOrWhiteSpace(current.RowVersion);
-                result.ConcurrencyMode = optimistic ? "row-version" : "preflight-only";
-                if (optimistic) result.Warnings = [];
+                var rowVersion = CheckedFormWriteVersion(form.RowVersion, current.RowVersion, version);
+                result.ConcurrencyMode = optimistic ? "draft-preflight-and-publish-row-version" : "preflight-only";
                 reporter?.ReportPhase("Writing", "Saving unpublished form XML");
                 try
                 {
@@ -79,10 +79,7 @@ public sealed partial class FormService
                     await using var client = await _pool.GetClientAsync(cancellationToken: ct).ConfigureAwait(false);
                     var update = new Entity("systemform", request.FormId) { ["formxml"] = expected };
                     if (optimistic)
-                    {
-                        update.RowVersion = current.RowVersion;
-                        await client.ExecuteAsync(new UpdateRequest { Target = update, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches }, ct).ConfigureAwait(false);
-                    }
+                        await ConditionalUpdate.SendAsync(client, update, rowVersion, "form", FormErrorCodes.StaleDraft, ct).ConfigureAwait(false);
                     else await client.UpdateAsync(update, ct).ConfigureAwait(false);
                     result.DraftWrite = new("succeeded");
                 }
@@ -191,7 +188,8 @@ public sealed partial class FormService
         catch (PpdsException) { throw; }
         catch (Exception ex)
         {
-            throw new PpdsException("Forms.PublicationFailed", "Could not prepare table publication.", ex);
+            throw new PpdsException(FormErrorCodes.PublicationPreparationFailed,
+                "Could not prepare table publication; nothing was written or published.", ex);
         }
     }
 
@@ -220,7 +218,7 @@ public sealed partial class FormService
     private static void RequireExpectedHash(string xml, string expected)
     {
         if (!string.Equals(ComputeDraftHash(xml), expected, StringComparison.OrdinalIgnoreCase))
-            throw new PpdsException("Forms.StaleDraft", "The unpublished form changed. Inspect the current draft before retrying.");
+            throw new PpdsException(FormErrorCodes.StaleDraft, "The unpublished form changed. Nothing was written. Inspect the current draft before retrying.");
     }
 
     private static void VerifyEquivalentForm(string expected, string observed)

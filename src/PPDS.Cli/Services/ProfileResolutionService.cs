@@ -1,5 +1,4 @@
 using PPDS.Auth.Profiles;
-using PPDS.Cli.Tui.Infrastructure;
 
 namespace PPDS.Cli.Services;
 
@@ -21,13 +20,13 @@ public sealed class ProfileResolutionService
             {
                 if (string.Equals(config.Label, "dbo", StringComparison.OrdinalIgnoreCase))
                 {
-                    TuiDebugLog.Log($"Warning: Environment label '{config.Label}' is reserved (SQL schema convention) — skipping");
+                    System.Diagnostics.Debug.WriteLine($"Warning: Environment label '{config.Label}' is reserved (SQL schema convention) — skipping");
                     continue;
                 }
 
                 if (_labelIndex.ContainsKey(config.Label))
                 {
-                    TuiDebugLog.Log($"Warning: Duplicate environment label '{config.Label}' — keeping first occurrence");
+                    System.Diagnostics.Debug.WriteLine($"Warning: Duplicate environment label '{config.Label}' — keeping first occurrence");
                     continue;
                 }
 

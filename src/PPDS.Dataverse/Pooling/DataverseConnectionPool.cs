@@ -1,3 +1,4 @@
+using PPDS.Internal;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -175,10 +176,16 @@ namespace PPDS.Dataverse.Pooling
         }
 
         /// <summary>
-        /// Initializes a new connection pool from DataverseOptions configuration.
-        /// This constructor maintains backward compatibility with existing DI registration.
+        /// Initializes a new connection pool from <see cref="DataverseOptions"/> configuration.
+        /// This is the constructor that <c>AddDataverseConnectionPool</c> registers: one
+        /// <see cref="ConnectionStringSource"/> is created for each entry in
+        /// <see cref="DataverseOptions.Connections"/>, and <see cref="DataverseOptions.Pool"/>
+        /// supplies the pool options. To build a pool from other connection sources, use the
+        /// <see cref="IConnectionSource"/>-based constructor.
         /// </summary>
-        [Obsolete("Use the IConnectionSource-based constructor for new code.")]
+        /// <param name="options">Dataverse options holding the connections and pool options.</param>
+        /// <param name="throttleTracker">Throttle tracking service.</param>
+        /// <param name="logger">Logger instance.</param>
         public DataverseConnectionPool(
             IOptions<DataverseOptions> options,
             IThrottleTracker throttleTracker,
@@ -294,7 +301,7 @@ namespace PPDS.Dataverse.Pooling
                     {
                         return await GetClientFromSourceAsync(source.Name, null, cancellationToken);
                     }
-                    catch (Exception ex)
+                    catch (Exception ex) when (!InteractiveSignInGuard.IsFinalSignInFailure(ex))
                     {
                         _logger.LogDebug(ex, "Failed to get client from {Source}, trying next", source.Name);
                         // Continue to next source
@@ -667,6 +674,10 @@ namespace PPDS.Dataverse.Pooling
 
                         break; // Success
                     }
+                    catch (Exception ex) when (InteractiveSignInGuard.IsFinalSignInFailure(ex))
+                    {
+                        throw;
+                    }
                     catch (Exception ex) when (attempt < maxAttempts && ex is not OperationCanceledException)
                     {
                         // Don't retry on user cancellation (OperationCanceledException) - let it propagate
@@ -1005,7 +1016,7 @@ namespace PPDS.Dataverse.Pooling
                     // User cancellation - propagate to stop pool initialization
                     throw;
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (!InteractiveSignInGuard.IsFinalSignInFailure(ex))
                 {
                     var (reason, message) = ClassifyFailure(ex);
 
@@ -1096,7 +1107,7 @@ namespace PPDS.Dataverse.Pooling
                         // User cancellation - propagate to stop warming
                         throw;
                     }
-                    catch (Exception ex)
+                    catch (Exception ex) when (!InteractiveSignInGuard.IsFinalSignInFailure(ex))
                     {
                         _logger.LogWarning(ex, "Failed to warm up connection for {ConnectionName}", source.Name);
                     }

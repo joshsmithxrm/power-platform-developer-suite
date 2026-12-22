@@ -1,13 +1,13 @@
 {
   "name": "power-platform-developer-suite",
   "displayName": "Power Platform Developer Suite",
-  "description": "Power Platform and Dataverse developer suite for VS Code — SQL/FetchXML notebooks, plugin registration, metadata browsing, bundled ppds CLI, and an MCP server for AI agents.",
+  "description": "Query Dataverse and inspect Power Platform plug-in traces in VS Code. Includes the PPDS CLI daemon and works with PPDS MCP for AI agents.",
   "version": "1.8.0",
   "publisher": "JoshSmithXRM",
   "preview": false,
   "qna": false,
   "galleryBanner": {
-    "color": "#25c2a0",
+    "color": "#171922",
     "theme": "dark"
   },
   "engines": {
@@ -152,12 +152,6 @@
         "icon": "$(notebook)"
       },
       {
-        "command": "ppds.openNotebooks",
-        "title": "Open Notebooks",
-        "category": "PPDS",
-        "icon": "$(notebook)"
-      },
-      {
         "command": "ppds.openSolutions",
         "title": "Open Solutions",
         "category": "PPDS",
@@ -204,6 +198,11 @@
         "category": "PPDS",
         "title": "Set as Default",
         "icon": "$(star)"
+      },
+      {
+        "command": "ppds.switchProfileEnvironmentManual",
+        "category": "PPDS",
+        "title": "Set Default Environment by URL..."
       },
       {
         "command": "ppds.openDataExplorerForEnv",
@@ -323,6 +322,21 @@
         "category": "PPDS",
         "title": "Move Down",
         "icon": "$(arrow-down)"
+      },
+      {
+        "command": "ppds.pluginTreeRegisterStep",
+        "title": "Register Step...",
+        "category": "PPDS"
+      },
+      {
+        "command": "ppds.pluginTreeRegisterImage",
+        "title": "Register Image...",
+        "category": "PPDS"
+      },
+      {
+        "command": "ppds.pluginTreeUpdate",
+        "title": "Update...",
+        "category": "PPDS"
       },
       {
         "command": "ppds.pluginTreeEnableStep",
@@ -517,6 +531,21 @@
       ],
       "webview/context": [
         {
+          "command": "ppds.pluginTreeUpdate",
+          "when": "webviewSection == 'pluginTreeNode' && nodeType =~ /^(step|image|serviceEndpoint)$/",
+          "group": "0_edit@1"
+        },
+        {
+          "command": "ppds.pluginTreeRegisterStep",
+          "when": "webviewSection == 'pluginTreeNode' && nodeType =~ /^(type|serviceEndpoint)$/",
+          "group": "0_edit@2"
+        },
+        {
+          "command": "ppds.pluginTreeRegisterImage",
+          "when": "webviewSection == 'pluginTreeNode' && nodeType == 'step'",
+          "group": "0_edit@3"
+        },
+        {
           "command": "ppds.pluginTreeEnableStep",
           "when": "webviewSection == 'pluginTreeNode' && nodeType == 'step'",
           "group": "1_actions"
@@ -528,14 +557,42 @@
         },
         {
           "command": "ppds.pluginTreeUnregister",
-          "when": "webviewSection == 'pluginTreeNode'",
+          "when": "webviewSection == 'pluginTreeNode' && nodeType =~ /^(package|assembly|type|step|image|serviceEndpoint|customApi)$/",
           "group": "2_destructive"
         },
         {
           "command": "ppds.pluginTreeDownload",
-          "when": "webviewSection == 'pluginTreeNode' && nodeType =~ /assembly|package/",
+          "when": "webviewSection == 'pluginTreeNode' && nodeType =~ /^(assembly|package)$/",
           "group": "3_export"
         }
+      ],
+      "commandPalette": [
+        { "command": "ppds.selectProfile", "when": "false" },
+        { "command": "ppds.deleteProfile", "when": "false" },
+        { "command": "ppds.renameProfile", "when": "false" },
+        { "command": "ppds.invalidateProfile", "when": "false" },
+        { "command": "ppds.moveProfileUp", "when": "false" },
+        { "command": "ppds.moveProfileDown", "when": "false" },
+        { "command": "ppds.setDefaultEnvironment", "when": "false" },
+        { "command": "ppds.testConnection", "when": "false" },
+        { "command": "ppds.copyEnvironmentUrl", "when": "false" },
+        { "command": "ppds.removeEnvironment", "when": "false" },
+        { "command": "ppds.openDataExplorerForEnv", "when": "false" },
+        { "command": "ppds.openSolutionsForEnv", "when": "false" },
+        { "command": "ppds.openImportJobsForEnv", "when": "false" },
+        { "command": "ppds.openPluginTracesForEnv", "when": "false" },
+        { "command": "ppds.openMetadataBrowserForEnv", "when": "false" },
+        { "command": "ppds.openConnectionReferencesForEnv", "when": "false" },
+        { "command": "ppds.openEnvironmentVariablesForEnv", "when": "false" },
+        { "command": "ppds.openWebResourcesForEnv", "when": "false" },
+        { "command": "ppds.openPluginsForEnv", "when": "false" },
+        { "command": "ppds.pluginTreeRegisterStep", "when": "false" },
+        { "command": "ppds.pluginTreeRegisterImage", "when": "false" },
+        { "command": "ppds.pluginTreeUpdate", "when": "false" },
+        { "command": "ppds.pluginTreeEnableStep", "when": "false" },
+        { "command": "ppds.pluginTreeDisableStep", "when": "false" },
+        { "command": "ppds.pluginTreeUnregister", "when": "false" },
+        { "command": "ppds.pluginTreeDownload", "when": "false" }
       ],
       "notebook/toolbar": [
         {
@@ -611,6 +668,12 @@
           "type": "boolean",
           "default": true,
           "description": "Automatically start the ppds serve daemon when the extension activates"
+        },
+        "ppds.daemon.allowPathFallback": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "description": "When the bundled ppds daemon is missing (and there is no development build), start a ppds found on PATH instead. Off by default. User settings only: a workspace cannot turn it on. The extension still refuses a daemon whose protocol version differs from its own; the log names the binary it started."
         }
       }
     },
@@ -632,7 +695,7 @@
     "compile": "node esbuild.js",
     "watch": "node esbuild.js --watch",
     "package": "node esbuild.js --production",
-    "lint": "eslint src",
+    "lint": "node ../../scripts/docs-gen/lint-extension-contributions.js --package-json package.json && eslint src",
     "lint:fix": "eslint src --fix",
     "lint:css": "stylelint \"src/panels/styles/**/*.css\"",
     "dead-code": "knip",
@@ -656,17 +719,17 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "typecheck:webview": "tsc --noEmit -p tsconfig.webview.json",
     "typecheck:e2e": "tsc --noEmit -p tsconfig.e2e.json",
-    "typecheck:all": "npm run typecheck && npm run typecheck:webview && npm run typecheck:e2e",
-    "prepare": "cd ../.. && git config core.hooksPath scripts/hooks"
+    "typecheck:test": "tsc --noEmit -p tsconfig.test.json",
+    "typecheck:all": "npm run typecheck && npm run typecheck:webview && npm run typecheck:e2e && npm run typecheck:test"
   },
   "overrides": {
     "dompurify": "$dompurify"
   },
   "dependencies": {
     "@vscode/webview-ui-toolkit": "^1.4.0",
-    "dompurify": "^3.4.17",
+    "dompurify": "^3.5.1",
     "monaco-editor": "0.55.1",
-    "vscode-jsonrpc": "^10.0.0"
+    "vscode-jsonrpc": "^10.0.2"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.0",
@@ -682,7 +745,7 @@
     "stylelint-config-standard": "^40.0.0",
     "typescript": ">=6.0.2 <6.1.0",
     "typescript-eslint": "^8.73.0",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   },
   "repository": {
     "type": "git",
@@ -691,7 +754,7 @@
   "bugs": {
     "url": "https://github.com/joshsmithxrm/power-platform-developer-suite/issues"
   },
-  "homepage": "https://github.com/joshsmithxrm/power-platform-developer-suite#readme",
+  "homepage": "https://joshsmithxrm.github.io/ppds-docs/",
   "license": "MIT",
   "icon": "images/icon.png"
 }

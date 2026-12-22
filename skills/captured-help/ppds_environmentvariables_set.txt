@@ -1,0 +1,20 @@
+Description:
+  Set an environment variable value
+
+Usage:
+  ppds environment-variables set <schemaName> <value> [options]
+
+Arguments:
+  <schemaName>  The schema name of the environment variable
+  <value>       The value to set
+
+Options:
+  -p, --profile <profile>            Authentication profile to use
+  -e, --environment <environment>    Target environment (name, URL, or ID)
+  -q, --quiet                        Show only warnings and errors
+  -v, --verbose                      Show detailed output including debug messages
+  --debug                            Show trace-level diagnostic output
+  --correlation-id <correlation-id>  Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>    Output format [default: Text]
+  -?, -h, --help                     Show help and usage information
+

@@ -44,8 +44,20 @@ namespace PPDS.Migration.Import
         public string PhaseName => "File Column Upload";
 
         /// <inheritdoc />
-        public async Task<PhaseResult> ProcessAsync(
+        public Task<PhaseResult> ProcessAsync(
             ImportContext context,
+            CancellationToken cancellationToken) =>
+            ProcessAsync(context, new List<MigrationError>(), cancellationToken);
+
+        // The importer needs the settled errors even if a reporting callback
+        // interrupts this phase before it can return its PhaseResult.
+        // An exception thrown by the progress observer or the error callback is recorded, by reference,
+        // in context.ObserverFailures (notifications go through the internal context.TrackedProgress;
+        // context.Progress stays the caller's reporter), so the importer can tell that origin apart
+        // without inspecting the exception's type or message.
+        internal async Task<PhaseResult> ProcessAsync(
+            ImportContext context,
+            List<MigrationError> errors,
             CancellationToken cancellationToken)
         {
             if (context.Data.FileData.Count == 0)
@@ -57,9 +69,8 @@ namespace PPDS.Migration.Import
             var stopwatch = Stopwatch.StartNew();
             var successCount = 0;
             var failureCount = 0;
-            var errors = new List<MigrationError>();
 
-            context.Progress?.Report(new ProgressEventArgs
+            context.TrackedProgress.Report(new ProgressEventArgs
             {
                 Phase = MigrationPhase.Importing,
                 Message = "Uploading file column data..."
@@ -72,7 +83,11 @@ namespace PPDS.Migration.Import
                     cancellationToken.ThrowIfCancellationRequested();
 
                     // Map source record ID to target record ID
-                    if (!context.IdMappings.TryGetNewId(entityName, fileData.RecordId, out var targetRecordId))
+                    if (context.WrittenRecords != null && !context.WrittenRecords.Contains(entityName, fileData.RecordId)
+                        && context.Data.EntityData.TryGetValue(entityName, out var rows)
+                        && rows.Any(row => row.Id == fileData.RecordId))
+                        continue;
+                    if (!context.TryGetWrittenId(entityName, fileData.RecordId, out var targetRecordId))
                     {
                         _logger?.LogWarning(
                             "No ID mapping found for file column upload: {Entity}/{RecordId}/{Field}",
@@ -88,7 +103,7 @@ namespace PPDS.Migration.Import
                                 RecordId = fileData.RecordId,
                                 Message = $"No ID mapping for file column '{fileData.FieldName}' upload — record may not have been imported"
                             });
-                            context.Options.ErrorCallback?.Invoke(errors[^1]);
+                            ReportError(context, errors[^1]);
                             continue;
                         }
 
@@ -128,7 +143,7 @@ namespace PPDS.Migration.Import
                             Message = $"File column '{fileData.FieldName}' upload failed: {ex.Message}"
                         };
                         errors.Add(error);
-                        context.Options.ErrorCallback?.Invoke(error);
+                        ReportError(context, error);
 
                         if (!context.Options.ContinueOnError)
                         {
@@ -145,7 +160,9 @@ namespace PPDS.Migration.Import
                 "File column upload complete: {Success} succeeded, {Failed} failed in {Duration}",
                 successCount, failureCount, stopwatch.Elapsed);
 
-            context.Progress?.Report(new ProgressEventArgs
+            // Every rejection is already in errors and was passed to the error callback. If the observer
+            // throws here, the importer recognizes the exception through context.ObserverFailures.
+            context.TrackedProgress.Report(new ProgressEventArgs
             {
                 Phase = MigrationPhase.Importing,
                 Message = $"File column upload: {successCount} succeeded, {failureCount} failed"
@@ -160,6 +177,19 @@ namespace PPDS.Migration.Import
                 Duration = stopwatch.Elapsed,
                 Errors = errors
             };
+        }
+
+        // The rejection is already in errors. A callback failure propagates unchanged; the importer
+        // recognizes it by reference, recovers the rejection and rethrows the same exception.
+        private static void ReportError(ImportContext context, MigrationError error)
+        {
+            if (context.Options.ErrorCallback is not { } callback)
+                return;
+
+            if (context.ObserverFailures is { } observers)
+                observers.Observe(() => callback(error), ObserverSource.ErrorCallback);
+            else
+                callback(error);
         }
     }
 }

@@ -3,7 +3,7 @@
 Tool-neutral reference for the release model and policy: tags, channels and
 package lineage, the closeout ledger, release scope analysis, CLI/Extension
 co-release reconciliation, publisher input checks, public artifact verification,
-signing and key custody, strong-name rotation, and the distributed native
+signing and credentials, the strong-name key, and the distributed native
 runtime. Automation may advise what should be released. The maintainer creates
 and pushes every tag and makes every publication; neither automation nor an agent
 session does ([VERSIONING.md](VERSIONING.md#9-decisions-in-documents), rule 9.2).
@@ -24,17 +24,17 @@ workflow; there is no single `v`-prefix-for-everything scheme.
 |---|---|---|---|
 | `Auth-v*`, `Dataverse-v*`, `Migration-v*`, `Query-v*`, `Mcp-v*`, `Plugins-v*` | That NuGet package, via MinVer | `publish-nuget.yml` | nuget.org package |
 | `Cli-v*` | PPDS.Cli, via MinVer | `publish-nuget.yml` and `release-cli.yml` | NuGet tool package; five native binaries (win-x64, win-arm64, osx-x64, osx-arm64, linux-x64) plus `checksums.sha256` on a workflow-owned GitHub release |
-| `Extension-v*` | Nothing; the version is in `src/PPDS.Extension/package.json` | `extension-publish.yml` (runs on tag push; manual dispatch for overrides) | VS Code Marketplace, four targets (win32-x64, linux-x64, darwin-x64, darwin-arm64) |
-| `v<X.Y.Z>` (unified) | Nothing | `docs-release.yml` | Regenerated reference docs PR in ppds-docs and an API-baseline rollover PR |
+| `Extension-v*` | Nothing; the version is in `src/PPDS.Extension/package.json` | `extension-publish.yml` (tag push or manual dispatch with a matching channel) | VS Code Marketplace, four targets (win32-x64, linux-x64, darwin-x64, darwin-arm64) |
+| `v<X.Y.Z>` (unified, on hold) | Nothing | None for docs preview | Manual review only |
 
 - **Per-package tags are the source of truth for versions.** The seven NuGet
   packages version from their own `<MinVerTagPrefix>` (`Auth-v`, `Cli-v`,
   `Dataverse-v`, `Mcp-v`, `Migration-v`, `Plugins-v`, `Query-v`), so no csproj
   carries a `<Version>`.
-- **The unified tag** is pushed once per coordinated release and only triggers
-  docs generation. It does not version any package. Per-product tags do not
-  trigger `docs-release.yml`.
-- `post-merge-release-check.yml` also runs on `Cli-v*` and `Extension-v*` tags
+- **The unified tag is on hold.** It does not version any package. Older refs may
+  still write to the frozen repository. Follow the [manual preview and separate
+  baseline review](runbooks/docs-release.md) until product publication is approved.
+- `post-merge-release-check.yml` runs on `Cli-v*` and `Extension-v*` tags
   for [co-release reconciliation](#cli-extension-co-release-reconciliation).
 
 Channels:
@@ -46,7 +46,8 @@ Channels:
 - **Extension channel** is chosen by the **odd/even minor** rule, not a suffix:
   an odd minor (0.7, 1.1) publishes to the Marketplace pre-release channel and an
   even minor (0.6, 1.2) to stable. `extension-publish.yml` infers it from the tag
-  version; a manual dispatch can override it. The rule applies to the extension
+  version. A manual dispatch must select the same channel, even for a dry run.
+  The rule applies to the extension
   only ([VERSIONING.md](VERSIONING.md#1-packages-and-versions), rule 1.5).
 
 Lineage:
@@ -63,12 +64,12 @@ Lineage:
 
 ## Publishing pipeline
 
-NuGet restore, build and pack run in `build-package` without private signing keys
-or OIDC permission. Non-Plugins packages continue directly to full release-input
-validation. Plugins packages are delay-signed with the public key, admitted to a
-fresh `sign-plugins` worker, and verified/repackaged by `verify-signed-plugins`
-without the key. A fresh `publish` job downloads only the selected final package
-artifact. Before login, an isolated
+NuGet restore, build and pack run in `build-package` without secrets or OIDC
+permission, followed by full release-input validation. All seven packages take
+this one route: PPDS.Plugins is signed during the build with its committed
+[strong-name key](#strong-name-keys), and the validation compares the packaged
+assembly's whole public key and forces `sn.exe -vf`. A fresh `publish` job
+downloads only the validated package artifact. Before login, an isolated
 standard-library verifier checks the immutable event source, successful producer
 job/attempt, artifact service identity/digest, raw manifest/package hashes,
 package identity, current tag target and public version vacancy. It never loads
@@ -76,13 +77,7 @@ assemblies or invokes MSBuild. Only then may the pinned login and NuGet pushes r
 An individual publisher-job rerun cannot reuse an earlier attempt's build artifact;
 this intentionally fails closed rather than mixing attempts.
 
-The Plugins production policy remains **UNSELECTED**. Its early gate fails before
-the secret-bearing step, and the publisher independently requires the accepted
-source policy. No private-key operation or real Windows signing compatibility is
-established by the offline fixture tests. Activation requires a reviewed producer
-assurance choice, accepted signer binary hash/version, real compatibility receipt,
-and separate authorization for key use and release. Signature validity does not
-prove that a compromised producer built trustworthy source.
+A valid strong-name signature shows which library an assembly is. It does not prove who built it.
 
 ## NuGet trusted publishing
 
@@ -134,7 +129,7 @@ and [official login action](https://github.com/NuGet/login).
 | Surface | Signing or publishing credential | Workflow |
 |---|---|---|
 | NuGet packages and symbols | Temporary API key from NuGet trusted publishing (OIDC via `NuGet/login`, [above](#nuget-trusted-publishing)). The current workflow reads no stored NuGet key; tags cut before this workflow still carry the historical publisher that used the `NUGET_API_KEY` secret, so a rerun of such a tag uses that secret | `.github/workflows/publish-nuget.yml` |
-| PPDS.Plugins assembly strong name | `PLUGINS_SNK_BASE64` secret, read only by the isolated `sign-plugins` job's signing step on `Plugins-v*` tags, and blocked until the signing policy is activated ([Isolated Plugins signing preparation](#isolated-plugins-signing-preparation)) | `.github/workflows/publish-nuget.yml` |
+| PPDS.Plugins assembly strong name | No secret: the committed `src/PPDS.Plugins/PPDS.Plugins.snk`, public on purpose ([Strong-Name Keys](#strong-name-keys)) | Every build |
 | Other .NET assemblies | Not strong-name signed | n/a |
 | VS Code Extension | `ADO_MARKETPLACE_PAT` secret, passed to `vsce` as `VSCE_PAT` | `.github/workflows/extension-publish.yml` |
 | CLI GitHub release and binaries | The workflow's `GITHUB_TOKEN` | `.github/workflows/release-cli.yml` |
@@ -145,6 +140,10 @@ Secrets live only in the repository's Actions secrets. Never place them, or a
 temporary NuGet key, in commits, comments or chat.
 
 ## Pre-upload release-input checks
+
+Each publishing workflow starts with `scripts/ci/require_full_verification.py`. It stops the release unless Full
+verification passed on exactly the tagged commit, in a run that was started by hand
+([runbook Step 8](runbooks/release.md#8-post-merge-prepare-the-tag-commands)). Only an extension dry run skips it.
 
 `release-cli.yml` owns the CLI GitHub release, its assets and its publication. It
 extracts the exact version's curated CLI CHANGELOG section and records the source
@@ -217,21 +216,8 @@ Measure first-pass success, duplicate gate runs per source head, queue time and
 failed-job retry latency from actual workflow records; do not infer improvement
 from a green aggregate badge or from test counts alone.
 
-Release documentation edits select Python contracts without rebuilding native
-artifacts. Changes to actual native inputs or their workflows still select the
-complete five-native/four-VSIX matrix. For final artifact qualification, the
-read-only `Test` workflow accepts manual dispatch on the selected ref and binds
-checkout/provenance to its resolved commit. It also runs Python contracts; it
-does not establish full .NET or Extension-suite qualification. Its distinct
-`Native candidate qualification` check and concurrency group preserve automatic
-required checks and active runs. This prepares a route; it does not dispatch it.
+Pull requests do not run Full verification. Dispatch it on a branch or tag that points at the release commit. Verify the resolved SHA and the native and VSIX results.
 A reused artifact keeps its original compiled Git/MinVer identity.
-
-The pre-merge gate preserves an active evaluation when a draft becomes ready
-because readiness is not a rule input. Title/body/base edits and source
-synchronization still cancel obsolete evaluations. Every resulting run evaluates
-both rules; the default pending slot can coalesce events. This reduces one source
-of cancellation and does not cache or substitute a previous required check.
 
 ## Release Scope Analysis
 
@@ -293,7 +279,7 @@ is in the [release runbook](runbooks/release.md).
 
 A breaking pull request carries the `breaking-change` label. The Changelog
 Check fails when the label and the description's breaking statement disagree
-(see [Merge Policy](MERGE-POLICY.md#changelog-check-not-required)).
+(see [contributor instructions](../CONTRIBUTING.md#process)).
 
 The label reaches the release plan as a file. `--breaking-prs-file` takes the
 JSON that `gh pr list --state merged --label breaking-change --json
@@ -321,45 +307,10 @@ The plan lists the refusals under "Refused" and exits 1 when:
   `--breaking-checked-elsewhere "<how>"` records that it was checked another
   way instead.
 
-`post-merge-release-check.yml` passes the merged pull request's own label in
-the same way. A pull request labelled both `release:patch` and
-`breaking-change` therefore fails that job instead of opening a patch record.
-
-### Patch release records
-
-`post-merge-release-check.yml` evaluates a merged PR when `release:patch` is
-already present at merge time or when the label is added later. Each generated
-issue contains a stable marker derived only from the PR number. Reruns and label
-removal/re-addition search both open and closed `release:patch` issues for that
-marker, so an unlabeled issue cannot spoof a workflow-owned audit record and an
-existing labeled record is neither duplicated nor reopened. Runs are serialized
-per PR to keep simultaneous close/label events from racing; different PRs retain
-independent records.
-
-The workflow uses `pull_request_target` so merged PRs from forks receive the
-base repository's issue-write token. Its trust boundary is intentionally narrow:
-every executable repository script comes from `github.workflow_sha`, checkout
-credentials are not persisted, and the original merge commit is a separate
-data-only checkout used for semantic diff, MSBuild XML, and its contemporaneous
-delivery manifest. No code, action, or script from that historical checkout is
-executed. If the old revision predates the manifest, the trusted workflow
-revision supplies a fallback; project references that did not exist historically
-are mapped conservatively to all historical build nodes. This keeps old merges
-analyzable without substituting a moving `main` graph or silently under-reporting.
-
-Current checkout actions reject fork PR merge SHAs even after the PR is merged.
-The two patch-job checkouts therefore set `allow-unsafe-pr-checkout` only when
-the event confirms the PR is merged into `main`. The automation checkout needs
-the same gate because `github.workflow_sha` can equal that accepted merge SHA.
-This opt-in does not permit open-PR execution or change the data-only boundary.
-
 Workflow-owned release labels are declared in
-`scripts/ci/release_labels.json`. Release workflows reconcile all four labels
+`scripts/ci/release_labels.json`. Release workflows reconcile the labels
 from that manifest before use and stop with an explicit setup error if GitHub
-does not permit the create/update operation. Patch issue titles and bodies are
-built by `scripts/ci/patch_release_issue.py`. PR titles are treated as untrusted
-text, and issue bodies reach GitHub through `--body-file` rather than shell
-interpolation.
+does not permit the create/update operation.
 
 ### Tags, not release branches, record what shipped
 
@@ -423,11 +374,6 @@ CLI or Extension release tags are reported as diagnostics and cannot outrank a
 valid tag. This automation only manages advisory issues. It never creates a tag,
 publishes an artifact, or invokes a release workflow.
 
-The weekly cadence check similarly validates release-looking tags through the
-shared strict SemVer implementation, discovers valid package tag prefixes from
-the release graph, and normalizes git's ISO-strict timestamps and the current
-time to UTC before calculating elapsed weeks.
-
 ## Automated Public Artifact Verification
 
 Every publish workflow finishes by validating the artifact through the same
@@ -463,37 +409,37 @@ publishing secrets are confined to the preceding publish jobs.
 
 PPDS.Plugins is the only strong-named product assembly (`SignAssembly` in
 `src/PPDS.Plugins/PPDS.Plugins.csproj`); the other packages are not strong-named.
-The key custody model is:
+Every build signs it with
+`src/PPDS.Plugins/PPDS.Plugins.snk`, the key pair committed beside the project.
 
-| Artifact | Where it lives | Tracked in git? |
-|----------|----------------|-----------------|
-| `*.PublicKey` files (e.g. `src/PPDS.Plugins/PPDS.Plugins.PublicKey`) | Repo | Yes |
-| `*.snk` private keypair | GitHub Actions secret `PLUGINS_SNK_BASE64` | **No — never commit** |
-| Public signing default; separate release delay-sign overrides | Project/workflow | Yes |
+**The key is public on purpose.** A strong name tells .NET which library an
+assembly is. It does not prove who published it: the nuget.org account and its
+[trusted publishing](#nuget-trusted-publishing) policy do that. Microsoft
+[suggests checking the key in](https://learn.microsoft.com/dotnet/standard/library-guidance/strong-naming)
+for open-source libraries, except when the key has granted special permissions
+in a partial-trust setup. Nothing in this repository or its history does that. A
+committed key cannot be lost, and a secret scanner that reports this file is not
+reporting a leak.
 
-**Public-only signing for local builds.** The Plugins csproj declares
-`<PublicSign>true</PublicSign>` so local `dotnet build` succeeds against the
-public key alone. Plugins release preparation selects `PublicSign=false` and
-`DelaySign=true` for both build and no-build pack. These modes are mutually
-exclusive. The private key is used only by the isolated post-build signer.
+**Never replace it.** The `PublicKeyToken` (`0b0809faff135778`) comes from this
+key, and every assembly built against PPDS.Plugins refers to that token. A new
+key makes a different library and breaks all of them, so there is no rotation
+procedure, and the key being public is not a reason to make one.
 
-### Why the .snk is sacred
-
-The assembly's `PublicKeyToken` is derived from the keypair. Every consumer
-of `PPDS.Plugins` binds against
-the existing `PublicKeyToken`. Rotating the keypair changes the token,
-which is a **SemVer breaking change** for every downstream consumer — they
-must rebuild against the new identity.
-
-For this reason:
-
-- The `.snk` is treated like a production secret.
-- Regenerating it is an incident-response procedure, not a routine release task.
-- A **PreToolUse hook** (`.claude/hooks/snk-protect.py`) blocks Claude from
-  writing or editing any `.snk` file. Bypassing it requires deliberate
-  intent (delete the hook, or disable the matcher in `.claude/settings.json`).
+- `PPDS.Plugins.PublicKey` is the public half. The release-input check and the
+  live-test fixtures use it, and `tests/ci/test_plugins_strong_name_key.py`
+  checks that the two files match.
+- `.gitignore` still ignores every other `.snk` file.
+- `.claude/hooks/snk-protect.py` blocks agents from writing or editing any `.snk`
+  file, so the key cannot be regenerated by accident.
 
 ## Isolated Plugins signing preparation
+
+**Retired.** Plugins is signed during the build with the committed key, and no
+publishing workflow uses this route. The manual `plugin-signing-compatibility.yml`
+workflow still runs the old scripts, but a full run now always refuses, because it
+does not accept a source tree that contains a `.snk` file. The workflow, the scripts and this
+section are kept only until a follow-up pull request deletes them.
 
 `plugin-signing-policy.json` starts inactive. The workflow must not be activated
 by changing a boolean without the recorded acceptance and key-use authorization.
@@ -592,80 +538,6 @@ identity, production producer assurance, key custody, activation and release
 authorization remain separate. The production entrypoint cannot bootstrap this
 experiment because it already requires the completed compatibility receipt.
 
-## Manual Strong-Name Rotation (Incident Response Only)
-
-Rotate the keypair only when one of the following is true:
-
-- The `.snk` has been disclosed (committed, leaked, exposed in a log).
-- A signing-algorithm migration is required (e.g. SHA1 -> SHA256, already done).
-- A planned major-version bump where breaking the assembly identity is
-  acceptable and announced to consumers.
-
-**Never rotate as a routine cadence.** Each rotation breaks every consumer.
-
-### Procedure
-
-1. **Inform consumers ahead of time.** A rotation is a SemVer major bump
-   for affected packages. Coordinate with the next planned release.
-
-2. **Generate the new keypair.**
-
-   ```bash
-   # On a workstation with .NET SDK installed.
-   sn -k PPDS.Plugins.new.snk
-
-   # Verify the new public key.
-   sn -p PPDS.Plugins.new.snk PPDS.Plugins.new.PublicKey
-   sn -tp PPDS.Plugins.new.PublicKey
-   ```
-
-3. **Update the public key in the repo.**
-
-   Replace `src/PPDS.Plugins/PPDS.Plugins.PublicKey` with the new public
-   key file. Verify any csproj `<AssemblyOriginatorKeyFile>` references
-   point at the new file. Commit the change to a `feat/strong-name-rotate`
-   branch.
-
-4. **Update the GitHub Actions secret.**
-
-   ```bash
-   base64 -w0 < PPDS.Plugins.new.snk
-   # Copy the output. Set it as PLUGINS_SNK_BASE64 in:
-   #   GitHub repo settings -> Secrets and variables -> Actions
-   ```
-
-5. **Securely destroy the old keypair.**
-
-   ```bash
-   shred -u PPDS.Plugins.new.snk      # also the new one once it is in the secret
-   shred -u PPDS.Plugins.old.snk      # any locally cached copy
-   ```
-
-   Workstation copies should never persist past the rotation.
-
-6. **Bump major versions** for all packages that re-sign with the new key.
-   This is mandatory — a `PublicKeyToken` change is a binary-incompatible
-   change.
-
-7. **Follow the [release runbook](runbooks/release.md)** to publish the new
-   majors with the rotation noted in CHANGELOG.
-
-8. **Post-release verification.** Confirm `sn -T <published.dll>` shows
-   the new `PublicKeyToken` matching `PPDS.Plugins.new.PublicKey`.
-
-### Why a hook, not just a runbook
-
-Past incidents (and the ppds-prelaunch retro) found that
-"please-don't-do-X" instructions in CLAUDE.md were ignored under stress.
-The PreToolUse hook (`snk-protect.py`) makes accidental regeneration
-mechanically impossible — an agent attempting to write a `.snk` file
-hits exit code 2 and a rationale message pointing back at this doc.
-
-For the rare valid case (a deliberate rotation), the operator removes the
-matcher entry from `.claude/settings.json` for the duration of the
-rotation, performs the steps above, and restores it. This is friction by
-design.
-
 ## Related
 
 - Release procedure: [docs/runbooks/release.md](runbooks/release.md)
@@ -683,6 +555,11 @@ packages retain their existing 8/9/10 framework assets; Plugins retains net462.
 The runtime switch adds no separate runtime install requirement for native/VSIX
 users. .NET 8/9 servicing ends November 10, 2026; compatibility assets do not extend
 Microsoft support. [Lifecycle](https://devblogs.microsoft.com/dotnet/dotnet-8-9-end-of-support/).
+PPDS 2.0 keeps the net8.0 and net9.0 assets; they are dropped in a later release
+([maintainer decision](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1739#issuecomment-7020932723):
+"Keep in 2.0; drop later"). A drop follows rule 3.5 of
+[VERSIONING.md](VERSIONING.md#3-what-may-change-in-a-patch-a-minor-and-a-major):
+in a minor release only if the release before it announced the drop, otherwise in a major.
 
 Distribution builders pin SDK 10.0.115 in the existing feature band, and candidate
 validation requires runtime 10.0.15 or a later stable 10.0 patch. This addresses

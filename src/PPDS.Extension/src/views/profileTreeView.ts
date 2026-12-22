@@ -3,6 +3,7 @@ import * as vscode from 'vscode';
 import type { DaemonClient } from '../daemonClient.js';
 import { RpcTimeoutError, withRpcTimeout } from '../daemonClient.js';
 import type { ProfileInfo } from '../types.js';
+import { profileSelector } from '../utils/profileSelector.js';
 
 type ProfileTreeElement = ProfileTreeItem | EnvironmentTreeItem | ManualUrlTreeItem | ErrorTreeItem;
 
@@ -43,7 +44,8 @@ export class ProfileTreeItem extends vscode.TreeItem {
 /**
  * Tree item representing an environment under a profile.
  * Right-click for context menu: Set as Default, Open Data Explorer, Open Maker, etc.
- * Click non-active env to set as default.
+ * Clicking only selects the row: it has no command, because the default environment is shared with
+ * the CLI and MCP server and changes only through the confirmed "Set as Default" action (#1726).
  */
 export class EnvironmentTreeItem extends vscode.TreeItem {
     constructor(
@@ -52,6 +54,11 @@ export class EnvironmentTreeItem extends vscode.TreeItem {
         public readonly envEnvironmentId: string | null,
         public readonly isActive: boolean,
         public readonly source: string,
+        /**
+         * The profile this node is listed under, as the daemon resolves it (`profileSelector`).
+         * Panels opened from the node use this profile, not whichever profile is active (#1727).
+         */
+        public readonly profileName?: string,
     ) {
         super(envDisplayName, vscode.TreeItemCollapsibleState.None);
 
@@ -60,26 +67,17 @@ export class EnvironmentTreeItem extends vscode.TreeItem {
         // Use 'environment' for all — package.json handles remove visibility
         this.contextValue = 'environment';
 
-        if (isActive) {
-            this.iconPath = new vscode.ThemeIcon('star-full');
-        } else {
-            this.iconPath = new vscode.ThemeIcon('circle-outline');
-            // Pass plain data to avoid circular reference (this.command.arguments[0] → this)
-            this.command = {
-                command: 'ppds.setDefaultEnvironment',
-                title: 'Set as Default',
-                arguments: [{ envUrl, envDisplayName }],
-            };
-        }
+        this.iconPath = new vscode.ThemeIcon(isActive ? 'star-full' : 'circle-outline');
     }
 }
 
 /**
- * Tree item for "Enter URL manually..." under a profile.
+ * Tree item for "Set Default Environment by URL..." under a profile. Clicking it asks for a URL and
+ * then for confirmation before the default changes.
  */
 export class ManualUrlTreeItem extends vscode.TreeItem {
     constructor() {
-        super('Enter URL manually...', vscode.TreeItemCollapsibleState.None);
+        super('Set Default Environment by URL...', vscode.TreeItemCollapsibleState.None);
         this.iconPath = new vscode.ThemeIcon('link');
         this.contextValue = 'manualUrl';
         this.command = {
@@ -119,6 +117,19 @@ function buildTooltip(profile: ProfileInfo): string {
         lines.push('Status: Active');
     }
     return lines.join('\n');
+}
+
+/** The node for a profile's saved environment, owned by that profile, or undefined when it has none. */
+function savedEnvironmentItem(profile: ProfileInfo, owner: string): EnvironmentTreeItem | undefined {
+    if (!profile.environment) return undefined;
+    return new EnvironmentTreeItem(
+        profile.environment.url,
+        profile.environment.displayName,
+        profile.environment.environmentId ?? null,
+        true,
+        'saved',
+        owner,
+    );
 }
 
 export function getProfileId(profile: ProfileInfo): string {
@@ -234,6 +245,7 @@ export class ProfileTreeDataProvider
     private async getEnvironments(profile: ProfileInfo): Promise<ProfileTreeElement[]> {
         const items: ProfileTreeElement[] = [];
         const savedUrl = profile.environment?.url?.replace(/\/+$/, '').toLowerCase();
+        const owner = profileSelector(profile);
 
         // For the active profile, env/list returns discovered + configured (merged by daemon).
         // For non-active profiles, we can only show the saved environment.
@@ -253,47 +265,29 @@ export class ProfileTreeDataProvider
                         env.environmentId,
                         isDefault,
                         env.source,
+                        owner,
                     ));
                 }
 
                 // If the saved env wasn't in the list (shouldn't happen but defensive), add it
-                if (savedUrl && !items.some(i => i instanceof EnvironmentTreeItem && i.isActive)) {
-                    items.unshift(new EnvironmentTreeItem(
-                        profile.environment!.url,
-                        profile.environment!.displayName,
-                        profile.environment!.environmentId ?? null,
-                        true,
-                        'saved',
-                    ));
+                const saved = savedEnvironmentItem(profile, owner);
+                if (saved && !items.some(i => i instanceof EnvironmentTreeItem && i.isActive)) {
+                    items.unshift(saved);
                 }
             } catch (err) {
                 const msg = err instanceof Error ? err.message : String(err);
                 this.log.warn(`Failed to list environments: ${msg}`);
 
                 // Fallback: show saved environment only
-                if (profile.environment) {
-                    items.push(new EnvironmentTreeItem(
-                        profile.environment.url,
-                        profile.environment.displayName,
-                        profile.environment.environmentId ?? null,
-                        true,
-                        'saved',
-                    ));
-                }
+                const saved = savedEnvironmentItem(profile, owner);
+                if (saved) items.push(saved);
             }
 
             items.push(new ManualUrlTreeItem());
         } else {
             // Non-active profile: show saved environment only
-            if (profile.environment) {
-                items.push(new EnvironmentTreeItem(
-                    profile.environment.url,
-                    profile.environment.displayName,
-                    profile.environment.environmentId ?? null,
-                    true,
-                    'saved',
-                ));
-            }
+            const saved = savedEnvironmentItem(profile, owner);
+            if (saved) items.push(saved);
             items.push(new ManualUrlTreeItem());
         }
 

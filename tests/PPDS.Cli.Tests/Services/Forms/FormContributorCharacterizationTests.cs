@@ -1,3 +1,4 @@
+using Microsoft.Xrm.Sdk.Messages;
 using System.Text.Json;
 using System.Xml.Linq;
 using Microsoft.Crm.Sdk.Messages;
@@ -6,6 +7,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
+using PPDS.Cli.Services.Metadata.Authoring;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Services.Forms;
@@ -33,15 +35,6 @@ public sealed class FormContributorCharacterizationTests(ITestOutputHelper outpu
     [InlineData("mixed-existing-and-new")]
     [InlineData("intentional-elsewhere-add")]
     [InlineData("applied-update-lost-ack-retry")]
-    [InlineData("new-reorder-metadata-label")]
-    [InlineData("empty-display-name-reorder")]
-    [InlineData("cross-section-reorder")]
-    [InlineData("ambiguous-cross-section-reorder")]
-    [InlineData("existing-cell-reorder")]
-    [InlineData("drop-unlisted-reorder")]
-    [InlineData("duplicate-existing-binding-reorder")]
-    [InlineData("repeated-existing-reorder-name")]
-    [InlineData("rowless-reorder")]
     public async Task Observe_CurrentService_WithoutSelectingDesiredPolicy(string scenario)
     {
         using var cancellation = new CancellationTokenSource();
@@ -55,9 +48,8 @@ public sealed class FormContributorCharacterizationTests(ITestOutputHelper outpu
             var step = plan.Steps[index];
             var before = harness.Snapshot();
             var writesBefore = harness.Writes.Count;
-            var error = await Record.ExceptionAsync(() => step.Reorder
-                ? harness.Service.ReorderFieldsAsync(new("account", "Fixture", "General", step.Fields), ct: cancellation.Token)
-                : harness.Service.AddFieldAsync(new("account", "Fixture", "General", step.Fields), ct: cancellation.Token));
+            var error = await Record.ExceptionAsync(() =>
+                harness.Service.AddFieldAsync(new("account", "Fixture", "General", step.Fields), ct: cancellation.Token));
             Assert.True(error is null or PpdsException or OperationCanceledException,
                 "Unexpected harness/setup failure must not count as characterization.");
             for (var cause = error; cause is not null; cause = cause.InnerException)
@@ -66,7 +58,7 @@ public sealed class FormContributorCharacterizationTests(ITestOutputHelper outpu
             harness.AssertIsolation();
             output.WriteLine("PPDS_FORMS_CHARACTERIZATION=" + JsonSerializer.Serialize(new
             {
-                Scenario = scenario, Step = index + 1, Operation = step.Reorder ? "reorder" : "add",
+                Scenario = scenario, Step = index + 1, Operation = "add",
                 RequestedFields = step.Fields, Fixture = plan.Fixture,
                 EvidenceKind = "mock-service-observation-not-fix-proof", CharacterizationValid = true,
                 FaultModel = plan.LostAcknowledgement ? "synthetic SDK applied first update then returned TimeoutException" : "none",
@@ -86,37 +78,6 @@ public sealed class FormContributorCharacterizationTests(ITestOutputHelper outpu
 [Trait("Category", "Unit")]
 public sealed class FormContributorGuardTests
 {
-    [Fact]
-    public async Task UnknownReorderColumn_FailsBeforeSdkWriteOrSideEffects()
-    {
-        using var cancellation = new CancellationTokenSource();
-        var h = new ContributorFormHarness(cancellation.Token);
-        h.AssertPreconditions("base");
-        var error = await Assert.ThrowsAsync<PpdsException>(() => h.Service.ReorderFieldsAsync(
-            new("account", "Fixture", "General", ["does_not_exist"], "fixture_solution", true), ct: cancellation.Token));
-        Assert.Equal(FormErrorCodes.ColumnNotFound, error.ErrorCode);
-        Assert.Empty(h.Writes);
-        Assert.Equal(h.Original, h.StateXml);
-        h.AssertIsolation();
-    }
-
-    [Fact]
-    public async Task ExistingCellPermutation_PreservesAuthoredLabelsIdsAndReusableControlTypes()
-    {
-        using var cancellation = new CancellationTokenSource();
-        var h = new ContributorFormHarness(cancellation.Token);
-        h.AssertPreconditions("base");
-        var original = XDocument.Parse(h.Original);
-        await h.Service.ReorderFieldsAsync(new("account", "Fixture", "General", ["NAME"]), ct: cancellation.Token);
-        var written = XDocument.Parse(Assert.Single(h.Writes));
-        Assert.True(XNode.DeepEquals(ContributorFormFixture.NameCell(original), ContributorFormFixture.NameCell(written)));
-        Assert.True(XNode.DeepEquals(original.Descendants("control").Single(c => (string?)c.Attribute("id") == "notescontrol").Parent,
-            written.Descendants("control").Single(c => (string?)c.Attribute("id") == "notescontrol").Parent));
-        Assert.True(XNode.DeepEquals(original.Root!.Element("controlDescriptions"), written.Root!.Element("controlDescriptions")));
-        Assert.True(XNode.DeepEquals(ContributorFormFixture.Section(original, "Other"), ContributorFormFixture.Section(written, "Other")));
-        h.AssertIsolation();
-    }
-
     [Fact]
     public async Task DeniedConfirmation_DoesNotAcquirePoolOrMetadata()
     {
@@ -140,7 +101,7 @@ public sealed class FormContributorGuardTests
         h.AssertPreconditions("base");
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => h.Service.AddFieldAsync(
             new("account", "Fixture", "General", [ContributorFormFixture.Priority]), ct: cancellation.Token));
-        Assert.Equal(1, h.ReadRequests);
+        Assert.Equal(2, h.ReadRequests);
         Assert.Equal(1, h.MetadataCalls);
         Assert.Empty(h.Writes);
         Assert.Equal(h.Original, h.StateXml);
@@ -148,27 +109,18 @@ public sealed class FormContributorGuardTests
     }
 }
 
-internal sealed record ObservationStep(bool Reorder, params string[] Fields);
+internal sealed record ObservationStep(params string[] Fields);
 internal sealed record ObservationPlan(string Fixture, ObservationStep[] Steps, bool EmptyDisplayName = false, bool LostAcknowledgement = false)
 {
     internal static ObservationPlan For(string name) => name switch
     {
-        "repeat-selected-section" => new("base", [new(false, ContributorFormFixture.Priority), new(false, "MAYO_PRIORITYSCORE")]),
-        "existing-casing-batch" => new("base", [new(false, "NAME", "name")]),
-        "new-duplicate-batch" => new("base", [new(false, ContributorFormFixture.Priority, "MAYO_PRIORITYSCORE")]),
-        "mixed-existing-and-new" => new("base", [new(false, "NAME", ContributorFormFixture.Priority)]),
-        "intentional-elsewhere-add" => new("base", [new(false, "TELEPHONE1")]),
-        "applied-update-lost-ack-retry" => new("base", [new(false, ContributorFormFixture.Priority, "telephone1"),
-            new(false, ContributorFormFixture.Priority, "telephone1")], LostAcknowledgement: true),
-        "new-reorder-metadata-label" => new("base", [new(true, "MAYO_PRIORITYSCORE", "name")]),
-        "empty-display-name-reorder" => new("base", [new(true, ContributorFormFixture.Priority, "name")], EmptyDisplayName: true),
-        "cross-section-reorder" => new("base", [new(true, "TELEPHONE1", "name")]),
-        "ambiguous-cross-section-reorder" => new("phone-in-two-sections", [new(true, "telephone1", "name")]),
-        "existing-cell-reorder" => new("name-elsewhere", [new(true, "NAME")]),
-        "drop-unlisted-reorder" => new("base", [new(true, ContributorFormFixture.Priority)]),
-        "duplicate-existing-binding-reorder" => new("name-twice-selected", [new(true, "name")]),
-        "repeated-existing-reorder-name" => new("base", [new(true, "name", "NAME")]),
-        "rowless-reorder" => new("rowless", [new(true, ContributorFormFixture.Priority)]),
+        "repeat-selected-section" => new("base", [new(ContributorFormFixture.Priority), new("MAYO_PRIORITYSCORE")]),
+        "existing-casing-batch" => new("base", [new("NAME", "name")]),
+        "new-duplicate-batch" => new("base", [new(ContributorFormFixture.Priority, "MAYO_PRIORITYSCORE")]),
+        "mixed-existing-and-new" => new("base", [new("NAME", ContributorFormFixture.Priority)]),
+        "intentional-elsewhere-add" => new("base", [new("TELEPHONE1")]),
+        "applied-update-lost-ack-retry" => new("base", [new(ContributorFormFixture.Priority, "telephone1"),
+            new(ContributorFormFixture.Priority, "telephone1")], LostAcknowledgement: true),
         _ => throw new ArgumentOutOfRangeException(nameof(name))
     };
 }
@@ -263,6 +215,8 @@ internal sealed class ContributorFormHarness
     internal List<string> Writes { get; } = [];
     internal List<string> Journal { get; } = [];
     internal int AcknowledgedUpdates { get; private set; }
+    internal string? DraftVersionBeforeUpdate { get; set; } = "418";
+    internal string? PublishedVersion { get; set; } = "417";
     internal int ReadRequests { get; private set; }
     internal int MetadataCalls { get; private set; }
     internal int SolutionRequests { get; private set; }
@@ -325,7 +279,7 @@ internal sealed class ContributorFormHarness
         _metadata.Setup(m => m.GetAttributesAsync("account", null, It.Is<CancellationToken>(t => t == _token)))
             .Returns(() => { Assert.Equal(0, ActiveLeases); MetadataCalls++; Journal.Add("metadata-with-no-held-lease");
                 BeforeMetadata?.Invoke(); _token.ThrowIfCancellationRequested(); return Task.FromResult(attributes); });
-        Service = new FormService(_pool.Object, _metadata.Object, NullLogger<FormService>.Instance, confirmation ?? _confirmation.Object);
+        Service = new FormService(_pool.Object, _metadata.Object, NullLogger<FormService>.Instance, confirmation ?? _confirmation.Object, baseLanguage: new FixedOrganizationBaseLanguage(1036));
     }
 
     internal void AssertPreconditions(string fixture)
@@ -371,9 +325,20 @@ internal sealed class ContributorFormHarness
                     if (FailPublishWith is not null) return Task.FromException<OrganizationResponse>(FailPublishWith());
                     return Task.FromResult(new OrganizationResponse());
                 }
+                var query = Assert.IsType<QueryExpression>(((RetrieveUnpublishedMultipleRequest)request).Query);
+                if (query.ColumnSet.Columns.SequenceEqual(["versionnumber"]))
+                {
+                    Assert.Equal("systemform", query.EntityName);
+                    var condition = Assert.Single(query.Criteria.Conditions);
+                    Assert.Equal("formid", condition.AttributeName);
+                    Assert.Equal(FormId, Assert.Single(condition.Values));
+                    Journal.Add("check-draft-version");
+                    var row = new Entity("systemform", FormId) { RowVersion = DraftVersionBeforeUpdate };
+                    return Task.FromResult<OrganizationResponse>(new RetrieveUnpublishedMultipleResponse
+                        { Results = new ParameterCollection { ["EntityCollection"] = new EntityCollection([row]) } });
+                }
                 ReadRequests++; Journal.Add("read-unpublished");
                 if (Writes.Count > 0 && FailReadBackWith is not null) return Task.FromException<OrganizationResponse>(FailReadBackWith());
-                var query = Assert.IsType<QueryExpression>(((RetrieveUnpublishedMultipleRequest)request).Query);
                 Assert.Equal("systemform", query.EntityName);
                 Assert.Equal(2, query.TopCount);
                 Assert.Contains(query.Criteria.Conditions, c => c.AttributeName == "objecttypecode" && (string)c.Values.Single() == "account");
@@ -383,23 +348,33 @@ internal sealed class ContributorFormHarness
                     Assert.Contains(query.Criteria.Conditions, c => c.AttributeName == "formid" && c.Values.Single() is Guid id && id == FormId);
                     ReadBackByIdRequests++; _awaitingReadBack = false;
                 }
+                else if (query.Criteria.Conditions.Any(c => c.AttributeName == "formid"))
+                {
+                    Assert.Contains(query.Criteria.Conditions, c => c.AttributeName == "formid" && Equals(c.Values.Single(), FormId));
+                }
                 else
                 {
                     Assert.Contains(query.Criteria.Conditions, c => c.AttributeName == "name" && (string)c.Values.Single() == "Fixture");
                 }
                 var stateXml = Writes.Count > 0 && ReadBackTransform is not null ? ReadBackTransform(StateXml) : StateXml;
-                var state = new Entity("systemform", FormId) { ["formid"] = FormId, ["name"] = "Fixture", ["type"] = new OptionSetValue(FormType),
+                var state = new Entity("systemform", FormId) { RowVersion = "418", ["formid"] = FormId, ["name"] = "Fixture", ["type"] = new OptionSetValue(FormType),
                     ["ismanaged"] = IsManaged, ["iscustomizable"] = new BooleanManagedProperty(IsCustomizable), ["formxml"] = stateXml };
                 return Task.FromResult<OrganizationResponse>(new RetrieveUnpublishedMultipleResponse
                     { Results = new ParameterCollection { ["EntityCollection"] = new EntityCollection([state]) } });
             });
         if (AllowExplicitSideEffects)
             lease.Client.SetupGet(c => c.ConnectedOrgUniqueName).Returns("synthetic-forms-" + Guid.NewGuid().ToString("N"));
-        lease.Client.Setup(c => c.UpdateAsync(It.IsAny<Entity>(), It.Is<CancellationToken>(t => t == _token)))
-            .Returns<Entity, CancellationToken>((entity, _) =>
+        lease.Client.Setup(c => c.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "systemform" && q.ColumnSet.Columns.Single() == "versionnumber"), It.Is<CancellationToken>(t => t == _token)))
+            .ReturnsAsync(() => { lease.Operations++; Journal.Add("read-version"); return new EntityCollection([new Entity("systemform", FormId) { RowVersion = PublishedVersion }]); });
+        lease.Client.Setup(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.Is<CancellationToken>(t => t == _token)))
+            .Returns<OrganizationRequest, CancellationToken>((request, _) =>
             {
+                var update = Assert.IsType<UpdateRequest>(request);
+                Assert.Equal(ConcurrencyBehavior.IfRowVersionMatches, update.ConcurrencyBehavior);
+                var entity = update.Target;
+                Assert.Equal(PublishedVersion, entity.RowVersion);
                 lease.Operations++; Assert.Equal(1, ActiveLeases); Journal.Add("update-attempt");
-                if (FailUpdateWith is not null) return Task.FromException(FailUpdateWith()); _awaitingReadBack = true;
+                if (FailUpdateWith is not null) return Task.FromException<OrganizationResponse>(FailUpdateWith()); _awaitingReadBack = true;
                 Assert.Equal("systemform", entity.LogicalName); Assert.Equal(FormId, entity.Id);
                 Assert.Equal(new[] { "formxml" }, entity.Attributes.Keys);
                 var xml = entity.GetAttributeValue<string>("formxml"); Assert.NotNull(xml);
@@ -407,9 +382,9 @@ internal sealed class ContributorFormHarness
                 if (LoseFirstUpdateAcknowledgement && !_lostAcknowledgement)
                 {
                     _lostAcknowledgement = true; Journal.Add("synthetic-applied-before-lost-ack");
-                    return Task.FromException(new TimeoutException("Synthetic acknowledgement loss; no real service was contacted."));
+                    return Task.FromException<OrganizationResponse>(new TimeoutException("Synthetic acknowledgement loss; no real service was contacted."));
                 }
-                AcknowledgedUpdates++; return Task.CompletedTask;
+                AcknowledgedUpdates++; return Task.FromResult<OrganizationResponse>(new UpdateResponse());
             });
         lease.Client.Setup(c => c.DisposeAsync()).Returns(() =>
         {
@@ -425,7 +400,8 @@ internal sealed class ContributorFormHarness
         {
             Assert.Equal(1, lease.Operations); Assert.Equal(1, lease.Disposals);
             lease.Client.Verify(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()), Times.AtMostOnce);
-            lease.Client.Verify(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.AtMostOnce);
+            lease.Client.Verify(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()), Times.AtMostOnce);
+            lease.Client.Verify(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()), Times.AtMostOnce);
             lease.Client.Verify(c => c.DisposeAsync(), Times.Once);
             if (AllowExplicitSideEffects) lease.Client.VerifyGet(c => c.ConnectedOrgUniqueName, Times.AtMostOnce);
             lease.Client.VerifyNoOtherCalls();

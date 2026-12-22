@@ -28,13 +28,13 @@ export class ImportJobsPanel extends WebviewPanelBase<ImportJobsPanelWebviewToHo
         return ImportJobsPanel.instances.length;
     }
 
-    static show(extensionUri: vscode.Uri, daemon: DaemonClient, envUrl?: string, envDisplayName?: string): ImportJobsPanel {
+    static show(extensionUri: vscode.Uri, daemon: DaemonClient, envUrl?: string, envDisplayName?: string, profileName?: string): ImportJobsPanel {
         if (ImportJobsPanel.instances.length >= ImportJobsPanel.MAX_PANELS) {
             const oldest = ImportJobsPanel.instances[0];
             oldest.panel?.reveal();
             return oldest;
         }
-        const panel = new ImportJobsPanel(extensionUri, daemon, envUrl, envDisplayName);
+        const panel = new ImportJobsPanel(extensionUri, daemon, envUrl, envDisplayName, profileName);
         return panel;
     }
 
@@ -43,6 +43,7 @@ export class ImportJobsPanel extends WebviewPanelBase<ImportJobsPanelWebviewToHo
         private readonly daemon: DaemonClient,
         initialEnvUrl?: string,
         initialEnvDisplayName?: string,
+        initialProfileName?: string,
     ) {
         super();
 
@@ -50,6 +51,7 @@ export class ImportJobsPanel extends WebviewPanelBase<ImportJobsPanelWebviewToHo
             this.environmentUrl = initialEnvUrl;
             this.environmentDisplayName = initialEnvDisplayName ?? initialEnvUrl;
         }
+        this.presetProfile(initialProfileName);
 
         this.panelId = ImportJobsPanel.nextId++;
         ImportJobsPanel.instances.push(this);
@@ -149,7 +151,7 @@ export class ImportJobsPanel extends WebviewPanelBase<ImportJobsPanelWebviewToHo
             if (!isCurrent()) return;
             const msg = error instanceof Error ? error.message : String(error);
 
-            if (await handleAuthError(this.daemon, error, isRetry, () => this.loadImportJobs(true))) {
+            if (await handleAuthError(this.daemon, error, isRetry, () => this.loadImportJobs(true), this.profileName)) {
                 return;
             }
             if (!isCurrent()) return;

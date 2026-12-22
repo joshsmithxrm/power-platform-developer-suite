@@ -3,6 +3,7 @@ using System.Xml.Linq;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.Views;
 
@@ -32,11 +33,11 @@ public static class SetFetchXmlCommand
     internal static Command Create(
         Func<string?, string?, GlobalOptionValues, CancellationToken, Task<ServiceProvider>>? providerFactory)
     {
-        var viewOption = new Option<string>("--view", "-v")
+        var viewOption = RecordIdValues.IdOrName(new Option<string>("--view", "-v")
         {
             Description = "[Required] View name or ID",
             Required = true
-        };
+        });
 
         var fetchXmlOption = new Option<string>("--fetchxml")
         {
@@ -46,7 +47,7 @@ public static class SetFetchXmlCommand
 
         var command = new Command("set-fetchxml",
             """
-            Apply a complete FetchXML document to a view, replacing the existing fetchxml.
+            Apply a complete FetchXML document to a view, replacing the existing fetchxml. Replacing the current document overwrites changes others saved since you exported your copy.
 
             Expected format (file must have <fetch> as root element):
               <fetch version="1.0" output-format="xml-platform" mapping="logical" no-lock="false">

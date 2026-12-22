@@ -19,6 +19,16 @@ namespace PPDS.Migration.Export
         /// <param name="progress">Optional progress reporter.</param>
         /// <param name="cancellationToken">Cancellation token.</param>
         /// <returns>The export result.</returns>
+        /// <remarks>
+        /// The archive is published only after the requested reads and the writer succeed.
+        /// File downloads are optional and require a file transfer helper. Only ZIP supports file data.
+        /// If a read or write fails, no archive is published. A file already at
+        /// <paramref name="outputPath"/> is left unchanged. The result has <see cref="ExportResult.Success"/>
+        /// set to <see langword="false"/> and one error for each failure.
+        /// Cancellation observed before publishing leaves the destination unchanged.
+        /// After publication the result remains successful even if a terminal notification fails.
+        /// A failed error notification cannot replace the original export errors.
+        /// </remarks>
         Task<ExportResult> ExportAsync(
             string schemaPath,
             string outputPath,
@@ -35,6 +45,16 @@ namespace PPDS.Migration.Export
         /// <param name="progress">Optional progress reporter.</param>
         /// <param name="cancellationToken">Cancellation token.</param>
         /// <returns>The export result.</returns>
+        /// <remarks>
+        /// The archive is published only after the requested reads and the writer succeed.
+        /// File downloads are optional and require a file transfer helper. Only ZIP supports file data.
+        /// If a read or write fails, no archive is published. A file already at
+        /// <paramref name="outputPath"/> is left unchanged. The result has <see cref="ExportResult.Success"/>
+        /// set to <see langword="false"/> and one error for each failure.
+        /// Cancellation observed before publishing leaves the destination unchanged.
+        /// After publication the result remains successful even if a terminal notification fails.
+        /// A failed error notification cannot replace the original export errors.
+        /// </remarks>
         Task<ExportResult> ExportAsync(
             MigrationSchema schema,
             string outputPath,

@@ -56,6 +56,23 @@ namespace PPDS.Cli.Commands.Serve.Handlers;
 
 public partial class RpcMethodHandler
 {
+    internal List<EnvironmentInfo>? ReadDiscoveredEnvironments(string profileKey, AuthProfile profile)
+    {
+        if (!_envCacheByProfile.TryGetValue(profileKey, out var cached) || DateTime.UtcNow.Ticks >= cached.expiry)
+            return null;
+
+        var current = DaemonConnectionPoolManager.MatchConnectionFingerprint(profile, cached.identity);
+        if (current is null)
+            return null;
+
+        // Once sign-in proves the account, bind this result to its recorded ID for subsequent reads.
+        return current == cached.identity || _envCacheByProfile.TryUpdate(profileKey, (cached.environments, cached.expiry, current), cached)
+            ? cached.environments : null;
+    }
+
+    internal void CacheDiscoveredEnvironments(string profileKey, string identity, List<EnvironmentInfo> environments)
+        => _envCacheByProfile[profileKey] = (environments, (DateTime.UtcNow + DiscoveryCacheTtl).Ticks, identity);
+
     #region Environment Methods
 
     /// <summary>
@@ -71,7 +88,7 @@ public partial class RpcMethodHandler
         CancellationToken cancellationToken = default)
     {
         var store = _authServices.GetRequiredService<ProfileStore>();
-        var collection = await store.LoadAsync(cancellationToken);
+        var collection = await ProfileStoreCallAsync(() => store.LoadAsync(cancellationToken));
 
         AuthProfile? profile;
         if (!string.IsNullOrWhiteSpace(profileName))
@@ -87,21 +104,20 @@ public partial class RpcMethodHandler
 
         var selectedUrl = profile.Environment?.Url?.TrimEnd('/').ToLowerInvariant();
         var profileKey = profile.Name ?? profile.DisplayIdentifier;
+        var identity = DaemonConnectionPoolManager.CreateConnectionFingerprint(profile);
 
         // 1. Get discovered environments (cached per profile, unless forceRefresh)
         List<EnvironmentInfo> discovered;
-        if (!forceRefresh
-            && _envCacheByProfile.TryGetValue(profileKey, out var cached)
-            && DateTime.UtcNow.Ticks < cached.expiry)
+        if (!forceRefresh && ReadDiscoveredEnvironments(profileKey, profile) is { } cached)
         {
-            discovered = cached.environments;
+            discovered = cached;
         }
         else
         {
             discovered = new List<EnvironmentInfo>();
             try
             {
-                using var gds = GlobalDiscoveryService.FromProfile(profile);
+                using var gds = GlobalDiscoveryService.FromProfile(profile, DaemonDeviceCodeHandler.CreateCallback(_rpc, profileKey));
                 var environments = await gds.DiscoverEnvironmentsAsync(cancellationToken);
                 discovered = environments.Select(e => new EnvironmentInfo
                 {
@@ -125,7 +141,7 @@ public partial class RpcMethodHandler
                 // Discovery may fail for SPNs or when offline — continue with configured only
                 _logger.LogDebug(ex, "Environment discovery failed, using configured environments only");
             }
-            _envCacheByProfile[profileKey] = (discovered, (DateTime.UtcNow + DiscoveryCacheTtl).Ticks);
+            CacheDiscoveredEnvironments(profileKey, identity, discovered);
         }
 
         // 2. Get configured environments from environments.json and tag discovered envs with profile
@@ -218,7 +234,7 @@ public partial class RpcMethodHandler
         }
 
         var store = _authServices.GetRequiredService<ProfileStore>();
-        var collection = await store.LoadAsync(cancellationToken);
+        var collection = await ProfileStoreCallAsync(() => store.LoadAsync(cancellationToken));
 
         var profile = collection.ActiveProfile;
         if (profile == null)
@@ -233,14 +249,12 @@ public partial class RpcMethodHandler
 
         if (!result.Success)
         {
-            throw new RpcException(
-                ErrorCodes.Connection.EnvironmentNotFound,
-                result.ErrorMessage ?? $"Environment '{environment}' not found");
+            throw EnvSelectFailure(result, environment);
         }
 
         var resolved = result.Environment!;
         profile.Environment = resolved;
-        await store.SaveAsync(collection, cancellationToken);
+        await ProfileStoreCallAsync(() => store.SaveAsync(collection, cancellationToken));
 
         // Invalidate the active profile's env list cache; other profiles' caches remain valid.
         var activeProfileKey = profile.Name ?? profile.DisplayIdentifier;

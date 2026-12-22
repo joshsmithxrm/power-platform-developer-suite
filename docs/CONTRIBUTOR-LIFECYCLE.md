@@ -3,7 +3,7 @@
 Maintainers own a contribution through landing, credit, communication and source-PR
 disposition. This policy applies with any development tool, including no AI tool.
 It grants no authority to merge, publish, send a reply or close someone else's PR. Who may merge
-is in [MERGE-POLICY.md](MERGE-POLICY.md#who-merges); an outside contributor's pull request is
+is in [MERGE-POLICY.md](MERGE-POLICY.md#who-decides); an outside contributor's pull request is
 maintainer first.
 
 ## Choose the landing route early
@@ -64,9 +64,9 @@ Use `merge-original` for direct landing; incorporation uses the other two choice
 For incorporation, explain the landing location and remaining source-PR work in
 the prepared reply; keeping a PR open also needs an explicit reason and owner.
 
-When sending or closing needs Josh's permission, prepare the exact reply and
+When sending or closing needs the maintainer's permission, prepare the exact reply and
 closure/keep-open decision, mark them `pending-approval`, and bring that concrete
-decision to him. Continue independent authorized work. Do not silently leave
+decision to the maintainer. Continue independent authorized work. Do not silently leave
 closeout unowned, treat a draft as sent, or treat permission as implied by elapsed
 time. Record evidence for actual communication and disposition when completed.
 
@@ -78,9 +78,8 @@ communication/disposition remains visible until completed or explicitly decided.
 
 ## Lightweight checklist and local validation
 
-The [maintainer merge checklist](MERGE-POLICY.md#maintainer-merge-checklist) lists
-the applicable modes and what each provenance record needs. Maintainers
-can record evidence in the PR body, an attached review artifact or a local JSON
+Choose the applicable route above and verify the squash author, message and resulting credit.
+Maintainers can record evidence in the PR body, an attached review artifact or a local JSON
 file; there is no requirement to commit personal information or a ledger for every
 PR. No-contribution work uses this minimal record:
 

@@ -31,7 +31,6 @@ using PPDS.Cli.Services.Users;
 using PPDS.Cli.Services.Views;
 using PPDS.Cli.Services.WebApi;
 using PPDS.Cli.Services.WebResources;
-using PPDS.Cli.Tui.Infrastructure;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Metadata;
 using PPDS.Dataverse.Metadata.Authoring;
@@ -45,7 +44,7 @@ namespace PPDS.Cli.Services;
 /// </summary>
 /// <remarks>
 /// Application services encapsulate business logic shared between
-/// CLI commands, TUI wizards, and daemon RPC handlers.
+/// CLI commands and daemon RPC handlers.
 /// </remarks>
 public static class ServiceRegistration
 {
@@ -158,9 +157,6 @@ public static class ServiceRegistration
             var metadataProvider = sp.GetService<ICachedMetadataProvider>();
             return new SqlLanguageService(metadataProvider);
         });
-
-        // TUI theming
-        services.AddSingleton<ITuiThemeService, TuiThemeService>();
 
         // Environment configuration
         // A host that must never lower protection (the MCP server) registers ProtectionLoweringPolicy.Refuse.
@@ -311,6 +307,10 @@ public static class ServiceRegistration
             sp.GetService<ICachedMetadataProvider>(),
             sp.GetRequiredService<IOrganizationBaseLanguageProvider>()));
 
+        // Values of data update, converted by each column's type from metadata (#1917).
+        services.AddTransient<IDataUpdateValueService>(sp => new DataUpdateValueService(
+            sp.GetRequiredService<IDataverseConnectionPool>()));
+
         services.AddTransient<IRoleService>(sp => new RoleService(
             sp.GetRequiredService<IDataverseConnectionPool>(),
             sp.GetRequiredService<IShakedownGuard>(),
@@ -319,6 +319,7 @@ public static class ServiceRegistration
         // Data query service — thin pool wrapper for Delete/Truncate/Update query logic (M6).
         services.AddTransient<IDataQueryService>(sp => new DataQueryService(
             sp.GetRequiredService<IDataverseConnectionPool>(),
+            sp.GetRequiredService<ICachedMetadataProvider>(),
             sp.GetRequiredService<ILogger<DataQueryService>>()));
 
         // Model-driven app service — manages app navigation, sitemap XML, and component visibility.
@@ -344,7 +345,8 @@ public static class ServiceRegistration
             sp.GetRequiredService<IMetadataQueryService>(),
             sp.GetRequiredService<ILogger<FormService>>(),
             sp.GetRequiredService<IEnvironmentConfirmationService>(),
-            sp.GetRequiredService<FormMutationCoordinator>()));
+            sp.GetRequiredService<FormMutationCoordinator>(),
+            sp.GetRequiredService<IOrganizationBaseLanguageProvider>()));
 
         // Record selection for data delete --file (#1915) and the data truncate loop (#1922).
         services.AddTransient<IRecordIdFileService>(sp => new RecordIdFileService(

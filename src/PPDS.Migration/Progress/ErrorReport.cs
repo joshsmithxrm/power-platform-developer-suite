@@ -127,6 +127,38 @@ namespace PPDS.Migration.Progress
         public int FailureCount { get; set; }
 
         /// <summary>
+        /// Gets or sets writes known not to have run, excluded from the attempted total.
+        /// </summary>
+        public int? NotAttemptedCount { get; set; }
+
+        /// <summary>Confirmed primary writes.</summary>
+        public int RecordsImported { get; set; }
+
+        /// <summary>Confirmed deferred updates.</summary>
+        public int RecordsUpdated { get; set; }
+
+        /// <summary>Primary writes awaiting verification.</summary>
+        public int? RecordsUnconfirmed { get; set; }
+
+        /// <summary>Deferred updates awaiting verification.</summary>
+        public int? DeferredUpdatesUnconfirmed { get; set; }
+
+        /// <summary>Primary writes known not to have run.</summary>
+        public int? RecordsNotAttempted { get; set; }
+
+        /// <summary>Deferred updates known not to have run.</summary>
+        public int? DeferredUpdatesNotAttempted { get; set; }
+
+        /// <summary>Confirmed associations, excluded from record totals.</summary>
+        public int? RelationshipsProcessed { get; set; }
+
+        /// <summary>All withheld links, including expected skips.</summary>
+        public int? RelationshipsSkipped { get; set; }
+
+        /// <summary>Rejected associations, excluded from record totals.</summary>
+        public int? RelationshipsFailed { get; set; }
+
+        /// <summary>
         /// Gets or sets the total import duration.
         /// </summary>
         public TimeSpan Duration { get; set; }
@@ -180,7 +212,8 @@ namespace PPDS.Migration.Progress
         public Guid? RecordId { get; set; }
 
         /// <summary>
-        /// Gets or sets the record index (position in batch).
+        /// Gets or sets the record index: the zero-based position of the record among the records
+        /// of its entity sent for import (after record filters), across all batches.
         /// </summary>
         public int? RecordIndex { get; set; }
 
@@ -188,6 +221,13 @@ namespace PPDS.Migration.Progress
         /// Gets or sets the Dataverse error code.
         /// </summary>
         public int? ErrorCode { get; set; }
+
+        /// <summary>The effective write operation, when known.</summary>
+        public string? Operation { get; set; }
+
+        /// <summary>True when the target must be verified before retrying this write.</summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+        public bool IsUnconfirmed { get; init; }
 
         /// <summary>
         /// Gets or sets the error message.
@@ -205,12 +245,9 @@ namespace PPDS.Migration.Progress
         public DateTime Timestamp { get; set; }
 
         /// <summary>
-        /// Gets or sets diagnostics identifying which record(s) caused the batch failure.
+        /// Gets or sets fields in the failed batch whose reference IDs match IDs in the fault.
+        /// A match alone does not establish why a write failed.
         /// </summary>
-        /// <remarks>
-        /// Populated when a batch fails with a "Does Not Exist" error. Contains details
-        /// about which record contains the problematic reference and the pattern detected.
-        /// </remarks>
         public IReadOnlyList<BatchFailureDiagnostic>? Diagnostics { get; set; }
     }
 

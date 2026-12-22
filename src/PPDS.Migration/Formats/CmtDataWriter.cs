@@ -166,7 +166,7 @@ namespace PPDS.Migration.Formats
             await writer.WriteStartElementAsync(null, "entities", null).ConfigureAwait(false);
             await writer.WriteAttributeStringAsync("xmlns", "xsd", null, "http://www.w3.org/2001/XMLSchema").ConfigureAwait(false);
             await writer.WriteAttributeStringAsync("xmlns", "xsi", null, "http://www.w3.org/2001/XMLSchema-instance").ConfigureAwait(false);
-            await writer.WriteAttributeStringAsync(null, "timestamp", null, DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ")).ConfigureAwait(false);
+            await writer.WriteAttributeStringAsync(null, "timestamp", null, DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ", CultureInfo.InvariantCulture)).ConfigureAwait(false);
 
             foreach (var (entityName, records) in data.EntityData)
             {
@@ -245,7 +245,7 @@ namespace PPDS.Migration.Formats
                     break;
 
                 case OptionSetValue osv:
-                    await writer.WriteAttributeStringAsync(null, "value", null, osv.Value.ToString()).ConfigureAwait(false);
+                    await writer.WriteAttributeStringAsync(null, "value", null, osv.Value.ToString(CultureInfo.InvariantCulture)).ConfigureAwait(false);
                     break;
 
                 case Money m:
@@ -254,7 +254,7 @@ namespace PPDS.Migration.Formats
 
                 case DateTime dt:
                     // CMT uses ISO 8601 format with 7 decimal places
-                    stringValue = dt.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ", CultureInfo.InvariantCulture);
+                    stringValue = ArchiveDateTime.ToUtc(dt).ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ", CultureInfo.InvariantCulture);
                     await writer.WriteAttributeStringAsync(null, "value", null, stringValue).ConfigureAwait(false);
                     break;
 
@@ -268,7 +268,11 @@ namespace PPDS.Migration.Formats
                     break;
 
                 case int i:
-                    await writer.WriteAttributeStringAsync(null, "value", null, i.ToString()).ConfigureAwait(false);
+                    await writer.WriteAttributeStringAsync(null, "value", null, i.ToString(CultureInfo.InvariantCulture)).ConfigureAwait(false);
+                    break;
+
+                case long l:
+                    await writer.WriteAttributeStringAsync(null, "value", null, l.ToString(CultureInfo.InvariantCulture)).ConfigureAwait(false);
                     break;
 
                 case decimal d:
@@ -340,6 +344,13 @@ namespace PPDS.Migration.Formats
                 await writer.WriteAttributeStringAsync(null, "primaryidfield", null, entity.PrimaryIdField).ConfigureAwait(false);
                 await writer.WriteAttributeStringAsync(null, "primarynamefield", null, entity.PrimaryNameField).ConfigureAwait(false);
                 await writer.WriteAttributeStringAsync(null, "disableplugins", null, entity.DisablePlugins.ToString().ToLowerInvariant()).ConfigureAwait(false);
+
+                // Write importMode if set
+                var importModeStr = CmtSchemaWriter.ToImportModeAttributeValue(entity.ImportMode);
+                if (importModeStr != null)
+                {
+                    await writer.WriteAttributeStringAsync(null, "importMode", null, importModeStr).ConfigureAwait(false);
+                }
 
                 // Write fields
                 await writer.WriteStartElementAsync(null, "fields", null).ConfigureAwait(false);
