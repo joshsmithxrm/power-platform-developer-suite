@@ -472,123 +472,6 @@ namespace PPDS.Dataverse.BulkOperations
         }
 
         /// <summary>
-        /// Checks if an exception indicates an authentication/authorization failure.
-        /// This includes both token failures (expired/invalid token) and permission failures
-        /// (user lacks privilege). Use <see cref="IsTokenFailure"/> to distinguish between them.
-        /// </summary>
-        /// <param name="exception">The exception to check.</param>
-        /// <returns>True if this is an authentication or authorization failure.</returns>
-        private static bool IsAuthFailure(Exception exception)
-        {
-            // MessageSecurityException indicates the token wasn't sent or was rejected.
-            // This can occur when the OAuth token expires and refresh fails.
-            if (exception is MessageSecurityException)
-            {
-                return true;
-            }
-
-            // Check for common auth failure patterns in FaultException
-            if (exception is FaultException<OrganizationServiceFault> faultEx)
-            {
-                var fault = faultEx.Detail;
-
-                // Common auth error codes
-                // -2147180286: Caller does not have privilege
-                // -2147204720: User is disabled
-                // -2147180285: AccessDenied
-                var authErrorCodes = new[]
-                {
-                    -2147180286, // No privilege
-                    -2147204720, // User disabled
-                    -2147180285, // Access denied
-                };
-
-                if (authErrorCodes.Contains(fault.ErrorCode))
-                {
-                    return true;
-                }
-
-                // Check message for auth-related keywords
-                var message = fault.Message?.ToLowerInvariant() ?? "";
-                if (message.Contains("authentication") ||
-                    message.Contains("authorization") ||
-                    message.Contains("token") ||
-                    message.Contains("expired") ||
-                    message.Contains("credential"))
-                {
-                    return true;
-                }
-            }
-
-            // Check for HTTP 401/403 in inner exceptions
-            if (exception.InnerException is HttpRequestException httpEx)
-            {
-                var message = httpEx.Message?.ToLowerInvariant() ?? "";
-                if (message.Contains("401") || message.Contains("403") ||
-                    message.Contains("unauthorized") || message.Contains("forbidden"))
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        /// <summary>
-        /// Checks if an exception indicates a token/credential failure that requires seed invalidation.
-        /// This is a subset of auth failures - specifically those where the authentication context
-        /// itself is broken (token expired, credential invalid) rather than permission issues.
-        /// </summary>
-        /// <remarks>
-        /// Token failures require invalidating the seed client so a fresh authentication can occur.
-        /// Permission failures (user lacks privilege, user disabled) don't require seed invalidation
-        /// because the authentication is valid - the user just doesn't have access.
-        /// </remarks>
-        /// <param name="exception">The exception to check.</param>
-        /// <returns>True if this is a token failure requiring seed invalidation.</returns>
-        private static bool IsTokenFailure(Exception exception)
-        {
-            // MessageSecurityException with "Anonymous" means the token wasn't sent at all.
-            // This is the clearest indicator that the token expired and MSAL refresh failed.
-            if (exception is MessageSecurityException)
-            {
-                return true;
-            }
-
-            // HTTP 401 Unauthorized means the token was rejected by the server.
-            // This is different from 403 Forbidden which is a permission issue.
-            if (exception.InnerException is HttpRequestException httpEx)
-            {
-                var message = httpEx.Message?.ToLowerInvariant() ?? "";
-                if (message.Contains("401") || message.Contains("unauthorized"))
-                {
-                    return true;
-                }
-            }
-
-            // Check for explicit token expiration in FaultException messages
-            if (exception is FaultException<OrganizationServiceFault> faultEx)
-            {
-                var message = faultEx.Detail.Message?.ToLowerInvariant() ?? "";
-
-                // Token expiration messages
-                if (message.Contains("token") && message.Contains("expired"))
-                {
-                    return true;
-                }
-
-                // Credential issues
-                if (message.Contains("credential") &&
-                    (message.Contains("invalid") || message.Contains("expired")))
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        /// <summary>
         /// Checks if an exception indicates a connection/network failure.
         /// </summary>
         /// <param name="exception">The exception to check.</param>
@@ -800,19 +683,9 @@ namespace PPDS.Dataverse.BulkOperations
                 // Deletes follow the same rule as creates, updates and upserts.
                 catch (Exception ex) when (dispatched && WriteTransport.IsUnconfirmed(ex))
                 {
-                    return new BulkOperationResult
-                    {
-                        FailureCount = batch.Count,
-                        WasCancelled = cancellationToken.IsCancellationRequested,
-                        Errors = batch.Select((record, index) => UnconfirmedWrite(index, record switch
-                        {
-                            Entity entity => entity.Id,
-                            Guid id => id,
-                            _ => Guid.Empty
-                        })).ToList()
-                    };
+                    return AllUnconfirmed(batch, cancelled: cancellationToken.IsCancellationRequested);
                 }
-                catch (Exception ex) when (IsAuthFailure(ex))
+                catch (Exception ex) when (AuthenticationErrorDetector.IsAuthenticationFailure(ex))
                 {
                     authAttempts++;
 
@@ -833,16 +706,32 @@ namespace PPDS.Dataverse.BulkOperations
 
                     // If this is a token failure (not just a permission issue), invalidate the seed.
                     // This ensures the next connection gets a fresh authentication context.
-                    if (IsTokenFailure(ex))
+                    if (AuthenticationErrorDetector.RequiresReauthentication(ex))
                     {
                         _connectionPool.InvalidateSeed(failedConnection);
+                    }
+
+                    // HTTP 401 and 403 and a rejected token turn the request away before it runs. A server fault can come
+                    // later, and only on a standard table is it certain that nothing of the batch was written.
+                    if (dispatched && ServerAnswer(ex) is { } answer)
+                    {
+                        // Reading the kind of table needs a connection of its own.
+                        if (client != null) await client.DisposeAsync();
+                        client = null;
+                        if (options.ElasticTable || !await IsStandardTableAsync(entityLogicalName, clientOptions, cancellationToken))
+                        {
+                            return AllUnconfirmed(batch, answer is FaultException<OrganizationServiceFault> fault
+                                ? FormatCleanFaultMessage(fault) : answer.Message);
+                        }
                     }
 
                     if (authAttempts >= maxRetries)
                     {
                         throw new DataverseConnectionException(
                             failedConnection,
-                            $"Authentication failure after {authAttempts} attempts",
+                            ex is DataverseAuthenticationException
+                                ? $"Authentication failure after {authAttempts} attempts. {ex.Message}"
+                                : $"Authentication failure after {authAttempts} attempts",
                             ex);
                     }
 
@@ -1125,9 +1014,10 @@ namespace PPDS.Dataverse.BulkOperations
             {
                 response = (ExecuteMultipleResponse)await client.ExecuteAsync(request, cancellationToken);
             }
-            catch (FaultException ex) when (!TryGetThrottleInfo(ex, out _, out _))
+            catch (Exception ex) when (ServerAnswer(ex) is { } known && !TryGetThrottleInfo(known, out _, out _))
             {
-                var answer = ex is FaultException<OrganizationServiceFault> fault ? FormatCleanFaultMessage(fault) : ex.Message;
+                var answered = ServerAnswer(ex)!;
+                var answer = answered is FaultException<OrganizationServiceFault> fault ? FormatCleanFaultMessage(fault) : answered.Message;
                 _logger.LogError(
                     "The single writes of a refused batch failed as a whole, so it is not known which were applied. BatchSize: {BatchSize}. {Error}",
                     records.Count, answer);
@@ -1174,6 +1064,23 @@ namespace PPDS.Dataverse.BulkOperations
                 UpdatedCount = updated
             };
         }
+
+        /// <summary>The result of a batch of which it is not known what was written.</summary>
+        private static BulkOperationResult AllUnconfirmed<T>(IReadOnlyCollection<T> batch, string? serverAnswer = null, bool cancelled = false) => new()
+        {
+            FailureCount = batch.Count,
+            WasCancelled = cancelled,
+            Errors = batch.Select((record, index) => UnconfirmedWrite(index, record switch
+            {
+                Entity entity => entity.Id,
+                Guid id => id,
+                _ => Guid.Empty
+            }, serverAnswer)).ToList()
+        };
+
+        /// <summary>The server's fault, also when the pooled client handed it on as a sign-in failure; null for any other exception.</summary>
+        private static FaultException? ServerAnswer(Exception ex) =>
+            ex as FaultException ?? (ex as DataverseAuthenticationException)?.InnerException as FaultException;
 
         private static BulkOperationError RefusedWrite(List<Entity> records, int index, OrganizationServiceFault fault)
         {
