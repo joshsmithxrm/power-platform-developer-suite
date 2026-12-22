@@ -161,7 +161,7 @@ public static class ErrorExitCodes
         // The command ran and cannot say how it ended: a check that was not completed, or a write that was not confirmed.
         (ExitCodes.Incomplete,
         [
-            ErrorCodes.Operation.Timeout, ErrorCodes.Data.WriteUnconfirmed, ErrorCodes.Solution.ImportUnconfirmed,
+            ErrorCodes.Operation.Timeout, ErrorCodes.Data.WriteUnconfirmed, ErrorCodes.Operation.WriteNotConfirmed, ErrorCodes.Solution.ImportUnconfirmed,
             ErrorCodes.Plugin.VerificationFailed, ErrorCodes.View.VerificationFailed,
             ErrorCodes.MetadataAuthoring.DependencyCheckIncomplete, MetadataErrorCodes.WriteNotConfirmed, MetadataErrorCodes.PublishNotCompleted,
             FormErrorCodes.RepairWriteOutcomeUnknown, FormErrorCodes.RepairNotVerified,

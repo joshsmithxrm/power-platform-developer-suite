@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Services.Query;
 using PPDS.Cli.Services.WebApi;
@@ -177,21 +178,23 @@ public static class ApiRequestCommand
             out var httpMethod, out var parsedHeaders);
         if (validation.HasValue)
         {
-            Console.Error.WriteLine($"Error: {validation.Value.Error}");
+            ServiceFactory.CreateOutputWriter(globalOptions).WriteError(
+                new StructuredError(ErrorCodes.Validation.InvalidArguments, validation.Value.Error));
             return validation.Value.ExitCode;
         }
 
-        // Resolve --body-file from disk (reads the file into the request body).
-        var bodyResolution = await ResolveBodyAsync(body, bodyFile, cancellationToken);
-        if (bodyResolution.Error != null)
-        {
-            Console.Error.WriteLine($"Error: {bodyResolution.Error}");
-            return bodyResolution.ExitCode;
-        }
-        body = bodyResolution.Body;
-
         try
         {
+            // Resolve --body-file from disk (reads the file into the request body).
+            var bodyResolution = await ResolveBodyAsync(body, bodyFile, cancellationToken);
+            if (bodyResolution.Error != null)
+            {
+                ServiceFactory.CreateOutputWriter(globalOptions).WriteError(
+                    new StructuredError(ErrorCodes.Validation.FileNotFound, bodyResolution.Error, Target: bodyFile));
+                return bodyResolution.ExitCode;
+            }
+            body = bodyResolution.Body;
+
             await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
                 profile,
                 environment,
@@ -222,16 +225,11 @@ public static class ApiRequestCommand
         {
             return ex.WriteTo(ServiceFactory.CreateOutputWriter(globalOptions));
         }
-        catch (PpdsException ex) when (ex.ErrorCode.StartsWith("Environment.", StringComparison.Ordinal))
-        {
-            // Not confirmed, or the wrong environment: the same exit codes as every other command.
-            Console.Error.WriteLine($"Error: {ex.UserMessage}");
-            return ExceptionMapper.ToExitCode(ex);
-        }
         catch (Exception ex)
         {
-            Console.Error.WriteLine($"Error: {ex.Message}");
-            return 3; // auth/connectivity failure per spec
+            var (error, exitCode) = ExceptionMapper.MapWithExitCode(ex, context: "api request", debug: globalOptions.Debug);
+            ServiceFactory.CreateOutputWriter(globalOptions).WriteError(error);
+            return exitCode;
         }
     }
 
@@ -282,7 +280,7 @@ public static class ApiRequestCommand
         foreach (var line in FormatResponsePreamble(response, include))
             Console.Error.WriteLine(line);
         Console.Error.WriteLine(response.Body);
-        return 1; // non-2xx per spec
+        return ExitCodes.PartialSuccess;
     }
 
     /// <summary>

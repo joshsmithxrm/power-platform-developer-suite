@@ -89,4 +89,29 @@ public sealed class ApiRequestMissingTypeTests : IDisposable
         // A caller refused for a missing confirmation is not shown how to lower the protection (#1829).
         Assert.DoesNotContain("env config", _error.ToString());
     }
+
+    [Theory]
+    [InlineData("--path accounts", 3, "Validation.InvalidArguments")]
+    [InlineData("--path /api/data/v9.2/accounts --body-file absent.json", 6, "Validation.FileNotFound")]
+    [InlineData("--path /api/data/v9.2/accounts --profile nobody", 6, "Auth.ProfileNotFound")]
+    public async Task AFailure_HasTheExitCodeOfItsError_AndIsJsonWhenAsked(string arguments, int expectedExit, string expectedCode)
+    {
+        var originalOut = Console.Out;
+        using var output = new StringWriter();
+        Console.SetOut(output);
+        int exit;
+        try
+        {
+            exit = await new RootCommand { ApiRequestCommand.Create() }
+                .Parse(["request", .. arguments.Split(' '), "--output-format", "json"]).InvokeAsync();
+        }
+        finally
+        {
+            Console.SetOut(originalOut);
+        }
+
+        Assert.True(exit == expectedExit, $"Exit code {exit}: {output}{_error}");
+        using var json = System.Text.Json.JsonDocument.Parse(output.ToString());
+        Assert.Equal(expectedCode, json.RootElement.GetProperty("error").GetProperty("code").GetString());
+    }
 }

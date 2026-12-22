@@ -32,7 +32,7 @@ public static class ExitCodes
     /// <summary>The input was read and did not pass a check: a mapping file, a filter that matches nothing, a limit.</summary>
     public const int ValidationError = 8;
 
-    /// <summary>Not allowed: a read-only environment, a managed component, or a missing privilege.</summary>
+    /// <summary>Not allowed: a managed component or a missing privilege.</summary>
     public const int Forbidden = 9;
 
     /// <summary>What is there now is in the way: dependents, a name in use, a draft or record that changed meanwhile.</summary>

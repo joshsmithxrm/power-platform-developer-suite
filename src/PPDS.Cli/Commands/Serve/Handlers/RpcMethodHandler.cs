@@ -469,6 +469,7 @@ public partial class RpcMethodHandler : IDisposable
     /// </summary>
     private static RpcException MapPpdsToRpcException(PpdsException ex)
     {
+        ex = ExceptionMapper.ForClient(ex);
         var message = DataverseRefusal.Message(ex);
         var data = new RpcErrorData { Code = ex.ErrorCode, Message = message };
 
@@ -648,7 +649,7 @@ public partial class RpcMethodHandler : IDisposable
                 refusal.ErrorCode);
             throw MapPpdsToRpcException(refusal);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException ex) when (ex.InnerException is not TimeoutException)
         {
             // Cancellation is cooperative — surface as-is so StreamJsonRpc maps to the standard
             // cancellation response. Not a bug and not a daemon fault.
@@ -682,7 +683,9 @@ public partial class RpcMethodHandler : IDisposable
 
             // Redact the exception message to avoid leaking filesystem paths, connection strings,
             // or other operator-only details to the remote client. The correlationId is the join
-            // key between the thin client message and the detailed server log.
+            // key between the thin client message and the detailed server log. The code says what kind of failure it was (#1672).
+            if (ExceptionMapper.ForClient(ex) is { } known)
+                throw new RpcException(known.Code, $"{known.Message} CorrelationId: {correlationId}.");
             throw new RpcException(
                 ErrorCodes.Operation.Internal,
                 $"Internal error in {methodName}. CorrelationId: {correlationId}.");

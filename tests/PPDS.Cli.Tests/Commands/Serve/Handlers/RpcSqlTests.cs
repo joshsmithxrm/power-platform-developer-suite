@@ -75,7 +75,7 @@ public sealed class RpcSqlTests : IAsyncLifetime
             ErrorCodes.External.MissingPrivilege, "The signed-in user is missing the Dataverse privilege prvReadAccount. An administrator can add it to one of the user's security roles." },
         { new QueryExecutionException(QueryErrorCode.ExecutionFailed, "Add an 'order' element to the FetchXML."), ErrorCodes.Query.ExecutionFailed, "Add an 'order' element to the FetchXML." },
         { new XmlException("The 'x' start tag does not match"), ErrorCodes.Query.InvalidFetchXml, "Invalid FetchXML: The 'x' start tag does not match" },
-        { new IOException("C:\\secret\\file"), ErrorCodes.Operation.Internal, null },
+        { new IOException("C:\\secret\\file"), ErrorCodes.Operation.FileAccessFailed, null },
     };
 
     /// <summary>A failure that is about the query says why (#2414); any other stays in the log.</summary>

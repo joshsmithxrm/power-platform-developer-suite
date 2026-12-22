@@ -43,6 +43,7 @@ public static class McpToolErrorHelper
     /// <param name="ex">The originating <see cref="PpdsException"/>.</param>
     internal static string StructuredError(PpdsException ex)
     {
+        ex = ExceptionMapper.ForClient(ex);
         var payload = new StructuredErrorPayload
         {
             ErrorCode = ex.ErrorCode,
@@ -78,10 +79,12 @@ public static class McpToolErrorHelper
             throw new McpException(JsonSerializer.Serialize(profilesPayload, SerializerOptions), McpErrorCode.InternalError);
         }
 
+        // The same code as in the CLI (#1672), without the exception's own text.
+        var known = ExceptionMapper.ForClient(ex);
         var payload = new StructuredErrorPayload
         {
-            ErrorCode = ErrorCodes.Operation.Internal,
-            UserMessage = "An internal error occurred. See server logs for details."
+            ErrorCode = known?.Code ?? ErrorCodes.Operation.Internal,
+            UserMessage = $"{known?.Message ?? "An internal error occurred."} See server logs for details."
         };
 
         var json = JsonSerializer.Serialize(payload, SerializerOptions);

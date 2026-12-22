@@ -23,12 +23,12 @@ This page describes PPDS 2.0. Within a major version, an error code keeps its ex
 | 6 | Something you named does not exist: a profile, an environment, a file, a table, a record. | Check the name and the environment. |
 | 7 | `data load` could not match every column of the file. | Write a mapping file with `--generate-mapping`, or leave the columns out with `--skip-unmapped`. |
 | 8 | The input was read and did not pass a check: a mapping file, a filter that matches nothing, more records than `--max-affected`. | Correct what the message names. |
-| 9 | It is not allowed: a read-only environment, a managed component, a missing privilege. | Do not try again. Somebody has to change the permission or the environment. |
+| 9 | It is not allowed: a managed component or a missing privilege. | Do not try again. Somebody has to change the permission or the component. |
 | 10 | What is there now is in the way: dependents, a name that is taken, a draft or record that changed meanwhile. | Resolve what the message names, then run the command again. |
 | 11 | The command needs a confirmation that nobody gave. Nothing was changed. | Check what it would do, then add the option that the message names. |
 | 12 | The command ran and cannot say how it ended: a check was not completed, or a write was not confirmed. | Look at the environment before you run it again. |
 
-A command line that cannot be read, such as one with an unknown option, exits 3. A command that you stop, or whose question you answer with no, exits 0 or 2.
+A command line that cannot be read, such as one with an unknown option, exits 3. Some options check that their file exists before the command runs, such as `--config` of `plugins deploy`. They count as part of the command line, so a missing file exits 3 there and 6 elsewhere. A command that you stop, or whose question you answer with no, exits 0 or 2.
 
 ## The exit code of each error code
 
@@ -46,7 +46,7 @@ A command line that cannot be read, such as one with an unknown option, exits 3.
 | 9 | `Environment.ProtectionLoweringRefused`, `Environment.ReadOnly`, `External.MissingPrivilege`, `Flow.ReadOnly`, `Forms.FormNotCustomizable`, `MetadataAuthoring.CannotDeleteManaged`, `Safety.ShakedownActive`, `View.ManagedComponentNotEditable` |
 | 10 | `Auth.ProfileExists`, `CustomApi.HasDependents`, `CustomApi.NameInUse`, `DataSource.HasDependents`, `Flow.BatchLimitExceeded`, `Flow.ConnectionReferenceBlocked`, `Flow.DependenciesUnverified`, `Flow.PlanChanged`, `Flow.PreconditionChanged`, `Flow.PreflightBlocked`, `Flow.SolutionMembershipRequired`, `Flow.StateUnverified`, `Forms.DuplicateSectionName`, `Forms.DuplicateSubgridName`, `Forms.DuplicateTabName`, `Forms.FieldAlreadyInTarget`, `Forms.StaleDraft`, `MetadataAuthoring.DependencyConflict`, `MetadataAuthoring.DuplicateSchemaName`, `MetadataAuthoring.KeyLimitExceeded`, `ModelDrivenApp.CopilotAlreadyInApp`, `ModelDrivenApp.CopilotAppUnsupported`, `ModelDrivenApp.EntityAlreadyInApp`, `ModelDrivenApp.StaleDraft`, `Operation.Dependency`, `Operation.Duplicate`, `Operation.InProgress`, `Operation.SelectionChanged`, `Plugin.FieldNotWritable`, `Plugin.HasChildren`, `Plugin.HasHiddenSteps`, `Plugin.ImageUpdateConflict`, `Plugin.InUse`, `Plugin.PackageAssemblyMismatch`, `Plugin.PackageIdentityChanged`, `Plugin.PackageIdentityMismatch`, `Profile.ChangedElsewhere`, `Profile.Locked`, `Profile.NameInUse`, `ServiceEndpoint.HasDependents`, `ServiceEndpoint.NameInUse`, `View.NoLayout`, `View.StaleDraft`, `WebResource.AlreadyExists`, `WebResource.Conflict` |
 | 11 | `Environment.ConfirmationRequired`, `Environment.ConfirmationTargetMismatch`, `Environment.ProtectionLoweringConfirmationRequired`, `Operation.ConfirmationRequired` |
-| 12 | `Data.WriteUnconfirmed`, `Flow.OutcomeUnknown`, `Flow.VerificationTimeout`, `Forms.RepairNotVerified`, `Forms.RepairWriteOutcomeUnknown`, `MetadataAuthoring.DependencyCheckIncomplete`, `MetadataAuthoring.PublishNotCompleted`, `MetadataAuthoring.WriteNotConfirmed`, `Operation.Timeout`, `Plugin.VerificationFailed`, `Solution.ImportUnconfirmed`, `View.VerificationFailed` |
+| 12 | `Data.WriteUnconfirmed`, `Flow.OutcomeUnknown`, `Flow.VerificationTimeout`, `Forms.RepairNotVerified`, `Forms.RepairWriteOutcomeUnknown`, `MetadataAuthoring.DependencyCheckIncomplete`, `MetadataAuthoring.PublishNotCompleted`, `MetadataAuthoring.WriteNotConfirmed`, `Operation.Timeout`, `Operation.WriteNotConfirmed`, `Plugin.VerificationFailed`, `Solution.ImportUnconfirmed`, `View.VerificationFailed` |
 <!-- error-codes:end -->
 
 ## The codes of each command
@@ -56,9 +56,9 @@ Every command can return the error codes that start with `Auth.`, `Connection.`,
 <!-- commands:start -->
 | Command | Its own error codes | Results with another exit code |
 |---|---|---|
-| `api` | `Api.*` | `api request`: exit 1 when Dataverse answered with a status other than 2xx; the answer is the output |
+| `api` | `Api.*` | `api request`: exit 1 when Dataverse answered with a status other than 2xx; the answer is on stderr |
 | `custom-apis` | `CustomApi.*` |  |
-| `data` | `Data.*`, `Query.*` | `data import`, `data copy`, `data load`, `data update`, `data delete`, `data truncate`: exit 1 when some of the records failed, or the first failure stopped it<br/>`data import`, `data copy`, `data load`, `data update`, `data delete`, `data truncate`: exit 12 when Dataverse did not answer for some of the records<br/>`data users`: exit 1 when the mapping was made, and some source users have no user in the target or more than one |
+| `data` | `Data.*`, `Query.*` | `data import`, `data copy`, `data load`, `data update`, `data delete`, `data truncate`: exit 1 when some of the records failed, or the first failure stopped it<br/>`data import`, `data copy`, `data load`, `data update`, `data delete`, `data truncate`: exit 12 when Dataverse did not answer for some of the records<br/>`data import`, `data copy`, `data truncate`: exit 2 when something other than a record stopped it after it began to write, such as a lost connection; the counts say what was written<br/>`data users`: exit 1 when the mapping was made, and some source users have no user in the target or more than one |
 | `data-providers` | `DataProvider.*` |  |
 | `data-sources` | `DataSource.*` |  |
 | `deployment-settings` |  | `deployment-settings validate`: exit 8 when the file has errors; they are in the output |

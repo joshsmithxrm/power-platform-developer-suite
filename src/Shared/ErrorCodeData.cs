@@ -10,4 +10,10 @@ internal static class ErrorCodeData
 {
     /// <summary>The key. <c>ErrorExitCodes.DataKey</c> in PPDS.Cli is the same text.</summary>
     internal const string Key = "PPDS.ErrorCode";
+
+    /// <summary>
+    /// Set by a pooled client on the failure of a request that changes data, when it was sent and Dataverse did not answer:
+    /// it may have been carried out. <c>ExceptionMapper</c> in PPDS.Cli looks for it, also inside another exception.
+    /// </summary>
+    internal const string WriteNotAnswered = "PPDS.WriteNotAnswered";
 }

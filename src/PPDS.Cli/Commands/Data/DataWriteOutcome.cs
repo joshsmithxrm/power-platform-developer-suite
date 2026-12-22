@@ -36,7 +36,7 @@ internal static class DataWriteOutcome
     /// Reports a run that something other than a record stopped, such as a lost sign-in: what was written until then, in
     /// the names of the command's own result, and the error (#2395).
     /// </summary>
-    /// <returns>12 when Dataverse did not answer for a write, otherwise 2.</returns>
+    /// <returns>12 when Dataverse did not answer for a write, otherwise the exit code of the error.</returns>
     internal static int WriteBrokenOff(
         DataverseConnectionException stop, BulkOperationResult done, string action, string written, bool json, bool debug)
     {
@@ -82,7 +82,7 @@ internal static class DataWriteOutcome
                 Console.Error.WriteLine(error.Details);
         }
 
-        return unconfirmed > 0 ? ExitCodes.Incomplete : ExitCodes.Failure;
+        return unconfirmed > 0 ? ExitCodes.Incomplete : ExceptionMapper.ToExitCode(stop);
     }
 
     /// <summary>

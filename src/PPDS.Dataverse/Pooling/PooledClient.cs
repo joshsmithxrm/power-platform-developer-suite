@@ -7,6 +7,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using PPDS.Dataverse.Client;
 using PPDS.Dataverse.Resilience;
+using PPDS.Internal;
 
 namespace PPDS.Dataverse.Pooling
 {
@@ -169,7 +170,9 @@ namespace PPDS.Dataverse.Pooling
         /// <inheritdoc />
         public Task<string> SendWebApiAsync(HttpMethod method, string path, string? body,
             IReadOnlyDictionary<string, string>? headers, CancellationToken ct)
-            => _throttleDetector.ExecuteAsync(() => _client.SendWebApiAsync(method, path, body, headers, ct));
+            => method == HttpMethod.Get || method == HttpMethod.Head || method == HttpMethod.Options
+                ? _throttleDetector.ExecuteAsync(() => _client.SendWebApiAsync(method, path, body, headers, ct))
+                : WriteAsync(() => _client.SendWebApiAsync(method, path, body, headers, ct), ct);
 
         /// <summary>
         /// Updates the last used timestamp.
@@ -234,11 +237,60 @@ namespace PPDS.Dataverse.Pooling
             }
         }
 
+        #region Writes without an answer
+
+        // The names of the SDK's messages that only read start with one of these. Any other message counts as a write.
+        private static readonly string[] ReadPrefixes =
+            ["Retrieve", "Get", "Is", "CanBe", "CanManyToMany", "WhoAmI", "Export", "Download", "Validate", "Query", "FetchXml", "Initialize"];
+
+        internal static bool IsRead(OrganizationRequest request) => request?.RequestName is { } name
+            && Array.Exists(ReadPrefixes, prefix => name.StartsWith(prefix, StringComparison.Ordinal));
+
+        private void Write(Action send) => Write(() => { send(); return true; });
+
+        private T Write<T>(Func<T> send)
+        {
+            try
+            {
+                return _throttleDetector.Execute(send);
+            }
+            catch (Exception ex) when (MarkIfUnanswered(ex))
+            {
+                throw;
+            }
+        }
+
+        private Task WriteAsync(Func<Task> send, CancellationToken cancellationToken = default) =>
+            WriteAsync(async () => { await send().ConfigureAwait(false); return true; }, cancellationToken);
+
+        private async Task<T> WriteAsync<T>(Func<Task<T>> send, CancellationToken cancellationToken = default)
+        {
+            var cancelledBefore = cancellationToken.IsCancellationRequested;
+            try
+            {
+                return await _throttleDetector.ExecuteAsync(send).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!cancelledBefore && MarkIfUnanswered(ex))
+            {
+                throw;
+            }
+        }
+
+        /// <summary>Notes on the exception that the request may have been carried out. The exception itself stays as it is.</summary>
+        private static bool MarkIfUnanswered(Exception ex)
+        {
+            if (WriteTransport.IsUnanswered(ex))
+                ex.Data[ErrorCodeData.WriteNotAnswered] = true;
+            return false;
+        }
+
+        #endregion
+
         #region IOrganizationService Implementation
 
         /// <inheritdoc />
         public Guid Create(Entity entity) =>
-            _throttleDetector.Execute(() => _client.Create(entity));
+            Write(() => _client.Create(entity));
 
         /// <inheritdoc />
         public Entity Retrieve(string entityName, Guid id, ColumnSet columnSet) =>
@@ -246,23 +298,23 @@ namespace PPDS.Dataverse.Pooling
 
         /// <inheritdoc />
         public void Update(Entity entity) =>
-            _throttleDetector.Execute(() => _client.Update(entity));
+            Write(() => _client.Update(entity));
 
         /// <inheritdoc />
         public void Delete(string entityName, Guid id) =>
-            _throttleDetector.Execute(() => _client.Delete(entityName, id));
+            Write(() => _client.Delete(entityName, id));
 
         /// <inheritdoc />
         public OrganizationResponse Execute(OrganizationRequest request) =>
-            _throttleDetector.Execute(() => _client.Execute(request));
+            IsRead(request) ? _throttleDetector.Execute(() => _client.Execute(request)) : Write(() => _client.Execute(request));
 
         /// <inheritdoc />
         public void Associate(string entityName, Guid entityId, Relationship relationship, EntityReferenceCollection relatedEntities) =>
-            _throttleDetector.Execute(() => _client.Associate(entityName, entityId, relationship, relatedEntities));
+            Write(() => _client.Associate(entityName, entityId, relationship, relatedEntities));
 
         /// <inheritdoc />
         public void Disassociate(string entityName, Guid entityId, Relationship relationship, EntityReferenceCollection relatedEntities) =>
-            _throttleDetector.Execute(() => _client.Disassociate(entityName, entityId, relationship, relatedEntities));
+            Write(() => _client.Disassociate(entityName, entityId, relationship, relatedEntities));
 
         /// <inheritdoc />
         public EntityCollection RetrieveMultiple(QueryBase query) =>
@@ -274,7 +326,7 @@ namespace PPDS.Dataverse.Pooling
 
         /// <inheritdoc />
         public Task<Guid> CreateAsync(Entity entity) =>
-            _throttleDetector.ExecuteAsync(() => _client.CreateAsync(entity));
+            WriteAsync(() => _client.CreateAsync(entity));
 
         /// <inheritdoc />
         public Task<Entity> RetrieveAsync(string entityName, Guid id, ColumnSet columnSet) =>
@@ -282,23 +334,23 @@ namespace PPDS.Dataverse.Pooling
 
         /// <inheritdoc />
         public Task UpdateAsync(Entity entity) =>
-            _throttleDetector.ExecuteAsync(() => _client.UpdateAsync(entity));
+            WriteAsync(() => _client.UpdateAsync(entity));
 
         /// <inheritdoc />
         public Task DeleteAsync(string entityName, Guid id) =>
-            _throttleDetector.ExecuteAsync(() => _client.DeleteAsync(entityName, id));
+            WriteAsync(() => _client.DeleteAsync(entityName, id));
 
         /// <inheritdoc />
         public Task<OrganizationResponse> ExecuteAsync(OrganizationRequest request) =>
-            _throttleDetector.ExecuteAsync(() => _client.ExecuteAsync(request));
+            IsRead(request) ? _throttleDetector.ExecuteAsync(() => _client.ExecuteAsync(request)) : WriteAsync(() => _client.ExecuteAsync(request));
 
         /// <inheritdoc />
         public Task AssociateAsync(string entityName, Guid entityId, Relationship relationship, EntityReferenceCollection relatedEntities) =>
-            _throttleDetector.ExecuteAsync(() => _client.AssociateAsync(entityName, entityId, relationship, relatedEntities));
+            WriteAsync(() => _client.AssociateAsync(entityName, entityId, relationship, relatedEntities));
 
         /// <inheritdoc />
         public Task DisassociateAsync(string entityName, Guid entityId, Relationship relationship, EntityReferenceCollection relatedEntities) =>
-            _throttleDetector.ExecuteAsync(() => _client.DisassociateAsync(entityName, entityId, relationship, relatedEntities));
+            WriteAsync(() => _client.DisassociateAsync(entityName, entityId, relationship, relatedEntities));
 
         /// <inheritdoc />
         public Task<EntityCollection> RetrieveMultipleAsync(QueryBase query) =>
@@ -310,11 +362,11 @@ namespace PPDS.Dataverse.Pooling
 
         /// <inheritdoc />
         public Task<Guid> CreateAsync(Entity entity, CancellationToken cancellationToken) =>
-            _throttleDetector.ExecuteAsync(() => _client.CreateAsync(entity, cancellationToken));
+            WriteAsync(() => _client.CreateAsync(entity, cancellationToken), cancellationToken);
 
         /// <inheritdoc />
         public Task<Entity> CreateAndReturnAsync(Entity entity, CancellationToken cancellationToken) =>
-            _throttleDetector.ExecuteAsync(() => _client.CreateAndReturnAsync(entity, cancellationToken));
+            WriteAsync(() => _client.CreateAndReturnAsync(entity, cancellationToken), cancellationToken);
 
         /// <inheritdoc />
         public Task<Entity> RetrieveAsync(string entityName, Guid id, ColumnSet columnSet, CancellationToken cancellationToken) =>
@@ -322,23 +374,25 @@ namespace PPDS.Dataverse.Pooling
 
         /// <inheritdoc />
         public Task UpdateAsync(Entity entity, CancellationToken cancellationToken) =>
-            _throttleDetector.ExecuteAsync(() => _client.UpdateAsync(entity, cancellationToken));
+            WriteAsync(() => _client.UpdateAsync(entity, cancellationToken), cancellationToken);
 
         /// <inheritdoc />
         public Task DeleteAsync(string entityName, Guid id, CancellationToken cancellationToken) =>
-            _throttleDetector.ExecuteAsync(() => _client.DeleteAsync(entityName, id, cancellationToken));
+            WriteAsync(() => _client.DeleteAsync(entityName, id, cancellationToken), cancellationToken);
 
         /// <inheritdoc />
         public Task<OrganizationResponse> ExecuteAsync(OrganizationRequest request, CancellationToken cancellationToken) =>
-            _throttleDetector.ExecuteAsync(() => _client.ExecuteAsync(request, cancellationToken));
+            IsRead(request)
+                ? _throttleDetector.ExecuteAsync(() => _client.ExecuteAsync(request, cancellationToken))
+                : WriteAsync(() => _client.ExecuteAsync(request, cancellationToken), cancellationToken);
 
         /// <inheritdoc />
         public Task AssociateAsync(string entityName, Guid entityId, Relationship relationship, EntityReferenceCollection relatedEntities, CancellationToken cancellationToken) =>
-            _throttleDetector.ExecuteAsync(() => _client.AssociateAsync(entityName, entityId, relationship, relatedEntities, cancellationToken));
+            WriteAsync(() => _client.AssociateAsync(entityName, entityId, relationship, relatedEntities, cancellationToken), cancellationToken);
 
         /// <inheritdoc />
         public Task DisassociateAsync(string entityName, Guid entityId, Relationship relationship, EntityReferenceCollection relatedEntities, CancellationToken cancellationToken) =>
-            _throttleDetector.ExecuteAsync(() => _client.DisassociateAsync(entityName, entityId, relationship, relatedEntities, cancellationToken));
+            WriteAsync(() => _client.DisassociateAsync(entityName, entityId, relationship, relatedEntities, cancellationToken), cancellationToken);
 
         /// <inheritdoc />
         public Task<EntityCollection> RetrieveMultipleAsync(QueryBase query, CancellationToken cancellationToken) =>

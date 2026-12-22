@@ -225,15 +225,15 @@ public sealed class FormBindingRepairEdgeTests
     }
 
     [Fact]
-    public async Task AssociationFailureAfterAVerifiedWrite_KeepsItsClassification_AndSaysTheBindingsWereWritten()
+    public async Task AssociationTimeoutAfterAVerifiedWrite_IsAnUnknownOutcome_AndSaysTheBindingsWereWritten()
     {
         using var cts = new CancellationTokenSource();
         var timeout = new ContributorFormHarness(readBackById: true, token: cts.Token, transform: FormBindingRepairTests.MisCasedEverywhere)
             { AllowExplicitSideEffects = true, FailSolutionWith = () => new TimeoutException("synthetic association timeout") };
         var error = await Assert.ThrowsAsync<PpdsException>(() => timeout.Service.RepairBindingsAsync(
             new("account", "Fixture", SolutionUniqueName: "fixture_solution", Publish: true), ct: cts.Token));
-        Assert.Equal(ErrorCodes.Connection.Timeout, error.ErrorCode);
-        Assert.Equal(ExitCodes.ConnectionError, ExceptionMapper.ToExitCode(error));
+        Assert.Equal(ErrorCodes.Operation.WriteNotConfirmed, error.ErrorCode);
+        Assert.Equal(ExitCodes.Incomplete, ExceptionMapper.ToExitCode(error));
         Assert.Contains("4 binding(s) on form 'Fixture' were written and verified", error.Message);
         Assert.Contains("the solution association then did not complete and its outcome is unknown (synthetic association timeout)", error.Message);
         Assert.Contains("Publication was not attempted", error.Message);
@@ -267,15 +267,15 @@ public sealed class FormBindingRepairEdgeTests
     }
 
     [Fact]
-    public async Task UpdateTimeout_IsAnUnknownOutcome_ClassifiedAsATimeout_WithNoSideEffects()
+    public async Task UpdateTimeout_IsAnUnknownOutcome_WithNoSideEffects()
     {
         using var cts = new CancellationTokenSource();
         var h = new ContributorFormHarness(readBackById: true, token: cts.Token, transform: FormBindingRepairTests.MisCasedEverywhere)
             { LoseFirstUpdateAcknowledgement = true, AllowExplicitSideEffects = true };
         var error = await Assert.ThrowsAsync<PpdsException>(() => h.Service.RepairBindingsAsync(
             new("account", "Fixture", SolutionUniqueName: "fixture_solution", Publish: true), ct: cts.Token));
-        Assert.Equal(ErrorCodes.Connection.Timeout, error.ErrorCode);
-        Assert.Equal(ExitCodes.ConnectionError, ExceptionMapper.ToExitCode(error));
+        Assert.Equal(FormErrorCodes.RepairWriteOutcomeUnknown, error.ErrorCode);
+        Assert.Equal(ExitCodes.Incomplete, ExceptionMapper.ToExitCode(error));
         Assert.Contains("outcome is unknown", error.Message);
         Assert.Contains("No solution association or publication was attempted", error.Message);
         Assert.Equal(0, h.SolutionRequests + h.PublishRequests);

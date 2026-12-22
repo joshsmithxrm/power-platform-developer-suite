@@ -363,4 +363,50 @@ public class RawWebApiServiceTests
 
         Assert.Equal(body, capturedBody);
     }
+
+    public static TheoryData<string, Exception, string> RequestsWithoutAnAnswer => new()
+    {
+        { "POST", new TaskCanceledException("timeout", new TimeoutException()), ErrorCodes.Operation.WriteNotConfirmed },
+        { "DELETE", new HttpRequestException(HttpRequestError.ResponseEnded), ErrorCodes.Operation.WriteNotConfirmed },
+        { "PATCH", new HttpRequestException("reset", new IOException("reset")), ErrorCodes.Operation.WriteNotConfirmed },
+        // These never left the computer, or change nothing.
+        { "POST", new HttpRequestException(HttpRequestError.NameResolutionError), ErrorCodes.Connection.Failed },
+        { "GET", new HttpRequestException(HttpRequestError.ResponseEnded), ErrorCodes.Connection.Failed },
+        { "GET", new TaskCanceledException("timeout", new TimeoutException()), ErrorCodes.Connection.Timeout },
+    };
+
+    [Theory]
+    [MemberData(nameof(RequestsWithoutAnAnswer))]
+    public async Task WithoutAnAnswer_AWriteThatWasSentIsNotConfirmed(string method, Exception failure, string expectedCode)
+    {
+        var handler = new Mock<HttpMessageHandler>();
+        handler.Protected()
+            .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>())
+            .ThrowsAsync(failure);
+        var service = CreateService(new HttpClient(handler.Object));
+
+        var ex = await Assert.ThrowsAnyAsync<Exception>(() => service.SendAsync(new RawWebApiRequest
+        {
+            EnvironmentUrl = EnvironmentUrl, Path = "/api/data/v9.2/accounts", Method = new HttpMethod(method)
+        }));
+
+        Assert.Equal(expectedCode, ExceptionMapper.Map(ex).Code);
+        Assert.Equal(expectedCode == ErrorCodes.Operation.WriteNotConfirmed ? 12 : 4, ExceptionMapper.ToExitCode(ex));
+    }
+
+    [Fact]
+    public async Task ATokenRequestWithoutAConnection_IsNotARefusedSignIn()
+    {
+        _tokenProvider
+            .Setup(p => p.GetTokenForResourceAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException(HttpRequestError.NameResolutionError));
+        var service = CreateService(CreateHttpClient(HttpStatusCode.OK, "{}"));
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(() => service.SendAsync(new RawWebApiRequest
+        {
+            EnvironmentUrl = EnvironmentUrl, Path = "/api/data/v9.2/accounts", Method = HttpMethod.Get
+        }));
+
+        Assert.Equal(ErrorCodes.Connection.Failed, ex.ErrorCode);
+    }
 }
