@@ -215,9 +215,6 @@ namespace PPDS.Migration.Import
                     _schemaValidator, _recordFilters, _connectionPool, cancellationToken).ConfigureAwait(false);
             }
 
-            await AmountPlacesGuard.EnsureKeptAsync(data, plan, options, targetFieldMetadata, _schemaValidator,
-                _connectionPool, cancellationToken).ConfigureAwait(false);
-
             // context.Progress is the caller's reporter itself. Only the file, state-transition and
             // relationship notifications and Complete go through context.TrackedProgress, which records, by
             // reference, what the observer throws. Receipts and Error use the caller's reporter directly.
@@ -242,6 +239,9 @@ namespace PPDS.Migration.Import
                 (table, field, mode) => _schemaValidator.ShouldIncludeField(
                     field, mode, targetFieldMetadata.GetFieldsForEntity(table), out _),
                 cancellationToken);
+
+            // Only the lookup schedule knows whether a record's currency is in the write that carries its amounts.
+            await AmountPlacesGuard.EnsureKeptAsync(context, _schemaValidator, _connectionPool, cancellationToken).ConfigureAwait(false);
 
             // Opening the report set can fail. Do it after validation and before changing the target.
             options.OutputManager?.BeginImport();

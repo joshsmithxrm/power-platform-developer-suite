@@ -30,18 +30,18 @@ namespace PPDS.Migration.Import
         /// </summary>
         /// <exception cref="ImportRefusedException">The target would round an amount. Nothing was written.</exception>
         internal static async Task EnsureKeptAsync(
-            MigrationData data, ExecutionPlan plan, ImportOptions options, FieldMetadataCollection metadata,
-            ISchemaValidator validator, IDataverseConnectionPool pool, CancellationToken cancellationToken)
+            ImportContext context, ISchemaValidator validator, IDataverseConnectionPool pool, CancellationToken cancellationToken)
         {
+            var (data, options) = (context.Data, context.Options);
             var amounts = new List<(string Table, string Column, Entity Record, decimal Value)>();
-            foreach (var name in plan.Tiers.SelectMany(tier => tier.Entities))
+            foreach (var name in context.Plan.Tiers.SelectMany(tier => tier.Entities))
             {
                 if (!data.EntityData.TryGetValue(name, out var records) || ModeOf(data, options, name) is not { } mode)
                 {
                     continue;
                 }
 
-                var fields = metadata.GetFieldsForEntity(name);
+                var fields = context.TargetFieldMetadata.GetFieldsForEntity(name);
                 foreach (var record in records)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -76,33 +76,80 @@ namespace PPDS.Migration.Import
                 ? WithImportedCurrencies(await CurrencyPlaces.ReadAsync(pool, cancellationToken).ConfigureAwait(false), data, options)
                 : null;
 
+            var importedCurrencies = ModeOf(data, options, CurrencyTable) != null && data.EntityData.TryGetValue(CurrencyTable, out var own)
+                ? own.Select(c => c.Id).ToHashSet() : [];
             var problems = new List<string>();
+            var uncertain = false;
+            var advice = new SortedSet<string>(StringComparer.Ordinal);
             foreach (var (table, name, record, amount) in amounts)
             {
                 var column = columns[Key(table, name)];
-                var currency = record.Attributes.TryGetValue(CurrencyPlaces.RecordCurrencyColumn, out var given)
-                    ? (given as EntityReference)?.Id : null;
+                var (currency, unknown) = column.PrecisionSource == 2 ? CurrencyWrittenWith(record, table, context, validator, places!, importedCurrencies) : default;
                 var kept = CurrencyPlaces.KeptBy(column, places, currency) ?? 0;
                 if (decimal.Round(amount, kept) == amount)
                 {
                     continue;
                 }
 
-                var unknownCurrency = column.PrecisionSource == 2 && (currency is not { } id || !places!.ByCurrency.ContainsKey(id));
                 problems.Add($"  {table}.{name}, record {record.Id}: the target keeps {kept.ToString(CultureInfo.InvariantCulture)} decimal place(s)" +
-                    (unknownCurrency ? " in the currency with the fewest, and the record's currency is not known" : "") + ".");
+                    (unknown is { } why ? $" in the currency with the fewest, which counts because {why.Reason}" : "") + ".");
+                if (unknown?.Advice is { } hint)
+                {
+                    advice.Add(hint);
+                }
+
+                uncertain |= unknown != null;
             }
 
             if (problems.Count > 0)
             {
                 throw new ImportRefusedException(Reason,
-                    $"The target would round {problems.Count} amount(s) in this data and store another value. Nothing was imported." +
+                    $"The target would {(uncertain ? "or might " : "")}round {problems.Count} amount(s) in this data and store another value. Nothing was imported." +
                     Environment.NewLine + string.Join(Environment.NewLine, problems.Take(Shown)) + Environment.NewLine +
                     (problems.Count > Shown ? $"  and {problems.Count - Shown} more." + Environment.NewLine : "") +
-                    "Round these amounts in the source, or raise the precision in the target." +
-                    (problems.Any(p => p.Contains("is not known", StringComparison.Ordinal))
-                        ? $" Where the currency is not known, include {CurrencyPlaces.RecordCurrencyColumn} in the export." : ""));
+                    string.Join(" ", advice.Prepend("Round these amounts in the source, or raise the precision in the target.")));
             }
+        }
+
+        /// <summary>
+        /// The currency that Dataverse uses when it writes the record's amounts, or why it is not known. An amount written
+        /// without a currency takes the one the record has, or the default one, and setting the currency later is too late.
+        /// </summary>
+        private static (Guid? Currency, (string Reason, string? Advice)? Unknown) CurrencyWrittenWith(
+            Entity record, string table, ImportContext context, ISchemaValidator validator, CurrencyPlaces places,
+            HashSet<Guid> importedCurrencies)
+        {
+            const string column = CurrencyPlaces.RecordCurrencyColumn;
+            if (!record.Attributes.TryGetValue(column, out var value) || value is not EntityReference currency)
+            {
+                return (null, ("the data does not contain the record's currency",
+                    $"Where the data does not contain the currency, include {column} in the export."));
+            }
+
+            if (ModeOf(context.Data, context.Options, table) is { } mode &&
+                !validator.ShouldIncludeField(column, mode, context.TargetFieldMetadata.GetFieldsForEntity(table), out _))
+            {
+                return (null, ("the import cannot set the record's currency", null));
+            }
+
+            if (context.Plan.DeferredFields.TryGetValue(table, out var deferred) &&
+                deferred.Contains(column, StringComparer.OrdinalIgnoreCase) && context.Lookups!.Defers(table, column, currency))
+            {
+                return (null, ("this import sets the record's currency only after it has written the amount",
+                    $"Where the currency is set after the amount, import the {CurrencyTable} records on their own first, then the rest without them."));
+            }
+
+            // A lookup to a record whose own write failed is then left out, and the amount is written without it.
+            if (context.Options.SkipUnresolvedLookups && importedCurrencies.Contains(currency.Id))
+            {
+                return (null, ("this import leaves the record's currency out if it cannot write that currency",
+                    $"Where the currency may be left out, import the {CurrencyTable} records on their own first, then the rest without them."));
+            }
+
+            return places.ByCurrency.ContainsKey(currency.Id)
+                ? (currency.Id, null)
+                : (null, ("the target does not have the record's currency",
+                    $"Where the target does not have the currency, create it there with the same ID, or include the {CurrencyTable} records in the data."));
         }
 
         private static ImportMode? ModeOf(MigrationData data, ImportOptions options, string table)

@@ -218,7 +218,7 @@ Options:
 ppds data import --data data.zip --mode Upsert
 ```
 
-Import and copy refuse the whole data, before anything is written, if the target would round an amount in it: the target's column, organization or currency keeps fewer decimal places. The message names the table, column and record. If the data does not contain the record's currency (`transactioncurrencyid`), the fewest decimal places of any currency in the target count.
+Import and copy refuse the whole data, before anything is written, if the target would round an amount in it: the target's column, organization or currency keeps fewer decimal places. The message names the table, column and record. The fewest decimal places of any currency count if the record's currency (`transactioncurrencyid`) is missing from the data or from the target, if the import sets it only after the amount, or if `--skip-unresolved-lookups` may leave it out. The message says which, and what to do.
 
 If import or copy returns exit code 12, verify unconfirmed writes in the target before retrying. A confirmed primary write alone does not establish that its later updates or relationships succeeded.
 

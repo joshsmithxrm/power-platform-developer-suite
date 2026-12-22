@@ -86,6 +86,7 @@ public class AmountPlacesTests
         Assert.Contains("Nothing was imported", refusal.Message);
         Assert.DoesNotContain(amount, refusal.Message);
         Assert.Equal(column == "cur" && currency == null, refusal.Message.Contains("include transactioncurrencyid in the export"));
+        Assert.Equal(column == "cur" && currency == null, refusal.Message.Contains("would or might round"));
         Assert.Empty(_written);
     }
 
@@ -148,6 +149,68 @@ public class AmountPlacesTests
         await Assert.ThrowsAsync<ImportRefusedException>(() => ImportAsync(data));
     }
 
+    [Theory]
+    [InlineData("31.25", false)] // fits the record's currency, but the write that carries it does not have that currency
+    [InlineData("31.00", true)]
+    public async Task CurrencySetAfterTheAmount_CountsAsUnknown(string amount, bool imported)
+    {
+        var record = Order(("cur", amount, Dollar));
+        var data = Data(("order", null, [record]), ("transactioncurrency", null, [Currency(Dollar, 2)]));
+        var held = new Dictionary<string, IReadOnlyList<string>> { ["order"] = ["transactioncurrencyid"] };
+
+        if (imported)
+        {
+            await ImportAsync(data, held);
+            // This is what makes the currency unknown: the first write of the record does not carry it.
+            Assert.DoesNotContain("transactioncurrencyid", _written.First(e => e.Id == record.Id).Attributes.Keys);
+            return;
+        }
+
+        var refusal = await Assert.ThrowsAsync<ImportRefusedException>(() => ImportAsync(data, held));
+        Assert.Contains("only after it has written the amount", refusal.Message);
+        Assert.DoesNotContain("in the export", refusal.Message);
+        Assert.Empty(_written);
+    }
+
+    [Fact]
+    public async Task CurrencyColumnThatOnlySometimesWaits_IsKnownWhereItDoesNot()
+    {
+        // The currency is written before the record, so its value is in the first write although the plan lists the column.
+        var record = Order(("cur", "31.25", Dollar));
+        var data = Data(("transactioncurrency", null, [Currency(Dollar, 2)]), ("order", null, [record]));
+
+        await ImportAsync(data, new Dictionary<string, IReadOnlyList<string>> { ["order"] = ["transactioncurrencyid"] });
+
+        Assert.Equal(Dollar, _written.First(e => e.Id == record.Id).GetAttributeValue<EntityReference>("transactioncurrencyid").Id);
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task CurrencyThatMayBeLeftOut_CountsAsUnknown(bool skipUnresolved, bool imported)
+    {
+        var data = Data(("transactioncurrency", null, [Currency(Dollar, 2)]), ("order", null, [Order(("cur", "31.25", Dollar))]));
+
+        if (imported)
+        {
+            await ImportAsync(data, skipUnresolved: skipUnresolved);
+            return;
+        }
+
+        var refusal = await Assert.ThrowsAsync<ImportRefusedException>(() => ImportAsync(data, skipUnresolved: skipUnresolved));
+        Assert.Contains("leaves the record's currency out", refusal.Message);
+        Assert.Empty(_written);
+    }
+
+    [Fact]
+    public async Task CurrencyTheTargetDoesNotHave_IsNamedAsTheReason()
+    {
+        var refusal = await Assert.ThrowsAsync<ImportRefusedException>(() => ImportAsync(Data(("order", null, [Order(("cur", "31.25", Dinar))]))));
+
+        Assert.Contains("the target does not have the record's currency", refusal.Message);
+        Assert.DoesNotContain("in the export", refusal.Message);
+    }
+
     [Fact]
     public async Task ManyAmounts_AreCountedAndTheFirstTenNamed()
     {
@@ -160,7 +223,8 @@ public class AmountPlacesTests
         Assert.Contains("and 2 more", refusal.Message);
     }
 
-    private Task<ImportResult> ImportAsync(MigrationData data)
+    private Task<ImportResult> ImportAsync(
+        MigrationData data, Dictionary<string, IReadOnlyList<string>>? deferred = null, bool skipUnresolved = false)
     {
         var prober = new BulkOperationProber(_bulk.Object);
         var importer = new TieredImporter(_pool.Object, _bulk.Object, Mock.Of<ICmtDataReader>(), Mock.Of<IDependencyGraphBuilder>(),
@@ -169,8 +233,8 @@ public class AmountPlacesTests
         return importer.ImportAsync(data, new ExecutionPlan
         {
             Tiers = data.Schema.Entities.Select((e, i) => new ImportTier { TierNumber = i, Entities = [e.LogicalName] }).ToList(),
-            DeferredFields = new Dictionary<string, IReadOnlyList<string>>()
-        }, new ImportOptions { Mode = ImportMode.Upsert });
+            DeferredFields = deferred ?? []
+        }, new ImportOptions { Mode = ImportMode.Upsert, SkipUnresolvedLookups = skipUnresolved });
     }
 
     private static MigrationData Data(params (string Table, ImportMode? Mode, List<Entity> Records)[] tables) => new()
