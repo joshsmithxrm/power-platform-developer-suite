@@ -120,12 +120,12 @@ public class BulkOperationExecutorRetryCounterTests
     [Fact]
     public async Task ConnectionFailure_RetriesUpToMaxConnectionRetries()
     {
-        // Arrange: every ExecuteAsync raises an HttpRequestException, which the executor
-        // classifies as a connection failure. With MaxConnectionRetries=3 the retry loop
+        // Every attempt fails during DNS resolution, before the request can be sent.
+        // With MaxConnectionRetries=3 the retry loop
         // must issue 3 attempts and then surface a DataverseConnectionException.
         const int maxRetries = 3;
         var (mockPool, issuedClients) = CreateThrowingPool(_ =>
-            new HttpRequestException("simulated transient network failure"));
+            new HttpRequestException(HttpRequestError.NameResolutionError, "Host not found"));
         var executor = CreateExecutor(mockPool.Object, maxConnectionRetries: maxRetries);
 
         var entities = new List<Entity>
@@ -145,7 +145,7 @@ public class BulkOperationExecutorRetryCounterTests
     public async Task ThrottleFollowedByConnectionFailure_DoesNotShareBudget()
     {
         // Arrange: first 5 retry-loop calls raise service-protection (throttle) faults,
-        // then subsequent calls raise HttpRequestException connection failures.
+        // then subsequent calls fail during DNS resolution.
         // With MaxConnectionRetries=3, if the counters were shared (pre-fix bug) the first
         // HttpRequestException (overall retry-loop attempt #6) would already exceed the
         // retry budget and the executor would throw after a single connection-failure
@@ -172,7 +172,7 @@ public class BulkOperationExecutorRetryCounterTests
                 return new FaultException<OrganizationServiceFault>(fault, new FaultReason("throttled"));
             }
 
-            return new HttpRequestException("simulated transient network failure");
+            return new HttpRequestException(HttpRequestError.NameResolutionError, "Host not found");
         });
 
         var executor = CreateExecutor(mockPool.Object, maxConnectionRetries: maxRetries);

@@ -16,13 +16,10 @@ namespace PPDS.Internal;
 /// guard first.
 /// </para>
 /// <para>
-/// Off unless the host sets the AppContext switch <see cref="SwitchName"/> (for example through
-/// <c>RuntimeHostConfigurationOption</c>). The repository's test projects set it so that no test can
-/// open a browser or wait for a device code. When it is on, a blocked attempt throws
-/// <see cref="InvalidOperationException"/>; if the host has also stored a
+/// Enabled by the AppContext switch <see cref="SwitchName"/> or the environment variable
+/// <see cref="EnvironmentVariable"/>. A blocked attempt is also recorded if the host installed a
 /// <see cref="ConcurrentQueue{T}"/> of <see cref="string"/> under <see cref="BlockedAttemptsDataName"/>
-/// with <see cref="AppContext.SetData"/>, the message is added to it first, so the host can see attempts
-/// that calling code caught.
+/// with <see cref="AppContext.SetData"/>.
 /// </para>
 /// </remarks>
 internal static class InteractiveSignInGuard
@@ -33,27 +30,57 @@ internal static class InteractiveSignInGuard
     /// <summary>The AppContext data name under which a host may store a queue that receives each blocked attempt.</summary>
     internal const string BlockedAttemptsDataName = "PPDS.BlockedInteractiveSignIns";
 
+    internal const string EnvironmentVariable = "PPDS_NO_INTERACTIVE_SIGN_IN";
+    internal const string BlockedCode = "Auth.InteractiveSignInBlocked";
+    internal const string NoRetryKey = "PPDS.DoNotRetrySignIn";
+
+    internal static bool IsFinalSignInFailure(Exception? ex)
+    {
+        for (; ex != null; ex = ex.InnerException)
+            if (ex.Data.Contains(NoRetryKey)) return true;
+        return false;
+    }
+
+    private static string? BlockReason
+    {
+        get
+        {
+            if (AppContext.TryGetSwitch(SwitchName, out var blocked) && blocked)
+                return SwitchName;
+
+            var value = Environment.GetEnvironmentVariable(EnvironmentVariable);
+            return string.IsNullOrEmpty(value) || value == "0" || string.Equals(value, "false", StringComparison.OrdinalIgnoreCase)
+                ? null : EnvironmentVariable;
+        }
+    }
+
     /// <summary>Gets whether interactive sign-in is blocked in this process.</summary>
     internal static bool IsBlocked =>
-        AppContext.TryGetSwitch(SwitchName, out var blocked) && blocked;
+        BlockReason != null;
 
     /// <summary>
     /// Throws when interactive sign-in is blocked in this process.
     /// </summary>
     /// <param name="flow">The flow about to start, for the message (for example "browser" or "device code").</param>
-    /// <exception cref="InvalidOperationException">Interactive sign-in is blocked.</exception>
     internal static void ThrowIfBlocked(string flow)
     {
-        if (!IsBlocked)
+        var reason = BlockReason;
+        if (reason == null)
         {
             return;
         }
 
         var message =
-            $"Interactive sign-in ({flow}) is disabled in this process by the AppContext switch '{SwitchName}'. " +
-            "Remove the switch from the host's runtime configuration to allow browser, device-code and OAuth prompt sign-in.";
+            $"Interactive sign-in ({flow}) is disabled in this process by '{reason}'. " +
+            $"Sign in once with 'ppds auth create' in your own terminal, or clear '{reason}' to allow sign-in.";
         (AppContext.GetData(BlockedAttemptsDataName) as ConcurrentQueue<string>)?.Enqueue(message);
-        throw new InvalidOperationException(message);
+#if PPDS_AUTH
+        var exception = new PPDS.Auth.Credentials.AuthenticationException(message, BlockedCode);
+#else
+        var exception = new InvalidOperationException(message);
+#endif
+        exception.Data[NoRetryKey] = BlockedCode;
+        throw exception;
     }
 
     /// <summary>
@@ -61,7 +88,6 @@ internal static class InteractiveSignInGuard
     /// Dataverse SDK may show its own sign-in prompt.
     /// </summary>
     /// <param name="connectionString">The connection string about to be passed to the Dataverse SDK.</param>
-    /// <exception cref="InvalidOperationException">Interactive sign-in is blocked and the connection string uses OAuth.</exception>
     internal static void ThrowIfInteractiveConnectionString(string? connectionString)
     {
         if (IsBlocked && UsesOAuth(connectionString))

@@ -17,6 +17,7 @@ const sidebars: SidebarsConfig = {
         'guides/consumption-patterns',
         'guides/metadata-editing',
         'guides/plugin-packages',
+        'guides/migrate-from-ppds-tools',
       ],
     },
     {

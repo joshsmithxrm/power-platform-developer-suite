@@ -15,6 +15,31 @@ public class PluginRegistrationConfigTests
         PropertyNameCaseInsensitive = true
     };
 
+    [Theory]
+    [InlineData("plugins")]
+    [InlineData("PLuGins")]
+    public void Validate_ToolsPluginListWithoutTypes_ReportsMigration(string key)
+    {
+        var config = JsonSerializer.Deserialize<PluginRegistrationConfig>($$"""
+            {"assemblies":[{"name":"Orders","{{key}}":[]}]}
+            """, JsonOptions)!;
+        var error = Assert.Throws<PpdsException>(config.Validate);
+        Assert.Equal(ErrorCodes.Validation.InvalidValue, error.ErrorCode);
+        Assert.Contains("Orders", error.Message);
+        Assert.Contains("PPDS.Tools 1.x", error.Message);
+        Assert.Contains("ppds plugins extract", error.Message);
+        Assert.Contains("--force", error.Message);
+    }
+
+    [Theory]
+    [InlineData("""{"name":"Orders","types":[]}""")]
+    [InlineData("""{"name":"Orders","plugins":[],"types":[{"typeName":"Orders.Update"}]}""")]
+    public void Validate_IntentionalEmptyOrPopulatedTypes_AcceptsAssembly(string assembly)
+    {
+        JsonSerializer.Deserialize<PluginRegistrationConfig>(
+            $$"""{"assemblies":[{{assembly}}]}""", JsonOptions)!.Validate();
+    }
+
     #region Serialization Tests
 
     [Fact]

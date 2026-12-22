@@ -1159,6 +1159,87 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         }
     }
 
+    /// <inheritdoc />
+    public async Task<Guid> UpdateAssemblyContentAsync(
+        Guid assemblyId,
+        byte[] content,
+        string? solutionName = null,
+        CancellationToken cancellationToken = default)
+    {
+        _guard.EnsureCanMutate("plugins.assembly.upsert");
+
+        if (assemblyId == Guid.Empty)
+            throw new PpdsException(ErrorCodes.Validation.RequiredField, "The ID of the plugin assembly to update is required.");
+
+        // Chosen by ID, never by name: the update reaches the record the caller selected even when
+        // other assemblies (for example side-by-side versions) share its name (GH #2142).
+        var existing = await GetAssemblyByIdAsync(assemblyId, cancellationToken);
+        if (existing is null || existing.Id != assemblyId)
+            throw new PpdsException(ErrorCodes.Plugin.NotFound,
+                "The selected plugin assembly was not found. Refresh the list and select it again.");
+
+        if (existing.IsManaged)
+            throw new PpdsException(ErrorCodes.Validation.InvalidValue, "Managed plugin assemblies cannot be updated directly.");
+
+        if (existing.PackageId.HasValue)
+            throw new PpdsException(ErrorCodes.Operation.NotSupported,
+                $"Assembly '{existing.Name}' belongs to a plugin package and cannot be updated on its own. Update the package instead.");
+
+        var fileAssemblyName = ReadAssemblyName(content);
+        if (!string.Equals(fileAssemblyName, existing.Name, StringComparison.OrdinalIgnoreCase))
+            throw new PpdsException(ErrorCodes.Validation.InvalidValue,
+                $"The file is assembly '{fileAssemblyName}', but the selected record is assembly '{existing.Name}'. " +
+                "Choose the file built from the selected assembly.");
+
+        // Only the binary is sent: the record keeps its own name, isolation mode and source type.
+        var entity = new PluginAssembly
+        {
+            Id = existing.Id,
+            Content = Convert.ToBase64String(content)
+        };
+
+        await using (var client = await _pool.GetClientAsync(cancellationToken: cancellationToken))
+        {
+            await UpdateAsync(entity, client, cancellationToken);
+        }
+
+        if (!string.IsNullOrEmpty(solutionName))
+        {
+            await AddToSolutionAsync(existing.Id, ComponentTypePluginAssembly, solutionName, cancellationToken);
+        }
+
+        return existing.Id;
+    }
+
+    /// <summary>
+    /// Reads the simple assembly name from a .NET assembly's metadata, without loading it.
+    /// </summary>
+    internal static string ReadAssemblyName(byte[] content)
+    {
+        try
+        {
+            using var stream = new MemoryStream(content, writable: false);
+            using var peReader = new System.Reflection.PortableExecutable.PEReader(stream);
+            if (peReader.HasMetadata)
+            {
+                var reader = System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader(peReader);
+                if (reader.IsAssembly)
+                {
+                    var name = reader.GetString(reader.GetAssemblyDefinition().Name);
+                    if (!string.IsNullOrWhiteSpace(name))
+                        return name;
+                }
+            }
+        }
+        catch (BadImageFormatException)
+        {
+            // Reported below as a file that is not a .NET assembly.
+        }
+
+        throw new PpdsException(ErrorCodes.Validation.InvalidValue,
+            "The file is not a .NET assembly. Choose the plug-in assembly's .dll file.");
+    }
+
     /// <summary>
     /// Creates or updates a plugin package (for NuGet packages).
     /// </summary>

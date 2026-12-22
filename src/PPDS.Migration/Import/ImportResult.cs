@@ -30,6 +30,9 @@ namespace PPDS.Migration.Import
         /// </summary>
         public int RecordsImported { get; set; }
 
+        // A stop such as losing the connection before dispatch is an import error, not a failed row.
+        internal int? StoppedWriteFailureCount { get; set; }
+
         /// <summary>
         /// Gets or sets the number of records updated (deferred fields).
         /// </summary>

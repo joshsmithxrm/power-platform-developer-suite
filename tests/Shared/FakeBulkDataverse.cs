@@ -136,8 +136,12 @@ internal sealed class FakeBulkDataverse
         return $"{e.LogicalName}({e.Id};{string.Join(";", attributes)};keys:{string.Join(";", keys)})";
     }
 
+    /// <summary>Optional release failure after the last request on this client.</summary>
+    public Func<OrganizationRequest?, ValueTask>? OnClientRelease { get; set; }
+
     private IPooledClient CreateClient()
     {
+        OrganizationRequest? last = null;
         var client = new Mock<IPooledClient>();
         client.SetupGet(c => c.ConnectionName).Returns("fake");
         client.SetupGet(c => c.DisplayName).Returns("fake@test");
@@ -145,8 +149,12 @@ internal sealed class FakeBulkDataverse
         client.SetupGet(c => c.RecommendedDegreesOfParallelism).Returns(4);
         client
             .Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
-            .Returns((OrganizationRequest request, CancellationToken _) => AnswerAsync(request));
-        client.Setup(c => c.DisposeAsync()).Returns(ValueTask.CompletedTask);
+            .Returns((OrganizationRequest request, CancellationToken _) =>
+            {
+                last = request;
+                return AnswerAsync(request);
+            });
+        client.Setup(c => c.DisposeAsync()).Returns(() => OnClientRelease?.Invoke(last) ?? ValueTask.CompletedTask);
         return client.Object;
     }
 
