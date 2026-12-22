@@ -323,7 +323,7 @@ public sealed class PushOtherEnvironmentTrackingTests : IDisposable
         {
             var exit = await PushCommand.ExecuteAsync(
                 _folder, profile: null, environment: null,
-                overwriteConflicts, allowOtherEnvironment, forceGiven: false, dryRun: false, publish: false,
+                overwriteConflicts, allowOtherEnvironment, dryRun: false, publish: false,
                 new GlobalOptionValues { OutputFormat = json ? OutputFormat.Json : OutputFormat.Text },
                 CancellationToken.None,
                 connect: _ =>
