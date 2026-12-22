@@ -81,7 +81,7 @@ function fakeDaemon() {
         webResourcesList: vi.fn(async () => ({ resources: [], totalCount: 0 })),
         environmentVariablesList: vi.fn(async () => ({ variables: [], totalCount: 0 })),
         connectionReferencesList: vi.fn(async () => ({ references: [], totalCount: 0 })),
-        environmentVariablesSyncDeploymentSettings: vi.fn(async () => ({ filePath: 'f', environmentVariables: {}, connectionReferences: {} })),
+        environmentVariablesSyncDeploymentSettings: vi.fn(async () => ({ filePath: 'f', environmentVariables: { added: 1, removed: 2, preserved: 3 }, connectionReferences: { added: 4, removed: 5, preserved: 6 } })),
         querySql: vi.fn(async () => ({ success: true, columns: [], records: [], count: 0, moreRecords: false, pagingCookie: null, executionTimeMs: 1 })),
     };
     return { daemon, hold };
@@ -103,6 +103,7 @@ afterEach(() => {
     for (const panel of opened.splice(0)) panel.dispose();
     host.panels.length = 0;
     vi.clearAllMocks();
+    vi.mocked(window.showSaveDialog).mockReset(); // An answer that a test did not use must not reach the next one.
 });
 
 function open(show: (daemon: DaemonClient) => unknown) {
@@ -173,7 +174,7 @@ describe('a pick is shown before the daemon has answered (#2123)', () => {
         ['Environment Variables', variables, null],
         ['Connection References', references, DEFAULT_SOLUTION],
     ])('%s syncs no solution of the previous environment in the new one', async (_name, show, solutionOfC) => {
-        const { panel, daemon, pick, release } = await started(show, 'envList');
+        const { panel, daemon, pick, posted, release } = await started(show, 'envList');
         const sent = daemon.environmentVariablesSyncDeploymentSettings;
         await panel.handleMessage({ command: 'filterBySolution', solutionId: 'solution-of-a' });
 
@@ -186,12 +187,41 @@ describe('a pick is shown before the daemon has answered (#2123)', () => {
         choose(FILE);
         await syncing;
         expect(sent.mock.calls).toEqual([['solution-of-a', 'f', A, 'p', expect.anything()]]);
+        expect(posted().at(-1)).toEqual({ command: 'syncEnded', text: 'Sync of Env A complete.  Env vars: +1 -2 =3  Connection refs: +4 -5 =6' });
 
         // Started while the daemon still owes the answer about C.
         sent.mockClear();
         vi.mocked(window.showSaveDialog).mockResolvedValueOnce(FILE);
         await panel.handleMessage({ command: 'syncDeploymentSettings' });
         expect(sent.mock.calls).toEqual(solutionOfC === null ? [] : [[solutionOfC, 'f', C, 'q', expect.anything()]]);
+
+        release();
+        await picking;
+    });
+
+    it.each<[string, (daemon: DaemonClient) => unknown, boolean, string]>([
+        ['Environment Variables', variables, false, 'Sync of Env A failed: No access'],
+        ['Environment Variables', variables, true, 'Sync of Env A cancelled: it timed out or you cancelled it.'],
+        ['Connection References', references, false, 'Sync of Env A failed: No access'],
+        ['Connection References', references, true, 'Sync of Env A cancelled: it timed out or you cancelled it.'],
+    ])('%s: after a pick, “$3” names the environment of the sync', async (_name, show, cancelled, text) => {
+        const { panel, daemon, pick, posted, release } = await started(show, 'envList');
+        await panel.handleMessage({ command: 'filterBySolution', solutionId: 'solution-of-a' });
+        let end!: () => void;
+        const ended = new Promise<void>(resolve => { end = resolve; });
+        daemon.environmentVariablesSyncDeploymentSettings.mockImplementationOnce(async (...args: any[]) => {
+            await ended;
+            if (cancelled) args[4].cancel();
+            throw new Error('No access');
+        });
+        vi.mocked(window.showSaveDialog).mockResolvedValueOnce(FILE);
+
+        const syncing = panel.handleMessage({ command: 'syncDeploymentSettings' });
+        const picking = pick();
+        await settle();
+        end();
+        await syncing;
+        expect(posted().at(-1)).toEqual({ command: 'syncEnded', text });
 
         release();
         await picking;
