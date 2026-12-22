@@ -214,12 +214,13 @@ describe('Data Explorer DML safety', () => {
         expect(posted().find(message => message.command === 'queryResult')).not.toHaveProperty('dmlFailure');
     });
 
-    it('load more after a SELECT sends unconfirmed safety options', async () => {
-        const { panel, daemon } = setupPanel();
+    it('SQL has no result pages, so load more sends nothing and says why', async () => {
+        const { panel, daemon, posted } = setupPanel();
         guardLike(daemon);
         await panel.handleMessage({ command: 'executeQuery', sql: 'SELECT name FROM account', language: 'sql' });
         await panel.handleMessage({ command: 'loadMore', pagingCookie: 'cookie', page: 2 });
-        expect(daemon.querySql.mock.calls[1][0]).toMatchObject({ sql: 'SELECT name FROM account', page: 2, dmlSafety: { isConfirmed: false } });
+        expect(daemon.querySql).toHaveBeenCalledTimes(1);
+        expect(posted().at(-1)).toMatchObject({ command: 'queryError', error: expect.stringContaining('Load More is not available') });
     });
 
     it('never offers or performs load more for a confirmed DML result', async () => {

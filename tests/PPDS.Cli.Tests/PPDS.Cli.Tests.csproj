@@ -16,8 +16,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- The live SELECT audit's recorded cases, replayed offline by AuditCaseReplayTests (#1639). -->
-    <EmbeddedResource Include="Services/Query/Faithful/AuditRecords/select-fidelity-audit-2026-11.txt" LogicalName="AuditRecords.select-fidelity-audit-2026-11.txt" />
+    <!-- The live SELECT audit's recorded statements, checked by RecordedStatementTests (#1638). -->
+    <EmbeddedResource Include="Services/Query/AuditRecords/select-fidelity-audit-2026-11.txt" LogicalName="AuditRecords.select-fidelity-audit-2026-11.txt" />
   </ItemGroup>
 
   <ItemGroup>

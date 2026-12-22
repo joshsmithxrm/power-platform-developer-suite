@@ -54,9 +54,14 @@ def test_every_cli_command_is_classified():
     assert missing == [], "classify these in CLI_COMMANDS (shakedown-safety.py): " + ", ".join(missing)
 
 
+# Removed from the CLI in 2.0 but present in the 1.x CLIs people still have installed. The hook keeps the entry,
+# because without it an environment label in the command's SQL is no longer checked (_SQL_PATHS).
+OLDER_CLI_COMMANDS = {("query", "explain")}
+
+
 def test_the_table_lists_no_command_the_cli_does_not_have():
     derived = {_canonical(p) for p in PATHS} | {()}
-    stale = sorted(" ".join(p) for p in set(hook.CLI_COMMANDS) - derived)
+    stale = sorted(" ".join(p) for p in set(hook.CLI_COMMANDS) - derived - OLDER_CLI_COMMANDS)
     assert stale == []
 
 

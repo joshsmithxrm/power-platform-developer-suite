@@ -12,10 +12,8 @@ import type { QueryResultResponse, CompletionItemDto, MetadataEntityDetailDto, W
 /** Messages the Query Panel webview sends to the extension host. */
 export type QueryPanelWebviewToHost =
     | { command: 'ready' }
-    | { command: 'executeQuery'; sql: string; useTds?: boolean; language?: string }
-    | { command: 'showFetchXml'; sql: string }
+    | { command: 'executeQuery'; sql: string; language?: string }
     | { command: 'loadMore'; pagingCookie: string; page: number }
-    | { command: 'explainQuery'; sql: string }
     | { command: 'exportResults'; format?: string }
     | { command: 'saveQuery'; sql: string; language: string }
     | { command: 'loadQueryFromFile' }
@@ -28,7 +26,7 @@ export type QueryPanelWebviewToHost =
     | { command: 'requestValidation'; requestId: number; sql: string; language: string }
     | { command: 'webviewError'; error: string; stack?: string }
     | { command: 'cancelQuery' }
-    | { command: 'convertQuery'; sql: string; fromLanguage: string; toLanguage: string }
+    | { command: 'convertQuery'; sql: string; toLanguage: string }
     | { command: 'refresh' }
     | { command: 'requestEnvironmentList' };
 
