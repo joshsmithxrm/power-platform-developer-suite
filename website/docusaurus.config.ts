@@ -28,11 +28,11 @@ const config: Config = {
       {
         docs: {
           sidebarPath: './sidebars.ts',
-          editUrl: 'https://github.com/joshsmithxrm/power-platform-developer-suite/edit/develop/website/',
+          editUrl: 'https://github.com/joshsmithxrm/power-platform-developer-suite/edit/main/website/',
         },
         blog: {
           showReadingTime: true,
-          editUrl: 'https://github.com/joshsmithxrm/power-platform-developer-suite/edit/develop/website/',
+          editUrl: 'https://github.com/joshsmithxrm/power-platform-developer-suite/edit/main/website/',
           blogTitle: 'PPDS Blog',
           blogDescription: 'Updates, guides, and insights from the Power Platform Developer Suite team',
           postsPerPage: 10,

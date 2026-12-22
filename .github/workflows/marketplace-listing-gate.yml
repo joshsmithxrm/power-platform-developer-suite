@@ -4,7 +4,7 @@ permissions:
   contents: read
 
 # Prong A of the AC-29 release-validation gate. Runs on PRs touching any
-# in-scope listing path and on pushes to main and develop so branch protection can require
+# in-scope listing path and on pushes to main so branch protection can require
 # this check. Prong B lives in extension-publish.yml as a preflight job.
 
 on:
@@ -19,7 +19,7 @@ on:
       - '.github/workflows/marketplace-listing-gate.yml'
       - 'tests/extension_listing/**'
   push:
-    branches: [main, develop]
+    branches: [main]
     paths:
       - 'src/PPDS.Extension/README.md'
       - 'src/PPDS.Extension/package.json'
