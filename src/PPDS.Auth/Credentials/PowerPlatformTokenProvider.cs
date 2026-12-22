@@ -34,7 +34,7 @@ public sealed class PowerPlatformTokenProvider : IPowerPlatformTokenProvider
     private readonly CloudEnvironment _cloud;
     private readonly string? _tenantId;
     private readonly string? _username;
-    private readonly string? _homeAccountId;
+    private ExpectedAccount Account { get; init; } = new(null, null, null);
 
     // Client credentials for SPN auth
     private readonly string? _applicationId;
@@ -55,7 +55,7 @@ public sealed class PowerPlatformTokenProvider : IPowerPlatformTokenProvider
     /// </summary>
     /// <param name="cloud">The cloud environment.</param>
     /// <param name="tenantId">Optional tenant ID.</param>
-    /// <param name="username">Optional username for silent auth lookup.</param>
+    /// <param name="username">Optional username. Only this user's account is used, and a sign-in as another user is refused.</param>
     /// <param name="homeAccountId">Optional MSAL home account identifier.</param>
     public PowerPlatformTokenProvider(
         CloudEnvironment cloud = CloudEnvironment.Public,
@@ -66,7 +66,7 @@ public sealed class PowerPlatformTokenProvider : IPowerPlatformTokenProvider
         _cloud = cloud;
         _tenantId = tenantId;
         _username = username;
-        _homeAccountId = homeAccountId;
+        Account = new ExpectedAccount(homeAccountId, tenantId, username);
     }
 
     /// <summary>
@@ -190,7 +190,10 @@ public sealed class PowerPlatformTokenProvider : IPowerPlatformTokenProvider
         return profile.AuthMethod switch
         {
             AuthMethod.InteractiveBrowser or AuthMethod.DeviceCode =>
-                new PowerPlatformTokenProvider(profile.Cloud, profile.TenantId, profile.Username, profile.HomeAccountId),
+                new PowerPlatformTokenProvider(profile.Cloud, profile.TenantId, profile.Username, profile.HomeAccountId)
+                {
+                    Account = ExpectedAccount.Of(profile)
+                },
 
             AuthMethod.CertificateStore => FromCertificateStore(profile),
 
@@ -352,7 +355,7 @@ public sealed class PowerPlatformTokenProvider : IPowerPlatformTokenProvider
         AuthDebugLog.WriteLine($"[PowerPlatform] GetTokenWithMsalAsync: resource={resource}");
 
         // Try silent acquisition first
-        var account = await MsalAccountHelper.FindAccountAsync(_msalClient!, _homeAccountId, _tenantId, _username).ConfigureAwait(false);
+        var account = await MsalAccountHelper.FindAccountAsync(_msalClient!, Account).ConfigureAwait(false);
 
         if (account != null)
         {
@@ -395,12 +398,15 @@ public sealed class PowerPlatformTokenProvider : IPowerPlatformTokenProvider
 
             try
             {
-                result = await _msalClient!
+                var interactiveBuilder = _msalClient!
                     .AcquireTokenInteractive(scopes)
                     .WithUseEmbeddedWebView(false)
-                    .WithPrompt(Prompt.SelectAccount)
+                    .WithPrompt(Prompt.SelectAccount);
+                if (!string.IsNullOrWhiteSpace(Account.Username))
+                    interactiveBuilder = interactiveBuilder.WithLoginHint(Account.Username);
+                result = MsalAccountHelper.RequireAccount(await interactiveBuilder
                     .ExecuteAsync(cancellationToken)
-                    .ConfigureAwait(false);
+                    .ConfigureAwait(false), Account);
 
                 AuthenticationOutput.WriteLine($"Authenticated as: {result.Account?.Username}");
                 AuthenticationOutput.WriteLine();
@@ -425,7 +431,7 @@ public sealed class PowerPlatformTokenProvider : IPowerPlatformTokenProvider
         AuthenticationOutput.WriteLine();
         AuthenticationOutput.WriteLine($"Authentication required for {resource}");
 
-        result = await _msalClient!
+        result = MsalAccountHelper.RequireAccount(await _msalClient!
             .AcquireTokenWithDeviceCode(scopes, deviceCodeResult =>
             {
                 AuthenticationOutput.WriteLine();
@@ -439,7 +445,7 @@ public sealed class PowerPlatformTokenProvider : IPowerPlatformTokenProvider
                 return Task.CompletedTask;
             })
             .ExecuteAsync(cancellationToken)
-            .ConfigureAwait(false);
+            .ConfigureAwait(false), Account);
 
         AuthenticationOutput.WriteLine($"Authenticated as: {result.Account?.Username}");
         AuthenticationOutput.WriteLine();

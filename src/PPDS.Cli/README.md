@@ -278,6 +278,19 @@ Options:
 
 Image and activity party columns (such as `to` and `cc` of an email) are left out with a warning, because an export cannot hold their values. Choices (multi-select) columns are included. On import, their list replaces the choices in the target, and a record without the column keeps the ones it has.
 
+To keep demo data current, add `dateMode` to a date column in the schema file before you export. An import then moves the dates by the time since the export:
+
+| `dateMode` | Moves by |
+|---|---|
+| none, or `absolute` | nothing |
+| `relative` | whole weeks, to the nearest week, which keeps the weekday |
+| `relativeDaily` | whole days, to the nearest day |
+| `relativeExact` | the exact time (PPDS only) |
+
+Importing the same file again later moves the dates again, to match the later time.
+
+Dates move in UTC. If the clocks change between the old and the new date, a column that follows the user's time zone shows a time that is an hour off. If it holds midnight, as a user-local column that shows only the date does, it can show the day before. Date-only and time-zone-independent columns keep their day and time.
+
 #### Users
 
 Generate user mapping for cross-environment migrations.
@@ -656,7 +669,7 @@ Manage Power Platform solutions.
 | `ppds solutions list` | List solutions (supports `--include-managed`, `--filter`) |
 | `ppds solutions get <name>` | Get solution details by unique name |
 | `ppds solutions export <name>` | Export solution as ZIP file (supports `--managed`) |
-| `ppds solutions import <file>` | Import solution ZIP file (supports `--overwrite`, `--publish-workflows`) |
+| `ppds solutions import <file>` | Import solution ZIP file. A managed solution keeps unmanaged customizations in the target unless you add `--overwrite`; an unmanaged solution always replaces them. `--publish-workflows` asks for classic workflows to be activated; cloud flows do not depend on it |
 | `ppds solutions components <name>` | List solution components (supports `--type`) |
 | `ppds solutions publish` | Publish all customizations |
 | `ppds solutions url <name>` | Get Maker portal URL for a solution |

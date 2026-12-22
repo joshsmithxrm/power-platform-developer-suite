@@ -71,6 +71,10 @@ that default explicitly, and giving both is refused. These are the only argument
 accepts, spelled exactly; any other argument, such as `--readonly`, `--allow-writes=true`
 or `--Allow-Writes`, stops the server at start-up with a message on stderr and exit code 3.
 
+Every tool takes only the arguments in its schema, spelled exactly and each given once. A call
+with another name, or the same name twice, is refused with `Validation.InvalidValue` and
+nothing runs.
+
 ## Available Tools
 
 ### Authentication & Environment

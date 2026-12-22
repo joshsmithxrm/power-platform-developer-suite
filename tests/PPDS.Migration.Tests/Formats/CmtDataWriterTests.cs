@@ -535,4 +535,53 @@ public class CmtDataWriterTests
         var fileEntries = archive.Entries.Where(e => e.FullName.StartsWith("files/")).ToList();
         fileEntries.Should().BeEmpty();
     }
+
+    [Theory]
+    [InlineData(DateMode.Absolute, null)]
+    [InlineData(DateMode.Relative, "relative")]
+    [InlineData(DateMode.RelativeDaily, "relativeDaily")]
+    [InlineData(DateMode.RelativeExact, "relativeExact")]
+    public async Task WriteAsync_FieldSettingsAndExportTime_RoundtripThroughDataZip(DateMode mode, string? written)
+    {
+        var exportedAt = new DateTime(2020, 1, 2, 3, 4, 5, DateTimeKind.Utc).AddTicks(1234567);
+        var data = new MigrationData
+        {
+            ExportedAt = exportedAt,
+            Schema = new MigrationSchema
+            {
+                Entities = new[]
+                {
+                    new EntitySchema
+                    {
+                        LogicalName = "test", DisplayName = "Test", PrimaryIdField = "testid", PrimaryNameField = "name",
+                        Fields = new[]
+                        {
+                            new FieldSchema
+                            {
+                                LogicalName = "due", DisplayName = "Due", Type = "datetime", DateMode = mode,
+                                IsValidForCreate = false, IsValidForUpdate = false, MaxFileSizeKB = 5
+                            }
+                        }
+                    }
+                }
+            },
+            EntityData = new Dictionary<string, IReadOnlyList<Entity>> { ["test"] = Array.Empty<Entity>() }
+        };
+        using var stream = new MemoryStream();
+
+        await new CmtDataWriter().WriteAsync(data, stream);
+
+        stream.Position = 0;
+        using (var archive = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true))
+        using (var schema = archive.GetEntry("data_schema.xml")!.Open())
+            XDocument.Load(schema).Descendants("field").Single().Attribute("dateMode")?.Value.Should().Be(written);
+        stream.Position = 0;
+        var result = await new CmtDataReader(new CmtSchemaReader()).ReadAsync(stream);
+        result.ExportedAt.Should().Be(exportedAt);
+        var field = result.Schema.Entities.Single().Fields.Single();
+        field.DateMode.Should().Be(mode);
+        field.IsValidForCreate.Should().BeFalse();
+        field.IsValidForUpdate.Should().BeFalse();
+        field.MaxFileSizeKB.Should().Be(5);
+    }
 }

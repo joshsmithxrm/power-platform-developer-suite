@@ -90,6 +90,11 @@ A choices (multi-select) column has the type `optionsetvaluecollection` and a va
 the column leaves the target as it is. Never write a value that has no format in the file: the export fails
 and names the column (`ArchiveValueCheck`).
 
+The schema inside the archive comes from `CmtSchemaWriter`, the same code that writes a schema file, so a
+new setting cannot be lost in one of the two. The `timestamp` in `data.xml` is the time of the export.
+Relative dates (`dateMode`) move by the time from then until the import starts. `DateShiftPlan` works that
+out once for the whole import, and refuses before the first write if the timestamp cannot be used.
+
 ## When you change this code
 
 - Refuse before the first write whenever the plan can be checked up front. `ImportPlanGuard` and

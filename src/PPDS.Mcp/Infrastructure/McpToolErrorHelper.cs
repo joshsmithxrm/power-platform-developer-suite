@@ -38,6 +38,11 @@ public static class McpToolErrorHelper
     /// <param name="ex">The originating <see cref="PpdsException"/>.</param>
     /// <exception cref="McpException">Always thrown.</exception>
     public static void ThrowStructuredError(PpdsException ex)
+        => throw new McpException(StructuredError(ex), McpErrorCode.InternalError);
+
+    /// <summary>The JSON text that <see cref="ThrowStructuredError(PpdsException)"/> sends for <paramref name="ex"/>.</summary>
+    /// <param name="ex">The originating <see cref="PpdsException"/>.</param>
+    internal static string StructuredError(PpdsException ex)
     {
         var payload = new StructuredErrorPayload
         {
@@ -46,8 +51,7 @@ public static class McpToolErrorHelper
             Context = ex.Context?.ToDictionary(k => k.Key, v => v.Value?.ToString())
         };
 
-        var json = JsonSerializer.Serialize(payload, SerializerOptions);
-        throw new McpException(json, McpErrorCode.InternalError);
+        return JsonSerializer.Serialize(payload, SerializerOptions);
     }
 
     /// <summary>
@@ -129,13 +133,13 @@ public static class McpToolErrorHelper
     }
 
     /// <summary>
-    /// The saved sign-in is missing or cannot be read, and no window may open: PPDS's own message says how to sign in.
+    /// The saved sign-in is missing or cannot be read and no window may open, or another account signed in: PPDS's own
+    /// message says what to do.
     /// </summary>
     private static void ThrowIfSignInIsNeeded(Exception ex)
     {
-        var error = ExceptionMapper.Map(ex);
-        if (error.Code is ErrorCodes.Auth.InteractiveSignInBlocked or ErrorCodes.Auth.TokenCacheUnavailable)
-            ThrowStructuredError(new PpdsException(error.Code, error.Message, ex));
+        if (ExceptionMapper.FindSignInRefusal(ex) is { ErrorCode: { } code } refusal)
+            ThrowStructuredError(new PpdsException(code, refusal.Message, ex));
     }
 
     /// <summary>
