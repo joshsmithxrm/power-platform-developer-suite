@@ -1,3 +1,5 @@
+using System.Globalization;
+using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Query;
 using PPDS.Dataverse.Query;
 
@@ -116,12 +118,17 @@ public static class QueryResultFormatter
     }
 
     /// <summary>
-    /// Writes query results as CSV to stdout. CSV holds only rows, so when more were left out, stderr says so.
+    /// Writes query results as CSV to stdout. CSV holds only rows and cannot say that more were left out. When the caller
+    /// asked for a part, stderr says so; otherwise the result is refused before anything is written.
     /// </summary>
     /// <param name="result">The query result to output as CSV.</param>
+    /// <param name="partRequested">Whether the caller said how many rows, or which page, to read.</param>
     /// <param name="pagingHint">What to say when rows were left out.</param>
-    public static void WriteCsvOutput(QueryResult result, string? pagingHint = null)
+    /// <exception cref="PpdsException"><c>Query.ResultIncomplete</c>: rows were left out that the caller did not limit.</exception>
+    public static void WriteCsvOutput(QueryResult result, bool partRequested, string? pagingHint = null)
     {
+        EnsureCsvComplete(result, partRequested, pagingHint);
+
         // Nothing to emit without a schema. When columns are known the header is
         // written even for zero rows, so CSV consumers still get column names
         // rather than silent zero-byte output (#1078).
@@ -152,6 +159,17 @@ public static class QueryResultFormatter
         if (result.MoreRecords)
         {
             Console.Error.WriteLine(pagingHint ?? PagingHint(result));
+        }
+    }
+
+    /// <summary>Refuses a result that was cut without the caller having asked for a part of it.</summary>
+    internal static void EnsureCsvComplete(QueryResult result, bool partRequested, string? pagingHint = null)
+    {
+        if (result.MoreRecords && !partRequested)
+        {
+            throw new PpdsException(ErrorCodes.Query.ResultIncomplete,
+                $"The query has more than the {result.Count.ToString("N0", CultureInfo.InvariantCulture)} rows that were read, so the CSV would be incomplete. " +
+                $"No rows were written. {(pagingHint ?? PagingHint(result)).TrimEnd('.')}. To get only these rows, add --top {result.Count.ToString(CultureInfo.InvariantCulture)}.");
         }
     }
 

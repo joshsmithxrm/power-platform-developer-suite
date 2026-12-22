@@ -140,7 +140,7 @@ public static class SqlCommand
                     writer.WriteSuccess(queryResult.Result);
                     break;
                 case OutputFormat.Csv:
-                    QueryResultFormatter.WriteCsvOutput(queryResult.Result, RowLimitHint);
+                    QueryResultFormatter.WriteCsvOutput(queryResult.Result, partRequested: top.HasValue, RowLimitHint);
                     break;
                 default:
                     QueryResultFormatter.WriteTableOutput(

@@ -25,6 +25,14 @@ public static partial class FetchXmlPageSize
         return fetchXml.Insert(start + "<fetch".Length, $" count=\"{rows}\"");
     }
 
+    /// <summary>True when the query itself says how many rows to read, or which page.</summary>
+    public static bool AsksForAPart(string fetchXml)
+    {
+        var start = fetchXml.IndexOf("<fetch", StringComparison.OrdinalIgnoreCase);
+        var end = start < 0 ? -1 : fetchXml.IndexOf('>', start);
+        return (end >= 0 && OwnLimit().IsMatch(fetchXml[start..end])) || NamesItsOwnPage(fetchXml);
+    }
+
     /// <summary>True when the query itself says which page to read. Text that is not XML does not: Dataverse is never asked for it.</summary>
     public static bool NamesItsOwnPage(string fetchXml)
     {

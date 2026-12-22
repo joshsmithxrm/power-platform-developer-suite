@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Output;
+using PPDS.Cli.Services.Query;
 using PPDS.Dataverse.Query;
 
 namespace PPDS.Cli.Commands.Query;
@@ -149,7 +150,7 @@ public static class FetchCommand
                     writer.WriteSuccess(result);
                     break;
                 case OutputFormat.Csv:
-                    WriteCsvOutput(result);
+                    WriteCsvOutput(result, AsksForAPart(query, top, page, pagingCookie));
                     break;
                 default:
                     WriteTableOutput(result);
@@ -301,8 +302,14 @@ public static class FetchCommand
         }
     }
 
-    internal static void WriteCsvOutput(QueryResult result)
+    /// <summary>Whether the options or the FetchXML itself say how many rows, or which page, to read.</summary>
+    internal static bool AsksForAPart(string fetchXml, int? top, int? page, string? pagingCookie) =>
+        top.HasValue || page.HasValue || !string.IsNullOrEmpty(pagingCookie) || FetchXmlPageSize.AsksForAPart(fetchXml);
+
+    internal static void WriteCsvOutput(QueryResult result, bool partRequested)
     {
+        QueryResultFormatter.EnsureCsvComplete(result, partRequested);
+
         // Nothing to emit without a schema. When columns are known the header is
         // written even for zero rows, so CSV consumers still get column names
         // rather than silent zero-byte output (#1078).
