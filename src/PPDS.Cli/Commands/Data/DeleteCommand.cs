@@ -2,6 +2,7 @@ using System.CommandLine;
 using System.Linq;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Xrm.Sdk;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.InputRules;
@@ -85,13 +86,15 @@ public static class DeleteCommand
 
         var forceOption = new Option<bool>("--force")
         {
-            Description = "Skip confirmation prompt (required for non-interactive execution). With --filter, the records are selected again when this runs and are not compared with an earlier --dry-run. To delete exactly the records you reviewed, pass the ids of the --dry-run JSON output with --file.",
+            Description = "Skip confirmation prompt (required for non-interactive execution). With --filter, the records are selected again when this runs. Nothing is compared with an earlier --dry-run: for that, use --reviewed instead.",
             DefaultValueFactory = _ => false
         };
 
+        var reviewedOption = ReviewedChange.CreateOption("delete");
+
         var dryRunOption = new Option<bool>("--dry-run")
         {
-            Description = "Preview records that would be deleted without actually deleting",
+            Description = "Show the number of records, their names (of up to 10 records; of every record with -f json) and a review code for --reviewed, without deleting",
             DefaultValueFactory = _ => false
         };
 
@@ -150,6 +153,7 @@ public static class DeleteCommand
             filterOption,
             forceOption,
             dryRunOption,
+            reviewedOption,
             limitOption,
             batchSizeOption,
             bypassPluginsOption,
@@ -174,6 +178,11 @@ public static class DeleteCommand
                            (file != null ? 1 : 0) +
                            (!string.IsNullOrEmpty(filter) ? 1 : 0);
 
+            if (result.GetValue(dryRunOption) && result.GetResult(reviewedOption) is not null)
+            {
+                result.AddError("--reviewed cannot be combined with --dry-run: a dry run gives a new review code.");
+            }
+
             if (modeCount == 0)
             {
                 result.AddError("Specify one of: --id, --key, --file, or --filter");
@@ -194,6 +203,7 @@ public static class DeleteCommand
             var filter = parseResult.GetValue(filterOption);
             var force = parseResult.GetValue(forceOption);
             var dryRun = parseResult.GetValue(dryRunOption);
+            var reviewed = parseResult.GetValue(reviewedOption);
             var limit = parseResult.GetValue(limitOption);
             var batchSize = parseResult.GetValue(batchSizeOption);
             var bypassPluginsValue = parseResult.GetValue(bypassPluginsOption);
@@ -207,7 +217,7 @@ public static class DeleteCommand
 
             return await ExecuteAsync(
                 entity, id, key, file, idColumn, filter,
-                force, dryRun, limit, batchSize,
+                force, dryRun, reviewed, limit, batchSize,
                 bypassPlugins, bypassFlows, continueOnError,
                 profile, environment, globalOptions,
                 cancellationToken, providerFactory);
@@ -225,6 +235,7 @@ public static class DeleteCommand
         string? filter,
         bool force,
         bool dryRun,
+        string? reviewed,
         int? limit,
         int batchSize,
         CustomLogicBypass bypassPlugins,
@@ -334,27 +345,34 @@ public static class DeleteCommand
                 return ExitCodes.ValidationError;
             }
 
+            // A person judges the delete by the records' names, and the preview is what the records are compared with
+            // before the delete. With --force or --reviewed nobody is asked, so there is no preview.
+            var change = new DataChange(DataChangeKind.Delete, entity, idsToDelete.ConvertAll(deleteId => new Entity(entity, deleteId)));
+            var preview = dryRun || (!force && reviewed == null)
+                ? await dataQueryService.PreviewChangeAsync(change, cancellationToken)
+                : null;
+
             // Show preview and get confirmation
             if (!globalOptions.IsJsonMode)
             {
                 Console.Error.WriteLine($"Records to delete: {idsToDelete.Count}");
+                Console.Error.WriteLine();
 
-                if (idsToDelete.Count <= 10)
+                var shown = idsToDelete.Count <= 10 ? idsToDelete.Count : 5;
+                if (shown < idsToDelete.Count)
                 {
-                    Console.Error.WriteLine();
-                    foreach (var deleteId in idsToDelete)
-                    {
-                        Console.Error.WriteLine($"  {deleteId}");
-                    }
+                    Console.Error.WriteLine($"  (showing first {shown} of {idsToDelete.Count})");
                 }
-                else
+
+                for (var i = 0; i < shown; i++)
                 {
-                    Console.Error.WriteLine();
-                    Console.Error.WriteLine($"  (showing first 5 of {idsToDelete.Count})");
-                    foreach (var deleteId in idsToDelete.Take(5))
-                    {
-                        Console.Error.WriteLine($"  {deleteId}");
-                    }
+                    var record = preview?.Records[i];
+                    Console.Error.WriteLine($"  {ReviewedChange.RecordLine(idsToDelete[i], record?.Name)}" +
+                        (record is { Found: false } ? ": does not exist or cannot be read" : ""));
+                }
+
+                if (shown < idsToDelete.Count)
+                {
                     Console.Error.WriteLine("  ...");
                 }
 
@@ -371,11 +389,15 @@ public static class DeleteCommand
                         Success = true,
                         DryRun = true,
                         RecordCount = idsToDelete.Count,
-                        RecordIds = idsToDelete
+                        RecordIds = idsToDelete,
+                        Records = preview!.Records.Select(r => new DeleteRecordInfo { RecordId = r.Id, Name = r.Name, Found = r.Found }).ToList(),
+                        ReviewCode = preview.ReviewCode,
+                        NoReviewCodeReason = preview.NoReviewCodeReason
                     });
                 }
                 else
                 {
+                    ReviewedChange.WriteCode(preview!);
                     Console.Error.WriteLine("[Dry-Run] No records deleted.");
                 }
                 return ExitCodes.Success;
@@ -383,11 +405,16 @@ public static class DeleteCommand
 
             serviceProvider.GetRequiredService<IShakedownGuard>().EnsureCanMutate("data.delete");
 
-            // Confirmation prompt (unless --force)
-            if (!force)
+            // Confirmation prompt (unless --force or --reviewed)
+            if (reviewed != null)
+            {
+                await dataQueryService.EnsureReviewedAsync(change, reviewed, cancellationToken);
+            }
+            else if (!force)
             {
                 if (!DataCommandGroup.IsInputRedirected())
                 {
+                    ReviewedChange.WriteMissingCode(preview!);
                     Console.Error.Write($"Type 'delete {idsToDelete.Count}' to confirm, or Ctrl+C to cancel: ");
                     var confirmation = Console.ReadLine();
 
@@ -404,11 +431,13 @@ public static class DeleteCommand
                         await dataQueryService.EnsureFilterSelectionUnchangedAsync(
                             entity, filter, limit, idsToDelete, cancellationToken);
                     }
+
+                    await dataQueryService.EnsureUnchangedAsync(preview!, cancellationToken);
                 }
                 else
                 {
                     WriteError(globalOptions, "CONFIRMATION_REQUIRED",
-                        "Use --force to skip confirmation in non-interactive mode");
+                        "Use --reviewed with the review code of a --dry-run, or --force to skip confirmation, in non-interactive mode");
                     return ExitCodes.InvalidArguments;
                 }
             }
@@ -498,6 +527,10 @@ public static class DeleteCommand
                 Console.Error.WriteLine("Delete cancelled.");
             }
             return ExitCodes.Failure;
+        }
+        catch (RecordsChangedException ex)
+        {
+            return ReviewedChange.WriteRefusal(ex, globalOptions.IsJsonMode, globalOptions.Debug, JsonOptions);
         }
         catch (Exception ex)
         {
@@ -605,7 +638,17 @@ public static class DeleteCommand
         public int UnconfirmedCount { get; init; }
         public double DurationMs { get; init; }
         public List<Guid>? RecordIds { get; init; }
+        public List<DeleteRecordInfo>? Records { get; init; }
+        public string? ReviewCode { get; init; }
+        public string? NoReviewCodeReason { get; init; }
         public List<DeleteErrorInfo>? Errors { get; init; }
+    }
+
+    private sealed class DeleteRecordInfo
+    {
+        public Guid RecordId { get; init; }
+        public string? Name { get; init; }
+        public bool Found { get; init; }
     }
 
     private sealed class DeleteErrorInfo

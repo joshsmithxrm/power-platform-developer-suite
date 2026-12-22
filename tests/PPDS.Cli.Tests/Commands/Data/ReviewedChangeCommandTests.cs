@@ -1,0 +1,296 @@
+using System.Text.Json;
+using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Xrm.Sdk;
+using Moq;
+using PPDS.Auth.Profiles;
+using PPDS.Cli.Commands.Data;
+using PPDS.Cli.Infrastructure;
+using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.Safety;
+using PPDS.Cli.Services.Data;
+using PPDS.Cli.Tests.Services.Data;
+using PPDS.Cli.Tests.Services.Shared;
+using PPDS.Cli.Tests.TestHelpers;
+using PPDS.Dataverse.BulkOperations;
+using PPDS.Dataverse.Client;
+using PPDS.Dataverse.Metadata;
+using PPDS.Dataverse.Metadata.Models;
+using PPDS.Dataverse.Progress;
+using Xunit;
+
+namespace PPDS.Cli.Tests.Commands.Data;
+
+/// <summary>
+/// Issue 1705: <c>data update</c> and <c>data delete</c> write only while the records are as they were in the preview: with
+/// <c>--reviewed</c> and the code of a <c>--dry-run</c>, and after a typed confirmation. The records are given with a file,
+/// as when a query with a join selected them.
+/// </summary>
+[Trait("Category", "Unit")]
+[Collection(nameof(ConsoleCaptureCollection))]
+public sealed class ReviewedChangeCommandTests : IDisposable
+{
+    private readonly FakeFetchXmlDataverse _fake = new("account");
+    private readonly List<Guid> _written = [];
+    private readonly string _file = Path.Combine(Path.GetTempPath(), $"ppds-reviewed-{Guid.NewGuid():N}.csv");
+
+    public ReviewedChangeCommandTests()
+    {
+        foreach (var label in new[] { "a", "b", "c" }) _fake.Add(label, ("name", $"Account {label}"), ("description", "old"));
+        WriteFile("new", "a", "b", "c");
+    }
+
+    public void Dispose() => File.Delete(_file);
+
+    [Theory]
+    [InlineData("update")]
+    [InlineData("delete")]
+    public async Task UnchangedRecords_AreWrittenWithTheCode_InAnyOrderOfTheFile(string verb)
+    {
+        var code = await CodeAsync(verb);
+        WriteFile("new", "c", "a", "b");
+
+        var (exit, _, _) = await RunAsync(verb, null, "--reviewed", code);
+
+        exit.Should().Be(ExitCodes.Success);
+        _written.Should().BeEquivalentTo([_fake.IdOf("a"), _fake.IdOf("b"), _fake.IdOf("c")]);
+    }
+
+    [Theory]
+    [InlineData("update")]
+    [InlineData("delete")]
+    public async Task ChangedAndDeletedRecords_AreNamed_AndNothingIsWritten(string verb)
+    {
+        var code = await CodeAsync(verb);
+        var gone = _fake.IdOf("c");
+        _fake.Set("b", "accountnumber", "a column the change does not write");
+        _fake.Remove("c");
+
+        var (exit, stdout, _) = await RunAsync(verb, null, "--reviewed", code, "-f", "json");
+        var (_, _, stderr) = await RunAsync(verb, null, "--reviewed", code, "--force");
+
+        exit.Should().Be(ExitCodes.Failure);
+        _written.Should().BeEmpty();
+        using var output = JsonDocument.Parse(stdout);
+        output.RootElement.GetProperty("error").GetProperty("code").GetString().Should().Be(ErrorCodes.Operation.SelectionChanged);
+        output.RootElement.GetProperty("changedRecords").EnumerateArray()
+            .Select(r => (r.GetProperty("recordId").GetGuid(), r.GetProperty("name").GetString(), r.GetProperty("found").GetBoolean()))
+            .Should().Equal((_fake.IdOf("b"), "Account b", true), (gone, null, false));
+        stderr.Should().Contain("2 of the 3 record(s) of 'account' changed after the preview. Nothing was changed.")
+            .And.Contain($"  Account b ({_fake.IdOf("b")})").And.Contain($"  {gone}: no longer there").And.NotContain("Account a");
+    }
+
+    [Theory]
+    [InlineData("update")]
+    [InlineData("delete")]
+    public async Task ARecordChangedWhileThePreviewIsRead_IsNotWritten(string verb)
+    {
+        var (exit, _, stderr) = await RunAsync(verb, () => _fake.Set("b", "description", "someone else's text"));
+
+        exit.Should().Be(ExitCodes.Failure);
+        stderr.Should().Contain("1 of the 3 record(s) of 'account' changed after the preview.").And.Contain($"  Account b ({_fake.IdOf("b")})");
+        _written.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("update")]
+    [InlineData("delete")]
+    public async Task ARecordDeletedWhileThePreviewIsRead_IsNamed_AndNothingIsWritten(string verb)
+    {
+        var id = _fake.IdOf("b");
+
+        var (exit, _, stderr) = await RunAsync(verb, () => _fake.Remove("b"));
+
+        exit.Should().Be(ExitCodes.Failure);
+        stderr.Should().Contain($"  Account b ({id}): no longer there");
+        _written.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("update")]
+    [InlineData("delete")]
+    public async Task UnchangedRecords_AreWrittenAfterTheTypedConfirmation(string verb)
+    {
+        var (exit, _, _) = await RunAsync(verb, () => { });
+
+        exit.Should().Be(ExitCodes.Success);
+        _written.Should().HaveCount(3);
+    }
+
+    [Theory]
+    [InlineData("other value")]
+    [InlineData("fewer records")]
+    [InlineData("other environment")]
+    [InlineData("other operation")]
+    public async Task ACodeOfAnotherChange_IsRefused(string difference)
+    {
+        var code = await CodeAsync(difference == "other operation" ? "delete" : "update");
+        if (difference == "other value") WriteFile("newer", "a", "b", "c");
+        if (difference == "fewer records") WriteFile("new", "a", "b");
+        if (difference == "other environment") _fake.OrganizationId = Guid.NewGuid();
+
+        var (exit, stdout, _) = await RunAsync("update", null, "--reviewed", code, "-f", "json");
+
+        exit.Should().Be(ExitCodes.InvalidArguments);
+        stdout.Should().Contain(ErrorCodes.Validation.InvalidValue).And.Contain("The review code is for another change");
+        _written.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("yes")]
+    [InlineData("update-0123456789abcdef-1f")]
+    public async Task TextThatIsNoCode_IsRefused(string text)
+    {
+        var (exit, stdout, _) = await RunAsync("update", null, "--reviewed", text, "-f", "json");
+
+        exit.Should().Be(ExitCodes.InvalidArguments);
+        stdout.Should().Contain("is not a review code");
+        _written.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task WhenTheRecordsCannotBeReadAgain_NothingIsWritten()
+    {
+        var code = await CodeAsync("update");
+        _fake.ReadByIdFailure = new InvalidOperationException("Timed out.");
+
+        var (exit, _, stderr) = await RunAsync("update", null, "--reviewed", code);
+
+        exit.Should().Be(ExitCodes.Failure);
+        stderr.Should().Contain("it is not known whether they changed after the preview: Timed out. Nothing was changed.");
+        _written.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task DeletePreview_ShowsNames_AndGivesNoCodeWhenARecordIsMissing()
+    {
+        var missing = Guid.NewGuid();
+        File.AppendAllText(_file, $"{missing},new\n");
+
+        var (exit, _, stderr) = await RunAsync("delete", null, "--dry-run");
+        var (_, stdout, _) = await RunAsync("delete", null, "--dry-run", "-f", "json");
+
+        exit.Should().Be(ExitCodes.Success);
+        stderr.Should().Contain($"  Account a ({_fake.IdOf("a")})").And.Contain($"  {missing}: does not exist or cannot be read")
+            .And.Contain("No review code: 1 of the 4 record(s) do not exist or cannot be read.");
+        using var output = JsonDocument.Parse(stdout);
+        output.RootElement.GetProperty("reviewCode").ValueKind.Should().Be(JsonValueKind.Null);
+        output.RootElement.GetProperty("noReviewCodeReason").GetString().Should().StartWith("1 of the 4");
+        output.RootElement.GetProperty("records")[3].GetProperty("found").GetBoolean().Should().BeFalse();
+        output.RootElement.GetProperty("records")[0].GetProperty("name").GetString().Should().Be("Account a");
+    }
+
+    [Fact]
+    public async Task ATableWithoutRowVersions_GivesNoCode()
+    {
+        _fake.GivesVersions = false;
+
+        var (exit, _, stderr) = await RunAsync("update", null, "--dry-run");
+
+        exit.Should().Be(ExitCodes.Success);
+        stderr.Should().Contain("No review code: Dataverse gives no row version for this table");
+    }
+
+    [Fact]
+    public async Task ManyRecords_AreReadInParts_AndAllCompared()
+    {
+        var labels = Enumerable.Range(0, 1001).Select(i => $"r{i}").ToArray();
+        foreach (var label in labels) _fake.Add(label, ("name", label), ("description", "old"));
+        WriteFile("new", labels);
+        var code = await CodeAsync("update");
+        _fake.ReadsById.Select(ids => ids.Count).Should().Equal(500, 500, 1);
+        _fake.Set("r1000", "description", "changed");
+
+        var (_, _, stderr) = await RunAsync("update", null, "--reviewed", code);
+
+        stderr.Should().Contain("1 of the 1001 record(s)").And.Contain("  r1000 (");
+        _written.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("--reviewed", "x", "--dry-run")]
+    [InlineData("--reviewed", "")]
+    public void ReviewedWithADryRunOrWithoutACode_IsAnArgumentError(params string[] args)
+    {
+        UpdateCommand.Create().Parse(["--entity", "account", "--file", _file, .. args]).Errors.Should().NotBeEmpty();
+        DeleteCommand.Create().Parse(["--entity", "account", "--file", _file, .. args]).Errors.Should().NotBeEmpty();
+    }
+
+    private void WriteFile(string value, params string[] labels) =>
+        File.WriteAllLines(_file, ["accountid,description", .. labels.Select(l => $"{_fake.IdOf(l)},{value}")]);
+
+    private async Task<string> CodeAsync(string verb)
+    {
+        var (exit, stdout, _) = await RunAsync(verb, null, "--dry-run", "-f", "json");
+        exit.Should().Be(ExitCodes.Success);
+        using var output = JsonDocument.Parse(stdout);
+        return output.RootElement.GetProperty("reviewCode").GetString()!;
+    }
+
+    /// <summary>Runs the command on the file. With <paramref name="whileAsked"/> the person confirms, after it has run.</summary>
+    private async Task<(int Exit, string Stdout, string Stderr)> RunAsync(string verb, Action? whileAsked, params string[] args)
+    {
+        var (oldOut, oldError, oldIn, oldRedirected) = (Console.Out, Console.Error, Console.In, DataCommandGroup.IsInputRedirected);
+        var (stdout, stderr) = (new StringWriter(), new StringWriter());
+        try
+        {
+            Console.SetOut(stdout);
+            Console.SetError(stderr);
+            Console.SetIn(new Confirmation($"{verb} 3", whileAsked));
+            DataCommandGroup.IsInputRedirected = () => whileAsked == null;
+            var command = verb == "delete" ? DeleteCommand.Create(Provider) : UpdateCommand.Create(Provider);
+            var parsed = command.Parse(["--entity", "account", "--file", _file, .. args]);
+            parsed.Errors.Should().BeEmpty();
+            return (await parsed.InvokeAsync(), stdout.ToString(), stderr.ToString());
+        }
+        finally
+        {
+            Console.SetOut(oldOut);
+            Console.SetError(oldError);
+            Console.SetIn(oldIn);
+            DataCommandGroup.IsInputRedirected = oldRedirected;
+        }
+    }
+
+    private sealed class Confirmation(string answer, Action? asked) : StringReader(answer)
+    {
+        public override string? ReadLine()
+        {
+            asked?.Invoke();
+            return base.ReadLine();
+        }
+    }
+
+    private Task<ServiceProvider> Provider(string? profile, string? environment, GlobalOptionValues options, CancellationToken ct)
+    {
+        BulkOperationResult Written(IEnumerable<Guid> ids)
+        {
+            _written.AddRange(ids);
+            return new BulkOperationResult { SuccessCount = _written.Count };
+        }
+
+        var bulk = new Mock<IBulkOperationExecutor>(MockBehavior.Strict);
+        bulk.Setup(b => b.DeleteMultipleAsync("account", It.IsAny<IEnumerable<Guid>>(), It.IsAny<BulkOperationOptions?>(),
+                It.IsAny<DataverseClientOptions?>(), It.IsAny<IProgress<ProgressSnapshot>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, IEnumerable<Guid> ids, BulkOperationOptions? _, DataverseClientOptions? _,
+                IProgress<ProgressSnapshot>? _, CancellationToken _) => Written(ids));
+        bulk.Setup(b => b.UpdateMultipleAsync("account", It.IsAny<IEnumerable<Entity>>(), It.IsAny<BulkOperationOptions?>(),
+                It.IsAny<DataverseClientOptions?>(), It.IsAny<IProgress<ProgressSnapshot>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, IEnumerable<Entity> records, BulkOperationOptions? _, DataverseClientOptions? _,
+                IProgress<ProgressSnapshot>? _, CancellationToken _) => Written(records.Select(r => r.Id)));
+        var metadata = new Mock<IMetadataQueryService>();
+        metadata.Setup(m => m.GetEntityAsync("account", false, false, false, false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityMetadataDto { LogicalName = "account", SchemaName = "Account", DisplayName = "Account", PrimaryIdAttribute = "accountid" });
+        return Task.FromResult(new ServiceCollection()
+            .AddSingleton<IDataQueryService>(new DataQueryService(
+                _fake.CreatePool(), FilterTestColumns.Provider(), NullLogger<DataQueryService>.Instance))
+            .AddSingleton<IDataUpdateValueService>(new DataUpdateValueService(
+                ColumnValueTestSupport.PoolWithColumns("account", ColumnValueTestSupport.Text("description")).Object))
+            .AddSingleton<IRecordIdFileService>(new RecordIdFileService(metadata.Object, NullLogger<RecordIdFileService>.Instance))
+            .AddSingleton(bulk.Object)
+            .AddSingleton<IShakedownGuard>(new InactiveFakeShakedownGuard())
+            .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "synthetic-only" }, EnvironmentUrl = "https://fixture.example.test" })
+            .BuildServiceProvider());
+    }
+}
