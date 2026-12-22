@@ -58,6 +58,9 @@ internal sealed class FakeBulkDataverse
     /// <summary>Values of the <c>name</c> attribute whose records the fake fails.</summary>
     public HashSet<string> FailingNames { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>The text with which the records of <see cref="FailingNames"/> are refused; null for the fake's own.</summary>
+    public string? RefusalText { get; set; }
+
     /// <summary>Record ids whose deletes the fake fails.</summary>
     public HashSet<Guid> FailingIds { get; } = new();
 
@@ -182,7 +185,7 @@ internal sealed class FakeBulkDataverse
             {
                 ct.ThrowIfCancellationRequested();
                 lastRequest = request;
-                return AnswerAsync(request);
+                return AsPooledClientAsync(request);
             });
         if (RetrieveMultiple != null)
         {
@@ -192,6 +195,19 @@ internal sealed class FakeBulkDataverse
         }
         client.Setup(c => c.DisposeAsync()).Returns(() => OnClientRelease?.Invoke(lastRequest) ?? ValueTask.CompletedTask);
         return client.Object;
+    }
+
+    /// <summary>As the real pooled client does, hands a sign-in failure on as a <see cref="DataverseAuthenticationException"/>.</summary>
+    private async Task<OrganizationResponse> AsPooledClientAsync(OrganizationRequest request)
+    {
+        try
+        {
+            return await AnswerAsync(request);
+        }
+        catch (Exception ex) when (AuthenticationErrorDetector.IsAuthenticationFailure(ex))
+        {
+            throw DataverseAuthenticationException.FromException(ex, "fake");
+        }
     }
 
     private async Task<OrganizationResponse> AnswerAsync(OrganizationRequest request)
@@ -326,7 +342,7 @@ internal sealed class FakeBulkDataverse
             return new ExecuteMultipleResponseItem
             {
                 RequestIndex = index,
-                Fault = new OrganizationServiceFault { ErrorCode = NonRetryableErrorCode, Message = $"Simulated failure of {name}" }
+                Fault = new OrganizationServiceFault { ErrorCode = NonRetryableErrorCode, Message = RefusalText ?? $"Simulated failure of {name}" }
             };
         }
 
@@ -359,7 +375,7 @@ internal sealed class FakeBulkDataverse
             throw PerRecordFault(failing);
         }
 
-        var fault = new OrganizationServiceFault { ErrorCode = NonRetryableErrorCode, Message = "Simulated record failure" };
+        var fault = new OrganizationServiceFault { ErrorCode = NonRetryableErrorCode, Message = RefusalText ?? "Simulated record failure" };
         throw new FaultException<OrganizationServiceFault>(fault, new FaultReason(fault.Message));
     }
 
