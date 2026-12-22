@@ -29,7 +29,7 @@ import zipfile
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from scripts.ci.verify_nuget_handoff import RELEASES
+from scripts.ci.verify_nuget_handoff import Error as HandoffError, RELEASES, package_contents, package_url
 
 
 POLL_INTERVAL_SECONDS = 120
@@ -297,27 +297,15 @@ def _verify_installed_tool(
         )
 
 
-def package_contents(raw: bytes) -> dict[str, str]:
-    """Hash every file in a NuGet package except the signature that nuget.org adds to it."""
-
-    try:
-        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
-            return {
-                entry.filename: hashlib.sha256(archive.read(entry)).hexdigest()
-                for entry in archive.infolist()
-                if entry.filename != ".signature.p7s"
-            }
-    except zipfile.BadZipFile as error:
-        raise VerificationError("The NuGet package is not a readable archive") from error
-
-
 def verify_published_contents(package: str, version: str, built: Path, *, fetch: HttpFetch) -> None:
     """Prove that the public package is the one this release built."""
 
-    name = f"{package.casefold()}/{version.casefold()}/{package.casefold()}.{version.casefold()}.nupkg"
-    url = f"https://api.nuget.org/v3-flatcontainer/{quote(name)}"
-    public = package_contents(fetch(url, "GET", {"Accept": "application/octet-stream"}, None))
-    if public != package_contents((built / f"{package}.{version}.nupkg").read_bytes()):
+    public = fetch(package_url(package, version), "GET", {"Accept": "application/octet-stream"}, None)
+    try:
+        same = package_contents(public) == package_contents((built / f"{package}.{version}.nupkg").read_bytes())
+    except HandoffError as error:
+        raise VerificationError(f"{package} {version}: {error}") from error
+    if not same:
         raise VerificationError(f"Public {package} {version} is not the package this release built")
 
 

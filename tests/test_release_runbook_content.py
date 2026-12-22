@@ -93,7 +93,8 @@ def test_the_tag_block_pushes_the_reviewed_commit_also_when_main_has_moved_on(ch
 def test_the_tag_block_refuses_a_commit_outside_main_an_old_tag_name_and_another_repository(checkout):
     push, commits = checkout
     assert push("v2.0.0", "unmerged") == (1, {})
-    assert push("Cli-v2.0.0", "release") == (1, {})
+    for name in ("Cli-v2.0.0", "v2", "v2.0", "v2.0.0.1", "v2.0.0-", "vnext", "Extension-v2.0"):
+        assert push(name, "release") == (1, {})
     assert push("v2.0.0", "release", url="https://example.invalid/other.git") == (1, {})
     assert push("v2.0.0", "release")[0] == 0
     # The tag exists now, so it cannot be moved to another commit.

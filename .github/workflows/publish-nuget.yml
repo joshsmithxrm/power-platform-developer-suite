@@ -163,7 +163,7 @@ jobs:
         user: joshsmithxrm
 
     # In dependency order, and the first failure stops the rest. A re-run of the failed jobs uploads the same files:
-    # --skip-duplicate passes over what is already public, and the last job compares every public package with them.
+    # --skip-duplicate passes over what is already public. The step above compared those packages with the built ones.
     - name: Push packages to NuGet
       working-directory: ${{ runner.temp }}
       shell: bash

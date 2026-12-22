@@ -15,8 +15,10 @@ contents, hands over one command at a time, and verifies its result with read-on
 
 ## 1. Prepare
 
-1. Every pull request that belongs in the release is merged, and the checks on `main` are green.
-2. Choose the versions with [VERSIONING.md](../VERSIONING.md). The CLI, the MCP server, PPDS.Dataverse and PPDS.Migration
+1. The GitHub environment `release` accepts the tags of this release: `v*`, `Extension-v*` and `Plugins-v*`. A tag that it
+   does not accept is refused before anything is uploaded.
+2. Every pull request that belongs in the release is merged, and the checks on `main` are green.
+3. Choose the versions with [VERSIONING.md](../VERSIONING.md). The CLI, the MCP server, PPDS.Dataverse and PPDS.Migration
    get the same number, also when only one of them changed. Nothing computes it, so look for breaking changes since the last
    release. If one of them changed any of the four, the number is a new major:
 
@@ -24,10 +26,10 @@ contents, hands over one command at a time, and verifies its result with read-on
    gh pr list --state merged --base main --label breaking-change --search "merged:>=<date of the last release>" --limit 1000
    ```
 
-3. The extension has its own number: an odd minor version (1.9.0) goes to the Marketplace's pre-release channel and an even
+4. The extension has its own number: an odd minor version (1.9.0) goes to the Marketplace's pre-release channel and an even
    one (2.0.0) to stable. It needs a `v*` tag on the same commit, so an extension fix is released together with a new
    shared version.
-4. A stable release with a new major or minor version cannot proceed without a security review in
+5. A stable release with a new major or minor version cannot proceed without a security review in
    `docs/qa/security-review-<scope>.md` that covers the changes since the last stable release. Patches and pre-releases are
    exempt.
 
@@ -78,7 +80,7 @@ or the tag exists. If a step fails, look at why before running it again, and nev
   approved_url='<verified-PPDS-origin-url>'
   commit='<release-commit-full-sha>'
   tag='<approved-tag-name>'
-  [[ $commit =~ ^[0-9a-f]{40}$ && $tag =~ ^((Extension|Plugins)-)?v[0-9][A-Za-z0-9.-]*$ ]] || exit 1
+  [[ $commit =~ ^[0-9a-f]{40}$ && $tag =~ ^((Extension|Plugins)-)?v[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z.-]+)?$ ]] || exit 1
   fetch_url=$(git remote get-url --all origin) || exit 1
   push_url=$(git remote get-url --push --all origin) || exit 1
   [[ $fetch_url == "$approved_url" && $push_url == "$approved_url" ]] || exit 1
@@ -126,8 +128,13 @@ days. They upload the same files and complete what is missing:
 gh run rerun <run-id> --failed
 ```
 
-Re-running everything is refused once something is public. If an extension platform is public although its job failed, the
+Never re-run everything: it builds new packages, which are refused once something is public, and the release can then only
+be replaced by a new version. If an extension platform is public although its job failed, the
 re-run refuses that platform; check the public files by hand.
+
+**The log says "Public … is not the package this release built" or "NuGet version already occupied".** That
+version was published by something else than this run, or everything was re-run. Nothing more is uploaded. Find out where
+the public package came from, and release a new version.
 
 **A published package is bad.** Nothing published is replaced or deleted. Fix it on `main` and release the next patch
 version of all four packages. Until then the maintainer can mark the bad version as deprecated on nuget.org.

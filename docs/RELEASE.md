@@ -51,7 +51,8 @@ the tag and then checks, with `scripts/ci/verify_release_inputs.py`:
 The `publish` job gets only the finished packages. It checks that they are the ones this run built and that the versions
 are still free, and only then signs in. It uploads PPDS.Dataverse, PPDS.Migration, PPDS.Cli and PPDS.Mcp in that order and
 stops at the first failure. **If it stops halfway, re-run the failed jobs.** The packages are kept for 30 days, so the
-re-run uploads the same files and passes over those that are already public.
+re-run uploads the same files and passes over those that are already public. Before it signs in, it compares each of those
+with the package that was built, and stops if one is different.
 
 The last job takes every package from nuget.org like a user would. It compares its contents with the package that was
 built, runs the tools, and compiles a small project against the libraries.

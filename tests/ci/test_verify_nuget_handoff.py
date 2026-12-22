@@ -2,6 +2,7 @@
 from copy import deepcopy
 import ast
 import hashlib
+import io
 import json
 from pathlib import Path
 import zipfile
@@ -157,7 +158,13 @@ def shared(tmp_path):
             return {'total_count':1,'jobs':[job]}
         if '/git/ref/' in url:return {'ref':'refs/tags/'+SHARED,'object':{'type':'commit','sha':SOURCE}}
         return {'versions':public[next(name for name in public if f'/{name.casefold()}/' in url)]}
-    def verify(current):return h.verify(tmp_path,SHARED,SOURCE,'17','1','71',ARTIFACT_DIGEST,manifest,current_attempt=current,fetch=fetch)
+    def signed(name):
+        raw=io.BytesIO((tmp_path/f'{name}.2.0.0.nupkg').read_bytes())
+        with zipfile.ZipFile(raw,'a') as archive:archive.writestr('.signature.p7s',b'added by nuget.org')
+        return raw.getvalue()
+    downloads={h.package_url(name,'2.0.0'):signed(name) for name in h.RELEASES['v']}
+    def verify(current):return h.verify(tmp_path,SHARED,SOURCE,'17','1','71',ARTIFACT_DIGEST,manifest,current_attempt=current,fetch=fetch,download=downloads.__getitem__)
+    verify.downloads=downloads
     return public,verify
 
 @pytest.mark.parametrize('missing',h.RELEASES['v'])
@@ -181,6 +188,33 @@ def test_a_rerun_accepts_what_the_first_attempt_published(shared):
     public,verify=shared
     for name in h.RELEASES['v'][:3]:public[name].append('2.0.0')
     assert verify('2')['already_public']==['PPDS.Dataverse','PPDS.Migration','PPDS.Cli']
+
+@pytest.mark.parametrize('taken',h.RELEASES['v'])
+@pytest.mark.parametrize('change',['changed','added','unreadable'])
+def test_a_rerun_refuses_a_public_package_that_this_release_did_not_build(shared,taken,change):
+    public,verify=shared
+    public[taken].append('2.0.0')
+    assert verify('2')['already_public']==[taken]
+    url=h.package_url(taken,'2.0.0')
+    if change=='unreadable':
+        verify.downloads[url]=b'not a package'
+    else:
+        raw=io.BytesIO(verify.downloads[url] if change=='added' else b'')
+        with zipfile.ZipFile(raw,'a') as archive:archive.writestr('lib/net8.0/other.dll',b'published by somebody else')
+        verify.downloads[url]=raw.getvalue()
+    with pytest.raises(h.Error,match='not a readable archive' if change=='unreadable' else f'Public {taken} 2.0.0 is not the package'):verify('2')
+
+def test_a_refusal_prints_its_reason(tmp_path,monkeypatch,capsys):
+    def refuse(*args,**kwargs):raise h.Error('NuGet version already occupied: PPDS.Cli 2.0.0')
+    arguments=['verify','--directory',str(tmp_path),'--tag',SHARED,'--source',SOURCE,'--run-id','17','--attempt','1']
+    monkeypatch.setattr(h,'verify',refuse)
+    assert h.main(arguments)==1
+    assert 'STOP before NuGet login: NuGet version already occupied: PPDS.Cli 2.0.0' in capsys.readouterr().err
+    def fail(*args,**kwargs):raise ValueError('quoted data')
+    monkeypatch.setattr(h,'verify',fail)
+    assert h.main(arguments)==1
+    error=capsys.readouterr().err
+    assert 'unexpected ValueError' in error and 'quoted data' not in error
 
 @pytest.mark.parametrize('current',['0','x','-1'])
 def test_an_impossible_attempt_is_refused(shared,current):

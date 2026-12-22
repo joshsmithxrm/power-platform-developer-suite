@@ -4,11 +4,13 @@ from __future__ import annotations
 import argparse
 from datetime import datetime
 import hashlib
+import io
 import json
 import os
 from pathlib import Path, PurePosixPath
 import re
 import stat
+import sys
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -155,6 +157,36 @@ def fetch_json(url):
     except Exception:
         raise Error("Read-only source or registry lookup failed") from None
 
+def fetch_package(url):
+    """Download one public package. The caller builds the address from its own release table."""
+    require(url.startswith("https://api.nuget.org/v3-flatcontainer/"), "Unapproved package host")
+    request = urllib.request.Request(url, headers={"User-Agent": "PPDS-NuGet-job-handoff"}, method="GET")
+    try:
+        with urllib.request.build_opener(NoRedirect).open(request, timeout=300) as response:
+            require(response.status == 200, "Public package download unavailable")
+            raw = response.read(MAX_PACKAGE + 1)
+    except Error:
+        raise
+    except Exception:
+        raise Error("Public package download failed; try again later") from None
+    require(len(raw) <= MAX_PACKAGE, "Public package size bound")
+    return raw
+
+def package_url(package, version):
+    name = f"{package}/{version}/{package}.{version}.nupkg".casefold()
+    return "https://api.nuget.org/v3-flatcontainer/" + urllib.parse.quote(name)
+
+def package_contents(raw):
+    """List every file of a package with its hash, except the signature that nuget.org adds."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            entries = archive.infolist()
+            require(len(entries) <= 10000 and sum(entry.file_size for entry in entries) <= 2 * 1024**3, "Package archive bound")
+            return sorted((entry.filename, sha(archive.read(entry))) for entry in entries
+                          if entry.filename != ".signature.p7s")
+    except zipfile.BadZipFile:
+        raise Error("The package is not a readable archive") from None
+
 def artifact_job(artifact_id, artifact_digest, source, run_id, attempt, prefix, job_name, *, fetch=fetch_json):
     """Authenticate an artifact's producer; expected names come from caller policy, never the artifact."""
     require(re.fullmatch(r"[1-9][0-9]*", str(artifact_id)) and digest(artifact_digest), "Exact artifact/hash binding required")
@@ -187,12 +219,12 @@ def timestamp(value):
 
 
 def verify(directory, tag, source, run_id, attempt, artifact_id, artifact_digest, manifest_sha, *,
-           current_attempt=None, fetch=fetch_json):
+           current_attempt=None, fetch=fetch_json, download=fetch_package):
     """Check the packages before upload.
 
     ``attempt`` is the run attempt that built them. A later ``current_attempt`` is a re-run after an upload that
-    stopped halfway, so versions this release already published may exist. The upload skips those, and the last job
-    of the release compares every public package with the built one.
+    stopped halfway, so versions this release already published may exist. Each of them must have the contents of the
+    built package, or nothing more is uploaded.
     """
     packages, version = identity(tag, source, run_id, attempt)
     current_attempt = str(current_attempt or attempt)
@@ -228,7 +260,11 @@ def verify(directory, tag, source, run_id, attempt, artifact_id, artifact_digest
         require(isinstance(versions, list) and versions, "Incomplete NuGet version inventory")
         if nuget_inventory_key(version) in {nuget_inventory_key(v) for v in versions}:
             public.append(package)
-    require(not public or int(current_attempt) > int(attempt), "NuGet version already occupied")
+    require(not public or int(current_attempt) > int(attempt), f"NuGet version already occupied: {', '.join(public)} {version}")
+    for package in public:
+        built = (directory / f"{package}.{version}.nupkg").read_bytes()
+        require(package_contents(download(package_url(package, version))) == package_contents(built),
+                f"Public {package} {version} is not the package this release built")
     return {"schema": 1, "source": source, "tag": tag, "run_id": str(run_id), "run_attempt": str(attempt),
             "producer_job_id": job["id"], "artifact_id": int(artifact_id), "artifact_service_digest": artifact_digest,
             "manifest_sha256": manifest_sha, "packages": data["files"], "already_public": public,
@@ -259,8 +295,10 @@ def main(argv=None):
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
                 stream.write("packages=" + " ".join(packages) + "\nversion=" + version + "\ntag=" + args.tag + "\n")
         return 0
-    except Exception:
-        print("STOP before NuGet login: package handoff validation failed.", file=__import__("sys").stderr)
+    except Exception as error:
+        # Every Error text is written in this file. Another exception could quote data, so only its type is shown.
+        reason = str(error) if isinstance(error, Error) else f"unexpected {type(error).__name__}"
+        print(f"::error title=Package handoff failed::STOP before NuGet login: {reason}", file=sys.stderr)
         return 1
 
 if __name__ == "__main__":
