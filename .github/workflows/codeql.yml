@@ -2,9 +2,9 @@ name: 'Security: CodeQL'
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main]
   pull_request:
-    branches: [main, develop]
+    branches: [main]
 
 concurrency:
   # One group per pull request; every other run has a group of its own.
