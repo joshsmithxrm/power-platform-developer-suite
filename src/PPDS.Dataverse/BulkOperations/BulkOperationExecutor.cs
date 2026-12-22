@@ -1900,11 +1900,11 @@ namespace PPDS.Dataverse.BulkOperations
                     throw;
                 }
 
-                // Record batch timing for adaptive sizing
+                // Record batch timing for adaptive sizing. Records that were not sent took no time, so they don't count.
                 if (batchStopwatch != null)
                 {
                     batchStopwatch.Stop();
-                    AdaptiveSizer!.RecordBatchResult(batch.Count, batchStopwatch.Elapsed);
+                    AdaptiveSizer!.RecordBatchResult(batch.Count - batchResult.NotAttemptedCount, batchStopwatch.Elapsed);
                 }
 
                 successCount += batchResult.SuccessCount;

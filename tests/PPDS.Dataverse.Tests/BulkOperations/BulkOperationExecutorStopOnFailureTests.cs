@@ -80,6 +80,26 @@ public class BulkOperationExecutorStopOnFailureTests
         result.NotAttemptedCount.Should().Be(6 + stoppedInsideTheBatch);
     }
 
+    [Theory]
+    [InlineData(Operation.Create)]
+    [InlineData(Operation.Update)]
+    [InlineData(Operation.Upsert)]
+    [InlineData(Operation.Delete)]
+    [InlineData(Operation.ElasticDelete)]
+    public async Task BatchesThatWereNotSent_DoNotRaiseTheAdaptiveBatchSize(Operation operation)
+    {
+        // The only request takes at least 0.2 seconds for two records, so no size above 10 fits in one second.
+        var fake = Fake(1, 0);
+        fake.BeforeAnswer = (_, _) => Task.Delay(TimeSpan.FromMilliseconds(250));
+        var sizer = new AdaptiveBatchSizer(initialSize: 2, targetSeconds: 1);
+
+        var result = await RunAsync(fake, operation, 20, sizer: sizer);
+
+        fake.Requests.Should().ContainSingle();
+        result.NotAttemptedCount.Should().BeGreaterThanOrEqualTo(18);
+        sizer.CurrentBatchSize.Should().BeLessThanOrEqualTo(10);
+    }
+
     [Fact]
     public async Task BatchThatWaitsForAConnection_IsNotSentOnceAnotherFailed()
     {
@@ -245,7 +265,7 @@ public class BulkOperationExecutorStopOnFailureTests
 
     private static Task<BulkOperationResult> RunAsync(
         FakeBulkDataverse fake, Operation operation, int count, bool parallel = false,
-        IProgress<ProgressSnapshot>? progress = null, bool continueOnError = false)
+        IProgress<ProgressSnapshot>? progress = null, bool continueOnError = false, AdaptiveBatchSizer? sizer = null)
     {
         var options = new BulkOperationOptions
         {
@@ -255,6 +275,7 @@ public class BulkOperationExecutorStopOnFailureTests
             ElasticTable = operation == Operation.ElasticDelete
         };
         var executor = fake.CreateExecutor(maxParallelBatches: parallel ? 4 : 1);
+        executor.AdaptiveSizer = sizer;
         return operation switch
         {
             Operation.Create => executor.CreateMultipleAsync(Table, Records(count), options, progress: progress),
