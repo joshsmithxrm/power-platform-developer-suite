@@ -250,7 +250,8 @@ namespace PPDS.Migration.Import
         /// <list type="bullet">
         ///   <item>"is not enabled on the entity" (team)</item>
         ///   <item>"does not support entities of type" (queue)</item>
-        ///   <item>"UpsertMultiple is not supported for Activity entity" (phonecall, when the record exists)</item>
+        ///   <item>"UpsertMultiple is not supported for Activity entity" (phonecall, most activities)</item>
+        ///   <item>"has a metadata inconsistency that prevents CreateMultiple or UpdateMultiple operations" (chat)</item>
         /// </list>
         /// </para>
         /// </remarks>
@@ -273,7 +274,8 @@ namespace PPDS.Migration.Import
 
             return message.Contains("is not enabled on the entity", StringComparison.OrdinalIgnoreCase) ||
                    message.Contains("does not support entities of type", StringComparison.OrdinalIgnoreCase) ||
-                   message.Contains("Multiple is not supported for", StringComparison.OrdinalIgnoreCase);
+                   message.Contains("Multiple is not supported for", StringComparison.OrdinalIgnoreCase) ||
+                   message.Contains("prevents CreateMultiple or UpdateMultiple", StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>

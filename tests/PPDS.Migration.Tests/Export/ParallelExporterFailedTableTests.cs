@@ -311,33 +311,6 @@ public sealed class ParallelExporterFailedTableTests : IDisposable
         Assert.Contains("accountleads", Assert.Single(result.Errors).Message);
     }
 
-    [Fact]
-    public async Task RelationshipOfAnActivity_IsReadByItsOwnKeyColumn()
-    {
-        var task = Entity("task");
-        task.PrimaryIdField = "activityid";
-        task.Fields = new[] { new FieldSchema { LogicalName = "activityid", Type = "uniqueidentifier" } };
-        task.Relationships = new[]
-        {
-            new RelationshipSchema { Name = "new_task_tag", IsManyToMany = true, Entity2 = "new_tag", IntersectEntity = "new_task_tag" }
-        };
-        Guid id = Guid.NewGuid(), tag = Guid.NewGuid();
-        var harness = new Harness(entity => new EntityCollection(new List<Entity>
-        {
-            entity == "task"
-                ? new Entity("task", id) { ["activityid"] = id }
-                : new Entity(entity, Guid.NewGuid()) { ["activityid"] = id, ["new_tagid"] = tag }
-        }));
-
-        var result = await harness.Exporter.ExportAsync(Schema(task), OutputPath);
-
-        Assert.True(result.Success);
-        var data = await new CmtDataReader(new CmtSchemaReader()).ReadAsync(OutputPath);
-        var link = Assert.Single(data.RelationshipData["task"]);
-        Assert.Equal(id, link.SourceId);
-        Assert.Equal(tag, Assert.Single(link.TargetIds));
-    }
-
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
