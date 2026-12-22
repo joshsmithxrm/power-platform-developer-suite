@@ -343,6 +343,19 @@ public sealed class CsvDataLoaderValueTests : IDisposable
         AssertRefused(await LoadAsync(Csv("test_name\nfirst\n"), key: "test_rate"), ":");
     }
 
+    [Fact]
+    public async Task A_header_with_the_key_fields_name_that_the_mapping_sends_to_another_column_is_not_the_key()
+    {
+        // Before, the cells of header "code", meant for test_code, were also sent as the key column "code".
+        var csv = Csv("code,test_name\nK1,first\n");
+        var mapping = MappingJson("""{ "columns": { "code": { "field": "test_code" }, "test_name": { "field": "test_name" } } }""");
+        AssertRefused(await LoadAsync(csv, key: "code", mapping: mapping), ":");
+
+        var run = await LoadAsync(csv, key: "test_code", mapping: mapping);
+        var entity = Assert.Single(Assert.Single(run.Upserts));
+        Assert.Equal("test_code", Assert.Single(entity.KeyAttributes).Key);
+    }
+
     // ---- Review round 2 ----
 
     [Fact]
@@ -639,7 +652,7 @@ public sealed class CsvDataLoaderValueTests : IDisposable
     [InlineData(false)]
     public async Task A_one_sided_column_follows_the_one_setting_and_a_column_valid_for_neither_is_refused_either_way(bool refuseOneSided)
     {
-        // Review round 2, must-fix 6: the maintainer decides CsvDataLoader.RefuseOneSidedColumns; both settings are tested.
+        // Review round 2, must-fix 6: both settings of CsvDataLoader.RefuseOneSidedColumns are tested.
         const string Id = "8b0f6c2e-3c1d-4a5b-9e7f-0123456789ab";
         var oneSided = await LoadAsync(Csv($"test_name,test_widgetid,test_stage\nfirst,{Id},3\n"), refuseOneSided: refuseOneSided);
         if (refuseOneSided)

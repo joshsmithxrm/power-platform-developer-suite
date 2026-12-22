@@ -52,7 +52,8 @@ public class UpdateCommandValuePathTests
     public void A_damaged_id_is_refused_instead_of_read_as_another_id(string id)
     {
         var result = PPDS.Cli.Commands.Data.UpdateCommand.Create().Parse(["--entity", "account", "--id", id, "--set", "name=x"]);
-        Assert.Contains(result.Errors, e => e.Message.Contains("--id is not a record id", StringComparison.Ordinal));
+        Assert.Contains(result.Errors, e => e.Message.Contains("--id", StringComparison.Ordinal)
+            && e.Message.Contains("is not a record id", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -69,8 +70,6 @@ public class UpdateCommandValuePathTests
     [InlineData("File.ReadAllText")]
     public void The_command_parses_no_value_and_reads_no_file_itself(string call)
     {
-        // The one parse the command does is of --id, by the shared record id rule.
-        Assert.DoesNotContain(call, Source().Replace("RecordIdText.TryParse(", "", StringComparison.Ordinal), StringComparison.Ordinal);
-        Assert.Single(Source().Split("RecordIdText.TryParse(").Skip(1));
+        Assert.DoesNotContain(call, Source(), StringComparison.Ordinal);
     }
 }

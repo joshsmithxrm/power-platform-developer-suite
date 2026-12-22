@@ -1,6 +1,7 @@
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Metadata;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Services.Data;
 using Xunit;
 using static PPDS.Cli.Tests.Services.Data.ColumnValueTestSupport;
@@ -359,6 +360,57 @@ public sealed class DataUpdateValueServiceTests : IDisposable
         var path = File($"accountid,name\n{RecordId},first\n");
         var outcome = await FileOutcomeAsync(path, Mapping("""{"columns":{"name":{"Skip":true}}}"""));
         Assert.StartsWith("refused: Column 'name': The mapping file's property 'Skip'", outcome);
+    }
+
+    [Fact]
+    public async Task A_mapping_label_is_read_before_the_integer_as_in_a_load()
+    {
+        // The label "1" means option 2. Before, the update ignored optionsetMap and wrote option 1.
+        var path = File($"accountid,industrycode\n{RecordId},1\n{OtherId},Retail\n");
+        var mapping = Mapping("""{"columns":{"industrycode":{"field":"industrycode","optionsetMap":{"1":2,"Retail":3}}}}""");
+        Assert.Equal($"{RecordId}: industrycode=option:2 | {OtherId}: industrycode=option:3", await FileOutcomeAsync(path, mapping));
+    }
+
+    [Fact]
+    public async Task A_mapping_date_format_is_used_as_in_a_load_the_same_in_every_culture()
+    {
+        var path = File($"accountid,founded\n{RecordId},03/04/2024\n");
+        var mapping = Mapping("""{"columns":{"founded":{"field":"founded","dateFormat":"dd/MM/yyyy"}}}""");
+        var outcomes = await InEveryCultureAsync(() => FileOutcomeAsync(path, mapping));
+        Assert.All(outcomes, o => Assert.Equal($"{RecordId}: founded=date:2024-04-03T00:00:00:Unspecified", o));
+    }
+
+    [Fact]
+    public async Task A_mapping_date_format_that_is_not_exact_is_refused_once_for_the_column()
+    {
+        var path = File($"accountid,founded\n{RecordId},03/04/24\n{OtherId},04/04/24\n");
+        var outcome = await FileOutcomeAsync(path, Mapping("""{"columns":{"founded":{"dateFormat":"dd/MM/yy"}}}"""));
+        Assert.StartsWith("refused: Column 'founded': ", outcome);
+        Assert.DoesNotContain(" / ", outcome.Replace("dd/MM/yy", "", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("parentaccountid", """{"entity":"account","matchBy":"field","keyField":"name"}""", "lookup.matchBy is not 'guid'")]
+    [InlineData("parentaccountid", """{"entity":"contact","matchBy":"guid"}""", "is not the only table 'parentaccountid' points to (account)")]
+    [InlineData("ownerid", """{"entity":"team","matchBy":"guid"}""", "is not the only table 'ownerid' points to (systemuser, team)")]
+    [InlineData("name", """{"entity":"account","matchBy":"guid"}""", "'name' is not a lookup column")]
+    public async Task A_mapping_lookup_the_update_cannot_honour_is_refused_and_not_ignored(string column, string lookup, string expected)
+    {
+        // The cell is a value the column would otherwise take, so only the mapping can be the reason.
+        var path = File($"accountid,{column}\n{RecordId},{ParentId}\n");
+        var outcome = await FileOutcomeAsync(path, Mapping($$"""{"columns":{"{{column}}":{"field":"{{column}}","lookup":{{lookup}} } } }"""));
+        Assert.StartsWith($"refused: Column '{column}': ", outcome);
+        Assert.Contains(expected, outcome, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("""{"entity":"account","matchBy":"guid"}""")]
+    [InlineData("""{"entity":"","matchBy":"guid"}""")]
+    public async Task A_generated_lookup_entry_for_the_only_table_still_works(string lookup)
+    {
+        var path = File($"accountid,parentaccountid\n{RecordId},{ParentId}\n");
+        var mapping = Mapping($$"""{"columns":{"parentaccountid":{"field":"parentaccountid","lookup":{{lookup}} } } }""");
+        Assert.Equal($"{RecordId}: parentaccountid=ref:account:{ParentId}", await FileOutcomeAsync(path, mapping));
     }
 
     [Fact]
