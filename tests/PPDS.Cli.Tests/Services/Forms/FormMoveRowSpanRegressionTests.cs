@@ -35,7 +35,7 @@ public sealed class FormMoveRowSpanRegressionTests
         var after = new XDocument(before); var original = after.ToString(SaveOptions.DisableFormatting); bool? changed = null;
         var error = service
             ? await Record.ExceptionAsync(() => h.Service.MoveFieldAsync(reject ? request with { SolutionUniqueName = "fixture_solution", Publish = true } : request, ct: cancel.Token))
-            : Record.Exception(() => changed = FormXmlEditor.MoveField(after, request, request.FieldLogicalName, request.BeforeField));
+            : Record.Exception(() => changed = FormXmlEditor.MoveField(after, request, request.FieldLogicalName, request.BeforeField, 1033));
         if (reject)
         {
             Assert.Equal(FormErrorCodes.UnsupportedLayout, Assert.IsType<PpdsException>(error).ErrorCode);
@@ -46,12 +46,12 @@ public sealed class FormMoveRowSpanRegressionTests
             Assert.Null(error); if (service) after = XDocument.Parse(h.StateXml); else Assert.Equal(!noop, changed);
             FormXmlValidator.Validate(after); AssertAllCellsPreserved(before, after); AssertSpanCoveragePreserved(before, after);
             if (service) await h.Service.MoveFieldAsync(request, ct: cancel.Token);
-            else Assert.False(FormXmlEditor.MoveField(after, request, request.FieldLogicalName, request.BeforeField));
+            else Assert.False(FormXmlEditor.MoveField(after, request, request.FieldLogicalName, request.BeforeField, 1033));
             Assert.Equal(service && !noop ? 1 : 0, h.Writes.Count);
             if (noop) { Assert.Equal(original, after.ToString(SaveOptions.DisableFormatting)); Assert.Equal(h.Original, h.StateXml); }
         }
         Assert.Equal(0, h.SolutionRequests); Assert.Equal(0, h.PublishRequests);
-        Assert.Equal(service ? reject ? 1 : 2 : 0, h.ReadRequests); Assert.Equal(service ? reject ? 1 : 2 : 0, h.MetadataCalls);
+        Assert.Equal(service ? reject ? 2 : 4 : 0, h.ReadRequests); Assert.Equal(service ? reject ? 1 : 2 : 0, h.MetadataCalls);
         Assert.All(h.ObservedTokens, token => Assert.Equal(cancel.Token, token)); if (service) h.AssertIsolation();
     }
 

@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Extensions.Logging;
 using Microsoft.PowerPlatform.Dataverse.Client;
 using Microsoft.Xrm.Sdk;
@@ -25,7 +26,9 @@ public sealed class ServiceEndpointService : IServiceEndpointService
 
     // Contract OptionSet values
     private const int ContractOneWay = 1;
-    private const int ContractQueue = 2;
+    // Dataverse refuses to register the older queue contract (2) and asks for the persistent one (6).
+    private const int ContractOldQueue = 2;
+    private const int ContractQueue = 6;
     private const int ContractRest = 3;
     private const int ContractTwoWay = 4;
     private const int ContractTopic = 5;
@@ -47,6 +50,19 @@ public sealed class ServiceEndpointService : IServiceEndpointService
     // UserClaim OptionSet values
     private const int UserClaimNone = 1;
     private const int UserClaimUserId = 2;
+
+    // Names accepted for each setting. Reading a stored value uses the same names.
+    private static readonly (string Name, int Value)[] ServiceBusContracts =
+    [
+        ("Queue", ContractQueue), ("Topic", ContractTopic), ("EventHub", ContractEventHub),
+        ("OneWay", ContractOneWay), ("TwoWay", ContractTwoWay), ("Rest", ContractRest)
+    ];
+    private static readonly (string Name, int Value)[] ServiceBusAuthTypes = [("SASKey", AuthSASKey), ("SASToken", AuthSASToken)];
+    private static readonly (string Name, int Value)[] WebhookAuthTypes =
+        [("WebhookKey", AuthWebhookKey), ("HttpHeader", AuthHttpHeader), ("HttpQueryString", AuthHttpQueryString)];
+    private static readonly (string Name, int Value)[] MessageFormats =
+        [("BinaryXML", MessageFormatBinaryXml), ("Json", MessageFormatJson), ("TextXML", MessageFormatTextXml)];
+    private static readonly (string Name, int Value)[] UserClaims = [("None", UserClaimNone), ("UserId", UserClaimUserId)];
 
     /// <summary>
     /// Creates a new instance of <see cref="ServiceEndpointService"/>.
@@ -125,12 +141,10 @@ public sealed class ServiceEndpointService : IServiceEndpointService
     {
         _guard.EnsureCanMutate("serviceendpoints.webhook.register");
         EnsureWebhookUrl(registration.Url);
+        var authType = ParseWebhookAuthType(registration.AuthType);
 
         // Check name uniqueness
         await EnsureNameAvailableAsync(registration.Name, cancellationToken);
-
-        // Map auth type
-        var authType = MapAuthTypeToValue(registration.AuthType);
 
         var entity = new Entity(ServiceEndpoint.EntityLogicalName);
         entity[ServiceEndpoint.Fields.Name] = registration.Name;
@@ -170,11 +184,16 @@ public sealed class ServiceEndpointService : IServiceEndpointService
                 "SAS key must be exactly 44 characters.");
         }
 
+        var contractValue = ParseSetting<serviceendpoint_contract>("contract type", registration.Contract, ServiceBusContracts,
+            except: [ContractWebhook]);
+        var authType = ParseServiceBusAuthType(registration.AuthType);
+        int? messageFormat = string.IsNullOrEmpty(registration.MessageFormat) ? null
+            : ParseSetting<serviceendpoint_messageformat>("message format", registration.MessageFormat, MessageFormats);
+        int? userClaim = string.IsNullOrEmpty(registration.UserClaim) ? null
+            : ParseSetting<serviceendpoint_userclaim>("user claim", registration.UserClaim, UserClaims);
+
         // Check name uniqueness
         await EnsureNameAvailableAsync(registration.Name, cancellationToken);
-
-        var contractValue = MapContractToValue(registration.Contract);
-        var authType = MapAuthTypeToValue(registration.AuthType);
 
         var entity = new Entity(ServiceEndpoint.EntityLogicalName);
         entity[ServiceEndpoint.Fields.Name] = registration.Name;
@@ -200,14 +219,14 @@ public sealed class ServiceEndpointService : IServiceEndpointService
             entity[ServiceEndpoint.Fields.SASToken] = registration.SasToken;
         }
 
-        if (!string.IsNullOrEmpty(registration.MessageFormat))
+        if (messageFormat is { } format)
         {
-            entity[ServiceEndpoint.Fields.MessageFormat] = new OptionSetValue(MapMessageFormatToValue(registration.MessageFormat));
+            entity[ServiceEndpoint.Fields.MessageFormat] = new OptionSetValue(format);
         }
 
-        if (!string.IsNullOrEmpty(registration.UserClaim))
+        if (userClaim is { } claim)
         {
-            entity[ServiceEndpoint.Fields.UserClaim] = new OptionSetValue(MapUserClaimToValue(registration.UserClaim));
+            entity[ServiceEndpoint.Fields.UserClaim] = new OptionSetValue(claim);
         }
 
         await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
@@ -280,7 +299,10 @@ public sealed class ServiceEndpointService : IServiceEndpointService
 
         if (request.AuthType is not null)
         {
-            update[ServiceEndpoint.Fields.AuthType] = new OptionSetValue(MapAuthTypeToValue(request.AuthType));
+            // The accepted types depend on the endpoint, so this is checked once its kind is known.
+            update[ServiceEndpoint.Fields.AuthType] = new OptionSetValue(existing.IsWebhook
+                ? ParseWebhookAuthType(request.AuthType)
+                : ParseServiceBusAuthType(request.AuthType));
             hasChanges = true;
         }
 
@@ -362,6 +384,46 @@ public sealed class ServiceEndpointService : IServiceEndpointService
 
     #region Private Helpers
 
+    private static int ParseWebhookAuthType(string value)
+        => ParseSetting<serviceendpoint_authtype>("webhook authentication type", value, WebhookAuthTypes, only: WebhookAuthTypes);
+
+    private static int ParseServiceBusAuthType(string value)
+        => ParseSetting<serviceendpoint_authtype>("Service Bus authentication type", value, ServiceBusAuthTypes,
+            except: [.. WebhookAuthTypes.Select(t => t.Value)]);
+
+    /// <summary>
+    /// Reads a setting given as one of <paramref name="names"/> or as a number Dataverse defines for it. Anything else
+    /// is refused: writing a default would register an endpoint the caller did not ask for (GH #2239).
+    /// </summary>
+    private static int ParseSetting<TOption>(
+        string setting,
+        string? value,
+        (string Name, int Value)[] names,
+        (string Name, int Value)[]? only = null,
+        int[]? except = null) where TOption : struct, Enum
+    {
+        foreach (var (name, number) in names)
+        {
+            if (string.Equals(name, value, StringComparison.OrdinalIgnoreCase))
+                return number;
+        }
+
+        if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var given)
+            && Enum.IsDefined(typeof(TOption), given)
+            && (only is null || only.Any(o => o.Value == given))
+            && except?.Contains(given) is not true)
+        {
+            return given;
+        }
+
+        throw new PpdsException(
+            ErrorCodes.ServiceEndpoint.ValidationFailed,
+            $"'{value}' is not a valid {setting}. Use one of: {string.Join(", ", names.Select(n => n.Name))}. Nothing was written.");
+    }
+
+    private static string NameOf(int value, (string Name, int Value)[] names)
+        => names.FirstOrDefault(n => n.Value == value).Name ?? value.ToString(CultureInfo.InvariantCulture);
+
     private async Task EnsureNameAvailableAsync(string name, CancellationToken cancellationToken)
     {
         // Any match, one or several, makes the name unavailable; this check never selects a record.
@@ -439,89 +501,20 @@ public sealed class ServiceEndpointService : IServiceEndpointService
             Url = e.GetAttributeValue<string>(ServiceEndpoint.Fields.Url),
             NamespaceAddress = e.GetAttributeValue<string>(ServiceEndpoint.Fields.NamespaceAddress),
             Path = e.GetAttributeValue<string>(ServiceEndpoint.Fields.Path),
-            AuthType = MapAuthTypeFromValue(authTypeValue),
-            MessageFormat = messageFormatValue.HasValue ? MapMessageFormatFromValue(messageFormatValue.Value) : null,
-            UserClaim = userClaimValue.HasValue ? MapUserClaimFromValue(userClaimValue.Value) : null,
+            AuthType = NameOf(authTypeValue, [.. ServiceBusAuthTypes, .. WebhookAuthTypes]),
+            MessageFormat = messageFormatValue.HasValue ? NameOf(messageFormatValue.Value, MessageFormats) : null,
+            UserClaim = userClaimValue.HasValue ? NameOf(userClaimValue.Value, UserClaims) : null,
             IsManaged = e.GetAttributeValue<bool?>(ServiceEndpoint.Fields.IsManaged) ?? false,
             CreatedOn = e.GetAttributeValue<DateTime?>(ServiceEndpoint.Fields.CreatedOn),
             ModifiedOn = e.GetAttributeValue<DateTime?>(ServiceEndpoint.Fields.ModifiedOn)
         };
     }
 
-    // Value mapping helpers
-
     private static string MapContractFromValue(int value) => value switch
     {
-        ContractOneWay => "OneWay",
-        ContractQueue => "Queue",
-        ContractRest => "Rest",
-        ContractTwoWay => "TwoWay",
-        ContractTopic => "Topic",
-        ContractEventHub => "EventHub",
         ContractWebhook => "Webhook",
-        _ => value.ToString()
-    };
-
-    private static int MapContractToValue(string contract) => contract switch
-    {
-        "OneWay" => ContractOneWay,
-        "Queue" => ContractQueue,
-        "Rest" => ContractRest,
-        "TwoWay" => ContractTwoWay,
-        "Topic" => ContractTopic,
-        "EventHub" => ContractEventHub,
-        "Webhook" => ContractWebhook,
-        _ => int.TryParse(contract, out var v) ? v : ContractQueue
-    };
-
-    private static string MapAuthTypeFromValue(int value) => value switch
-    {
-        AuthSASKey => "SASKey",
-        AuthSASToken => "SASToken",
-        AuthWebhookKey => "WebhookKey",
-        AuthHttpHeader => "HttpHeader",
-        AuthHttpQueryString => "HttpQueryString",
-        _ => value.ToString()
-    };
-
-    private static int MapAuthTypeToValue(string authType) => authType switch
-    {
-        "SASKey" => AuthSASKey,
-        "SASToken" => AuthSASToken,
-        "WebhookKey" => AuthWebhookKey,
-        "HttpHeader" => AuthHttpHeader,
-        "HttpQueryString" => AuthHttpQueryString,
-        _ => int.TryParse(authType, out var v) ? v : AuthWebhookKey
-    };
-
-    private static string MapMessageFormatFromValue(int value) => value switch
-    {
-        MessageFormatBinaryXml => "BinaryXML",
-        MessageFormatJson => "Json",
-        MessageFormatTextXml => "TextXML",
-        _ => value.ToString()
-    };
-
-    private static int MapMessageFormatToValue(string format) => format switch
-    {
-        "BinaryXML" => MessageFormatBinaryXml,
-        "Json" => MessageFormatJson,
-        "TextXML" => MessageFormatTextXml,
-        _ => int.TryParse(format, out var v) ? v : MessageFormatJson
-    };
-
-    private static string MapUserClaimFromValue(int value) => value switch
-    {
-        UserClaimNone => "None",
-        UserClaimUserId => "UserId",
-        _ => value.ToString()
-    };
-
-    private static int MapUserClaimToValue(string userClaim) => userClaim switch
-    {
-        "None" => UserClaimNone,
-        "UserId" => UserClaimUserId,
-        _ => int.TryParse(userClaim, out var v) ? v : UserClaimNone
+        ContractOldQueue => "Queue",
+        _ => NameOf(value, ServiceBusContracts)
     };
 
     // Async Dataverse helpers (same pattern as PluginRegistrationService)

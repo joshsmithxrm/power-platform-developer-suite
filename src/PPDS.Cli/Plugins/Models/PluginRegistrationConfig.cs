@@ -314,6 +314,13 @@ public sealed class PluginStepConfig : PluginConfigurationPresence
     public string? Name { get => _name; set => Set(ref _name, value); }
 
     /// <summary>
+    /// True when the caller gave no name and <see cref="Name"/> was generated. A generated name leaves out the stage,
+    /// mode and rank, so a step that already has it may be a different step and is not updated (GH #2267).
+    /// </summary>
+    [JsonIgnore]
+    public bool NameIsGenerated { get; set; }
+
+    /// <summary>
     /// SDK message name (Create, Update, Delete, Retrieve, etc.).
     /// </summary>
     [JsonPropertyName("message")]

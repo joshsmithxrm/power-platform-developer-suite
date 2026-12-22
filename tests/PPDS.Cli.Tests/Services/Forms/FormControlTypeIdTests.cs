@@ -1,3 +1,4 @@
+using Microsoft.Xrm.Sdk.Messages;
 using System.Xml.Linq;
 using System.Xml.Schema;
 using Microsoft.Crm.Sdk.Messages;
@@ -6,6 +7,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
+using PPDS.Cli.Services.Metadata.Authoring;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
@@ -178,7 +180,7 @@ internal sealed class ControlTypeHarness
     internal ControlTypeHarness(string xml, string? unpublishedXml = null)
     {
         Xml = xml;
-        static Entity CreateState(string formXml) => new("systemform", FormId) { ["formid"] = FormId, ["name"] = "Fixture", ["type"] = new OptionSetValue(2),
+        static Entity CreateState(string formXml) => new("systemform", FormId) { RowVersion = "418", ["formid"] = FormId, ["name"] = "Fixture", ["type"] = new OptionSetValue(2),
             ["formxml"] = formXml, ["ismanaged"] = false, ["iscustomizable"] = new BooleanManagedProperty(true) };
         var state = CreateState(xml);
         var unpublishedState = CreateState(unpublishedXml ?? xml);
@@ -197,13 +199,14 @@ internal sealed class ControlTypeHarness
             });
         client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((QueryBase query, CancellationToken ct) => { Tokens.Add(ct); ct.ThrowIfCancellationRequested(); Queries.Add((QueryExpression)query); return new EntityCollection([state]); });
-        client.Setup(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
-            .Callback<Entity, CancellationToken>((entity, ct) => { Tokens.Add(ct); ct.ThrowIfCancellationRequested(); Writes.Add(entity); }).Returns(Task.CompletedTask);
+        client.Setup(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<OrganizationRequest, CancellationToken>((request, ct) => {
+                    var entity = ((UpdateRequest)request).Target; Tokens.Add(ct); ct.ThrowIfCancellationRequested(); Writes.Add(entity); }).ReturnsAsync(new UpdateResponse());
         Pool.Setup(p => p.GetClientAsync(null, null, It.IsAny<CancellationToken>()))
             .Callback(new InvocationAction(i => { var ct = (CancellationToken)i.Arguments[2]; Tokens.Add(ct); ct.ThrowIfCancellationRequested(); }))
             .ReturnsAsync(client.Object);
         Confirmation.Setup(c => c.EnsureConfirmedAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
-        Service = new FormService(Pool.Object, Mock.Of<IMetadataQueryService>(), NullLogger<FormService>.Instance, Confirmation.Object);
+        Service = new FormService(Pool.Object, Mock.Of<IMetadataQueryService>(), NullLogger<FormService>.Instance, Confirmation.Object, baseLanguage: new FixedOrganizationBaseLanguage(1036));
     }
 
     internal ServiceProvider Provider() => new ServiceCollection().AddSingleton<IFormService>(Service).AddSingleton(Confirmation.Object)
