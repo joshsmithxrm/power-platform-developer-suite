@@ -103,7 +103,7 @@ internal static class QueryResultMapper
     /// <param name="result">The Dataverse query result.</param>
     /// <param name="fetchXml">The executed FetchXML.</param>
     /// <returns>The mapped query result.</returns>
-    public static QueryResult MapToResult(PPDS.Dataverse.Query.QueryResult result, string fetchXml)
+    public static QueryResult MapToResult(PPDS.Dataverse.Query.QueryResult result, string? fetchXml)
     {
         return new QueryResult
         {

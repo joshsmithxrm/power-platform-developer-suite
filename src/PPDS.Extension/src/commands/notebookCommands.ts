@@ -1,7 +1,6 @@
 import * as vscode from 'vscode';
 
 import type { DataverseNotebookController, NotebookExecutionContext } from '../notebooks/DataverseNotebookController.js';
-import type { DaemonClient } from '../daemonClient.js';
 import { FetchXmlToSqlTranspiler } from '../utils/fetchXmlToSql.js';
 
 /**
@@ -33,10 +32,9 @@ export async function createNewNotebook(): Promise<void> {
 
 /**
  * Toggles active cell between SQL and FetchXML.
- * SQL -> FetchXML: calls query/sql with showFetchXml=true to transpile.
- * FetchXML -> SQL: switches language only (no server-side transpiler for this direction yet).
+ * FetchXML -> SQL: converts the text. SQL -> FetchXML: only an empty cell; SQL cannot be converted.
  */
-export async function toggleCellLanguage(daemon: DaemonClient, controller: DataverseNotebookController): Promise<void> {
+export async function toggleCellLanguage(): Promise<void> {
     const editor = vscode.window.activeNotebookEditor;
     if (editor?.notebook.notebookType !== 'ppdsnb') return;
 
@@ -56,6 +54,11 @@ export async function toggleCellLanguage(daemon: DaemonClient, controller: Datav
         return;
     }
 
+    if (currentLanguage !== 'fetchxml' && !content.startsWith('<')) {
+        vscode.window.showWarningMessage('SQL cannot be converted to FetchXML. To write FetchXML, use an empty cell.');
+        return;
+    }
+
     try {
         const edit = new vscode.WorkspaceEdit();
         const fullRange = new vscode.Range(
@@ -63,33 +66,20 @@ export async function toggleCellLanguage(daemon: DaemonClient, controller: Datav
             cell.document.positionAt(cell.document.getText().length)
         );
 
-        if (currentLanguage !== 'fetchxml' && !content.startsWith('<')) {
-            // SQL → FetchXML: use daemon transpiler
-            const target = await controller.getNotebookQueryContext(editor.notebook);
-            const result = await daemon.queryExplain({ sql: content, environmentUrl: target.environmentUrl, profileName: target.profileName, profileIdentity: target.profileIdentity });
-            const fetchXml = result.fetchXml ?? result.plan;
-            if (fetchXml) {
-                edit.replace(cell.document.uri, fullRange, fetchXml);
-                await vscode.workspace.applyEdit(edit);
-                await vscode.languages.setTextDocumentLanguage(cell.document, 'fetchxml');
-                return;
+        // FetchXML → SQL: use client-side transpiler
+        const transpiler = new FetchXmlToSqlTranspiler();
+        const result = transpiler.transpile(content);
+        if (result.success && result.sql) {
+            edit.replace(cell.document.uri, fullRange, result.sql);
+            await vscode.workspace.applyEdit(edit);
+            await vscode.languages.setTextDocumentLanguage(cell.document, 'sql');
+            if (result.warnings.length > 0) {
+                const warningMsg = result.warnings.map(w => w.message).join('; ');
+                vscode.window.showWarningMessage(`Converted with warnings: ${warningMsg}`);
             }
-        } else if (currentLanguage === 'fetchxml' || content.startsWith('<')) {
-            // FetchXML → SQL: use client-side transpiler
-            const transpiler = new FetchXmlToSqlTranspiler();
-            const result = transpiler.transpile(content);
-            if (result.success && result.sql) {
-                edit.replace(cell.document.uri, fullRange, result.sql);
-                await vscode.workspace.applyEdit(edit);
-                await vscode.languages.setTextDocumentLanguage(cell.document, 'sql');
-                if (result.warnings.length > 0) {
-                    const warningMsg = result.warnings.map(w => w.message).join('; ');
-                    vscode.window.showWarningMessage(`Converted with warnings: ${warningMsg}`);
-                }
-                return;
-            } else if (result.error) {
-                vscode.window.showWarningMessage(`FetchXML to SQL failed: ${result.error}. Language toggled without conversion.`);
-            }
+            return;
+        } else if (result.error) {
+            vscode.window.showWarningMessage(`FetchXML to SQL failed: ${result.error}. Language toggled without conversion.`);
         }
         const newLang = currentLanguage === 'fetchxml' ? 'sql' : 'fetchxml';
         await vscode.languages.setTextDocumentLanguage(cell.document, newLang);
@@ -194,7 +184,7 @@ export async function exportCellResults(
 
     if (uri) {
         await vscode.workspace.fs.writeFile(uri, new TextEncoder().encode(content));
-        vscode.window.showInformationMessage(`Exported ${results.records.length} rows${executed ? ` from ${executed.context.environmentUrl}` : ''} to ${uri.fsPath}`);
+        vscode.window.showInformationMessage(`Exported ${results.records.length} rows${executed ? ` from ${executed.context.environmentUrl}` : ''} to ${uri.fsPath}${results.moreRecords ? '. The query has more rows than this cell returned.' : ''}`);
     }
 }
 

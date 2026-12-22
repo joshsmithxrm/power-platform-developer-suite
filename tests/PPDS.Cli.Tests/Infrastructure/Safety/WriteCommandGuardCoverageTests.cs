@@ -52,8 +52,8 @@ public sealed class WriteCommandGuardCoverageTests
         plugins download: assembly=read package=read
         plugins register: assembly=plugins.assembly.upsert image=plugins.image.upsert package=plugins.package.upsert step=plugins.step.upsert type=plugins.pluginType.upsert
         plugins update: assembly=plugins.assembly.upsert image=plugins.image.update package=plugins.package.upsert step=plugins.step.update
-        query: explain=read fetch=read sql=query.dml
-        query history: clear=local delete=local execute=query.dml get=read list=read
+        query: fetch=read sql=read
+        query history: clear=local delete=local execute=read get=read list=read
         roles: assign=roles.assignRole list=read remove=roles.removeRole show=read
         schema: compare=read
         service-endpoints: get=read list=read unregister=serviceendpoints.unregister update=serviceendpoints.update
