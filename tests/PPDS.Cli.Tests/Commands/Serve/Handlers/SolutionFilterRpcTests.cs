@@ -163,7 +163,7 @@ public sealed class SolutionFilterRpcTests : IDisposable
             .AddSingleton<IDeploymentSettingsService>(new DeploymentSettingsService(variables, references, NullLogger<DeploymentSettingsService>.Instance))
             .BuildServiceProvider();
         var pools = new Mock<IDaemonConnectionPoolManager>(MockBehavior.Strict);
-        pools.Setup(p => p.GetOrCreateServiceProviderAsync(It.IsAny<IReadOnlyList<string>>(), Url,
+        pools.Setup(p => p.GetOrCreateCurrentServiceProviderAsync(It.Is<AuthProfile>(profile => profile.Name == "offline"), Url,
             It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>())).ReturnsAsync(services);
         using var handler = new RpcMethodHandler(pools.Object, auth);
 
