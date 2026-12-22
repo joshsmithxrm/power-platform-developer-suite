@@ -35,7 +35,7 @@ public static class ExceptionMapper
     /// <returns>A StructuredError representing the exception.</returns>
     public static StructuredError Map(Exception ex, string? context = null, bool debug = false)
     {
-        ex = FindSavedSignInError(ex);
+        ex = FindSignInRefusal(ex) ?? ex;
         var (code, target) = MapExceptionToCode(ex);
         var details = BuildDetails(context, ex, debug);
         if (ex is PpdsException { Context: { } exceptionContext } &&
@@ -55,7 +55,7 @@ public static class ExceptionMapper
     /// <returns>The exit code for this exception type.</returns>
     public static int ToExitCode(Exception ex)
     {
-        return FindSavedSignInError(ex) switch
+        return (FindSignInRefusal(ex) ?? ex) switch
         {
             // Auth errors
             DataverseAuthenticationException => ExitCodes.AuthError,
@@ -103,6 +103,7 @@ public static class ExceptionMapper
             PpdsAuthException => ExitCodes.AuthError,
             PpdsThrottleException => ExitCodes.ConnectionError,
             PpdsException { ErrorCode: PPDS.Cli.Services.Environment.EnvironmentConfirmationErrorCodes.ProtectionLoweringConfirmationRequired } => ExitCodes.ConfirmationRequired,
+            PpdsException { ErrorCode: ErrorCodes.Operation.ConfirmationRequired } => ExitCodes.ConfirmationRequired,
             PpdsException { ErrorCode: ErrorCodes.Operation.Timeout } => ExitCodes.ConnectionError,
             PpdsException { ErrorCode: var code } when code.StartsWith("Plugin.") => ExitCodes.Failure,
             PpdsException { ErrorCode: var code } when code.StartsWith("Validation.") => ExitCodes.InvalidArguments,
@@ -127,17 +128,22 @@ public static class ExceptionMapper
         return (Map(ex, context, debug), ToExitCode(ex));
     }
 
-    private static Exception FindSavedSignInError(Exception exception)
+    /// <summary>
+    /// PPDS's own refusal to sign in (blocked, unreadable cache, another account), wherever it is in the chain. Its
+    /// message says what to do, so every host shows it. Null when the failure is something else.
+    /// </summary>
+    public static AuthenticationException? FindSignInRefusal(Exception exception)
     {
         for (var cause = exception; cause != null; cause = cause.InnerException)
         {
-            if (cause is AuthenticationException { ErrorCode: ErrorCodes.Auth.InteractiveSignInBlocked or ErrorCodes.Auth.TokenCacheUnavailable })
-                return cause;
+            if (cause is AuthenticationException { ErrorCode: ErrorCodes.Auth.InteractiveSignInBlocked or ErrorCodes.Auth.TokenCacheUnavailable
+                    or ErrorCodes.Auth.WrongAccount } refusal)
+                return refusal;
             // PPDS.Dataverse can also refuse an SDK OAuth prompt. It does not reference PPDS.Auth.
             if (cause.Data["PPDS.DoNotRetrySignIn"] as string == ErrorCodes.Auth.InteractiveSignInBlocked)
                 return new AuthenticationException(cause.Message, ErrorCodes.Auth.InteractiveSignInBlocked, cause);
         }
-        return exception;
+        return null;
     }
 
     private static (string Code, string? Target) MapExceptionToCode(Exception ex)

@@ -9,9 +9,8 @@ namespace PPDS.Cli.Services.PluginTraces;
 /// <param name="Age">The age, already parsed (<see cref="PluginTraceAge.Parse"/>).</param>
 /// <param name="DryRun">Count only; delete nothing.</param>
 /// <param name="Force">Delete without asking.</param>
-/// <param name="JsonOutput">The output is JSON, so no prompt can be shown.</param>
 /// <param name="InputRedirected">Standard input is redirected, so no prompt can be answered.</param>
-internal sealed record OlderThanDeletionRequest(TimeSpan Age, bool DryRun, bool Force, bool JsonOutput, bool InputRedirected);
+internal sealed record OlderThanDeletionRequest(TimeSpan Age, bool DryRun, bool Force, bool InputRedirected);
 
 /// <summary>How a <c>--older-than</c> clean-up ended.</summary>
 internal enum OlderThanDeletionStatus
@@ -45,22 +44,21 @@ internal static class PluginTraceOlderThanDeletion
 {
     /// <summary>
     /// Why a run cannot go ahead, or null: without <c>--force</c> or <c>--dry-run</c> it needs the
-    /// confirmation prompt, which JSON output and redirected input cannot give.
+    /// confirmation prompt, which redirected input cannot answer. The output format makes no difference.
     /// </summary>
     /// <param name="force">Delete without asking.</param>
     /// <param name="dryRun">Count only.</param>
-    /// <param name="jsonOutput">The output is JSON.</param>
     /// <param name="inputRedirected">Standard input is redirected.</param>
     /// <returns>The reason, or null when the run can go ahead.</returns>
-    internal static string? ConfirmationProblem(bool force, bool dryRun, bool jsonOutput, bool inputRedirected)
+    internal static string? ConfirmationProblem(bool force, bool dryRun, bool inputRedirected)
     {
-        if (force || dryRun || (!jsonOutput && !inputRedirected))
+        if (force || dryRun || !inputRedirected)
         {
             return null;
         }
 
         return "--older-than asks to confirm the cut-off and the count before deleting, which is not possible " +
-               "with JSON output or redirected input. Add --force to delete without asking, or --dry-run to see the count.";
+               "with redirected input. Add --force to delete without asking, or --dry-run to see the count.";
     }
 
     /// <summary>
@@ -75,8 +73,9 @@ internal static class PluginTraceOlderThanDeletion
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The outcome.</returns>
     /// <exception cref="PpdsException">
-    /// <see cref="ErrorCodes.Validation.InvalidValue"/> when the run cannot be confirmed
-    /// (<see cref="ConfirmationProblem"/>) or the age is not valid; nothing is read.
+    /// <see cref="ErrorCodes.Operation.ConfirmationRequired"/> when the run cannot be confirmed
+    /// (<see cref="ConfirmationProblem"/>), or <see cref="ErrorCodes.Validation.InvalidValue"/> when the age is not
+    /// valid; nothing is read.
     /// </exception>
     internal static async Task<OlderThanDeletionResult> RunAsync(
         IPluginTraceService traces,
@@ -92,10 +91,10 @@ internal static class PluginTraceOlderThanDeletion
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(confirm);
 
-        var problem = ConfirmationProblem(request.Force, request.DryRun, request.JsonOutput, request.InputRedirected);
+        var problem = ConfirmationProblem(request.Force, request.DryRun, request.InputRedirected);
         if (problem != null)
         {
-            throw new PpdsException(ErrorCodes.Validation.InvalidValue, problem);
+            throw new PpdsException(ErrorCodes.Operation.ConfirmationRequired, problem);
         }
 
         // The cut-off is computed once, in UTC; the count, the prompt and the delete all use it.
