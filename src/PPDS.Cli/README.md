@@ -664,7 +664,7 @@ Monitor solution import jobs.
 | `ppds import-jobs list` | List recent import jobs (supports `--solution`, `--top`) |
 | `ppds import-jobs get <id>` | Get import job details |
 | `ppds import-jobs data <id>` | Get raw XML data for an import job |
-| `ppds import-jobs wait <id>` | Wait for import job to complete |
+| `ppds import-jobs wait <id>` | Wait for import job to complete; exits 2 when the import failed |
 | `ppds import-jobs url <id>` | Get Maker portal URL for an import job |
 
 ### `ppds environment-variables`

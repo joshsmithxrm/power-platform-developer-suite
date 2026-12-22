@@ -70,6 +70,7 @@
   "plugins/messages": { "oneObject": false, "required": [], "optional": ["environmentUrl", "filter", "profileName"] },
   "plugins/registerAssembly": { "oneObject": false, "required": [], "optional": ["content", "environmentUrl", "id", "name", "profileName", "solutionName"] },
   "plugins/registerImage": { "oneObject": false, "required": ["imageType", "name", "stepId"], "optional": ["attributes", "description", "entityAlias", "environmentUrl", "messageName", "messagePropertyName", "profileName"] },
+  "plugins/registerNewAssembly": { "oneObject": false, "required": ["content"], "optional": ["environmentUrl", "profileName"] },
   "plugins/registerPackage": { "oneObject": false, "required": [], "optional": ["content", "environmentUrl", "id", "name", "profileName", "solutionName"] },
   "plugins/registerStep": { "oneObject": false, "required": ["entity", "eventHandlerId", "message", "stage"], "optional": ["asyncAutoDelete", "canBeBypassed", "canUseReadOnlyConnection", "deployment", "description", "environmentUrl", "eventHandlerType", "executionOrder", "filteringAttributes", "invocationSource", "mode", "name", "profileName", "runAsUser", "secondaryEntity", "secureConfiguration", "solutionName", "unsecureConfiguration"] },
   "plugins/toggleStep": { "oneObject": false, "required": ["enabled", "id"], "optional": ["environmentUrl", "profileName"] },

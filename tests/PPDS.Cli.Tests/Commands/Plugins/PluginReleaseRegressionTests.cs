@@ -41,7 +41,7 @@ public class PluginReleaseRegressionTests
                 .ReturnsAsync([new() { Id = typeId, TypeName = "Example.Handler" }]);
             mock.Setup(s => s.ListStepsForTypeAsync(typeId, It.IsAny<PluginListOptions?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync([new() { Id = orphanId, Name = "old step", Message = "Delete", PrimaryEntity = "account", Stage = "PostOperation", Mode = "Synchronous" }]);
-            mock.Setup(s => s.UpsertPluginTypeAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            mock.Setup(s => s.UpsertPluginTypeAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(typeId);
             mock.Setup(s => s.GetSdkMessageIdAsync("Create", It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Guid.NewGuid());
@@ -104,7 +104,7 @@ public class PluginReleaseRegressionTests
                 .ReturnsAsync([new() { Id = typeId, TypeName = "Example.Handler" }]);
             mock.Setup(s => s.ListStepsForTypeAsync(typeId, It.IsAny<PluginListOptions?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync([new() { Id = liveId, Name = "live step", Message = "Update", PrimaryEntity = "account", Stage = "PostOperation", Mode = "Synchronous" }]);
-            mock.Setup(s => s.UpsertPluginTypeAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            mock.Setup(s => s.UpsertPluginTypeAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(typeId);
             mock.Setup(s => s.GetSdkMessageIdAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((string name, CancellationToken _) => name == "Update" ? Guid.NewGuid() : null);

@@ -9,6 +9,7 @@ using PPDS.Cli.Plugins.Models;
 using PPDS.Cli.Plugins.Registration;
 using PPDS.Cli.Services;
 using PPDS.Cli.Services.Plugins;
+using PPDS.Dataverse.Generated;
 
 namespace PPDS.Cli.Commands.Plugins;
 
@@ -267,8 +268,7 @@ public static class RegisterCommand
             assemblyArgument,
             typenameOption,
             PluginsCommandGroup.ProfileOption,
-            PluginsCommandGroup.EnvironmentOption,
-            PluginsCommandGroup.SolutionOption
+            PluginsCommandGroup.EnvironmentOption
         };
 
         GlobalOptions.AddToCommand(command);
@@ -279,10 +279,9 @@ public static class RegisterCommand
             var typename = parseResult.GetValue(typenameOption)!;
             var profile = parseResult.GetValue(PluginsCommandGroup.ProfileOption);
             var environment = parseResult.GetValue(PluginsCommandGroup.EnvironmentOption);
-            var solution = parseResult.GetValue(PluginsCommandGroup.SolutionOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
-            return await ExecuteTypeAsync(assembly, typename, profile, environment, solution, globalOptions, cancellationToken);
+            return await ExecuteTypeAsync(assembly, typename, profile, environment, globalOptions, cancellationToken);
         });
 
         return command;
@@ -293,7 +292,6 @@ public static class RegisterCommand
         string typeName,
         string? profile,
         string? environment,
-        string? solution,
         GlobalOptionValues globalOptions,
         CancellationToken cancellationToken,
         Func<CancellationToken, Task<ServiceProvider>>? serviceProviderFactory = null,
@@ -336,7 +334,7 @@ public static class RegisterCommand
                 return ExitCodes.NotFoundError;
             }
 
-            var typeId = await registrationService.UpsertPluginTypeAsync(assembly.Id, typeName, solution, cancellationToken);
+            var typeId = await registrationService.UpsertPluginTypeAsync(assembly.Id, typeName, cancellationToken);
 
             var result = new RegisterTypeResult
             {
@@ -344,8 +342,7 @@ public static class RegisterCommand
                 Operation = "register-type",
                 Id = typeId,
                 TypeName = typeName,
-                AssemblyName = assemblyName,
-                Solution = solution
+                AssemblyName = assemblyName
             };
 
             if (globalOptions.IsJsonMode)
@@ -356,8 +353,6 @@ public static class RegisterCommand
             {
                 Console.Error.WriteLine($"  Type registered: {typeId}");
                 Console.Error.WriteLine($"  Assembly: {assemblyName}");
-                if (!string.IsNullOrEmpty(solution))
-                    Console.Error.WriteLine($"  Solution: {solution}");
             }
 
             return ExitCodes.Success;
@@ -644,6 +639,11 @@ public static class RegisterCommand
         catch (Exception ex)
         {
             var error = ExceptionMapper.Map(ex, context: "registering step", debug: globalOptions.Debug);
+            // Registering again is refused, so the first error has to say that the step is there.
+            var created = PluginMutationJournal.Read(ex).FirstOrDefault(o => o is
+                { Entity: SdkMessageProcessingStep.EntityLogicalName, Operation: "create", Outcome: "acknowledged" });
+            if (created is not null)
+                error = error with { Message = $"{error.Message} The step itself was created ({created.RecordId})." };
             writer.WriteError(error);
             return ExceptionMapper.ToExitCode(ex);
         }
@@ -872,10 +872,6 @@ public static class RegisterCommand
 
         [JsonPropertyName("assemblyName")]
         public string AssemblyName { get; set; } = string.Empty;
-
-        [JsonPropertyName("solution")]
-        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        public string? Solution { get; set; }
     }
 
     private sealed class RegisterStepResult

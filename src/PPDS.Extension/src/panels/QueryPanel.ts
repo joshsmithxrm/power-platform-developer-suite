@@ -72,20 +72,15 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
         return QueryPanel.instances.length;
     }
 
-    static show(extensionUri: vscode.Uri, daemon: DaemonClient, initialSql?: string, envUrl?: string, envDisplayName?: string, profile?: CapturedQueryProfile): QueryPanel {
+    static show(extensionUri: vscode.Uri, daemon: DaemonClient, initialSql?: string, envUrl?: string, envDisplayName?: string, profile?: CapturedQueryProfile): QueryPanel | undefined {
         if (QueryPanel.instances.length >= QueryPanel.MAX_PANELS) {
-            const oldest = QueryPanel.instances[0];
-            oldest.panel?.reveal();
-            const normalized = (url: string | undefined): string | undefined => url?.replace(/\/+$/, '').toLowerCase();
-            if ((envUrl && normalized(oldest.environmentUrl) !== normalized(envUrl))
-                || (profile && (oldest.profileIdentity !== profile.profileIdentity || oldest.profileName !== profile.profileName))) {
-                void vscode.window.showWarningMessage('Close a Data Explorer panel before opening another. The existing panel uses a different environment or profile.');
-                return oldest;
+            // A notebook's query is captured with its profile's identity; the tree gives only the name.
+            const open = QueryPanel.showOpenPanel(QueryPanel.instances, envUrl, envDisplayName, profile?.profileName,
+                p => profile?.profileIdentity === undefined || p.profileIdentity === profile.profileIdentity);
+            if (open && initialSql) {
+                open.postMessage({ command: 'loadQuery', sql: initialSql });
             }
-            if (initialSql) {
-                oldest.postMessage({ command: 'loadQuery', sql: initialSql });
-            }
-            return oldest;
+            return open;
         }
         const panel = new QueryPanel(extensionUri, daemon, initialSql, envUrl, envDisplayName, profile);
         return panel;

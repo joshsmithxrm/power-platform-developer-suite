@@ -28,11 +28,9 @@ export class ImportJobsPanel extends WebviewPanelBase<ImportJobsPanelWebviewToHo
         return ImportJobsPanel.instances.length;
     }
 
-    static show(extensionUri: vscode.Uri, daemon: DaemonClient, envUrl?: string, envDisplayName?: string, profileName?: string): ImportJobsPanel {
+    static show(extensionUri: vscode.Uri, daemon: DaemonClient, envUrl?: string, envDisplayName?: string, profileName?: string): ImportJobsPanel | undefined {
         if (ImportJobsPanel.instances.length >= ImportJobsPanel.MAX_PANELS) {
-            const oldest = ImportJobsPanel.instances[0];
-            oldest.panel?.reveal();
-            return oldest;
+            return ImportJobsPanel.showOpenPanel(ImportJobsPanel.instances, envUrl, envDisplayName, profileName);
         }
         const panel = new ImportJobsPanel(extensionUri, daemon, envUrl, envDisplayName, profileName);
         return panel;
