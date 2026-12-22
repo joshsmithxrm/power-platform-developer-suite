@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 
 import type { DaemonClient } from '../daemonClient.js';
 import type { TraceFilterDto } from '../types.js';
+import { askToWrite, sendWrite } from '../utils/confirmedWrite.js';
 import { handleAuthError } from '../utils/errorUtils.js';
 
 import { WebviewPanelBase } from './WebviewPanelBase.js';
@@ -291,15 +292,11 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
     }
 
     private async confirmAndDeleteByIds(ids: string[]): Promise<void> {
-        const confirm = await vscode.window.showWarningMessage(
-            `Delete ${ids.length} trace(s)?`,
-            { modal: true },
-            'Delete',
-        );
-        if (confirm !== 'Delete') return;
+        const target = this.writeTarget();
+        if (!await askToWrite(target, `Delete ${ids.length} trace(s)?`, 'Delete')) return;
 
         try {
-            const result = await this.daemon.pluginTracesDelete(ids, undefined, this.environmentUrl, this.profileName);
+            const result = await this.daemon.pluginTracesDelete(ids, undefined, target.environmentUrl, target.profileName, target.environmentUrl);
             this.postMessage({ command: 'deleteComplete', deletedCount: result.deletedCount });
             await this.loadTraces();
         } catch (error) {
@@ -309,15 +306,11 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
     }
 
     private async confirmAndDeleteByAge(days: number): Promise<void> {
-        const confirm = await vscode.window.showWarningMessage(
-            `Delete all traces older than ${days} day(s)?`,
-            { modal: true },
-            'Delete',
-        );
-        if (confirm !== 'Delete') return;
+        const target = this.writeTarget();
+        if (!await askToWrite(target, `Delete all traces older than ${days} day(s)?`, 'Delete')) return;
 
         try {
-            const result = await this.daemon.pluginTracesDelete(undefined, days, this.environmentUrl, this.profileName);
+            const result = await this.daemon.pluginTracesDelete(undefined, days, target.environmentUrl, target.profileName, target.environmentUrl);
             this.postMessage({ command: 'deleteComplete', deletedCount: result.deletedCount });
             await this.loadTraces();
         } catch (error) {
@@ -340,23 +333,18 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
     }
 
     private async setTraceLevel(level: string): Promise<void> {
-        if (level === 'All') {
-            const sameEnvironment = this.captureEnvironment();
-            const confirm = await vscode.window.showWarningMessage(
-                "Setting trace level to 'All' generates significant log volume and may impact performance. Continue?",
-                'Set to All',
-                'Cancel',
-            );
-            if (confirm !== 'Set to All') return;
-            // The question does not block the panel, so the user can pick another environment before answering it.
-            if (!sameEnvironment()) {
-                void vscode.window.showWarningMessage('The trace level was not changed, because the panel was switched to another environment. Set it again there if you want it.');
-                return;
-            }
-        }
+        const target = this.writeTarget();
+        const isAll = level === 'All';
+        if (isAll && !await askToWrite(target,
+            "Set the trace level to 'All'? This writes many logs and can slow the environment down.", 'Set to All')) return;
 
         try {
-            await this.daemon.pluginTracesSetTraceLevel(level, this.environmentUrl, this.profileName);
+            const send = (confirm?: string): Promise<object> =>
+                this.daemon.pluginTracesSetTraceLevel(level, target.environmentUrl, target.profileName, confirm);
+            const result = isAll
+                ? await send(target.environmentUrl)
+                : await sendWrite(target, `Set the trace level to '${level}'?`, 'Set', send);
+            if (!result) return;
             await this.loadTraceLevel();
         } catch (error) {
             const msg = error instanceof Error ? error.message : String(error);

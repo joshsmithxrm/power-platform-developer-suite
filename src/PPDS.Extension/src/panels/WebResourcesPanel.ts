@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 
 import type { DaemonClient } from '../daemonClient.js';
+import { askToWrite, sendWrite } from '../utils/confirmedWrite.js';
 import { handleAuthError } from '../utils/errorUtils.js';
 import { buildMakerUrl } from '../commands/browserCommands.js';
 import type { WebResourceFileSystemProvider } from '../providers/WebResourceFileSystemProvider.js';
@@ -380,8 +381,11 @@ export class WebResourcesPanel extends WebviewPanelBase<WebResourcesPanelWebview
     }
 
     private async publishSelected(ids: string[]): Promise<void> {
+        const target = this.writeTarget();
         try {
-            const result = await this.daemon.webResourcesPublish(ids, this.environmentUrl, this.profileName);
+            const result = await sendWrite(target, `Publish ${ids.length} web resource${ids.length === 1 ? '' : 's'}?`, 'Publish',
+                confirm => this.daemon.webResourcesPublish(ids, target.environmentUrl, target.profileName, confirm), { everyTime: true });
+            if (!result) return;
             this.postMessage({
                 command: 'publishResult',
                 count: result.publishedCount,
@@ -397,16 +401,12 @@ export class WebResourcesPanel extends WebviewPanelBase<WebResourcesPanelWebview
     }
 
     private async publishAll(): Promise<void> {
-        const confirm = await vscode.window.showWarningMessage(
-            'Publish all customizations? This publishes everything, not just web resources.',
-            { modal: true },
-            'Publish All',
-        );
-        if (confirm !== 'Publish All') return;
+        const target = this.writeTarget();
+        if (!await askToWrite(target, 'Publish all customizations? This publishes everything, not just web resources.', 'Publish All')) return;
 
         try {
             this.postMessage({ command: 'loading' });
-            await this.daemon.webResourcesPublishAll(this.environmentUrl, this.profileName);
+            await this.daemon.webResourcesPublishAll(target.environmentUrl, target.profileName, target.environmentUrl);
             await this.loadWebResources();
         } catch (error) {
             const msg = error instanceof Error ? error.message : String(error);

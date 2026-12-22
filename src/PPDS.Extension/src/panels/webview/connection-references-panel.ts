@@ -736,6 +736,14 @@ onHostMessage<ConnectionReferencesPanelHostToWebview>(msg => {
             }
             statusText.textContent = 'Error: ' + msg.message;
             break;
+        case 'bindCancelled': {
+            const save = document.getElementById('cr-picker-save') as HTMLButtonElement | null;
+            if (save) {
+                save.disabled = false;
+                save.textContent = 'Save';
+            }
+            break;
+        }
         case 'connectionBound': {
             currentEnvironmentId = msg.environmentId;
             rowDetails.set(msg.detail.logicalName, msg.detail);

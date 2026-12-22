@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 
 import type { DaemonClient } from '../daemonClient.js';
+import { askToWrite, sendWrite } from '../utils/confirmedWrite.js';
 import { buildMakerUrl } from '../commands/browserCommands.js';
 import { handleAuthError } from '../utils/errorUtils.js';
 import { showErrorWithReport } from '../utils/errorNotify.js';
@@ -245,6 +246,7 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
     }
 
     private async handleCreateTable(): Promise<void> {
+        const target = this.writeTarget();
         const solutionUniqueName = await vscode.window.showInputBox({ title: 'Create Table — Solution', prompt: 'Solution unique name', placeHolder: 'e.g. contoso_core' });
         if (!solutionUniqueName) return;
         const schemaName = await vscode.window.showInputBox({ title: 'Create Table — Schema Name', prompt: 'Table schema name (with publisher prefix)', placeHolder: 'e.g. contoso_widget' });
@@ -259,7 +261,9 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
 
         try {
             const params = { solutionUniqueName, schemaName, displayName, pluralDisplayName, description, ownershipType };
-            const result = await this.daemon.metadataCreateTable(params, this.environmentUrl, this.profileName);
+            const result = await sendWrite(target, `Create table ${schemaName}?`, 'Create',
+                confirm => this.daemon.metadataCreateTable(params, target.environmentUrl, target.profileName, confirm));
+            if (!result) return;
             this.postMessage({ command: 'authoringResult', result });
             if (result.success) {
                 vscode.window.showInformationMessage(`Table '${result.logicalName ?? schemaName}' created successfully.`);
@@ -272,21 +276,18 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
     }
 
     private async handleDeleteTable(entityLogicalName: string): Promise<void> {
+        const target = this.writeTarget();
         const solutionUniqueName = await vscode.window.showInputBox({ title: 'Delete Table — Solution', prompt: 'Solution unique name', placeHolder: 'e.g. contoso_core' });
         if (!solutionUniqueName) return;
 
-        const confirmation = await vscode.window.showWarningMessage(
-            `Are you sure you want to delete table '${entityLogicalName}'? This action cannot be undone.`,
-            { modal: true },
-            'Delete',
-        );
-        if (confirmation !== 'Delete') return;
+        if (!await askToWrite(target, `Delete table ${entityLogicalName}? This cannot be undone.`, 'Delete')) return;
 
         try {
             const result = await this.daemon.metadataDeleteTable(
                 { solutionUniqueName, entityLogicalName },
-                this.environmentUrl,
-                this.profileName,
+                target.environmentUrl,
+                target.profileName,
+                target.environmentUrl,
             );
             this.postMessage({ command: 'deleteResult', result });
             if (result.success) {
@@ -302,6 +303,7 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
     }
 
     private async handleCreateColumn(entityLogicalName: string): Promise<void> {
+        const target = this.writeTarget();
         const solutionUniqueName = await vscode.window.showInputBox({ title: 'Create Column — Solution', prompt: 'Solution unique name', placeHolder: 'e.g. contoso_core' });
         if (!solutionUniqueName) return;
         const columnType = await vscode.window.showQuickPick(
@@ -317,7 +319,9 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
 
         try {
             const params = { solutionUniqueName, entityLogicalName, schemaName, displayName, description, columnType };
-            const result = await this.daemon.metadataCreateColumn(params, this.environmentUrl, this.profileName);
+            const result = await sendWrite(target, `Create column ${schemaName} in ${entityLogicalName}?`, 'Create',
+                confirm => this.daemon.metadataCreateColumn(params, target.environmentUrl, target.profileName, confirm));
+            if (!result) return;
             this.postMessage({ command: 'authoringResult', result });
             if (result.success) {
                 vscode.window.showInformationMessage(`Column '${result.logicalName ?? schemaName}' created successfully.`);
@@ -330,21 +334,18 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
     }
 
     private async handleDeleteColumn(entityLogicalName: string, columnLogicalName: string): Promise<void> {
+        const target = this.writeTarget();
         const solutionUniqueName = await vscode.window.showInputBox({ title: 'Delete Column — Solution', prompt: 'Solution unique name', placeHolder: 'e.g. contoso_core' });
         if (!solutionUniqueName) return;
 
-        const confirmation = await vscode.window.showWarningMessage(
-            `Are you sure you want to delete column '${columnLogicalName}' from '${entityLogicalName}'? This action cannot be undone.`,
-            { modal: true },
-            'Delete',
-        );
-        if (confirmation !== 'Delete') return;
+        if (!await askToWrite(target, `Delete column ${columnLogicalName} of ${entityLogicalName}? This cannot be undone.`, 'Delete')) return;
 
         try {
             const result = await this.daemon.metadataDeleteColumn(
                 { solutionUniqueName, entityLogicalName, columnLogicalName },
-                this.environmentUrl,
-                this.profileName,
+                target.environmentUrl,
+                target.profileName,
+                target.environmentUrl,
             );
             this.postMessage({ command: 'deleteResult', result });
             if (result.success) {

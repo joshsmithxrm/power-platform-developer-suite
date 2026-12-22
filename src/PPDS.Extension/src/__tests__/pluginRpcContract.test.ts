@@ -35,7 +35,7 @@ vi.mock('vscode-jsonrpc/node', () => ({
         ...mockConnection,
         sendRequest: (method: string, ...rest: unknown[]) =>
             method === 'daemon/hello'
-                ? Promise.resolve({ protocolVersion: 2, capabilities: [], daemonVersion: '2.0.0-test' })
+                ? Promise.resolve({ protocolVersion: 3, capabilities: [], daemonVersion: '2.0.0-test' })
                 : mockConnection.sendRequest(method, ...rest),
     })),
     StreamMessageReader: vi.fn(),

@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { CancellationTokenSource } from 'vscode-jsonrpc/node';
 
 import type { DaemonClient } from '../daemonClient.js';
+import { sendWrite } from '../utils/confirmedWrite.js';
 import { handleAuthError } from '../utils/errorUtils.js';
 import { buildMakerUrl } from '../commands/browserCommands.js';
 
@@ -260,8 +261,11 @@ export class EnvironmentVariablesPanel extends WebviewPanelBase<EnvironmentVaria
     }
 
     private async saveEnvironmentVariable(schemaName: string, value: string): Promise<void> {
+        const target = this.writeTarget();
         try {
-            const result = await this.daemon.environmentVariablesSet(schemaName, value, this.environmentUrl, this.profileName);
+            const result = await sendWrite(target, `Change the value of ${schemaName}?`, 'Change',
+                confirm => this.daemon.environmentVariablesSet(schemaName, value, target.environmentUrl, target.profileName, confirm));
+            if (!result) return; // The edit dialog stays open with the new value.
             this.postMessage({ command: 'variableSaved', schemaName, success: result.success });
             await this.loadEnvironmentVariables();
         } catch (error) {

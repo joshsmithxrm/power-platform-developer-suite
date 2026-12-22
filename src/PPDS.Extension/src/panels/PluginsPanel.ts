@@ -180,7 +180,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
         const target = captured ?? this.captureWriteTarget();
         if (!target) return undefined;
         const choice = await vscode.window.showWarningMessage(
-            `${question}\n\nEnvironment: ${this.describeTarget(target)}`,
+            `${question}\n\nEnvironment: ${this.describeTarget(target)}${this.environmentType ? `, ${this.environmentType}` : ''}`,
             { modal: true },
             confirmLabel,
         );
@@ -430,7 +430,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             await vscode.window.withProgress(
                 { location: vscode.ProgressLocation.Notification, title: `${enabled ? 'Enabling' : 'Disabling'} step...` },
                 async () => {
-                    await this.daemon.pluginsToggleStep(recordIdOf(id), enabled, target.environmentUrl, target.profileName);
+                    await this.daemon.pluginsToggleStep(recordIdOf(id), enabled, target.environmentUrl, target.profileName, target.environmentUrl);
                 }
             );
         } catch (error) {
@@ -460,11 +460,11 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
                 { location: vscode.ProgressLocation.Notification, title: `Unregistering ${label}...` },
                 async () => {
                     if (nodeType === 'serviceEndpoint') {
-                        await this.daemon.serviceEndpointsUnregister(id, false, target.environmentUrl, target.profileName);
+                        await this.daemon.serviceEndpointsUnregister(id, false, target.environmentUrl, target.profileName, target.environmentUrl);
                     } else if (nodeType === 'customApi') {
-                        await this.daemon.customApisUnregister(id, false, target.environmentUrl, target.profileName);
+                        await this.daemon.customApisUnregister(id, false, target.environmentUrl, target.profileName, target.environmentUrl);
                     } else {
-                        await this.daemon.pluginsUnregister(nodeType, id, false, target.environmentUrl, target.profileName);
+                        await this.daemon.pluginsUnregister(nodeType, id, false, target.environmentUrl, target.profileName, target.environmentUrl);
                     }
                 }
             );
