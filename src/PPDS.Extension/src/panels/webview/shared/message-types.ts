@@ -39,7 +39,6 @@ export type QueryPanelHostToWebview =
     | { command: 'updateEnvironment'; name: string; url: string | null; profileName?: string; envType: string | null; envColor: string | null }
     | { command: 'executionStarted' }
     | { command: 'queryResult'; data: QueryResultResponse; sentTopN?: SentTopN }
-    /** message: why nothing ran (declined, review dismissed); the webview shows it instead of the default text. */
     | { command: 'queryCancelled' }
     /** The cancel was sent to the daemon, which has not answered yet; message states no outcome. */
     | { command: 'queryCancelling'; message: string }

@@ -19,10 +19,14 @@ The stable lane gates extension changes through `build-status`. Full verificatio
 
 ## The stand-in daemon
 
-`peer-fixtures.ts` starts VS Code with `peer-host.ts` as its `ppds`: a JSON-RPC peer with fixed answers. The production extension is loaded unchanged. Its daemon client finds the peer on `PATH`, which the
-setting `ppds.daemon.allowPathFallback` allows; `VSCODE_CLI=1` keeps VS Code from replacing the test `PATH`. The
-tests fail, rather than skip, when a bundled (`bin/ppds`) or debug-built CLI would take precedence over the peer.
-They are skipped on Windows, where the POSIX start script cannot run. No test signs in or reaches Dataverse.
+`peer-fixtures.ts` starts VS Code with `peer-host.ts` as its `ppds`: a JSON-RPC peer with fixed answers. The
+production extension is loaded unchanged. Its daemon client finds the peer on `PATH`, which the setting
+`ppds.daemon.allowPathFallback` allows; `VSCODE_CLI=1` keeps VS Code from replacing the test `PATH`.
+
+The extension prefers a bundled (`bin/ppds`) or debug-built CLI over the peer, so the tests fail when one exists. A
+Debug build of the solution creates the second one. Delete the file that the error names, then run the tests again.
+
+The tests are skipped on Windows, where the POSIX start script cannot run. No test signs in or reaches Dataverse.
 
 ## Panel tests
 

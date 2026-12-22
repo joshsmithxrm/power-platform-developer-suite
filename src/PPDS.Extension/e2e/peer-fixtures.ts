@@ -28,7 +28,7 @@ export const test = base.extend<{}, { daemonPeer: DaemonPeer }>({
             path.join(extensionPath, '..', 'PPDS.Cli', 'bin', 'Debug', 'net8.0', name),
         ]).filter(candidate => fs.existsSync(candidate));
         if (shadowing.length > 0) {
-            throw new Error(`A ppds binary would take precedence over the E2E peer: ${shadowing.join(', ')}`);
+            throw new Error(`The extension would start a built ppds instead of the E2E peer. Delete it, then run the tests again: ${shadowing.join(', ')}`);
         }
         const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ppds-e2e-peer-'));
         const stateDir = path.join(root, 'state');

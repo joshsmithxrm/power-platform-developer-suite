@@ -37,7 +37,7 @@ interface JsonRpcMessage {
 const DEFAULT_CONTROL: PeerControl = {
     profileName: 'e2e-profile',
     profileIdentity: 'e2e-profile-identity',
-    environmentUrl: 'https://e2e.crm.dynamics.com',
+    environmentUrl: 'https://e2e.invalid',
     environmentName: 'E2E Development',
     environmentType: 'Development',
 };
