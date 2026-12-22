@@ -126,6 +126,10 @@ public interface IPluginRegistrationService
     /// </summary>
     /// <param name="name">The assembly name.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
+    /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
+    /// <c>Validation.InvalidValue</c> when the name matches more than one assembly; the message lists each
+    /// candidate's id and version.
+    /// </exception>
     Task<PluginAssemblyInfo?> GetAssemblyByNameAsync(
         string name,
         CancellationToken cancellationToken = default);
@@ -162,6 +166,10 @@ public interface IPluginRegistrationService
     /// </summary>
     /// <param name="nameOrId">The plugin type name or ID.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
+    /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
+    /// <c>Validation.InvalidValue</c> when a name matches more than one plugin type; the message lists each
+    /// candidate's id, assembly and assembly version.
+    /// </exception>
     Task<PluginTypeInfo?> GetPluginTypeByNameOrIdAsync(
         string nameOrId,
         CancellationToken cancellationToken = default);
@@ -229,9 +237,32 @@ public interface IPluginRegistrationService
     /// </summary>
     /// <param name="typeName">The fully qualified type name.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
+    /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
+    /// <c>Validation.InvalidValue</c> when the name matches more than one plugin type; the message lists each
+    /// candidate's id, assembly and assembly version.
+    /// </exception>
     Task<PluginTypeInfo?> GetPluginTypeByNameAsync(
         string typeName,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Gets a plugin type by its fully qualified type name, considering only types in an assembly of the given
+    /// name when <paramref name="assemblyName"/> is set.
+    /// </summary>
+    /// <param name="typeName">The fully qualified type name.</param>
+    /// <param name="assemblyName">The assembly name that narrows the lookup, or null for every assembly.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
+    /// <c>Validation.InvalidValue</c> when more than one plugin type still matches; the message lists each
+    /// candidate's id, assembly and assembly version.
+    /// </exception>
+    Task<PluginTypeInfo?> GetPluginTypeByNameAsync(
+        string typeName,
+        string? assemblyName,
+        CancellationToken cancellationToken);
+
+    /// <summary>Gets the only type with this name in the selected assembly.</summary>
+    Task<PluginTypeInfo?> GetPluginTypeByNameAsync(string typeName, Guid assemblyId, CancellationToken cancellationToken);
 
     /// <summary>
     /// Gets a processing step by its display name.
@@ -277,7 +308,8 @@ public interface IPluginRegistrationService
 
     /// <summary>
     /// Creates or updates a plugin assembly (for classic DLL assemblies only).
-    /// For NuGet packages, use <see cref="UpsertPackageAsync"/> instead.
+    /// For NuGet packages, use <see cref="UpsertPackageAsync"/> instead. Updating an existing assembly writes only its
+    /// content; its name, isolation mode and source type stay as registered.
     /// </summary>
     /// <param name="name">The assembly name.</param>
     /// <param name="content">The assembly DLL content.</param>
@@ -286,6 +318,39 @@ public interface IPluginRegistrationService
     Task<Guid> UpsertAssemblyAsync(
         string name,
         byte[] content,
+        string? solutionName = null,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Replaces the content of the one plugin assembly with this ID (for classic DLL assemblies only).
+    /// The record is never looked up by name, so a name other assemblies share cannot redirect the upload.
+    /// The record keeps its own name, and the file must be that assembly: its assembly name must equal
+    /// the record's name. An assembly owned by a plugin package is refused; update the package instead.
+    /// </summary>
+    /// <param name="assemblyId">The ID of the registered assembly to update.</param>
+    /// <param name="content">The assembly DLL content.</param>
+    /// <param name="solutionName">Optional solution to add the assembly to.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The assembly ID.</returns>
+    Task<Guid> UpdateAssemblyContentAsync(
+        Guid assemblyId,
+        byte[] content,
+        string? solutionName = null,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Replaces the content of one existing plugin package chosen by an explicit selector (its ID,
+    /// unique name or an unambiguous name). It never creates a package, and the selected package's
+    /// stored artifact must have the same root .nuspec ID as the new file.
+    /// </summary>
+    /// <param name="existingSelector">The package ID, unique name or unambiguous name.</param>
+    /// <param name="nupkgContent">The raw .nupkg file content.</param>
+    /// <param name="solutionName">Optional solution unique name.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The package ID.</returns>
+    Task<Guid> UpdatePackageAsync(
+        string existingSelector,
+        byte[] nupkgContent,
         string? solutionName = null,
         CancellationToken cancellationToken = default);
 
@@ -381,7 +446,7 @@ public interface IPluginRegistrationService
     /// <param name="identity">
     /// Optional identity-based resolution from <see cref="PluginStepMatcher"/>. When <c>null</c> the
     /// step is located by <c>(EventHandler, Name)</c> (the legacy path used by ad-hoc registration and
-    /// RPC). When non-null with a step id, that exact row is updated; when non-null with a null id, the
+    /// RPC), and refused if <see cref="PluginStepConfig.NameIsGenerated"/> is set and that name exists. When non-null with a step id, that exact row is updated; when non-null with a null id, the
     /// step is force-created without any name lookup so a same-named-but-different-identity row is never
     /// hijacked.
     /// </param>

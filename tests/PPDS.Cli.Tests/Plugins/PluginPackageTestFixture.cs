@@ -113,6 +113,9 @@ internal static class PluginPackageTestFixture
                 AppContext.BaseDirectory,
                 "TestAssets",
                 "Microsoft.Xrm.Sdk.net462.dll")));
+            // Early-bound classes derive from SDK classes, which use types from these libraries.
+            foreach (var library in new[] { "System.dll", "System.Core.dll", "System.Runtime.Serialization.dll" })
+                references.Add(MetadataReference.CreateFromFile(Path.Combine(referenceDirectory, library)));
         }
         if (source.ReferencesPpdsPlugins)
         {
@@ -328,7 +331,9 @@ internal static class PluginPackageTestFixture
     internal static byte[] CreateMixedPluginImage(
         TestPluginTypeShape secondaryShape,
         bool secondaryImplementsPlugin,
-        string? officialAttributeName = null)
+        string? attributeName = null,
+        byte[]? attributeToken = null,
+        bool primaryImplementsPlugin = true)
     {
         var metadata = new MetadataBuilder();
         metadata.AddModule(
@@ -382,7 +387,8 @@ internal static class PluginPackageTestFixture
             objectType,
             MetadataTokens.FieldDefinitionHandle(1),
             MetadataTokens.MethodDefinitionHandle(1));
-        metadata.AddInterfaceImplementation(validPlugin, pluginInterface);
+        if (primaryImplementsPlugin)
+            metadata.AddInterfaceImplementation(validPlugin, pluginInterface);
 
         var valueType = metadata.AddTypeReference(
             mscorlib,
@@ -437,19 +443,19 @@ internal static class PluginPackageTestFixture
                 hasUnsupportedIntParameter: secondaryShape == TestPluginTypeShape.UnsupportedConstructor);
         }
 
-        if (officialAttributeName != null)
+        if (attributeName != null)
         {
             var ppdsPlugins = metadata.AddAssemblyReference(
                 metadata.GetOrAddString("PPDS.Plugins"),
                 new Version(3, 0, 0, 0),
                 default,
-                metadata.GetOrAddBlob(new byte[] { 0x0b, 0x08, 0x09, 0xfa, 0xff, 0x13, 0x57, 0x78 }),
+                metadata.GetOrAddBlob(attributeToken ?? new byte[] { 0x0b, 0x08, 0x09, 0xfa, 0xff, 0x13, 0x57, 0x78 }),
                 (AssemblyFlags)0,
                 default);
             var attributeType = metadata.AddTypeReference(
                 ppdsPlugins,
                 metadata.GetOrAddString("PPDS.Plugins"),
-                metadata.GetOrAddString(officialAttributeName));
+                metadata.GetOrAddString(attributeName));
             var constructor = metadata.AddMemberReference(
                 attributeType,
                 metadata.GetOrAddString(".ctor"),

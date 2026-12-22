@@ -159,7 +159,15 @@ The system achieves full parity with Microsoft's Configuration Migration Tool wh
    - Check cancellation after the writer returns and before moving the file into place. A failed or cancelled write leaves the old destination intact. Remove the temporary file on failure and report the requested output path. Once replacement succeeds, late cancellation or a failed notification cannot reverse the successful result (#2087).
 5. **Record export timestamp**: Store `ExportedAt` in data.xml for date shifting calculations
 
-`ExportOptions.MaxRecordsPerEntity` (CLI `--max-records-per-entity`) optionally sets a positive cap on retained primary rows for each entity. The default is unlimited and preserves existing export behavior. Bounded export skips whole-table count queries and GUID partitioning, pages each entity sequentially, and requests no more than its remaining row budget. Continuation requires a nonempty paging cookie; bounded mode refuses unsupported simple paging before the next query because reducing the page size would change its offsets. An over-budget response, an empty page claiming more records, or a full budget with more records fails the export instead of truncating. Any bounded entity failure prevents all artifact writers from running. Relationship schemas and binary/file expansion are rejected before acquiring a pooled client. Every bounded schema's FetchXML fragment is also validated before any pool access: only nested `filter` (`type=and/or`), `condition` (`attribute`, `operator`, optional scalar `value`) and text-only child `value` elements are accepted. Projected attributes, joined entities and any other fragment structure or attributes are rejected. The cap does not control server response allocation, request duration or payload bytes; callers requiring a byte budget must validate artifacts separately.
+`ExportOptions.MaxRecordsPerEntity` (CLI `--max-records-per-entity`) optionally sets a positive cap on retained primary rows for each entity. The default is unlimited and preserves existing export behavior. Bounded export skips whole-table count queries and GUID partitioning, pages each entity sequentially, and requests no more than its remaining row budget. Continuation requires a nonempty paging cookie; bounded mode refuses unsupported simple paging before the next query because reducing the page size would change its offsets. An over-budget response, an empty page claiming more records, or a full budget with more records fails the export instead of truncating. Any bounded entity failure prevents all artifact writers from running. Relationship schemas and binary/file expansion are rejected before acquiring a pooled client. The cap does not control server response allocation, request duration or payload bytes; callers requiring a byte budget must validate artifacts separately.
+
+**Schema filters (#47).** A table's `<filter>` in the schema limits which of its records are exported. All filters are checked before the first query, in every export and in `data copy`, and the same records are selected whether the table is read sequentially, in partitions or with a cap. The element can contain, as XML or as XML-encoded text:
+
+- one or more FetchXML `<filter>` elements, which must all match;
+- one complete `<fetch>` query on that table, as CMT writes it. Its filters are used. Its columns and order are ignored, because the schema names the columns;
+- `<condition>` elements directly, with an optional `type` on the schema's own element.
+
+Filters can be nested with `type` `and` (the default) or `or`. A condition has `attribute`, `operator` and at most one of `value`, `valueof` or child `<value>` elements. PPDS passes the operator on, and Dataverse decides whether it is valid for the column; if it is not, the table fails and no archive is written. Anything else is refused with a message that names the table: a second `<filter>` element on the table, an empty filter or group, text or malformed XML, a query on another table, `<link-entity>`, and `<fetch>` settings that limit the result, such as `top` or `page`. Leave out the `<filter>` element to export every record.
 
 **Import Flow:**
 
@@ -476,7 +484,7 @@ Per-entity import mode and date shifting are schema-level attributes — configu
 | AC-49 | Export progress reports include `FilterApplied` flag per entity | `ProgressEventArgsTests.FilterApplied_DefaultsFalse` | ✅ |
 | AC-50 | Export progress shows "(filtered)" suffix when entity has FetchXmlFilter | `ConsoleProgressReporterTests.Report_ExportWithFilter_ShowsFilteredSuffix` | ✅ |
 | AC-51 | Export logs filter description on first progress report for filtered entity | `ConsoleProgressReporterTests.Report_ExportWithFilter_ShowsFilterDescription` | ✅ |
-| AC-52 | Empty `<filter>` element in schema produces warning via progress message | `ParallelExporterFilterFeedbackTests.SummarizeFilter_EmptyFilter_ReturnsNoConditionsMessage` | ✅ |
+| AC-52 | A schema `<filter>` that is empty, malformed, unsupported or on another table stops the export before any query and writes nothing; a valid one selects the same records in every form and every read mode | `ParallelExporterSchemaFilterTests.FilterThatCannotBeApplied_StopsTheExportBeforeAnyQuery`, `EveryFormAndEveryWayOfReading_SelectsTheSameRecords` | ✅ |
 | AC-53 | An opt-in positive per-entity export row cap skips count/partition reads, bounds each sequential request by remaining rows, requires a nonempty cookie before continuation, fails closed on row/paging overflow or any entity failure before artifact writing, and rejects declared relationship/binary expansion and fragment-based projection/join expansion before any pool access; CLI parsing preserves the unlimited default and rejects nonpositive caps. | `ParallelExporterBoundedTests.BoundedPagingHonorsRemainingBudget`, `BoundedContinuationWithoutCookieIsRefusedBeforeNextQuery`, `BoundedFilterExpansionRejectedBeforePoolAccess`, `BoundedFailureNeverWritesArtifact`, `OneBoundedEntityFailurePreventsAllWriting`, `BoundedFailureDoesNotInvokeJsonWriter`, `RowBudgetIsPerEntity`, `ExpansionRejectedBeforePoolAccess`; `ExportCommandTests.Parse_MaxRecordsPerEntity_ValidatesPositiveNullableCap` | ✅ |
 | AC-54 | An unresolved deferred lookup fails its record by default (no deferred update sent for it, error in the result, `Success=false`, CLI exit 2; a lookup to a record that a filter skipped or whose first write failed is unresolved too; a record the import did not write gets no deferred update, and one whose write could not be attributed has each deferred lookup listed as a warning; with `ContinueOnError=false` no deferred lookup is written); with `SkipUnresolvedLookups=true` only that lookup is left unset and each one is listed and counted; entity-phase lookups are sent with the source ID whatever the option; `data import` and `data copy` default `--skip-unresolved-lookups` to off | `UnresolvedLookupTests`, `UnresolvedLookupReportingTests`, `ImportCommandTests.SkipUnresolvedLookups_IsOffByDefault_AndCanBeTurnedOn`, `CopyCommandTests.SkipUnresolvedLookups_IsOffByDefault_AndCanBeTurnedOn`, `ImportCommandTests.ExitCode_FailedImportIsTwo` | ✅ |
 | AC-55 | `ResolveExternalLookups` is accepted and has no effect on filtering, mapping, deferral or the import outcome. When set, each import adds one result warning and reports one progress message. When not set, neither appears. The CLI help says it has no effect | `ResolveExternalLookupsTests`, `ImportCommandTests.ResolveLookups_HelpSaysItHasNoEffect_AndNoLongerPromisesResolution` | ✅ |
@@ -758,7 +766,12 @@ data.zip
                     relatedEntityName="role" m2mTargetEntity="role"
                     m2mTargetEntityPrimaryKey="roleid"/>
     </relationships>
-    <filter><!-- Optional FetchXML filter --></filter>
+    <!-- Optional. Leave it out to export every record. -->
+    <filter>
+      <filter type="and">
+        <condition attribute="statecode" operator="eq" value="0"/>
+      </filter>
+    </filter>
   </entity>
 </entities>
 ```
@@ -791,6 +804,26 @@ data.zip
   </entity>
 </entities>
 ```
+
+#### Value formats
+
+Each value of the types below is written and read in one format per column type, independent of the machine's culture (#1943). `CmtDataReader` refuses an archive holding such a value in another form, or a number outside its type's range, with `ArchiveValueFormatException` (`Validation.ArchiveValueInvalid`) before returning any record; the message names the table, the column (for a record id, `id`; for a many-to-many id, the relationship) and the record's position among the table's records (for a many-to-many id, the entry's position among the table's `m2mrelationship` entries), and repeats no id. `data import` and `data copy` stop with exit code 2 and that message, and write no record; they do not yet report the code (#2118).
+
+| Column type (schema `type`) | Format | Example |
+|---|---|---|
+| `integer`, `int`, `number`, `bigint`; `picklist`, `optionsetvalue`, `optionset`, `state`, `status` | Optional sign and digits. A leading U+2212 minus sign is read as `-` (earlier PPDS versions wrote it under some cultures) | `-42` |
+| `decimal`, `money` | Optional sign and digits with an optional fractional part after `.`. No group separators or exponent. Must fit a .NET decimal exactly. Extra trailing fractional zeros are allowed. `CmtDataReader` returns `money` as `Money`, which Dataverse requires to store the amount. | `-1234.5` |
+| `float`, `double` | As `decimal`, with an optional exponent; finite, and not a non-zero literal that underflows to 0 | `1E-05` |
+| `boolean`, `bool` | `True`, `False` (any case), `1`, `0` | `True` |
+| `datetime` | `yyyy-MM-ddTHH:mm:ss`, up to seven fraction digits, and a zone `Z` or `+hh:mm`/`-hh:mm`; read as that instant in UTC. A value Dataverse returns without a zone (date-only and time-zone-independent columns) is written with its own date and time and `Z`, in XML and JSON, whatever the zone of the exporting machine | `2026-01-15T09:30:00.0000000Z` |
+| `guid`, `uniqueidentifier` | 8-4-4-4-12 hexadecimal digits, optionally in braces | `00000000-0000-0000-0000-000000000001` |
+| `entityreference`, `lookup`, `customer`, `owner` | The id, as for `guid`, in `value` (or the element's text), and the table in `lookupentity` (required) | `value="00000000-0000-0000-0000-000000000002" lookupentity="account"` |
+| Record `id`; many-to-many `sourceid` and `targetid` | As for `guid` | |
+| `string`, `memo`, `nvarchar` | The text as written | |
+
+The schema's type decides the format. A `type` on the field itself counts only when the schema has no type from this table for the column, or has a text type. Values marked as lookups are never repeated in an error. White space around an id, a trailing line break included, is refused, and so is a blank `lookupentity`.
+
+Other types are not covered by this table: `file` carries the path of the file in the archive; party-list and multi-select values do not yet round-trip (#2117), and a value of an unknown type is kept as text.
 
 ### Format Interfaces
 
@@ -1024,7 +1057,7 @@ private static readonly Dictionary<string, string> MatchFields = new()
 | `PageLevelParallelism` | int | No | 0 (auto) | GUID range partitions per entity (0=auto, 1=disabled) |
 | `PageLevelParallelismThreshold` | int | No | 5000 | Minimum records before page-level parallelism activates |
 | `IncludeFileData` | bool | No | false | Download and include file column binary data |
-| `MaxRecordsPerEntity` | int? | No | null (unlimited) | Positive primary-row cap per entity; fails closed instead of truncating and skips counts and partitioning; relationship schemas, image/binary/file columns, `IncludeFileData` and non-plain FetchXML filters are refused before export starts |
+| `MaxRecordsPerEntity` | int? | No | null (unlimited) | Positive primary-row cap per entity; fails closed instead of truncating and skips counts and partitioning; relationship schemas, image/binary/file columns and `IncludeFileData` are refused before export starts |
 
 ### ImportOptions
 

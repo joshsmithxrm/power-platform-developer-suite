@@ -27,25 +27,9 @@ Service endpoints enable event-driven integration by delivering Dataverse pipeli
 ## Architecture
 
 ```
-┌──────────────────┐     ┌──────────────────┐     ┌──────────────────┐
-│   CLI Commands   │     │  Extension Panel  │     │    TUI Screen    │
-│  service-endpts  │     │  (PluginsPanel)   │     │ (PluginReg...)   │
-└────────┬─────────┘     └────────┬──────────┘     └────────┬─────────┘
-         │                        │                         │
-         │              ┌─────────▼──────────┐              │
-         └─────────────▶│   RPC Endpoints    │◀─────────────┘
-                        │ serviceEndpoints/* │
-                        └─────────┬──────────┘
-                                  │
-                        ┌─────────▼──────────┐
-                        │ IServiceEndpoint   │
-                        │     Service        │
-                        └─────────┬──────────┘
-                                  │
-                        ┌─────────▼──────────┐
-                        │     Dataverse      │
-                        │  serviceendpoint   │
-                        └────────────────────┘
+ppds service-endpoints --------------------+
+                                           |
+Plugins panel --> serviceEndpoints/* RPC --+--> IServiceEndpointService --> Dataverse (serviceendpoint)
 ```
 
 Service endpoints share the Plugins panel container defined in [plugins.md](./plugins.md). The service layer is `IServiceEndpointService` (new, follows the Application Services pattern). CLI commands live under `ppds service-endpoints`. RPC endpoints use the `serviceEndpoints/` namespace.
@@ -77,14 +61,14 @@ All service endpoints and webhooks are stored in the same Dataverse entity. The 
 | Contract | Value | Description |
 |----------|-------|-------------|
 | OneWay | 1 | One-way Service Bus contract (legacy) |
-| Queue | 2 | Azure Service Bus Queue |
+| Queue | 6 | Azure Service Bus Queue. Dataverse no longer registers the older value 2; an endpoint that still holds it is also shown as Queue |
 | Rest | 3 | REST endpoint (legacy) |
 | TwoWay | 4 | Two-way Service Bus contract (legacy) |
 | Topic | 5 | Azure Service Bus Topic |
 | EventHub | 7 | Azure Event Hub |
 | Webhook | 8 | HTTP Webhook |
 
-PPDS focuses on Queue (2), Topic (5), EventHub (7), and Webhook (8). Legacy contracts (OneWay, TwoWay, Rest) are displayed read-only.
+PPDS focuses on Queue (6), Topic (5), EventHub (7), and Webhook (8). Legacy contracts (OneWay, TwoWay, Rest) are displayed read-only.
 
 #### Common Fields
 
@@ -105,8 +89,8 @@ PPDS focuses on Queue (2), Topic (5), EventHub (7), and Webhook (8). Legacy cont
 | `SASKeyName` | string | Conditional | Required when AuthType = SASKey |
 | `SASKey` | string | Conditional | Required when AuthType = SASKey (exactly 44 characters) |
 | `SASToken` | string | Conditional | Required when AuthType = SASToken |
-| `MessageFormat` | OptionSet | Yes | .NETBinary (1), XML (2), JSON (3) |
-| `UserClaim` | OptionSet | Yes | None (0) or UserId (1) |
+| `MessageFormat` | OptionSet | Yes | BinaryXML (1, shown as .NET Binary), Json (2), TextXML (3) |
+| `UserClaim` | OptionSet | Yes | None (1) or UserId (2) |
 | `ConnectionMode` | OptionSet | Yes | Normal (1) or Federated (2) — always Normal |
 
 EventHub excludes .NETBinary from MessageFormat options.
@@ -137,6 +121,7 @@ EventHub excludes .NETBinary from MessageFormat options.
 | URL | Well-formed absolute URI (http:// or https://) | "URL must be a valid absolute URI" |
 | AuthValue (HttpHeader/QueryString) | At least one key/value pair in XML settings | "At least one auth key/value pair is required" |
 | Path | Non-empty for Queue, Topic, EventHub | "Path is required" |
+| Contract, AuthType, MessageFormat, UserClaim | A known name in any letter case, or a number Dataverse defines. AuthType must fit the kind of endpoint | `ServiceEndpoint.ValidationFailed` naming the setting and the accepted values; nothing is written |
 | MessageFormat | Not .NETBinary when Contract = EventHub | ".NETBinary format is not supported for Event Hub" |
 
 ### Core Requirements
@@ -178,6 +163,14 @@ EventHub excludes .NETBinary from MessageFormat options.
 3. **Cascade**: If steps exist and `force` is true, delete steps first; if `force` is false, return error with child count
 4. **Delete**: Delete `serviceendpoint` record
 5. **Confirm**: Return deletion summary
+
+**Lookup by name (#2018):** `get`, `update` and `unregister` resolve a name with one `Equal` condition on
+`name` (Dataverse's comparison rules apply). One match selects it and none is not found. A name that
+matches more than one endpoint is never resolved to the first: the command selects none, changes nothing and
+fails with `Validation.InvalidValue` (exit 3), listing up to 20 candidate ids with each contract type (and
+the ids in the exception's `Context`), as plugin step names do (`specs/plugins.md`, "Step and image
+names"), so the user can retry with an id. Registering a webhook or endpoint under a name already in use is
+still refused as `ServiceEndpoint.NameInUse`, however many endpoints share it.
 
 ### Surface-Specific Behavior
 
@@ -466,7 +459,7 @@ public record ServiceEndpointUpdateRequest(
 public enum ServiceEndpointContract
 {
     OneWay = 1,
-    Queue = 2,
+    Queue = 6,
     Rest = 3,
     TwoWay = 4,
     Topic = 5,
@@ -691,7 +684,7 @@ Response:
 | AC-01 | `register webhook` with WebhookKey auth creates `serviceendpoint` record with Contract=8, correct URL and auth value | `ServiceEndpointServiceTests.Register_Webhook_WebhookKey_CreatesRecord` | 🔲 |
 | AC-02 | `register webhook` with HttpHeader auth creates `serviceendpoint` with XML-formatted AuthValue containing key/value pair | `ServiceEndpointServiceTests.Register_Webhook_HttpHeader_CreatesXmlAuth` | 🔲 |
 | AC-03 | `register webhook` with HttpQueryString auth creates `serviceendpoint` with XML-formatted AuthValue | `ServiceEndpointServiceTests.Register_Webhook_HttpQueryString_CreatesXmlAuth` | 🔲 |
-| AC-04 | `register queue` creates `serviceendpoint` with Contract=2, namespace, path, SAS auth, message format | `ServiceEndpointServiceTests.Register_Queue_CreatesRecord` | 🔲 |
+| AC-04 | `register queue` creates `serviceendpoint` with Contract=6, namespace, path, SAS auth, message format | `ServiceEndpointServiceTests.Register_Queue_CreatesRecord` | 🔲 |
 | AC-05 | `register topic` creates `serviceendpoint` with Contract=5 | `ServiceEndpointServiceTests.Register_Topic_CreatesRecord` | 🔲 |
 | AC-06 | `register eventhub` creates `serviceendpoint` with Contract=7 and rejects .NETBinary format | `ServiceEndpointServiceTests.Register_EventHub_RejectsNETBinary` | 🔲 |
 | AC-07 | `list` returns all endpoints and webhooks with contract type, URL/namespace, and step counts | `ServiceEndpointServiceTests.List_ReturnsAllEndpoints` | 🔲 |
@@ -709,6 +702,7 @@ Response:
 | AC-19 | RPC: `serviceEndpoints/unregister` with force deletes endpoint and children | `ServiceEndpointRpcTests.Unregister_CascadeDeletes` | 🔲 |
 | AC-21 | MCP: `serviceEndpoints_list` returns all endpoints (read-only) | `McpServiceEndpointTests.List_ReturnsAll` | 🔲 |
 | AC-22 | No managed component gatekeeping — all operations available on managed endpoints; no IsManaged check before update/unregister. Dataverse is the authority. | `ServiceEndpointServiceTests.ManagedEndpoint_OperationsNotBlocked` | 🔲 |
+| AC-23 | `get`, `update` and `unregister` refuse an endpoint name that matches more than one endpoint with `Validation.InvalidValue` (exit 3) and the candidate ids, before any write; one match acts on it, none is not found; a name already used twice still refuses registration as `ServiceEndpoint.NameInUse` (#2018) | `AssemblyTypeEndpointNameResolutionTests` (endpoint commands with two, one and no matches; `RegisterWebhook_WithANameAlreadyUsedTwice_StillReportsNameInUse`) | ✅ |
 
 ### Edge Cases
 
@@ -840,6 +834,7 @@ public async Task Unregister_WithChildren_NoForce_ThrowsCascadeError()
 
 | Date | Change |
 |------|--------|
+| 2026-12-04 | An endpoint name matching more than one endpoint is refused instead of resolved to the first match (#2018); AC-23 |
 | 2026-03-26 | v1 completion: remove IsManaged gatekeeping (#660), clarify step registration cross-reference (#65) |
 | 2026-03-23 | Initial spec |
 

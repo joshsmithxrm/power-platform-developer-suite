@@ -7,19 +7,45 @@ import { installErrorHandler } from './shared/error-handler.js';
 import type {
     PluginsPanelWebviewToHost,
     PluginsPanelHostToWebview,
+    PluginDetailTarget,
     PluginTreeData,
     PluginTreeNode,
 } from './shared/message-types.js';
 import { assertNever } from './shared/assert-never.js';
 import { pluginFormFields, pluginImageChecks, pluginStepConfiguration } from './shared/plugin-form-fields.js';
+import {
+    serviceEndpointNodeId,
+    webhookAuthSelect,
+    webhookSecretFields,
+    serviceBusFieldAccess,
+    serviceBusFormMessage,
+    serviceBusSelects,
+    toServiceBusContract,
+    webhookFormMessage,
+    type ServiceBusContract,
+    type ServiceBusFormField,
+} from './shared/service-endpoint-form.js';
+import {
+    EMPTY_DETAIL_STATE,
+    receiveDetail,
+    serviceEndpointEditSource,
+    type DetailMessage,
+    clearDetailSelection,
+    endpointEditPosted,
+    recoverEndpointUpdate,
+    endpointWriteFinished,
+    type PluginSelection,
+} from './shared/plugin-detail-state.js';
 
 const vscode = getVsCodeApi<PluginsPanelWebviewToHost>();
 installErrorHandler((msg) => vscode.postMessage(msg));
 
 // ── State ────────────────────────────────────────────────────────────────────
 let treeData: PluginTreeData | null = null;
+/** The environment and profile treeData was read from. */
+let treeTarget: PluginDetailTarget | null = null;
 let flatNodes: FlatNode[] = [];
-let selectedNodeId: string | null = null;
+const selection: PluginSelection = { selectedNodeId: null, detailState: EMPTY_DETAIL_STATE };
 let hideHidden = false;
 let hideMicrosoft = false;
 let searchText = '';
@@ -442,7 +468,7 @@ function renderTree(): void {
     for (let i = firstVisible; i <= lastVisible && i < flatNodes.length; i++) {
         const flatNode = flatNodes[i];
         const row = renderNode(flatNode);
-        if (flatNode.node.id === selectedNodeId) {
+        if (flatNode.node.id === selection.selectedNodeId) {
             row.classList.add('selected');
         }
         fragment.appendChild(row);
@@ -564,8 +590,11 @@ function renderNode(flatNode: FlatNode): HTMLElement {
     // Right-click context menu data for VS Code
     row.setAttribute('data-vscode-context', JSON.stringify({
         webviewSection: 'pluginTreeNode',
+        // The host panel's id, so a context-menu command acts in this panel, not the active one.
+        panelId: Number(document.body.dataset['panelId']),
         nodeId: flatNode.node.id,
         nodeType: flatNode.node.nodeType,
+        nodeName: flatNode.node.name,
         preventDefaultContextMenuItems: true,
     }));
 
@@ -597,8 +626,12 @@ function toggleNode(flatNode: FlatNode): void {
     }
 }
 
+const endpointError = document.getElementById('endpoint-error') as HTMLElement;
+
 function selectNode(flatNode: FlatNode): void {
-    selectedNodeId = flatNode.node.id;
+    endpointError.hidden = true;
+    selection.selectedNodeId = flatNode.node.id;
+    removeDetailActions();
     // Re-render to reflect selection highlight
     renderTree();
     // Request detail from host
@@ -1126,6 +1159,9 @@ function showImageForm(parentStepId: string, existingImage?: Record<string, unkn
 // ── Assembly / Package binary update form ─────────────────────────────────────
 
 function showBinaryUpdateForm(type: 'assembly' | 'package', id: string): void {
+    // The id belongs to the environment the tree was read from, so the upload may only go there,
+    // whatever the panel moves to while this form is open (#2164).
+    const target = treeTarget;
     const modal = createModal(`Update ${type === 'assembly' ? 'Assembly' : 'Package'} Binary`);
     const c = modal.content;
 
@@ -1158,14 +1194,12 @@ function showBinaryUpdateForm(type: 'assembly' | 'package', id: string): void {
             // dataUrl is "data:<mime>;base64,<content>" — extract the base64 part
             const base64 = dataUrl.split(',')[1] ?? '';
             vscode.postMessage({
-                command: 'registerEntity',
+                command: 'uploadBinary',
                 entityType: type,
-                parentId: id,
-                fields: {
-                    id,
-                    fileName: file.name,
-                    content: base64,
-                },
+                id,
+                fileName: file.name,
+                content: base64,
+                target,
             });
             modal.close();
         };
@@ -1180,7 +1214,24 @@ function showBinaryUpdateForm(type: 'assembly' | 'package', id: string): void {
 
 // ── Webhook registration form ─────────────────────────────────────────────────
 
-function showWebhookForm(existing?: Record<string, unknown>): void {
+interface EndpointEditSource {
+    detail: Record<string, unknown>;
+    readTarget: PluginDetailTarget;
+}
+
+function postEndpointForm(message: ReturnType<typeof webhookFormMessage>): void {
+    if (message.command === 'updateEntity') {
+        const nodeId = serviceEndpointNodeId(message.id);
+        selection.detailState = endpointEditPosted(selection.detailState, nodeId);
+        if (selection.selectedNodeId === nodeId) clearDetailPanel();
+        endpointError.hidden = true;
+    }
+    vscode.postMessage(message);
+}
+
+function showWebhookForm(source?: EndpointEditSource): void {
+    const existing = source?.detail;
+    const storedAuthType = existing && String(existing['authType'] ?? '');
     const isUpdate = !!existing;
     const modal = createModal(isUpdate ? 'Update Webhook' : 'Register Webhook');
     const c = modal.content;
@@ -1194,11 +1245,7 @@ function showWebhookForm(existing?: Record<string, unknown>): void {
     c.appendChild(createField('URL *', urlInput));
 
     // Auth Type
-    const authTypeSelect = createSelect([
-        { value: 'HttpHeader', label: 'HTTP Header' },
-        { value: 'WebhookKey', label: 'Webhook Key' },
-        { value: 'HttpQueryString', label: 'HTTP Query String' },
-    ], String(existing?.['authType'] ?? 'HttpHeader'));
+    const authTypeSelect = createSelect(...webhookAuthSelect(existing));
     c.appendChild(createField('Auth Type', authTypeSelect));
 
     // ── Conditional auth fields ──────────────────────────────────────────────
@@ -1231,20 +1278,23 @@ function showWebhookForm(existing?: Record<string, unknown>): void {
     kvContainer.appendChild(addKvBtn);
     c.appendChild(kvContainer);
 
-    // Populate existing kv pairs if any
-    const existingPairs = Array.isArray(existing?.['keyValuePairs'])
-        ? (existing['keyValuePairs'] as { key: string; value: string }[])
-        : [];
-    for (const pair of existingPairs) {
-        addKvRow(kvList, pair.key, pair.value);
-    }
+    const pairHint = document.createElement('p');
+    pairHint.className = 'form-instruction';
+    kvContainer.insertBefore(pairHint, kvList);
+    const status = document.createElement('p');
+    status.className = 'form-status';
+    c.appendChild(status);
 
     addKvBtn.addEventListener('click', () => addKvRow(kvList, '', ''));
 
     function updateAuthVisibility(): void {
-        const authType = authTypeSelect.value;
-        webhookKeyField.style.display = authType === 'WebhookKey' ? '' : 'none';
-        kvContainer.style.display = authType !== 'WebhookKey' ? '' : 'none';
+        const fields = webhookSecretFields(authTypeSelect.value, storedAuthType);
+        webhookKeyField.style.display = fields.showKey ? '' : 'none';
+        webhookKeyInput.placeholder = fields.keyPlaceholder;
+        kvContainer.style.display = fields.showPairs ? '' : 'none';
+        pairHint.textContent = fields.pairHint;
+        pairHint.hidden = !fields.pairHint;
+        status.textContent = '';
     }
 
     authTypeSelect.addEventListener('change', updateAuthVisibility);
@@ -1258,27 +1308,19 @@ function showWebhookForm(existing?: Record<string, unknown>): void {
         if (!name) { nameInput.focus(); return; }
         if (!url) { urlInput.focus(); return; }
 
-        const authType = authTypeSelect.value;
-        const fields: Record<string, unknown> = { name, url, authType };
-
-        if (authType === 'WebhookKey') {
-            fields['value'] = webhookKeyInput.value;
-        } else {
-            const rows = kvList.querySelectorAll<HTMLElement>('.kv-row');
-            const pairs: { key: string; value: string }[] = [];
-            rows.forEach(row => {
-                const inputs = row.querySelectorAll<HTMLInputElement>('input');
-                const key = inputs[0]?.value.trim() ?? '';
-                const val = inputs[1]?.value.trim() ?? '';
-                if (key) pairs.push({ key, value: val });
-            });
-            fields['keyValuePairs'] = pairs;
-        }
-
-        if (isUpdate && existing) {
-            vscode.postMessage({ command: 'updateEntity', entityType: 'webhook', id: String(existing['id']), fields });
-        } else {
-            vscode.postMessage({ command: 'registerEntity', entityType: 'webhook', fields });
+        const pairs: { key: string; value: string }[] = [];
+        kvList.querySelectorAll<HTMLElement>('.kv-row').forEach(row => {
+            const inputs = row.querySelectorAll<HTMLInputElement>('input');
+            pairs.push({ key: inputs[0]?.value ?? '', value: inputs[1]?.value ?? '' });
+        });
+        try {
+            postEndpointForm(webhookFormMessage(
+                { name, url, authType: authTypeSelect.value, webhookKey: webhookKeyInput.value, pairs },
+                source ? { id: String(source.detail['id']), target: source.readTarget, storedAuthType: storedAuthType ?? '' } : undefined,
+            ));
+        } catch (error) {
+            status.textContent = error instanceof Error ? error.message : String(error);
+            return;
         }
         modal.close();
     }
@@ -1294,7 +1336,7 @@ function addKvRow(container: HTMLElement, key: string, value: string): void {
     keyInput.placeholder = 'Key';
     row.appendChild(keyInput);
 
-    const valInput = createTextInput(value);
+    const valInput = createPasswordInput(value);
     valInput.placeholder = 'Value';
     row.appendChild(valInput);
 
@@ -1309,74 +1351,94 @@ function addKvRow(container: HTMLElement, key: string, value: string): void {
 
 // ── Service Bus endpoint registration form ────────────────────────────────────
 
-function showServiceBusForm(contract: string, existing?: Record<string, unknown>): void {
+function showServiceBusForm(contract: ServiceBusContract, source?: EndpointEditSource): void {
+    const existing = source?.detail;
     const isUpdate = !!existing;
     const contractLabel = contract === 'queue' ? 'Queue'
         : contract === 'topic' ? 'Topic'
         : contract === 'eventhub' ? 'EventHub'
         : 'Queue';
-    const isEventHub = contract === 'eventhub';
+    const selects = serviceBusSelects(contract, existing);
+    const access = (field: ServiceBusFormField) => serviceBusFieldAccess(field, isUpdate);
 
     const modal = createModal(isUpdate ? `Update ${contractLabel} Endpoint` : `Register ${contractLabel} Endpoint`);
     const c = modal.content;
 
+    if (isUpdate) {
+        const note = document.createElement('p');
+        note.className = 'form-instruction';
+        note.textContent = 'Only the name and description can be changed after registration. The other settings are shown read-only.';
+        c.appendChild(note);
+    }
+
+    /**
+     * Adds a field as the shared access rules say: a field register cannot save is left off the create
+     * form; a field update cannot save is shown on the edit form, locked and labelled read-only.
+     */
+    function addField(field: ServiceBusFormField, label: string, input: HTMLInputElement | HTMLSelectElement): HTMLElement {
+        const fieldAccess = access(field);
+        const el = createField(fieldAccess === 'readOnly' ? `${label.replace(/ \*$/, '')} (read-only)` : label, input);
+        if (fieldAccess === 'readOnly') {
+            input.disabled = true;
+            input.classList.add('form-input-readonly');
+        }
+        if (fieldAccess !== 'hidden') c.appendChild(el);
+        return el;
+    }
+
+    /** A secret input: never prefilled; on the edit form a placeholder says a value is stored. */
+    function secretInput(field: ServiceBusFormField): HTMLInputElement {
+        const input = createPasswordInput('');
+        if (access(field) === 'readOnly') input.placeholder = 'Stored; not shown';
+        return input;
+    }
+
     // Name
     const nameInput = createTextInput(String(existing?.['name'] ?? ''));
-    c.appendChild(createField('Name *', nameInput));
+    addField('name', 'Name *', nameInput);
 
     // Namespace Address
     const namespaceInput = createTextInput(String(existing?.['namespaceAddress'] ?? ''));
     namespaceInput.placeholder = 'sb://...';
-    c.appendChild(createField('Namespace Address *', namespaceInput));
+    addField('namespaceAddress', 'Namespace Address *', namespaceInput);
 
     // Path (label varies by contract)
     const pathInput = createTextInput(String(existing?.['path'] ?? ''));
-    c.appendChild(createField(`${contractLabel} Name *`, pathInput));
+    addField('path', `${contractLabel} Name *`, pathInput);
 
     // Auth Type
-    const authTypeSelect = createSelect([
-        { value: 'SASKey', label: 'SAS Key' },
-        { value: 'SASToken', label: 'SAS Token' },
-    ], String(existing?.['authType'] ?? 'SASKey'));
-    c.appendChild(createField('Auth Type', authTypeSelect));
+    const authTypeSelect = createSelect(...selects.authType);
+    addField('authType', 'Auth Type', authTypeSelect);
 
-    // SASKey fields
+    // SASKey fields (the daemon does not return the key name, so an edit form may have none to show)
     const sasKeyNameInput = createTextInput(String(existing?.['sasKeyName'] ?? ''));
-    const sasKeyNameField = createField('SAS Key Name', sasKeyNameInput);
-    c.appendChild(sasKeyNameField);
+    if (access('sasKeyName') === 'readOnly' && !sasKeyNameInput.value) sasKeyNameInput.placeholder = 'Stored; not returned';
+    const sasKeyNameField = addField('sasKeyName', 'SAS Key Name', sasKeyNameInput);
 
-    const sasKeyInput = createPasswordInput(String(existing?.['sasKey'] ?? ''));
-    const sasKeyField = createField('SAS Key', sasKeyInput);
-    c.appendChild(sasKeyField);
+    const sasKeyInput = secretInput('sasKey');
+    const sasKeyField = addField('sasKey', 'SAS Key', sasKeyInput);
 
     // SASToken field
-    const sasTokenInput = createPasswordInput(String(existing?.['sasToken'] ?? ''));
-    const sasTokenField = createField('SAS Token', sasTokenInput);
-    c.appendChild(sasTokenField);
+    const sasTokenInput = secretInput('sasToken');
+    const sasTokenField = addField('sasToken', 'SAS Token', sasTokenInput);
 
     // Message Format (EventHub excludes .NETBinary)
-    const messageFormatOptions = isEventHub
-        ? [{ value: 'XML', label: 'XML' }, { value: 'JSON', label: 'JSON' }]
-        : [{ value: '.NETBinary', label: '.NET Binary' }, { value: 'XML', label: 'XML' }, { value: 'JSON', label: 'JSON' }];
-    const messageFormatSelect = createSelect(messageFormatOptions, String(existing?.['messageFormat'] ?? (isEventHub ? 'JSON' : '.NETBinary')));
-    c.appendChild(createField('Message Format', messageFormatSelect));
+    const messageFormatSelect = createSelect(...selects.messageFormat);
+    addField('messageFormat', 'Message Format', messageFormatSelect);
 
     // User Claim
-    const userClaimSelect = createSelect([
-        { value: 'None', label: 'None' },
-        { value: 'UserId', label: 'User ID' },
-    ], String(existing?.['userClaim'] ?? 'None'));
-    c.appendChild(createField('User Claim', userClaimSelect));
+    const userClaimSelect = createSelect(...selects.userClaim);
+    addField('userClaim', 'User Claim', userClaimSelect);
 
-    // Description
+    // Description (register cannot save one, so the create form leaves it off)
     const descriptionInput = createTextInput(String(existing?.['description'] ?? ''));
-    c.appendChild(createField('Description', descriptionInput));
+    addField('description', 'Description', descriptionInput);
 
     function updateAuthVisibility(): void {
         const isSASKey = authTypeSelect.value === 'SASKey';
         sasKeyNameField.style.display = isSASKey ? '' : 'none';
         sasKeyField.style.display = isSASKey ? '' : 'none';
-        sasTokenField.style.display = isSASKey ? 'none' : '';
+        sasTokenField.style.display = authTypeSelect.value === 'SASToken' ? '' : 'none';
     }
 
     authTypeSelect.addEventListener('change', updateAuthVisibility);
@@ -1389,34 +1451,20 @@ function showServiceBusForm(contract: string, existing?: Record<string, unknown>
         const namespaceAddress = namespaceInput.value.trim();
         const path = pathInput.value.trim();
         if (!name) { nameInput.focus(); return; }
-        if (!namespaceAddress) { namespaceInput.focus(); return; }
-        if (!path) { pathInput.focus(); return; }
+        if (access('namespaceAddress') === 'editable' && !namespaceAddress) { namespaceInput.focus(); return; }
+        if (access('path') === 'editable' && !path) { pathInput.focus(); return; }
 
-        const authType = authTypeSelect.value;
-        const fields: Record<string, unknown> = {
-            name, namespaceAddress, path, authType,
+        // Locked and hidden fields are dropped by the shared builder; it decides from the same rules.
+        postEndpointForm(serviceBusFormMessage(contract, {
+            name, namespaceAddress, path,
+            authType: authTypeSelect.value,
+            sasKeyName: sasKeyNameInput.value,
+            sasKey: sasKeyInput.value,
+            sasToken: sasTokenInput.value,
             messageFormat: messageFormatSelect.value,
             userClaim: userClaimSelect.value,
-            description: descriptionInput.value.trim(),
-            contract,
-        };
-
-        if (authType === 'SASKey') {
-            fields['sasKeyName'] = sasKeyNameInput.value.trim();
-            fields['sasKey'] = sasKeyInput.value.trim();
-        } else {
-            fields['sasToken'] = sasTokenInput.value.trim();
-        }
-
-        const entityType = contract === 'queue' ? 'serviceendpoint_queue'
-            : contract === 'topic' ? 'serviceendpoint_topic'
-            : 'serviceendpoint_eventhub';
-
-        if (isUpdate && existing) {
-            vscode.postMessage({ command: 'updateEntity', entityType, id: String(existing['id']), fields });
-        } else {
-            vscode.postMessage({ command: 'registerEntity', entityType, fields });
-        }
+            description: descriptionInput.value,
+        }, source ? { id: String(source.detail['id']), target: source.readTarget } : undefined));
         modal.close();
     }
 
@@ -1434,7 +1482,7 @@ function showServiceEndpointContractPicker(): void {
     instruction.textContent = 'Select the Service Bus contract type:';
     c.appendChild(instruction);
 
-    const contracts: { label: string; value: string }[] = [
+    const contracts: { label: string; value: ServiceBusContract }[] = [
         { label: 'Queue', value: 'queue' },
         { label: 'Topic', value: 'topic' },
         { label: 'Event Hub', value: 'eventhub' },
@@ -1789,29 +1837,29 @@ function buildRegisterDropdown(): void {
         {
             label: 'Register Step',
             action: () => {
-                const nodeId = selectedNodeId ?? undefined;
+                const nodeId = selection.selectedNodeId ?? undefined;
                 showStepForm(nodeId);
             },
         },
         {
             label: 'Register Image',
             action: () => {
-                if (!selectedNodeId) return;
-                showImageForm(selectedNodeId);
+                if (!selection.selectedNodeId) return;
+                showImageForm(selection.selectedNodeId);
             },
         },
         {
             label: 'Update Assembly Binary',
             action: () => {
-                if (!selectedNodeId) return;
-                showBinaryUpdateForm('assembly', selectedNodeId);
+                if (!selection.selectedNodeId) return;
+                showBinaryUpdateForm('assembly', selection.selectedNodeId);
             },
         },
         {
             label: 'Update Package Binary',
             action: () => {
-                if (!selectedNodeId) return;
-                showBinaryUpdateForm('package', selectedNodeId);
+                if (!selection.selectedNodeId) return;
+                showBinaryUpdateForm('package', selection.selectedNodeId);
             },
         },
         {
@@ -1863,11 +1911,12 @@ function buildRegisterDropdown(): void {
 
 // ── Message handlers ──────────────────────────────────────────────────────────
 
-function handleTreeLoaded(data: PluginTreeData): void {
+function handleTreeLoaded(data: PluginTreeData, target: PluginDetailTarget | null): void {
     treeData = data;
+    treeTarget = target;
     // Collapse all nodes on full reload
     expandedIds.clear();
-    selectedNodeId = null;
+    selection.selectedNodeId = null;
     clearDetailPanel();
     rebuildAndRender();
 }
@@ -1904,8 +1953,8 @@ function handleNodeRemoved(nodeId: string): void {
     removeNodeFromArray(treeData.customApis, nodeId);
     removeNodeFromArray(treeData.dataSources, nodeId);
     expandedIds.delete(nodeId);
-    if (selectedNodeId === nodeId) {
-        selectedNodeId = null;
+    if (selection.selectedNodeId === nodeId) {
+        selection.selectedNodeId = null;
         clearDetailPanel();
     }
     rebuildAndRender();
@@ -1973,10 +2022,46 @@ function renderDetail(detail: Record<string, unknown> | null | undefined): void 
     detailPanel.appendChild(table);
 }
 
-function handleDetailLoaded(detail: Record<string, unknown>): void {
+function handleDetailLoaded(message: DetailMessage): void {
     if (!detailPanel) return;
+    // Kept only if it is for the node selected now and newer than the detail held (a late response is dropped).
+    const next = receiveDetail(selection.detailState, selection.selectedNodeId, message);
+    if (!next) return;
+    selection.detailState = next;
     detailPanel.classList.add('visible');
-    renderDetail(detail);
+    renderDetail(message.detail);
+    renderServiceEndpointUpdateAction();
+}
+
+/**
+ * The edit action for a selected webhook or Service Bus endpoint: opens its update form, prefilled
+ * from the detail held for that node when clicked (after a save, the record read back), never from
+ * a copy taken when the button was drawn.
+ */
+function renderServiceEndpointUpdateAction(): void {
+    const node = selection.selectedNodeId ? findNodeInTree(selection.selectedNodeId) : null;
+    if (node?.nodeType !== 'serviceEndpoint') return;
+    const source = serviceEndpointEditSource(selection.detailState, selection.selectedNodeId);
+    if (!source) return;
+
+    const actions = document.createElement('div');
+    actions.className = 'form-actions detail-actions';
+    const updateBtn = document.createElement('button');
+    updateBtn.className = 'form-btn form-btn-primary';
+    updateBtn.textContent = source.target.form === 'webhook' ? 'Update Webhook\u2026' : 'Update Endpoint\u2026';
+    updateBtn.addEventListener('click', () => {
+        const current = serviceEndpointEditSource(selection.detailState, selection.selectedNodeId);
+        if (!current) return;
+        if (current.target.form === 'webhook') showWebhookForm(current);
+        else showServiceBusForm(current.target.contract, current);
+    });
+    actions.appendChild(updateBtn);
+    detailPanel.appendChild(actions);
+}
+
+/** Removes the Update action, so a newly selected node never offers the previous node's edit form. */
+function removeDetailActions(): void {
+    detailPanel?.querySelectorAll('.detail-actions').forEach(el => el.remove());
 }
 
 function clearDetailPanel(): void {
@@ -2006,7 +2091,7 @@ window.addEventListener('message', (event: MessageEvent<PluginsPanelHostToWebvie
 
     switch (msg.command) {
         case 'treeLoaded':
-            handleTreeLoaded(msg.data);
+            handleTreeLoaded(msg.data, msg.target);
             break;
         case 'childrenLoaded':
             handleChildrenLoaded(msg.parentId, msg.children);
@@ -2017,8 +2102,18 @@ window.addEventListener('message', (event: MessageEvent<PluginsPanelHostToWebvie
         case 'nodeRemoved':
             handleNodeRemoved(msg.nodeId);
             break;
+        case 'endpointWriteFinished':
+            selection.detailState = endpointWriteFinished(selection.detailState, msg.nodeId, msg.seq);
+            // No held record: the Update action on screen, if any, belongs to one read before the save.
+            if (selection.selectedNodeId === msg.nodeId && !selection.detailState.detail) clearDetailPanel();
+            break;
+        case 'endpointEditCancelled': {
+            const read = recoverEndpointUpdate(selection, msg.endpoint);
+            if (read) vscode.postMessage(read);
+            break;
+        }
         case 'detailLoaded':
-            handleDetailLoaded(msg.detail);
+            handleDetailLoaded(msg);
             break;
         case 'detailError':
             showDetailError(msg.message);
@@ -2027,9 +2122,19 @@ window.addEventListener('message', (event: MessageEvent<PluginsPanelHostToWebvie
             showLoading();
             break;
         case 'error':
-            showError(msg.message);
+            if (msg.endpoint) {
+                endpointError.textContent = msg.message;
+                endpointError.hidden = false;
+                const read = recoverEndpointUpdate(selection, msg.endpoint);
+                if (read) vscode.postMessage(read);
+            } else {
+                showError(msg.message);
+            }
             break;
         case 'updateEnvironment':
+            clearDetailSelection(selection);
+            endpointError.hidden = true;
+            clearDetailPanel();
             updateEnvironment(msg);
             break;
         case 'daemonReconnected':
@@ -2057,7 +2162,7 @@ window.addEventListener('message', (event: MessageEvent<PluginsPanelHostToWebvie
             } else if (msg.formType === 'webhook') {
                 showWebhookForm();
             } else if (msg.formType === 'serviceendpoint') {
-                showServiceBusForm(msg.contract ?? 'queue');
+                showServiceBusForm(toServiceBusContract(msg.contract));
             } else if (msg.formType === 'customapi') {
                 showCustomApiForm();
             } else if (msg.formType === 'dataprovider') {
@@ -2074,9 +2179,9 @@ window.addEventListener('message', (event: MessageEvent<PluginsPanelHostToWebvie
             } else if (msg.formType === 'package') {
                 showBinaryUpdateForm('package', msg.id);
             } else if (msg.formType === 'webhook') {
-                showWebhookForm(msg.data);
+                showWebhookForm({ detail: msg.data, readTarget: msg.target });
             } else if (msg.formType === 'serviceendpoint') {
-                showServiceBusForm(msg.contract ?? 'queue', msg.data);
+                showServiceBusForm(toServiceBusContract(msg.contract), { detail: msg.data, readTarget: msg.target });
             } else if (msg.formType === 'customapi') {
                 showCustomApiForm(msg.data);
             } else if (msg.formType === 'dataprovider') {
@@ -2091,8 +2196,8 @@ window.addEventListener('message', (event: MessageEvent<PluginsPanelHostToWebvie
 // ── Keyboard shortcuts ────────────────────────────────────────────────────────
 document.addEventListener('keydown', (e: KeyboardEvent) => {
     // Escape = clear selection and hide detail panel
-    if (e.key === 'Escape' && selectedNodeId !== null) {
-        selectedNodeId = null;
+    if (e.key === 'Escape' && selection.selectedNodeId !== null) {
+        selection.selectedNodeId = null;
         clearDetailPanel();
         renderTree();
     }

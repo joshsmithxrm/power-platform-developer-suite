@@ -238,14 +238,15 @@ Leave tests marked `[Trait("Category", "Integration")]` to maintainers. Many
 require a real environment and skip when credentials are missing. PR workflows
 use no Dataverse credentials and the `Integration Tests` workflow is on hold.
 A skip provides no live evidence. Describe the expected behaviour and gaps in
-your PR. Maintainers arrange any required [live verification](specs/test-gates.md#proof-before-merge)
-with separate permission before merging. Never share credentials or point
-untrusted code at an environment.
+your PR. A change that affects what PPDS reads from or writes to Dataverse is tested against
+a real development environment before it merges. If you have one, say what you ran and what
+you saw. If you don't, say so and a maintainer will [run it](specs/test-gates.md#live-proof)
+after reviewing your code. Never share credentials.
 
 ### Single-file plugin extraction
 
 Changes to plugin extraction are checked by the `single-file-extraction` job in
-`.github/workflows/test.yml`, which publishes the real single-file CLI for every
+`.github/workflows/full-verification.yml`, which publishes the real single-file CLI for every
 shipped runtime and runs `scripts/ci/smoke_single_file_extraction.py` against it.
 The job's steps are the commands to reproduce it locally. The smoke script requires
 the account's reference-assembly cache to be absent and never removes an existing
@@ -379,11 +380,7 @@ GitHub requires `build-status`, `test-status` and resolved conversations on
 `develop` and `main`. The workflows select suites based on the change. Check
 which jobs ran. A passing aggregate alone cannot show that a particular test ran.
 
-Before merging, maintainers also check independent review of the final revision,
-code scanning, changelog and any required live results.
-They review Codecov, applicable end-to-end tests and automated comments.
-See [who merges](docs/MERGE-POLICY.md#who-merges) for the additional safeguards
-on outside contributions.
+The [operating rules](docs/MERGE-POLICY.md) cover the rest. The maintainer decides on outside contributions.
 
 ### Process
 
@@ -410,7 +407,7 @@ on outside contributions.
    `breaking-change` if you cannot. A maintainer can use `internal` only for
    changes with no user-visible effect, never alongside `breaking-change`.
 4. Respond to review comments and check CI after revisions. Maintainers
-   [verify and squash](docs/MERGE-POLICY.md#maintainer-merge-checklist) the final
+   [verify and squash](docs/MERGE-POLICY.md#every-change) the final
    change. After landing on `develop`, an authorized maintainer checks the
    linked issues against their acceptance criteria and closes only those
    resolved, with a reference to the landed change.

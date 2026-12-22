@@ -193,6 +193,7 @@ Starting with CLI 2.0.0, connecting commands with all four required variables an
 | `PPDS_CLIENT_SECRET` | Client secret |
 | `PPDS_TENANT_ID` | Entra tenant ID |
 | `PPDS_ENVIRONMENT_URL` | Full Dataverse URL (must include `https://`) |
+| `PPDS_NO_INTERACTIVE_SIGN_IN` | Set to `1` to block interactive sign-in. Unset, empty, `0`, or `false` allows it. |
 | `PPDS_CLOUD` | Optional cloud: `Public` (default), `UsGov`, `UsGovHigh`, `UsGovDod`, `China` |
 
 Setting only one to three required variables is an error. With all four set, the CLI refuses a `--profile` whose client-secret identity or effective target conflicts with the variables. If given, `--environment` must be the full URL matching `PPDS_ENVIRONMENT_URL`. See the [authentication guide](/docs/guides/authentication).

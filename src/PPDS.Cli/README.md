@@ -229,6 +229,8 @@ Options:
 - `--skip-unresolved-lookups` - Leave a deferred (self-referencing or circular) lookup unset and list it, instead of failing the record, when the record it references was not written by the import: not in the data, filtered out, in a skipped entity, or its write failed, even if it already exists in the target (default: off; also on `data copy`). Without it such a record fails and the command exits 2; with `--continue-on-error false` (the default) the run stops after the records' first write, so no deferred lookup, file upload, state or status change, duplicate rule publication or many-to-many association is applied. Fix the data or pass this option and run again: in `Upsert` mode the same records are written again by ID, without duplicates. Whatever this option, when a table's write result cannot be matched to its records (for example a failure that names no record), its records get no deferred update and each of their deferred lookups is listed as a warning
 - `--bypass-plugins` - Bypass plugins: sync, async, or all
 - `--bypass-flows` - Bypass Power Automate flows
+- `--error-report` - Use a new report base for each run, such as `reports/run-001`. The CLI removes a final extension and adds `.errors.jsonl`, `.progress.log` and `.summary.json`. For example, `run.001` and `run.002` both select `run`. Keep reports separate from input data and mappings. Existing outputs are refused after validation. A stream write failure stops the run and prevents a new summary. If the final progress line fails, a summary may already exist. When the command reports incomplete output, check the target before retrying with a fresh report name. A partial error file may omit failed rows.
+- The command waits for the report writer and service provider to finish their cleanup attempts before it sends the final import progress event. The summary file describes the import and can exist before cleanup finishes. Cleanup can fail after writes succeed. On cancellation during import, the CLI reports available counts. When restoration reports a failure, the CLI warns that plugin steps may still be disabled, in a progress event before the final event when the import completes. When a file upload failed and a later step fails, the final error says so without file details. Check their state before retrying even if no warning appears. Check the reported counts and the target before retrying, even if the command exits with an error. In JSON mode the command lists report destinations in an initial progress event on stderr. These paths do not guarantee that files were written. Progress events are JSON objects. The CLI header and diagnostic logs can also appear on stderr as plain text.
 - `--continue-on-error` - Continue on individual record failures
 - `--output-format`, `-f` - Output format (Text or Json)
 - `--verbose`, `-v` - Verbose logging
@@ -340,6 +342,35 @@ Options:
 - `--environment`, `-env` - Override environment URL
 - `--output-format`, `-o` - Output format (Text or Json)
 
+##### Values in `data load` and `data update`
+
+Each value is converted by its column's type, read from the table's metadata, in the invariant culture; it is never guessed from its text. Anything that is not exact is refused before anything is written: `data load` checks the whole file first and writes no row if any problem is found, listing each by row and column (exit 3). A refusal names the row and the column header, not the cell's content; a refused control character is named by its code point and position.
+
+The files that `data load` loads and `data update --file` updates must be UTF-8, with or without a byte order mark (Excel's "CSV UTF-8"), comma-separated, with RFC 4180 quoting: a field in double quotes may hold commas, line breaks and doubled quotes. A file that is not valid UTF-8 is refused: one saved as Excel's "CSV (Comma delimited)" (Windows-1252), a sequence cut off, and a UTF-16 or UTF-32 file. Nothing is trimmed. Every row must have the header's number of fields, and header names must not be empty or repeat (ignoring case). `data load --analyze` and `--generate-mapping` read only the header and a few sample values, with the earlier reader.
+
+| Column type | Write |
+|---|---|
+| Whole number, big integer | `-12`: an optional sign and digits |
+| Decimal, floating point, currency | `1234.5`: an optional sign, digits, a point and digits; no thousands separator, comma, exponent or currency symbol; at most 28 significant digits and no more decimal places than the column keeps |
+| Currency whose places come from the record's currency or the organization's pricing precision (many currency columns), or whose metadata does not say | whole amounts only (`10` or `10.00`; `10.50` is refused): those precisions are not read by these commands |
+| Text | the text exactly as given (`123` is text in a text column); no control characters other than tab and line breaks |
+| Yes/no | `true`/`false`, `yes`/`no`, `y`/`n`, `1`/`0` |
+| Choice, status, status reason | the option's integer value, or a label from the mapping file's `optionsetMap` |
+| Lookup to one table, unique identifier | the record's GUID (`8-4-4-4-12`, optionally in braces; not all zeros) |
+| Lookup to several tables (customer, owner) | refused, unless a `data load` mapping file names the table in `lookup.entity` |
+| Lookup matched by a key field (`data load` mapping, `matchBy: field`) | the key field's text, compared ignoring case (`p-1` finds `P-1`); the key field must be a text column of the lookup's table, and the text must match exactly one record, also counting records whose key differs only in case (a GUID-shaped cell is text here) |
+| Date and time (user local) | `2024-01-15T09:30:00Z` or `2024-01-15T09:30:00+01:00` |
+| Date only | `2024-01-15` |
+| Date and time (time-zone independent) | `2024-01-15T09:30:00Z`, stored as written |
+
+A mapping file's `dateFormat` replaces the date forms for its column, read in the invariant culture. It must name a four-digit year (`yyyy`), a month and a day (such as `dd/MM/yyyy`), so that no part is taken from the machine; a two-digit year (`yy`), a fraction of a second and a one-letter format are refused. For a user-local column it must include a time zone (`K` or `zzz`).
+
+A mapping file (`data load --mapping`, `data update --mapping`) is read strictly: its column names match the header ignoring case; two entries with the same name, or names equal ignoring case, are refused; property names are case-sensitive, and a name that is not one of the mapping's (such as `"Skip"`, `"Columns"` or a typo) or that is given twice is refused, as is a file without `columns` or of another major `version` (names that start with `_` are annotations and are allowed). `defaults` is not applied, so a file that gives any is refused: add the values to the CSV file as a column. A `dateFormat` on a column that is not a date and time, or an `optionsetMap` on a column that is not a choice, is refused. In `data update --mapping`, `skip` leaves a column out, `dateFormat` and `optionsetMap` work as in `data load`, and an entry that names no column of the file is refused. A `lookup` there takes the record's GUID only: `matchBy` other than `guid`, or an `entity` that is not the lookup's only table, is refused.
+
+In `data load`, a column that takes no value when a record is created and none when it is updated (such as `createdon`) is refused. A column that takes a value in only one of the two (such as `statecode` in many tables) is also refused, because a load may do either: skip it in the mapping file. The primary id column (for example `accountid`) is the record's id: the load updates the record with that id, or creates it with that id. It must not be empty or repeat, and it cannot be combined with `--key`. A key column that the mapping skips is not used: the load is refused unless another column gives that key. Auto-mapping refuses a header whose name matches two columns, by the table's prefix or once case, spaces, underscores and hyphens are ignored. An empty cell is not sent, except in an alternate key column (`--key`), where it refuses the whole load.
+
+`data update --set` takes `field=value` pairs separated by commas. Write a value unquoted when it holds no comma and no double quote; otherwise wrap the whole value in double quotes and double each quote in it: `--set 'name="Smith, ""Jr""",rate=1.5'`. Unquoted `null` clears a column, and a column named twice is refused. In `data update --file`, the id column is the table's primary id column from metadata (for example `accountid`) unless `--id-column` names another, and an empty cell clears its column (sends null). `data update --id` takes a GUID written 8-4-4-4-12, optionally in braces, not all zeros (the same rule as `data delete`). A column that cannot be updated is refused.
+
 #### Update
 
 Update records in a Dataverse entity. Unlike load (upsert), update fails if the record doesn't exist.
@@ -358,13 +389,13 @@ ppds data update --entity account --id 00000000-0000-0000-0000-000000000001 --se
 ppds data update --entity account --file updates.csv --id-column accountid
 
 # Query-based update
-ppds data update --entity account --filter "statecode eq 0" --set "description=Active account"
+ppds data update --entity account --filter "statecode = 0" --set "description=Active account"
 
 # Dry-run (preview without updating)
-ppds data update --entity account --filter "statecode eq 0" --set "description=Updated" --dry-run
+ppds data update --entity account --filter "statecode = 0" --set "description=Updated" --dry-run
 
 # Non-interactive (for CI/CD)
-ppds data update --entity account --filter "statecode eq 0" --set "description=Updated" --force
+ppds data update --entity account --filter "statecode = 0" --set "description=Updated" --force
 ```
 
 Options:
@@ -372,7 +403,7 @@ Options:
 - `--id` - Single record GUID to update
 - `--key`, `-k` - Alternate key for lookup (field=value, comma-separated for composite)
 - `--file` - Path to CSV file containing IDs and values to update
-- `--id-column` - Column name for ID in CSV file (default: entity primary key)
+- `--id-column` - Column name for ID in CSV file (default: the table's primary id column from metadata)
 - `--filter` - SQL-like filter expression to match records
 - `--set`, `-s` - Field values to set (field=value, comma-separated)
 - `--mapping`, `-m` - Path to column mapping JSON file (for --file mode)
@@ -780,6 +811,8 @@ Manage security roles.
 | `ppds roles show <role>` | Show role details and assigned users |
 | `ppds roles assign <role> --user <user>` | Assign a role to a user |
 | `ppds roles remove <role> --user <user>` | Remove a role from a user |
+
+A role is given by id or by exact name. `assign` looks a name up among the roles of the user's business unit when the environment assigns a user only roles of their own business unit (record ownership across business units off, the default), refusing it when another business unit holds a different role of that name, and among the roles of every business unit when it is on; `remove` looks among the roles the user holds, and `show` among root roles. `--business-unit <name or id>` narrows a name to one business unit instead (a business unit name must itself match exactly one business unit; names are unique only under one parent, so use the id otherwise). A name that matches more than one role is refused, listing the matches, and nothing is changed: name the role by id, or add `--business-unit`.
 
 ### `ppds plugin-traces`
 

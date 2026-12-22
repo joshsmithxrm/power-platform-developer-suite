@@ -259,7 +259,15 @@ public partial class RpcMethodHandler
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
             var service = sp.GetRequiredService<ICustomApiService>();
-            await service.UnregisterAsync(apiId, force, cancellationToken: ct);
+            try
+            {
+                await service.UnregisterAsync(apiId, force, cancellationToken: ct);
+            }
+            catch (PpdsException ex)
+            {
+                // A refusal (CustomApi.HasDependents) keeps its code instead of becoming an internal error.
+                throw MapPpdsToRpcException(ex);
+            }
 
             return new CustomApisUnregisterResponse { Success = true };
         }, cancellationToken);
@@ -393,7 +401,17 @@ public partial class RpcMethodHandler
             var api = await customApiService.GetAsync(nameOrId, ct)
                 ?? throw new RpcException(ErrorCodes.CustomApi.NotFound, $"Custom API '{nameOrId}' not found.");
 
-            await customApiService.SetPluginTypeAsync(api.Id, pluginTypeName, assemblyName, ct);
+            try
+            {
+                await customApiService.SetPluginTypeAsync(api.Id, pluginTypeName, assemblyName, ct);
+            }
+            catch (PpdsException ex) when (ex.ErrorCode == ErrorCodes.Validation.InvalidValue)
+            {
+                // GH #2018: a plugin type name matching more than one type is refused before the
+                // update. Pass the refusal on with its code and candidate ids, not the redacted
+                // internal error, so the caller can retry with an id or an assembly.
+                throw MapPpdsToRpcException(ex);
+            }
 
             return new CustomApisSetPluginResponse { Success = true };
         }, cancellationToken);

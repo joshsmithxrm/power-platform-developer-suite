@@ -1,9 +1,22 @@
 import * as vscode from 'vscode';
 
 import type { DaemonClient } from '../daemonClient.js';
+import type { ProfileInfo } from '../types.js';
 import { showErrorWithReport } from '../utils/errorNotify.js';
+import { profileSelector } from '../utils/profileSelector.js';
 
 import { type ContextPickerResult, showContextPicker } from './environmentPicker.js';
+
+function organizationUrlKey(value: string | undefined): string | undefined {
+    if (!value) return undefined;
+    try {
+        const url = new URL(value);
+        if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password || url.search || url.hash) return undefined;
+        return url.origin + url.pathname.replace(/\/+$/, '');
+    } catch {
+        return undefined;
+    }
+}
 
 /**
  * Base class for webview panels with safe messaging, lifecycle management,
@@ -36,6 +49,23 @@ export abstract class WebviewPanelBase<
     protected environmentColor: string | null = null;
     protected environmentId: string | null = null;
     protected profileName: string | undefined;
+    /** True when the panel was opened for a given profile (a tree node's), which initialization keeps. */
+    private _profileSource: 'active' | 'preset' | 'picked' = 'active';
+
+    /**
+     * Opens the panel for `profileName` (as the daemon resolves it, see `profileSelector`) instead
+     * of the active profile. Call from the constructor; `initializePanel` keeps it (#1727).
+     */
+    protected presetProfile(profileName: string | undefined): void {
+        if (!profileName) return;
+        this.profileName = profileName;
+        this._profileSource = 'preset';
+    }
+
+    /** True when the panel was opened for a given profile rather than the active one. */
+    protected get isProfilePreset(): boolean {
+        return this._profileSource !== 'active';
+    }
 
     /** Human-readable panel label for the title bar (e.g., "Import Jobs"). */
     protected abstract readonly panelLabel: string;
@@ -158,18 +188,20 @@ export abstract class WebviewPanelBase<
 
     /**
      * Resolve the environment ID (GUID) from the current environment URL.
-     * Used for Maker Portal deep links. Maps via `daemon.envList()`.
+     * Used for Maker Portal deep links and web resource documents. Maps via `daemon.envList()`.
+     * Returns null rather than guess when two listed environments share the URL with different ids.
      */
     protected async resolveEnvironmentId(daemon: DaemonClient): Promise<string | null> {
         if (!this.environmentUrl) return null;
         try {
-            const normalise = (u: string): string => u.replace(/\/+$/, '').toLowerCase();
-            const targetUrl = normalise(this.environmentUrl);
+            const targetUrl = organizationUrlKey(this.environmentUrl);
+            if (!targetUrl) return null;
             const envResult = await daemon.envList(undefined, undefined, this.profileName);
-            const match = envResult.environments.find(
-                e => normalise(e.apiUrl) === targetUrl || (e.url && normalise(e.url) === targetUrl)
-            );
-            return match?.environmentId ?? null;
+            const ids = new Set(envResult.environments
+                .filter(e => organizationUrlKey(e.apiUrl) === targetUrl || organizationUrlKey(e.url ?? undefined) === targetUrl)
+                .map(e => e.environmentId)
+                .filter((id): id is string => !!id));
+            return ids.size === 1 ? [...ids][0] : null;
         } catch {
             return null;
         }
@@ -195,29 +227,22 @@ export abstract class WebviewPanelBase<
      * Called from subclass `handleMessage` when receiving the 'ready' message.
      */
     protected async initializePanel(daemon: DaemonClient, panelId: number, multipleInstances: boolean): Promise<void> {
+        const current = this.beginRequest('initialize');
         try {
-            const list = await daemon.authList();
-            const active = list.profiles.find(p => p.isActive);
-            this.profileName = active?.name ?? (active ? `Profile ${active.index}` : list.activeProfile ?? undefined);
-            const env = active?.environment ?? null;
-            if (!this.environmentUrl && env?.url) {
-                this.environmentUrl = env.url;
-                this.environmentDisplayName = env.displayName || env.url;
-            }
-            this.environmentType = null;
-            if (env?.environmentId) {
-                this.environmentId = env.environmentId;
-            } else {
-                this.environmentId = await this.resolveEnvironmentId(daemon);
+            if (this._profileSource !== 'picked') {
+                await this.resolveOwnTarget(daemon, current);
+                if (!current()) return;
             }
             if (this.environmentUrl) {
                 try {
                     const config = await daemon.envConfigGet(this.environmentUrl);
+                    if (!current()) return;
                     this.environmentColor = config.resolvedColor ?? null;
                     if (!this.environmentType) {
                         this.environmentType = config.resolvedType ?? null;
                     }
                 } catch (err) {
+                    if (!current()) return;
                     // eslint-disable-next-line no-console -- non-critical: color accent unavailable
                     console.warn(`[PPDS] Failed to fetch environment config: ${err instanceof Error ? err.message : String(err)}`);
                     this.environmentColor = null;
@@ -233,6 +258,7 @@ export abstract class WebviewPanelBase<
             } as unknown as TOutgoing);
             await this.onInitialized();
         } catch (error) {
+            if (!current()) return;
             const msg = error instanceof Error ? error.message : String(error);
             this.postMessage({ command: 'error', message: `Failed to initialize: ${msg}` } as unknown as TOutgoing);
         }
@@ -253,6 +279,38 @@ export abstract class WebviewPanelBase<
     }
 
     /**
+     * Resolves the panel's own profile (the one it was opened for, #1727, otherwise the active one),
+     * its environment when none was given, and the environment id for its own URL (#1826).
+     */
+    private async resolveOwnTarget(daemon: DaemonClient, current: () => boolean): Promise<void> {
+        const list = await daemon.authList();
+        if (!current()) return;
+        let own: ProfileInfo | undefined;
+        if (this.isProfilePreset) {
+            own = list.profiles.find(p => profileSelector(p) === this.profileName);
+        } else {
+            own = list.profiles.find(p => p.isActive);
+            this.profileName = own ? profileSelector(own) : list.activeProfile ?? undefined;
+        }
+        const env = own?.environment ?? null;
+        if (!this.environmentUrl && env?.url) {
+            this.environmentUrl = env.url;
+            this.environmentDisplayName = env.displayName || env.url;
+        }
+        this.environmentType = null;
+        // The profile's saved environment id is used only when it is this panel's environment;
+        // otherwise the id is looked up by the panel's own URL.
+        const targetUrl = organizationUrlKey(this.environmentUrl);
+        if (env?.environmentId && targetUrl && organizationUrlKey(env.url) === targetUrl) {
+            this.environmentId = env.environmentId;
+        } else {
+            const id = await this.resolveEnvironmentId(daemon);
+            if (!current()) return;
+            this.environmentId = id;
+        }
+    }
+
+    /**
      * Standard environment picker flow: pick → update state → config → title → data reload.
      * Called from subclass `handleMessage` when receiving 'requestEnvironmentList'.
      */
@@ -266,6 +324,7 @@ export abstract class WebviewPanelBase<
         // panel's state, title or toolbar, which belong to the later pick (#2076).
         const pickCurrent = this.captureEnvironment();
         this.profileName = result.profileName;
+        this._profileSource = 'picked';
         this.environmentUrl = result.url;
         this.environmentDisplayName = result.displayName;
         this.environmentType = result.type;

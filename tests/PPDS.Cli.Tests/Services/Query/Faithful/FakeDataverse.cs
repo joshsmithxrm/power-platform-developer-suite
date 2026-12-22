@@ -84,8 +84,10 @@ internal sealed class FakeDataverse
             .Returns((string f, int? p, string? c, bool i, CancellationToken t) => real.ExecuteFetchXmlAsync(f, p, c, i, t));
         mock.Setup(x => x.ExecuteFetchXmlAsync(It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<QueryExecutionOptions?>(), It.IsAny<CancellationToken>()))
             .Returns((string f, int? p, string? c, bool i, QueryExecutionOptions? o, CancellationToken t) => real.ExecuteFetchXmlAsync(f, p, c, i, o, t));
-        mock.Setup(x => x.ExecuteFetchXmlAllPagesAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
-            .Returns((string f, int m, CancellationToken t) => real.ExecuteFetchXmlAllPagesAsync(f, m, t));
+        mock.Setup(x => x.ExecuteFetchXmlAllPagesAsync(It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()))
+            .Returns((string f, int? m, CancellationToken t) => real.ExecuteFetchXmlAllPagesAsync(f, m, t));
+        mock.Setup(x => x.ExecuteFetchXmlAllPagesAsync(It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<QueryExecutionOptions?>(), It.IsAny<CancellationToken>()))
+            .Returns((string f, int? m, QueryExecutionOptions? o, CancellationToken t) => real.ExecuteFetchXmlAllPagesAsync(f, m, o, t));
         mock.Setup(x => x.GetTotalRecordCountAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns((string e, CancellationToken t) => real.GetTotalRecordCountAsync(e, t));
         mock.Setup(x => x.GetMinMaxCreatedOnAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -151,8 +153,12 @@ internal sealed class FakeDataverse
             QueryExecutionOptions? executionOptions, CancellationToken cancellationToken = default)
             => inner.ExecuteFetchXmlAsync(R(fetchXml), pageNumber, pagingCookie, includeCount, executionOptions, cancellationToken);
 
-        public Task<QueryResult> ExecuteFetchXmlAllPagesAsync(string fetchXml, int maxRecords = 5000, CancellationToken cancellationToken = default)
+        public Task<QueryResult> ExecuteFetchXmlAllPagesAsync(string fetchXml, int? maxRecords = null, CancellationToken cancellationToken = default)
             => inner.ExecuteFetchXmlAllPagesAsync(R(fetchXml), maxRecords, cancellationToken);
+
+        public Task<QueryResult> ExecuteFetchXmlAllPagesAsync(string fetchXml, int? maxRecords,
+            QueryExecutionOptions? executionOptions, CancellationToken cancellationToken = default)
+            => inner.ExecuteFetchXmlAllPagesAsync(R(fetchXml), maxRecords, executionOptions, cancellationToken);
 
         public Task<long?> GetTotalRecordCountAsync(string entityLogicalName, CancellationToken cancellationToken = default)
             => inner.GetTotalRecordCountAsync(entityLogicalName, cancellationToken);

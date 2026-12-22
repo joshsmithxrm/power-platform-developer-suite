@@ -499,21 +499,11 @@ if (provider.HomeAccountId != null && profile.HomeAccountId != provider.HomeAcco
 
 **Context:** Credential provider creation and Dataverse connection can hang on network issues, blocking callers indefinitely.
 
-**Decision:** 20-second timeout for credential provider, 60-second timeout for ServiceClient creation.
+Provider creation has a 20-second limit. The connection has a 60-second limit outside interactive sign-in. The prompt has its own five-minute deadline. Once a connection has prompted, failure ends that request. A separate request may prompt again.
 
-**Implementation ([`ProfileConnectionSource.cs:112-145`](../src/PPDS.Auth/Pooling/ProfileConnectionSource.cs#L112-L145)):**
-```csharp
-using var providerCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-providerCts.CancelAfter(TimeSpan.FromSeconds(20));
+Concurrent processes use a bounded lock while verifying cache persistence. If the lock is unavailable, verification still runs. Short, varying retry delays cover collisions with other clients. A saved cache that cannot be opened or decrypted raises `Auth.TokenCacheUnavailable`. With no saved cache, persistence failure permits an in-memory sign-in. Explicit profile creation may also proceed.
 
-using var clientCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-clientCts.CancelAfter(TimeSpan.FromSeconds(60));
-```
-
-**Consequences:**
-- Positive: Predictable failure behavior
-- Positive: Clear error messages on timeout
-- Negative: May fail on slow networks (rare)
+Set `PPDS_NO_INTERACTIVE_SIGN_IN` to block browser, device code and SDK OAuth prompts in the process and its children. Unset, empty, `0` and case-insensitive `false` allow prompts unless the host sets `PPDS.BlockInteractiveSignIn`. A refusal reports `Auth.InteractiveSignInBlocked`.
 
 ### Why BAP API Alongside Global Discovery?
 

@@ -33,6 +33,9 @@ public sealed class AssemblyExtractor : IDisposable
     private static readonly ImmutableArray<byte> PpdsPluginsPublicKeyToken =
         [0x0b, 0x08, 0x09, 0xfa, 0xff, 0x13, 0x57, 0x78];
 
+    private static readonly ImmutableArray<byte> LegacyPpdsPluginsPublicKeyToken =
+        [0x87, 0xa4, 0xb0, 0xda, 0xc5, 0x93, 0x74, 0xc6];
+
     /// <summary>
     /// Logical name of the embedded resource holding the zipped .NET Framework 4.6.2
     /// reference assemblies. Must stay in sync with the <c>EmbedNet462ReferenceAssemblies</c>
@@ -474,8 +477,8 @@ public sealed class AssemblyExtractor : IDisposable
     {
         var assembly = _metadataLoadContext.LoadFromAssemblyPath(_assemblyPath);
         var assemblyName = assembly.GetName();
-        var runtimePluginTypeNames = ReadRuntimePluginTypeNames(_assemblyPath, _resolverPaths);
         var trustedRegistrationAttributes = ReadTrustedRegistrationAttributes(_assemblyPath);
+        var runtimePluginTypeNames = ReadRuntimePluginTypeNames(_assemblyPath, _resolverPaths);
 
         var invalidAnnotatedTypeName = trustedRegistrationAttributes
             .Select(attribute => attribute.TypeName)
@@ -645,7 +648,10 @@ public sealed class AssemblyExtractor : IDisposable
                     }
                 }
 
-                if (!definition.BaseType.IsNil)
+                // No class in the official SDK implements IPlugin, so an early-bound class that
+                // derives from Entity needs no lookup. The SDK is normally not in the package.
+                if (!definition.BaseType.IsNil
+                    && !IsDataverseSdkTypeReference(type.Assembly.Reader, definition.BaseType))
                 {
                     try
                     {
@@ -796,7 +802,20 @@ public sealed class AssemblyExtractor : IDisposable
     {
         var reference = reader.GetAssemblyReference(handle);
         return reader.StringComparer.Equals(reference.Name, "mscorlib")
-            && reference.Version == NetFrameworkCoreAssemblyVersion
+            && IsNetFrameworkAssemblyReference(reader, handle);
+    }
+
+    /// <summary>
+    /// Returns whether a reference is to a library signed with the .NET Framework's own key
+    /// (<c>mscorlib</c>, <c>System</c>, <c>System.Core</c> and the like). None of them can depend on
+    /// <c>IPlugin</c>. The key is the test, not the name: a custom <c>System.*</c> library does not qualify.
+    /// </summary>
+    internal static bool IsNetFrameworkAssemblyReference(
+        MetadataReader reader,
+        AssemblyReferenceHandle handle)
+    {
+        var reference = reader.GetAssemblyReference(handle);
+        return reference.Version == NetFrameworkCoreAssemblyVersion
             && string.IsNullOrEmpty(reader.GetString(reference.Culture))
             && (reference.Flags & AssemblyFlags.PublicKey) == 0
             && reader.GetBlobBytes(reference.PublicKeyOrToken)
@@ -819,11 +838,22 @@ public sealed class AssemblyExtractor : IDisposable
         MetadataReader reader,
         EntityHandle handle)
     {
-        if (handle.Kind != HandleKind.TypeReference
-            || GetTypeReferenceFullName(reader, (TypeReferenceHandle)handle) != DataversePluginInterfaceName)
-        {
+        return IsDataverseSdkTypeReference(reader, handle)
+            && GetTypeReferenceFullName(reader, (TypeReferenceHandle)handle) == DataversePluginInterfaceName;
+    }
+
+    /// <summary>
+    /// Returns whether a handle refers directly to a type in the official strong-named
+    /// <c>Microsoft.Xrm.Sdk</c> assembly. Used on a base type, this proves that the base is not a
+    /// plug-in: no class in the SDK implements <c>IPlugin</c>. It proves nothing for an interface,
+    /// because an SDK interface can extend <c>IPlugin</c>.
+    /// </summary>
+    internal static bool IsDataverseSdkTypeReference(
+        MetadataReader reader,
+        EntityHandle handle)
+    {
+        if (handle.Kind != HandleKind.TypeReference)
             return false;
-        }
 
         var reference = reader.GetTypeReference((TypeReferenceHandle)handle);
         if (reference.ResolutionScope.Kind != HandleKind.AssemblyReference)
@@ -854,16 +884,7 @@ public sealed class AssemblyExtractor : IDisposable
         MetadataReader reader,
         CustomAttributeHandle handle)
     {
-        var attribute = reader.GetCustomAttribute(handle);
-        EntityHandle attributeType = attribute.Constructor.Kind switch
-        {
-            HandleKind.MemberReference => reader.GetMemberReference(
-                (MemberReferenceHandle)attribute.Constructor).Parent,
-            HandleKind.MethodDefinition => reader.GetMethodDefinition(
-                (MethodDefinitionHandle)attribute.Constructor).GetDeclaringType(),
-            _ => default
-        };
-
+        var attributeType = GetAttributeType(reader, handle);
         if (attributeType.Kind != HandleKind.TypeReference)
             return false;
 
@@ -874,15 +895,15 @@ public sealed class AssemblyExtractor : IDisposable
             return false;
         }
 
-        return HasOfficialPpdsPluginsIdentity(reader, typeReferenceHandle);
+        return GetPpdsPluginsToken(reader, typeReferenceHandle).SequenceEqual(PpdsPluginsPublicKeyToken.AsSpan());
     }
 
-    private static bool IsOfficialPpdsAttribute(
+    private static EntityHandle GetAttributeType(
         MetadataReader reader,
         CustomAttributeHandle handle)
     {
         var attribute = reader.GetCustomAttribute(handle);
-        EntityHandle attributeType = attribute.Constructor.Kind switch
+        return attribute.Constructor.Kind switch
         {
             HandleKind.MemberReference => reader.GetMemberReference(
                 (MemberReferenceHandle)attribute.Constructor).Parent,
@@ -890,19 +911,16 @@ public sealed class AssemblyExtractor : IDisposable
                 (MethodDefinitionHandle)attribute.Constructor).GetDeclaringType(),
             _ => default
         };
-
-        return attributeType.Kind == HandleKind.TypeReference
-            && HasOfficialPpdsPluginsIdentity(reader, (TypeReferenceHandle)attributeType);
     }
 
-    private static bool HasOfficialPpdsPluginsIdentity(
+    private static ReadOnlySpan<byte> GetPpdsPluginsToken(
         MetadataReader reader,
         TypeReferenceHandle typeReferenceHandle)
     {
         var typeReference = reader.GetTypeReference(typeReferenceHandle);
 
         if (typeReference.ResolutionScope.Kind != HandleKind.AssemblyReference)
-            return false;
+            return [];
 
         var assemblyReference = reader.GetAssemblyReference(
             (AssemblyReferenceHandle)typeReference.ResolutionScope);
@@ -910,11 +928,10 @@ public sealed class AssemblyExtractor : IDisposable
             || (assemblyReference.Flags & AssemblyFlags.PublicKey) != 0
             || !string.IsNullOrEmpty(reader.GetString(assemblyReference.Culture)))
         {
-            return false;
+            return [];
         }
 
-        var publicKeyToken = reader.GetBlobBytes(assemblyReference.PublicKeyOrToken);
-        return publicKeyToken.AsSpan().SequenceEqual(PpdsPluginsPublicKeyToken.AsSpan());
+        return reader.GetBlobBytes(assemblyReference.PublicKeyOrToken);
     }
 
     /// <summary>
@@ -981,13 +998,25 @@ public sealed class AssemblyExtractor : IDisposable
             var definition = reader.GetTypeDefinition(typeHandle);
             foreach (var attributeHandle in definition.GetCustomAttributes())
             {
-                var attributeName = GetPpdsAttributeName(reader, attributeHandle);
+                var attributeType = GetAttributeType(reader, attributeHandle);
+                var attributeName = GetPpdsAttributeName(reader, attributeType);
                 if (attributeName == null)
                     continue;
 
+                var token = attributeType.Kind == HandleKind.TypeReference
+                    ? GetPpdsPluginsToken(reader, (TypeReferenceHandle)attributeType)
+                    : default;
+                if (token.SequenceEqual(LegacyPpdsPluginsPublicKeyToken.AsSpan()))
+                {
+                    var assemblyName = reader.GetString(reader.GetAssemblyDefinition().Name);
+                    throw new PpdsException(ErrorCodes.Validation.InvalidValue,
+                        $"Assembly '{assemblyName}' uses a legacy PPDS registration attribute on '{typeName}'. " +
+                        "Rebuild with PPDS.Plugins 3.0.0 or later.");
+                }
+
                 var key = new RegistrationAttributeKey(typeName, attributeName);
                 trust.TryGetValue(key, out var state);
-                if (IsOfficialPpdsAttribute(reader, attributeHandle))
+                if (token.SequenceEqual(PpdsPluginsPublicKeyToken.AsSpan()))
                     state = state with { HasOfficial = true };
                 else
                     state = state with { HasUntrusted = true };
@@ -1003,17 +1032,8 @@ public sealed class AssemblyExtractor : IDisposable
 
     private static string? GetPpdsAttributeName(
         MetadataReader reader,
-        CustomAttributeHandle handle)
+        EntityHandle attributeType)
     {
-        var attribute = reader.GetCustomAttribute(handle);
-        EntityHandle attributeType = attribute.Constructor.Kind switch
-        {
-            HandleKind.MemberReference => reader.GetMemberReference(
-                (MemberReferenceHandle)attribute.Constructor).Parent,
-            HandleKind.MethodDefinition => reader.GetMethodDefinition(
-                (MethodDefinitionHandle)attribute.Constructor).GetDeclaringType(),
-            _ => default
-        };
         var typeName = attributeType.Kind switch
         {
             HandleKind.TypeReference => GetTypeReferenceFullName(
@@ -1277,7 +1297,8 @@ public sealed class AssemblyExtractor : IDisposable
             return new UnresolvedMetadataTypeException(
                 $"Could not determine whether exported type '{exportedTypeName}' implements " +
                 $"Microsoft.Xrm.Sdk.IPlugin because referenced type '{referencedType}' could not be resolved. " +
-                "Place the dependency beside the plugin assembly or pass its directory with --reference-dir.");
+                "Pass the folder that holds the dependency with --reference-dir, usually the project's build output " +
+                "folder, for example --reference-dir bin/Release/net462.");
         }
 
         private bool TryResolveTypeReference(

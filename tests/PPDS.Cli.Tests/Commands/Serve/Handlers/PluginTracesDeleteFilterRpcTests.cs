@@ -407,7 +407,7 @@ public sealed partial class PluginTracesDeleteFilterRpcTests
                 .AddSingleton<IPluginTraceService>(Table.CreateService(new TestClock(PluginTraceDeleteFilterGuardTests.Now)))
                 .BuildServiceProvider();
             var daemon = new Mock<IDaemonConnectionPoolManager>(MockBehavior.Strict);
-            daemon.Setup(p => p.GetOrCreateServiceProviderAsync(It.IsAny<IReadOnlyList<string>>(), Url,
+            daemon.Setup(p => p.GetOrCreateCurrentServiceProviderAsync(It.Is<AuthProfile>(profile => profile.Name == "offline"), Url,
                     It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() =>
                 {

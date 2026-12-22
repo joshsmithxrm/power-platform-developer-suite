@@ -1,3 +1,4 @@
+using Microsoft.Xrm.Sdk.Messages;
 using System;
 using System.Collections.Generic;
 using System.ServiceModel;
@@ -10,6 +11,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
+using PPDS.Cli.Services.Metadata.Authoring;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Progress;
 using PPDS.Cli.Services.Forms;
@@ -23,6 +25,152 @@ namespace PPDS.Cli.Tests.Services.Forms;
 
 public class FormServiceTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RenameThenFindAndGetUseTheBaseLanguage(bool hasFrench)
+    {
+        var doc = XDocument.Parse(SimpleTabFormXml);
+        foreach (var labels in doc.Descendants("labels"))
+        {
+            labels.Element("label")!.SetAttributeValue("description", "English");
+            if (hasFrench)
+                labels.Add(new XElement("label", new XAttribute("description", "Ancien"), new XAttribute("languagecode", 1036)));
+        }
+        var (pool, client) = CreateMocks();
+        var state = BuildFormEntity(doc.ToString());
+        SetupFormFetch(client, state);
+        client.Setup(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<OrganizationRequest, CancellationToken>((request, _) => state["formxml"] = ((UpdateRequest)request).Target["formxml"])
+            .ReturnsAsync(new UpdateResponse());
+        var service = CreateService(pool.Object);
+        var originalLabel = hasFrench ? "Ancien" : "English";
+        Assert.Equal(TestTabId, (await service.FindTabAsync(new("account", "Test Form", originalLabel)))?.TabId);
+        await service.UpdateTabAsync(new("account", "Test Form", originalLabel, NewLabel: "Nouveau"));
+        await service.UpdateSectionAsync(new("account", "Test Form", originalLabel, NewLabel: "Nouvelle"));
+
+        Assert.Null(await service.FindTabAsync(new("account", "Test Form", "English")));
+        Assert.Null(await service.FindSectionAsync(new("account", "Test Form", "English")));
+        Assert.Equal("Nouveau", (await service.FindTabAsync(new("account", "Test Form", "Nouveau")))?.TabLabel);
+        var section = await service.FindSectionAsync(new("account", "Test Form", "Nouvelle"));
+        Assert.Equal("Nouvelle", section?.SectionLabel);
+        Assert.Equal("Nouveau", section?.TabLabel);
+        var detail = await service.GetAsync("account", "Test Form", unpublished: true);
+        var tab = Assert.Single(detail!.Tabs);
+        Assert.Equal("Nouveau", tab.Label);
+        Assert.Equal("Nouvelle", Assert.Single(tab.Sections).Label);
+    }
+
+    [Fact]
+    public async Task SetXml_VersionReadFaultKeepsFormCommandError()
+    {
+        var (pool, client) = CreateMocks();
+        SetupFormFetch(client, BuildFormEntity(TimelineFormFixture.Xml));
+        var fault = new FaultException<OrganizationServiceFault>(new OrganizationServiceFault());
+        client.Setup(c => c.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "systemform"
+                && q.ColumnSet.Columns.Single() == "versionnumber" && Equals(q.Criteria.Conditions.Single().Values.Single(), TestFormId)),
+            It.IsAny<CancellationToken>())).ThrowsAsync(fault);
+
+        var error = await Assert.ThrowsAsync<PpdsException>(() => CreateService(pool.Object).SetFormXmlAsync(
+            new("account", "Test Form", TimelineFormFixture.Xml)));
+
+        Assert.Equal(FormErrorCodes.InvalidFormXml, error.ErrorCode);
+        Assert.Same(fault, error.InnerException);
+        client.Verify(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task FailedBaseLanguageReadStopsRenameBeforeWrite()
+    {
+        var (pool, client) = CreateMocks();
+        SetupFormFetch(client, BuildFormEntity(TimelineFormFixture.Xml));
+        var language = new Mock<IOrganizationBaseLanguageProvider>();
+        language.Setup(p => p.GetBaseLanguageAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new PpdsException("Metadata.ReadFailed", "Base language unavailable."));
+        var service = CreateService(pool.Object, baseLanguage: language.Object);
+
+        var error = await Assert.ThrowsAsync<PpdsException>(() => service.UpdateTabAsync(
+            new("account", "Test Form", "My Tab", NewLabel: "Renamed", Publish: true, SolutionUniqueName: "solution")));
+        Assert.Equal("Metadata.ReadFailed", error.ErrorCode);
+        client.Verify(c => c.ExecuteAsync(It.Is<OrganizationRequest>(r => r is UpdateRequest || r is AddSolutionComponentRequest || r is PublishXmlRequest),
+            It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(true, "444")]
+    [InlineData(false, "418")]
+    public async Task NamedFormEditsTheDraftReadAfterTheVersionCheck(bool publishedExists, string expectedVersion)
+    {
+        var (pool, client) = CreateMocks();
+        var reads = new List<string>();
+        client.Setup(c => c.ExecuteAsync(It.IsAny<RetrieveUnpublishedMultipleRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((OrganizationRequest request, CancellationToken _) =>
+            {
+                var query = (QueryExpression)((RetrieveUnpublishedMultipleRequest)request).Query;
+                bool byId = query.Criteria.Conditions.Any(c => c.AttributeName == "formid" && Equals(c.Values.Single(), TestFormId));
+                bool versionOnly = query.ColumnSet.Columns.SequenceEqual(["versionnumber"]);
+                if (versionOnly) Assert.True(byId);
+                reads.Add(versionOnly ? "draft version" : byId ? "draft by ID" : "resolve name");
+                var draft = BuildFormEntity(byId ? TimelineFormFixture.Xml : "<form />");
+                return new RetrieveUnpublishedMultipleResponse { Results = { ["EntityCollection"] = new EntityCollection([draft]) } };
+            });
+        client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                reads.Add("normal version");
+                return publishedExists ? new EntityCollection([new Entity("systemform", TestFormId) { RowVersion = "444" }]) : new EntityCollection();
+            });
+
+        await CreateService(pool.Object).UpdateTabAsync(new("account", "Test Form", "My Tab", Visible: false));
+
+        Assert.Equal(new[] { "resolve name", "normal version", "draft by ID", "normal version", "draft version" }, reads);
+        client.Verify(c => c.ExecuteAsync(It.Is<UpdateRequest>(r => r.Target.Id == TestFormId && r.Target.RowVersion == expectedVersion
+            && r.ConcurrencyBehavior == ConcurrencyBehavior.IfRowVersionMatches), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task PublishBetweenVersionReadsStopsSetXml()
+    {
+        var (pool, client) = CreateMocks();
+        SetupFormFetch(client, BuildFormEntity(TimelineFormFixture.Xml));
+        client.SetupSequence(c => c.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection([new Entity("systemform", TestFormId) { RowVersion = "444" }]))
+            .ReturnsAsync(new EntityCollection([new Entity("systemform", TestFormId) { RowVersion = "446" }]));
+        var error = await Assert.ThrowsAsync<PpdsException>(() => CreateService(pool.Object).SetFormXmlAsync(
+            new("account", "Test Form", TimelineFormFixture.Xml, "solution", true)));
+        Assert.Equal(FormErrorCodes.StaleDraft, error.ErrorCode);
+        Assert.Contains("Nothing was written", error.Message);
+        client.Verify(c => c.ExecuteAsync(It.Is<OrganizationRequest>(r => r is UpdateRequest || r is PublishXmlRequest || r is AddSolutionComponentRequest),
+            It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ConditionalSaveRefusesStaleOrMissingVersion(bool setXml, bool missing)
+    {
+        var (pool, client) = CreateMocks();
+        SetupFormFetch(client, BuildFormEntity(TimelineFormFixture.Xml));
+        client.Setup(c => c.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "systemform"
+                && q.ColumnSet.Columns.Single() == "versionnumber"
+                && Equals(q.Criteria.Conditions.Single().Values.Single(), TestFormId)), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection([new Entity("systemform", TestFormId) { RowVersion = missing ? null : "444" }]));
+        client.Setup(c => c.ExecuteAsync(It.Is<UpdateRequest>(r => r.ConcurrencyBehavior == ConcurrencyBehavior.IfRowVersionMatches
+                && r.Target.RowVersion == "444" && r.Target.Id == TestFormId), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = -2147088254 }));
+        var service = CreateService(pool.Object);
+        var error = await Assert.ThrowsAsync<PpdsException>(() => setXml
+            ? service.SetFormXmlAsync(new("account", "Test Form", TimelineFormFixture.Xml, "solution", true))
+            : service.UpdateTabAsync(new("account", "Test Form", "My Tab", Visible: false, Publish: true, SolutionUniqueName: "solution")));
+        Assert.Equal(FormErrorCodes.StaleDraft, error.ErrorCode);
+        Assert.Contains("Nothing was written", error.Message);
+        client.Verify(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()), Times.Exactly(missing ? 0 : 1));
+        client.Verify(c => c.ExecuteAsync(It.Is<OrganizationRequest>(r => r is PublishXmlRequest || r is AddSolutionComponentRequest), It.IsAny<CancellationToken>()), Times.Never);
+        client.Verify(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     [Fact]
     [Trait("Category", "Unit")]
     [Trait("AC", "AC-36")]
@@ -30,15 +178,15 @@ public class FormServiceTests
     {
         var (poolMock, clientMock) = CreateMocks();
         SetupFormFetch(clientMock, BuildFormEntity(TimelineFormFixture.Xml));
-        clientMock.Setup(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
+        clientMock.Setup(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UpdateResponse());
         var service = CreateService(poolMock.Object);
 
         await service.SetFormXmlAsync(new SetFormXmlRequest("account", "Test Form", TimelineFormFixture.Xml));
 
-        clientMock.Verify(c => c.UpdateAsync(It.Is<Entity>(e =>
-            e.LogicalName == "systemform" && e.Id == TestFormId &&
-            (string)e["formxml"] == TimelineFormFixture.Xml), It.IsAny<CancellationToken>()), Times.Once);
+        clientMock.Verify(c => c.ExecuteAsync(It.Is<UpdateRequest>(r =>
+            r.Target.LogicalName == "systemform" && r.Target.Id == TestFormId &&
+            (string)r.Target["formxml"] == TimelineFormFixture.Xml), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -49,9 +197,9 @@ public class FormServiceTests
         var (poolMock, clientMock) = CreateMocks();
         SetupFormFetch(clientMock, BuildFormEntity(TimelineFormFixture.Xml));
         Entity? written = null;
-        clientMock.Setup(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
-            .Callback<Entity, CancellationToken>((e, _) => written = e)
-            .Returns(Task.CompletedTask);
+        clientMock.Setup(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<OrganizationRequest, CancellationToken>((request, _) => written = ((UpdateRequest)request).Target)
+            .ReturnsAsync(new UpdateResponse());
         var service = CreateService(poolMock.Object);
 
         await service.UpdateTabAsync(new UpdateTabRequest("account", "Test Form", "My Tab", Visible: false));
@@ -62,7 +210,7 @@ public class FormServiceTests
         var expected = XDocument.Parse(TimelineFormFixture.Xml);
         expected.Descendants("tab").Single().SetAttributeValue("visible", "0");
         XNode.DeepEquals(actual, expected).Should().BeTrue("only the requested tab visibility should change");
-        clientMock.Verify(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Once);
+        clientMock.Verify(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -78,6 +226,7 @@ public class FormServiceTests
         var act = () => service.SetFormXmlAsync(new SetFormXmlRequest("account", "Test Form", malformed));
 
         (await act.Should().ThrowAsync<PpdsException>()).Which.ErrorCode.Should().Be(FormErrorCodes.InvalidFormXml);
+        clientMock.Verify(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()), Times.Never);
         clientMock.Verify(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -104,6 +253,7 @@ public class FormServiceTests
         exception.ErrorCode.Should().Be(FormErrorCodes.InvalidFormXml);
         exception.InnerException.Should().BeOfType<System.Xml.XmlException>()
             .Which.Message.Should().Contain("MaxCharactersFromEntities");
+        clientMock.Verify(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()), Times.Never);
         clientMock.Verify(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -145,6 +295,8 @@ public class FormServiceTests
     {
         var clientMock = new Mock<IPooledClient>();
         clientMock.Setup(c => c.DisposeAsync()).Returns(ValueTask.CompletedTask);
+        clientMock.Setup(c => c.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.ColumnSet.Columns.Contains("versionnumber")), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection());
         clientMock.Setup(c => c.Dispose());
 
         var poolMock = new Mock<IDataverseConnectionPool>();
@@ -174,6 +326,7 @@ public class FormServiceTests
     private static Entity BuildFormEntity(string formXml, int formType = 2, bool isCustomizable = true)
         => new Entity("systemform")
         {
+            RowVersion = "418",
             ["formid"] = TestFormId,
             ["name"] = "Test Form",
             ["type"] = new OptionSetValue(formType),
@@ -183,7 +336,8 @@ public class FormServiceTests
             ["description"] = null
         };
 
-    private static FormService CreateService(IDataverseConnectionPool pool, IMetadataQueryService? metadata = null)
+    private static FormService CreateService(IDataverseConnectionPool pool, IMetadataQueryService? metadata = null,
+        IOrganizationBaseLanguageProvider? baseLanguage = null)
     {
         var metaMock = new Mock<IMetadataQueryService>();
         var confirmation = new Mock<IEnvironmentConfirmationService>();
@@ -193,7 +347,7 @@ public class FormServiceTests
             pool,
             metadata ?? metaMock.Object,
             new NullLogger<FormService>(),
-            confirmation.Object);
+            confirmation.Object, baseLanguage: baseLanguage ?? new FixedOrganizationBaseLanguage(1036));
     }
 
     // ── GetAsync read-default: published unless --unpublished (parity with views/web-resource) ──
@@ -355,8 +509,8 @@ public class FormServiceTests
         SetupFormFetch(clientMock, BuildFormEntity(SimpleTabFormXml));
 
         clientMock
-            .Setup(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
+            .Setup(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UpdateResponse());
 
         var reporterMock = new Mock<IProgressReporter>();
         var service = CreateService(poolMock.Object);
@@ -388,9 +542,9 @@ public class FormServiceTests
 
         Entity? updatedEntity = null;
         clientMock
-            .Setup(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
-            .Callback<Entity, CancellationToken>((e, _) => updatedEntity = e)
-            .Returns(Task.CompletedTask);
+            .Setup(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<OrganizationRequest, CancellationToken>((request, _) => updatedEntity = ((UpdateRequest)request).Target)
+            .ReturnsAsync(new UpdateResponse());
 
         var service = CreateService(poolMock.Object);
 
@@ -423,9 +577,9 @@ public class FormServiceTests
 
         Entity? updatedEntity = null;
         clientMock
-            .Setup(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
-            .Callback<Entity, CancellationToken>((e, _) => updatedEntity = e)
-            .Returns(Task.CompletedTask);
+            .Setup(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<OrganizationRequest, CancellationToken>((request, _) => updatedEntity = ((UpdateRequest)request).Target)
+            .ReturnsAsync(new UpdateResponse());
 
         var service = CreateService(poolMock.Object);
 
@@ -485,9 +639,9 @@ public class FormServiceTests
 
         Entity? updatedEntity = null;
         clientMock
-            .Setup(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
-            .Callback<Entity, CancellationToken>((e, _) => updatedEntity = e)
-            .Returns(Task.CompletedTask);
+            .Setup(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<OrganizationRequest, CancellationToken>((request, _) => updatedEntity = ((UpdateRequest)request).Target)
+            .ReturnsAsync(new UpdateResponse());
 
         var service = CreateService(poolMock.Object);
 
@@ -523,9 +677,9 @@ public class FormServiceTests
 
         Entity? updatedEntity = null;
         clientMock
-            .Setup(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
-            .Callback<Entity, CancellationToken>((e, _) => updatedEntity = e)
-            .Returns(Task.CompletedTask);
+            .Setup(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<OrganizationRequest, CancellationToken>((request, _) => updatedEntity = ((UpdateRequest)request).Target)
+            .ReturnsAsync(new UpdateResponse());
 
         var service = CreateService(poolMock.Object);
 
@@ -702,8 +856,8 @@ public class FormServiceTests
         var (poolMock, clientMock) = CreateMocks();
 
         clientMock
-            .Setup(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
+            .Setup(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UpdateResponse());
 
         clientMock
             .Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
@@ -743,8 +897,8 @@ public class FormServiceTests
         var (poolMock, clientMock) = CreateMocks();
 
         clientMock
-            .Setup(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
+            .Setup(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UpdateResponse());
 
         clientMock
             .Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
@@ -782,8 +936,8 @@ public class FormServiceTests
         SetupFormFetch(clientMock, BuildFormEntity(SimpleTabFormXml));
 
         clientMock
-            .Setup(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
+            .Setup(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UpdateResponse());
 
         var fault = new OrganizationServiceFault { ErrorCode = -2147159998 };
         clientMock

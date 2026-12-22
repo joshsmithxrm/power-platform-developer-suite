@@ -210,7 +210,16 @@ public partial class RpcMethodHandler
                     existingJson, DeploymentSettingsReadOptions);
             }
 
-            var result = await settingsService.SyncAsync(solutionId, existingSettings, ct);
+            DeploymentSettingsSyncResult result;
+            try
+            {
+                result = await settingsService.SyncAsync(solutionId, existingSettings, ct);
+            }
+            catch (PpdsException ex)
+            {
+                // A refusal says what to do about the file, so it is not redacted (#2295).
+                throw MapPpdsToRpcException(ex);
+            }
 
             // Write the synced file
             var json = System.Text.Json.JsonSerializer.Serialize(result.Settings, DeploymentSettingsWriteOptions);

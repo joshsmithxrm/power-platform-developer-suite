@@ -153,7 +153,7 @@ embedded set remains the fallback where the runtime directory has no loose assem
 - Re-deployment updates only package content because Dataverse package name and version are immutable after creation.
 - Missing or inconsistent `.nuspec` metadata fails with a structured validation error before a Dataverse write is attempted.
 - PPDS inspects every supported-framework assembly and requires exactly one unambiguous primary plug-in assembly. A plausible primary contains a concrete runtime `IPlugin` implementation or PPDS registration metadata; ambiguous packages fail locally and list the candidate assembly names.
-- A runtime `IPlugin` assembly with no PPDS registration attributes uses its manifest simple name and records its concrete runtime type names in `allTypeNames`; extraction does not invent steps or annotated type registrations. Detection follows resolvable base classes and derived interfaces across assembly boundaries, verifies the complete referenced assembly identity (including `Microsoft.Xrm.Sdk` version 9.0.0.0, neutral culture, and its official public-key token) rather than trusting simple names, and reports unresolved inheritance with `--reference-dir` guidance. All registration metadata (`PluginStep`, `PluginImage`, `CustomApi`, and `CustomApiParameter`) is trusted only from the official strong-named `PPDS.Plugins` assembly. Every runtime or annotated handler must also be a public, concrete, closed class with a public instance constructor having exactly one of the Dataverse-supported signatures: `()`, `(string)`, or `(string, string)`.
+- A runtime `IPlugin` assembly with no PPDS registration attributes uses its manifest simple name and records its concrete runtime type names in `allTypeNames`; extraction does not invent steps or annotated type registrations. Detection follows resolvable base classes and derived interfaces across assembly boundaries, verifies the complete referenced assembly identity (including `Microsoft.Xrm.Sdk` version 9.0.0.0, neutral culture, and its official public-key token) rather than trusting simple names, and reports unresolved inheritance with `--reference-dir` guidance. A base class from the official `Microsoft.Xrm.Sdk` assembly is known not to be a plug-in and is not resolved, because no class in that assembly implements `IPlugin`; an SDK interface is still resolved. A package with an assembly of early-bound classes therefore needs no `--reference-dir`. All registration metadata (`PluginStep`, `PluginImage`, `CustomApi`, and `CustomApiParameter`) is trusted only from the official strong-named `PPDS.Plugins` assembly. Every runtime or annotated handler must also be a public, concrete, closed class with a public instance constructor having exactly one of the Dataverse-supported signatures: `()`, `(string)`, or `(string, string)`.
 - Before authentication, environment resolution, or any Dataverse call, dry-run and real deploy canonicalize and buffer every configured artifact exactly once. Repeated paths, duplicate root package IDs, a stale configured identity, any missing or no-longer-deployable configured plug-in type, stripped per-type plug-in evidence, unresolved added candidate ancestry, or any additional plausible primary abort the whole configuration. The retained bytes drive inspection and upload, so concurrent path replacement cannot create a validate/upload split or partial application of later assemblies and Custom APIs. Cancellation is checked at each assembly and registration boundary so later assemblies, steps, images, and APIs cannot continue after a cancellation signal.
 - Extraction records a package-content SHA-256 and performs metadata, containment, and extraction against one immutable snapshot. Deploy normally proves every configured type and package-wide ambiguity from package-local metadata; the digest may preserve only unresolved external ancestry from an unchanged `--reference-dir` extraction without persisting machine-specific resolver paths. A digest never waives missing/non-deployable types, contradictory or malformed metadata, or invalid official annotations, and any changed package whose external ancestry cannot be reproven fails closed and must be re-extracted.
 - If Dataverse unexpectedly does not expose the validated primary assembly after a successful package upload, deployment returns structured read-only inspection and retry guidance. Any later unregister cleanup is explicitly destructive and separately confirmation-gated; PPDS does not automatically roll back or unregister the package.
@@ -899,8 +899,8 @@ Imperative registration without a config file. Supports 5 subcommands.
 ```bash
 ppds plugins register assembly <path.dll> [--solution <name>]
 ppds plugins register package <path.nupkg> [--solution <name>]
-ppds plugins register type <assembly-id> <type-name> [--solution <name>]
-ppds plugins register step <event-handler-id> <message> <entity> <stage> [--event-handler-type pluginType|serviceEndpoint] [--mode] [--rank] [--filtering] [--config] [--secure-config]
+ppds plugins register type <assembly-name-or-id> --typename <type-name> [--solution <name>]
+ppds plugins register step <type-name-or-id> --message <message> --entity <entity> --stage <stage> [--event-handler-type pluginType|serviceEndpoint] [--mode] [--rank] [--filtering-attributes] [--name] [--secure-config]
 ppds plugins register image <step-name-or-id> <name> <image-type> [--attributes] [--entity-alias]
 ```
 
@@ -997,13 +997,52 @@ nothing and fails with `Validation.InvalidValue` (exit 3). The message lists up 
 with each step's message, table and plugin type, or each image's parent step name and id, then how many
 others there are ("more than" when Dataverse reports more matches than the page read), so the user can retry
 with an id. The exception's `Context` carries `candidateIds` (the listed ids), `matchCount` and `moreMatches`;
-the MCP error result exposes it as `context`, while the CLI's JSON error envelope has no context field. An
-argument shaped like an id is always taken as an id. `ppds_plugins_get` applies the same rule. The daemon's step and image methods, the extension's Plugins panel and the TUI select
-by id only.
+the MCP error result exposes it as `context`, while the CLI's JSON error envelope has no context field.
+The CLI refuses damaged record ids before looking up a step or image. The daemon's step and image methods
+and the extension's Plugins panel select by id only.
 
 | ID | Criterion | Test | Status |
 |----|-----------|------|--------|
 | AC-141 | A step or image name that matches more than one record is refused with `Validation.InvalidValue` (exit 3) and up to 20 candidate ids (and parent step for images; the rest counted, "more than" past one page; ids also in `Context`) by `get`, `update`, `unregister`, `enable`, `disable` and `register image`, before any write; one match acts on that record, none is not found (exit 6); the name lookup sends one `Equal` condition with no row limit; the daemon methods take ids only; `ppds_plugins_get` refuses the same way (#1714). | `StepImageNameResolutionTests` (each command with two, one and no matches, and `register image` with a step id); `PluginRegistrationServiceTests.GetStepByNameOrIdAsync_NameMatchingTwoSteps_IsRefusedWithEveryCandidateId`, `GetStepByNameOrIdAsync_NameLookup_SendsOneExactNameConditionWithoutRowLimit`, `GetStepByNameAsync_NameMatchingTwoSteps_IsRefusedWithEveryCandidateId`, `GetImageByNameOrIdAsync_NameMatchingImagesOnTwoSteps_IsRefusedWithIdsAndParentSteps`, `GetImageByNameOrIdAsync_NamesDifferingOnlyByCase_AreBothCandidates`, `GetImageByNameOrIdAsync_ById_IsNotSubjectToTheNameRule`, `GetImageByNameOrIdAsync_ManyMatches_ListsTwentyAndCountsTheRest`, `GetImageByNameOrIdAsync_FullPageWithMoreRecords_DoesNotStateATotal`; `PluginReconciliationWriteTests.Rpc_StepOrImageName_IsRejectedBeforeAnyLookupOrWrite`; `PluginsGetToolTests` (step and image by name with two, one and no matches; through the tool, the structured error with `context.candidateIds`) | Passed offline; live behaviour unobserved |
+
+### Assembly, plugin type and package names
+
+Assembly and plugin type names follow the step and image rule above (#2018): one `Equal` condition, one
+match selects it, none is not found, and more than one is refused with `Validation.InvalidValue` (exit 3),
+the candidate ids (each assembly's version; each plugin type's assembly name and version) in the message and
+in `Context`, before any further read or write. This covers `get`, `download`, `update` and `unregister`
+for an assembly or type, the assembly of `register type` and of `custom-apis register --assembly`, the type
+of `register step`, `data-providers register` and `update`, and `custom-apis set-plugin`, and the daemon's
+`plugins/registerAssembly` and `customApis/setPlugin`. `register type`, `register step`,
+`custom-apis register --assembly` and `custom-apis set-plugin --plugin` also take an exact record id and refuse damaged ids before lookup.
+`custom-apis set-plugin --assembly` narrows the type lookup to types in that assembly, in the query itself. A Custom API
+nested under an assembly in a `deploy` configuration looks up its type using the deployed assembly ID,
+including when another assembly has the same name. A root-level API searches every assembly and refuses an ambiguous type name.
+
+`plugins register type` looks for the type by name inside its assembly, and `plugins register step` and the
+daemon's `plugins/registerStep` look for an existing step by name on its plug-in type. A name two existing
+records share there is refused the same way instead of updating the first. When no step name was given, the
+generated name leaves out the stage, mode and rank, so an existing step that has it is not updated: the call is
+refused with `Operation.Duplicate` and nothing is written (#2267). `deploy` is unchanged here: it
+already refused a type name its assembly holds twice (`Operation.Duplicate`) and matches steps by identity,
+not by name.
+
+`deploy`, `diff`, `clean`, `register assembly` and `update assembly` select the registered assembly by
+name only: no match creates it (`deploy`, `register assembly`) or reports it missing, one match is the
+assembly updated or compared, and more than one is refused before the upload. An update writes only the new content. The version in the file is
+not used to choose between them, so while two versions of one assembly are registered side by side these
+commands always refuse that name; a single version can still be read, downloaded or unregistered by its id
+(`plugins get|download|unregister assembly <id>`). `deploy` reports the refusal for that assembly
+(`errorCode` `Validation.InvalidValue`, exit 2) as it reports any per-assembly failure; assemblies earlier
+in the same configuration have already been processed.
+
+`ppds_plugins_get` refuses an ambiguous assembly, plugin type or package name the same way. A package name
+first matches the unique name, then the display name, as in the CLI; `ppds plugins get package` keeps its
+earlier `Operation.Duplicate` refusal.
+
+| ID | Criterion | Test | Status |
+|----|-----------|------|--------|
+| AC-142 | An assembly, plugin type or (MCP) package name that matches more than one record is refused with `Validation.InvalidValue` (exit 3; per assembly with exit 2 in `deploy`), candidate ids with assembly versions in message and `Context`, before any write, by every command and daemon method that takes one; one match acts on it, none is not found; `custom-apis set-plugin --assembly` and a deploy configuration's nesting narrow the type lookup to that assembly; `register type`, `register step` and `plugins/registerStep` refuse a type or step name shared within the assembly or type (#2018). | `AssemblyTypeEndpointNameResolutionTests` (each assembly and type command with two, one and no matches; `diff`, `deploy` with and without dry run, `clean`; deploy Custom API lookup); `PluginRegistrationServiceTests.UpsertStepAsync_LegacyNullIdentity_NameSharedByTwoSteps_IsRefusedAndNothingIsWritten`, `UpsertPluginTypeAsync_NameSharedByTwoTypesInTheAssembly_IsRefusedAndNothingIsWritten`; `PluginReconciliationWriteTests.Rpc_RegisterAssembly_NameMatchingTwoAssemblies_IsRefusedBeforeAnyWrite`, `Rpc_RegisterAssembly_NameMatchingOneOrNoAssembly_UpdatesItOrCreatesOne`, `Rpc_RegisterStep_NameSharedByTwoStepsOnTheType_IsRefusedWithCandidatesBeforeAnyWrite`, `Rpc_SetPlugin_AmbiguousPluginTypeName_IsReportedWithItsCodeAndCandidates`; `CustomApiServiceTests.SetPlugin_*`; `PluginsGetToolTests` (assembly, type and package by name with two, one and no matches) | Passed offline; live behaviour unobserved |
 
 ---
 
@@ -1024,8 +1063,8 @@ RPC endpoints support the Extension panel and other RPC clients. All endpoints u
 
 | Method | Parameters | Returns |
 |--------|-----------|---------|
-| `plugins/registerAssembly` | `path` (base64 content), `solutionName?` | `{ id }` |
-| `plugins/registerPackage` | `path` (base64 content), `solutionName?` | `{ id }` |
+| `plugins/registerAssembly` | `name` or `id` (not both), `content` (base64 DLL), `solutionName?`. `name` creates or updates the assembly with that name; `id` replaces the content of that one assembly, never looked up by name, and refuses a file whose assembly name is not the record's name or a package-owned assembly | `{ id }` |
+| `plugins/registerPackage` | `name` (root .nuspec ID) or `id` (not both), `content` (base64 .nupkg), `solutionName?`. `id` replaces the content of that one package, never creates one, and refuses a package whose stored artifact has another .nuspec ID | `{ id }` |
 | `plugins/registerStep` | `eventHandlerId`, `eventHandlerType` (pluginType\|serviceEndpoint), step config fields, `secureConfiguration?` | `{ id }` |
 | `plugins/registerImage` | Image config fields | `{ id }` |
 | `plugins/updateStep` | `id`, update fields | Success |
@@ -1121,10 +1160,12 @@ Available via right-click menu. Availability depends on node type:
 | Register Step | Type | Opens step registration form pre-bound to type |
 | Register Image | Step | Opens image registration form pre-bound to step |
 | Update | Assembly, Package, Step, Image | Opens update form |
-| Enable / Disable | Step | Toggles step state via `plugins/toggleStep` RPC |
-| Unregister | All | Confirmation dialog → `plugins/unregister` RPC |
-| Download Binary | Assembly, Package | Save dialog → `plugins/downloadBinary` RPC |
+| Enable / Disable | Step | Confirmation naming the panel's environment and profile → `plugins/toggleStep` RPC |
+| Unregister | Package, Assembly, Type, Step, Image, Service Endpoint, Custom API | Confirmation naming the node, environment and profile → `plugins/unregister` (`serviceEndpoints/unregister`, `customApis/unregister` for those nodes), never with `force` |
+| Download Binary | Assembly, Package | `plugins/downloadBinary` RPC → save dialog |
 | View Traces | Step | Opens Plugin Traces panel filtered to this step |
+
+Enable, Disable, Unregister and Download Binary are the `ppds.pluginTree*` commands of the webview context menu. The node's `data-vscode-context` carries its panel's id, and the command runs in that panel, against that panel's profile and environment, whichever panel is active; if that panel has been closed, nothing is sent. A write's target is captured before its confirmation; Download Binary's before its request. Unregistering an assembly also deletes its plug-in types (the daemon refuses it while they have steps), and the confirmation says so. A has-children refusal is shown in the panel's own words, chosen by its error code. The commands are hidden from the Command Palette.
 
 ### Registration Forms
 
@@ -1616,12 +1657,13 @@ No host identities or account permissions are created or changed by these fixtur
 | AC-44 | A rebuilt package that retains configured types but adds another portable plausible primary fails as ambiguous before dry-run package lookup or real upload | `DeployAssemblyAsync_RebuiltPackageAddsPlausibleAssembly_FailsBeforeLookupOrUpload` | ✅ |
 | AC-45 | Custom APIs nested under an assembly are deployed only when that assembly succeeds, so a failed package preflight cannot bind them to a stale Dataverse plug-in type | `SelectAssemblyCustomApisForDeployment_GatesApisOnAssemblySuccess`, `SelectAssemblyCustomApisForDeployment_FailedPackagePreflightSkipsAssemblyApis` | ✅ |
 | AC-46 | Deploy performs one whole-configuration local preflight before profile/auth/environment resolution or any Dataverse call, rejects repeated canonical paths and duplicate root package IDs, and retains the exact bytes for later deployment so one invalid assembly cannot permit later assembly or root-API mutation | `ExecuteAsync_FirstPreflightFailure_DoesNotCreateProfileOrMutateLaterConfiguration`, `PreflightAssembliesAsync_RejectsDuplicateCanonicalPath`, `PreflightAssembliesAsync_RejectsDuplicatePackageIdAcrossPaths`, `ExecuteAsync_PathReplacedAfterGlobalPreflight_UploadsRetainedSnapshot` | ✅ |
-| AC-47 | Buffered package-wide ambiguity detection follows package-local `TypeReference` and constructed-generic `TypeSpecification` inheritance with cycle protection; full external AssemblyRef identity must match, only the exact strong-named .NET Framework core library is treated as terminal, and unresolved/malformed added candidates (including custom `System.*` dependencies) fail closed during extraction and before dry-run lookup or upload | `DeployAssemblyAsync_RebuiltPackageAddsInheritedPlugin_FailsBeforeServerCalls`, `DeployAssemblyAsync_AddedInheritanceWithWrongTokenDependency_FailsClosedBeforeServerCalls`, `DeployAssemblyAsync_AddedUnresolvedCandidateAncestry_FailsBeforeServerCalls`, `Extract_WrongTokenSameNameInheritanceDependency_DoesNotProvePlugin`, `Extract_MixedPackageWithUnresolvedCandidateAncestry_FailsClosed` | ✅ |
+| AC-47 | Buffered package-wide ambiguity detection follows package-local `TypeReference` and constructed-generic `TypeSpecification` inheritance with cycle protection; full external AssemblyRef identity must match, only .NET Framework libraries identified by the framework's own strong-name key, and a base class from the official `Microsoft.Xrm.Sdk`, are treated as terminal, and unresolved/malformed added candidates (including custom `System.*` dependencies) fail closed during extraction and before dry-run lookup or upload | `DeployAssemblyAsync_RebuiltPackageAddsInheritedPlugin_FailsBeforeServerCalls`, `DeployAssemblyAsync_AddedInheritanceWithWrongTokenDependency_FailsClosedBeforeServerCalls`, `DeployAssemblyAsync_AddedUnresolvedCandidateAncestry_FailsBeforeServerCalls`, `Extract_WrongTokenSameNameInheritanceDependency_DoesNotProvePlugin`, `Extract_MixedPackageWithUnresolvedCandidateAncestry_FailsClosed` | ✅ |
 | AC-48 | `PluginStep`/`CustomApi` primary evidence and subordinate `PluginImage`/`CustomApiParameter` metadata are bound to the official strong-named `PPDS.Plugins` identity (name, neutral culture, public-key token; version unpinned); local, wrong-token, and forwarded lookalikes do not qualify or serialize, and every official annotated handler is validated before deployability filtering as a public, concrete, closed runtime `IPlugin` | `Extract_LookalikeRegistrationAttribute_DoesNotQualifyAssembly`, `Extract_SameNameWrongTokenPpdsAttribute_DoesNotQualifyAssembly`, `Extract_LocalLookalikeSubordinateAttribute_IsNotSerialized`, `Extract_WrongTokenSubordinateAttribute_IsNotSerialized`, `Extract_ForwardedSubordinateAttribute_IsNotSerialized`, `DeployAssemblyAsync_SpoofedRegistrationMetadata_FailsBeforeServerCalls`, `Extract_OfficialRegistrationOnNonPluginHandler_RejectsPackage`, `Extract_MixedValidPluginAndInvalidOfficialHandler_RejectsPackage`, `DeployAssemblyAsync_OfficialRegistrationOnNonPluginHandler_FailsBeforeServerCalls`, `DeployAssemblyAsync_MixedInvalidOfficialHandler_FailsBeforeServerCallsEvenWithMatchingDigest` | ✅ |
 | AC-49 | Extraction validates containment and reads metadata from one immutable package snapshot and records its SHA-256; deploy accepts an unchanged package whose external ancestry was proven with `--reference-dir`, but the digest can waive only unresolved ancestry and never missing/non-deployable types, stripped evidence, invalid annotations, or malformed metadata | `Inspect_BufferedSnapshotDoesNotReopenReplacedPackagePath`, `DeployAssemblyAsync_StrippedPluginEvidence_FailsBeforeServerCalls`, `DeployAssemblyAsync_MixedInvalidOfficialHandler_FailsBeforeServerCallsEvenWithMatchingDigest`, `DeployAssemblyAsync_ConfigExtractedWithReferenceDir_DryRunDoesNotReloadDependencyGraph` | ✅ |
 | AC-50 | Cancellation propagates immediately from local preflight or deployment and cannot be converted into a failed result followed by profile creation, a later assembly/API mutation, or post-step image work | `ExecuteAsync_CancellationDuringPreflight_DoesNotCreateProfileOrContinue`, `ExecuteAsync_CancellationAfterFirstAssembly_DoesNotTouchLaterAssemblyOrApis`, `DeployAssemblyAsync_CancellationDuringUpload_RethrowsAndStopsDeployment`, `DeployAssemblyAsync_CancellationAfterStep_DoesNotInspectOrUpsertImages` | ✅ |
 | AC-51 | Extraction and deploy tie evidence to each configured runtime, step-owner, and Custom API handler TypeDef and verify it remains a public, concrete, closed class, an exact runtime `IPlugin`, and instantiable through a public `()`, `(string)`, or `(string, string)` constructor; removing, renaming, privatizing, abstracting, opening, stripping, or changing one handler to an unsupported constructor fails before profile creation, dry-run lookup, or real upload even when another valid plug-in remains | `Extract_RuntimePluginWithSupportedDataverseConstructor_Succeeds`, `Extract_RuntimePluginWithoutSupportedDataverseConstructor_RejectsPackage`, `DeployAssemblyAsync_RebuiltPackageRemovesConfiguredType_FailsBeforeLookupOrUpload`, `DeployAssemblyAsync_ConfiguredTypeLosesRuntimeDeployability_FailsBeforeServerCalls`, `ExecuteAsync_UnsupportedPluginConstructor_FailsBeforeProfileCreation` | ✅ |
 | AC-60 | Packages targeting only netstandard2.0 or net8.0 fail locally; their diagnostic requires a supported .NET Framework target and strong-name signing for loose assemblies and does not offer repackaging alone as a workaround | `Extract_UnsupportedModernFramework_ExplainsLooseAssemblyRequirements`, `UpsertPackageAsync_UnsupportedModernFramework_ExplainsRequirementsBeforeConnecting` | ✅ |
+| AC-143 | A package that includes an assembly of early-bound classes and no `Microsoft.Xrm.Sdk` extracts without `--reference-dir`, and a rebuild of it passes the local deploy checks; an unresolved SDK interface or a base class from an unknown assembly is still refused (#2290) | `Extract_PackageWithEarlyBoundAssembly_NeedsNoReferenceDir`, `InspectConfiguredAssemblyIdentity_RebuiltPackageWithEarlyBoundAssembly_IsAccepted`, `Extract_UnresolvedSdkInterface_IsNotTreatedAsKnown`, `OfficialSdk_HasNoClassThatImplementsIPlugin`, `Extract_MixedPackageWithUnresolvedCandidateAncestry_FailsClosed` | ✅ |
 
 ### Edge Cases
 
@@ -1694,8 +1736,6 @@ public async Task Deploy_IdempotentOnSecondRun()
 - Plugin dependency graph visualization
 - Assembly signature validation before deployment
 - Plugin profiler integration (install/uninstall, start/stop per-step profiling)
-- TUI: inline step editing (filtering attributes, execution order) without separate dialog
-- TUI: direct navigation from step to its trace history (link to PluginTraceScreen with filter)
 
 ---
 
@@ -1703,6 +1743,7 @@ public async Task Deploy_IdempotentOnSecondRun()
 
 | Date | Change |
 |------|--------|
+| 2026-12-04 | Assembly, plugin type and (MCP) package names matching more than one record are refused instead of resolved to the first match; assemblies are selected by name only; `register type` and `register step` take an id; AC-142 (#2018) |
 | 2026-11-17 | Incomplete comparison now exits 12 (`ExitCodes.Incomplete`) instead of 2, for `plugins diff` and 2.0 `plugins deploy` verification; 2 is reserved for failures. Updated AC-82, AC-93, AC-138, AC-139 and the `plugins diff` command section |
 | 2026-10-29 | Protected per-user reference-cache storage, OS permission/link validation, untouched legacy storage, and native/cross-user trust-boundary AC-61–65 (#1329) |
 | 2026-10-29 | Reference cache completeness, preservation, concurrent recovery, and failure-path ACs (#1358) |
