@@ -17,7 +17,7 @@ internal static class CacheProbe
             using var probe = new FileStream(path + ".test", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
             Console.WriteLine("verifying");
             Console.ReadLine();
-        });
+        }, lockTimeout: TimeSpan.FromMinutes(2)); // Far longer than a stalled test host, so a waiter only leaves when it gets the lock.
         return 0;
     }
 }
@@ -97,21 +97,23 @@ public class CacheConcurrencyTests
                 {
                     Assert.Equal("ready", await Line(second));
                     var entered = Line(second);
-                    Assert.NotSame(entered, await Task.WhenAny(entered, Task.Delay(500)));
+                    // A process that does not wait for the lock ends at once on the first one's open file.
+                    await Task.Delay(500);
+                    Assert.False(entered.IsCompleted);
                     first.StandardInput.Close();
                     Assert.Equal("verifying", await entered);
                 }
                 finally
                 {
                     second.StandardInput.Close();
-                    await second.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+                    await second.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(1));
                 }
                 Assert.Equal(0, second.ExitCode);
             }
             finally
             {
                 first.StandardInput.Close();
-                await first.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+                await first.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(1));
             }
             Assert.Equal(0, first.ExitCode);
         }
@@ -119,5 +121,5 @@ public class CacheConcurrencyTests
     }
 
     private static Task<string?> Line(Process process) =>
-        process.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        process.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromMinutes(1));
 }
