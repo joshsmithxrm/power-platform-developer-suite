@@ -314,10 +314,70 @@ public class ImportErrorPatternTests : IDisposable
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => CreateImporter(fake)
             .ImportAsync(Data(Records(2)), Plan(), options, cancellationToken: cancellation.Token));
 
+        // The row was sent, so it is listed as unconfirmed. It is never a rejection.
+        errors.Where(error => !error.CleanupDiagnostic).Should().ContainSingle().Which.IsUnconfirmed.Should().BeTrue();
         if (releaseFails)
-            errors.Should().ContainSingle().Which.Operation.Should().Be("ReleaseClient");
+            errors.Where(error => error.CleanupDiagnostic).Should().ContainSingle().Which.Operation.Should().Be("ReleaseClient");
         else
-            errors.Should().BeEmpty();
+            errors.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task CancelledWrite_AccountsForEveryRow(bool bulk, bool inFlight)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var records = Records(4);
+        var sent = 0;
+        var fake = new FakeBulkDataverse
+        {
+            OtherRequests = _ =>
+            {
+                // Cancelled after the second reply arrives, so the third write is never sent.
+                if (++sent == 2 && !inFlight) cancellation.Cancel();
+                return new UpdateResponse();
+            },
+            BeforeAnswer = (request, _) =>
+            {
+                var second = request switch
+                {
+                    UpdateRequest update => update.Target.Id == records[1].Id,
+                    UpdateMultipleRequest updates => updates.Targets.Entities.Any(e => e.Id == records[1].Id),
+                    _ => false
+                };
+                if (!inFlight || !second) return Task.CompletedTask;
+                cancellation.Cancel();
+                throw new OperationCanceledException(cancellation.Token);
+            }
+        };
+        var reported = new List<MigrationError>();
+        ImportResult? receipt = null;
+        var progress = new Mock<IProgressReporter>();
+        progress.As<IProgress<ImportResult>>().Setup(p => p.Report(It.IsAny<ImportResult>()))
+            .Callback<ImportResult>(result => receipt = result);
+        var options = new ImportOptions
+        {
+            RespectDisablePluginsSetting = false,
+            Mode = ImportMode.Update,
+            ContinueOnError = true,
+            UseBulkApis = bulk,
+            ErrorCallback = reported.Add
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => CreateImporter(fake)
+            .ImportAsync(Data(records), Plan(), options, progress.Object, cancellation.Token));
+
+        var unconfirmed = bulk ? 3 : inFlight ? 1 : 0;
+        receipt.Should().NotBeNull();
+        receipt!.RecordsImported.Should().Be(inFlight ? 1 : 2);
+        receipt.RecordsUnconfirmed.Should().Be(unconfirmed);
+        (receipt.RecordsImported + receipt.RecordsUnconfirmed + receipt.RecordsNotAttempted).Should().Be(4);
+        receipt.Errors.Should().HaveCount(unconfirmed).And.OnlyContain(error => error.IsUnconfirmed);
+        reported.Should().BeEquivalentTo(receipt.Errors);
+        if (!bulk && inFlight)
+            receipt.Errors.Single().RecordId.Should().Be(records[1].Id);
     }
 
     [Fact]
@@ -626,12 +686,23 @@ public class ImportErrorPatternTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public async Task FailFast_OnlyCountsAttemptedRowsAndConfirmedSuccessesInAllOutputs(bool fallback, bool timeout)
+    [InlineData(false, false, 0)]
+    [InlineData(false, false, 1)]
+    [InlineData(false, false, 2)]
+    [InlineData(false, true, 0)]
+    [InlineData(false, true, 1)]
+    [InlineData(false, true, 2)]
+    [InlineData(true, false, 0)]
+    [InlineData(true, false, 1)]
+    [InlineData(true, false, 2)]
+    [InlineData(true, true, 0)]
+    [InlineData(true, true, 1)]
+    [InlineData(true, true, 2)]
+    public async Task OnlyCountsAttemptedRowsAndConfirmedSuccessesInAllOutputs(bool fallback, bool keepGoing, int fault)
     {
+        var timeout = fault != 0;
+        int successes = keepGoing ? 2 : 1;
+        int attempts = keepGoing ? 3 : 2;
         var records = Records(3);
         var missingId = records[1].Id;
         var fake = new FakeBulkDataverse
@@ -640,6 +711,7 @@ public class ImportErrorPatternTests : IDisposable
             BeforeAnswer = (request, _) => request switch
             {
                 UpdateMultipleRequest => throw NotFoundFault("UpdateMultiple is not enabled on the entity contact"),
+                UpdateRequest update when update.Target.Id == missingId && fault == 2 => throw new TimeoutException("No response"),
                 UpdateRequest update when update.Target.Id == missingId && timeout => throw new TaskCanceledException("Timed out"),
                 UpdateRequest update when update.Target.Id == missingId => throw NotFoundFault($"contact With Id = {missingId} Does Not Exist"),
                 _ => Task.CompletedTask
@@ -647,40 +719,48 @@ public class ImportErrorPatternTests : IDisposable
         };
 
         var (result, lines, _, _) = await ImportAsync(
-            fake, records, ImportMode.Update, useBulkApis: fallback, continueOnError: false);
+            fake, records, ImportMode.Update, useBulkApis: fallback, continueOnError: keepGoing);
 
-        fake.Requests.OfType<UpdateRequest>().Select(r => r.Target.Id).Should().Equal(records[0].Id, missingId);
+        fake.Requests.OfType<UpdateRequest>().Select(r => r.Target.Id).Should().Equal(records.Take(attempts).Select(r => r.Id));
         fake.Requests.OfType<UpdateMultipleRequest>().Should().HaveCount(fallback ? 1 : 0);
         result.Success.Should().BeFalse();
+        result.RecordsNotAttempted.Should().Be(3 - attempts);
+        result.RecordsUnconfirmed.Should().Be(timeout ? 1 : 0);
         result.SourceRecordCount.Should().Be(3);
-        result.RecordsImported.Should().Be(1);
+        result.RecordsImported.Should().Be(successes);
         result.Errors.Should().ContainSingle().Which.RecordId.Should().Be(missingId);
         lines.Should().ContainSingle();
         var row = result.EntityResults.Should().ContainSingle().Which;
-        row.RecordCount.Should().Be(2);
-        row.SuccessCount.Should().Be(1);
+        row.NotAttemptedCount.Should().Be(3 - attempts);
+        row.UnconfirmedCount.Should().Be(timeout ? 1 : 0);
+        row.RecordCount.Should().Be(attempts);
+        row.SuccessCount.Should().Be(successes);
         row.FailureCount.Should().Be(timeout ? 0 : 1);
         row.Success.Should().BeFalse();
         row.Errors.Should().ContainSingle().Which.Should().BeSameAs(result.Errors.Single());
 
         using var summary = JsonDocument.Parse(File.ReadAllText(Path.Combine(_tempDir, "import.summary.json")));
         summary.RootElement.GetProperty("sourceRecordCount").GetInt32().Should().Be(3);
-        summary.RootElement.GetProperty("recordsImported").GetInt32().Should().Be(1);
+        summary.RootElement.GetProperty("recordsImported").GetInt32().Should().Be(successes);
         summary.RootElement.GetProperty("recordsFailed").GetInt32().Should().Be(timeout ? 0 : 1);
         summary.RootElement.TryGetProperty("recordsUnconfirmed", out _).Should().Be(timeout);
+        if (!keepGoing)
+            summary.RootElement.GetProperty("recordsNotAttempted").GetInt32().Should().Be(1);
         var entity = summary.RootElement.GetProperty("entities").EnumerateArray().Single();
-        entity.GetProperty("recordCount").GetInt32().Should().Be(2);
-        entity.GetProperty("successCount").GetInt32().Should().Be(1);
+        entity.GetProperty("recordCount").GetInt32().Should().Be(attempts);
+        entity.GetProperty("successCount").GetInt32().Should().Be(successes);
         entity.GetProperty("failureCount").GetInt32().Should().Be(timeout ? 0 : 1);
 
         using var report = JsonDocument.Parse(File.ReadAllText(Path.Combine(_tempDir, "report.json")));
         report.RootElement.TryGetProperty("retryManifest", out _).Should().Be(!timeout);
         var totals = report.RootElement.GetProperty("summary");
-        totals.GetProperty("totalRecords").GetInt32().Should().Be(2);
-        totals.GetProperty("successCount").GetInt32().Should().Be(1);
+        if (!keepGoing)
+            totals.GetProperty("recordsNotAttempted").GetInt32().Should().Be(1);
+        totals.GetProperty("totalRecords").GetInt32().Should().Be(attempts);
+        totals.GetProperty("successCount").GetInt32().Should().Be(successes);
         totals.GetProperty("failureCount").GetInt32().Should().Be(timeout ? 0 : 1);
         report.RootElement.GetProperty("entitiesSummary").EnumerateArray().Single()
-            .GetProperty("totalRecords").GetInt32().Should().Be(2);
+            .GetProperty("totalRecords").GetInt32().Should().Be(attempts);
     }
 
     [Theory]
@@ -738,36 +818,49 @@ public class ImportErrorPatternTests : IDisposable
         result.Success.Should().BeFalse();
         result.SourceRecordCount.Should().Be(3);
         result.RecordsImported.Should().Be(confirmed);
-        var attempted = result.EntityResults.Single();
-        attempted.RecordCount.Should().Be(attempts);
-        attempted.FailureCount.Should().Be(failed);
+        result.RecordsUnconfirmed.Should().Be(timeout ? 1 : 0);
+        result.RecordsNotAttempted.Should().Be(3 - attempts);
         result.Errors.Should().HaveCount(2);
-        var write = result.Errors.Single(e => e.RecordId == id);
+        result.Errors.Where(e => e.CleanupDiagnostic).Should().ContainSingle().Which.RecordId.Should().BeNull();
+        var write = result.Errors.Single(e => !e.CleanupDiagnostic);
         write.Operation.Should().Be("Update");
+        write.RecordId.Should().Be(id);
         write.RecordIndex.Should().Be(1);
         write.IsUnconfirmed.Should().Be(timeout);
         if (!timeout) write.ErrorCode.Should().Be(ObjectDoesNotExist);
-        result.Errors.Single(e => e.Operation == "ReleaseClient").RecordId.Should().BeNull();
+        var entity = result.EntityResults.Should().ContainSingle().Which;
+        entity.RecordCount.Should().Be(attempts);
+        entity.SuccessCount.Should().Be(confirmed);
+        entity.FailureCount.Should().Be(failed);
+        entity.NotAttemptedCount.Should().Be(3 - attempts);
+        entity.UnconfirmedCount.Should().Be(timeout ? 1 : 0);
 
         using var summary = JsonDocument.Parse(File.ReadAllText(Path.Combine(_tempDir, "import.summary.json")));
         using var report = JsonDocument.Parse(File.ReadAllText(Path.Combine(_tempDir, "report.json")));
         foreach (var rows in new[] { lines, report.RootElement.GetProperty("errors").EnumerateArray().ToList() })
         {
             rows.Should().HaveCount(2);
-            var row = rows.Single(e => e.GetProperty("operation").GetString() == "Update");
-            row.GetProperty("recordId").GetGuid().Should().Be(id);
-            row.GetProperty("recordIndex").GetInt32().Should().Be(1);
-            (row.TryGetProperty("isUnconfirmed", out var flag) && flag.GetBoolean()).Should().Be(timeout);
+            var detail = rows.Single(e => e.TryGetProperty("recordId", out var key) && key.ValueKind == JsonValueKind.String);
+            detail.GetProperty("operation").GetString().Should().Be("Update");
             var cleanup = rows.Single(e => e.GetProperty("operation").GetString() == "ReleaseClient");
             cleanup.GetProperty("message").GetString().Should().Contain("synthetic client release failure");
+            detail.GetProperty("recordId").GetGuid().Should().Be(id);
+            detail.GetProperty("recordIndex").GetInt32().Should().Be(1);
+            (detail.TryGetProperty("isUnconfirmed", out var flag) && flag.GetBoolean()).Should().Be(timeout);
         }
+
         var totals = report.RootElement.GetProperty("summary");
-        summary.RootElement.GetProperty("recordsImported").GetInt32().Should().Be(confirmed);
+        foreach (var view in new[] { summary.RootElement, totals })
+        {
+            view.GetProperty("recordsImported").GetInt32().Should().Be(confirmed);
+            (view.TryGetProperty("recordsUnconfirmed", out var unknown) ? unknown.GetInt32() : 0).Should().Be(timeout ? 1 : 0);
+            (view.TryGetProperty("recordsNotAttempted", out var unsent) ? unsent.GetInt32() : 0).Should().Be(3 - attempts);
+        }
         summary.RootElement.GetProperty("recordsFailed").GetInt32().Should().Be(failed);
-        summary.RootElement.TryGetProperty("recordsUnconfirmed", out _).Should().Be(timeout);
         totals.GetProperty("totalRecords").GetInt32().Should().Be(attempts);
         totals.GetProperty("successCount").GetInt32().Should().Be(confirmed);
         totals.GetProperty("failureCount").GetInt32().Should().Be(failed);
+        summary.RootElement.TryGetProperty("recordsUnconfirmed", out _).Should().Be(timeout);
         report.RootElement.GetProperty("entitiesSummary").EnumerateArray().Single()
             .GetProperty("failureCount").GetInt32().Should().Be(failed);
         report.RootElement.TryGetProperty("retryManifest", out var retry).Should().Be(!timeout);
@@ -831,7 +924,7 @@ public class ImportErrorPatternTests : IDisposable
         var result = await CreateImporter(fake).ImportAsync(data, plan, options);
 
         result.SourceRecordCount.Should().Be(7);
-        result.TiersProcessed.Should().Be(2);
+        result.TiersProcessed.Should().Be(1, "the second tier stopped after partial writes");
         result.RecordsImported.Should().Be(4);
         result.Errors.Should().ContainSingle().Which.RecordIndex.Should().Be(3);
         result.EntityResults.Should().HaveCount(2);
@@ -898,8 +991,8 @@ public class ImportErrorPatternTests : IDisposable
         var expected = cancelSibling ? new[] { contacts[1].Id } : failingIds;
         result.EntityResults.Sum(r => r.FailureCount).Should().Be(expected.Length);
         result.Errors.Where(e => !e.IsUnconfirmed).Select(e => e.RecordId).Should().BeEquivalentTo(expected);
-        result.Errors.Count(e => e.IsUnconfirmed).Should().Be(cancelSibling ? 1 : 0);
-        reported.Select(e => e.RecordId).Should().BeEquivalentTo(expected);
+        result.Errors.Where(e => e.IsUnconfirmed).Select(e => e.RecordId).Should().BeEquivalentTo(failingIds.Except(expected));
+        reported.Should().BeEquivalentTo(result.Errors);
         fake.Requests.OfType<UpdateRequest>().Should().HaveCount(4);
 
         var reportPath = Path.Combine(_tempDir, "report.json");
@@ -1037,17 +1130,17 @@ public class ImportErrorPatternTests : IDisposable
         var entity = result.EntityResults.Single(e => e.EntityLogicalName == Entity);
         entity.RecordCount.Should().Be(attemptedContacts);
         entity.FailureCount.Should().Be(1);
-        var cancelled = result.Errors.Should().ContainSingle(e => e.IsUnconfirmed).Which;
-        cancelled.RecordId.Should().Be(interrupted);
-        cancelled.RecordIndex.Should().Be(grouped ? 4 : 3);
+        var unanswered = result.Errors.Where(e => e.IsUnconfirmed).Should().ContainSingle().Which;
+        unanswered.RecordId.Should().Be(interrupted);
+        unanswered.RecordIndex.Should().Be(grouped ? 4 : 3);
         var preserved = result.Errors.Where(e => e.RecordId.HasValue && !e.IsUnconfirmed).Should().ContainSingle().Which;
         preserved.RecordId.Should().Be(fault);
         preserved.ErrorCode.Should().Be(ObjectDoesNotExist);
         preserved.RecordIndex.Should().Be(2);
-        entity.Errors.Should().BeEquivalentTo(new[] { preserved, cancelled });
+        entity.Errors.Should().BeEquivalentTo(new[] { preserved, unanswered });
         var rows = File.ReadAllLines($"{path}.errors.jsonl").Select(line => JsonDocument.Parse(line).RootElement.Clone())
             .Where(row => row.TryGetProperty("recordId", out _));
-        rows.Should().ContainSingle().Which.GetProperty("recordIndex").GetInt32().Should().Be(2);
+        rows.Select(row => row.GetProperty("recordIndex").GetInt32()).Should().BeEquivalentTo(new[] { 2, unanswered.RecordIndex!.Value });
         using var summary = JsonDocument.Parse(File.ReadAllText($"{path}.summary.json"));
         summary.RootElement.GetProperty("recordsFailed").GetInt32().Should().Be(1);
         summary.RootElement.GetProperty("recordsUnconfirmed").GetInt32().Should().Be(1);

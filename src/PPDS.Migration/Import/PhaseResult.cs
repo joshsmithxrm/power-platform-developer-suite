@@ -31,6 +31,14 @@ namespace PPDS.Migration.Import
         public int FailureCount { get; init; }
 
         /// <summary>
+        /// Gets the number of records known not to have been executed.
+        /// </summary>
+        public int NotAttemptedCount { get; init; }
+
+        /// <summary>Submitted records awaiting verification, excluded from failures and unexecuted rows.</summary>
+        public int UnconfirmedCount { get; init; }
+
+        /// <summary>
         /// Gets or sets the duration of this phase.
         /// </summary>
         public TimeSpan Duration { get; init; }
