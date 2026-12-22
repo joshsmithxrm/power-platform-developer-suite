@@ -72,6 +72,9 @@ public class TieredImporterLaterPhaseTests
     /// <summary>Runs before a request is answered, with its name and how many of that name were sent.</summary>
     private Action<string, int>? _onRequest;
 
+    /// <summary>When set, the next state that is read is already the wanted one.</summary>
+    private bool _nextStateIsSet;
+
     private const string RejectionReason = "Refused by a rule. Password=do-not-print;";
 
     public TieredImporterLaterPhaseTests()
@@ -165,6 +168,14 @@ public class TieredImporterLaterPhaseTests
                 return new RetrieveAllEntitiesResponse { Results = { ["EntityMetadata"] = Array.Empty<Microsoft.Xrm.Sdk.Metadata.EntityMetadata>() } };
             case RetrieveRequest retrieve:
                 // The state phase reads the current state: every record is active.
+                if (_nextStateIsSet)
+                {
+                    _nextStateIsSet = false;
+                    return new RetrieveResponse
+                    {
+                        Results = { ["Entity"] = new Entity(retrieve.Target.LogicalName, retrieve.Target.Id) { ["statecode"] = new OptionSetValue(1), ["statuscode"] = new OptionSetValue(2) } }
+                    };
+                }
                 return new RetrieveResponse
                 {
                     Results = { ["Entity"] = new Entity(retrieve.Target.LogicalName, retrieve.Target.Id) { ["statecode"] = new OptionSetValue(0), ["statuscode"] = new OptionSetValue(1) } }
@@ -999,6 +1010,128 @@ public class TieredImporterLaterPhaseTests
         receipt!.RecordsImported.Should().Be(12);
         receipt.Warnings.Should().ContainSingle(w => w.Code == ImportWarningCodes.LaterPhasesSkipped).Which.Message.Should().Be(
             $"The import stopped after the records were written. {expected}import all of the data again in Upsert mode.");
+    }
+
+    private async Task<ImportResult> StopFourOfEverythingAsync(
+        MigrationData data, CancellationTokenSource stop, IPostImportHandler? handler = null, Action<ProgressEventArgs>? onProgress = null)
+    {
+        ImportResult? receipt = null;
+        var progress = new Mock<IProgressReporter>();
+        progress.Setup(p => p.Report(It.IsAny<ProgressEventArgs>())).Callback<ProgressEventArgs>(e => onProgress?.Invoke(e));
+        progress.As<IProgress<ImportResult>>().Setup(p => p.Report(It.IsAny<ImportResult>())).Callback<ImportResult>(r => receipt = r);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => CreateImporter(probe: handler).ImportAsync(
+            data, EveryStepPlan(), new ImportOptions { Mode = ImportMode.Create, ContinueOnError = true }, progress.Object, stop.Token));
+        return receipt!;
+    }
+
+    private static string LeftUndone(ImportResult result) =>
+        result.Warnings.Should().ContainSingle(w => w.Code == ImportWarningCodes.LaterPhasesSkipped).Subject.Message;
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FirstStateChangeIsNotNeededOrFailsBeforeItIsSent_IsNotAmongTheOnesNotAttempted(bool notNeeded)
+    {
+        // The first change needs no request, or its connection can't be opened. The first request then gets no answer.
+        _nextStateIsSet = notNeeded;
+        var failAcquire = false;
+        _pool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                if (!failAcquire)
+                    return Task.FromResult(_client.Object);
+                failAcquire = false;
+                throw new InvalidOperationException("no connection");
+            });
+        using var stop = new CancellationTokenSource();
+        _onRequest = (name, _) =>
+        {
+            if (name != "SetState")
+                return;
+            stop.Cancel();
+            throw new OperationCanceledException(stop.Token);
+        };
+
+        var result = await StopFourOfEverythingAsync(FourOfEverything(), stop,
+            onProgress: e => failAcquire |= !notNeeded && e.Phase == MigrationPhase.ProcessingStateTransitions);
+
+        _writes.Count(w => w.What == "SetState").Should().Be(1);
+        LeftUndone(result).Should().Contain($"Not attempted: 2 {States}").And.Contain($"Sent, but not confirmed: 1 {States}.");
+        // The one that failed is reported as a failure, with its record.
+        if (notNeeded)
+            result.Errors.Should().BeEmpty();
+        else
+            result.Errors.Should().ContainSingle(e => e.RecordId != null).Which.Message.Should().Contain("State change failed: no connection");
+        result.RecordsIncomplete.Should().Be(notNeeded ? 0 : 1);
+    }
+
+    [Fact]
+    public async Task LinkWithheldBecauseItsTargetWasNotWritten_IsNotAmongTheOnesNotAttempted()
+    {
+        // The first contact's account is refused, so that link is withheld with its own warning. The import then stops at the second.
+        var data = FourOfEverything();
+        _failing.Add(data.EntityData["account"][0].Id);
+        using var stop = new CancellationTokenSource();
+        _onRequest = (name, _) =>
+        {
+            if (name == "Associate")
+                stop.Cancel();
+        };
+
+        var result = await StopFourOfEverythingAsync(data, stop);
+
+        _writes.Count(w => w.What == "Associate").Should().Be(1);
+        result.RelationshipsSkipped.Should().Be(1);
+        LeftUndone(result).Should().Contain($"Not attempted: 2 {Links}. To finish");
+    }
+
+    /// <summary>Handles accounts, then contacts, and gets no answer for the first contact.</summary>
+    private sealed class TwoTableHandler(CancellationTokenSource stop) : IPostImportHandler
+    {
+        public bool CanHandle(string entityLogicalName) => entityLogicalName is "account" or "contact";
+
+        public Task ExecuteAsync(string entityLogicalName, ImportContext context, CancellationToken cancellationToken)
+        {
+            foreach (var _ in context.Data.EntityData[entityLogicalName])
+            {
+                context.Publications.Start();
+                if (entityLogicalName == "contact")
+                {
+                    stop.Cancel();
+                    throw new OperationCanceledException(stop.Token);
+                }
+                context.Publications.Settle();
+            }
+            return Task.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public async Task StoppedAtTheSecondTableOfAHandler_CountsOnlyThatTable()
+    {
+        using var stop = new CancellationTokenSource();
+
+        var result = await StopFourOfEverythingAsync(FourOfEverything(), stop, new TwoTableHandler(stop));
+
+        LeftUndone(result).Should().Contain($"Not attempted: 3 {Rules}, 4 {Links}. Sent, but not confirmed: 1 {Rules}.");
+    }
+
+    [Fact]
+    public async Task HandlerThatCannotSayWhatItHandles_DoesNotReplaceTheErrorThatStoppedTheImport()
+    {
+        // A refused file stops the import. The message about the steps that are left then asks the handler for its tables.
+        _rejectedRequests.Add(RequestOf(FailingStep.File));
+        var asked = 0;
+        var handler = new Mock<IPostImportHandler>();
+        handler.Setup(h => h.CanHandle(It.IsAny<string>())).Callback(() => asked++).Throws(new InvalidOperationException("handler broke"));
+
+        var result = await CreateImporter(probe: handler.Object).ImportAsync(FourOfEverything(), EveryStepPlan(),
+            new ImportOptions { Mode = ImportMode.Create, ContinueOnError = false });
+
+        asked.Should().BePositive();
+        result.Success.Should().BeFalse();
+        result.Errors.Should().ContainSingle().Which.Message.Should().Contain("Refused by a rule");
+        LeftUndone(result).Should().Contain($"Not attempted: 3 {Files}, 4 {States}, 4 {Links}.");
     }
 
     public enum LookupStop { BulkReturnsCancelled, BulkThrowsWithPartial, BulkThrowsWithoutPartial, OneByOneCancelled, ReporterFails }
