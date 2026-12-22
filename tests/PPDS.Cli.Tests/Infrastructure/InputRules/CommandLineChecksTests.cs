@@ -108,6 +108,13 @@ public sealed class CommandLineChecksTests
     [InlineData("solutions export MySolution --clientsecrt hunter2")]
     [InlineData("auth create --clientsecrt=hunter2")]
     [InlineData("auth create --clientsecrt hunter2")]
+    [InlineData("auth create --clientsecrt -hunter2")]
+    [InlineData("auth create --clientsecrt --hunter2")]
+    [InlineData("solutions export --clientsecrt -hunter2")]
+    [InlineData("auth create --serviceprincpal --clientsecrt -hunter2")]
+    [InlineData("auth create --a --b --clientsecrt --hunter2")]
+    [InlineData("auth create --clientsecrt= -hunter2")]
+    [InlineData("auth create --serviceprincpal --clientsecrt= -hunter2")]
     [InlineData("auth creat --clientsecret hunter2")]
     [InlineData("auth creat --clientsecret=hunter2")]
     [InlineData("data schema --entities account --clientsecrt hunter2")]
@@ -118,6 +125,18 @@ public sealed class CommandLineChecksTests
         Assert.Equal(ExitCodes.InvalidArguments, exit);
         Assert.NotEmpty(error);
         Assert.DoesNotContain("hunter2", error, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("auth create --bogus=1 --wrong")]
+    [InlineData("auth create --bogus value --wrong")]
+    [InlineData("auth create --bogus value --wrong=1")]
+    public void EveryMisspelledOption_IsNamed(string line)
+    {
+        var (_, error) = Refuse(line.Split(' '));
+
+        Assert.Contains("'--bogus'", error, StringComparison.Ordinal);
+        Assert.Contains("'--wrong'", error, StringComparison.Ordinal);
     }
 
     [Fact]
