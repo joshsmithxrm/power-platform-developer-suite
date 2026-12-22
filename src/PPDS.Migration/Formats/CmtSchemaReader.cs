@@ -153,12 +153,16 @@ namespace PPDS.Migration.Formats
 
             // Check for filter element — use inner XML to preserve nested <filter>/<condition> elements
             // (.Value only returns concatenated text content, losing element structure)
-            var filterElement = element.Element("filter");
+            var filterElements = element.Elements("filter").ToList();
+            if (filterElements.Count > 1)
+                throw new InvalidOperationException($"Table '{logicalName}' has more than one <filter> element in the schema. Put all its conditions in one.");
+            var filterElement = filterElements.FirstOrDefault();
             string? fetchXmlFilter = null;
             if (filterElement != null)
             {
-                fetchXmlFilter = filterElement.HasElements
-                    ? string.Concat(filterElement.Nodes())
+                // <filter type="or"><condition .../></filter> is itself the FetchXML filter; its type must not be lost (#47).
+                fetchXmlFilter = filterElement.HasAttributes || filterElement.Element("condition") != null ? filterElement.ToString()
+                    : filterElement.HasElements ? string.Concat(filterElement.Nodes())
                     : filterElement.Value;
             }
 

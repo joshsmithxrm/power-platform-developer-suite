@@ -486,6 +486,13 @@ export type WebResourcesPanelHostToWebview =
 
 // ── Plugins Panel ────────────────────────────────────────────────────────────
 
+/** Asks the webview to read an endpoint again after an edit that ended without a saved record to show. */
+export interface EndpointRead {
+    nodeId: string;
+    seq: number;
+    retry: boolean;
+}
+
 export interface PluginDetailTarget {
     environmentUrl: string;
     profileName?: string;
@@ -504,9 +511,8 @@ export type PluginsPanelWebviewToHost =
     | { command: 'uploadBinary'; entityType: 'assembly' | 'package'; id: string; fileName: string; content: string; target: PluginDetailTarget | null }
     | { command: 'updateEntity'; entityType: ServiceEndpointEntityType; target: PluginDetailTarget; id: string; fields: Record<string, unknown> }
     | { command: 'updateEntity'; entityType: 'assembly' | 'package' | 'step' | 'image' | 'customApi' | 'customapi' | 'dataprovider'; id: string; fields: Record<string, unknown> }
-    | { command: 'toggleStep'; id: string; enabled: boolean }
-    | { command: 'unregister'; entityType: string; id: string; force: boolean }
-    | { command: 'downloadBinary'; entityType: string; id: string }
+    // Enable, disable, unregister and download are tree context-menu commands
+    // (`ppds.pluginTree*`), run by PluginsPanel.runTreeCommand, not webview messages.
     | { command: 'requestEnvironmentList' }
     | { command: 'openHelp' }
     | { command: 'webviewError'; error: string; stack?: string }
@@ -521,6 +527,8 @@ export type PluginsPanelHostToWebview =
     | { command: 'nodeUpdated'; node: PluginTreeNode }
     | { command: 'nodeRemoved'; nodeId: string }
     | { command: 'endpointWriteFinished'; nodeId: string; seq: number }
+    /** The confirmation was dismissed, so nothing was sent. */
+    | { command: 'endpointEditCancelled'; endpoint: EndpointRead }
     /** nodeId: the tree node the detail belongs to; seq: when its read started (see plugin-detail-state.ts). */
     | { command: 'detailLoaded'; target: PluginDetailTarget; detail: Record<string, unknown>; nodeId?: string; seq?: number }
     | { command: 'messagesLoaded'; messages: string[] }
@@ -530,7 +538,7 @@ export type PluginsPanelHostToWebview =
     | { command: 'showUpdateForm'; formType: 'webhook' | 'serviceendpoint'; target: PluginDetailTarget; id: string; data: Record<string, unknown>; contract?: string }
     | { command: 'showUpdateForm'; formType: 'step' | 'image' | 'assembly' | 'package' | 'customapi' | 'dataprovider'; id: string; data: Record<string, unknown>; contract?: string }
     | { command: 'loading' }
-    | { command: 'error'; message: string; endpoint?: { nodeId: string; seq: number; retry: boolean } }
+    | { command: 'error'; message: string; endpoint?: EndpointRead }
     | { command: 'detailError'; message: string }
     | { command: 'daemonReconnected' };
 
