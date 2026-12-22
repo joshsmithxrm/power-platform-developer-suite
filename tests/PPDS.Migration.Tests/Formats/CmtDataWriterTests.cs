@@ -53,6 +53,73 @@ public class CmtDataWriterTests
         await act.Should().ThrowAsync<ArgumentNullException>();
     }
 
+    /// <summary>A record of table 'test' with <paramref name="value"/> in column 'testfield'.</summary>
+    internal static MigrationData OneValue(object? value, string type = "optionsetvaluecollection")
+    {
+        var id = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        return new MigrationData
+        {
+            Schema = new MigrationSchema
+            {
+                Entities = new[]
+                {
+                    new EntitySchema
+                    {
+                        LogicalName = "test",
+                        DisplayName = "Test",
+                        PrimaryIdField = "testid",
+                        PrimaryNameField = "name",
+                        Fields = new[] { new FieldSchema { LogicalName = "testfield", DisplayName = "Test Field", Type = type } }
+                    }
+                }
+            },
+            EntityData = new Dictionary<string, IReadOnlyList<Entity>>
+            {
+                ["test"] = new[] { new Entity("test", id) { ["testfield"] = value } }
+            }
+        };
+    }
+
+    [Theory]
+    [InlineData(new[] { 100000000, 100000001 }, false)]
+    [InlineData(new int[0], false)]
+    [InlineData(new[] { 100000001 }, true)]
+    public async Task WriteAsync_Choices_RoundtripThroughDataZip(int[] choices, bool aliased)
+    {
+        object value = new OptionSetValueCollection(choices.Select(c => new OptionSetValue(c)).ToList());
+        using var stream = new MemoryStream();
+
+        await new CmtDataWriter().WriteAsync(OneValue(aliased ? new AliasedValue("test", "testfield", value) : value), stream);
+
+        stream.Position = 0;
+        var result = await new CmtDataReader(new CmtSchemaReader()).ReadAsync(stream);
+        result.EntityData["test"].Single()["testfield"].Should().BeOfType<OptionSetValueCollection>()
+            .Which.Select(c => c.Value).Should().Equal(choices);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WriteAsync_ValueWithoutAFormat_FailsAndLeavesTheExistingFile(bool image)
+    {
+        object value = image ? new byte[] { 1, 2 } : new EntityCollection();
+        var path = Path.GetTempFileName();
+        try
+        {
+            await File.WriteAllTextAsync(path, "earlier export");
+
+            var act = async () => await new CmtDataWriter().WriteAsync(OneValue(value), path);
+
+            (await act.Should().ThrowAsync<NotSupportedException>()).Which.Message.Should()
+                .Contain("test.testfield").And.Contain(image ? "image" : "activity parties");
+            (await File.ReadAllTextAsync(path)).Should().Be("earlier export");
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [Fact]
     public async Task WriteAsync_PerTableImportMode_RoundtripsThroughDataZip()
     {

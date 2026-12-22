@@ -82,6 +82,13 @@ public class CmtDataReaderValueFormatTests
             ("int", "12abc"), ("number", "(5)"),
             ("bigint", "9223372036854775808"), ("bigint", "1,000"),
             ("picklist", "100,000,000"), ("optionsetvalue", "1.0"), ("state", "one"), ("status", " 1"),
+            // Choices: whole numbers in brackets between two -1. PPDS 1.x wrote the class name instead (#2117).
+            ("optionsetvaluecollection", "Microsoft.Xrm.Sdk.OptionSetValueCollection"), ("optionsetvaluecollection", "[-1]"),
+            ("optionsetvaluecollection", "[-1,1]"), ("optionsetvaluecollection", "[1,2]"), ("optionsetvaluecollection", "[-1,1, 2,-1]"),
+            ("optionsetvaluecollection", "[-1,x,-1]"), ("optionsetvaluecollection", "[-1,2147483648,-1]"),
+            ("optionsetvaluecollection", "[-1,,-1]"), ("optionsetvaluecollection", "1,2"),
+            ("virtual", "Microsoft.Xrm.Sdk.OptionSetValueCollection"), ("virtual", "System.Byte[]"),
+            ("partylist", "Microsoft.Xrm.Sdk.EntityCollection"),
             // Decimal and money: no group separators, exponent, currency, parentheses, trailing sign or bare point.
             ("decimal", "1,5"), ("decimal", "1,234.5"), ("decimal", "1.234,5"), ("decimal", "1e3"), ("decimal", "(5)"),
             ("decimal", "5-"), ("decimal", ".5"), ("decimal", "5."), ("decimal", " 1.5"), ("decimal", "¤1.5"),
@@ -170,6 +177,46 @@ public class CmtDataReaderValueFormatTests
             actual.Should().BeOfType(expected.GetType());
             actual.Should().Be(expected);
         });
+    }
+
+    [Theory]
+    [InlineData("optionsetvaluecollection", "[-1,100000000,100000001,-1]", new[] { 100000000, 100000001 })]
+    [InlineData("optionsetvaluecollection", "[-1,-5,7,-1]", new[] { -5, 7 })]
+    [InlineData("optionsetvaluecollection", "[-1,-1]", new int[0])]
+    [InlineData("virtual", "[-1,100000000,-1]", new[] { 100000000 })]
+    public async Task Choices_AreReadAsACollection(string type, string value, int[] expected)
+    {
+        var result = await NewReader().ReadAsync(CreateArchive(type, Record(RecordId1, value)));
+
+        result.EntityData["test"].Single()["testfield"].Should().BeOfType<OptionSetValueCollection>()
+            .Which.Select(c => c.Value).Should().Equal(expected);
+    }
+
+    [Fact]
+    public async Task ClassNameInAnOldArchive_IsRefused_AndSaysToExportAgain()
+    {
+        var act = async () => await NewReader().ReadAsync(
+            CreateArchive("virtual", Record(RecordId1, "Microsoft.Xrm.Sdk.OptionSetValueCollection")));
+
+        (await act.Should().ThrowAsync<ArchiveValueFormatException>()).Which.Message.Should()
+            .Contain("table 'test'").And.Contain("column 'testfield'").And.Contain("export the data again");
+    }
+
+    [Fact]
+    public async Task TextThatLooksLikeAClassName_StaysText()
+    {
+        var result = await NewReader().ReadAsync(CreateArchive("string", Record(RecordId1, "System.Byte[]")));
+
+        result.EntityData["test"].Single()["testfield"].Should().Be("System.Byte[]");
+    }
+
+    [Fact]
+    public async Task ActivityPartiesWrittenAsElements_AreRefused_NotDropped()
+    {
+        var act = async () => await NewReader().ReadAsync(CreateArchive("partylist",
+            $@"<record id=""{RecordId1}""><field name=""testfield"" value=""""><activitypointerrecords id=""{RecordId2}"" /></field></record>"));
+
+        (await act.Should().ThrowAsync<ArchiveValueFormatException>()).Which.Message.Should().Contain("activity parties");
     }
 
     [Theory]

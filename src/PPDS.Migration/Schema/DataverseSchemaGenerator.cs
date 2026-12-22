@@ -116,7 +116,7 @@ namespace PPDS.Migration.Schema
                 });
 
                 var entitySchema = await GenerateEntitySchemaAsync(
-                    client, entityName, entitySet, options, cancellationToken).ConfigureAwait(false);
+                    client, entityName, entitySet, options, progress, cancellationToken).ConfigureAwait(false);
 
                 if (entitySchema != null)
                 {
@@ -144,6 +144,7 @@ namespace PPDS.Migration.Schema
             string entityName,
             HashSet<string> includedEntities,
             SchemaGeneratorOptions options,
+            IProgressReporter progress,
             CancellationToken cancellationToken)
         {
             _logger?.LogDebug("Retrieving metadata for entity {Entity}", entityName);
@@ -182,7 +183,17 @@ namespace PPDS.Migration.Schema
             var metadata = response.EntityMetadata;
 
             // Generate fields
-            var fields = GenerateFields(metadata, options);
+            var leftOut = new List<string>();
+            var fields = GenerateFields(metadata, options, leftOut).ToList();
+            if (leftOut.Count > 0)
+            {
+                progress.Report(new ProgressEventArgs
+                {
+                    Phase = MigrationPhase.Analyzing,
+                    Entity = entityName,
+                    Message = $"Warning: left out of the schema, because an export cannot hold their values: {string.Join(", ", leftOut)}"
+                });
+            }
 
             // Generate relationships (always included for dependency analysis and M2M support)
             var relationships = GenerateRelationships(metadata, includedEntities);
@@ -195,12 +206,12 @@ namespace PPDS.Migration.Schema
                 PrimaryIdField = metadata.PrimaryIdAttribute ?? $"{metadata.LogicalName}id",
                 PrimaryNameField = metadata.PrimaryNameAttribute ?? "name",
                 DisablePlugins = options.DisablePluginsByDefault,
-                Fields = fields.ToList(),
+                Fields = fields,
                 Relationships = relationships.ToList()
             };
         }
 
-        private IEnumerable<FieldSchema> GenerateFields(EntityMetadata metadata, SchemaGeneratorOptions options)
+        private IEnumerable<FieldSchema> GenerateFields(EntityMetadata metadata, SchemaGeneratorOptions options, List<string> leftOut)
         {
             if (metadata.Attributes == null)
             {
@@ -249,6 +260,19 @@ namespace PPDS.Migration.Schema
                     continue;
                 }
 
+                if (DescribeUnsupported(attr) is { } kind)
+                {
+                    var column = $"{metadata.LogicalName}.{attr.LogicalName} ({kind})";
+                    if (options.IncludeAttributes?.Contains(attr.LogicalName, StringComparer.OrdinalIgnoreCase) == true)
+                    {
+                        throw new NotSupportedException(
+                            $"The column {column} was asked for, but an export cannot hold its values. Remove it from the columns to include.");
+                    }
+
+                    leftOut.Add(column);
+                    continue;
+                }
+
                 var fieldType = GetFieldType(attr);
                 var lookupTargets = GetLookupTargets(attr);
 
@@ -268,13 +292,26 @@ namespace PPDS.Migration.Schema
             }
         }
 
+        /// <summary>What a column holds that an export file has no format for, or null for a column that can be exported.</summary>
+        private static string? DescribeUnsupported(AttributeMetadata attr) => attr switch
+        {
+            ImageAttributeMetadata => "image",
+            { AttributeType: AttributeTypeCode.PartyList } => "activity parties",
+            { AttributeType: AttributeTypeCode.CalendarRules } => "calendar rules",
+            { AttributeType: AttributeTypeCode.ManagedProperty } => "managed property",
+            _ => null
+        };
+
         private static string GetFieldType(AttributeMetadata attr)
         {
+            // Dataverse reports a choices column as virtual. The Configuration Migration Tool uses this name.
+            if (attr is MultiSelectPicklistAttributeMetadata)
+                return "optionsetvaluecollection";
+
             return attr.AttributeType switch
             {
                 AttributeTypeCode.BigInt => "bigint",
                 AttributeTypeCode.Boolean => "boolean",
-                AttributeTypeCode.CalendarRules => "calendarrules",
                 AttributeTypeCode.Customer => "entityreference",
                 AttributeTypeCode.DateTime => "datetime",
                 AttributeTypeCode.Decimal => "decimal",
@@ -284,14 +321,12 @@ namespace PPDS.Migration.Schema
                 AttributeTypeCode.Memo => "memo",
                 AttributeTypeCode.Money => "money",
                 AttributeTypeCode.Owner => "owner",
-                AttributeTypeCode.PartyList => "partylist",
                 AttributeTypeCode.Picklist => "picklist",
                 AttributeTypeCode.State => "state",
                 AttributeTypeCode.Status => "status",
                 AttributeTypeCode.String => "string",
                 AttributeTypeCode.Uniqueidentifier => "guid",
                 AttributeTypeCode.Virtual => "virtual",
-                AttributeTypeCode.ManagedProperty => "managedproperty",
                 AttributeTypeCode.EntityName => "entityname",
                 _ => "string"
             };

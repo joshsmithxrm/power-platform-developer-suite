@@ -276,6 +276,8 @@ Options:
 - `--exclude-attributes` - Blacklist specific attributes
 - `--output-format`, `-f` - Output format (Text or Json)
 
+Image and activity party columns (such as `to` and `cc` of an email) are left out with a warning, because an export cannot hold their values. Choices (multi-select) columns are included. On import, their list replaces the choices in the target, and a record without the column keeps the ones it has.
+
 #### Users
 
 Generate user mapping for cross-environment migrations.

@@ -373,6 +373,9 @@ namespace PPDS.Migration.Formats
                 object? parsedValue;
                 try
                 {
+                    // The Configuration Migration Tool writes activity parties as elements and leaves the value empty.
+                    if (fieldElement.HasElements)
+                        throw new FormatException();
                     parsedValue = ParseFieldValue(fieldValue, columnType, fieldElement);
                 }
                 catch (FormatException)
@@ -416,8 +419,8 @@ namespace PPDS.Migration.Formats
                 "bool" or "boolean" => CmtValueFormat.ParseBoolean(value!),
                 "datetime" => CmtValueFormat.ParseDateTime(value!),
                 "guid" or "uniqueidentifier" => CmtValueFormat.ParseGuid(value!),
-                "lookup" or "customer" or "owner" or "entityreference" => ParseEntityReference(element, strict: true),
-                "partylist" => ParseEntityReference(element, strict: false),
+                "lookup" or "customer" or "owner" or "entityreference" or "partylist" => ParseEntityReference(element),
+                "optionsetvaluecollection" or "virtual" => CmtValueFormat.ParseChoices(value!),
                 "optionset" or "optionsetvalue" or "picklist" => new OptionSetValue(CmtValueFormat.ParseInt32(value!)),
                 "state" or "status" => new OptionSetValue(CmtValueFormat.ParseInt32(value!)),
                 "file" => ParseFileColumnValue(value, element),
@@ -480,11 +483,10 @@ namespace PPDS.Migration.Formats
         }
 
         /// <summary>
-        /// Reads a lookup. With <paramref name="strict"/>, an id that is not in the archive's id format or a
-        /// missing <c>lookupentity</c> throws <see cref="FormatException"/> (#1943); otherwise (party lists, #2117)
-        /// such a value is left out, as before.
+        /// Reads a lookup. An id that is not in the archive's id format or a missing <c>lookupentity</c> throws
+        /// <see cref="FormatException"/> (#1943).
         /// </summary>
-        private static EntityReference? ParseEntityReference(XElement element, bool strict)
+        private static EntityReference ParseEntityReference(XElement element)
         {
             // CMT format: GUID is element content, entity name is lookupentity attribute
             var idValue = element.Value;  // Element content (CMT format)
@@ -495,29 +497,12 @@ namespace PPDS.Migration.Formats
             }
 
             var entityName = element.Attribute("lookupentity")?.Value;
-            var name = element.Attribute("lookupentityname")?.Value;
-
-            if (strict)
+            if (string.IsNullOrEmpty(idValue) || string.IsNullOrWhiteSpace(entityName))
             {
-                if (string.IsNullOrEmpty(idValue) || string.IsNullOrWhiteSpace(entityName))
-                {
-                    throw new FormatException();
-                }
-
-                return new EntityReference(entityName, CmtValueFormat.ParseGuid(idValue!)) { Name = name };
+                throw new FormatException();
             }
 
-            if (string.IsNullOrEmpty(idValue) || !Guid.TryParse(idValue, out var id))
-            {
-                return null;
-            }
-
-            if (string.IsNullOrEmpty(entityName))
-            {
-                return null;
-            }
-
-            return new EntityReference(entityName, id) { Name = name };
+            return new EntityReference(entityName, CmtValueFormat.ParseGuid(idValue!)) { Name = element.Attribute("lookupentityname")?.Value };
         }
 
         private static void StripFileColumnMarkers(IReadOnlyDictionary<string, IReadOnlyList<Entity>> entityData)

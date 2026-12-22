@@ -42,6 +42,7 @@ namespace PPDS.Migration.Formats
         {
             if (data == null) throw new ArgumentNullException(nameof(data));
             if (string.IsNullOrEmpty(path)) throw new ArgumentNullException(nameof(path));
+            ArchiveValueCheck.ThrowIfUnsupported(data);
 
             _logger?.LogInformation("Writing data to {Path}", path);
 
@@ -50,7 +51,7 @@ namespace PPDS.Migration.Formats
 #else
             using var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.Asynchronous);
 #endif
-            await WriteAsync(data, stream, progress, cancellationToken).ConfigureAwait(false);
+            await WriteCheckedAsync(data, stream, progress, cancellationToken).ConfigureAwait(false);
         }
 
         /// <inheritdoc />
@@ -58,7 +59,12 @@ namespace PPDS.Migration.Formats
         {
             if (data == null) throw new ArgumentNullException(nameof(data));
             if (stream == null) throw new ArgumentNullException(nameof(stream));
+            ArchiveValueCheck.ThrowIfUnsupported(data);
+            await WriteCheckedAsync(data, stream, progress, cancellationToken).ConfigureAwait(false);
+        }
 
+        private async Task WriteCheckedAsync(MigrationData data, Stream stream, IProgressReporter? progress, CancellationToken cancellationToken)
+        {
             progress ??= IProgressReporter.Silent;
 
             using var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true);
@@ -223,6 +229,11 @@ namespace PPDS.Migration.Formats
 
         private async Task WriteFieldAsync(XmlWriter writer, string name, object? value)
         {
+            if (value is AliasedValue aliased)
+            {
+                value = aliased.Value;
+            }
+
             if (value == null)
             {
                 return;
@@ -246,6 +257,10 @@ namespace PPDS.Migration.Formats
 
                 case OptionSetValue osv:
                     await writer.WriteAttributeStringAsync(null, "value", null, osv.Value.ToString(CultureInfo.InvariantCulture)).ConfigureAwait(false);
+                    break;
+
+                case OptionSetValueCollection choices:
+                    await writer.WriteAttributeStringAsync(null, "value", null, CmtValueFormat.FormatChoices(choices)).ConfigureAwait(false);
                     break;
 
                 case Money m:
@@ -281,6 +296,10 @@ namespace PPDS.Migration.Formats
 
                 case double dbl:
                     await writer.WriteAttributeStringAsync(null, "value", null, dbl.ToString(CultureInfo.InvariantCulture)).ConfigureAwait(false);
+                    break;
+
+                case float f:
+                    await writer.WriteAttributeStringAsync(null, "value", null, f.ToString(CultureInfo.InvariantCulture)).ConfigureAwait(false);
                     break;
 
                 case FileColumnValue fcv:

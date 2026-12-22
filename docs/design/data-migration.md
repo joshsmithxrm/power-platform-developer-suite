@@ -85,6 +85,11 @@ between the tools and are not locked in to ours. PPDS adds to it: `importMode` f
 `relativeExact` date mode, and the contents of file columns under `files/`. Add to the format only
 what other readers can ignore, and never change what an existing part means.
 
+A choices (multi-select) column has the type `optionsetvaluecollection` and a value such as
+`[-1,100000000,100000001,-1]`. The list replaces the whole set, `[-1,-1]` clears it, and a record without
+the column leaves the target as it is. Never write a value that has no format in the file: the export fails
+and names the column (`ArchiveValueCheck`).
+
 ## When you change this code
 
 - Refuse before the first write whenever the plan can be checked up front. `ImportPlanGuard` and
