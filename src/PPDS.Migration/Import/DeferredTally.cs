@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Linq;
 using System.Threading;
+using PPDS.Dataverse.Security;
 using PPDS.Migration.Progress;
 
 namespace PPDS.Migration.Import
@@ -17,6 +18,7 @@ namespace PPDS.Migration.Import
         private int _notAttempted;
         private int _updated;
         private int _rejected;
+        private int _unresolved;
         private StopMark? _stop;
 
         /// <summary>Records whose deferred update was confirmed.</summary>
@@ -34,7 +36,23 @@ namespace PPDS.Migration.Import
                 Interlocked.Add(ref _rejected, records);
         }
 
-        internal void AddUnresolved(MigrationError error) => _errors.Enqueue(error);
+        internal void AddUnresolved(MigrationError error)
+        {
+            _errors.Enqueue(error);
+            Interlocked.Increment(ref _unresolved);
+        }
+
+        /// <summary>Lists why Dataverse refused an update. The record itself is counted by <see cref="AddRejected"/>.</summary>
+        internal void AddRejection(string entityName, Guid sourceId, int? errorCode, string message) =>
+            _errors.Enqueue(new MigrationError
+            {
+                EntityLogicalName = entityName,
+                Phase = MigrationPhase.ProcessingDeferredFields,
+                RecordId = sourceId == Guid.Empty ? null : sourceId,
+                ErrorCode = errorCode,
+                Operation = "Update",
+                Message = "Deferred lookup update failed: " + ConnectionStringRedactor.RedactExceptionMessage(message)
+            });
 
         internal void AddNotAttempted(int records)
         {
@@ -82,7 +100,8 @@ namespace PPDS.Migration.Import
             var updated = Updated;
             var errors = _errors.ToArray();
             var unconfirmed = errors.Count(error => error.IsUnconfirmed);
-            var failures = Volatile.Read(ref _rejected) + errors.Length - unconfirmed;
+            var unresolved = Volatile.Read(ref _unresolved);
+            var failures = Volatile.Read(ref _rejected) + unresolved;
             var notAttempted = Volatile.Read(ref _notAttempted);
             return new PhaseResult
             {
@@ -91,6 +110,7 @@ namespace PPDS.Migration.Import
                 SuccessCount = updated,
                 FailureCount = failures,
                 UnconfirmedCount = unconfirmed,
+                UnresolvedCount = unresolved,
                 NotAttemptedCount = notAttempted,
                 Duration = duration,
                 Errors = errors
