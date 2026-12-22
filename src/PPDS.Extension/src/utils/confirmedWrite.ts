@@ -65,20 +65,20 @@ async function isConfirmed(target: WriteTarget, asked: ProtectedEnvironment, que
  * sends it again with the confirmation. The daemon refuses before it writes, so the change is never made twice.
  *
  * One yes covers later writes with the same profile in this window, until the saved type of the environment changes.
- * `everyTime` asks each time instead. Resolves to undefined when the user does not confirm.
+ * `everyTime` asks each time instead. Resolves to 'cancelled' when the user does not confirm.
  */
-export async function sendWrite<T extends object>(
+export async function sendWrite<T>(
     target: WriteTarget,
     question: string,
     button: string,
     send: (confirmEnvironment?: string) => Promise<T>,
     { everyTime = false } = {},
-): Promise<T | undefined> {
+): Promise<T | 'cancelled'> {
     try {
         return await send();
     } catch (error) {
         const asked = confirmationNeeded(error);
         if (!asked) throw error;
-        return await isConfirmed(target, asked, question, button, everyTime) ? await send(asked.url) : undefined;
+        return await isConfirmed(target, asked, question, button, everyTime) ? await send(asked.url) : 'cancelled';
     }
 }

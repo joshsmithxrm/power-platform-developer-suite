@@ -385,13 +385,15 @@ export class WebResourcesPanel extends WebviewPanelBase<WebResourcesPanelWebview
         try {
             const result = await sendWrite(target, `Publish ${ids.length} web resource${ids.length === 1 ? '' : 's'}?`, 'Publish',
                 confirm => this.daemon.webResourcesPublish(ids, target.environmentUrl, target.profileName, confirm), { everyTime: true });
-            if (!result) return;
+            if (result === 'cancelled') return;
+            if (this.movedFrom(target, `Published ${result.publishedCount} web resource(s)`)) return;
             this.postMessage({
                 command: 'publishResult',
                 count: result.publishedCount,
             });
         } catch (error) {
             const msg = error instanceof Error ? error.message : String(error);
+            if (this.movedFrom(target, `Publish failed: ${msg}`, true)) return;
             this.postMessage({
                 command: 'publishResult',
                 count: 0,
@@ -407,9 +409,11 @@ export class WebResourcesPanel extends WebviewPanelBase<WebResourcesPanelWebview
         try {
             this.postMessage({ command: 'loading' });
             await this.daemon.webResourcesPublishAll(target.environmentUrl, target.profileName, target.environmentUrl);
+            if (this.movedFrom(target, 'Published all customizations')) return;
             await this.loadWebResources();
         } catch (error) {
             const msg = error instanceof Error ? error.message : String(error);
+            if (this.movedFrom(target, `Publish All failed: ${msg}`, true)) return;
             this.postMessage({ command: 'error', message: `Publish All failed: ${msg}` });
         }
     }

@@ -297,10 +297,12 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
 
         try {
             const result = await this.daemon.pluginTracesDelete(ids, undefined, target.environmentUrl, target.profileName, target.environmentUrl);
+            if (this.movedFrom(target, `Deleted ${result.deletedCount} trace(s)`)) return;
             this.postMessage({ command: 'deleteComplete', deletedCount: result.deletedCount });
             await this.loadTraces();
         } catch (error) {
             const msg = error instanceof Error ? error.message : String(error);
+            if (this.movedFrom(target, `Failed to delete traces: ${msg}`, true)) return;
             this.postMessage({ command: 'error', message: `Failed to delete traces: ${msg}` });
         }
     }
@@ -311,10 +313,12 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
 
         try {
             const result = await this.daemon.pluginTracesDelete(undefined, days, target.environmentUrl, target.profileName, target.environmentUrl);
+            if (this.movedFrom(target, `Deleted ${result.deletedCount} trace(s)`)) return;
             this.postMessage({ command: 'deleteComplete', deletedCount: result.deletedCount });
             await this.loadTraces();
         } catch (error) {
             const msg = error instanceof Error ? error.message : String(error);
+            if (this.movedFrom(target, `Failed to delete traces: ${msg}`, true)) return;
             this.postMessage({ command: 'error', message: `Failed to delete traces: ${msg}` });
         }
     }
@@ -344,10 +348,11 @@ export class PluginTracesPanel extends WebviewPanelBase<PluginTracesPanelWebview
             const result = isAll
                 ? await send(target.environmentUrl)
                 : await sendWrite(target, `Set the trace level to '${level}'?`, 'Set', send);
-            if (!result) return;
+            if (result === 'cancelled' || this.movedFrom(target, `Set the trace level to '${level}'`)) return;
             await this.loadTraceLevel();
         } catch (error) {
             const msg = error instanceof Error ? error.message : String(error);
+            if (this.movedFrom(target, `Failed to set trace level: ${msg}`, true)) return;
             this.postMessage({ command: 'error', message: `Failed to set trace level: ${msg}` });
         }
     }

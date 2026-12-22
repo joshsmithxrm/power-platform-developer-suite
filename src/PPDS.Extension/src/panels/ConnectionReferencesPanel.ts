@@ -419,7 +419,7 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
                 connectionId ? 'Bind' : 'Clear',
                 confirm => this.daemon.connectionReferencesBind(logicalName, connectionId, target.environmentUrl, target.profileName, confirm),
             );
-            if (!result) {
+            if (result === 'cancelled') {
                 if (sameEnvironment()) this.postMessage({ command: 'bindCancelled' });
                 return;
             }

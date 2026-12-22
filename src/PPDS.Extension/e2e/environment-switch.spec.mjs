@@ -43,6 +43,7 @@ const ANSWERS = {
     pluginTracesGet: { trace },
     pluginTracesTraceLevel: { level: 'Exception', levelValue: 1 },
     pluginTracesDelete: { deletedCount: 1 },
+    pluginTracesSetTraceLevel: { success: true },
     connectionReferencesList: { references: [reference], totalCount: 1 },
     connectionReferencesGet: { reference },
     connectionReferencesBind: { reference },
@@ -184,7 +185,7 @@ test('Plugin Traces deletes and exports nothing of the previous environment', as
     expect(panel.calls.filter(call => call.method === 'pluginTracesDelete')).toEqual([]);
 });
 
-test('Plugin Traces does not set the trace level of the environment picked before the question was answered', async ({ page }) => {
+test('Plugin Traces sets the trace level where the question said, and says so after a switch', async ({ page }) => {
     const panel = await open(page, 'PluginTracesPanel');
     await expect(page.locator('#trace-level-indicator')).toHaveText('Exception');
     let answer;
@@ -192,9 +193,11 @@ test('Plugin Traces does not set the trace level of the environment picked befor
     const setting = panel.host.handleMessage({ command: 'setTraceLevel', level: 'All' });
     await panel.switchToC();
     answer('Set to All');
+    await panel.failTheLoad();
     await setting;
-    expect(panel.state.dialogs.at(-1).message).toContain('The trace level was not changed');
-    expect(panel.calls.filter(call => call.method === 'pluginTracesSetTraceLevel')).toEqual([]);
+    expect(panel.calls.filter(call => call.method === 'pluginTracesSetTraceLevel').map(call => call.args)).toEqual([['All', A, 'p', A]]);
+    expect(panel.state.dialogs.map(dialog => dialog.detail ?? dialog.message)).toEqual([
+        'Environment: Env A\nProfile: p', "Set the trace level to 'All' (environment: Env A)"]);
 });
 
 test('Metadata Browser drops the selected table', async ({ page }) => {

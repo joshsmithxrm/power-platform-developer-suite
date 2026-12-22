@@ -134,7 +134,7 @@ describe('plugin tree context-menu commands', () => {
         expect(question).toContain('profile "panel-profile"');
         expect(options).toEqual({ modal: true });
         expect(button).toBe('Disable');
-        expect(daemon.pluginsToggleStep).toHaveBeenCalledExactlyOnceWith(STEP_ID, false, PANEL_ENV, 'panel-profile');
+        expect(daemon.pluginsToggleStep).toHaveBeenCalledExactlyOnceWith(STEP_ID, false, PANEL_ENV, 'panel-profile', PANEL_ENV);
         expect(posted().at(-1)).toEqual({ command: 'stepToggled', nodeId: STEP_ID, isEnabled: false });
     });
 
@@ -145,7 +145,7 @@ describe('plugin tree context-menu commands', () => {
 
         await run('ppds.pluginTreeEnableStep', panel, { nodeId: STEP_ID, nodeType: 'step', nodeName: 'S' });
 
-        expect(daemon.pluginsToggleStep).toHaveBeenCalledExactlyOnceWith(STEP_ID, true, PANEL_ENV, 'panel-profile');
+        expect(daemon.pluginsToggleStep).toHaveBeenCalledExactlyOnceWith(STEP_ID, true, PANEL_ENV, 'panel-profile', PANEL_ENV);
     });
 
     it('sends nothing when the confirmation is dismissed', async () => {
@@ -173,7 +173,7 @@ describe('plugin tree context-menu commands', () => {
 
         await run(command, panel, { nodeId: STEP_ID, nodeType: 'step', nodeName: 'S' });
 
-        expect(daemon.pluginsToggleStep).toHaveBeenCalledExactlyOnceWith(STEP_ID, enabled, PANEL_ENV, 'panel-profile');
+        expect(daemon.pluginsToggleStep).toHaveBeenCalledExactlyOnceWith(STEP_ID, enabled, PANEL_ENV, 'panel-profile', PANEL_ENV);
         expect(posted()).toEqual([]);
         expect(vscode.window.showInformationMessage).toHaveBeenCalledExactlyOnceWith(
             `Done: ${label} step "S". Environment: Panel Env (${PANEL_ENV}), profile "panel-profile"`);
@@ -189,7 +189,7 @@ describe('plugin tree context-menu commands', () => {
 
         await run('ppds.pluginTreeUnregister', panel, { nodeId: STEP_ID, nodeType: 'step', nodeName: 'S' });
 
-        expect(daemon.pluginsUnregister).toHaveBeenCalledExactlyOnceWith('step', STEP_ID, false, PANEL_ENV, 'panel-profile');
+        expect(daemon.pluginsUnregister).toHaveBeenCalledExactlyOnceWith('step', STEP_ID, false, PANEL_ENV, 'panel-profile', PANEL_ENV);
     });
 
     it('Unregister on a package says what goes with it, and never cascades to steps', async () => {
@@ -200,7 +200,7 @@ describe('plugin tree context-menu commands', () => {
         await run('ppds.pluginTreeUnregister', panel, { nodeId: PKG_ID, nodeType: 'package', nodeName: 'Contoso' });
 
         expect(lastQuestion()).toContain('Unregister package "Contoso" with its assemblies and their plug-in types? This cannot be undone.');
-        expect(daemon.pluginsUnregister).toHaveBeenCalledExactlyOnceWith('package', PKG_ID, false, PANEL_ENV, 'panel-profile');
+        expect(daemon.pluginsUnregister).toHaveBeenCalledExactlyOnceWith('package', PKG_ID, false, PANEL_ENV, 'panel-profile', PANEL_ENV);
     });
 
     it('Unregister on an assembly says its plug-in types go with it, never cascades, and removes the node', async () => {
@@ -212,7 +212,7 @@ describe('plugin tree context-menu commands', () => {
 
         expect(lastQuestion()).toContain('Unregister assembly "Contoso.Plugins (1.0.0.0)" and its plug-in types? This cannot be undone.');
         expect(lastQuestion()).toContain(PANEL_ENV);
-        expect(daemon.pluginsUnregister).toHaveBeenCalledExactlyOnceWith('assembly', ASM_ID, false, PANEL_ENV, 'panel-profile');
+        expect(daemon.pluginsUnregister).toHaveBeenCalledExactlyOnceWith('assembly', ASM_ID, false, PANEL_ENV, 'panel-profile', PANEL_ENV);
         expect(posted()).toContainEqual({ command: 'nodeRemoved', nodeId: ASM_ID });
     });
 
@@ -233,8 +233,8 @@ describe('plugin tree context-menu commands', () => {
         await run('ppds.pluginTreeUnregister', panel, { nodeId: `serviceendpoint:${SE_ID}`, nodeType: 'serviceEndpoint', nodeName: 'Hook' });
         await run('ppds.pluginTreeUnregister', panel, { nodeId: `customapi:${API_ID}`, nodeType: 'customApi', nodeName: 'new_Api' });
 
-        expect(daemon.serviceEndpointsUnregister).toHaveBeenCalledExactlyOnceWith(SE_ID, false, PANEL_ENV, 'panel-profile');
-        expect(daemon.customApisUnregister).toHaveBeenCalledExactlyOnceWith(API_ID, false, PANEL_ENV, 'panel-profile');
+        expect(daemon.serviceEndpointsUnregister).toHaveBeenCalledExactlyOnceWith(SE_ID, false, PANEL_ENV, 'panel-profile', PANEL_ENV);
+        expect(daemon.customApisUnregister).toHaveBeenCalledExactlyOnceWith(API_ID, false, PANEL_ENV, 'panel-profile', PANEL_ENV);
         expect(daemon.pluginsUnregister).not.toHaveBeenCalled();
         expect(posted()).toContainEqual({ command: 'nodeRemoved', nodeId: `serviceendpoint:${SE_ID}` });
     });
@@ -480,7 +480,7 @@ describe('plugin tree context-menu commands', () => {
 
         expect(lastQuestion()).toContain(`Panel Env (${PANEL_ENV}), profile "panel-profile"`);
         expect(lastQuestion()).not.toContain(OTHER_ENV);
-        expect(ownDaemon.pluginsToggleStep).toHaveBeenCalledExactlyOnceWith(STEP_ID, false, PANEL_ENV, 'panel-profile');
+        expect(ownDaemon.pluginsToggleStep).toHaveBeenCalledExactlyOnceWith(STEP_ID, false, PANEL_ENV, 'panel-profile', PANEL_ENV);
         expect(activeDaemon.pluginsToggleStep).not.toHaveBeenCalled();
     });
 });

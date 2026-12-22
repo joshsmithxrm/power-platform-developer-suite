@@ -162,6 +162,18 @@ export abstract class WebviewPanelBase<
     }
 
     /**
+     * Tells how a write ended when the panel has moved to another environment since: its page then shows other
+     * data, and a text on it would read as if it were about that. Returns whether it has moved.
+     */
+    protected movedFrom(target: WriteTarget, outcome: string, failed = false): boolean {
+        if (this.environmentUrl === target.environmentUrl && sameProfile(this.profileName, target.profileName)) return false;
+        const text = `${outcome} (environment: ${target.environmentName})`;
+        if (failed) void showErrorWithReport(text);
+        else void vscode.window.showInformationMessage(text);
+        return true;
+    }
+
+    /**
      * Invalidate every in-flight request. Called whenever the panel's environment changes;
      * a panel with its own environment picker (`QueryPanel`) calls it when its target changes.
      */

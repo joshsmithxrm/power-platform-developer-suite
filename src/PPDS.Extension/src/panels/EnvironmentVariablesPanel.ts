@@ -265,11 +265,13 @@ export class EnvironmentVariablesPanel extends WebviewPanelBase<EnvironmentVaria
         try {
             const result = await sendWrite(target, `Change the value of ${schemaName}?`, 'Change',
                 confirm => this.daemon.environmentVariablesSet(schemaName, value, target.environmentUrl, target.profileName, confirm));
-            if (!result) return; // The edit dialog stays open with the new value.
+            if (result === 'cancelled') return; // The edit dialog stays open with the new value.
+            if (this.movedFrom(target, `Saved ${schemaName}`)) return;
             this.postMessage({ command: 'variableSaved', schemaName, success: result.success });
             await this.loadEnvironmentVariables();
         } catch (error) {
             const msg = error instanceof Error ? error.message : String(error);
+            if (this.movedFrom(target, `Failed to save ${schemaName}: ${msg}`, true)) return;
             this.postMessage({ command: 'error', message: `Failed to save variable: ${msg}` });
         }
     }

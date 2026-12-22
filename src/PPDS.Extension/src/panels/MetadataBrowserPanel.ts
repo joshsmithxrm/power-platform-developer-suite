@@ -263,7 +263,8 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
             const params = { solutionUniqueName, schemaName, displayName, pluralDisplayName, description, ownershipType };
             const result = await sendWrite(target, `Create table ${schemaName}?`, 'Create',
                 confirm => this.daemon.metadataCreateTable(params, target.environmentUrl, target.profileName, confirm));
-            if (!result) return;
+            if (result === 'cancelled') return;
+            if (this.movedFrom(target, result.success ? `Table '${result.logicalName ?? schemaName}' created` : `Failed to create table: ${result.error}`, !result.success)) return;
             this.postMessage({ command: 'authoringResult', result });
             if (result.success) {
                 vscode.window.showInformationMessage(`Table '${result.logicalName ?? schemaName}' created successfully.`);
@@ -271,6 +272,7 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
             }
         } catch (error) {
             const msg = error instanceof Error ? error.message : String(error);
+            if (this.movedFrom(target, `Failed to create table: ${msg}`, true)) return;
             this.postMessage({ command: 'error', message: `Failed to create table: ${msg}` });
         }
     }
@@ -289,6 +291,7 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
                 target.profileName,
                 target.environmentUrl,
             );
+            if (this.movedFrom(target, result.success ? `Table '${entityLogicalName}' deleted` : `Failed to delete table: ${result.error}`, !result.success)) return;
             this.postMessage({ command: 'deleteResult', result });
             if (result.success) {
                 vscode.window.showInformationMessage(`Table '${entityLogicalName}' deleted successfully.`);
@@ -298,6 +301,7 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
             }
         } catch (error) {
             const msg = error instanceof Error ? error.message : String(error);
+            if (this.movedFrom(target, `Failed to delete table: ${msg}`, true)) return;
             this.postMessage({ command: 'error', message: `Failed to delete table: ${msg}` });
         }
     }
@@ -321,7 +325,8 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
             const params = { solutionUniqueName, entityLogicalName, schemaName, displayName, description, columnType };
             const result = await sendWrite(target, `Create column ${schemaName} in ${entityLogicalName}?`, 'Create',
                 confirm => this.daemon.metadataCreateColumn(params, target.environmentUrl, target.profileName, confirm));
-            if (!result) return;
+            if (result === 'cancelled') return;
+            if (this.movedFrom(target, result.success ? `Column '${result.logicalName ?? schemaName}' created` : `Failed to create column: ${result.error}`, !result.success)) return;
             this.postMessage({ command: 'authoringResult', result });
             if (result.success) {
                 vscode.window.showInformationMessage(`Column '${result.logicalName ?? schemaName}' created successfully.`);
@@ -329,6 +334,7 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
             }
         } catch (error) {
             const msg = error instanceof Error ? error.message : String(error);
+            if (this.movedFrom(target, `Failed to create column: ${msg}`, true)) return;
             this.postMessage({ command: 'error', message: `Failed to create column: ${msg}` });
         }
     }
@@ -347,6 +353,7 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
                 target.profileName,
                 target.environmentUrl,
             );
+            if (this.movedFrom(target, result.success ? `Column '${columnLogicalName}' deleted` : `Failed to delete column: ${result.error}`, !result.success)) return;
             this.postMessage({ command: 'deleteResult', result });
             if (result.success) {
                 vscode.window.showInformationMessage(`Column '${columnLogicalName}' deleted successfully.`);
@@ -356,6 +363,7 @@ export class MetadataBrowserPanel extends WebviewPanelBase<MetadataBrowserPanelW
             }
         } catch (error) {
             const msg = error instanceof Error ? error.message : String(error);
+            if (this.movedFrom(target, `Failed to delete column: ${msg}`, true)) return;
             this.postMessage({ command: 'error', message: `Failed to delete column: ${msg}` });
         }
     }

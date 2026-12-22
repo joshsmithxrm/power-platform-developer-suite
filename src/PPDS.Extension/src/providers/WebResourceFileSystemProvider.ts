@@ -613,7 +613,7 @@ export class WebResourceFileSystemProvider implements vscode.FileSystemProvider,
             // The request may have reached the server before it failed.
             throw this.unconfirmedWrite(key, content, parsed.filename, error);
         }
-        if (result === undefined) throw cancelledError(parsed.filename);
+        if (result === 'cancelled') throw cancelledError(parsed.filename);
 
         const status = classifyUpdate(result);
         if (status === 'rejected') {
