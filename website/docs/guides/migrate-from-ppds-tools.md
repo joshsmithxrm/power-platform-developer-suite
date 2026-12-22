@@ -142,6 +142,8 @@ Copy-DataverseData -SchemaPath schema.xml -SourceEnvironment Development -Target
 ppds data copy --schema schema.xml --source-profile dev-reader --source-env Development --target-profile test-writer --target-env Test
 ```
 
+Starting with CLI 2.0.0, a target that is saved as Production, or has no saved type, also needs `--confirm-env` with its full URL.
+
 ## Replace 1.1.0-only parameters
 
 | Old parameter | What to do in the CLI |

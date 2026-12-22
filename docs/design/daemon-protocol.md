@@ -74,8 +74,7 @@ The tests for these rules are `daemonHandshake.test.ts` and `daemonTransportClos
 
 ## A confirmation is not a security boundary
 
-Writes to a protected environment need a confirmation in every CLI command except the `data`
-commands, in the MCP tools that write, and in the daemon for forms, views and flow activation. The
+Writes to a protected environment need a confirmation in every CLI command, in the MCP tools that write, and in the daemon for forms, views and flow activation. The
 rest does not check this yet
 ([#1704](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1704)). A change that
 lowers an environment's protection always needs a confirmation that names the environment. This

@@ -34,6 +34,7 @@ public sealed class ReviewedChangeCommandTests : IDisposable
     private readonly FakeFetchXmlDataverse _fake = new("account");
     private readonly List<Guid> _written = [];
     private bool _byFilter;
+    private EnvironmentType? _type = EnvironmentType.Development;
     private readonly string _file = Path.Combine(Path.GetTempPath(), $"ppds-reviewed-{Guid.NewGuid():N}.csv");
 
     public ReviewedChangeCommandTests()
@@ -342,6 +343,65 @@ public sealed class ReviewedChangeCommandTests : IDisposable
         _written.Should().BeEmpty();
     }
 
+    // #1015: the dry run shows the environment next to the code, so the code confirms it. --force says nothing about it.
+    [Theory]
+    [InlineData("update")]
+    [InlineData("delete")]
+    public async Task AProtectedEnvironment_IsConfirmedByTheCodeOrItsAddress_NotByForce(string verb)
+    {
+        _type = null;
+        var code = await CodeAsync(verb);
+
+        var (forced, _, refusal) = await RunAsync(verb, null, "--force");
+        forced.Should().Be(ExitCodes.ConfirmationRequired);
+        refusal.Should().Contain($"--confirm-env {TestEnvironmentConfirmation.Url}");
+        _written.Should().BeEmpty();
+
+        (await RunAsync(verb, null, "--reviewed", code)).Exit.Should().Be(ExitCodes.Success);
+        _written.Should().HaveCount(3);
+
+        (await RunAsync(verb, null, "--force", "--confirm-env", TestEnvironmentConfirmation.Url)).Exit.Should().Be(ExitCodes.Success);
+        _written.Should().HaveCount(6);
+    }
+
+    [Theory]
+    [InlineData("update")]
+    [InlineData("delete")]
+    public async Task TheCode_DoesNotOverrideAnotherConfirmedAddress(string verb)
+    {
+        _type = EnvironmentType.Production;
+        var code = await CodeAsync(verb);
+
+        var (exit, _, stderr) = await RunAsync(verb, null, "--reviewed", code, "--confirm-env", "https://other.crm.dynamics.com");
+
+        exit.Should().NotBe(ExitCodes.Success);
+        stderr.Should().Contain("does not match the resolved target");
+        _written.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("update", EnvironmentType.Production, "Production", true)]
+    [InlineData("delete", null, "Unknown", true)]
+    [InlineData("update", EnvironmentType.Development, "Development", false)]
+    public async Task ADryRun_ShowsTheEnvironmentNextToTheCode_AndWhatTheWriteNeeds(
+        string verb, EnvironmentType? type, string shownType, bool protectedTarget)
+    {
+        _type = type;
+
+        var (exit, _, stderr) = await RunAsync(verb, null, "--dry-run");
+        var (_, stdout, _) = await RunAsync(verb, null, "--dry-run", "-f", "json");
+
+        exit.Should().Be(ExitCodes.Success);
+        stderr.Should().Contain($"Environment: {TestEnvironmentConfirmation.Url} (type: {shownType}, ");
+        stderr.Contains($"--confirm-env {TestEnvironmentConfirmation.Url}", StringComparison.Ordinal).Should().Be(protectedTarget);
+        using var output = JsonDocument.Parse(stdout);
+        var environment = output.RootElement.GetProperty("environment");
+        environment.GetProperty("url").GetString().Should().Be(TestEnvironmentConfirmation.Url);
+        environment.GetProperty("type").GetString().Should().Be(shownType);
+        environment.GetProperty("needsConfirmation").GetBoolean().Should().Be(protectedTarget);
+        _written.Should().BeEmpty();
+    }
+
     private void WriteFile(string value, params string[] labels) =>
         File.WriteAllLines(_file, ["accountid,description", .. labels.Select(l => $"{_fake.IdOf(l)},{value}")]);
 
@@ -410,7 +470,7 @@ public sealed class ReviewedChangeCommandTests : IDisposable
         var metadata = new Mock<IMetadataQueryService>();
         metadata.Setup(m => m.GetEntityAsync("account", false, false, false, false, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EntityMetadataDto { LogicalName = "account", SchemaName = "Account", DisplayName = "Account", PrimaryIdAttribute = "accountid" });
-        return Task.FromResult(new ServiceCollection()
+        return Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation(_type)
             .AddSingleton<IDataQueryService>(new DataQueryService(
                 _fake.CreatePool(), FilterTestColumns.Provider(), NullLogger<DataQueryService>.Instance))
             .AddSingleton<IDataUpdateValueService>(new DataUpdateValueService(

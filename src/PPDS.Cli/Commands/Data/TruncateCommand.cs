@@ -4,7 +4,6 @@ using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Progress;
-using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Services.Data;
 using PPDS.Dataverse.BulkOperations;
 
@@ -96,7 +95,8 @@ public static class TruncateCommand
             bypassFlowsOption,
             continueOnErrorOption,
             DataCommandGroup.ProfileOption,
-            DataCommandGroup.EnvironmentOption
+            DataCommandGroup.EnvironmentOption,
+            EnvironmentConfirmation.Option
         };
 
         GlobalOptions.AddToCommand(command);
@@ -158,6 +158,10 @@ public static class TruncateCommand
                     cancellationToken)
                 : await providerFactory(profileName, environment, globalOptions, cancellationToken);
 
+            // --force only skips the question about the records.
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "data.truncate", globalOptions, cancellationToken);
+
             var connectionInfo = serviceProvider.GetRequiredService<ResolvedConnectionInfo>();
             var truncateService = serviceProvider.GetRequiredService<IDataTruncateService>();
 
@@ -194,24 +198,25 @@ public static class TruncateCommand
             // Dry-run mode: show what would be deleted and exit
             if (dryRun)
             {
+                var previewed = await EnvironmentConfirmation.DescribeAsync(serviceProvider, cancellationToken);
                 if (globalOptions.IsJsonMode)
                 {
                     WriteJsonResult(new TruncateResult
                     {
                         Success = true,
                         DryRun = true,
+                        Environment = previewed,
                         Entity = entity,
                         RecordCount = count
                     });
                 }
                 else
                 {
+                    previewed.Write();
                     Console.Error.WriteLine("[Dry-Run] No records deleted.");
                 }
                 return ExitCodes.Success;
             }
-
-            serviceProvider.GetRequiredService<IShakedownGuard>().EnsureCanMutate("data.truncate");
 
             // Confirmation prompt (unless --force)
             if (!force)
@@ -499,6 +504,7 @@ public static class TruncateCommand
     {
         public bool Success { get; init; }
         public bool DryRun { get; init; }
+        public PreviewedEnvironment? Environment { get; init; }
         public string? Entity { get; init; }
         public int RecordCount { get; init; }
         public int DeletedCount { get; init; }

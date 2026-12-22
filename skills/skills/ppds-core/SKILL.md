@@ -85,9 +85,10 @@ These rules are not style; agents must follow them.
    first write of a session. `ppds env config <url> --show` prints its type:
    `Production`, `Sandbox`, `Development`, `Test` or `Trial`; no `Type` line means
    `Unknown`. **Treat `Unknown` like `Production`: get the user's approval for
-   the exact change. Do not count on PPDS to ask; not every command does.**
-   Every command that writes, except the `ppds data` commands, refuses such an
-   environment without `--confirm-env <url>`: add it only after that approval.
+   the exact change.**
+   Every command that writes refuses such an environment without
+   `--confirm-env <url>`: add it only after that approval. `--force` does not
+   replace it.
 
 2. **Multi-environment confirmation.** When a session has touched more than
    one environment, or a command carries an explicit `--environment`

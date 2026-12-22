@@ -7,7 +7,6 @@ using Microsoft.Xrm.Sdk.Metadata;
 using PPDS.Cli.CsvLoader;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
-using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Services.Data;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Pooling;
@@ -162,6 +161,7 @@ public static class LoadCommand
             analyzeOption,
             DataCommandGroup.ProfileOption,
             DataCommandGroup.EnvironmentOption,
+            EnvironmentConfirmation.Option,
             outputFormatOption,
             verboseOption,
             debugOption
@@ -183,6 +183,7 @@ public static class LoadCommand
             var analyze = parseResult.GetValue(analyzeOption);
             var profile = parseResult.GetValue(DataCommandGroup.ProfileOption);
             var environment = parseResult.GetValue(DataCommandGroup.EnvironmentOption);
+            var confirmedEnvironment = parseResult.GetValue(EnvironmentConfirmation.Option);
             var outputFormat = parseResult.GetValue(outputFormatOption);
             var verbose = parseResult.GetValue(verboseOption);
             var debug = parseResult.GetValue(debugOption);
@@ -192,7 +193,7 @@ public static class LoadCommand
             return await ExecuteAsync(
                 entity, file, key, mappingFile, generateMappingFile,
                 dryRun, batchSize, bypassPlugins, bypassFlows, continueOnError, skipUnmapped, analyze,
-                profile, environment, outputFormat, verbose, debug,
+                profile, environment, confirmedEnvironment, outputFormat, verbose, debug,
                 cancellationToken, providerFactory);
         });
 
@@ -214,6 +215,7 @@ public static class LoadCommand
         bool analyze,
         string? profileName,
         string? environment,
+        string? confirmedEnvironment,
         OutputFormat outputFormat,
         bool verbose,
         bool debug,
@@ -234,6 +236,9 @@ public static class LoadCommand
                     ProfileServiceFactory.DefaultDeviceCodeCallback,
                     cancellationToken)
                 : await providerFactory(profileName, environment, cancellationToken);
+
+            if (!dryRun && !analyze && generateMappingFile == null)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "data.load", confirmedEnvironment, cancellationToken);
 
             if (outputFormat != OutputFormat.Json)
             {
@@ -293,10 +298,6 @@ public static class LoadCommand
                 SkipUnmapped = skipUnmapped
             };
 
-            // A dry run writes nothing, so a shakedown allows it.
-            if (!dryRun)
-                serviceProvider.GetRequiredService<IShakedownGuard>().EnsureCanMutate("data.load");
-
             // Execute load
             var bulkExecutor = serviceProvider.GetRequiredService<IBulkOperationExecutor>();
             var logger = serviceProvider.GetService<ILogger<CsvDataLoader>>();
@@ -321,13 +322,15 @@ public static class LoadCommand
             Console.Error.WriteLine();
 
             // Output results
+            var previewed = dryRun ? await EnvironmentConfirmation.DescribeAsync(serviceProvider, cancellationToken) : null;
             if (outputFormat == OutputFormat.Json)
             {
-                WriteJsonResult(result);
+                WriteJsonResult(result, previewed);
             }
             else
             {
                 WriteTextResult(result, dryRun);
+                previewed?.Write();
                 DataWriteOutcome.WriteRefusedBatches(result.Errors.Select(e => (e.RefusedBatch, $"row {e.RowNumber}")), continueOnError);
                 DataWriteOutcome.WriteStoppedAtError(continueOnError, result.Cancelled, result.FailureCount, result.UnconfirmedCount, result.NotAttemptedCount);
             }
@@ -388,6 +391,12 @@ public static class LoadCommand
         catch (ProfileBindingException ex)
         {
             return ex.WriteTo(ServiceFactory.CreateOutputWriter(outputFormat, debug));
+        }
+        catch (PpdsException ex) when (ex.ErrorCode.StartsWith("Environment.", StringComparison.Ordinal))
+        {
+            // Not confirmed, or the wrong environment: the same exit codes as every other command.
+            ServiceFactory.CreateOutputWriter(outputFormat, debug).WriteError(ExceptionMapper.Map(ex, debug: debug));
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {
@@ -680,12 +689,13 @@ public static class LoadCommand
         }
     }
 
-    private static void WriteJsonResult(LoadResult result)
+    private static void WriteJsonResult(LoadResult result, PreviewedEnvironment? previewed)
     {
         var output = new
         {
             success = result.Success,
             cancelled = result.Cancelled,
+            environment = previewed,
             totalRows = result.TotalRows,
             successCount = result.SuccessCount,
             failureCount = result.FailureCount,
