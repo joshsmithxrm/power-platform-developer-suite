@@ -173,6 +173,23 @@ public class CmtDataReaderValueFormatTests
     }
 
     [Theory]
+    [InlineData(@" timestamp=""2020-01-01T02:00:00.0000000+02:00""", true)]
+    [InlineData(@" timestamp=""2020-01-01T00:00:00.0000000Z""", true)]
+    [InlineData(@" timestamp=""01/01/2020 00:00:00""", false)]
+    [InlineData(@" timestamp=""""", false)]
+    [InlineData("", false)]
+    public async Task ExportTime_IsReadFromTheArchive_AndUnknownOtherwise(string attribute, bool known)
+    {
+        var stream = CreateRawArchive(
+            @"<entities><entity name=""test"" displayname=""Test""><fields /></entity></entities>",
+            $@"<entities{attribute}><entity name=""test""><records /></entity></entities>");
+
+        var result = await NewReader().ReadAsync(stream);
+
+        result.ExportedAt.Should().Be(known ? new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc) : default);
+    }
+
+    [Theory]
     [MemberData(nameof(Cultures))]
     public async Task ChoiceStateAndStatus_AreReadInvariantly(string culture)
     {

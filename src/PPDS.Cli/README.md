@@ -276,6 +276,19 @@ Options:
 - `--exclude-attributes` - Blacklist specific attributes
 - `--output-format`, `-f` - Output format (Text or Json)
 
+To keep demo data current, add `dateMode` to a date column in the schema file before you export. An import then moves the dates by the time since the export:
+
+| `dateMode` | Moves by |
+|---|---|
+| none, or `absolute` | nothing |
+| `relative` | whole weeks, to the nearest week, which keeps the weekday |
+| `relativeDaily` | whole days, to the nearest day |
+| `relativeExact` | the exact time (PPDS only) |
+
+Importing the same file again later moves the dates again, to match the later time.
+
+Dates move in UTC. If the clocks change between the old and the new date, a column that follows the user's time zone shows a time that is an hour off. If it holds midnight, as a user-local column that shows only the date does, it can show the day before. Date-only and time-zone-independent columns keep their day and time.
+
 #### Users
 
 Generate user mapping for cross-environment migrations.

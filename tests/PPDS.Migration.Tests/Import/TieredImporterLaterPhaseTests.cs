@@ -758,6 +758,106 @@ public class TieredImporterLaterPhaseTests
         from continueOnError in new[] { true, false }
         select new object[] { step, continueOnError };
 
+    private static readonly DateTime Due = new(2026, 3, 2, 9, 30, 0, DateTimeKind.Utc);
+
+    /// <summary>An archive with a due date and an unmarked date in two tables, written and read back (#2082).</summary>
+    private static async Task<MigrationData> DatedArchive(DateMode mode, DateTime exportedAt, ImportMode? tableMode = null, DateTime? due = null)
+    {
+        EntitySchema Table(string name) => new()
+        {
+            LogicalName = name, DisplayName = name, PrimaryIdField = name + "id", PrimaryNameField = "name", ImportMode = tableMode,
+            Fields = new[]
+            {
+                new FieldSchema { LogicalName = "due", DisplayName = "Due", Type = "datetime", DateMode = mode },
+                new FieldSchema { LogicalName = "born", DisplayName = "Born", Type = "datetime" }
+            }
+        };
+        Entity Row(string name) => new(name, Guid.NewGuid()) { ["due"] = due ?? Due, ["born"] = Due };
+        using var stream = new MemoryStream();
+        await new CmtDataWriter().WriteAsync(new MigrationData
+        {
+            Schema = new MigrationSchema { Entities = new[] { Table("account"), Table("contact") } },
+            EntityData = new Dictionary<string, IReadOnlyList<Entity>> { ["account"] = new[] { Row("account") }, ["contact"] = new[] { Row("contact") } },
+            ExportedAt = exportedAt
+        }, stream);
+        stream.Position = 0;
+        return await new CmtDataReader(new CmtSchemaReader()).ReadAsync(stream);
+    }
+
+    private static readonly ImportOptions CreateRows = new() { Mode = ImportMode.Create, UseBulkApis = true };
+
+    [Theory]
+    [InlineData(DateMode.Absolute, 0)]
+    [InlineData(DateMode.Relative, 21 * 24)]
+    [InlineData(DateMode.RelativeDaily, 18 * 24)]
+    [InlineData(DateMode.RelativeExact, 17 * 24 + 14)]
+    public async Task AgedArchive_MovesTheMarkedDates_ByTheTimeSinceTheExport_AlikeInEveryTable(DateMode mode, int hours)
+    {
+        var data = await DatedArchive(mode, DateTime.UtcNow.AddDays(-17).AddHours(-14));
+
+        var result = await CreateImporter().ImportAsync(data, Plan(tables: new[] { "account", "contact" }), CreateRows);
+
+        result.Success.Should().BeTrue();
+        _creates.Should().HaveCount(2);
+        var dates = _creates.Select(row => row.GetAttributeValue<DateTime>("due")).Distinct().ToList();
+        dates.Should().ContainSingle("every table moves by the same amount")
+            .Which.Should().BeCloseTo(Due.AddHours(hours), TimeSpan.FromMinutes(5));
+        _creates.Should().OnlyContain(row => row.GetAttributeValue<DateTime>("born") == Due);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RelativeDates_WithoutAUsableExportTime_AreRefusedBeforeAnyWrite(bool inTheFuture)
+    {
+        var data = await DatedArchive(DateMode.Relative, DateTime.UtcNow.AddDays(-30));
+        data.ExportedAt = inTheFuture ? DateTime.UtcNow.AddDays(2) : default;
+
+        var act = () => CreateImporter().ImportAsync(data, Plan(tables: new[] { "account", "contact" }), CreateRows);
+
+        var refusal = (await act.Should().ThrowAsync<ImportRefusedException>()).Which;
+        refusal.Reason.Should().Be("ExportTimeUnknown");
+        refusal.Message.Should().Contain("account.due").And.Contain("contact.due").And.Contain("Nothing was imported").And.NotContain("born");
+        _writes.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(DateMode.Absolute, null)]
+    [InlineData(DateMode.Relative, ImportMode.Skip)]
+    public async Task NoExportTime_IsAccepted_WhenNoTableToImportMovesDates(DateMode mode, ImportMode? tableMode)
+    {
+        var data = await DatedArchive(mode, DateTime.UtcNow, tableMode);
+        data.ExportedAt = default;
+
+        var result = await CreateImporter().ImportAsync(data, Plan(tables: new[] { "account", "contact" }), CreateRows);
+
+        result.Success.Should().BeTrue();
+        _creates.Should().OnlyContain(row => row.GetAttributeValue<DateTime>("due") == Due);
+    }
+
+    [Fact]
+    public async Task ExportClockSlightlyAhead_MovesNothing()
+    {
+        var data = await DatedArchive(DateMode.RelativeExact, DateTime.UtcNow.AddMinutes(10));
+
+        await CreateImporter().ImportAsync(data, Plan(tables: new[] { "account", "contact" }), CreateRows);
+
+        _creates.Should().HaveCount(2).And.OnlyContain(row => row.GetAttributeValue<DateTime>("due") == Due);
+    }
+
+    [Fact]
+    public async Task DateThatWouldPassTheLastPossibleYear_IsRefusedBeforeAnyWrite()
+    {
+        var data = await DatedArchive(DateMode.Relative, DateTime.UtcNow.AddDays(-30), due: new DateTime(9999, 12, 31, 0, 0, 0, DateTimeKind.Utc));
+
+        var act = () => CreateImporter().ImportAsync(data, Plan(tables: new[] { "account", "contact" }), CreateRows);
+
+        var refusal = (await act.Should().ThrowAsync<ImportRefusedException>()).Which;
+        refusal.Reason.Should().Be("DateOutOfRange");
+        refusal.Message.Should().Contain("account.due");
+        _writes.Should().BeEmpty();
+    }
+
     [Theory]
     [InlineData(ImportMode.Create)]
     [InlineData(ImportMode.Upsert)]
