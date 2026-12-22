@@ -36,7 +36,7 @@ public sealed class ImportConfirmationTests : IDisposable
     private readonly TextWriter _originalOut = Console.Out;
     private readonly TextWriter _originalError = Console.Error;
     private readonly TextReader _originalIn = Console.In;
-    private readonly Func<bool> _originalRedirected = EnvironmentConfirmation.IsInputRedirected;
+    private readonly Func<bool> _originalCanAsk = EnvironmentConfirmation.CanAsk;
     private readonly StringWriter _out = new();
     private readonly StringWriter _error = new();
     private int _sent;
@@ -45,7 +45,7 @@ public sealed class ImportConfirmationTests : IDisposable
     {
         Console.SetOut(_out);
         Console.SetError(_error);
-        EnvironmentConfirmation.IsInputRedirected = () => true;
+        EnvironmentConfirmation.CanAsk = () => false;
     }
 
     public void Dispose()
@@ -53,7 +53,7 @@ public sealed class ImportConfirmationTests : IDisposable
         Console.SetOut(_originalOut);
         Console.SetError(_originalError);
         Console.SetIn(_originalIn);
-        EnvironmentConfirmation.IsInputRedirected = _originalRedirected;
+        EnvironmentConfirmation.CanAsk = _originalCanAsk;
         File.Delete(_file);
     }
 
@@ -131,9 +131,29 @@ public sealed class ImportConfirmationTests : IDisposable
         Assert.Equal(options.Contains(Other) ? 0 : 1, _sent);
     }
 
+    [Theory]
+    [InlineData(false, false, null, true)]
+    [InlineData(true, false, null, false)]
+    [InlineData(false, true, null, false)]
+    [InlineData(false, false, "CI", false)]
+    [InlineData(false, false, "TF_BUILD", false)]
+    [InlineData(false, false, "GITHUB_ACTIONS", false)]
+    public void TheQuestion_IsAskedOnlyWhereSomebodyCanSeeAndAnswerIt(bool inputRedirected, bool errorRedirected, string? set, bool asks)
+        => Assert.Equal(asks, EnvironmentConfirmation.SomebodyCanAnswer(inputRedirected, errorRedirected, name => name == set ? "true" : null));
+
+    [Fact]
+    public async Task AnAddressWithoutHttps_IsRefusedWithExit3_AndTheMessageSaysWhatIsMissing()
+    {
+        Assert.Equal(ExitCodes.InvalidArguments, await RunAsync(EnvironmentType.Production, ["--confirm-env", "contoso.crm.dynamics.com"]));
+
+        Assert.Contains("--confirm-env", _error.ToString());
+        Assert.Contains("https://", _error.ToString());
+        Assert.Equal(0, _sent);
+    }
+
     private static void Answer(string? line)
     {
-        EnvironmentConfirmation.IsInputRedirected = () => false;
+        EnvironmentConfirmation.CanAsk = () => true;
         Console.SetIn(new StringReader(line is null ? "" : line + Environment.NewLine));
     }
 
