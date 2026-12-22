@@ -98,6 +98,9 @@ public static class ExportCommand
                 return ExitCodes.ValidationError;
             }
 
+            if (Path.GetDirectoryName(fullPath) is { } folder && !Directory.Exists(folder))
+                throw new DirectoryNotFoundException($"The output folder '{folder}' does not exist.");
+
             await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
                 profile,
                 environment,
