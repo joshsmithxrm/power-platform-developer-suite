@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `data update` shows what it would change before you confirm, and with `--dry-run`. For up to 10 records (the first 5 when there are more) it lists each column's current and new value, next to the total number of records. The `--dry-run` JSON has them in `sample`. If the current values cannot be read, nothing is updated. With `--force` no values are read. (#2367)
 - **Breaking: `import-jobs wait` fails when the import failed.** It printed "Import job completed" and exited 0 for every finished job. Now it exits 0 only when the job's own result says success or warning. Otherwise it exits 2 with `Solution.ImportFailed` and the reason, also in JSON. For an import that succeeded with warnings it says so (JSON `hasWarnings`). (#2244)
 - `data update`, `data load`, `data copy` and `data import --continue-on-error` write the good records of a batch when Dataverse refuses one of them, and list the error only for the refused record. They wrote none of the batch and listed that error for all of it (#2356).
 - `query sql`, `api request` and the `connections` commands accept every way to sign in: also a certificate (#2350), managed identity, GitHub or Azure DevOps federation, and user name with password, and a client secret from `PPDS_SPN_SECRET` or the four sign-in variables (#2363). They refused those, although the same sign-in could connect.

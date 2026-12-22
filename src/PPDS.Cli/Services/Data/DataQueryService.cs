@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.ServiceModel;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -19,6 +20,9 @@ namespace PPDS.Cli.Services.Data;
 /// </summary>
 public sealed class DataQueryService : IDataQueryService
 {
+    /// <summary>Dataverse's fault code for a record that does not exist.</summary>
+    private const int ObjectDoesNotExist = unchecked((int)0x80040217);
+
     private readonly IDataverseConnectionPool _pool;
     private readonly ICachedMetadataProvider _metadata;
     private readonly ILogger<DataQueryService> _logger;
@@ -228,6 +232,70 @@ public sealed class DataQueryService : IDataQueryService
         }
 
         return columns;
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<UpdatePreviewRecord>> PreviewUpdateAsync(
+        string entity,
+        IReadOnlyList<Entity> updates,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(entity);
+        ArgumentNullException.ThrowIfNull(updates);
+
+        try
+        {
+            var columns = (await _metadata.GetAttributesAsync(entity, cancellationToken))
+                .ToDictionary(c => c.LogicalName, StringComparer.OrdinalIgnoreCase);
+            var nameColumn = columns.Values.FirstOrDefault(c => c.IsPrimaryName && c.IsValidForRead)?.LogicalName;
+
+            await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
+            var previews = new List<UpdatePreviewRecord>(updates.Count);
+            foreach (var update in updates)
+            {
+                var readable = update.Attributes.Keys
+                    .Where(field => columns.TryGetValue(field, out var column) && column.IsValidForRead)
+                    .Append(nameColumn)
+                    .OfType<string>()
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+                Entity? current = null;
+                try
+                {
+                    current = await client.RetrieveAsync(entity, update.Id, new ColumnSet(readable), cancellationToken);
+                }
+                catch (FaultException<OrganizationServiceFault> ex) when (ex.Detail?.ErrorCode == ObjectDoesNotExist)
+                {
+                    // Reported for this record: an update never creates one.
+                }
+
+                previews.Add(new UpdatePreviewRecord(
+                    update.Id,
+                    nameColumn == null ? null : current?.GetAttributeValue<string>(nameColumn),
+                    current != null,
+                    update.Attributes.Select(change =>
+                    {
+                        var column = columns.GetValueOrDefault(change.Key);
+                        var value = current != null && current.Contains(change.Key) ? current[change.Key] : null;
+                        var currentValue = UpdatePreviewValue.From(value, column);
+                        return new UpdatePreviewChange(
+                            change.Key,
+                            currentValue,
+                            UpdatePreviewValue.From(change.Value, column),
+                            CurrentUnknown: current == null || currentValue.IsNotShown ||
+                                (value == null && (column is not { IsValidForRead: true } || column.IsSecured)));
+                    }).ToList()));
+            }
+
+            return previews;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "Failed to read the current values of entity {Entity}", entity);
+            throw new PpdsException(ErrorCodes.Query.ExecutionFailed,
+                $"The current values of the records in '{entity}' could not be read, so there is no preview of the change: " +
+                $"{ex.Message} Nothing was changed.", ex);
+        }
     }
 
     /// <inheritdoc />
