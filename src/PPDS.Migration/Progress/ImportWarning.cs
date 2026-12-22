@@ -16,6 +16,7 @@ namespace PPDS.Migration.Progress
         ///   <item><c>SCHEMA_MISMATCH</c> - Non-fatal schema differences</item>
         ///   <item><c>USER_MAPPING_FALLBACK</c> - User reference fell back to current user</item>
         ///   <item><c>TEAM_REFERENCE_NOT_IMPORTED</c> - Records reference a team the import does not write</item>
+        ///   <item><c>TABLES_NOT_STARTED</c> - Tables not written because an earlier table had a failed row</item>
         ///   <item><c>PLUGIN_REENABLE_FAILED</c> - Failed to re-enable plugin steps</item>
         /// </list>
         /// </remarks>
@@ -43,8 +44,17 @@ namespace PPDS.Migration.Progress
     /// </summary>
     public static class ImportWarningCodes
     {
-        /// <summary>Later writes withheld for unconfirmed rows.</summary>
+        /// <summary>
+        /// Later writes withheld: for the unconfirmed rows of one table, or, without a table name, for every written row
+        /// because the import failed while it was still writing tables.
+        /// </summary>
         public const string LaterPhasesSkipped = "LATER_PHASES_SKIPPED";
+
+        /// <summary>
+        /// Tables not written, because the import failed before them or because an earlier table had a failed or
+        /// unconfirmed row and ContinueOnError is off.
+        /// </summary>
+        public const string TablesNotStarted = "TABLES_NOT_STARTED";
 
         /// <summary>The source of an association was filtered or its table was skipped.</summary>
         public const string SourceSkipped = "LINK_SOURCE_SKIPPED";

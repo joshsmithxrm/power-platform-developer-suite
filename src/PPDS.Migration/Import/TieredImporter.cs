@@ -337,11 +337,12 @@ namespace PPDS.Migration.Import
             {
                 // Phase 1: Process tiers
                 var teamReferences = new ConcurrentBag<TeamReferenceTally>();
+                Func<string[]>? accountForTheRest = null;
                 try
                 {
                     await ProcessTiersAsync(
                         context, entityResults, errors, warnings, teamReferences,
-                        () => completedTiers++, cancellationToken).ConfigureAwait(false);
+                        () => completedTiers++, account => accountForTheRest = account, cancellationToken).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -349,6 +350,9 @@ namespace PPDS.Migration.Import
                     // The failure result carries the warning too. A progress observer failing
                     // while this exception unwinds must not replace it.
                     ReportUnwrittenTeamReferences(teamReferences, context, warnings, unwinding: true);
+                    var notReached = Array.Empty<string>();
+                    TryNotify(() => notReached = accountForTheRest?.Invoke() ?? notReached);
+                    ReportStopDuringWrites(notReached, entityResults, context, warnings);
                     throw;
                 }
                 var totalImported = entityResults.Sum(r => r.SuccessCount);
@@ -462,7 +466,7 @@ namespace PPDS.Migration.Import
                 // Complete goes through the internal tracked reporter, so a failure there is recognized
                 // like any other observer failure after a file rejection.
                 return BuildImportResult(
-                    plan, entityResults, errors, warnings,
+                    completedTiers, entityResults, errors, warnings,
                     totalImported, data.TotalRecordCount, CountSkipTableRecords(data), deferredResult, stateTransitionResult, relationshipResult,
                     stopwatch.Elapsed, phase1Duration, phase2Duration, phase4Duration,
                     options, context.TrackedProgress);
@@ -608,8 +612,14 @@ namespace PPDS.Migration.Import
         }
 
         /// <summary>
-        /// Processes all tiers sequentially, importing entities within each tier in parallel.
+        /// Processes all tiers sequentially, importing entities within each tier in parallel. Without
+        /// <see cref="ImportOptions.ContinueOnError"/>, no table is started once a table has a row that was rejected,
+        /// never ran or has an unknown outcome. Tables of the same tier that are already being written finish.
         /// </summary>
+        /// <remarks>
+        /// <paramref name="setAccountForTheRest"/> receives a function to call if this method throws. It counts the rows of
+        /// the tables that were not reached, and returns the names of all tables that were not started.
+        /// </remarks>
         private async Task ProcessTiersAsync(
             ImportContext context,
             ConcurrentBag<EntityImportResult> entityResults,
@@ -617,11 +627,46 @@ namespace PPDS.Migration.Import
             IWarningCollector warnings,
             ConcurrentBag<TeamReferenceTally> teamReferences,
             Action tierCompleted,
+            Action<Func<string[]>> setAccountForTheRest,
             CancellationToken cancellationToken)
         {
             var totalEntities = context.Data.EntityData.Count;
             var overallTotal = context.Data.TotalRecordCount;
             long overallProcessed = 0;
+            var stopped = 0; // 1 once a table failed and ContinueOnError is off
+            var notStarted = new ConcurrentBag<string>();
+            var reached = new ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
+
+            // A table that is not started still accounts for its rows. Returns how many were not sent.
+            int PublishNotStarted(string entityName, int tierNumber, IReadOnlyList<Entity> records)
+            {
+                var filtered = 0;
+                foreach (var row in records)
+                {
+                    if (SkippedByFilter(entityName, row, context))
+                    {
+                        context.WrittenRecords!.MarkFiltered(entityName, row.Id);
+                        filtered++;
+                    }
+                    else
+                    {
+                        context.WrittenRecords!.MarkNotStarted(entityName, row.Id);
+                    }
+                }
+
+                var rows = records.Count - filtered;
+                if (rows > 0) notStarted.Add(entityName);
+                PublishResult(new EntityImportResult
+                {
+                    EntityLogicalName = entityName,
+                    TierNumber = tierNumber,
+                    SkippedCount = filtered,
+                    PlannedWrites = rows,
+                    NotAttemptedCount = rows,
+                    Success = rows == 0
+                });
+                return rows;
+            }
 
             void PublishResult(EntityImportResult result)
             {
@@ -642,8 +687,59 @@ namespace PPDS.Migration.Import
                 }
             }
 
+            EntitySchema? SchemaOf(string entityName) => context.Data.Schema.Entities
+                .FirstOrDefault(e => e.LogicalName.Equals(entityName, StringComparison.OrdinalIgnoreCase));
+
+            // Publishes a table marked skip or without rows, and returns false for one that has rows to write.
+            bool PublishNothingToWrite(string entityName, int tierNumber, out IReadOnlyList<Entity> records)
+            {
+                var skipped = SchemaOf(entityName)?.ImportMode == ImportMode.Skip;
+                records = context.Data.EntityData.TryGetValue(entityName, out var rows) ? rows : Array.Empty<Entity>();
+                if (!skipped && records.Count > 0)
+                    return false;
+
+                PublishResult(new EntityImportResult
+                {
+                    EntityLogicalName = entityName,
+                    TierNumber = tierNumber,
+                    TableSkipped = skipped,
+                    SkippedCount = records.Count
+                });
+                return true;
+            }
+
+            void PublishWithoutStarting(string entityName, int tierNumber)
+            {
+                reached.TryAdd(entityName, 0);
+                if (!PublishNothingToWrite(entityName, tierNumber, out var records))
+                    PublishNotStarted(entityName, tierNumber, records);
+            }
+
+            string[] NotStartedTables() => notStarted.OrderBy(name => name, StringComparer.Ordinal).ToArray();
+
+            setAccountForTheRest(() =>
+            {
+                foreach (var tier in context.Plan.Tiers)
+                {
+                    foreach (var entityName in tier.Entities.Where(name => !reached.ContainsKey(name)))
+                        PublishWithoutStarting(entityName, tier.TierNumber);
+                }
+
+                return NotStartedTables();
+            });
+
             foreach (var tier in context.Plan.Tiers)
             {
+                if (Volatile.Read(ref stopped) != 0)
+                {
+                    foreach (var entityName in tier.Entities)
+                    {
+                        PublishWithoutStarting(entityName, tier.TierNumber);
+                    }
+
+                    continue;
+                }
+
                 var tierStopwatch = Stopwatch.StartNew();
                 var tierRecordsSuccess = 0L;
                 var tierRecordsFailed = 0L;
@@ -672,23 +768,18 @@ namespace PPDS.Migration.Import
                     },
                     async (entityName, ct) =>
                     {
-                        var entitySchema = context.Data.Schema.Entities
-                            .FirstOrDefault(e => e.LogicalName.Equals(entityName, StringComparison.OrdinalIgnoreCase));
-                        context.Data.EntityData.TryGetValue(entityName, out var records);
-                        if (entitySchema?.ImportMode == ImportMode.Skip || records == null || records.Count == 0)
+                        reached.TryAdd(entityName, 0);
+                        if (PublishNothingToWrite(entityName, tier.TierNumber, out var records))
+                            return;
+
+                        if (Volatile.Read(ref stopped) != 0)
                         {
-                            PublishResult(new EntityImportResult
-                            {
-                                EntityLogicalName = entityName,
-                                TierNumber = tier.TierNumber,
-                                TableSkipped = entitySchema?.ImportMode == ImportMode.Skip,
-                                SkippedCount = records?.Count ?? 0
-                            });
+                            Interlocked.Add(ref tierRecordsNotAttempted, PublishNotStarted(entityName, tier.TierNumber, records));
                             return;
                         }
 
                         // Determine effective import mode for this entity
-                        var effectiveMode = entitySchema?.ImportMode ?? context.Options.Mode;
+                        var effectiveMode = SchemaOf(entityName)?.ImportMode ?? context.Options.Mode;
 
                         context.Plan.DeferredFields.TryGetValue(entityName, out var deferredFields);
                         var entityFieldMetadata = context.TargetFieldMetadata.GetFieldsForEntity(entityName);
@@ -783,6 +874,12 @@ namespace PPDS.Migration.Import
 
                         result.Duration = entityStopwatch.Elapsed;
                         PublishResult(result);
+                        if (!context.Options.ContinueOnError &&
+                            (!result.Success || result.FailureCount + result.UnconfirmedCount + result.NotAttemptedCount > 0))
+                        {
+                            Interlocked.Exchange(ref stopped, 1);
+                        }
+
                         Interlocked.Add(ref tierRecordsSuccess, result.SuccessCount);
                         Interlocked.Add(ref tierRecordsFailed, result.FailureCount);
                         Interlocked.Add(ref tierRecordsNotAttempted, result.NotAttemptedCount);
@@ -844,6 +941,73 @@ namespace PPDS.Migration.Import
                 _logger?.LogInformation("Tier {Tier} complete: {Entities} entities, {Records} records in {Duration}",
                     tier.TierNumber, tier.Entities.Count, tierRecordsSuccess, tierDuration);
             }
+
+            ReportTablesNotStarted(NotStartedTables(), entityResults, context, warnings);
+        }
+
+        private bool SkippedByFilter(string entityName, Entity source, ImportContext context)
+        {
+            // A filter gets its own copy, so it cannot change the caller's record.
+            var record = new Entity(source.LogicalName, source.Id);
+            record.Attributes.AddRange(source.Attributes);
+            return _recordFilters.Any(filter => filter.CanHandle(entityName) && filter.ShouldSkip(record, context));
+        }
+
+        private static void ReportTablesNotStarted(
+            string[] tables, ConcurrentBag<EntityImportResult> entityResults, ImportContext context, IWarningCollector warnings)
+        {
+            if (tables.Length == 0) return;
+
+            var causes = entityResults.Where(r => r.FailureCount + r.UnconfirmedCount > 0 || r.LaterPhasesSkipped)
+                .Select(r => r.EntityLogicalName).Distinct().OrderBy(name => name, StringComparer.Ordinal);
+            var message = $"Stopped at the first table with a rejected or unconfirmed row ({string.Join(", ", causes)}). " +
+                $"These tables were not written: {string.Join(", ", tables)}.";
+            warnings.AddWarning(new ImportWarning { Code = ImportWarningCodes.TablesNotStarted, Message = message });
+            context.OutputManager?.LogProgress(message);
+            context.TrackedProgress.Report(new ProgressEventArgs { Phase = MigrationPhase.Importing, Message = message });
+        }
+
+        /// <summary>
+        /// Says what an import that failed while writing tables left undone: the later steps of the rows it wrote, and the
+        /// tables it did not reach. The failure itself is reported next, and nothing here may replace it.
+        /// </summary>
+        private static void ReportStopDuringWrites(
+            string[] tables, ConcurrentBag<EntityImportResult> entityResults, ImportContext context, IWarningCollector warnings)
+        {
+            var written = entityResults.Sum(r => (long)r.SuccessCount);
+            var unconfirmed = entityResults.Sum(r => (long)r.UnconfirmedCount);
+            var notWritten = tables.Length == 0 ? "" : $" These tables were not written: {string.Join(", ", tables)}.";
+            if (tables.Length > 0)
+                warnings.AddWarning(new ImportWarning
+                {
+                    Code = ImportWarningCodes.TablesNotStarted,
+                    Message = "The import failed before it reached every table." + notWritten
+                });
+
+            string message;
+            if (written + unconfirmed > 0)
+            {
+                var rows = unconfirmed == 0 ? $"{written:N0} record(s) written"
+                    : $"{written:N0} record(s) written and the {unconfirmed:N0} with an unknown outcome";
+                // A second Create of a row that exists is rejected, so the rows already written need Upsert.
+                var mode = context.Options.Mode == ImportMode.Create ? " in Upsert mode" : "";
+                message = "The import stopped before any deferred lookup, file upload, state or status change, duplicate rule " +
+                    $"publication or many-to-many association was applied to the {rows}.{notWritten} " +
+                    $"Correct the error, then import all of the data again{mode}.";
+                warnings.AddWarning(new ImportWarning { Code = ImportWarningCodes.LaterPhasesSkipped, Message = message });
+            }
+            else if (tables.Length > 0)
+            {
+                message = $"The import failed before it reached every table.{notWritten} Correct the error, then import again.";
+            }
+            else
+            {
+                return;
+            }
+
+            TryNotify(() => context.OutputManager?.LogProgress(message));
+            TryNotify(() => context.TrackedProgress.Report(
+                new ProgressEventArgs { Phase = MigrationPhase.Importing, Message = $"Warning: {message}" }));
         }
 
         /// <summary>
@@ -884,7 +1048,7 @@ namespace PPDS.Migration.Import
         /// Builds the successful import result.
         /// </summary>
         private ImportResult BuildImportResult(
-            ExecutionPlan plan,
+            int tiersProcessed,
             ConcurrentBag<EntityImportResult> entityResults,
             ConcurrentBag<MigrationError> errors,
             IWarningCollector warnings,
@@ -923,7 +1087,7 @@ namespace PPDS.Migration.Import
                 Success = errors.IsEmpty && !reportIncomplete && unexpectedSkips == 0 && relationshipResult.FailureCount == 0
                     && deferredResult.FailureCount == 0 && entityResults.All(r => r.Success)
                     && recordsNotAttempted == 0 && deferredNotAttempted == 0 && deferredResult.UnconfirmedCount == 0,
-                TiersProcessed = plan.TierCount,
+                TiersProcessed = tiersProcessed,
                 SourceRecordCount = sourceRecordCount,
                 RecordsImported = totalImported,
                 RecordsUpdated = deferredResult.SuccessCount,

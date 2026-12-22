@@ -382,6 +382,56 @@
     font-family: var(--vscode-editor-font-family);
 }
 
+/* A button and list under a comma-separated field. */
+.column-field {
+    margin-bottom: 12px;
+}
+
+.column-field .form-field {
+    margin-bottom: 4px;
+}
+
+.column-picker {
+    margin-top: 6px;
+    padding: 8px;
+    border: 1px solid var(--vscode-panel-border);
+}
+
+.column-picker[hidden],
+.column-row[hidden] {
+    display: none;
+}
+
+.column-picker > input {
+    box-sizing: border-box;
+    width: 100%;
+    margin-bottom: 6px;
+    padding: 4px 6px;
+    font-family: inherit;
+    font-size: 13px;
+    color: var(--vscode-input-foreground);
+    background: var(--vscode-input-background);
+    border: 1px solid var(--vscode-input-border, transparent);
+}
+
+.column-picker .form-note {
+    margin: 0;
+}
+
+.column-list {
+    max-height: 180px;
+    overflow-y: auto;
+}
+
+.column-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 0;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+}
+
 .form-actions {
     display: flex;
     flex-direction: row;

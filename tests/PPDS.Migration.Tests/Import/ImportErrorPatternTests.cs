@@ -928,7 +928,8 @@ public class ImportErrorPatternTests : IDisposable
         result.TiersProcessed.Should().Be(1, "the second tier stopped after partial writes");
         result.RecordsImported.Should().Be(4);
         result.Errors.Should().ContainSingle().Which.RecordIndex.Should().Be(3);
-        result.EntityResults.Should().HaveCount(2);
+        result.EntityResults.Should().HaveCount(3);
+        result.EntityResults.Single(r => r.EntityLogicalName == "lead").NotAttemptedCount.Should().Be(1);
         result.EntityResults.Single(r => r.EntityLogicalName == "account").SuccessCount.Should().Be(1);
         var contacts = result.EntityResults.Single(r => r.EntityLogicalName == Entity);
         contacts.RecordCount.Should().Be(4);

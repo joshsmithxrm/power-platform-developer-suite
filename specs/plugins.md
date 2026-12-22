@@ -1180,6 +1180,8 @@ Step form:
 
 Image form: Pre, Post or both, name, entity alias (default: the name), columns (blank for all), description and message property name (default: from the step's message).
 
+**Pickers.** The Register Step form suggests messages and tables while the person types. *Choose Columns* on both forms lists the columns of the step's table to tick; it leaves out columns that Dataverse derives from another one, such as a lookup's name. The lists come from the form's own environment and profile (`loadChoices`, answered by `choicesLoaded`), and are read again after the tree is. They only help fill a field in: what is typed is what is saved, and a list that cannot be read says why without blocking the form.
+
 ### Message Protocol
 
 `src/panels/webview/shared/plugin-messages.ts` defines every message. Each write has its own message with its own fields. `pluginWrites.ts` maps each one to the daemon's named parameters in `types.ts`, so a form, message or method that changes alone fails the type check. `tests/fixtures/rpc-contracts/extension-plugin-requests.json` lists every parameter the panel can send; tests on both sides compare it with the client and with the daemon's handlers.
@@ -1501,7 +1503,7 @@ Constants: `MinExecutionOrder = 1`, `MaxExecutionOrder = 999999`
 | AC-11 | Extension: Step form validates async requires PostOperation | ✅ |
 | AC-12 | Extension: Enable/disable step shows the new state once the service accepts it | ✅ |
 | AC-13 | Extension: Unregister asks for confirmation and never cascades | ✅ |
-| AC-14 | Extension: Filtering attributes picker loads from entity metadata | ❌ |
+| AC-14 | Extension: the Register Step form suggests messages and tables, and the step and image forms list the columns of the step's table; a list comes only from the form's environment and profile, and a field can always be typed (`pluginChoices.test.ts`, `pluginsPanelWrites.test.ts`) | ✅ |
 | AC-15 | Extension: Virtual scrolling handles 1000+ nodes without lag | ❌ |
 | AC-16 | Extension: Search filters tree and expands matching branches | ✅ |
 | AC-21 | MCP: `plugins_list` returns full hierarchy | ❌ |
@@ -1709,6 +1711,7 @@ public async Task Deploy_IdempotentOnSecondRun()
 
 | Date | Change |
 |------|--------|
+| 2026-12-22 | Plugins panel: suggestions for messages and tables, and a column list; AC-14 |
 | 2026-12-22 | Registering a step or image never changes an existing one; field resets and image type moved to `update`; AC-144 (#2267) |
 | 2026-12-22 | Extension Surface rewritten for the Plugins panel as built: strict messages, step and image editing, target checks on every write; custom API and data provider forms removed (#2044, #2164, #2274, #2275, #2276) |
 | 2026-12-04 | Assembly, plugin type and (MCP) package names matching more than one record are refused instead of resolved to the first match; assemblies are selected by name only; `register type` and `register step` take an id; AC-142 (#2018) |
