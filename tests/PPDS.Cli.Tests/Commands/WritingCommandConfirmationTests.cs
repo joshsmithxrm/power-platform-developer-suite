@@ -1,63 +1,23 @@
 using System.CommandLine;
+using System.IO.Compression;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Services.WebResources;
+using PPDS.Cli.Tests.Infrastructure.Safety;
 using PPDS.Cli.Tests.TestHelpers;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Commands;
 
 /// <summary>
-/// Every command that writes to Dataverse needs a protected environment confirmed (#1015, #1704). Both tests walk the real
-/// command tree, so a new command has to be in the list of readers or ask.
+/// Every command that writes to Dataverse needs a protected environment confirmed (#1015, #1704), and says so before it
+/// connects.
 /// </summary>
 [Trait("Category", "Unit")]
 [Collection(EnvironmentVariableMutatingCollection.Name)]
 public sealed class WritingCommandConfirmationTests : IDisposable
 {
     private const string Url = "https://ppds-test.invalid";
-
-    /// <summary>
-    /// Commands that take an environment and change nothing in it. Some change local files or saved settings.
-    /// </summary>
-    private static readonly string[] Readers =
-    [
-        "auth create", "auth update",
-        "env select", "env who",
-        "org select", "org who",
-        "data export", "data schema", "data users",
-        "plugins diff", "plugins list", "plugins get", "plugins download assembly", "plugins download package",
-        "plugin-traces list", "plugin-traces get", "plugin-traces settings get", "plugin-traces related",
-        "plugin-traces timeline",
-        "service-endpoints list", "service-endpoints get",
-        "custom-apis list", "custom-apis get",
-        "data-providers list", "data-providers get",
-        "data-sources list", "data-sources get", "data-sources update",
-        "metadata entities", "metadata entity", "metadata entity list-statusreasons", "metadata attributes",
-        "metadata relationships", "metadata keys", "metadata optionsets", "metadata optionset",
-        "schema compare",
-        "query fetch", "query sql", "query history list", "query history get", "query history execute",
-        "query history delete", "query history clear",
-        "solutions list", "solutions get", "solutions export", "solutions components", "solutions url",
-        "import-jobs list", "import-jobs get", "import-jobs data", "import-jobs wait", "import-jobs url",
-        "environment-variables list", "environment-variables get", "environment-variables export",
-        "environment-variables url",
-        "flows list", "flows get", "flows url",
-        "connections list", "connections get",
-        "connection-references list", "connection-references get", "connection-references flows",
-        "connection-references connections", "connection-references analyze",
-        "deployment-settings generate", "deployment-settings sync", "deployment-settings validate",
-        "users list", "users show", "users roles",
-        "roles list", "roles show",
-        "model-driven-app list", "model-driven-app get", "model-driven-app sitemap", "model-driven-app list-copilots",
-        "model-driven-app inspect-app-assistant",
-        "views list", "views get",
-        "forms list", "forms get", "forms find-tab", "forms find-section",
-        "webresources list", "webresources get", "webresources url", "webresources pull",
-    ];
-
-    /// <summary>Commands that write and do not ask yet (#1704). They change together with #1708.</summary>
-    private static readonly string[] NotYet =
-        ["data import", "data copy", "data load", "data update", "data delete", "data truncate"];
 
     private static readonly string[] Variables =
         ["PPDS_CONFIG_DIR", "PPDS_CLIENT_ID", "PPDS_CLIENT_SECRET", "PPDS_TENANT_ID", "PPDS_ENVIRONMENT_URL", "PPDS_CLOUD"];
@@ -66,7 +26,7 @@ public sealed class WritingCommandConfirmationTests : IDisposable
     private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory("ppds-confirm-");
     private readonly TextWriter _originalOut = Console.Out;
     private readonly TextWriter _originalError = Console.Error;
-    private readonly Func<bool> _originalRedirected = EnvironmentConfirmation.IsInputRedirected;
+    private readonly Func<bool> _originalCanAsk = EnvironmentConfirmation.CanAsk;
 
     public WritingCommandConfirmationTests()
     {
@@ -77,9 +37,19 @@ public sealed class WritingCommandConfirmationTests : IDisposable
         Environment.SetEnvironmentVariable("PPDS_TENANT_ID", Guid.NewGuid().ToString());
         Environment.SetEnvironmentVariable("PPDS_ENVIRONMENT_URL", Url);
         Environment.SetEnvironmentVariable("PPDS_CLOUD", null);
-        EnvironmentConfirmation.IsInputRedirected = () => true;
+        EnvironmentConfirmation.CanAsk = () => false;
         File.WriteAllText(Path.Combine(_folder.FullName, "sample.xml"), "<fetch><entity name='account'/></fetch>");
-        File.WriteAllText(Path.Combine(_folder.FullName, "registrations.json"), """{"version":"1.0","assemblies":[{"name":"Sample","type":"Assembly","path":"sample.xml","types":[]}]}""");
+        File.WriteAllText(Path.Combine(_folder.FullName, "registrations.json"), """{"version":"1.0","assemblies":[{"name":"PPDS.Cli.Tests","type":"Assembly","path":"sample.dll","types":[]}]}""");
+        File.Copy(typeof(WritingCommandConfirmationTests).Assembly.Location, Path.Combine(_folder.FullName, "sample.dll"));
+        using (var package = ZipFile.Open(Path.Combine(_folder.FullName, "sample.nupkg"), ZipArchiveMode.Create))
+        {
+            package.CreateEntry("lib/net462/Sample.dll").Open().Dispose();
+            using var nuspec = new StreamWriter(package.CreateEntry("Sample.nuspec").Open());
+            nuspec.Write("<package><metadata><id>Sample</id><version>1.0.0</version></metadata></package>");
+        }
+        Directory.CreateDirectory(Path.Combine(_folder.FullName, ".ppds"));
+        File.WriteAllText(Path.Combine(_folder.FullName, WebResourceTrackingFile.TrackingFileRelativePath),
+            $$"""{"version":1,"resources":{},"environmentUrl":"{{Url}}","stripPrefix":false,"pulledAt":"2026-01-01T00:00:00Z"}""");
     }
 
     public void Dispose()
@@ -87,32 +57,14 @@ public sealed class WritingCommandConfirmationTests : IDisposable
         foreach (var (name, value) in _previous) Environment.SetEnvironmentVariable(name, value);
         Console.SetOut(_originalOut);
         Console.SetError(_originalError);
-        EnvironmentConfirmation.IsInputRedirected = _originalRedirected;
+        EnvironmentConfirmation.CanAsk = _originalCanAsk;
         _folder.Delete(recursive: true);
     }
 
     /// <summary>Building the tree takes most of a run, and nothing here changes it.</summary>
     private static readonly RootCommand Root = Program.CreateRootCommand(includeInternal: false);
 
-    private static IEnumerable<(string Path, Command Command)> Commands(Command command, string path = "")
-    {
-        if (command.Action is not null) yield return (path, command);
-        foreach (var child in command.Subcommands)
-            foreach (var found in Commands(child, $"{path} {child.Name}".Trim()))
-                yield return found;
-    }
-
     private static bool Takes(Command command, string option) => command.Options.Any(o => o.Name == option);
-
-    [Fact]
-    public void ACommandThatTakesAnEnvironment_EitherOnlyReadsOrAsksForTheConfirmation()
-    {
-        var without = Commands(Root)
-            .Where(c => (Takes(c.Command, "--environment") || Takes(c.Command, "--target-env")) && !Takes(c.Command, "--confirm-env"))
-            .Select(c => c.Path).Order(StringComparer.Ordinal);
-
-        Assert.Equal(string.Join('\n', Readers.Concat(NotYet).Order(StringComparer.Ordinal)), string.Join('\n', without));
-    }
 
     /// <summary>
     /// The arguments of a valid call, where filling in the required ones from <see cref="Values"/> does not make one.
@@ -171,26 +123,24 @@ public sealed class WritingCommandConfirmationTests : IDisposable
         ["--width"] = "100",
         ["--xml"] = "{folder}/sample.xml",
         ["file"] = "{folder}/sample.xml",
-        ["path"] = "{folder}/sample.xml",
+        ["path"] = "{folder}/sample.dll",
+        ["plugins register package path"] = "{folder}/sample.nupkg",
+        ["plugins update package path"] = "{folder}/sample.nupkg",
         ["metadata attribute create --type"] = "Integer",
         ["metadata column create --type"] = "Integer",
         ["metadata relationship create --type"] = "one-to-many",
         ["custom-apis add-parameter --type"] = "String",
     };
 
+    /// <summary><c>WriteCommandGuardCoverageTests</c> checks that these are all the commands that write.</summary>
     public static TheoryData<string> Writers()
-    {
-        var data = new TheoryData<string>();
-        foreach (var (path, command) in Commands(Root))
-            if (Takes(command, "--confirm-env")) data.Add(path);
-        return data;
-    }
+        => new(WriteCommandGuardCoverageTests.Writes().Where(path => Takes(WriteCommandGuardCoverageTests.Find(Root, path), "--confirm-env")));
 
     [Theory]
     [MemberData(nameof(Writers))]
-    public async Task AWrite_ToAnEnvironmentWithNoSavedType_IsRefusedWithExit11(string path)
+    public async Task AWrite_ToAnEnvironmentWithNoSavedType_IsRefusedWithExit11BeforeItSignsIn(string path)
     {
-        var command = Commands(Root).Single(c => c.Path == path).Command;
+        var command = WriteCommandGuardCoverageTests.Find(Root, path);
         var args = path.Split(' ').ToList();
         args.AddRange(Arguments.TryGetValue(path, out var given)
             ? given.Split(' ').Select(Fill)
@@ -209,6 +159,8 @@ public sealed class WritingCommandConfirmationTests : IDisposable
         Assert.True(exitCode == ExitCodes.ConfirmationRequired, $"exit {exitCode} from: {string.Join(' ', args)}\n{errors}");
         Assert.Contains($"--confirm-env {Url}", errors.ToString());
         Assert.Empty(output.ToString());
+        // The address cannot be reached, so a command that connected first would have logged that.
+        Assert.DoesNotContain("Seed creation failed", errors.ToString());
     }
 
     private string Value(string path, string name)

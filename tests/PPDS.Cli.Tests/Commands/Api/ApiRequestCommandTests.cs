@@ -84,11 +84,10 @@ public class ApiRequestCommandTests
     }
 
     [Fact]
-    public void Create_HasConfirmOption()
+    public void Create_HasConfirmEnvOption_AndNotTheOldConfirm()
     {
-        var option = _command.Options.FirstOrDefault(o => o.Name == "--confirm");
-        Assert.NotNull(option);
-        Assert.False(option!.Required);
+        Assert.Contains(_command.Options, o => o.Name == "--confirm-env" && !o.Required);
+        Assert.DoesNotContain(_command.Options, o => o.Name == "--confirm");
     }
 
     [Fact]

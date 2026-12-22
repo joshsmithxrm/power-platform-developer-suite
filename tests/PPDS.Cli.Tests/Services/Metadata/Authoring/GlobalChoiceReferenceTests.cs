@@ -1,3 +1,4 @@
+using PPDS.Cli.Tests.TestHelpers;
 using System.CommandLine.Invocation;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Crm.Sdk.Messages;
@@ -387,7 +388,7 @@ public sealed class GlobalChoiceReferenceTests : IDisposable
             });
 
         Task<ServiceProvider> Provider(CancellationToken _) =>
-            Task.FromResult(new ServiceCollection().AddSingleton(adapter.Object).BuildServiceProvider());
+            Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton(adapter.Object).BuildServiceProvider());
         var command = deprecatedColumn
             ? ColumnCommandGroup.CreateCreateCommand(Provider)
             : AttributeCommandGroup.CreateCreateCommand(Provider);
