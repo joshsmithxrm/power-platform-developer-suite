@@ -439,11 +439,11 @@ public class WebResourceService : IWebResourceService
            && (entity.Id == Guid.Empty || entity.Id == id);
 
     /// <inheritdoc />
-    public async Task<DateTime?> GetModifiedOnAsync(Guid id, CancellationToken cancellationToken = default)
+    public async Task<WebResourceVersion?> GetModifiedOnAsync(Guid id, CancellationToken cancellationToken = default)
     {
         var query = new QueryExpression(WebResource.EntityLogicalName)
         {
-            ColumnSet = new ColumnSet(WebResource.Fields.ModifiedOn),
+            ColumnSet = new ColumnSet(WebResource.Fields.ModifiedOn, "versionnumber"),
             TopCount = 1
         };
         query.Criteria.AddCondition(WebResource.Fields.WebResourceId, ConditionOperator.Equal, id);
@@ -487,11 +487,11 @@ public class WebResourceService : IWebResourceService
             throw IncompleteReply(what);
         }
 
-        return modifiedOn;
+        return new WebResourceVersion(modifiedOn, row.RowVersion);
     }
 
     /// <inheritdoc />
-    public async Task UpdateContentAsync(Guid id, string content, CancellationToken cancellationToken = default)
+    public async Task UpdateContentAsync(Guid id, string content, CancellationToken cancellationToken = default, string? expectedRowVersion = null)
     {
         _guard.EnsureCanMutate("webresources.updateContent");
 
@@ -521,7 +521,10 @@ public class WebResourceService : IWebResourceService
             [WebResource.Fields.Content] = base64Content
         };
 
-        await client.UpdateAsync(update, cancellationToken);
+        if (expectedRowVersion is null)
+            await client.UpdateAsync(update, cancellationToken);
+        else
+            await ConditionalUpdate.SendAsync(client, update, expectedRowVersion, "web resource", ErrorCodes.WebResource.Conflict, cancellationToken);
 
         _logger.LogInformation("Updated web resource content: {Name} ({Id})", info.Name, id);
     }

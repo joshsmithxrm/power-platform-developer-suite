@@ -11,6 +11,9 @@ public static class FormErrorCodes
     /// <summary>No form matching the given name and entity was found.</summary>
     public const string FormNotFound = "Forms.FormNotFound";
 
+    /// <summary>The draft could not be updated with its original row version.</summary>
+    public const string StaleDraft = "Forms.StaleDraft";
+
     /// <summary>No tab matching the given label was found in the form.</summary>
     public const string TabNotFound = "Forms.TabNotFound";
 

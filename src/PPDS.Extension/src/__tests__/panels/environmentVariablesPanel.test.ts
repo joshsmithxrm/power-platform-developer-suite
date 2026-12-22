@@ -56,7 +56,7 @@ describe('EnvironmentVariablesPanel message types', () => {
             } },
             { command: 'editVariableDialog', schemaName: 'test_var', displayName: 'Test', type: 'String', currentValue: 'value' },
             { command: 'variableSaved', schemaName: 'test_var', success: true },
-            { command: 'solutionListLoaded', solutions: [] },
+            { command: 'solutionListLoaded', solutions: [], selectedSolutionId: null },
             { command: 'deploymentSettingsExported', filePath: '/path/to/file.json' },
             { command: 'deploymentSettingsSynced', filePath: '/path/to/file.json', envVars: { added: 1, removed: 0, preserved: 2 }, connectionRefs: { added: 0, removed: 0, preserved: 1 } },
             { command: 'error', message: 'test' },
