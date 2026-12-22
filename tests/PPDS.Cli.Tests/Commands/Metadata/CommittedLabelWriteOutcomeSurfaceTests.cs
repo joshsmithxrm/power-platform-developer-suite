@@ -131,7 +131,7 @@ public sealed class CommittedLabelWriteOutcomeSurfaceTests
         private RpcFixture(string path, ProfileStore store, IMetadataAuthoringService authoring)
         {
             _path = path;
-            _auth = new ServiceCollection().AddSingleton(store).BuildServiceProvider();
+            _auth = new ServiceCollection().AddSingleton(store).AddUnprotectedEnvironments().BuildServiceProvider();
             _services = new ServiceCollection().AddSingleton(authoring).BuildServiceProvider();
             var daemon = new Mock<IDaemonConnectionPoolManager>(MockBehavior.Strict);
             daemon.Setup(p => p.GetOrCreateCurrentServiceProviderAsync(It.IsAny<PPDS.Auth.Profiles.AuthProfile>(), Url,

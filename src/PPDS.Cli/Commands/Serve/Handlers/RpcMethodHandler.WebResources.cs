@@ -187,6 +187,7 @@ public partial class RpcMethodHandler
         string content,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         var resourceId = ReadRecordId(id, nameof(id));
@@ -198,7 +199,7 @@ public partial class RpcMethodHandler
                 "The 'content' parameter is required");
         }
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
         {
             try
             {
@@ -227,6 +228,7 @@ public partial class RpcMethodHandler
         string[] ids,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         if (ids == null || ids.Length == 0)
@@ -248,7 +250,7 @@ public partial class RpcMethodHandler
             parsedIds.Add(parsed);
         }
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
         {
             try
             {
@@ -275,9 +277,10 @@ public partial class RpcMethodHandler
     public async Task<WebResourcesPublishAllResponse> WebResourcesPublishAllAsync(
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
         {
             try
             {

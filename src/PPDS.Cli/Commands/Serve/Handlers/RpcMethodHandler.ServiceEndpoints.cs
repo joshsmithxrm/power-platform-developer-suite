@@ -132,6 +132,7 @@ public partial class RpcMethodHandler
         string? userClaim = null,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(name))
@@ -139,7 +140,7 @@ public partial class RpcMethodHandler
         if (string.IsNullOrWhiteSpace(contractType))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'contractType' parameter is required");
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
         {
             var service = sp.GetRequiredService<IServiceEndpointService>();
             Guid newId;
@@ -199,11 +200,12 @@ public partial class RpcMethodHandler
         string? authValue = null,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         var endpointId = ReadRecordId(id, nameof(id));
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
         {
             var service = sp.GetRequiredService<IServiceEndpointService>();
             await PassOnPpdsErrorsAsync(() => service.UpdateAsync(
@@ -225,11 +227,12 @@ public partial class RpcMethodHandler
         bool force = false,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         var endpointId = ReadRecordId(id, nameof(id));
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
         {
             var service = sp.GetRequiredService<IServiceEndpointService>();
             try

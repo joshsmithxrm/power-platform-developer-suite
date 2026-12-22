@@ -127,6 +127,12 @@ public class RpcErrorData
     public string? ResourceId { get; set; }
 
     /// <summary>
+    /// The environment that a write needs confirmed, with <c>Environment.ConfirmationRequired</c>. Nothing was written.
+    /// </summary>
+    [JsonPropertyName("protectedEnvironment")]
+    public ProtectedEnvironmentDto? ProtectedEnvironment { get; set; }
+
+    /// <summary>
     /// Optional structured diagnostics for parse errors (from <see cref="QueryParseException"/>).
     /// </summary>
     [JsonPropertyName("diagnostics")]
@@ -145,4 +151,16 @@ public class RpcValidationError
     /// <summary>The validation error message.</summary>
     [JsonPropertyName("message")]
     public string Message { get; set; } = "";
+}
+
+/// <summary>The environment that a refused write was for.</summary>
+public class ProtectedEnvironmentDto
+{
+    /// <summary>The address, as <c>confirmEnvironment</c> takes it.</summary>
+    [JsonPropertyName("url")]
+    public string Url { get; set; } = "";
+
+    /// <summary>The saved type, or null when there is none. Without one the environment is treated as Production.</summary>
+    [JsonPropertyName("type")]
+    public string? Type { get; set; }
 }

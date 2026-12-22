@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using PPDS.Auth.Profiles;
+using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Tests.Services.Shared;
 
@@ -25,4 +26,18 @@ internal static class TestEnvironmentConfirmation
     public static IServiceCollection AddEnvironmentConfirmation(
         this IServiceCollection services, EnvironmentType? type = EnvironmentType.Development)
         => services.AddSingleton(Create(type));
+
+    /// <summary>What the daemon needs to check a write (#1722), with every environment saved as Development.</summary>
+    public static IServiceCollection AddUnprotectedEnvironments(this IServiceCollection services)
+        => services.AddEnvironmentsSavedAs(_ => EnvironmentType.Development);
+
+    /// <param name="services">The daemon's own services.</param>
+    /// <param name="type">The type saved for an address now; null when it has none.</param>
+    public static IServiceCollection AddEnvironmentsSavedAs(this IServiceCollection services, Func<string, EnvironmentType?> type)
+    {
+        var config = new Mock<IEnvironmentConfigService>();
+        config.Setup(c => c.GetConfigAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string url, CancellationToken _) => new EnvironmentConfig { Url = url, Type = type(url) });
+        return services.AddSingleton<IShakedownGuard>(new InactiveFakeShakedownGuard()).AddSingleton(config.Object);
+    }
 }
