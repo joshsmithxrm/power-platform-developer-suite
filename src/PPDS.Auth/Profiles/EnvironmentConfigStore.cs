@@ -468,7 +468,6 @@ public sealed class EnvironmentConfigStore : IDisposable
         Type = source.Type,
         DiscoveredType = source.DiscoveredType,
         Color = source.Color,
-        SafetySettings = source.SafetySettings,
         Protection = source.Protection,
         Profiles = new List<string>(source.Profiles)
     };
