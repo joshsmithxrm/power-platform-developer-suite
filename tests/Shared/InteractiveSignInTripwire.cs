@@ -49,7 +49,11 @@ public sealed class InteractiveSignInTripwireAttribute : BeforeAfterTestAttribut
 #pragma warning disable CA2255 // ModuleInitializer in a test assembly is intended here.
     [ModuleInitializer]
 #pragma warning restore CA2255
-    internal static void InstallQueue() => AppContext.SetData(BlockedAttemptsDataName, BlockedAttempts);
+    internal static void InstallQueue()
+    {
+        Environment.SetEnvironmentVariable("PPDS_NO_INTERACTIVE_SIGN_IN", "1");
+        AppContext.SetData(BlockedAttemptsDataName, BlockedAttempts);
+    }
 
     /// <inheritdoc />
     public override void Before(MethodInfo methodUnderTest)

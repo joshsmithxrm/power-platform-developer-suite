@@ -1676,7 +1676,7 @@ public class DeployCommandTests : IDisposable
                     PrecompiledImage: PluginPackageTestFixture.CreateMixedPluginImage(
                         shape,
                         secondaryImplementsPlugin: shape != TestPluginTypeShape.Concrete,
-                        officialAttributeName: customApi ? "CustomApiAttribute" : "PluginStepAttribute")));
+                        attributeName: customApi ? "CustomApiAttribute" : "PluginStepAttribute")));
             var packageBytes = File.ReadAllBytes(packagePath);
             var config = new PluginAssemblyConfig
             {

@@ -15,6 +15,25 @@ namespace PPDS.Dataverse.Tests.Pooling;
 /// </summary>
 public class DataverseConnectionPoolTests
 {
+    [Fact]
+    public void InteractiveFailureIsFinalForEachRequest()
+    {
+        var source = new Mock<IConnectionSource>();
+        source.SetupGet(s => s.Name).Returns("test");
+        source.SetupGet(s => s.MaxPoolSize).Returns(1);
+        var failure = new TimeoutException("Sign-in timed out");
+        failure.Data["PPDS.DoNotRetrySignIn"] = true;
+        source.Setup(s => s.GetSeedClient()).Throws(failure);
+        using var pool = new DataverseConnectionPool(new[] { source.Object }, Mock.Of<IThrottleTracker>(),
+            new ConnectionPoolOptions { Enabled = false }, NullLogger<DataverseConnectionPool>.Instance);
+        for (int request = 1; request <= 2; request++)
+        {
+            var error = Record.Exception(() => pool.GetClient());
+            source.Verify(s => s.GetSeedClient(), Times.Exactly(request));
+            Assert.Same(failure, error);
+        }
+    }
+
     #region Constructor Validation Tests
 
     [Fact]
