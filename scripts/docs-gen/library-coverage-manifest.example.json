@@ -2,27 +2,6 @@
   "schema": 1,
   "inputs": [
     {
-      "package": "PPDS.Auth",
-      "tfm": "net8.0",
-      "assembly": "inputs/PPDS.Auth/net8.0/PPDS.Auth.dll",
-      "assemblySha256": "REPLACE_WITH_ACTUAL_DLL_SHA256",
-      "xmlSha256": "REPLACE_WITH_ACTUAL_ADJACENT_XML_SHA256"
-    },
-    {
-      "package": "PPDS.Auth",
-      "tfm": "net9.0",
-      "assembly": "inputs/PPDS.Auth/net9.0/PPDS.Auth.dll",
-      "assemblySha256": "REPLACE_WITH_ACTUAL_DLL_SHA256",
-      "xmlSha256": "REPLACE_WITH_ACTUAL_ADJACENT_XML_SHA256"
-    },
-    {
-      "package": "PPDS.Auth",
-      "tfm": "net10.0",
-      "assembly": "inputs/PPDS.Auth/net10.0/PPDS.Auth.dll",
-      "assemblySha256": "REPLACE_WITH_ACTUAL_DLL_SHA256",
-      "xmlSha256": "REPLACE_WITH_ACTUAL_ADJACENT_XML_SHA256"
-    },
-    {
       "package": "PPDS.Dataverse",
       "tfm": "net8.0",
       "assembly": "inputs/PPDS.Dataverse/net8.0/PPDS.Dataverse.dll",

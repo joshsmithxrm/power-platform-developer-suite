@@ -47,7 +47,7 @@ PPDS015 and PPDS016 (CLI and MCP descriptions) do fail the build, and so does pu
 ## Before you open a pull request
 
 - Add or update tests, and say in the pull request what you ran and what you did not.
-- For a user-visible change, add an entry under `## [X.Y.Z] - Unreleased` in `src/<package>/CHANGELOG.md`, not under the empty `## [Unreleased]`.
+- For a user-visible change, add an entry under `## [X.Y.Z] - Unreleased`, not under the empty `## [Unreleased]`. PPDS.Cli, PPDS.Mcp, PPDS.Dataverse and PPDS.Migration share the root `CHANGELOG.md`: use the `### <package>` heading of each one you changed. The extension and PPDS.Plugins have `src/<package>/CHANGELOG.md`.
 - Title the pull request `type(scope): summary`, and write `Breaking: no` or `Breaking: yes` in the template.
 - A bug fix or small change needs no issue first. Open an issue before starting a new feature.
 - The required checks are `build-status` and `test-status`. The rest of the process is in [CONTRIBUTING.md](CONTRIBUTING.md#pull-requests).

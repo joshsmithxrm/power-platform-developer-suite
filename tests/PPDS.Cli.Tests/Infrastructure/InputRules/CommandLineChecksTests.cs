@@ -162,7 +162,6 @@ public sealed class CommandLineChecksTests
     [InlineData("auth create --pasword @hunter2", "'--pasword'")]
     [InlineData("auth create --pasword @hunter2", "--option=@value")]
     [InlineData("auth create -p @hunter2", "Use '--password'")]
-    [InlineData("auth create --password my @hunter2", "--option=@value")]
     [InlineData("service-endpoints register webhook x --url https://example.test --auth-type WebhookKey --auth-value my hunter2", "'--auth-value'")]
     [InlineData("service-endpoints register webhook x --url https://example.test --auth-type WebhookKey --auth-valuehunter2", "'--auth-value'")]
     public void ASecretTypedInTheWrongPlace_IsNotRepeated(string line, string shown)
@@ -192,6 +191,15 @@ public sealed class CommandLineChecksTests
     }
 
     [Fact]
+    public void AFileWithOptionsThatIsMissing_IsNotNamed()
+    {
+        var error = Assert.Single(Program.Parse(Root.Value, ["auth", "create", "--password", "my", "@hunter2"]).Errors).Message;
+
+        Assert.Contains("--option=@value", error, StringComparison.Ordinal);
+        Assert.DoesNotContain("hunter2", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void AFileWithOptions_IsStillRead()
     {
         var file = Path.GetTempFileName();
@@ -201,7 +209,8 @@ public sealed class CommandLineChecksTests
             var result = Program.Parse(Root.Value, ["auth", "create", "@" + file]);
 
             Assert.Empty(result.Errors);
-            Assert.Equal("from-file", result.GetValue<string>("--name"));
+            var name = result.CommandResult.Command.Options.OfType<Option<string>>().Single(option => option.Name == "--name");
+            Assert.Equal("from-file", result.GetValue(name));
         }
         finally
         {

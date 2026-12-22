@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using FluentAssertions;
@@ -36,6 +37,34 @@ public sealed class NativeCredentialStoreInteropTests
         Skip.IfNot(RuntimeInformation.IsOSPlatform(OSPlatform.Linux));
         Skip.IfNot(Environment.GetEnvironmentVariable("PPDS_TEST_LIBSECRET") == "1");
         return RoundTrip(allowCleartextFallback: false);
+    }
+
+    [SkippableFact]
+    public async Task Linux_PlaintextSecret_IsReadAndRemovedByAStoreOpenedWithoutTheChoice()
+    {
+        Skip.IfNot(RuntimeInformation.IsOSPlatform(OSPlatform.Linux));
+        var appId = $"ppds-interop-test-{Guid.NewGuid():N}";
+        using var create = new NativeCredentialStore(allowCleartextFallback: true);
+        using var later = new NativeCredentialStore();
+        try
+        {
+            await create.StoreAsync(new StoredCredential { ApplicationId = appId, ClientSecret = "probe-value-42" });
+
+            (await later.GetAsync(appId))!.ClientSecret.Should().Be("probe-value-42");
+            SecretFiles().Should().ContainSingle();
+
+            (await later.RemoveAsync(appId)).Should().BeTrue();
+            SecretFiles().Should().BeEmpty();
+        }
+        finally
+        {
+            try { await create.RemoveAsync(appId); }
+            catch { /* ignore */ }
+        }
+
+        string[] SecretFiles() => Directory.GetFiles(
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gcm", "store"),
+            appId + ".credential", SearchOption.AllDirectories);
     }
 
     private static async Task RoundTrip(bool allowCleartextFallback = false)

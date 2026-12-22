@@ -60,7 +60,7 @@ public class EnvironmentResolutionFailureMappingTests
     {
         var refused = EnvironmentResolutionResult.Failed("BAP API access denied.", AuthErrorCodes.BapApiForbidden);
 
-        ProfileService.ResolutionFailure(refused).ErrorCode.Should().Be(ErrorCodes.Auth.BapApiForbidden);
+        ProfileService.ResolutionFailure(refused).ErrorCode.Should().Be("Auth.BapApiForbidden");
     }
 
     [Fact]

@@ -132,7 +132,7 @@ public static class AuthCommandGroup
 
         var acceptCleartextOption = new Option<bool>("--accept-cleartext-caching")
         {
-            Description = "Accept cleartext credential storage on Linux when secure storage (libsecret) is unavailable",
+            Description = "On Linux, save the secret in a plain-text file instead of the keyring (libsecret)",
             DefaultValueFactory = _ => false,
             // Only show this option on Linux where it's relevant
             Hidden = !System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(
@@ -253,12 +253,12 @@ public static class AuthCommandGroup
             {
                 credentialStore = new NativeCredentialStore(allowCleartextFallback: options.AcceptCleartextCaching);
 
-                // Warn if using cleartext storage on Linux
+                // The option decides, whether or not there is a keyring.
                 if (credentialStore.IsCleartextCachingEnabled)
                 {
                     Console.ForegroundColor = ConsoleColor.Yellow;
-                    Console.Error.WriteLine("Warning: Secure storage (libsecret) is unavailable. Credentials will be stored in cleartext.");
-                    Console.Error.WriteLine("         Install libsecret and a keyring (gnome-keyring or kwallet) for secure storage.");
+                    Console.Error.WriteLine("Warning: --accept-cleartext-caching saves secrets in a plain-text file, not in the keyring.");
+                    Console.Error.WriteLine("         Leave it out to use the keyring. That needs libsecret and gnome-keyring or KWallet.");
                     Console.ResetColor();
                 }
 
@@ -935,14 +935,15 @@ public static class AuthCommandGroup
             collection.RemoveByIndex(profile.Index);
             await store.SaveAsync(collection, cancellationToken);
 
+            // Said before the secret is removed, because that can fail and the profile is gone by then.
+            Console.ForegroundColor = ConsoleColor.Green;
+            Console.Error.WriteLine($"Profile deleted: {profile.DisplayIdentifier}");
+            Console.ResetColor();
+
             // Only after the save succeeded: remove the stored secret unless a profile in the file as saved uses it.
             var saved = await store.LoadAsync(cancellationToken);
             await ProfileService.RemoveUnsharedCredentialAsync(
                 saved.All, profile, localProvider.GetRequiredService<ISecureCredentialStore>(), cancellationToken);
-
-            Console.ForegroundColor = ConsoleColor.Green;
-            Console.Error.WriteLine($"Profile deleted: {profile.DisplayIdentifier}");
-            Console.ResetColor();
 
             if (saved.ActiveProfile != null)
             {
@@ -1182,12 +1183,13 @@ public static class AuthCommandGroup
 
             // Clear all MSAL token caches (file + platform-specific secure storage)
             await TokenCacheManager.ClearAllCachesAsync();
+            Console.Error.WriteLine("Authentication profiles and token cache removed");
 
             // Clear secure credential store
             var credentialStore = localProvider.GetRequiredService<ISecureCredentialStore>();
             await credentialStore.ClearAsync(cancellationToken);
 
-            Console.Error.WriteLine("Authentication profiles, token cache, and stored credentials removed");
+            Console.Error.WriteLine("Stored credentials removed");
 
             return ExitCodes.Success;
         }

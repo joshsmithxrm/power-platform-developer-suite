@@ -233,7 +233,10 @@ operating system:
 
 On Linux, a caller can pass `allowCleartextFallback: true` to store secrets in a
 plain-text file instead, for build servers without a keyring. Plain text is never
-chosen automatically because libsecret is missing.
+chosen automatically because libsecret is missing. A secret in that file is read and
+removed by every store, so only the caller that stores it passes the option. A store
+opened with the option removes only the plain-text copy when there is one. Open it
+without the option to remove a copy in the keyring too.
 
 ### Token Caching
 
