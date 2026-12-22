@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Progress;
+using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Services.Data;
 using PPDS.Dataverse.BulkOperations;
 
@@ -213,6 +214,8 @@ public static class TruncateCommand
                 }
                 return ExitCodes.Success;
             }
+
+            serviceProvider.GetRequiredService<IShakedownGuard>().EnsureCanMutate("data.truncate");
 
             // Confirmation prompt (unless --force)
             if (!force)

@@ -43,7 +43,7 @@ public sealed class MetadataUpdateColumnTool : McpToolBase
         [Description("Logical name of the column to update.")] string columnName,
         [Description("Updated display name (optional; in the organization's base language).")] string? displayName = null,
         [Description("Updated description (optional; in the organization's base language).")] string? description = null,
-        [Description("Requested level: None, Recommended, Required, ApplicationRequired or SystemRequired (optional). A change is checked after the write. File columns above None require explicit None to accept the reset.")] string? requiredLevel = null,
+        [Description("Requested level: None, Recommended, Required, ApplicationRequired or SystemRequired (optional). A change is checked after the write.")] string? requiredLevel = null,
         [Description("If true, validates without persisting changes.")] bool dryRun = false,
         [Description(ConfirmEnvironmentDescription)] string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)

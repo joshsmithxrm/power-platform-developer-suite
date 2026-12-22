@@ -300,3 +300,119 @@ describe.each<Outcome>(['success', 'failure'])('QueryPanel: results after a supe
         expect(owner.posted().map(message => message.command)).not.toContain('resultsCleared');
     });
 });
+
+// Display names are not necessarily valid daemon selectors (#1659).
+describe('panel profile selection', () => {
+    const profiles = [
+        { index: 2, name: null, isActive: true, environment: null },
+        { index: 4, name: 'Profile 2', isActive: false, environment: null },
+        { index: 5, name: '2', isActive: false, environment: null },
+    ];
+
+    function setProfiles(owner: Owner, index = 2) {
+        const entries = profiles.map(p => ({ ...p, isActive: p.index === index }));
+        const list = { activeProfile: entries.find(p => p.isActive)?.name ?? null, activeProfileIndex: index, profiles: entries };
+        owner.daemon.authList = vi.fn().mockResolvedValue(list);
+    }
+
+    it.each([[2, '[2]'], [4, 'Profile 2'], [5, '[5]']] as const)(
+        'opens Data Explorer and Import Jobs on active profile %i', async (index, selector) => {
+            const query = openQuery();
+            const jobs = openImportJobs();
+            for (const owner of [query, jobs]) {
+                setProfiles(owner, index);
+                await owner.panel.handleMessage({ command: 'ready' });
+            }
+            await query.panel.handleMessage({ command: 'executeQuery', sql: SQL, language: 'sql' });
+            expect(query.daemon.querySql).toHaveBeenCalledWith(expect.objectContaining({ profileName: selector }), expect.anything());
+            expect(jobs.daemon.importJobsList).toHaveBeenCalledWith(undefined, ENV_A, selector);
+        },
+    );
+
+    it('retains a listed profile across a repeat ready message and the next query', async () => {
+        const owner = openQuery();
+        setProfiles(owner);
+        const { done, list } = await openPicker(owner);
+        list.answer(list.items.filter(item => item.url === ENV_C)[2]);
+        await done;
+        expect(owner.snapshot().type).toBe('Sandbox');
+        const before = owner.toolbar().length;
+        let finish!: (config: { resolvedColor: string; resolvedType: string }) => void;
+        owner.daemon.envConfigGet.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+        const ready = owner.panel.handleMessage({ command: 'ready' });
+        await vi.waitFor(() => expect(owner.daemon.envConfigGet).toHaveBeenCalledTimes(2));
+        finish({ resolvedColor: 'Green', resolvedType: 'Development' });
+        await ready;
+        await vi.waitFor(() => expect(owner.toolbar()).toHaveLength(before + 1));
+        expect(owner.snapshot()).toMatchObject({ type: 'Sandbox', color: 'Green' });
+        await owner.panel.handleMessage({ command: 'executeQuery', sql: SQL, language: 'sql' });
+        expect(owner.daemon.querySql).toHaveBeenCalledWith(
+            expect.objectContaining({ environmentUrl: ENV_C, profileName: '[5]' }), expect.anything(),
+        );
+    });
+
+    it('separates discovered environments and the active marker even with identical URLs', async () => {
+        const owner = openImportJobs();
+        setProfiles(owner);
+        const { done, list } = await openPicker(owner);
+        const choices = list.items.filter(item => item.url === ENV_C);
+        list.answer(choices[0]);
+        await done;
+        expect(owner.daemon.envList.mock.calls.slice(0, 3).map(call => call[2])).toEqual(['[2]', 'Profile 2', '[5]']);
+        expect(choices.map(item => item.profileName)).toEqual(['[2]', 'Profile 2', '[5]']);
+        expect(list.items.filter(item => item.kind === -1).map(item => item.label))
+            .toEqual(['[2] (active)', 'Profile 2', '[5] 2']);
+        expect(owner.daemon.importJobsList).toHaveBeenCalledWith(undefined, ENV_C, '[2]');
+    });
+
+    it('keeps the unnamed selector when discovery falls back to the saved environment', async () => {
+        const owner = openImportJobs();
+        owner.daemon.authList = vi.fn().mockResolvedValue({
+            activeProfile: null, activeProfileIndex: 2, profiles: [
+                { ...profiles[0], environment: { displayName: 'Saved', url: ENV_C, environmentId: 'c' } },
+            ],
+        });
+        owner.daemon.envList.mockRejectedValueOnce(new Error('Offline'));
+        const { done, list } = await openPicker(owner);
+        list.answer(pick(list.items, item => item.url === ENV_C));
+        await done;
+        expect(owner.daemon.importJobsList).toHaveBeenLastCalledWith(undefined, ENV_C, '[2]');
+    });
+
+    it('keeps the chosen selector through a manual URL save and a panel reload', async () => {
+        const owner = openImportJobs();
+        setProfiles(owner);
+        const { done, list } = await openPicker(owner);
+        list.answer(pick(list.items, item => item.manual));
+        (await prompt(URL_TITLE)).answer(ENV_C);
+        const profile = await prompt(PROFILE_TITLE);
+        profile.answer(profile.items[2]);
+        (await owner.saves.next()).resolve({});
+        await done;
+        expect(profile.items.map(item => item.label)).toEqual(['[2]', 'Profile 2', '[5] 2']);
+        expect(owner.daemon.envConfigSet).toHaveBeenCalledExactlyOnceWith({ environmentUrl: ENV_C });
+        expect(owner.daemon.importJobsList).toHaveBeenLastCalledWith(undefined, ENV_C, '[5]');
+        await owner.panel.handleMessage({ command: 'ready' });
+        expect(owner.daemon.importJobsList).toHaveBeenLastCalledWith(undefined, ENV_C, '[5]');
+    });
+
+    it.each([
+        { label: 'Data Explorer', create: openQuery },
+        { label: 'Import Jobs', create: openImportJobs },
+    ])('ignores initialization that answers after a pick in $label', async ({ create }) => {
+        const owner = create();
+        let resolve!: (value: unknown) => void;
+        const delayed = new Promise<unknown>(done => { resolve = done; });
+        setProfiles(owner);
+        const initial = owner.daemon.authList;
+        owner.daemon.authList = vi.fn().mockReturnValueOnce(delayed).mockImplementation(initial);
+        const ready = owner.panel.handleMessage({ command: 'ready' });
+        const { done, list } = await openPicker(owner);
+        list.answer(list.items.filter(item => item.url === ENV_C)[1]);
+        await done;
+        expect(owner.snapshot().profile).toBe('Profile 2');
+        resolve({ profiles: [{ name: 'different', index: 7, isActive: true }] });
+        await ready;
+        expect(owner.snapshot()).toMatchObject({ profile: 'Profile 2', url: ENV_C });
+    });
+});

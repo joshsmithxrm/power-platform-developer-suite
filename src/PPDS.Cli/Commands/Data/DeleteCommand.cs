@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.InputRules;
+using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Services.Data;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Progress;
@@ -379,6 +380,8 @@ public static class DeleteCommand
                 }
                 return ExitCodes.Success;
             }
+
+            serviceProvider.GetRequiredService<IShakedownGuard>().EnsureCanMutate("data.delete");
 
             // Confirmation prompt (unless --force)
             if (!force)
