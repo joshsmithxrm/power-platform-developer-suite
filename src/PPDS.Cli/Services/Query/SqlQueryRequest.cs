@@ -1,60 +1,35 @@
 namespace PPDS.Cli.Services.Query;
 
 /// <summary>
-/// Request parameters for SQL query execution.
+/// One SQL statement to run, and how many rows to return.
 /// </summary>
 public sealed record SqlQueryRequest
 {
     /// <summary>
-    /// The SQL query to execute.
+    /// The most rows returned when neither the caller nor the statement sets a limit. Without one, a SELECT on a
+    /// large table would be read to its end.
+    /// </summary>
+    public const int DefaultRowLimit = 5_000;
+
+    /// <summary>
+    /// The SQL text: one SELECT.
     /// </summary>
     public required string Sql { get; init; }
 
     /// <summary>
-    /// Optional TOP value to override in the query.
-    /// If specified, overrides any TOP clause in the SQL.
+    /// The most rows to return; null for <see cref="DefaultRowLimit"/>.
     /// </summary>
     public int? TopOverride { get; init; }
 
     /// <summary>
-    /// True when <see cref="TopOverride"/> is a caller's default rather than a number the user asked for. On the
-    /// Dataverse SQL (TDS) endpoint a default gives way to a limit the statement sets itself (TOP, or OFFSET with
-    /// FETCH); a number the user asked for always applies.
+    /// True when <see cref="TopOverride"/> is a caller's default rather than a number the user asked for. A default
+    /// gives way to a limit the statement sets itself (TOP, or OFFSET with FETCH); a number the user asked for always
+    /// applies.
     /// </summary>
     public bool TopIsDefault { get; init; }
 
     /// <summary>
-    /// Page number for pagination (1-based).
-    /// </summary>
-    public int? PageNumber { get; init; }
-
-    /// <summary>
-    /// Paging cookie from a previous result for continuation.
-    /// </summary>
-    public string? PagingCookie { get; init; }
-
-    /// <summary>
-    /// Whether to include total record count in the result.
-    /// Note: Cannot be used with TOP queries due to Dataverse limitation.
+    /// Whether to include the total record count, which is known only when no row limit cut the result.
     /// </summary>
     public bool IncludeCount { get; init; }
-
-    /// <summary>
-    /// Whether to route the query through the TDS Endpoint (direct SQL)
-    /// instead of transpiling to FetchXML.
-    /// </summary>
-    public bool UseTdsEndpoint { get; init; }
-
-    /// <summary>
-    /// DML safety options. When non-null, the service validates DML statements
-    /// (DELETE, UPDATE, INSERT) before execution. When null, DML safety checks
-    /// are skipped (e.g., for non-CLI callers that handle safety externally).
-    /// </summary>
-    public DmlSafetyOptions? DmlSafety { get; init; }
-
-    /// <summary>
-    /// Whether to enable page-ahead buffering for large result sets.
-    /// When true, the next page is fetched in the background while the current page is consumed.
-    /// </summary>
-    public bool EnablePrefetch { get; init; }
 }

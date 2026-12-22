@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Removed
 
 - The Plugins panel's forms for custom APIs and data providers, which could not register or change anything (#2045). The panel still shows them, and unregisters custom APIs. Register and change them with `ppds custom-apis`, `ppds data-sources` and `ppds data-providers`.
+- **Breaking: SQL in the Data Explorer and notebooks is one read-only SELECT, which Dataverse runs itself** (#2301). Results are Dataverse's own. Statements that write, `WITH` queries, scripts and statements over two environments are refused before anything is sent. Also gone: the TDS Read Replica toggle (SQL always runs this way), Explain Query, FetchXML preview, converting SQL to FetchXML (FetchXML to SQL still works), and Load More for SQL. To read further, raise the row limit or use `ORDER BY` with `OFFSET` and `FETCH`.
 
 ### Changed
 
@@ -38,7 +39,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- Data Explorer no longer offers Load More for a query run through the TDS endpoint, which has no result pages (#1799). "Explain Query" is not offered while the TDS toggle is on, because Dataverse runs the query itself.
+- Data Explorer: a `TOP` or `DISTINCT` you typed is no longer removed before the query is sent. It used to be dropped whenever Top N and DISTINCT were not switched on in the menu, so the query returned other rows than asked for. Top N now replaces only the number, and keeps a typed `DISTINCT` (#2301).
+- Exporting a query says when the 100,000-row limit left rows out.
+- **PPDS: Test Connection** uses a FetchXML query, so it also works where the SQL endpoint is switched off.
 - The Connection References and Environment Variables panels list what the chosen solution contains. Before, choosing a solution always gave an empty list, and Connection References opened empty. **Sync Deployment Settings** removed every entry from an existing file and reported success; it now keeps the values of everything still in the solution, including typed entries for secret variables, and refuses a file that has nothing in common with the solution instead of emptying it. If you synced a file from either panel, check it against source control. After an environment change, both panels offer that environment's solutions (#2295).
 - The Solutions panel loads again. The daemon refused every request it sent, with "Unable to find method 'solutions/list/4'" (#2284).
 - On Windows, the extension asks for no console window when it starts its bundled `ppds`, so none can appear.

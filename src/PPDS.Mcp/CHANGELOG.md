@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking: `ppds_query_sql` runs one read-only SELECT, which Dataverse executes itself** (#2301). Results are Dataverse's own. Statements that write are refused with `Query.TdsIncompatible` in every session, whether or not it was started with `--allow-writes`. `WITH`, scripts and statements over two environments are not supported, no `...name` columns are added (select `statecodename` for a label), and `executedFetchXml` is not returned for SQL. A `TOP` larger than `maxRows` is lowered to it.
+
 ### Fixed
 
 - **Breaking:** `ppds_connection_references_list` and `ppds_environment_variables_list` refuse a solution that does not exist with `Operation.NotFound`, instead of returning an empty list. `solutionId` accepts a unique name or an id (#2295).

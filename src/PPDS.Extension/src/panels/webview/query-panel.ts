@@ -5,6 +5,7 @@
 import { escapeHtml, escapeAttr, sanitizeValue } from './shared/dom-utils.js';
 import type { QueryPanelWebviewToHost, QueryPanelHostToWebview } from './shared/message-types.js';
 import type { QueryResultResponse, QueryColumnInfo } from '../../types.js';
+import { applyQueryModifiers } from './shared/query-modifiers.js';
 import { assertNever } from './shared/assert-never.js';
 import { escapeCancels, setCancelling as setCancelControl } from './shared/cancel-control.js';
 import { getVsCodeApi } from './shared/vscode-api.js';
@@ -103,7 +104,6 @@ const filterBar = document.getElementById('filter-bar') as HTMLElement;
 const filterInput = document.getElementById('filter-input') as HTMLInputElement;
 const filterCount = document.getElementById('filter-count') as HTMLElement;
 const transpileWarningBanner = document.getElementById('transpile-warning-banner') as HTMLElement;
-const dataSourceBanner = document.getElementById('data-source-banner') as HTMLElement;
 const dmlFailureBanner = document.getElementById('dml-failure-banner') as HTMLElement;
 const resultsWrapper = document.getElementById('results-wrapper') as HTMLElement;
 const loadMoreBar = document.getElementById('load-more-bar') as HTMLElement;
@@ -119,7 +119,6 @@ let currentPage = 1;
 let moreRecords = false;
 let sortColumn = -1;
 let sortAsc = true;
-let useTds = false;
 let isExecuting = false;
 let topN: number | null = null;
 let useDistinct = false;
@@ -271,31 +270,9 @@ function updateSelectionVisuals(): void {
     updateCopyHint();
 }
 
-// ── Top N / DISTINCT query modifier ──
-function applyQueryModifiers(sql: string): string {
-    if (!sql || currentLanguage === 'xml') return sql;
-    let modified = sql;
-    // Strip any existing modifier injected by this function (idempotent re-run)
-    modified = modified.replace(/^SELECT\s+DISTINCT\s+TOP\s+\d+\s+/i, 'SELECT ');
-    modified = modified.replace(/^SELECT\s+DISTINCT\s+/i, 'SELECT ');
-    modified = modified.replace(/^SELECT\s+TOP\s+\d+\s+/i, 'SELECT ');
-
-    const hasDistinct = useDistinct;
-    const hasTopN = topN !== null && topN > 0;
-
-    if (!hasDistinct && !hasTopN) return modified;
-
-    // Rebuild SELECT prefix
-    let prefix = 'SELECT ';
-    if (hasDistinct && hasTopN) {
-        prefix += 'DISTINCT TOP ' + topN + ' ';
-    } else if (hasDistinct) {
-        prefix += 'DISTINCT ';
-    } else {
-        prefix += 'TOP ' + topN + ' ';
-    }
-
-    return modified.replace(/^SELECT\s+/i, prefix);
+/** The editor text to run; Top N and DISTINCT apply to SQL only. */
+function textToRun(text: string): string {
+    return currentLanguage === 'xml' ? text : applyQueryModifiers(text, { topN, distinct: useDistinct });
 }
 
 // ── Language auto-detection ──
@@ -347,7 +324,7 @@ if (editor) editor.onDidChangeModelContent(() => {
     }
 });
 
-// Language toggle pill — triggers conversion
+// Language toggle pill: converts FetchXML to SQL; the host says why SQL is not converted
 langToggle.addEventListener('click', (e) => {
     const target = e.target;
     if (!(target instanceof Element)) return;
@@ -365,7 +342,6 @@ langToggle.addEventListener('click', (e) => {
     vscode.postMessage({
         command: 'convertQuery',
         sql: content,
-        fromLanguage: currentLanguage,
         toLanguage: targetLang,
     });
 });
@@ -427,7 +403,7 @@ if (editor) editor.addAction({
     keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter],
     run: () => {
         const sql = editor.getValue().trim();
-        if (sql) vscode.postMessage({ command: 'executeQuery', sql: applyQueryModifiers(sql), useTds, language: currentLanguage });
+        if (sql) vscode.postMessage({ command: 'executeQuery', sql: textToRun(sql), language: currentLanguage });
     },
 });
 
@@ -496,7 +472,7 @@ if (typeof monaco !== 'undefined') {
 // ── Button handlers ──
 executeBtn.addEventListener('click', () => {
     const sql = editor ? editor.getValue().trim() : '';
-    if (sql) vscode.postMessage({ command: 'executeQuery', sql: applyQueryModifiers(sql), useTds, language: currentLanguage });
+    if (sql) vscode.postMessage({ command: 'executeQuery', sql: textToRun(sql), language: currentLanguage });
 });
 historyBtn.addEventListener('click', () => {
     vscode.postMessage({ command: 'showHistory' });
@@ -521,7 +497,6 @@ clearBtn.addEventListener('click', () => {
     loadMoreBar.style.display = 'none';
     filterBar.classList.remove('visible');
     transpileWarningBanner.style.display = 'none';
-    dataSourceBanner.style.display = 'none';
     showDmlFailure(undefined);
     statusText.textContent = 'Ready';
     rowCountEl.textContent = '';
@@ -592,13 +567,6 @@ moreBtn.addEventListener('click', (e) => {
     showDropdown(moreBtn, [
         { label: 'Load Query\u2026', action: 'loadQuery' },
         { label: 'Open in Notebook', action: 'openInNotebook' },
-        // Dataverse runs a TDS query itself, so there is no plan to show.
-        ...(useTds ? [] : [
-            { label: '', action: 'separator' },
-            { label: 'Explain Query', action: 'explain' },
-        ]),
-        { label: '', action: 'separator' },
-        { label: 'TDS Read Replica', action: 'toggleTds', checked: useTds },
         { label: '', action: 'separator' },
         { label: 'DISTINCT', action: 'toggleDistinct', checked: useDistinct },
         { label: topN !== null ? 'Top N: ' + topN + '\u2026' : 'Top N\u2026', action: 'setTopN', checked: topN !== null },
@@ -629,12 +597,6 @@ document.addEventListener('click', (e) => {
             break;
         case 'openInNotebook':
             if (sql) vscode.postMessage({ command: 'openInNotebook', sql });
-            break;
-        case 'explain':
-            if (sql) vscode.postMessage({ command: 'explainQuery', sql });
-            break;
-        case 'toggleTds':
-            useTds = !useTds;
             break;
         case 'toggleDistinct':
             useDistinct = !useDistinct;
@@ -805,14 +767,6 @@ document.addEventListener('keydown', (e) => {
             focus = { row: displayedRows.length - 1, col: columns.length - 1 };
             updateSelectionVisuals();
         }
-        return;
-    }
-
-    // Ctrl+Shift+F: FetchXML preview
-    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'F') {
-        e.preventDefault();
-        const sql = editor ? editor.getValue().trim() : '';
-        if (sql) vscode.postMessage({ command: 'showFetchXml', sql });
         return;
     }
 
@@ -988,9 +942,9 @@ function resetExecuteBtn(): void {
     executeBtn.style.display = '';
 }
 
-/** Offers Load More only where a next page can be asked for: the Dataverse SQL (TDS) endpoint has none. */
-function showLoadMore(data: QueryResultResponse): void {
-    loadMoreBar.style.display = moreRecords && data.queryMode !== 'tds' ? '' : 'none';
+/** Offers Load More only where a next page can be asked for: SQL has no result pages. */
+function showLoadMore(): void {
+    loadMoreBar.style.display = moreRecords && pagingCookie ? '' : 'none';
 }
 
 function handleQueryResult(data: QueryResultResponse): void {
@@ -1005,7 +959,7 @@ function handleQueryResult(data: QueryResultResponse): void {
     lastIsAggregate = data.isAggregate || false;
     resultsFilter.setItems(allRows);
     updateStatus(data);
-    showLoadMore(data);
+    showLoadMore();
     filterBar.classList.add('visible');
 
     if (data.warnings && data.warnings.length > 0) {
@@ -1024,17 +978,6 @@ function handleQueryResult(data: QueryResultResponse): void {
     } else {
         transpileWarningBanner.style.display = 'none';
     }
-
-    if (data.dataSources && data.dataSources.length > 1) {
-        const parts = data.dataSources.map(ds => {
-            const tag = ds.isRemote ? 'remote' : 'local';
-            return `<span class="data-source-label">${escapeHtml(ds.label)}</span> <span class="data-source-tag">(${tag})</span>`;
-        });
-        dataSourceBanner.innerHTML = 'Data from: ' + parts.join(' &middot; ');
-        dataSourceBanner.style.display = '';
-    } else {
-        dataSourceBanner.style.display = 'none';
-    }
 }
 
 function handleAppendResults(data: QueryResultResponse): void {
@@ -1046,7 +989,7 @@ function handleAppendResults(data: QueryResultResponse): void {
     moreRecords = data.moreRecords || false;
     resultsFilter.setItems(allRows);
     updateStatus(data);
-    showLoadMore(data);
+    showLoadMore();
 }
 
 /**
@@ -1072,7 +1015,6 @@ function handleResultsCleared(message: string): void {
     loadMoreBar.style.display = 'none';
     filterBar.classList.remove('visible');
     transpileWarningBanner.style.display = 'none';
-    dataSourceBanner.style.display = 'none';
     if (executingView !== undefined) {
         resultsWrapper.innerHTML = executingView;
         return;

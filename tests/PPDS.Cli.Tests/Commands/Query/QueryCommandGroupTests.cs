@@ -28,9 +28,9 @@ public class QueryCommandGroupTests
     }
 
     [Fact]
-    public void Create_HasExactlyFourSubcommands()
+    public void Create_HasExactlyThreeSubcommands()
     {
-        Assert.Equal(4, _command.Subcommands.Count);
+        Assert.Equal(3, _command.Subcommands.Count);
     }
 
     [Fact]
@@ -40,7 +40,6 @@ public class QueryCommandGroupTests
 
         Assert.Contains("fetch", names);
         Assert.Contains("sql", names);
-        Assert.Contains("explain", names);
         Assert.Contains("history", names);
     }
 }
