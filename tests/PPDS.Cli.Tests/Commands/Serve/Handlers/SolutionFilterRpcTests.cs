@@ -83,6 +83,18 @@ public sealed class SolutionFilterRpcTests : IDisposable
         Assert.Equal(before, await File.ReadAllBytesAsync(_file));
     }
 
+    [Fact]
+    public async Task ASync_OfAFileWithNothingFromTheSolution_IsRefused_AndLeavesTheFileAlone()
+    {
+        await File.WriteAllTextAsync(_file, """{ "EnvironmentVariables": [ { "SchemaName": "test_elsewhere", "Value": "typed by hand" } ] }""");
+        var before = await File.ReadAllBytesAsync(_file);
+
+        var error = await Assert.ThrowsAsync<RemoteInvocationException>(() => SyncAsync(SolutionName));
+
+        Assert.StartsWith("The settings file was not changed: nothing in it is in the chosen solution", error.Message, StringComparison.Ordinal);
+        Assert.Equal(before, await File.ReadAllBytesAsync(_file));
+    }
+
     [Theory]
     [MemberData(nameof(UnknownSolution))]
     public async Task AList_WithASolutionThatDoesNotExist_IsRefused(string solution)

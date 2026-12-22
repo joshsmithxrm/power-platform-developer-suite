@@ -28,7 +28,8 @@ public interface IDeploymentSettingsService
 
     /// <summary>
     /// Syncs an existing deployment settings file with the current solution.
-    /// Preserves existing values, adds new entries, removes obsolete entries.
+    /// Preserves existing values, adds new entries, removes obsolete entries. Never adds a secret variable, but keeps an
+    /// entry for one. Refuses a file that has entries but none for anything in the solution.
     /// </summary>
     /// <param name="solutionName">The solution's unique name or id. A solution that does not exist is refused.</param>
     /// <param name="existingSettings">The existing settings to sync (null if new file).</param>
