@@ -1,3 +1,4 @@
+using PPDS.Cli.Infrastructure.Errors;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
@@ -47,9 +48,9 @@ public sealed class McpProfileStartupTests : IDisposable
         var profile = () => context.GetActiveProfileAsync();
         var services = () => context.CreateServiceProviderAsync();
 
-        (await profile.Should().ThrowAsync<InvalidOperationException>())
+        (await profile.Should().ThrowAsync<PpdsException>())
             .WithMessage($"*Profile '{requested}' given with --profile was not found*");
-        await services.Should().ThrowAsync<InvalidOperationException>();
+        await services.Should().ThrowAsync<PpdsException>();
         providers.Should().Be(0);
     }
 

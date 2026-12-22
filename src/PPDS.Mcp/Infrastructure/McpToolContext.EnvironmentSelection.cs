@@ -1,6 +1,8 @@
 using PPDS.Auth;
+using PPDS.Auth.Credentials;
 using PPDS.Auth.Discovery;
 using PPDS.Auth.Profiles;
+using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Environment;
 
 namespace PPDS.Mcp.Infrastructure;
@@ -40,8 +42,8 @@ public sealed partial class McpToolContext
 
         var global = GlobalDiscoveryService.SupportsGlobalDiscovery(profile.AuthMethod);
         if (!global && !BapEnvironmentService.SupportsAuthMethod(profile.AuthMethod))
-            return EnvironmentResolutionResult.Failed(
-                $"Auth method '{profile.AuthMethod}' does not support name-based environment resolution. Provide an allowed full environment URL.");
+            throw new PpdsException(ErrorCodes.Operation.NotSupported,
+                $"This session's profile signs in with {profile.AuthMethod}, which cannot look up environments by name. {DescribeAllowedEnvironments()}");
 
         IReadOnlyList<DiscoveredEnvironment> environments;
         if (EnvironmentDiscovery is not null)
@@ -53,9 +55,16 @@ public sealed partial class McpToolContext
         }
         else
         {
-            using var discovery = await BapEnvironmentService.FromProfileAsync(
-                profile, _credentialStore, cancellationToken).ConfigureAwait(false);
-            environments = await discovery.DiscoverEnvironmentsAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                using var discovery = await BapEnvironmentService.FromProfileAsync(
+                    profile, _credentialStore, cancellationToken).ConfigureAwait(false);
+                environments = await discovery.DiscoverEnvironmentsAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (AuthenticationException ex) when (ex.ErrorCode?.StartsWith("Auth.BapApi", StringComparison.Ordinal) == true)
+            {
+                throw LookupFailed(ex);
+            }
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -87,6 +96,23 @@ public sealed partial class McpToolContext
             Type = resolved.EnvironmentType,
             Region = resolved.Region
         }, global ? ResolutionMethod.GlobalDiscovery : ResolutionMethod.BapDiscovery);
+    }
+
+    /// <summary>
+    /// The Power Platform API did not list the environments, so a name cannot be looked up. A URL needs no list.
+    /// </summary>
+    internal PpdsException LookupFailed(AuthenticationException ex)
+    {
+        // The other failures can carry the server's own text, which stays out of the answer.
+        var reason = ex.ErrorCode switch
+        {
+            AuthErrorCodes.BapApiForbidden => "its application is not registered as a Power Platform management application",
+            AuthErrorCodes.BapApiUnauthorized => "the Power Platform API did not accept its sign-in",
+            AuthErrorCodes.BapApiTimeout => "the Power Platform API did not answer in time",
+            _ => "the list of environments could not be read"
+        };
+        return new PpdsException(ErrorCodes.Connection.DiscoveryFailed,
+            $"This session's profile cannot look up environments by name: {reason}. {DescribeAllowedEnvironments()}", ex);
     }
 
     private void ValidateSelectionTarget(AuthProfile profile, string target)
