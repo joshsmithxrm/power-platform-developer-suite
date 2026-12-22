@@ -20,11 +20,22 @@ internal static class OldSpellings
         public bool IsOption => Names[0].StartsWith('-');
     }
 
+    private const string ConfirmEnv = "It did not say which environment was meant. Use `--confirm-env <url>` with the full URL of the environment.";
+
     internal static readonly IReadOnlyList<OldSpelling> All =
     [
         new("", ["interactive"], "The terminal UI was removed, and `ppds` alone now prints the help. Use PPDS for VS Code, or `ppds query` in a terminal."),
+        new("api request", ["--confirm"], ConfirmEnv),
         new("forms", ["reorder-fields"],
             "Use `forms reorder-fields-strict` for the order, and `forms add-field`, `forms remove-field` or `forms move-field` to add, remove or move a field."),
+        new("model-driven-app add-copilot", ["--confirm"], ConfirmEnv),
+        new("model-driven-app add-table", ["--confirm"], ConfirmEnv),
+        new("model-driven-app remove-copilot", ["--confirm"], ConfirmEnv),
+        new("model-driven-app remove-table", ["--confirm"], ConfirmEnv),
+        new("model-driven-app set-charts", ["--confirm"], ConfirmEnv),
+        new("model-driven-app set-forms", ["--confirm"], ConfirmEnv),
+        new("model-driven-app set-sitemap-xml", ["--confirm"], ConfirmEnv),
+        new("model-driven-app set-views", ["--confirm"], ConfirmEnv),
         new("plugins register image", ["--solution", "-s"], "Leave it out: an image is in the solution of its step."),
         new("plugins register type", ["--solution", "-s"], "Give `--solution` to `plugins register assembly`: a plug-in type is in the solution of its assembly."),
         new("query", ["explain"], "Dataverse runs the SQL itself, so there is no plan to show. Run it with `query sql`."),

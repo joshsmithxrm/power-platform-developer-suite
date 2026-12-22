@@ -15,7 +15,16 @@ A command line that still has one of these is refused before it connects. The me
 | Command | Old | What to do |
 |---|---|---|
 | `ppds` | `interactive` | The terminal UI was removed, and `ppds` alone now prints the help. Use PPDS for VS Code, or `ppds query` in a terminal. |
+| `ppds api request` | `--confirm` | It did not say which environment was meant. Use `--confirm-env <url>` with the full URL of the environment. |
 | `ppds forms` | `reorder-fields` | Use `forms reorder-fields-strict` for the order, and `forms add-field`, `forms remove-field` or `forms move-field` to add, remove or move a field. |
+| `ppds model-driven-app add-copilot` | `--confirm` | It did not say which environment was meant. Use `--confirm-env <url>` with the full URL of the environment. |
+| `ppds model-driven-app add-table` | `--confirm` | It did not say which environment was meant. Use `--confirm-env <url>` with the full URL of the environment. |
+| `ppds model-driven-app remove-copilot` | `--confirm` | It did not say which environment was meant. Use `--confirm-env <url>` with the full URL of the environment. |
+| `ppds model-driven-app remove-table` | `--confirm` | It did not say which environment was meant. Use `--confirm-env <url>` with the full URL of the environment. |
+| `ppds model-driven-app set-charts` | `--confirm` | It did not say which environment was meant. Use `--confirm-env <url>` with the full URL of the environment. |
+| `ppds model-driven-app set-forms` | `--confirm` | It did not say which environment was meant. Use `--confirm-env <url>` with the full URL of the environment. |
+| `ppds model-driven-app set-sitemap-xml` | `--confirm` | It did not say which environment was meant. Use `--confirm-env <url>` with the full URL of the environment. |
+| `ppds model-driven-app set-views` | `--confirm` | It did not say which environment was meant. Use `--confirm-env <url>` with the full URL of the environment. |
 | `ppds plugins register image` | `--solution`, `-s` | Leave it out: an image is in the solution of its step. |
 | `ppds plugins register type` | `--solution`, `-s` | Give `--solution` to `plugins register assembly`: a plug-in type is in the solution of its assembly. |
 | `ppds query` | `explain` | Dataverse runs the SQL itself, so there is no plan to show. Run it with `query sql`. |
