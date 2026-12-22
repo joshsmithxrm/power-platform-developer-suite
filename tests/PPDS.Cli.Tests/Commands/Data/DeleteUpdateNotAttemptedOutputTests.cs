@@ -9,6 +9,7 @@ using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Data;
 using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Tests.Services.Shared;
+using PPDS.Cli.Tests.Services.Data;
 using PPDS.Cli.Tests.TestHelpers;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Metadata;
@@ -281,6 +282,8 @@ public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
         return Task.FromResult(new ServiceCollection()
             .AddSingleton(_query.Object)
             .AddSingleton<IShakedownGuard>(new InactiveFakeShakedownGuard())
+            .AddSingleton<IDataUpdateValueService>(new DataUpdateValueService(
+                ColumnValueTestSupport.PoolWithColumns("account", ColumnValueTestSupport.Text("name")).Object))
             .AddSingleton<IBulkOperationExecutor>(_fake.CreateExecutor())
             .AddSingleton<IRecordIdFileService>(new RecordIdFileService(metadata.Object, NullLogger<RecordIdFileService>.Instance))
             .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "synthetic-only" }, EnvironmentUrl = "https://fixture.example.test" })

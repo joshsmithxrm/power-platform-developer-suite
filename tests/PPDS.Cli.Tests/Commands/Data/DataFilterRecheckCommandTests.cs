@@ -49,10 +49,17 @@ public sealed class DataFilterRecheckCommandTests
         bulk.Setup(b => b.UpdateMultipleAsync("account", It.IsAny<IEnumerable<Entity>>(), It.IsAny<BulkOperationOptions?>(),
                 It.IsAny<DataverseClientOptions?>(), It.IsAny<IProgress<ProgressSnapshot>?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string _, IEnumerable<Entity> records, BulkOperationOptions? _, DataverseClientOptions? _,
-                IProgress<ProgressSnapshot>? _, CancellationToken _) => Written(records.Select(r => r.Id)));
+                IProgress<ProgressSnapshot>? _, CancellationToken _) =>
+            {
+                // --set name=123 on a text column: the text is sent, not a number guessed from it (#1917).
+                records.Should().OnlyContain(r => Equals(r["name"], "123"));
+                return Written(records.Select(r => r.Id));
+            });
         return Task.FromResult(new ServiceCollection()
             .AddSingleton<IDataQueryService>(new DataQueryService(
                 _fake.CreatePool(), FilterTestColumns.Provider(), NullLogger<DataQueryService>.Instance))
+            .AddSingleton<IDataUpdateValueService>(new DataUpdateValueService(
+                ColumnValueTestSupport.PoolWithColumns("account", ColumnValueTestSupport.Text("name")).Object))
             .AddSingleton(bulk.Object)
             .AddSingleton(_shakedown)
             .BuildServiceProvider());
@@ -78,7 +85,7 @@ public sealed class DataFilterRecheckCommandTests
             Console.SetIn(new ConfirmingReader($"{verb} 2", whileWaiting));
             DataCommandGroup.IsInputRedirected = () => false;
             var command = verb == "delete" ? DeleteCommand.Create(Provider) : UpdateCommand.Create(Provider);
-            string[] set = verb == "update" ? ["--set", "name=x"] : [];
+            string[] set = verb == "update" ? ["--set", "name=123"] : [];
             var parsed = command.Parse(["--entity", "account", "--filter", Filter, "--output-format", "json", .. set, .. extra]);
             parsed.Errors.Should().BeEmpty();
             return (await parsed.InvokeAsync(), stdout.ToString());
