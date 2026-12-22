@@ -29,7 +29,6 @@ public sealed partial class FormService : IFormService
     private readonly ILogger<FormService> _logger;
     private readonly IEnvironmentConfirmationService _confirmation;
     private readonly IOrganizationBaseLanguageProvider _language;
-    private readonly FormMutationCoordinator? _mutations;
 
     private const int MainFormType = 2;
     private const int SystemFormComponentType = 60;
@@ -39,18 +38,20 @@ public sealed partial class FormService : IFormService
         IMetadataQueryService metadataService,
         ILogger<FormService> logger,
         IEnvironmentConfirmationService? confirmation = null,
-        FormMutationCoordinator? mutations = null,
         IOrganizationBaseLanguageProvider? baseLanguage = null)
     {
         _pool = pool ?? throw new ArgumentNullException(nameof(pool));
         _metadataService = metadataService ?? throw new ArgumentNullException(nameof(metadataService));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _confirmation = confirmation ?? MissingEnvironmentConfirmationService.Instance;
-        _mutations = mutations;
         _language = baseLanguage ?? new OrganizationBaseLanguageProvider(pool);
     }
 
     // ── Read ──────────────────────────────────────────────────────────────
+
+    /// <summary>The fingerprint of a form's XML, which <c>forms get --unpublished</c> reports.</summary>
+    public static string ComputeDraftHash(string xml)
+        => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(xml))).ToLowerInvariant();
 
     public async Task<ListResult<FormInfo>> ListAsync(string entityLogicalName, CancellationToken ct = default)
     {

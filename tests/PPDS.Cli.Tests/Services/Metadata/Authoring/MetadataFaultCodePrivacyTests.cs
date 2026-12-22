@@ -3,7 +3,6 @@ using System.Text.Json;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Metadata;
-using ModelContextProtocol;
 using Moq;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Output;
@@ -11,10 +10,9 @@ using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Services.Metadata.Authoring;
 using PPDS.Dataverse.Metadata.Authoring;
 using PPDS.Dataverse.Pooling;
-using PPDS.Mcp.Infrastructure;
 using Xunit;
 
-namespace PPDS.Mcp.Tests.Tools;
+namespace PPDS.Cli.Tests.Services.Metadata.Authoring;
 
 [Trait("Category", "Unit")]
 public sealed class MetadataFaultCodePrivacyTests
@@ -30,7 +28,7 @@ public sealed class MetadataFaultCodePrivacyTests
     }
 
     [Theory, MemberData(nameof(TypedFaultCases))]
-    public async Task TypedFault_ExposesOnlyNumericCodeAcrossErrorBoundaries(string kind, bool wrapped, int code, string hex)
+    public async Task TypedFault_ExposesOnlyNumericCodeInTheMessageAndTheJson(string kind, bool wrapped, int code, string hex)
     {
         Exception original = Fault(code);
         if (wrapped) original = new InvalidOperationException(PrivateText, original);
@@ -94,16 +92,10 @@ public sealed class MetadataFaultCodePrivacyTests
         Assert.Equal(expected, cli.RootElement.GetProperty("error").GetProperty("message").GetString());
         Assert.Equal(MetadataErrorCodes.SdkOperationFailed, cli.RootElement.GetProperty("error").GetProperty("code").GetString());
 
-        // This is the existing structured helper, not a live transport or a new MCP tool.
-        var mcpError = Assert.Throws<McpException>(() => McpToolErrorHelper.ThrowStructuredError(actual));
-        using var mcp = JsonDocument.Parse(mcpError.Message);
-        Assert.Equal(expected, mcp.RootElement.GetProperty("userMessage").GetString());
-        Assert.Equal(MetadataErrorCodes.SdkOperationFailed, mcp.RootElement.GetProperty("errorCode").GetString());
         foreach (var secret in new[] { "fixture-secret", "fixture-token", "private-server-text", "private-diagnostic" })
         {
             Assert.DoesNotContain(secret, actual.UserMessage);
             Assert.DoesNotContain(secret, output.ToString());
-            Assert.DoesNotContain(secret, mcpError.Message);
         }
     }
 

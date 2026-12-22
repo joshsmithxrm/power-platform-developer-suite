@@ -353,10 +353,6 @@ internal static partial class FormXmlEditor
     internal static XElement RequireSection(XDocument formXml, string sectionLabelOrId, int languageCode)
         => RequireElement(formXml, "section", sectionLabelOrId, FormErrorCodes.SectionNotFound, languageCode);
 
-    internal static XElement RequireSectionById(XDocument formXml, Guid sectionId)
-        => UniqueElement(formXml.Descendants("section").Where(e => IdMatches(e, sectionId)).ToList(), "section", sectionId.ToString())
-            ?? throw new PpdsException(FormErrorCodes.SectionNotFound, $"Section ID '{sectionId}' not found in form XML.");
-
     private static XElement RequireElement(XDocument formXml, string kind, string selector, string notFoundCode, int languageCode)
     {
         return FindElement(formXml, kind, selector, languageCode)

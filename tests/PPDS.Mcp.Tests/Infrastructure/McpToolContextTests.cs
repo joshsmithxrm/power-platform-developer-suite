@@ -86,50 +86,6 @@ public sealed class McpToolContextTests
     #region Session Options Tests
 
     [Fact]
-    public void IsReadOnly_DefaultOptions_ReturnsTrue()
-    {
-        // Arrange: writes are allowed only by --allow-writes (#1786).
-        var context = new McpToolContext(
-            new ProfileStore(),
-            new Mock<ISecureCredentialStore>().Object,
-            new McpSessionOptions());
-
-        // Act & Assert
-        context.IsReadOnly.Should().BeTrue();
-    }
-
-    [Fact]
-    public void IsReadOnly_IsFixedWhenTheContextIsCreated_ChangingTheOptionsObjectLaterHasNoEffect()
-    {
-        // The options object is a DI singleton; the context copies it, so nothing reachable later changes the mode.
-        var readOnlyOptions = new McpSessionOptions();
-        var readOnly = new McpToolContext(new ProfileStore(),
-            new Mock<ISecureCredentialStore>().Object, readOnlyOptions);
-        readOnlyOptions.ReadOnly = false;
-        readOnly.IsReadOnly.Should().BeTrue();
-
-        var writableOptions = new McpSessionOptions { ReadOnly = false };
-        var writable = new McpToolContext(new ProfileStore(),
-            new Mock<ISecureCredentialStore>().Object, writableOptions);
-        writableOptions.ReadOnly = true;
-        writable.IsReadOnly.Should().BeFalse();
-    }
-
-    [Fact]
-    public void IsReadOnly_ReadOnlyOptionTrue_ReturnsTrue()
-    {
-        // Arrange
-        var options = new McpSessionOptions { ReadOnly = true };
-        var context = new McpToolContext(
-            new ProfileStore(),
-            new Mock<ISecureCredentialStore>().Object,
-            options);
-
-        // Act & Assert
-        context.IsReadOnly.Should().BeTrue();
-    }
-
-    [Fact]
     public void ValidateEnvironmentSwitch_NoAllowlistConfigured_ThrowsInvalidOperationException()
     {
         // Arrange - empty allowlist means switching is disabled

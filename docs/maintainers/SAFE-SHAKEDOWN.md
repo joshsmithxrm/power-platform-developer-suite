@@ -101,13 +101,14 @@ successful reads and safe errors, navigation, sorting, filtering, counts
 and parity. Check registrations, reachability, logging, pool use and
 shared Application Services against [the rules in AGENTS.md](../../AGENTS.md#rules-the-code-will-not-tell-you).
 PPDS refuses every CLI command that writes to Dataverse, and the same
-writes when they come through the daemon, the extension or the MCP server.
+writes when they come through the daemon or the extension. The MCP server
+has no tool that writes.
 See [what the check does not cover](#what-the-check-does-not-cover) before
 relying on any path.
 
 - Keep the exercise read-only. No GitHub writes, Dataverse mutations,
   publication or real deployment while armed. Plugin deployment checks
-  require `--dry-run` and explicit scope. Start MCP with `--read-only`.
+  require `--dry-run` and explicit scope.
 - Build a feature-by-surface matrix from the specs and code for the agreed scope.
   Record sanitized observations per feature and surface, parity
   differences, independent expected results, severity, unresolved failures
@@ -147,8 +148,8 @@ all of them:
   `env select`, `env config`, `env type`, `query history clear` and
   `delete`, `deployment-settings sync` and `version --update` still run.
   None of them writes to Dataverse.
-- **Starting a daemon or a writable MCP server.** They start, and PPDS
-  then refuses each write they try.
+- **Starting a daemon.** It starts, and PPDS then refuses each write it
+  tries.
 
 **Blocked write.** Stop the operation. Follow [owned cleanup](#exercise-and-finish)
 after ending the exercise. Do not remove another run's protection.
