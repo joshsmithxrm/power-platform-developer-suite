@@ -99,8 +99,8 @@ dotnet add package PPDS.Migration
 
 | Type | Purpose |
 |------|---------|
-| `IExporter` | Reads a schema and writes a CMT ZIP |
-| `IImporter` | Dependency-graph import with resumable phases |
+| `IExporter` (default: `ParallelExporter`) | Reads a schema and writes a CMT ZIP |
+| `IImporter` (default: `TieredImporter`) | Dependency-graph import with resumable phases |
 | `ExportOptions` / `ImportOptions` | Parallelism, bypass flags, date shifting, user mapping |
 | `ISchemaGenerator` | Builds a `MigrationSchema` from Dataverse metadata |
 | `IProgressReporter` | Streams phase and entity progress |

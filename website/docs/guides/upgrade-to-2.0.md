@@ -284,7 +284,7 @@ A `forms` command that fails for another reason than the form XML, such as a los
 
 This is for programs that use the packages PPDS.Dataverse or PPDS.Migration. PPDS.Plugins has not changed. The packages PPDS.Auth and PPDS.Query [are not published any more](/docs/reference/libraries).
 
-In PPDS 1.x most types were public only because the CLI used them. In 2.0 a type is public when a program needs it to use the library. The [library reference](/docs/reference/libraries) lists them all. If your program no longer compiles, look here:
+In PPDS 1.x most types were public only because the CLI used them. In 2.0 a type is public when a program needs it to use the library. Until 2.0 is released, the [library reference](/docs/reference/libraries) describes 1.x. If your program no longer compiles, look here:
 
 | You used | Use instead |
 |---|---|
