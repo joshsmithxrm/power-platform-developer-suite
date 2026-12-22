@@ -146,7 +146,7 @@ Manage authentication profiles stored on this computer.
 | `ppds auth update` | Update profile settings |
 | `ppds auth name` | Rename a profile |
 | `ppds auth clear` | Delete all profiles and token cache |
-| `ppds auth who` | Show current profile details |
+| `ppds auth who` | Show details of the active profile, or of `--profile <name>` |
 
 ### `ppds env`
 
@@ -217,6 +217,8 @@ Options:
 ```bash
 ppds data import --data data.zip --mode Upsert
 ```
+
+Import and copy refuse the whole data, before anything is written, if the target would round a decimal, floating point or currency value in it. The message names the table, column and record. For a currency column whose places come from the record's currency (`transactioncurrencyid`), the fewest decimal places of any currency count if that currency is missing from the data or from the target, if the import sets it only after the amount, or if `--skip-unresolved-lookups` may leave it out. The message says which, and what to do.
 
 If import or copy returns exit code 12, verify unconfirmed writes in the target before retrying. A confirmed primary write alone does not establish that its later updates or relationships succeeded.
 

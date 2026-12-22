@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `CurrencyPlaces` (`PPDS.Dataverse.Metadata`): reads the organization's pricing precision and the precision of each currency, and says how many decimal places a currency column keeps for a record (#2330).
 - **Breaking:** `IDataverseClient` has a new member, `SendWebApiAsync`, which a class that implements the interface must add. It sends one request to the Dataverse Web API and returns the response body. A refused request throws what the organization service throws for the same refusal: `FaultException<OrganizationServiceFault>` with the error code and message, or `HttpRequestException` when the answer holds no Dataverse error (#2272).
 - `CreateRelationshipResult.CascadeSettings` (a list of the new `CascadeSettingValue`), the six cascade settings stored for a new one-to-many relationship, and `CascadeActionRules.DefaultFor`, the value used for one that is not given (#1942).
 - `UpdateRelationshipResult` and `CascadeSettingChange` (`PPDS.Dataverse.Metadata.Authoring`): the result of a relationship update in the CLI/MCP metadata authoring service, with each cascade setting before and after and whether the caller gave it, the hierarchical flag before and after, `RemovesInheritedAccess`, and `HasChanges` and `WasSent` (nothing is sent when every value given is already current) (#1919).
