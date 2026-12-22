@@ -80,6 +80,12 @@ internal sealed class FakeBulkDataverse
     /// <summary>The fault of a single create, update or upsert inside ExecuteMultiple, besides <see cref="FailingNames"/>.</summary>
     public Func<Entity, OrganizationServiceFault?>? SingleWriteFault { get; set; }
 
+    /// <summary>
+    /// Fails an ExecuteMultiple as a whole after a part of it was applied: called after each request inside it with the
+    /// number run so far; what it returns is thrown.
+    /// </summary>
+    public Func<int, Exception?>? FaultInsideExecuteMultiple { get; set; }
+
     /// <summary>The <c>name</c> of every record the fake has written, once for each time it was written.</summary>
     public ConcurrentQueue<string> WrittenNames { get; } = new();
 
@@ -233,6 +239,8 @@ internal sealed class FakeBulkDataverse
                 var items = new ExecuteMultipleResponseItemCollection();
                 for (var i = 0; i < executeMultiple.Requests.Count; i++)
                 {
+                    if (i > 0 && FaultInsideExecuteMultiple?.Invoke(i) is { } fault) throw fault;
+
                     if (executeMultiple.Requests[i] is not DeleteRequest)
                     {
                         items.Add(AnswerSingleWrite(executeMultiple.Requests[i], i));

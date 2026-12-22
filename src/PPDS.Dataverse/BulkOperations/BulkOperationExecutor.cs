@@ -1028,6 +1028,7 @@ namespace PPDS.Dataverse.BulkOperations
         /// Sending a record again is safe only when nothing of the batch was written. That is certain when Dataverse answered
         /// with a fault and the table is a standard one: there, one bulk request is one transaction. An elastic or virtual
         /// table can keep a part of it, and a request without an answer may have been applied, so neither is sent again.
+        /// The second request is not one transaction: see <see cref="ExecuteSingleWritesCoreAsync"/>.
         /// </remarks>
         private async Task<BulkOperationResult> ExecuteBatchOrItsRecordsAsync(
             string operationName,
@@ -1094,7 +1095,13 @@ namespace PPDS.Dataverse.BulkOperations
         }
 
         /// <summary>Writes each record by its own request, all in one ExecuteMultiple, and takes each record's own answer.</summary>
-        private static async Task<BulkOperationResult> ExecuteSingleWritesCoreAsync(
+        /// <remarks>
+        /// Each record is its own transaction. When the server faults the request as a whole, the records before the fault may
+        /// be written, so all of them are unconfirmed and none may reach the caller's sign-in, deadlock or other retries,
+        /// which would send them again. Only a throttled request is sent again, as everywhere in this class. That takes it
+        /// that Dataverse refuses such a request before it runs any part of it, which its documentation does not say.
+        /// </remarks>
+        private async Task<BulkOperationResult> ExecuteSingleWritesCoreAsync(
             IPooledClient client,
             List<Entity> records,
             BulkOperationOptions options,
@@ -1113,7 +1120,24 @@ namespace PPDS.Dataverse.BulkOperations
                 request.Requests.Add(write);
             }
 
-            var response = (ExecuteMultipleResponse)await client.ExecuteAsync(request, cancellationToken);
+            ExecuteMultipleResponse response;
+            try
+            {
+                response = (ExecuteMultipleResponse)await client.ExecuteAsync(request, cancellationToken);
+            }
+            catch (FaultException ex) when (!TryGetThrottleInfo(ex, out _, out _))
+            {
+                var answer = ex is FaultException<OrganizationServiceFault> fault ? FormatCleanFaultMessage(fault) : ex.Message;
+                _logger.LogError(
+                    "The single writes of a refused batch failed as a whole, so it is not known which were applied. BatchSize: {BatchSize}. {Error}",
+                    records.Count, answer);
+                return new BulkOperationResult
+                {
+                    FailureCount = records.Count,
+                    Errors = records.Select((record, index) => UnconfirmedWrite(index, record.Id, answer)).ToList()
+                };
+            }
+
             var answers = response.Responses.ToDictionary(answer => answer.RequestIndex);
 
             var errors = new List<BulkOperationError>();
@@ -1180,13 +1204,14 @@ namespace PPDS.Dataverse.BulkOperations
             };
         }
 
-        private static BulkOperationError UnconfirmedWrite(int index, Guid id) => new()
+        private static BulkOperationError UnconfirmedWrite(int index, Guid id, string? serverAnswer = null) => new()
         {
             Index = index,
             RecordId = id == Guid.Empty ? null : id,
             ErrorCode = -1,
             IsUnconfirmed = true,
             Message = "Write outcome unconfirmed. Verify the target before retrying."
+                + (serverAnswer == null ? string.Empty : $" Dataverse answered: {serverAnswer}")
         };
 
         private Task<BulkOperationResult> ExecuteCreateMultipleBatchAsync(

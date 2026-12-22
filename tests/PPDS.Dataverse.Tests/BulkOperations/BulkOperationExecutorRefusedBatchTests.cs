@@ -1,3 +1,4 @@
+using System.ServiceModel;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
@@ -15,6 +16,7 @@ namespace PPDS.Dataverse.Tests.BulkOperations;
 public class BulkOperationExecutorRefusedBatchTests
 {
     private const string Table = "account";
+    private const int SqlError = unchecked((int)0x80044150);
 
     public enum Operation { Create, Update, Upsert }
 
@@ -103,6 +105,54 @@ public class BulkOperationExecutorRefusedBatchTests
         result.Errors.Should().OnlyContain(e => e.IsUnconfirmed);
     }
 
+    public static TheoryData<Operation, string, int> WholeRequestFaults()
+    {
+        var data = new TheoryData<Operation, string, int>();
+        foreach (var operation in Enum.GetValues<Operation>())
+        {
+            data.Add(operation, "SQL error 1205: deadlock victim", SqlError);  // read as a deadlock
+            data.Add(operation, "The token has expired", 7);                  // read as a sign-in failure
+            data.Add(operation, "Could not find stored procedure", SqlError);  // read as bulk infrastructure not yet created
+            data.Add(operation, "Unexpected error", 7);
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(WholeRequestFaults))]
+    public async Task SingleWritesThatFailAsAWhole_AreUnconfirmedAndNotSentAgain(Operation operation, string message, int code)
+    {
+        // r0 is written, then the server faults the whole request.
+        var fake = Fake(false, "r1");
+        fake.FaultInsideExecuteMultiple = _ => Fault(message, code);
+
+        var result = await RunAsync(fake, operation);
+
+        fake.Requests.OfType<ExecuteMultipleRequest>().Should().ContainSingle();
+        fake.WrittenNames.Should().BeEquivalentTo(["r0", "r3", "r4", "r5", "r6"], "r0 is written once");
+        result.SuccessCount.Should().Be(4);
+        result.FailureCount.Should().Be(3);
+        result.Errors.Select(e => e.Index).Should().Equal(0, 1, 2);
+        result.Errors.Should().OnlyContain(e => e.IsUnconfirmed && e.Message.Contains(message));
+    }
+
+    [Fact]
+    public async Task ThrottledSingleWrites_AreSentAgain()
+    {
+        var fake = Fake(false, "r1");
+        var throttled = 0;
+        fake.BeforeAnswer = (request, _) => request is ExecuteMultipleRequest && Interlocked.Increment(ref throttled) == 1
+            ? throw Fault("Number of requests exceeded the limit", -2147015902)
+            : Task.CompletedTask;
+
+        var result = await RunAsync(fake, Operation.Create);
+
+        fake.Requests.OfType<ExecuteMultipleRequest>().Should().HaveCount(2);
+        fake.WrittenNames.Should().BeEquivalentTo(["r0", "r2", "r3", "r4", "r5", "r6"]);
+        result.Errors.Should().ContainSingle().Which.Index.Should().Be(1);
+    }
+
     [Fact]
     public async Task BatchWithoutAnAnswer_IsNotSentAgain()
     {
@@ -166,6 +216,13 @@ public class BulkOperationExecutorRefusedBatchTests
         result.Errors[0].Diagnostics.Should().BeNull();
         var diagnostic = result.Errors[1].Diagnostics.Should().ContainSingle().Which;
         (diagnostic.RecordId, diagnostic.RecordIndex, diagnostic.Pattern).Should().Be((IdFor(2), 2, "MISSING_REFERENCE"));
+    }
+
+    private static FaultException<OrganizationServiceFault> Fault(string message, int code)
+    {
+        var fault = new OrganizationServiceFault { ErrorCode = code, Message = message };
+        if (code == -2147015902) fault.ErrorDetails["Retry-After"] = TimeSpan.FromMilliseconds(1);
+        return new FaultException<OrganizationServiceFault>(fault, new FaultReason(message));
     }
 
     private static FakeBulkDataverse Fake(bool parallel, params string[] failing)
