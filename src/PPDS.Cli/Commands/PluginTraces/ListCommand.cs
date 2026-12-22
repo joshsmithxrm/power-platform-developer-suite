@@ -26,7 +26,7 @@ public static class ListCommand
 
         var messageOption = new Option<string?>("--message", "-m")
         {
-            Description = "Filter by message name (Create, Update, etc.)"
+            Description = "Filter by message name (contains), such as Create or Update"
         };
 
         var entityOption = new Option<string?>("--entity")

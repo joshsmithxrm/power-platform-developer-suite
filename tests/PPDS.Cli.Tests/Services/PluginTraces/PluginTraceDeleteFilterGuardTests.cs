@@ -120,7 +120,7 @@ public class PluginTraceDeleteFilterGuardTests
 
     public static TheoryData<string, string[]> FiltersThatRestrict() => new()
     {
-        { "type name", ["Contoso.Plugins.AccountCreate", "Contoso.Plugins.ContactUpdate"] },
+        { "type name", ["Contoso.Plugins.AccountCreate"] },
         { "empty type name with a mode", ["Contoso.Plugins.AccountCreate", "Fabrikam.Audit"] },
         { "asynchronous mode", ["Contoso.Plugins.ContactUpdate", "Fabrikam.Sync"] },
         { "with an exception", ["Contoso.Plugins.ContactUpdate", "Fabrikam.Sync"] },
@@ -133,7 +133,7 @@ public class PluginTraceDeleteFilterGuardTests
 
     private static PluginTraceFilter Restricting(string name) => name switch
     {
-        "type name" => new PluginTraceFilter { TypeName = "Contoso" },
+        "type name" => new PluginTraceFilter { TypeName = "Contoso.Plugins.AccountCreate" },
         "empty type name with a mode" => new PluginTraceFilter { TypeName = "", Mode = PluginTraceMode.Synchronous },
         "asynchronous mode" => new PluginTraceFilter { Mode = PluginTraceMode.Asynchronous },
         "with an exception" => new PluginTraceFilter { HasException = true },

@@ -65,28 +65,8 @@ public class PluginTraceService : IPluginTraceService
         int top = 100,
         CancellationToken cancellationToken = default)
     {
-        List<PluginTraceInfo> items;
-
-        // D2: get, use, dispose pooled client within a single scope
-        await using (var client = await _pool.GetClientAsync(cancellationToken: cancellationToken))
-        {
-            var query = BuildListQuery(filter, top);
-
-            _logger.LogDebug("Querying plugin traces with top: {Top}", top);
-            EntityCollection result;
-            try
-            {
-                result = await client.RetrieveMultipleAsync(query, cancellationToken);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                throw new PpdsException(
-                    ErrorCodes.PluginTrace.ListFailed,
-                    "Failed to retrieve plugin trace logs from Dataverse.",
-                    ex);
-            }
-            items = result.Entities.Select(MapToPluginTraceInfo).ToList();
-        }
+        // D2: the pooled client is disposed before CountAsync takes its own
+        var items = await QueryAsync(BuildListQuery(filter, top), cancellationToken);
 
         // Wire existing CountAsync into TotalCount for I4 transparency.
         // CountAsync acquires its own pooled client — safe now that the first is disposed.
@@ -111,6 +91,25 @@ public class PluginTraceService : IPluginTraceService
             TotalCount = totalCount,
             WasTruncated = items.Count < totalCount
         };
+    }
+
+    private async Task<List<PluginTraceInfo>> QueryAsync(QueryExpression query, CancellationToken cancellationToken)
+    {
+        await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
+
+        _logger.LogDebug("Querying plugin traces with top: {Top}", query.TopCount);
+        try
+        {
+            var result = await client.RetrieveMultipleAsync(query, cancellationToken);
+            return result.Entities.Select(MapToPluginTraceInfo).ToList();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw new PpdsException(
+                ErrorCodes.PluginTrace.ListFailed,
+                "Failed to retrieve plugin trace logs from Dataverse.",
+                ex);
+        }
     }
 
     /// <inheritdoc />
@@ -246,7 +245,7 @@ public class PluginTraceService : IPluginTraceService
     }
 
     /// <summary>
-    /// Deletes every trace the filter matches, page by page. Callers check the filter first; an empty
+    /// Deletes every trace the filter matches, page by page, matching names exactly. Callers check the filter first; an empty
     /// filter here deletes every trace, which only <see cref="DeleteAllAsync"/> asks for.
     /// </summary>
     private async Task<int> DeleteMatchingAsync(
@@ -261,13 +260,13 @@ public class PluginTraceService : IPluginTraceService
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var result = await ListAsync(filter, top: 5000, cancellationToken);
-            if (result.Items.Count == 0)
+            var page = await QueryAsync(BuildListQuery(filter, top: 5000, exactNames: true), cancellationToken);
+            if (page.Count == 0)
             {
                 break;
             }
 
-            var ids = result.Items.Select(t => t.Id).ToList();
+            var ids = page.Select(t => t.Id).ToList();
 
             // Create wrapper progress that adds to total
             var batchProgress = new Progress<int>(count =>
@@ -279,16 +278,16 @@ public class PluginTraceService : IPluginTraceService
             totalDeleted += batchDeleted;
 
             // A full page of which nothing could be deleted would be listed again for ever.
-            if (batchDeleted == 0 && result.Items.Count >= 5000)
+            if (batchDeleted == 0 && page.Count >= 5000)
             {
                 throw new PpdsException(
                     ErrorCodes.PluginTrace.DeleteMadeNoProgress,
-                    $"Deleting plug-in traces stopped: a full page of {result.Items.Count} matching traces was listed again " +
+                    $"Deleting plug-in traces stopped: a full page of {page.Count} matching traces was listed again " +
                     $"but none of them could be deleted. {totalDeleted} trace(s) were deleted before this.");
             }
 
             // If we deleted fewer than requested, we're done
-            if (result.Items.Count < 5000)
+            if (page.Count < 5000)
             {
                 break;
             }
@@ -553,7 +552,12 @@ public class PluginTraceService : IPluginTraceService
             .Replace("'", "&apos;");
     }
 
-    private static QueryExpression BuildListQuery(PluginTraceFilter? filter, int top)
+    /// <param name="filter">The filter, or null for every trace.</param>
+    /// <param name="top">The most traces to return.</param>
+    /// <param name="exactNames">
+    /// Whether the type, message and table names must match whole, as a delete needs, and not in part.
+    /// </param>
+    private static QueryExpression BuildListQuery(PluginTraceFilter? filter, int top, bool exactNames = false)
     {
         var query = new QueryExpression(PluginTraceLog.EntityLogicalName)
         {
@@ -573,19 +577,26 @@ public class PluginTraceService : IPluginTraceService
         if (filter == null) return query;
 
         // Apply filter conditions
-        if (!string.IsNullOrEmpty(filter.TypeName))
+        if (!string.IsNullOrEmpty(filter.TypeName) && exactNames)
+        {
+            // Dataverse stores "Namespace.Class, Assembly, Version=..."; the class name alone is a whole name too.
+            var typeName = query.Criteria.AddFilter(LogicalOperator.Or);
+            typeName.AddCondition(PluginTraceLog.Fields.TypeName, ConditionOperator.Equal, filter.TypeName);
+            typeName.AddCondition(PluginTraceLog.Fields.TypeName, ConditionOperator.Like, $"{EscapeLike(filter.TypeName)}, %");
+        }
+        else if (!string.IsNullOrEmpty(filter.TypeName))
         {
             query.Criteria.AddCondition(PluginTraceLog.Fields.TypeName, ConditionOperator.Like, $"%{filter.TypeName}%");
         }
 
         if (!string.IsNullOrEmpty(filter.MessageName))
         {
-            query.Criteria.AddCondition(PluginTraceLog.Fields.MessageName, ConditionOperator.Like, $"%{filter.MessageName}%");
+            AddNameCondition(PluginTraceLog.Fields.MessageName, filter.MessageName);
         }
 
         if (!string.IsNullOrEmpty(filter.PrimaryEntity))
         {
-            query.Criteria.AddCondition(PluginTraceLog.Fields.PrimaryEntity, ConditionOperator.Like, $"%{filter.PrimaryEntity}%");
+            AddNameCondition(PluginTraceLog.Fields.PrimaryEntity, filter.PrimaryEntity);
         }
 
         if (filter.Mode.HasValue)
@@ -660,7 +671,17 @@ public class PluginTraceService : IPluginTraceService
         }
 
         return query;
+
+        void AddNameCondition(string column, string name)
+        {
+            if (exactNames) query.Criteria.AddCondition(column, ConditionOperator.Equal, name);
+            else query.Criteria.AddCondition(column, ConditionOperator.Like, $"%{name}%");
+        }
     }
+
+    /// <summary>Text for a <c>like</c> condition in which no character is a wildcard.</summary>
+    private static string EscapeLike(string value)
+        => value.Replace("[", "[[]").Replace("%", "[%]").Replace("_", "[_]");
 
     private static ColumnSet GetListColumnSet()
     {

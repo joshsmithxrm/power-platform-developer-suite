@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Breaking:** `ppds_connection_references_list` and `ppds_environment_variables_list` refuse a solution that does not exist with `Operation.NotFound`, instead of returning an empty list. `solutionId` accepts a unique name or an id (#2295).
+- **Breaking: `ppds_plugin_traces_delete` matches `typeName`, `messageName` and `primaryEntity` whole.** Before, `primaryEntity: "account"` also deleted the traces of `accountleads`. For `typeName`, give the class name with its namespace. `ppds_plugin_traces_list` still matches a part of a name, and now says so (#2364).
 - **`ppds_plugin_traces_delete` with `errorsOnly` deletes only failed traces, and `ppds_plugin_traces_list` with `errorsOnly` lists only those** (#2364). Before, both also took the successful ones.
 
 ## [1.3.0] - Unreleased

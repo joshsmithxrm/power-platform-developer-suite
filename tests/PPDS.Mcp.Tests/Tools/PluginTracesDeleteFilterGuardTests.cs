@@ -73,11 +73,22 @@ public sealed partial class PluginTracesDeleteFilterGuardTests
     {
         using var fixture = await ToolFixture.CreateAsync();
 
+        var result = await fixture.Tool.ExecuteAsync(typeName: "Contoso.Plugins.AccountCreate");
+
+        result.DeletedCount.Should().Be(1);
+        fixture.Table.RemainingTypeNames.Should().BeEquivalentTo("Contoso.Plugins.ContactUpdate", "Fabrikam.Audit", "Fabrikam.Sync");
+        fixture.Table.DeleteRequests.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Delete_APartOfATypeName_DeletesNothing()
+    {
+        using var fixture = await ToolFixture.CreateAsync();
+
         var result = await fixture.Tool.ExecuteAsync(typeName: "Contoso");
 
-        result.DeletedCount.Should().Be(2);
-        fixture.Table.RemainingTypeNames.Should().BeEquivalentTo("Fabrikam.Audit", "Fabrikam.Sync");
-        fixture.Table.DeleteRequests.Should().Be(2);
+        result.DeletedCount.Should().Be(0);
+        fixture.Table.DeleteRequests.Should().Be(0);
     }
 
     /// <summary>
@@ -179,7 +190,7 @@ public sealed partial class PluginTracesDeleteFilterGuardTests
     {
         using var fixture = await ToolFixture.CreateAsync();
 
-        var result = await fixture.Tool.ExecuteAsync(typeName: "Contoso", errorsOnly: true);
+        var result = await fixture.Tool.ExecuteAsync(typeName: "Contoso.Plugins.ContactUpdate", errorsOnly: true);
 
         result.DeletedCount.Should().Be(1);
         fixture.Table.RemainingTypeNames.Should().BeEquivalentTo("Contoso.Plugins.AccountCreate", "Fabrikam.Audit", "Fabrikam.Sync");
@@ -257,11 +268,14 @@ public sealed partial class PluginTracesDeleteFilterGuardTests
                 throw new NotSupportedException("count");
             }
 
-            var conditions = ((QueryExpression)query).Criteria.Conditions.ToList();
+            var criteria = ((QueryExpression)query).Criteria;
+            var conditions = criteria.Conditions.ToList();
+            criteria.Filters.Should().OnlyContain(f => f.FilterOperator == LogicalOperator.Or && f.Filters.Count == 0);
             lock (_gate)
             {
                 return new EntityCollection(_rows
                     .Where(r => conditions.All(c => Matches(r.Value, c)))
+                    .Where(r => criteria.Filters.All(f => f.Conditions.Any(c => Matches(r.Value, c))))
                     .Select(r => new Entity("plugintracelog", r.Key) { ["typename"] = r.Value.TypeName })
                     .ToList());
             }
@@ -269,6 +283,7 @@ public sealed partial class PluginTracesDeleteFilterGuardTests
 
         private static bool Matches((string TypeName, string? Exception) row, ConditionExpression c) => (c.AttributeName, c.Operator) switch
         {
+            ("typename", ConditionOperator.Equal) => string.Equals(row.TypeName, (string)c.Values[0], StringComparison.OrdinalIgnoreCase),
             ("typename", ConditionOperator.Like) => System.Text.RegularExpressions.Regex.IsMatch(row.TypeName,
                 "^" + System.Text.RegularExpressions.Regex.Escape((string)c.Values[0]).Replace("%", ".*").Replace("_", ".") + "$",
                 System.Text.RegularExpressions.RegexOptions.IgnoreCase),

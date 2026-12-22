@@ -141,6 +141,9 @@ internal sealed class PluginTraceTableFake
     private static bool Matches(FakeTraceRow row, ConditionExpression c) => (c.AttributeName, c.Operator) switch
     {
         ("typename", ConditionOperator.Like) => Like(row.TypeName, (string)c.Values[0]),
+        ("typename", ConditionOperator.Equal) => Same(row.TypeName, (string)c.Values[0]),
+        ("messagename", ConditionOperator.Equal) => Same(row.MessageName, (string)c.Values[0]),
+        ("primaryentity", ConditionOperator.Equal) => Same(row.PrimaryEntity, (string)c.Values[0]),
         ("messagename", ConditionOperator.Like) => Like(row.MessageName, (string)c.Values[0]),
         ("primaryentity", ConditionOperator.Like) => Like(row.PrimaryEntity, (string)c.Values[0]),
         ("mode", ConditionOperator.Equal) => row.Mode == (int)c.Values[0],
@@ -163,10 +166,18 @@ internal sealed class PluginTraceTableFake
         _ => throw new NotSupportedException("a date with an unspecified kind"),
     };
 
+    private static bool Same(string? value, string expected) => string.Equals(value, expected, StringComparison.OrdinalIgnoreCase);
+
     private static bool Like(string? value, string pattern)
     {
         if (value is null) return false;
-        var regex = "^" + Regex.Escape(pattern).Replace("%", ".*").Replace("_", ".") + "$";
+        // A character in brackets is itself; % and _ are wildcards.
+        var regex = "^" + Regex.Replace(pattern, @"\[(.)\]|%|_|.", m => m.Value switch
+        {
+            "%" => ".*",
+            "_" => ".",
+            _ => Regex.Escape(m.Groups[1].Success ? m.Groups[1].Value : m.Value),
+        }, RegexOptions.Singleline) + "$";
         return Regex.IsMatch(value, regex, RegexOptions.IgnoreCase | RegexOptions.Singleline);
     }
 }
