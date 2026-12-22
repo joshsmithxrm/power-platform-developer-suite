@@ -20,9 +20,10 @@ sys.path.insert(0, str(REPO_ROOT / "scripts" / "ci"))
 import check_changelog_entry as cce  # noqa: E402
 from check_changelog_entry import FileChange  # noqa: E402
 
-PACKAGES = ["PPDS.Cli", "PPDS.Dataverse", "PPDS.Extension"]
+PACKAGES = ["PPDS.Auth", "PPDS.Cli", "PPDS.Dataverse", "PPDS.Extension"]
 
-BASE_CHANGELOG = """# Changelog - PPDS.Cli
+# A package with a changelog of its own.
+BASE_CHANGELOG = """# Changelog - PPDS.Extension
 
 ## [Unreleased]
 
@@ -37,6 +38,31 @@ BASE_CHANGELOG = """# Changelog - PPDS.Cli
 ### Fixed
 
 - Old fix (#2).
+"""
+
+SHARED_BASE = """# Changelog
+
+## [Unreleased]
+
+## [2.0.0] - Unreleased
+
+### PPDS.Cli
+
+#### Added
+
+- Existing entry (#1).
+
+### PPDS.Dataverse
+
+#### Fixed
+
+- Existing fix (#1).
+
+## [PPDS.Cli 1.4.2] - 2026-10-30
+
+### Fixed
+
+- **Breaking:** old fix (#2).
 """
 
 NOT_BREAKING_BODY = """## Summary
@@ -78,6 +104,14 @@ def changelog_change(package: str, after: str, before: str = BASE_CHANGELOG) -> 
     return FileChange(path=f"src/{package}/CHANGELOG.md", before=before, after=after)
 
 
+def shared_change(*entries: tuple[str, str], before: str = SHARED_BASE) -> FileChange:
+    """A change of the shared changelog that adds each line under its ``### <package>`` heading."""
+    after = before
+    for package, line in entries:
+        after = add_under(after, f"### {package}", line)
+    return FileChange(path="CHANGELOG.md", before=before, after=after)
+
+
 def run(changes, *, labels=(), body=NOT_BREAKING_BODY, author="contributor"):
     return cce.evaluate(
         changes, labels=labels, body=body, author=author,
@@ -85,9 +119,10 @@ def run(changes, *, labels=(), body=NOT_BREAKING_BODY, author="contributor"):
     )
 
 
-CODE = FileChange(path="src/PPDS.Cli/Commands/Plugins/DiffCommand.cs")
+CODE = FileChange(path="src/PPDS.Extension/src/panels/PluginsPanel.ts")
+CLI_CODE = FileChange(path="src/PPDS.Cli/Commands/Plugins/DiffCommand.cs")
 GOOD_ENTRY = changelog_change(
-    "PPDS.Cli", add_under(BASE_CHANGELOG, "## [1.5.0] - Unreleased", "- Fixed the thing (#3).")
+    "PPDS.Extension", add_under(BASE_CHANGELOG, "## [1.5.0] - Unreleased", "- Fixed the thing (#3).")
 )
 
 
@@ -99,67 +134,173 @@ class TestChangelogEntry:
     def test_src_change_without_changelog_fails(self):
         result = run([CODE])
         assert not result.passed
-        assert "src/PPDS.Cli/CHANGELOG.md was not changed" in result.failures[0]
+        assert "src/PPDS.Extension/CHANGELOG.md was not changed" in result.failures[0]
 
     def test_entry_under_version_unreleased_section_passes(self):
         result = run([CODE, GOOD_ENTRY])
         assert result.passed, result.failures
-        assert "PPDS.Cli: changelog entry found." in result.notes
+        assert "PPDS.Extension: changelog entry found." in result.notes
 
     def test_entry_under_empty_unreleased_section_fails(self):
         after = add_under(BASE_CHANGELOG, "## [Unreleased]", "- Fixed the thing (#3).")
-        result = run([CODE, changelog_change("PPDS.Cli", after)])
+        result = run([CODE, changelog_change("PPDS.Extension", after)])
         assert not result.passed
         assert "empty `## [Unreleased]`" in result.failures[0]
         assert "CONTRIBUTING.md" in result.failures[0]
 
     def test_entry_under_released_section_fails(self):
         after = add_under(BASE_CHANGELOG, "## [1.4.2] - 2026-10-30", "- Late entry (#3).")
-        result = run([CODE, changelog_change("PPDS.Cli", after)])
+        result = run([CODE, changelog_change("PPDS.Extension", after)])
         assert not result.passed
         assert "## [1.4.2] - 2026-10-30" in result.failures[0]
 
     def test_changelog_edit_without_new_entry_line_fails(self):
         after = BASE_CHANGELOG.replace("\n\n## [1.4.2]", "\n\n\n## [1.4.2]")
-        result = run([CODE, changelog_change("PPDS.Cli", after)])
+        result = run([CODE, changelog_change("PPDS.Extension", after)])
         assert not result.passed
         assert "no entry line was added" in result.failures[0]
 
     def test_reworded_existing_entry_counts_as_an_entry(self):
         after = BASE_CHANGELOG.replace("- Existing entry (#1).", "- Existing entry, now with the new flag (#1, #3).")
-        assert run([CODE, changelog_change("PPDS.Cli", after)]).passed
+        assert run([CODE, changelog_change("PPDS.Extension", after)]).passed
 
     def test_new_changelog_file_with_version_section_passes(self):
         new = "# Changelog\n\n## [Unreleased]\n\n## [0.1.0] - Unreleased\n\n- First (#3).\n"
-        change = FileChange(path="src/PPDS.Cli/CHANGELOG.md", before=None, after=new)
+        change = FileChange(path="src/PPDS.Extension/CHANGELOG.md", before=None, after=new)
         assert run([CODE, change]).passed
 
     def test_prerelease_version_section_is_accepted(self):
         before = BASE_CHANGELOG.replace("[1.5.0] - Unreleased", "[2.0.0-beta.1] - Unreleased")
         after = add_under(before, "## [2.0.0-beta.1] - Unreleased", "- Fixed (#3).")
-        assert run([CODE, changelog_change("PPDS.Cli", after, before)]).passed
-
-    def test_two_packages_each_need_their_own_entry(self):
-        dataverse_code = FileChange(path="src/PPDS.Dataverse/Query/QueryExecutor.cs")
-        result = run([CODE, GOOD_ENTRY, dataverse_code])
-        assert not result.passed
-        assert len(result.failures) == 1
-        assert result.failures[0].startswith("PPDS.Dataverse:")
-
-        dataverse_entry = changelog_change(
-            "PPDS.Dataverse",
-            add_under(BASE_CHANGELOG, "## [1.5.0] - Unreleased", "- Fixed (#3)."),
-        )
-        assert run([CODE, GOOD_ENTRY, dataverse_code, dataverse_entry]).passed
+        assert run([CODE, changelog_change("PPDS.Extension", after, before)]).passed
 
     def test_entry_in_another_packages_changelog_does_not_count(self):
-        other = changelog_change(
-            "PPDS.Dataverse",
-            add_under(BASE_CHANGELOG, "## [1.5.0] - Unreleased", "- Fixed (#3)."),
-        )
-        result = run([CODE, other])
+        result = run([CLI_CODE, GOOD_ENTRY])
         assert not result.passed
         assert result.failures[0].startswith("PPDS.Cli:")
+
+
+class TestSharedChangelog:
+    """The CLI, the MCP server, PPDS.Dataverse and PPDS.Migration share CHANGELOG.md."""
+
+    DATAVERSE_CODE = FileChange(path="src/PPDS.Dataverse/Query/QueryExecutor.cs")
+
+    def test_a_change_needs_an_entry_in_the_shared_file(self):
+        result = run([CLI_CODE])
+        assert "PPDS.Cli: behaviour changed but CHANGELOG.md was not changed" in result.failures[0]
+        assert "under `### PPDS.Cli` in the `## [X.Y.Z] - Unreleased` section" in result.failures[0]
+        assert run([CLI_CODE, shared_change(("PPDS.Cli", "- Fixed (#3)."))]).passed
+
+    def test_two_packages_each_need_an_entry_under_their_own_heading(self):
+        code = [CLI_CODE, self.DATAVERSE_CODE]
+        result = run([*code, shared_change(("PPDS.Cli", "- Fixed (#3)."))])
+        assert len(result.failures) == 1
+        assert result.failures[0].startswith("PPDS.Dataverse: CHANGELOG.md has a new entry, but not under")
+        both = shared_change(("PPDS.Cli", "- Fixed (#3)."), ("PPDS.Dataverse", "- Fixed (#3)."))
+        assert run([*code, both]).passed
+
+    def test_an_entry_below_a_type_heading_belongs_to_the_package_above_it(self):
+        after = add_under(SHARED_BASE, "#### Fixed", "- Fixed (#3).")
+        change = FileChange(path="CHANGELOG.md", before=SHARED_BASE, after=after)
+        assert run([self.DATAVERSE_CODE, change]).passed
+        assert not run([CLI_CODE, change]).passed
+
+    def test_an_entry_without_a_package_heading_does_not_count(self):
+        after = add_under(SHARED_BASE, "## [2.0.0] - Unreleased", "- Fixed (#3).")
+        result = run([CLI_CODE, FileChange(path="CHANGELOG.md", before=SHARED_BASE, after=after)])
+        assert "not under `### PPDS.Cli`" in result.failures[0]
+
+    def test_an_entry_under_a_1x_section_does_not_count(self):
+        after = add_under(SHARED_BASE, "## [PPDS.Cli 1.4.2] - 2026-10-30", "- Late (#3).")
+        result = run([CLI_CODE, FileChange(path="CHANGELOG.md", before=SHARED_BASE, after=after)])
+        assert "added under: ## [PPDS.Cli 1.4.2] - 2026-10-30" in result.failures[0]
+
+    @pytest.mark.parametrize("package", ["PPDS.Cli", "PPDS.Dataverse"])
+    def test_ppds_auth_has_its_entry_under_a_package_that_contains_it(self, package):
+        code = FileChange(path="src/PPDS.Auth/Profiles/ProfileStore.cs")
+        assert run([code]).failures[0].startswith("PPDS.Auth: behaviour changed but CHANGELOG.md")
+        assert run([code, shared_change((package, "- Fixed (#3)."))]).passed
+
+    def test_an_entry_in_an_old_file_is_sent_to_the_shared_one(self):
+        old = changelog_change("PPDS.Cli", GOOD_ENTRY.after)
+        result = run([CLI_CODE, old, shared_change(("PPDS.Cli", "- Fixed (#3)."))])
+        assert ["src/PPDS.Cli/CHANGELOG.md is not used any more" in f for f in result.failures] == [True]
+        deleted = FileChange(path="src/PPDS.Cli/CHANGELOG.md", before=BASE_CHANGELOG, after=None)
+        assert run([deleted], body="").passed
+
+
+class TestBreakingNeedsANewMajor:
+    """docs/VERSIONING.md, rules 1.1 and 3.3."""
+
+    @staticmethod
+    def changelog(version: str, entry: str = "- **Breaking:** exit code 12 (#3).") -> str:
+        return SHARED_BASE.replace("[2.0.0]", f"[{version}]").replace("- Existing fix (#1).", entry)
+
+    @pytest.mark.parametrize("version", ["2.0.0", "3.0.0", "10.0.0", "3.0.0-rc.1"])
+    def test_a_new_major_may_break(self, version):
+        assert cce.breaking_version_errors(self.changelog(version)) == []
+
+    @pytest.mark.parametrize("version,instead", [("2.1.0", "3.0.0"), ("2.0.1", "3.0.0"), ("2.1.0-rc.1", "3.0.0"),
+                                                 ("10.10.0", "11.0.0")])
+    @pytest.mark.parametrize("entry", [
+        "- **Breaking:** exit code 12 (#3).", "- **Breaking: exit code 12** (#3).", "- **Breaking for scripts:** x.",
+        "  - **breaking** x", "* **Breaking (read first):** x", "**Breaking:** a paragraph.",
+    ])
+    def test_a_minor_or_a_patch_may_not(self, version, instead, entry):
+        errors = cce.breaking_version_errors(self.changelog(version, entry))
+        assert len(errors) == 1 and f"is in the section of {version}" in errors[0] and instead in errors[0]
+
+    @pytest.mark.parametrize("entry", ["- Not breaking: signatures are unchanged.", "- A **non-breaking** change.",
+                                       "- Fixed **Breaking** news."])
+    def test_only_a_marked_entry_counts(self, entry):
+        assert cce.breaking_version_errors(self.changelog("2.1.0", entry)) == []
+
+    def test_an_exception_names_its_rule(self):
+        entry = "- **Breaking:** refuses `x`. A data-safety fix under docs/VERSIONING.md {} (#3)."
+        assert cce.breaking_version_errors(self.changelog("2.0.1", entry.format("3.4"))) == []
+        assert cce.breaking_version_errors(self.changelog("2.1.0", entry.format("3.5"))) == []
+        assert len(cce.breaking_version_errors(self.changelog("2.1.0", entry.format("3.3")))) == 1
+
+    @pytest.mark.parametrize("labels", [[], ["internal"]])
+    def test_a_pull_request_that_breaks_it_fails_whatever_else_it_changes(self, labels):
+        change = FileChange(path="CHANGELOG.md", before=SHARED_BASE, after=self.changelog("2.1.0"))
+        result = run([change], body="", labels=labels)
+        assert len(result.failures) == 1 and "not a new major version" in result.failures[0]
+
+    @pytest.mark.parametrize("tag,version,passes", [
+        ("v2.0.0", "2.0.0", True),
+        ("v2.0.0-rc.1", "2.0.0", True),
+        ("v2.0.0-rc.1", "2.0.0-rc.1", True),
+        ("v2.1.0", "2.1.0", False),
+        ("v2.1.0", "3.0.0", False),
+        ("v1.4.2", "2.0.0", False),
+        ("Plugins-v3.1.1", "2.0.0", False),
+    ])
+    def test_release_mode(self, tmp_path, tag, version, passes):
+        (tmp_path / "CHANGELOG.md").write_text(self.changelog(version), encoding="utf-8")
+        assert cce.main(["--tag", tag, "--repo-root", str(tmp_path)]) == (0 if passes else 1)
+
+    def test_release_mode_without_a_changelog_exits_2(self, tmp_path):
+        assert cce.main(["--tag", "v2.0.0", "--repo-root", str(tmp_path)]) == 2
+
+    def test_the_changelog_of_this_repository_follows_the_rule(self):
+        text = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        assert cce.breaking_version_errors(text) == []
+        # The rule sees the entries: the same text in a minor version is refused.
+        assert "\n## [2.0.0]" in text
+        assert len(cce.breaking_version_errors(text.replace("\n## [2.0.0]", "\n## [2.1.0]"))) > 100
+
+    def test_the_four_packages_have_no_changelog_of_their_own(self):
+        assert not [p for p in cce.SHARED_PACKAGES if (REPO_ROOT / "src" / p / "CHANGELOG.md").exists()]
+
+    @pytest.mark.parametrize("name", ["publish-nuget.yml", "release-cli.yml"])
+    def test_a_release_stops_before_it_builds(self, name):
+        path = REPO_ROOT / ".github" / "workflows" / name
+        steps = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["require-full-verification"]["steps"]
+        step = next(s for s in steps if "check_changelog_entry.py" in s.get("run", ""))
+        assert step["run"] == 'python scripts/ci/check_changelog_entry.py --tag "$GITHUB_REF_NAME"'
+        assert "continue-on-error" not in step
+        assert step.get("if", "startsWith(github.ref, 'refs/tags/v')") == "startsWith(github.ref, 'refs/tags/v')"
 
 
 # ---------------------------------------------------------------------------
@@ -172,7 +313,8 @@ class TestScope:
         "src/PPDS.Extension/src/__tests__/panels/QueryPanel.test.ts",
         "src/PPDS.Extension/src/notebooks/__tests__/serializer.test.ts",
         "src/PPDS.Extension/e2e/smoke.spec.ts",
-        "src/PPDS.Cli/CHANGELOG.md",
+        "src/PPDS.Extension/CHANGELOG.md",
+        "CHANGELOG.md",
     ])
     def test_docs_tests_and_changelog_only_changes_pass(self, path):
         result = run([FileChange(path=path)], body="")
@@ -217,17 +359,17 @@ class TestEntryLines:
     @pytest.mark.parametrize("line", ["-", "- ", "*", "<!-- todo -->", "- <!-- todo -->", "### Fixed", "1."])
     def test_a_line_without_content_is_not_an_entry(self, line):
         after = add_under(BASE_CHANGELOG, "## [1.5.0] - Unreleased", line)
-        result = run([CODE, changelog_change("PPDS.Cli", after)])
+        result = run([CODE, changelog_change("PPDS.Extension", after)])
         assert not result.passed
 
     def test_heading_only_change_is_not_an_entry(self):
         after = BASE_CHANGELOG.replace("### Added", "### Added\n\n### Fixed")
-        assert not run([CODE, changelog_change("PPDS.Cli", after)]).passed
+        assert not run([CODE, changelog_change("PPDS.Extension", after)]).passed
 
     def test_no_version_section_names_the_missing_maintainer_step(self):
         released = "# Changelog\n\n## [Unreleased]\n\n## [1.4.2] - 2026-10-30\n\n- Old fix (#2).\n"
         after = add_under(released, "## [Unreleased]", "- Fixed the thing (#3).")
-        result = run([CODE, changelog_change("PPDS.Cli", after, released)])
+        result = run([CODE, changelog_change("PPDS.Extension", after, released)])
         assert not result.passed
         message = result.failures[0]
         assert "has no `## [X.Y.Z] - Unreleased` section yet" in message
@@ -236,16 +378,16 @@ class TestEntryLines:
 
     def test_revert_that_only_removes_its_entry_says_so(self):
         before = add_under(BASE_CHANGELOG, "## [1.5.0] - Unreleased", "- New flag (#3).")
-        result = run([CODE, changelog_change("PPDS.Cli", BASE_CHANGELOG, before)])
+        result = run([CODE, changelog_change("PPDS.Extension", BASE_CHANGELOG, before)])
         assert not result.passed
         assert "only removes entries" in result.failures[0]
         assert "reverts a change that was never released" in result.failures[0]
 
     def test_deleting_the_changelog_still_checks_the_package(self):
-        deleted = FileChange(path="src/PPDS.Cli/CHANGELOG.md", before=BASE_CHANGELOG, after=None)
+        deleted = FileChange(path="src/PPDS.Extension/CHANGELOG.md", before=BASE_CHANGELOG, after=None)
         result = run([CODE, deleted])
         assert not result.passed
-        assert "deletes src/PPDS.Cli/CHANGELOG.md" in result.failures[0]
+        assert "deletes src/PPDS.Extension/CHANGELOG.md" in result.failures[0]
 
     def test_missing_entry_message_does_not_send_authors_to_a_label(self):
         message = run([CODE]).failures[0]
@@ -331,7 +473,7 @@ class TestBreakingStatement:
 
     @pytest.mark.parametrize("text", NO_WITH_MORE)
     def test_no_with_further_text_and_the_label_is_a_break(self, text):
-        entry = changelog_change("PPDS.Cli", add_under(
+        entry = changelog_change("PPDS.Extension", add_under(
             BASE_CHANGELOG, "## [1.5.0] - Unreleased", "- **Breaking:** exit code 12 (#3)."))
         result = run([CODE, entry], labels=["breaking-change"], body=f"## Breaking changes\n\n{text}\n")
         assert result.passed and "Breaking statement: yes." in result.notes
@@ -404,7 +546,7 @@ class TestBreakingStatement:
 
     @pytest.mark.parametrize("text", REVIEWER_WORDINGS)
     def test_free_text_with_the_label_is_a_statement_of_the_break(self, text):
-        entry = changelog_change("PPDS.Cli", add_under(
+        entry = changelog_change("PPDS.Extension", add_under(
             BASE_CHANGELOG, "## [1.5.0] - Unreleased", "- **Breaking:** `--legacy` is gone (#3)."))
         result = run([CODE, entry], labels=["breaking-change"], body=f"## Breaking changes\n\n{text}\n")
         assert result.passed, result.failures
@@ -447,13 +589,13 @@ class TestBreakingStatement:
         assert "no changelog entry says so" in result.failures[0]
 
     def test_non_breaking_in_the_entry_does_not_count(self):
-        entry = changelog_change("PPDS.Cli", add_under(
+        entry = changelog_change("PPDS.Extension", add_under(
             BASE_CHANGELOG, "## [1.5.0] - Unreleased", "- A non-breaking tweak (#3)."))
         result = run([CODE, entry], labels=["breaking-change"], body=BREAKING_BODY)
         assert "no changelog entry says so" in result.failures[0]
 
     def test_labelled_breaking_change_with_breaking_entry_passes(self):
-        entry = changelog_change("PPDS.Cli", add_under(
+        entry = changelog_change("PPDS.Extension", add_under(
             BASE_CHANGELOG, "## [1.5.0] - Unreleased",
             "- **Breaking: exit code 12** - `plugins diff` exits 12 when incomplete (#3).",
         ))
@@ -481,9 +623,11 @@ def repo(tmp_path: Path) -> Path:
     _git(root, "init", "-q", "-b", "main")
     _git(root, "config", "user.email", "test@example.invalid")
     _git(root, "config", "user.name", "Test")
-    for package in ("PPDS.Cli", "PPDS.Dataverse"):
+    (root / "CHANGELOG.md").write_text(SHARED_BASE, encoding="utf-8")
+    for package in ("PPDS.Cli", "PPDS.Dataverse", "PPDS.Extension"):
         (root / "src" / package).mkdir(parents=True)
-        (root / "src" / package / "CHANGELOG.md").write_text(BASE_CHANGELOG, encoding="utf-8")
+        if package == "PPDS.Extension":
+            (root / "src" / package / "CHANGELOG.md").write_text(BASE_CHANGELOG, encoding="utf-8")
         (root / "src" / package / "Program.cs").write_text("class P {}\n", encoding="utf-8")
     _git(root, "add", ".")
     _git(root, "commit", "-q", "-m", "base")
@@ -521,8 +665,7 @@ def _edit_code(repo: Path, package: str = "PPDS.Cli") -> None:
 
 
 def _add_entry(repo: Path, package: str = "PPDS.Cli") -> None:
-    (repo / "src" / package / "CHANGELOG.md").write_text(
-        add_under(BASE_CHANGELOG, "## [1.5.0] - Unreleased", "- Added x (#3)."), encoding="utf-8")
+    (repo / "CHANGELOG.md").write_text(shared_change((package, "- Added x (#3).")).after, encoding="utf-8")
 
 
 class TestEventMode:
@@ -555,8 +698,8 @@ class TestEventMode:
         assert _main(tmp_path, repo, labels=["internal", "breaking-change"]) == 1
 
     def test_breaking_label_reaches_the_check_through_the_event(self, repo, tmp_path):
-        (repo / "src" / "PPDS.Cli" / "CHANGELOG.md").write_text(add_under(
-            BASE_CHANGELOG, "## [1.5.0] - Unreleased", "- **Breaking:** exit 12 (#3)."), encoding="utf-8")
+        (repo / "CHANGELOG.md").write_text(
+            shared_change(("PPDS.Cli", "- **Breaking:** exit 12 (#3).")).after, encoding="utf-8")
         _edit_code(repo)
         _commit(repo, "breaking")
         body = "Breaking: yes, exit 2 becomes 12.\n"
@@ -574,14 +717,16 @@ class TestEventMode:
         _add_entry(repo, "PPDS.Cli")
         _commit(repo, "move")
         assert _main(tmp_path, repo) == 1
-        assert "PPDS.Dataverse: behaviour changed" in capsys.readouterr().out
+        assert "PPDS.Dataverse: CHANGELOG.md has a new entry, but not under" in capsys.readouterr().out
 
     def test_deleting_a_changelog_does_not_hide_the_package(self, repo, tmp_path, capsys):
+        _edit_code(repo, "PPDS.Extension")
         _edit_code(repo, "PPDS.Dataverse")
-        _git(repo, "rm", "-q", "src/PPDS.Dataverse/CHANGELOG.md")
+        _git(repo, "rm", "-q", "src/PPDS.Extension/CHANGELOG.md", "CHANGELOG.md")
         _commit(repo, "delete changelog")
         assert _main(tmp_path, repo) == 1
-        assert "deletes src/PPDS.Dataverse/CHANGELOG.md" in capsys.readouterr().out
+        out = capsys.readouterr().out
+        assert "deletes src/PPDS.Extension/CHANGELOG.md" in out and "PPDS.Dataverse: the pull request deletes CHANGELOG.md" in out
 
     def test_event_without_shas_exits_2(self, tmp_path):
         path = tmp_path / "event.json"

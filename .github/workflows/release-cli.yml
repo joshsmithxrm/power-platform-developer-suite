@@ -29,6 +29,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python scripts/ci/require_full_verification.py
+      - name: Require a changelog section, with breaking changes only in a new major version
+        run: python scripts/ci/check_changelog_entry.py --tag "$GITHUB_REF_NAME"
 
   build:
     needs: require-full-verification
@@ -182,7 +184,7 @@ jobs:
         run: |
           python scripts/ci/verify_release_inputs.py cli-plan \
             --tag "$GITHUB_REF_NAME" --source "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" \
-            --changelog src/PPDS.Cli/CHANGELOG.md --directory ./release \
+            --changelog CHANGELOG.md --directory ./release \
             --output release-plan.json --notes release-notes.md
           python -c 'import json,os; p=json.load(open("release-plan.json")); f=open(os.environ["GITHUB_OUTPUT"],"a"); f.write("existing_draft="+str(p["existing_draft"]).lower()+"\n"); f.close()'
 
@@ -220,7 +222,7 @@ jobs:
         run: >-
           python scripts/ci/verify_release_inputs.py cli-plan
           --tag "$GITHUB_REF_NAME" --source "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID"
-          --changelog src/PPDS.Cli/CHANGELOG.md --directory ./release
+          --changelog CHANGELOG.md --directory ./release
           --output complete-release-plan.json --notes release-notes.md --require-complete
 
       - name: Publish verified workflow-owned draft

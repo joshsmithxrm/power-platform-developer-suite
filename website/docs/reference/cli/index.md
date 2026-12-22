@@ -180,7 +180,7 @@ The last two betas added several groups and a cross-cutting improvement:
 - **`publish`** — a top-level command that publishes either all customizations (`--all`), specific web resources (`--type webresource <name>`), or specific entities (`--type entity account contact`).
 - **Automatic update check** — the CLI caches a background check and surfaces available updates at startup (guarded by `--quiet`).
 
-See [CHANGELOG.md](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/src/PPDS.Cli/CHANGELOG.md) for the full history.
+See [CHANGELOG.md](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/CHANGELOG.md) for the full history.
 
 ## Pagination and List Results
 

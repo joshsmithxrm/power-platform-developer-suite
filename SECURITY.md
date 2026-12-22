@@ -129,7 +129,7 @@ Packages are signed but not with a code signing certificate.
 ### How to Stay Informed
 
 1. **Watch this repository** (Releases only or All Activity)
-2. **Check per-package CHANGELOG.md** for security fixes (marked with "Security")
+2. **Check [CHANGELOG.md](CHANGELOG.md)**, which also links the changelogs of the extension and PPDS.Plugins, for security fixes (marked with "Security")
 3. **Subscribe to GitHub Security Advisories** for this repo
 
 ### Applying Security Updates

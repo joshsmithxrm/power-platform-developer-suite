@@ -6,16 +6,16 @@ description: .NET libraries for Power Platform Developer Suite
 
 # Libraries Reference
 
-The Power Platform Developer Suite (PPDS) ships a set of focused .NET libraries you can compose in your own applications. `PPDS.Auth` resolves credentials, `PPDS.Dataverse` manages connection pools and bulk operations on top of that, `PPDS.Migration` layers dependency-aware export and import on top of the pool, and `PPDS.Plugins` is a standalone `net462` package of attributes for declarative plugin registration. The CLI, MCP server, and VS Code extension are all built on these same libraries.
+The Power Platform Developer Suite (PPDS) ships a set of focused .NET libraries you can compose in your own applications. `PPDS.Dataverse` signs in to Dataverse and manages connection pools and bulk operations, `PPDS.Migration` layers dependency-aware export and import on top of the pool, and `PPDS.Plugins` is a standalone `net462` package of attributes for declarative plugin registration. The CLI, MCP server, and VS Code extension are all built on these same libraries.
 
 ## Packages
 
 | Package | Published stable version | Target | Description |
 |---------|---------|--------|-------------|
-| [`PPDS.Auth`](https://www.nuget.org/packages/PPDS.Auth) | `1.1.2` | `net8.0;net9.0;net10.0` | Credential providers, auth profiles, DPAPI-encrypted credential store |
 | [`PPDS.Dataverse`](https://www.nuget.org/packages/PPDS.Dataverse) | `1.3.2` | `net8.0;net9.0;net10.0` | Connection pooling, bulk operations, throttle-aware resilience |
 | [`PPDS.Migration`](https://www.nuget.org/packages/PPDS.Migration) | `1.2.2` | `net8.0;net9.0;net10.0` | Parallel exporter and tiered importer over CMT-format archives |
 | [`PPDS.Plugins`](https://www.nuget.org/packages/PPDS.Plugins) | `3.0.1` | `net462` | Declarative attributes for plugin steps, images, and Custom APIs |
+| [`PPDS.Auth`](https://www.nuget.org/packages/PPDS.Auth) | `1.1.2` | `net8.0;net9.0;net10.0` | Not published since PPDS 2.0: credential providers and sign-in profiles |
 | [`PPDS.Query`](https://www.nuget.org/packages/PPDS.Query) | `1.0.2` | `net8.0;net9.0;net10.0` | Retired in PPDS 2.0: SQL engine and ADO.NET provider |
 
 Versions above were verified from public packages on October 30, 2026.
@@ -26,56 +26,6 @@ the changes and validation scope.
 can target .NET Framework 4.6.2 through 4.8. The CLI's accepted package asset
 groups are a separate deployment constraint; see [plugin packages](../../guides/plugin-packages.md).
 The other libraries target .NET 8, 9, and 10.
-
-## PPDS.Auth
-
-Handles credential acquisition, profile storage, and token caching. Profiles are persisted to disk with DPAPI encryption on Windows and platform keychain integration on other OSes.
-
-### Installation
-
-```bash
-dotnet add package PPDS.Auth
-```
-
-### Key types
-
-| Type | Purpose |
-|------|---------|
-| `ICredentialProvider` | Abstraction over all auth flows; returns authenticated `ServiceClient` |
-| `CredentialProviderFactory` | Builds an `ICredentialProvider` from an `AuthProfile` |
-| `AuthMethod` | Enum of supported flows (9 total — see below) |
-| `AuthProfile` | Serialized profile with environment URL, tenant, and auth method |
-| `ProfileStore` | File-backed profile collection |
-| `ISecureCredentialStore` / `NativeCredentialStore` | Platform-specific secret storage |
-| `ProfileEncryption` | DPAPI wrapper used by the profile store |
-| `IGlobalDiscoveryService` | Resolves Dataverse environments via Global Discovery |
-
-Supported `AuthMethod` values: `InteractiveBrowser`, `DeviceCode`, `ClientSecret`, `CertificateFile`, `CertificateStore`, `ManagedIdentity`, `GitHubFederated`, `AzureDevOpsFederated`, `UsernamePassword`.
-
-### Usage
-
-Register the shared singletons in DI, then create a provider from a profile:
-
-```csharp
-using Microsoft.Extensions.DependencyInjection;
-using PPDS.Auth.Credentials;
-using PPDS.Auth.DependencyInjection;
-using PPDS.Auth.Profiles;
-
-var services = new ServiceCollection();
-services.AddAuthServices();
-
-var provider = services.BuildServiceProvider();
-var profileStore = provider.GetRequiredService<ProfileStore>();
-var credentialStore = provider.GetRequiredService<ISecureCredentialStore>();
-
-var profile = profileStore.Get("dev");
-using var credentials = await CredentialProviderFactory.CreateAsync(profile, credentialStore);
-
-using var client = await credentials.CreateServiceClientAsync(profile.EnvironmentUrl);
-```
-
-`AddAuthServices` registers `ProfileStore`, `EnvironmentConfigStore`, and `ISecureCredentialStore` as singletons. They are file-backed and intended to be shared for the lifetime of the process.
 
 ## PPDS.Dataverse
 
@@ -111,7 +61,13 @@ using PPDS.Dataverse.Pooling;
 var services = new ServiceCollection();
 services.AddDataverseConnectionPool(options =>
 {
-    options.Connections.Add(new DataverseConnection("Primary", connectionString));
+    options.Connections.Add(new DataverseConnection("Primary")
+    {
+        Url = "https://yourorg.crm.dynamics.com",
+        TenantId = "<tenant-id>",
+        ClientId = "<app-id>",
+        ClientSecret = Environment.GetEnvironmentVariable("DATAVERSE_SECRET")
+    });
     options.Pool.MaxPoolSize = 50;
 });
 
@@ -165,7 +121,13 @@ using PPDS.Migration.Import;
 var services = new ServiceCollection();
 services.AddDataverseConnectionPool(options =>
 {
-    options.Connections.Add(new DataverseConnection("Primary", connectionString));
+    options.Connections.Add(new DataverseConnection("Primary")
+    {
+        Url = "https://yourorg.crm.dynamics.com",
+        TenantId = "<tenant-id>",
+        ClientId = "<app-id>",
+        ClientSecret = Environment.GetEnvironmentVariable("DATAVERSE_SECRET")
+    });
 });
 services.AddDataverseMigration();
 
@@ -254,6 +216,18 @@ public class ProcessOrderPlugin : IPlugin
 }
 ```
 
+## PPDS.Auth
+
+PPDS 2.0 does not publish this package any more. It is now a part of the CLI and the MCP server, and its types can change in any release. The published 1.x versions stay on NuGet, and 1.1.2 is the last one. It gets no further fixes once PPDS 2.0 is out.
+
+| You used it for | Use instead |
+|---|---|
+| Signing in with a client secret, a certificate from the Windows certificate store, a managed identity or OAuth | The `AuthType` of a `DataverseConnection` in [`PPDS.Dataverse`](#ppdsdataverse); see [Sign in from C#](../../guides/authentication.md#sign-in-from-c) |
+| Any other way to sign in, such as a certificate file, a device code or a federated identity | Create the `ServiceClient` yourself and give it to the connection pool in a `ServiceClientSource` |
+| Creating and reading profiles | [`ppds auth`](../cli/auth/create.md); a program cannot use the profiles of the CLI any more |
+
+See the [guide for version 1.1.2](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/Auth-v1.1.2/src/PPDS.Auth/README.md).
+
 ## PPDS.Query
 
 PPDS 2.0 retires this package. There is no 2.x; the published 1.x versions stay on NuGet. While you still use one, keep `PPDS.Dataverse` on 1.x too: PPDS.Query 1.0.2 sets no upper bound on it, so a restore can succeed with a version that does not work.
@@ -271,9 +245,9 @@ See the [guide for version 1.0.2](https://github.com/joshsmithxrm/power-platform
 
 ## Versioning
 
-Each library is versioned independently and follows semantic versioning. `PPDS.Plugins` is on the stable 3.x line; Auth, Dataverse, and Migration each have their own stable 1.x line. The PPDS CLI pins specific library versions per release, so upgrading the CLI is the simplest way to stay on a known-good set.
+From 2.0.0, `PPDS.Dataverse` and `PPDS.Migration` have the same version as the CLI and the MCP server and are released together with them. Before that, each had its own 1.x number. `PPDS.Plugins` keeps its own number and is on the stable 3.x line. All of them follow semantic versioning.
 
-Breaking changes are listed in each package's `CHANGELOG.md` in the main repo: [`PPDS.Auth`](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/src/PPDS.Auth/CHANGELOG.md), [`PPDS.Dataverse`](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/src/PPDS.Dataverse/CHANGELOG.md), [`PPDS.Migration`](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/src/PPDS.Migration/CHANGELOG.md), [`PPDS.Plugins`](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/src/PPDS.Plugins/CHANGELOG.md).
+Breaking changes are marked in the [changelog](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/CHANGELOG.md) of the shared version and in the [changelog of `PPDS.Plugins`](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/src/PPDS.Plugins/CHANGELOG.md).
 
 ## Next steps
 

@@ -1,8 +1,9 @@
 name: Changelog Check
 
 # Issue #1789: a pull request that changes a package under src/ carries its
-# changelog entry (under the package's `## [X.Y.Z] - Unreleased` section) and a
+# changelog entry (under the `## [X.Y.Z] - Unreleased` section) and a
 # breaking-change statement that agrees with the `breaking-change` label.
+# In the shared CHANGELOG.md, a breaking change needs a new major version.
 # Rule logic: scripts/ci/check_changelog_entry.py. See CONTRIBUTING.md#process.
 #
 # NOT a required status check. The script reads the event payload and git only;

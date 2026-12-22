@@ -1,13 +1,13 @@
 # Changelog - PPDS.Auth
 
-All notable changes to PPDS.Auth will be documented in this file.
+The history of PPDS.Auth up to PPDS 2.0. Later changes are in the [shared changelog](../../CHANGELOG.md), under the CLI or the MCP server.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html), under the rules in [docs/VERSIONING.md](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/docs/VERSIONING.md).
 
 ## [Unreleased]
 
-## [1.2.1] - Unreleased
+## [1.2.1] - Not published
 
 **Breaking: PPDS.Auth is no longer published.** 1.1.2 is the last version on NuGet. The changes below, and those of 1.2.0, reach users with the CLI and the MCP server 2.0.0, which contain this library. A program that connects to Dataverse can use PPDS.Dataverse, which signs in by itself with a client secret, a certificate, a managed identity or OAuth.
 

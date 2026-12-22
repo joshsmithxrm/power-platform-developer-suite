@@ -15,31 +15,36 @@ contents, hands over one command at a time, and verifies its result with read-on
 
 ## 1. Prepare
 
-1. The GitHub environment `release` accepts the tags of this release: `v*`, `Extension-v*` and `Plugins-v*`. A tag that it
-   does not accept is refused before anything is uploaded.
-2. Every pull request that belongs in the release is merged, and the checks on `main` are green.
-3. Choose the versions with [VERSIONING.md](../../VERSIONING.md). The CLI, the MCP server, PPDS.Dataverse and PPDS.Migration
-   get the same number, also when only one of them changed. Nothing computes it, so look for breaking changes since the last
-   release. If one of them changed any of the four, the number is a new major:
+1. Every pull request that belongs in the release is merged, and the checks on `main` are green.
+2. Choose the versions with [VERSIONING.md](../../VERSIONING.md). The CLI, the MCP server, PPDS.Dataverse and PPDS.Migration
+   get the same number, also when only one of them changed. If a breaking change since the last release touched any of the
+   four, the number is a new major. The first command checks that in the changelog, and the release workflows run it too: a
+   tag that fails it is not published. It cannot see a breaking change that the changelog does not mark, so look at the
+   pull requests as well:
 
    ```bash
+   python scripts/ci/check_changelog_entry.py --tag v<X.Y.Z>
    gh pr list --state merged --base main --label breaking-change --search "merged:>=<date of the last release>" --limit 1000
    ```
 
-4. The extension has its own number: an odd minor version (1.9.0) goes to the Marketplace's pre-release channel and an even
+3. The extension has its own number: an odd minor version (1.9.0) goes to the Marketplace's pre-release channel and an even
    one (2.0.0) to stable. It needs a `v*` tag on the same commit, so an extension fix is released together with a new
    shared version.
-5. A stable release with a new major or minor version cannot proceed without a security review in
+4. A stable release with a new major or minor version cannot proceed without a security review in
    `docs/qa/security-review-<scope>.md` that covers the changes since the last stable release. Patches and pre-releases are
    exempt.
 
 ## 2. Open the release pull request
 
-- In each changelog of the release, replace `Unreleased` in `## [X.Y.Z] - Unreleased` with the date. Check that each entry
-  says what changed for the user and that the pull requests it names exist. A release candidate needs no section of its
-  own: its notes are taken from the section of its version, so leave that section `Unreleased`.
-- **Open the next version**: after a stable release, add the next `## [X.Y.Z] - Unreleased` section to each changelog.
-  Without it the Changelog Check fails every pull request that changes the package.
+- In the root `CHANGELOG.md`, which the four packages share, and in those of the extension and PPDS.Plugins if they are
+  released, replace `Unreleased` in `## [X.Y.Z] - Unreleased` with the date. Check that each entry says what changed for
+  the user and that the pull requests it names exist. A release candidate needs no section of its own: its notes are taken
+  from the section of its version, so leave that section `Unreleased`.
+- Read the introduction of the section in the root `CHANGELOG.md`. If the section is too long for a GitHub release, the
+  notes there are only this introduction, the number of changes and a link.
+- **Open the next version**: after a stable release, add the next `## [X.Y.Z] - Unreleased` section to the same
+  changelogs, in the root one with a `### <package>` heading for each package that gets an entry. Without it the Changelog
+  Check fails every pull request that changes the package.
 - Set the extension's version in `src/PPDS.Extension/package.json`, and run `npm install` there to update the lock file.
 - Credit outside contributors as the [contributor lifecycle](../CONTRIBUTOR-LIFECYCLE.md) says.
 
@@ -142,8 +147,8 @@ version of all four packages. Until then the maintainer can mark the bad version
 **"tag_name was used by an immutable release" from `release-cli.yml`.** The version already has a published GitHub
 release. Keep the tag, the assets and the failed run, and find out where that release came from.
 
-**A tag from before December 2026 is re-run.** It runs the workflow of its own commit, which used a stored key. That fails
-once the key is deleted. Release a new version instead.
+**A tag from before December 2026 is re-run.** It runs the workflow of its own commit. For the NuGet packages that needs a
+stored key, which is deleted, so it fails. Release a new version instead.
 
 ## Never
 
