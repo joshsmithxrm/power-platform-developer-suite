@@ -397,6 +397,9 @@ public static class ErrorCodes
         /// <summary>Failed to import the solution into Dataverse.</summary>
         public const string ImportFailed = "Solution.ImportFailed";
 
+        /// <summary>A solution import was sent, and it is not known whether the solution was imported.</summary>
+        public const string ImportUnconfirmed = "Solution.ImportUnconfirmed";
+
         /// <summary>Failed to publish all customizations.</summary>
         public const string PublishFailed = "Solution.PublishFailed";
     }

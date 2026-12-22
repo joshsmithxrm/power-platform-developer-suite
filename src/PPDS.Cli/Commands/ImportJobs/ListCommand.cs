@@ -26,7 +26,7 @@ public static class ListCommand
             DefaultValueFactory = _ => 50
         };
 
-        var command = new Command("list", "List import jobs in the environment")
+        var command = new Command("list", "List import jobs in the environment. An import that ended below 100 percent is listed as failed; 'get' and 'wait' read the import's own result")
         {
             ImportJobsCommandGroup.ProfileOption,
             ImportJobsCommandGroup.EnvironmentOption,
@@ -82,55 +82,7 @@ public static class ListCommand
             var result = await importJobService.ListAsync(solutionFilter, cancellationToken);
             var jobs = result.Items;
 
-            if (jobs.Count == 0)
-            {
-                if (globalOptions.IsJsonMode)
-                {
-                    writer.WriteSuccess(new ListOutput { ImportJobs = [] });
-                }
-                else
-                {
-                    Console.WriteLine("No import jobs found.");
-                }
-                return ExitCodes.Success;
-            }
-
-            if (globalOptions.IsJsonMode)
-            {
-                var output = new ListOutput
-                {
-                    ImportJobs = jobs.Select(j => new ImportJobOutput
-                    {
-                        Id = j.Id,
-                        Name = j.Name,
-                        SolutionName = j.SolutionName,
-                        Progress = j.Progress,
-                        IsComplete = j.IsComplete,
-                        StartedOn = j.StartedOn,
-                        CompletedOn = j.CompletedOn
-                    }).ToList()
-                };
-                writer.WriteSuccess(output);
-            }
-            else
-            {
-                Console.WriteLine($"{"Solution",-30} {"Progress",-10} {"Status",-12} {"Started",-20} {"Completed",-20}");
-                Console.WriteLine(new string('-', 95));
-
-                foreach (var job in jobs)
-                {
-                    var solution = Truncate(job.SolutionName ?? job.Name ?? "-", 30);
-                    var progress = $"{job.Progress:F0}%";
-                    var status = job.IsComplete ? "Complete" : "In Progress";
-                    var started = job.StartedOn?.ToString("g") ?? "-";
-                    var completed = job.CompletedOn?.ToString("g") ?? "-";
-
-                    Console.WriteLine($"{solution,-30} {progress,-10} {status,-12} {started,-20} {completed,-20}");
-                }
-
-                Console.WriteLine();
-                Console.WriteLine($"Total: {jobs.Count} import job(s)");
-            }
+            WriteJobs(jobs, globalOptions.IsJsonMode, writer);
 
             return ExitCodes.Success;
         }
@@ -139,6 +91,60 @@ public static class ListCommand
             var error = ExceptionMapper.Map(ex, context: "listing import jobs", debug: globalOptions.Debug);
             writer.WriteError(error);
             return ExceptionMapper.ToExitCode(ex);
+        }
+    }
+
+    internal static void WriteJobs(IReadOnlyList<ImportJobInfo> jobs, bool json, IOutputWriter writer)
+    {
+        if (jobs.Count == 0)
+        {
+            if (json)
+            {
+                writer.WriteSuccess(new ListOutput { ImportJobs = [] });
+            }
+            else
+            {
+                Console.WriteLine("No import jobs found.");
+            }
+            return;
+        }
+
+        if (json)
+        {
+            var output = new ListOutput
+            {
+                ImportJobs = jobs.Select(j => new ImportJobOutput
+                {
+                    Id = j.Id,
+                    Name = j.Name,
+                    SolutionName = j.SolutionName,
+                    Progress = j.Progress,
+                    IsComplete = j.IsComplete,
+                    Status = j.Status,
+                    StartedOn = j.StartedOn,
+                    CompletedOn = j.CompletedOn
+                }).ToList()
+            };
+            writer.WriteSuccess(output);
+        }
+        else
+        {
+            Console.WriteLine($"{"Solution",-30} {"Progress",-10} {"Status",-12} {"Started",-20} {"Completed",-20}");
+            Console.WriteLine(new string('-', 95));
+
+            foreach (var job in jobs)
+            {
+                var solution = Truncate(job.SolutionName ?? job.Name ?? "-", 30);
+                var progress = $"{job.Progress:F0}%";
+                var status = job.Status;
+                var started = job.StartedOn?.ToString("g") ?? "-";
+                var completed = job.CompletedOn?.ToString("g") ?? "-";
+
+                Console.WriteLine($"{solution,-30} {progress,-10} {status,-12} {started,-20} {completed,-20}");
+            }
+
+            Console.WriteLine();
+            Console.WriteLine($"Total: {jobs.Count} import job(s)");
         }
     }
 
@@ -172,6 +178,10 @@ public static class ListCommand
 
         [JsonPropertyName("isComplete")]
         public bool IsComplete { get; set; }
+
+        /// <summary>Succeeded, Failed or In Progress, from the progress: reading the result of every job would be slow.</summary>
+        [JsonPropertyName("status")]
+        public string Status { get; set; } = string.Empty;
 
         [JsonPropertyName("startedOn")]
         public DateTime? StartedOn { get; set; }

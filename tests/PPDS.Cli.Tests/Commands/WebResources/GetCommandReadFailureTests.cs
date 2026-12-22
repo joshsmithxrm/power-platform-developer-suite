@@ -87,7 +87,7 @@ public sealed class GetCommandReadFailureTests : IClassFixture<GetCommandReadFai
         { "HTTP 403", ErrorCodes.Auth.InsufficientPermissions, ExitCodes.AuthError },
         { "missing privilege (PrivilegeDenied fault)", ErrorCodes.Auth.InsufficientPermissions, ExitCodes.AuthError },
         { "missing privilege (pooled client)", ErrorCodes.Auth.InsufficientPermissions, ExitCodes.AuthError },
-        { "missing privilege (raw fault)", ErrorCodes.Auth.InsufficientPermissions, ExitCodes.AuthError },
+        { "sign-in expired (raw fault)", ErrorCodes.Auth.Expired, ExitCodes.AuthError },
         { "sign-in expired (pooled client)", ErrorCodes.Auth.Expired, ExitCodes.AuthError },
         { "connection: HTTP request failed", ErrorCodes.Connection.Failed, ExitCodes.ConnectionError },
         { "connection: pool could not connect", ErrorCodes.Connection.Failed, ExitCodes.ConnectionError },

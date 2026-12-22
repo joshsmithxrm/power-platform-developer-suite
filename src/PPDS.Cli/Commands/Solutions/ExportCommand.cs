@@ -78,6 +78,29 @@ public static class ExportCommand
 
         try
         {
+            // Decided before connecting, so a refused path does not cost a whole export first.
+            var filePath = outputPath ?? $"{uniqueName}{(managed ? "_managed" : "")}.zip";
+            var workspaceRoot = Path.GetFullPath(Environment.CurrentDirectory);
+            var fullPath = Path.GetFullPath(filePath, workspaceRoot);
+
+            // Refuse to write outside the current working directory unless the operator explicitly
+            // opts in. Guards against mistyped paths and against an invoking script redirecting
+            // output to a privileged location. RPC callers have no opt-out — only the CLI does.
+            if (!allowOutsideWorkspace && !IsUnderWorkspace(fullPath, workspaceRoot))
+            {
+                var error = new StructuredError(
+                    ErrorCodes.Validation.PathOutsideWorkspace,
+                    $"Output path '{fullPath}' resolves outside the current working directory '{workspaceRoot}'. " +
+                    "Re-run with --allow-outside-workspace to permit this write.",
+                    null,
+                    "--output");
+                writer.WriteError(error);
+                return ExitCodes.ValidationError;
+            }
+
+            if (Path.GetDirectoryName(fullPath) is { } folder && !Directory.Exists(folder))
+                throw new DirectoryNotFoundException($"The output folder '{folder}' does not exist.");
+
             await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
                 profile,
                 environment,
@@ -110,26 +133,6 @@ public static class ExportCommand
             }
 
             var solutionZip = await solutionService.ExportAsync(uniqueName, managed, cancellationToken);
-
-            // Determine output path
-            var filePath = outputPath ?? $"{uniqueName}{(managed ? "_managed" : "")}.zip";
-            var workspaceRoot = Path.GetFullPath(Environment.CurrentDirectory);
-            var fullPath = Path.GetFullPath(filePath, workspaceRoot);
-
-            // Refuse to write outside the current working directory unless the operator explicitly
-            // opts in. Guards against mistyped paths and against an invoking script redirecting
-            // output to a privileged location. RPC callers have no opt-out — only the CLI does.
-            if (!allowOutsideWorkspace && !IsUnderWorkspace(fullPath, workspaceRoot))
-            {
-                var error = new StructuredError(
-                    ErrorCodes.Validation.PathOutsideWorkspace,
-                    $"Output path '{fullPath}' resolves outside the current working directory '{workspaceRoot}'. " +
-                    "Re-run with --allow-outside-workspace to permit this write.",
-                    null,
-                    "--output");
-                writer.WriteError(error);
-                return ExitCodes.ValidationError;
-            }
 
             await File.WriteAllBytesAsync(fullPath, solutionZip, cancellationToken);
 

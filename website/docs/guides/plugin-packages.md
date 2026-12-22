@@ -36,6 +36,29 @@ Review the registrations and preview before the separately authorized real
 deployment. Retain the same package bytes between extraction and deployment;
 re-extract after changing the package.
 
+## Build the package with .NET SDK 10
+
+.NET SDK 11 can build a plug-in package without the plug-in DLL. The build
+shows warning NU5128, or fails with error NU5017. It is an open problem
+between [NuGet](https://github.com/NuGet/Home/issues/15186) and
+[Microsoft's plug-in build package](https://github.com/microsoft/powerplatform-build-tools/issues/1519).
+PPDS refuses such a package before it uploads anything.
+
+Until it is fixed, select SDK 10 in a `global.json` next to the project:
+
+```json
+{
+  "sdk": {
+    "version": "10.0.100",
+    "rollForward": "latestFeature"
+  }
+}
+```
+
+To make the build stop as well, add
+`<WarningsAsErrors>$(WarningsAsErrors);NU5128</WarningsAsErrors>` to the
+project file.
+
 ## Resolve package validation errors
 
 CLI 1.4.2 validates one unambiguous primary assembly and its runtime

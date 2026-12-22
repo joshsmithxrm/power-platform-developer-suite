@@ -35,7 +35,7 @@ public sealed class WebResourcesReadFailureRpcTests
     public static TheoryData<string, string> Kinds => new()
     {
         { "throttled: number of requests", ErrorCodes.Connection.Throttled },
-        { "missing privilege (raw fault)", ErrorCodes.Auth.InsufficientPermissions },
+        { "sign-in expired (raw fault)", ErrorCodes.Auth.Expired },
         { "missing privilege (PrivilegeDenied fault)", ErrorCodes.Auth.InsufficientPermissions },
         { "throttled: HTTP 429", ErrorCodes.Connection.Throttled },
         { "sign-in expired (pooled client)", ErrorCodes.Auth.Expired },
