@@ -44,7 +44,7 @@ public static class PluginTraceDeleteFilter
     /// <param name="utcNow">The current time in UTC; an end date at or near it restricts nothing.</param>
     /// <exception cref="PpdsValidationException">
     /// <see cref="ErrorCodes.Validation.InvalidValue"/> naming <see cref="FilterField"/> when the filter
-    /// restricts nothing, or naming the date field that is not UTC.
+    /// restricts nothing, or naming the date field that is not UTC or the name Dataverse could read as empty.
     /// </exception>
     public static void EnsureRestricts(PluginTraceFilter? filter, DateTime utcNow)
     {
@@ -65,6 +65,20 @@ public static class PluginTraceDeleteFilter
             throw new PpdsValidationException(FilterField,
                 "The filter does not restrict which plug-in traces are deleted, so it would delete every trace. " +
                 "Give at least one filter value that is not empty. Deleting every trace is a separate, explicit operation.");
+        }
+
+        EnsureComparable(nameof(PluginTraceFilter.TypeName), filter.TypeName);
+        EnsureComparable(nameof(PluginTraceFilter.MessageName), filter.MessageName);
+        EnsureComparable(nameof(PluginTraceFilter.PrimaryEntity), filter.PrimaryEntity);
+    }
+
+    private static void EnsureComparable(string field, string? value)
+    {
+        if (!string.IsNullOrWhiteSpace(value) && !TextRestricts(value))
+        {
+            throw new PpdsValidationException(field,
+                $"The filter's {field} has no letter from A to Z and no digit. Dataverse can ignore every other character, " +
+                "so the delete could take traces without a name. Nothing was deleted. Delete these traces by their IDs.");
         }
     }
 
@@ -156,13 +170,14 @@ public static class PluginTraceDeleteFilter
     }
 
     /// <summary>
-    /// Whether a text filter value adds a condition. Empty and whitespace values are absent, and a
-    /// value made only of LIKE wildcards (<c>%</c>, <c>_</c>) and whitespace matches every name.
+    /// Whether a text filter value adds a condition: it has an ASCII letter or digit. When Dataverse compares
+    /// text it ignores some characters, among them U+FEFF, U+FFFD and all letters of some alphabets, such as
+    /// Ethiopic and Khmer, so a value of only those equals an empty name.
     /// </summary>
     /// <param name="value">The text value.</param>
     /// <returns><c>true</c> when the value can restrict which traces match.</returns>
     public static bool TextRestricts(string? value)
-        => !string.IsNullOrWhiteSpace(value) && value.Any(c => c != '%' && c != '_' && !char.IsWhiteSpace(c));
+        => value is not null && value.Any(char.IsAsciiLetterOrDigit);
 
     private static bool HasEffectiveCondition(PluginTraceFilter filter, DateTime utcNow)
         => TextRestricts(filter.TypeName)

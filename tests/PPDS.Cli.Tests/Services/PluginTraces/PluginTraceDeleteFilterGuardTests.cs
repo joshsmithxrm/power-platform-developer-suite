@@ -47,6 +47,8 @@ public class PluginTraceDeleteFilterGuardTests
         "type name of only %",
         "type name of only _",
         "type name of only wildcards and spaces",
+        "primary entity of only invisible characters",
+        "message name in letters that Dataverse ignores",
         "an order and nothing else",
         "a minimum duration of 0",
         "a minimum duration below 0",
@@ -66,6 +68,8 @@ public class PluginTraceDeleteFilterGuardTests
         "type name of only %" => new PluginTraceFilter { TypeName = "%" },
         "type name of only _" => new PluginTraceFilter { TypeName = "_" },
         "type name of only wildcards and spaces" => new PluginTraceFilter { TypeName = "% _ %" },
+        "primary entity of only invisible characters" => new PluginTraceFilter { PrimaryEntity = "\uFEFF\u2060" },
+        "message name in letters that Dataverse ignores" => new PluginTraceFilter { MessageName = "\u1200\u1780" },
         "an order and nothing else" => new PluginTraceFilter { OrderBy = "createdon asc" },
         "a minimum duration of 0" => new PluginTraceFilter { MinDurationMs = 0 },
         "a minimum duration below 0" => new PluginTraceFilter { MinDurationMs = -1 },
@@ -91,6 +95,30 @@ public class PluginTraceDeleteFilterGuardTests
         table.ClientsTaken.Should().Be(0);
         table.DeleteRequests.Should().Be(0);
         table.OtherClientCalls.Should().BeEmpty();
+        table.Remaining.Should().Be(4);
+    }
+
+    [Theory]
+    [InlineData("TypeName")]
+    [InlineData("MessageName")]
+    [InlineData("PrimaryEntity")]
+    public async Task DeleteByFilterAsync_ANameDataverseReadsAsEmpty_IsRefusedBesideAnotherFilter(string field)
+    {
+        const string ignored = "\uFEFF";
+        var filter = new PluginTraceFilter
+        {
+            HasException = true,
+            TypeName = field == "TypeName" ? ignored : null,
+            MessageName = field == "MessageName" ? ignored : null,
+            PrimaryEntity = field == "PrimaryEntity" ? ignored : null,
+        };
+        var table = new PluginTraceTableFake(FourTraces());
+
+        var act = () => table.CreateService(new TestClock(Now)).DeleteByFilterAsync(filter);
+
+        var ex = (await act.Should().ThrowAsync<PpdsValidationException>()).Which;
+        ex.Errors.Should().ContainSingle().Which.Field.Should().Be(field);
+        table.ClientsTaken.Should().Be(0);
         table.Remaining.Should().Be(4);
     }
 
