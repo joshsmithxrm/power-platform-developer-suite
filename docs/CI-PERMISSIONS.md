@@ -39,7 +39,7 @@ an update to the test allowlist and this table.
 | `dependabot-label.yml` / `label-major-updates` | `issues: write`, `pull-requests: write` | Reconcile the evaluation label on open, same-repository Dependabot PRs using scheduled default-branch code. |
 | `publish-nuget.yml` / `publish` | `id-token: write` | Proposed trusted publishing for canonical repository component-tag pushes; activation requires the reviewed NuGet policy and confirmed individual creator configuration. |
 | `milestone-release-check.yml` / `check-milestone-completion` | `issues: write` | Maintain release-tracking issues. |
-| `post-merge-release-check.yml` / `patch-release-detection`, `extension-corelease-detection` | `issues: write` | Maintain release-tracking issues. |
+| `post-merge-release-check.yml` / `extension-corelease-detection` | `issues: write` | Maintain release-tracking issues. |
 | `full-verification.yml` / `csharp` | `security-events: write` | Upload C# analysis. |
 | `full-verification.yml` / `report` | `issues: write` | Open or update the nightly failure issue. |
 | `test.yml` and `nightly.yml` / `full` | `security-events: write`, `issues: write` | Allow the reusable jobs to request these scopes. Only nightly requests failure reporting. |
@@ -81,6 +81,8 @@ Hosted PR checks verify the paths-filter API access and normal CI execution.
 References: [GitHub permission maps](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#permissions),
 [the PR creation and approval setting](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository#preventing-github-actions-from-creating-or-approving-pull-requests),
 and [paths-filter permissions](https://github.com/dorny/paths-filter#supported-workflows).
+
+The release workflows' first job (`require-full-verification`, or `preflight` for the extension) has `actions: read` to look up the Full verification run.
 
 NuGet isolation: `build-package` retains only `contents: read`; the upload-only
 `publish` job adds `actions: read` for exact artifact/producer metadata and the

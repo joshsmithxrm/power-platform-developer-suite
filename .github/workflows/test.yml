@@ -86,7 +86,7 @@ jobs:
         path: |
           ~/.nuget/packages
           ~/.local/share/NuGet/http-cache
-        key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props', '**/Directory.Build.props', 'nuget.config') }}
+        key: nuget-${{ runner.os }}-${{ matrix.part }}-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props', '**/Directory.Build.props', 'nuget.config') }}
         restore-keys: |
           nuget-${{ runner.os }}-
 
