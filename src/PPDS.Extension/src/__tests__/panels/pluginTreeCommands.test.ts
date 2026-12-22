@@ -97,7 +97,7 @@ function commands(): Map<string, (...args: unknown[]) => unknown> {
 
 /** Runs a tree command on a node of `panel`, with the context its webview gives the node. */
 const run = (command: string, panel: any, node: Record<string, unknown>) =>
-    commands().get(command)!({ panelId: panel.panelId, ...node });
+    commands().get(command)!({ panelId: panel.panelId, environmentUrl: panel.environmentUrl, profileName: panel.profileName, ...node });
 
 const confirmWith = (answer: string | undefined) =>
     vi.mocked(vscode.window.showWarningMessage).mockResolvedValue(answer as never);
@@ -107,10 +107,11 @@ const lastQuestion = () => String(vi.mocked(vscode.window.showWarningMessage).mo
 const refusal = (code: string, message: string) => Object.assign(new Error(message), { data: { code, message } });
 
 describe('plugin tree context-menu commands', () => {
-    it('registers all four commands, none of them a stub', () => {
+    it('registers every command, none of them a stub', () => {
         const registered = commands();
         expect([...registered.keys()].sort()).toEqual([
-            'ppds.pluginTreeDisableStep', 'ppds.pluginTreeDownload', 'ppds.pluginTreeEnableStep', 'ppds.pluginTreeUnregister',
+            'ppds.pluginTreeDisableStep', 'ppds.pluginTreeDownload', 'ppds.pluginTreeEnableStep', 'ppds.pluginTreeRegisterImage',
+            'ppds.pluginTreeRegisterStep', 'ppds.pluginTreeUnregister', 'ppds.pluginTreeUpdate',
         ]);
     });
 
@@ -133,7 +134,7 @@ describe('plugin tree context-menu commands', () => {
         expect(options).toEqual({ modal: true });
         expect(button).toBe('Disable');
         expect(daemon.pluginsToggleStep).toHaveBeenCalledExactlyOnceWith(STEP_ID, false, PANEL_ENV, 'panel-profile');
-        expect(posted().filter((m: any) => m.command === 'nodeUpdated')).toHaveLength(1);
+        expect(posted().at(-1)).toEqual({ command: 'stepToggled', nodeId: STEP_ID, isEnabled: false });
     });
 
     it('Enable Step sends enabled=true', async () => {
@@ -214,7 +215,7 @@ describe('plugin tree context-menu commands', () => {
 
         await run('ppds.pluginTreeUnregister', panel, { nodeId: ASM_ID, nodeType: 'assembly', nodeName: 'A' });
 
-        expect(posted()).toContainEqual({ command: 'error', message: 'Failed to unregister assembly "A": Assembly is managed' });
+        expect(posted()).toContainEqual({ command: 'actionError', message: 'Failed to unregister assembly "A": Assembly is managed' });
         expect(posted().filter((m: any) => m.command === 'nodeRemoved')).toEqual([]);
     });
 
@@ -231,7 +232,7 @@ describe('plugin tree context-menu commands', () => {
 
         await run('ppds.pluginTreeUnregister', panel, { nodeId, nodeType, nodeName: 'S' });
 
-        expect(posted()).toContainEqual({ command: 'error', message: `Failed to unregister ${expected}` });
+        expect(posted()).toContainEqual({ command: 'actionError', message: `Failed to unregister ${expected}` });
         expect(JSON.stringify(posted())).not.toContain('--force');
     });
 
@@ -248,7 +249,7 @@ describe('plugin tree context-menu commands', () => {
         await run('ppds.pluginTreeUnregister', panel, { nodeId, nodeType, nodeName: 'Gone' });
 
         expect(posted()).toContainEqual({
-            command: 'error',
+            command: 'actionError',
             message: expect.stringMatching(/ "Gone": it no longer exists in this environment\. Refresh the tree\.$/),
         });
     });
@@ -272,7 +273,7 @@ describe('plugin tree context-menu commands', () => {
         await run('ppds.pluginTreeUnregister', panel, { nodeId: ASM_ID, nodeType: 'assembly', nodeName: 'Contoso.Plugins' });
 
         expect(posted()).toContainEqual({
-            command: 'error',
+            command: 'actionError',
             message: 'Failed to unregister assembly "Contoso.Plugins": it belongs to plug-in package "Contoso.Package". Update or unregister the package instead.',
         });
     });
@@ -285,7 +286,7 @@ describe('plugin tree context-menu commands', () => {
         await run('ppds.pluginTreeUnregister', panel, { nodeId: ASM_ID, nodeType: 'assembly', nodeName: 'Contoso.Plugins' });
 
         expect(posted()).toContainEqual({
-            command: 'error',
+            command: 'actionError',
             message: 'Failed to unregister assembly "Contoso.Plugins": it belongs to a plug-in package. Update or unregister the package instead.',
         });
     });
@@ -297,7 +298,7 @@ describe('plugin tree context-menu commands', () => {
 
         await run('ppds.pluginTreeUnregister', panel, { nodeId: STEP_ID, nodeType: 'step', nodeName: 'S' });
 
-        expect(posted()).toContainEqual({ command: 'error', message: 'Failed to unregister step "S": the daemon refused it (Plugin.Other).' });
+        expect(posted()).toContainEqual({ command: 'actionError', message: 'Failed to unregister step "S": the daemon refused it (Plugin.Other).' });
     });
 
     it('shows an internal error without its correlation id', async () => {
@@ -309,7 +310,7 @@ describe('plugin tree context-menu commands', () => {
         await run('ppds.pluginTreeUnregister', panel, { nodeId: STEP_ID, nodeType: 'step', nodeName: 'S' });
 
         expect(posted()).toContainEqual({
-            command: 'error',
+            command: 'actionError',
             message: 'Failed to unregister step "S": the daemon reported an internal error (Operation.Internal). Its log has the details.',
         });
     });
@@ -336,7 +337,7 @@ describe('plugin tree context-menu commands', () => {
             confirmWith('Unregister');
             for (const node of nodes) await run('ppds.pluginTreeUnregister', panel, { ...node, nodeName: 'N' });
 
-            const errors = posted().filter((m: any) => m.command === 'error');
+            const errors = posted().filter((m: any) => m.command === 'actionError');
             expect(errors).toHaveLength(nodes.length);
             for (const error of errors) expect(error.message).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
             panel.dispose(); // stay under the panel limit
@@ -361,9 +362,14 @@ describe('plugin tree context-menu commands', () => {
 
         await run('ppds.pluginTreeDisableStep', panel, { nodeId: ASM_ID, nodeType: 'assembly', nodeName: 'A' });
         await run('ppds.pluginTreeUnregister', panel, { nodeId: '__group__msg_Update', nodeType: 'messageGroup', nodeName: 'Update' });
+        await run('ppds.pluginTreeRegisterStep', panel, { nodeId: STEP_ID, nodeType: 'step', nodeName: 'S' });
+        await run('ppds.pluginTreeRegisterImage', panel, { nodeId: ASM_ID, nodeType: 'assembly', nodeName: 'A' });
+        await run('ppds.pluginTreeUpdate', panel, { nodeId: ASM_ID, nodeType: 'assembly', nodeName: 'A' });
 
         expect(daemon.pluginsToggleStep).not.toHaveBeenCalled();
         expect(daemon.pluginsUnregister).not.toHaveBeenCalled();
+        expect(posted()).toEqual([]);
+        expect(vscode.window.showWarningMessage).toHaveBeenCalledTimes(5);
         expect(vscode.window.showWarningMessage).toHaveBeenCalledWith('This action does not apply to assembly nodes.');
     });
 
@@ -410,70 +416,64 @@ describe('plugin tree context-menu commands', () => {
     });
 });
 
-describe('Update Assembly / Package Binary', () => {
-    it('sends the selected assembly\'s id with the content, after a confirmation naming it and the environment', async () => {
-        const daemon = fakeDaemon({ pluginsGet: vi.fn().mockResolvedValue({ assembly: { id: ASM_ID, name: 'Contoso.Plugins' } }) });
+describe('a node read from another environment or profile than its panel is in now', () => {
+    it.each([
+        ['environment', { environmentUrl: OTHER_ENV }], ['profile', { profileName: 'another' }], ['unknown target', { environmentUrl: undefined }],
+    ])('is refused for every command: %s', async (_what, from) => {
+        const daemon = fakeDaemon();
         const panel = openPanel(daemon);
-        confirmWith('Upload');
+        confirmWith('Unregister');
 
-        await panel.handleMessage({
-            command: 'registerEntity', entityType: 'assembly', parentId: ASM_ID,
-            fields: { id: ASM_ID, fileName: 'Contoso.Plugins.dll', content: 'TVqQAAMA' },
-        });
+        for (const command of commands().keys()) {
+            const nodeType = command === 'ppds.pluginTreeDownload' ? 'assembly' : command === 'ppds.pluginTreeRegisterStep' ? 'type' : 'step';
+            await run(command, panel, { nodeId: STEP_ID, nodeType, nodeName: 'S', ...from });
+        }
 
-        expect(daemon.pluginsGet).toHaveBeenCalledWith('assembly', ASM_ID, PANEL_ENV, 'panel-profile');
-        expect(lastQuestion()).toContain('Upload "Contoso.Plugins.dll" as the new content of assembly "Contoso.Plugins"?');
-        expect(lastQuestion()).toContain(PANEL_ENV);
-        expect(daemon.pluginsRegisterAssembly).toHaveBeenCalledExactlyOnceWith(
-            { id: ASM_ID }, 'TVqQAAMA', undefined, PANEL_ENV, 'panel-profile');
+        for (const method of [daemon.pluginsToggleStep, daemon.pluginsUnregister, daemon.pluginsDownloadBinary, daemon.pluginsGet]) {
+            expect(method).not.toHaveBeenCalled();
+        }
+        expect(posted()).toEqual([]);
+        expect(vscode.window.showWarningMessage).toHaveBeenCalledTimes(7);
+        expect(lastQuestion()).toBe(
+            'The panel has moved to another environment or profile. Nothing was changed. Use the command again once the tree has loaded.');
+    });
+});
+
+describe('the commands that open a form', () => {
+    const STEP = {
+        id: STEP_ID, name: 'S', message: 'Update', primaryEntity: 'account', stage: 'PostOperation', mode: 'Synchronous', executionOrder: 1,
+        isEnabled: true, deployment: 'ServerOnly', asyncAutoDelete: false, hasSecureConfiguration: false, isManaged: false, isCustomizable: true,
+    };
+
+    it.each([
+        ['ppds.pluginTreeRegisterStep', 'type', 'step'],
+        ['ppds.pluginTreeRegisterStep', 'serviceEndpoint', 'step'],
+        ['ppds.pluginTreeRegisterImage', 'step', 'image'],
+    ])('%s on a %s asks its page for the %s form', async (command, nodeType, form) => {
+        const panel = openPanel(fakeDaemon());
+        await run(command, panel, { nodeId: STEP_ID, nodeType, nodeName: 'N' });
+        expect(posted()).toEqual([{ command: 'showRegisterForm', form, nodeId: STEP_ID }]);
     });
 
-    it('refuses an assembly that belongs to a package before asking or sending', async () => {
-        const daemon = fakeDaemon({
-            pluginsGet: vi.fn().mockResolvedValue({ assembly: { id: ASM_ID, name: 'Contoso.Plugins', packageId: '55555555-5555-5555-5555-555555555555' } }),
-        });
+    it('Update reads the record from the panel environment and opens the form with it', async () => {
+        const daemon = fakeDaemon({ pluginsGet: vi.fn().mockResolvedValue({ step: STEP }) });
         const panel = openPanel(daemon);
-        confirmWith('Upload');
 
-        await panel.handleMessage({
-            command: 'registerEntity', entityType: 'assembly', parentId: ASM_ID,
-            fields: { id: ASM_ID, fileName: 'Contoso.Plugins.dll', content: 'TVqQAAMA' },
-        });
+        await run('ppds.pluginTreeUpdate', panel, { nodeId: STEP_ID, nodeType: 'step', nodeName: 'S' });
 
-        expect(daemon.pluginsRegisterAssembly).not.toHaveBeenCalled();
-        expect(vscode.window.showWarningMessage).not.toHaveBeenCalled();
-        expect(posted()).toContainEqual({
-            command: 'error',
-            message: 'Assembly "Contoso.Plugins" belongs to a plug-in package. Select the package and use Update Package Binary instead.',
-        });
+        expect(daemon.pluginsGet).toHaveBeenCalledExactlyOnceWith('step', STEP_ID, PANEL_ENV, 'panel-profile');
+        expect(posted()).toEqual([{
+            command: 'showUpdateForm', nodeId: STEP_ID, seq: 1, record: { kind: 'step', detail: STEP },
+            target: { environmentUrl: PANEL_ENV, profileName: 'panel-profile' },
+        }]);
     });
 
-    it('sends the selected package\'s id to registerPackage', async () => {
-        const daemon = fakeDaemon({ pluginsGet: vi.fn().mockResolvedValue({ package: { id: ASM_ID, name: 'Contoso.Package' } }) });
-        const panel = openPanel(daemon);
-        confirmWith('Upload');
+    it('Update opens no form for a managed step that cannot be customized, and says why', async () => {
+        const locked = { ...STEP, isManaged: true, isCustomizable: false };
+        const panel = openPanel(fakeDaemon({ pluginsGet: vi.fn().mockResolvedValue({ step: locked }) }));
 
-        await panel.handleMessage({
-            command: 'registerEntity', entityType: 'package', parentId: ASM_ID,
-            fields: { id: ASM_ID, fileName: 'Contoso.Package.1.0.0.nupkg', content: 'UEsDBA==' },
-        });
+        await run('ppds.pluginTreeUpdate', panel, { nodeId: STEP_ID, nodeType: 'step', nodeName: 'S' });
 
-        expect(daemon.pluginsRegisterPackage).toHaveBeenCalledExactlyOnceWith(
-            { id: ASM_ID }, 'UEsDBA==', undefined, PANEL_ENV, 'panel-profile');
-    });
-
-    it('uploads nothing when the selected node is not an assembly', async () => {
-        const daemon = fakeDaemon({ pluginsGet: vi.fn().mockResolvedValue({ step: { name: 'S' } }) });
-        const panel = openPanel(daemon);
-        confirmWith('Upload');
-
-        await panel.handleMessage({
-            command: 'registerEntity', entityType: 'assembly', parentId: STEP_ID,
-            fields: { id: STEP_ID, fileName: 'x.dll', content: 'TVqQ' },
-        });
-
-        expect(daemon.pluginsRegisterAssembly).not.toHaveBeenCalled();
-        expect(vscode.window.showWarningMessage).not.toHaveBeenCalled();
-        expect(posted()).toContainEqual({ command: 'error', message: 'Failed to update assembly: select the assembly in the tree first.' });
+        expect(posted()).toEqual([{ command: 'actionError', message: 'step "S" cannot be changed here: it is managed and cannot be customized.' }]);
     });
 });

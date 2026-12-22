@@ -339,7 +339,8 @@ window.addEventListener('message', (event: MessageEvent<PluginsPanelHostToWebvie
         case 'showUpdateForm':
             if (sameTarget(msg.target, treeTarget)) openUpdateForm(msg);
             return;
-        case 'daemonReconnected': return refresh();
+        // The host reads the tree again itself.
+        case 'daemonReconnected': return;
         default: assertNever(msg);
     }
 });
