@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PATH = ROOT / '.github/workflows/publish-nuget.yml'
 LOGIN = 'NuGet/login@8d196754b4036150537f80ac539e15c2f1028841'
 TEMP_KEY = '${{ steps.nuget-login.outputs.NUGET_API_KEY }}'
-USER = 'JoshSmithMSFT'
+USER = 'joshsmithxrm'
 TAGS = ['Plugins-v*', 'Dataverse-v*', 'Migration-v*', 'Auth-v*', 'Cli-v*', 'Query-v*', 'Mcp-v*']
 
 
@@ -92,7 +92,7 @@ def test_both_uploads_use_ephemeral_output_without_stored_key(workflow):
 
 @pytest.mark.parametrize(('value', 'exit_code'), [
     ('', 1), ('two users', 1), ('user;echo invalid', 1), ('user\nother', 1),
-    ('JoshSmithMSFT', 0), ('individual_creator-1', 0),
+    ('joshsmithxrm', 0), ('individual_creator-1', 0),
 ])
 def test_identity_guard_executes_without_login(workflow, value, exit_code):
     step = next(s for s in publishing(workflow)['steps'] if s.get('name') == 'Validate trusted publishing identity')
@@ -117,6 +117,6 @@ def test_publishing_uses_no_stored_secret_and_public_verification_is_retained(wo
 
 def test_runbook_explains_identity_and_activation_boundary():
     text = ' '.join((ROOT / 'docs/RELEASE.md').read_text(encoding='utf-8').split())
-    for phrase in ('NUGET_PUBLISH_USER', 'individual policy creator', 'JoshSmithMSFT',
-                   'user-reported', 'token exchange', 'final publication approval'):
+    for phrase in ('NUGET_PUBLISH_USER', 'individual policy creator', 'joshsmithxrm',
+                   'covers only the packages its owner owns', 'token exchange', 'final publication approval'):
         assert phrase in text

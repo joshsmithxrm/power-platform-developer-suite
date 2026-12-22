@@ -84,25 +84,21 @@ A valid strong-name signature shows which library an assembly is. It does not pr
 Since #1564 (merged 2026-11-09) `publish-nuget.yml` on `main` uses pinned
 official NuGet/login and a temporary key for both package and symbol uploads.
 It has not yet run in a real publish; see the runbook's
-[first-publish note](runbooks/release.md#first-nuget-publish-through-trusted-publishing). The login user is **JoshSmithMSFT**, confirmed
-by Josh as the **individual policy creator** profile. The step-local nonsecret
+[first-publish note](runbooks/release.md#first-nuget-publish-through-trusted-publishing). The login user is **joshsmithxrm**, the
+nuget.org account that owns all seven packages. The step-local nonsecret
 `NUGET_PUBLISH_USER` guard uses that same identity; no repository variable is needed.
-NuGet's token service searches policies by their creator; a package owner may
-be an organization and is not necessarily the login user. Missing or malformed
+NuGet's token service searches policies by their creator, so the login user must be the
+**individual policy creator**. Missing or malformed
 identity fails before login. There is no stored-key fallback.
 
-On November 2, 2026 Josh supplied **user-reported** evidence of an active
-`PPDS-GitHub-Actions` policy with package owner **JoshSmithMSFT**, new-version-only
-push scope, and these exact package IDs: PPDS.Auth, PPDS.Cli, PPDS.Dataverse,
-PPDS.Mcp, PPDS.Migration, PPDS.Plugins and PPDS.Query. Its GitHub tuple is
-`joshsmithxrm/power-platform-developer-suite`, workflow `publish-nuget.yml`.
-This is not an independent policy inspection or a tested token exchange.
-Josh subsequently confirmed the individual creator username as JoshSmithMSFT.
-Earlier public package-owner metadata named joshsmithxrm; that does not establish
-the newer policy owner's package authorization. That ownership/authorization
-discrepancy and actual login/upload remain unverified; an Active policy with
-matching subjects alone is not proof it can publish these packages. Keep the
-exact seven IDs; do not broaden them.
+A policy [covers only the packages its owner owns](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing).
+Create it while signed in as joshsmithxrm, and choose joshsmithxrm as its owner. Use repository owner `joshsmithxrm`,
+repository `power-platform-developer-suite`, workflow `publish-nuget.yml` and environment `release`.
+If nuget.org offers a package list, limit it to PPDS.Auth, PPDS.Cli, PPDS.Dataverse,
+PPDS.Mcp, PPDS.Migration, PPDS.Plugins and PPDS.Query, new versions only.
+The first policy, `PPDS-GitHub-Actions`, was created under the account JoshSmithMSFT, which was seen in December 2026
+to own no packages, so it could not have published any of them. A policy that nuget.org shows as active is not proof
+that it can publish: the token exchange and the upload stay unverified until the first real publish.
 
 The publishing job uses the GitHub environment `release`, which accepts release tags only. nuget.org checks
 the repository, the workflow file name and, when the policy names one, the environment. It does not check the branch, so
