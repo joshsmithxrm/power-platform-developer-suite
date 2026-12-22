@@ -662,7 +662,7 @@
           "default": 100,
           "minimum": 1,
           "maximum": 5000,
-          "description": "Default TOP value for SQL queries when none specified"
+          "description": "Rows that the Data Explorer loads when a query sets no limit of its own. The status line says when there are more."
         },
         "ppds.autoStartDaemon": {
           "type": "boolean",

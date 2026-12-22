@@ -19,6 +19,7 @@ import { WebviewPanelBase } from './WebviewPanelBase.js';
 import { getEnvironmentPickerHtml } from './environmentPicker.js';
 import type { QueryPanelWebviewToHost, QueryPanelHostToWebview } from './webview/shared/message-types.js';
 import { assertNever } from './webview/shared/assert-never.js';
+import { topNNote, type SentTopN } from './webview/shared/result-status.js';
 
 /**
  * The profile a panel is opened for: from a notebook, with the opaque identity it pinned; from a
@@ -51,9 +52,17 @@ type AnswerOwner = 'current' | 'replaced' | 'closed' | 'switched';
 const SWITCHED_NOT_SHOWN = 'Not shown: the panel\'s environment or profile changed while this query was running. Run it again for the current environment.';
 const SWITCHED_PAGE_NOT_SHOWN = 'Not shown: the panel\'s environment or profile changed while the next page was loading. Run the query again for the current environment.';
 const NO_PAGE_FOR_TARGET = 'Load More is not available: there is no result for the panel\'s current environment and profile. Run the query again.';
-/** Said with an export that the row limit cut short. */
-const partial = (result: { rowCount: number; moreRecords?: boolean }): string =>
-    result.moreRecords ? `. The query has more rows; an export holds at most ${result.rowCount}.` : '';
+/** Said with an export: whether the row limit cut it short, and the menu's Top N that the query was sent with. */
+const partial = (result: { rowCount: number; moreRecords?: boolean }, sent: SentTopN | undefined): string => {
+    const note = sent?.language === 'xml' ? '' : topNNote(sent, result.rowCount);
+    const notes = [
+        result.moreRecords ? `The query has more rows; an export holds at most ${result.rowCount}.` : '',
+        note ? `${note[0].toUpperCase()}${note.slice(1)}.` : '',
+    ].filter(Boolean);
+    return notes.length > 0 ? `. ${notes.join(' ')}` : '';
+};
+const MAX_CLIENT_RECORDS = 5_000;
+const LOAD_MORE_LIMIT = `The panel shows at most ${MAX_CLIENT_RECORDS.toLocaleString('en-US')} rows. The rows already loaded are kept. Export reads up to 100,000 rows.`;
 const LOAD_MORE_CANCELLED = 'Load More cancelled. The rows already loaded are kept.';
 
 export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryPanelHostToWebview> {
@@ -62,7 +71,6 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
     private readonly panelId: number;
 
     private static readonly MAX_PANELS = 10;
-    private static readonly MAX_CLIENT_RECORDS = 5_000;
 
     /**
      * Returns the number of open QueryPanel instances.
@@ -98,6 +106,10 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
     private lastSql: string | undefined;
     /** Language of the last query; only FetchXML has result pages. */
     private lastLanguage = 'sql';
+    /** The menu's Top N that the last result was sent with. The query text already has it applied. */
+    private lastTopN: SentTopN | undefined;
+    /** Rows per page of the last result; every page must ask for the same number. */
+    private lastPageSize: number | undefined;
     /** True when the last result came from a confirmed (DML-capable) execution; such results are never paged. */
     private lastWasConfirmedDml = false;
     /**
@@ -160,7 +172,8 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
     protected async handleMessage(message: QueryPanelWebviewToHost): Promise<void> {
         switch (message.command) {
             case 'executeQuery':
-                await this.executeQuery(message.sql, false, message.language);
+                await this.executeQuery(message.sql, false, message.language, undefined, undefined,
+                    message.topN ? { topN: message.topN, language: message.language ?? 'sql' } : undefined);
                 break;
             case 'loadMore':
                 await this.loadMore(message.pagingCookie, message.page);
@@ -197,6 +210,17 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
             case 'requestClipboard': {
                 const clipText = await vscode.env.clipboard.readText();
                 this.postMessage({ command: 'clipboardContent', text: clipText });
+                break;
+            }
+            case 'requestTopN': {
+                const input = await vscode.window.showInputBox({
+                    title: 'Top N',
+                    prompt: 'Rows that SQL queries return. FetchXML queries ignore it. Leave empty to switch Top N off.',
+                    value: message.current?.toString() ?? '',
+                    validateInput: value => /^\s*(?:0*[1-9]\d{0,8}\s*)?$/.test(value) ? undefined : 'Enter a whole number of 1 or more.',
+                });
+                if (input === undefined) break;
+                this.postMessage({ command: 'topNEntered', topN: input.trim() === '' ? null : Number(input) });
                 break;
             }
             case 'requestCompletions': {
@@ -274,7 +298,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
             }
             case 'refresh':
                 if (this.lastSql) {
-                    await this.executeQuery(this.lastSql, false, this.lastLanguage);
+                    await this.executeQuery(this.lastSql, false, this.lastLanguage, undefined, undefined, this.lastTopN);
                 }
                 break;
             case 'requestEnvironmentList': {
@@ -339,6 +363,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
     private clearLastResult(): void {
         this.lastSql = undefined;
         this.lastLanguage = 'sql';
+        this.lastTopN = undefined;
         this.lastWasConfirmedDml = false;
         this.lastResult = undefined;
         this.lastResultTarget = undefined;
@@ -476,7 +501,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
      * `notice` is shown in that new attempt's confirmation (for example after a partial attempt).
      */
     private async executeQuery(
-        sql: string, isRetry = false, language?: string, confirmedTarget?: CapturedQueryTarget, notice?: string,
+        sql: string, isRetry = false, language?: string, confirmedTarget?: CapturedQueryTarget, notice?: string, sentTopN?: SentTopN,
     ): Promise<void> {
         // Cancel any in-flight query and create a fresh token
         this.queryCts?.cancel();
@@ -514,6 +539,8 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
             }
             this.lastSql = sql;
             this.lastLanguage = language ?? 'sql';
+            this.lastTopN = sentTopN;
+            this.lastPageSize = defaultTop;
             // Only a confirmed execution can have run DML. Its result is never paged: load-more
             // replays lastSql, and a DML statement must not be replayed outside this confirmation.
             this.lastWasConfirmedDml = isConfirmed;
@@ -531,6 +558,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
                 command: 'queryResult',
                 data: result,
                 ...(dmlFailure ? { dmlFailure } : {}),
+                ...(sentTopN ? { sentTopN } : {}),
             });
         } catch (error) {
             // The daemon has answered: a cancel from here on has no request of this execution to wait for.
@@ -580,7 +608,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
                 if (!isConfirmed && isDmlConfirmationRequired(error)) {
                     await this.confirmAndExecute(sql, isRetry, language, target, token, {
                         serverMessage: dmlServerMessage(error), writeTargets: dmlWriteTargets(error), notice,
-                    });
+                    }, sentTopN);
                     return;
                 }
 
@@ -604,7 +632,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
             // The retry is always unconfirmed: a DML statement goes back through the daemon's
             // guard and a fresh modal for the target captured by that new attempt.
             if (await handleAuthError(this.daemon, error, isRetry, () =>
-                this.executeQuery(sql, true, language, undefined, reachedExecution ? AUTH_RETRY_NOTICE : undefined),
+                this.executeQuery(sql, true, language, undefined, reachedExecution ? AUTH_RETRY_NOTICE : undefined, sentTopN),
             target.profileName)) {
                 return;
             }
@@ -646,7 +674,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
     /** Asks for one confirmation for `sql` on `target`, then sends the one confirmed request for that pair. */
     private async confirmAndExecute(
         sql: string, isRetry: boolean, language: string | undefined,
-        target: CapturedQueryTarget, token: CancellationToken, options: Omit<DmlConfirmationOptions, 'signal'>,
+        target: CapturedQueryTarget, token: CancellationToken, options: Omit<DmlConfirmationOptions, 'signal'>, sentTopN?: SentTopN,
     ): Promise<void> {
         const superseded = (): boolean => this.abortSignal.aborted || this.queryCts?.token !== token;
         const pinned = await this.pinTarget(target);
@@ -701,10 +729,10 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
             });
             return;
         }
-        await this.executeQuery(sql, isRetry, language, pinned);
+        await this.executeQuery(sql, isRetry, language, pinned, undefined, sentTopN);
     }
 
-    private async loadMore(pagingCookie: string, page: number): Promise<void> {
+    private async loadMore(pagingCookie: string | null, page: number): Promise<void> {
         if (!this.lastResult || !this.lastSql || this.lastLanguage !== 'xml') {
             // SQL has no result pages; nothing to page for this target, for example after an environment or profile switch (#2025).
             this.postMessage({ command: 'queryError', error: NO_PAGE_FOR_TARGET });
@@ -745,17 +773,15 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
 
             const result = await this.daemon.queryFetch({
                 fetchXml: this.lastSql,
+                top: this.lastPageSize,
                 page,
-                pagingCookie,
+                pagingCookie: pagingCookie ?? undefined,
                 ...this.queryTarget,
             }, pageToken);
             if (!stillWanted()) return;
 
-            if (this.allRecords.length + result.records.length > QueryPanel.MAX_CLIENT_RECORDS) {
-                this.postMessage({
-                    command: 'queryError',
-                    error: `Record limit reached (${QueryPanel.MAX_CLIENT_RECORDS.toLocaleString()}). Export your results for larger datasets.`,
-                });
+            if (this.allRecords.length + result.records.length > MAX_CLIENT_RECORDS) {
+                this.postMessage({ command: 'loadMoreCancelled', atLimit: true, message: LOAD_MORE_LIMIT });
                 return;
             }
 
@@ -784,9 +810,10 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
         if (preselectedFormat === 'clipboard') {
             try {
                 const exportParams = this.buildExportParams('tsv', true);
+                const sentTopN = this.lastTopN;
                 const result = await this.daemon.queryExport(exportParams);
                 await vscode.env.clipboard.writeText(result.content);
-                vscode.window.showInformationMessage(`Copied ${result.rowCount} rows from ${source.name} to clipboard${partial(result)}`);
+                vscode.window.showInformationMessage(`Copied ${result.rowCount} rows from ${source.name} to clipboard${partial(result, sentTopN)}`);
             } catch (error) {
                 const msg = error instanceof Error ? error.message : String(error);
                 void showErrorWithReport(`Export failed: ${msg}`);
@@ -836,11 +863,12 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
 
         try {
             const exportParams = this.buildExportParams(format, includeHeaders);
+            const sentTopN = this.lastTopN;
             const result = await this.daemon.queryExport(exportParams);
 
             if (isClipboard) {
                 await vscode.env.clipboard.writeText(result.content);
-                vscode.window.showInformationMessage(`Copied ${result.rowCount} rows from ${source.name} to clipboard${partial(result)}`);
+                vscode.window.showInformationMessage(`Copied ${result.rowCount} rows from ${source.name} to clipboard${partial(result, sentTopN)}`);
                 return;
             }
 
@@ -853,7 +881,7 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
             });
             if (uri) {
                 await vscode.workspace.fs.writeFile(uri, new TextEncoder().encode(result.content));
-                vscode.window.showInformationMessage(`Exported ${result.rowCount} rows from ${source.name} to ${uri.fsPath}${partial(result)}`);
+                vscode.window.showInformationMessage(`Exported ${result.rowCount} rows from ${source.name} to ${uri.fsPath}${partial(result, sentTopN)}`);
             }
         } catch (error) {
             const msg = error instanceof Error ? error.message : String(error);

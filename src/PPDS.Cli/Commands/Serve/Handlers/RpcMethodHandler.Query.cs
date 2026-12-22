@@ -166,11 +166,11 @@ public partial class RpcMethodHandler
                 "The 'fetchXml' parameter is required");
         }
 
-        // Inject top attribute if specified
         var query = request.FetchXml;
-        if (request.Top.HasValue)
+        if (request.Top is { } rows)
         {
-            query = InjectTopAttribute(query, request.Top.Value);
+            RefuseItsOwnPage(query);
+            query = FetchXmlPageSize.ApplyDefault(query, rows);
         }
 
         string? executedEnvironmentUrl = null;
@@ -237,6 +237,19 @@ public partial class RpcMethodHandler
         FireAndForgetHistorySave(request.Sql, response, executedEnvironmentUrl);
 
         return response;
+    }
+
+    /// <summary>
+    /// Refuses FetchXML that names its own page where the pages are counted from 1: rows would come twice or be missing.
+    /// </summary>
+    private static void RefuseItsOwnPage(string fetchXml)
+    {
+        if (FetchXmlPageSize.NamesItsOwnPage(fetchXml))
+        {
+            throw new RpcException(
+                ErrorCodes.Validation.InvalidArguments,
+                "This FetchXML has its own 'page' or 'paging-cookie'. Remove it from the query: Load More reads the next pages, and an export reads all of them.");
+        }
     }
 
     /// <summary>
@@ -400,6 +413,7 @@ public partial class RpcMethodHandler
             }
 
             var fetchXml = request.FetchXml;
+            RefuseItsOwnPage(fetchXml);
 
             var queryExecutor = sp.GetRequiredService<IQueryExecutor>();
 
@@ -627,6 +641,11 @@ public class QueryFetchRequest
 {
     [JsonPropertyName("profileIdentity")] public string? ProfileIdentity { get; set; }
     [JsonPropertyName("fetchXml")] public string FetchXml { get; set; } = "";
+
+    /// <summary>
+    /// Rows per page, for a query that has no <c>top</c> or <c>count</c> of its own. Send it with every page. The caller
+    /// counts the pages, so a query with its own <c>page</c> is refused.
+    /// </summary>
     [JsonPropertyName("top")] public int? Top { get; set; }
     [JsonPropertyName("page")] public int? Page { get; set; }
     [JsonPropertyName("pagingCookie")] public string? PagingCookie { get; set; }

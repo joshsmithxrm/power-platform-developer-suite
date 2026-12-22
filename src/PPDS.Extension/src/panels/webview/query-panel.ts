@@ -6,6 +6,7 @@ import { escapeHtml, escapeAttr, sanitizeValue } from './shared/dom-utils.js';
 import type { QueryPanelWebviewToHost, QueryPanelHostToWebview } from './shared/message-types.js';
 import type { QueryResultResponse, QueryColumnInfo } from '../../types.js';
 import { applyQueryModifiers } from './shared/query-modifiers.js';
+import { hasNextPage, rowCountText, type PagingState, type SentTopN } from './shared/result-status.js';
 import { assertNever } from './shared/assert-never.js';
 import { escapeCancels, setCancelling as setCancelControl } from './shared/cancel-control.js';
 import { getVsCodeApi, onHostMessage } from './shared/vscode-api.js';
@@ -116,11 +117,14 @@ let allRows: Record<string, unknown>[] = [];
 let columns: QueryColumnInfo[] = [];
 let pagingCookie: string | null = null;
 let currentPage = 1;
-let moreRecords = false;
+let paging: PagingState = {};
+let nextPage = false;
 let sortColumn = -1;
 let sortAsc = true;
 let isExecuting = false;
 let topN: number | null = null;
+/** The Top N that the result on screen was sent with. */
+let sentTopN: SentTopN | undefined;
 let useDistinct = false;
 
 // ── Record URL state ──
@@ -279,7 +283,7 @@ function runEditorText(): void {
         showError(query.problem);
         return;
     }
-    vscode.postMessage({ command: 'executeQuery', sql: query.sql, language: currentLanguage });
+    vscode.postMessage({ command: 'executeQuery', sql: query.sql, language: currentLanguage, topN });
 }
 
 // ── Language auto-detection ──
@@ -488,7 +492,8 @@ clearBtn.addEventListener('click', () => {
     displayedRows = [];
     pagingCookie = null;
     currentPage = 1;
-    moreRecords = false;
+    paging = {};
+    nextPage = false;
     sortColumn = -1;
     lastEntityName = null;
     lastIsAggregate = false;
@@ -602,20 +607,10 @@ document.addEventListener('click', (e) => {
         case 'toggleDistinct':
             useDistinct = !useDistinct;
             break;
-        case 'setTopN': {
-            const input = prompt(topN !== null ? 'Top N rows (leave blank to clear):' : 'Top N rows:', topN !== null ? String(topN) : '');
-            if (input === null) break; // cancelled
-            const trimmed = input.trim();
-            if (trimmed === '') {
-                topN = null;
-            } else {
-                const parsed = parseInt(trimmed, 10);
-                if (!isNaN(parsed) && parsed > 0) {
-                    topN = parsed;
-                }
-            }
+        case 'setTopN':
+            // VS Code blocks prompt() in a webview, so the extension asks.
+            vscode.postMessage({ command: 'requestTopN', current: topN });
             break;
-        }
     }
 });
 
@@ -633,7 +628,7 @@ function updateEnvironmentDisplay(profileName: string | undefined, name: string 
 }
 
 loadMoreBtn.addEventListener('click', () => {
-    if (pagingCookie) {
+    if (nextPage) {
         vscode.postMessage({ command: 'loadMore', pagingCookie, page: currentPage + 1 });
     }
 });
@@ -811,6 +806,7 @@ onHostMessage<QueryPanelHostToWebview>(msg => {
     switch (msg.command) {
         case 'queryResult':
             if (editor) monaco.editor.setModelMarkers(editor.getModel()!, 'ppds', []);
+            sentTopN = msg.sentTopN;
             handleQueryResult(msg.data);
             showDmlFailure(msg.dmlFailure);
             break;
@@ -821,6 +817,7 @@ onHostMessage<QueryPanelHostToWebview>(msg => {
             handleResultsCleared(msg.message);
             break;
         case 'loadMoreCancelled':
+            if (msg.atLimit) nextPage = false;
             handleLoadMoreCancelled(msg.message);
             break;
         case 'queryError':
@@ -866,6 +863,9 @@ onHostMessage<QueryPanelHostToWebview>(msg => {
             if (msg.text && editor && editor.hasTextFocus()) {
                 editor.trigger('clipboard', 'type', { text: msg.text });
             }
+            break;
+        case 'topNEntered':
+            topN = msg.topN;
             break;
         case 'queryCancelled':
             isExecuting = false;
@@ -942,7 +942,7 @@ function resetExecuteBtn(): void {
 
 /** Offers Load More only where a next page can be asked for: SQL has no result pages. */
 function showLoadMore(): void {
-    loadMoreBar.style.display = moreRecords && pagingCookie ? '' : 'none';
+    loadMoreBar.style.display = nextPage ? '' : 'none';
 }
 
 function handleQueryResult(data: QueryResultResponse): void {
@@ -951,7 +951,8 @@ function handleQueryResult(data: QueryResultResponse): void {
     allRows = data.records || [];
     pagingCookie = data.pagingCookie || null;
     currentPage = 1;
-    moreRecords = data.moreRecords || false;
+    paging = data;
+    nextPage = hasNextPage(data);
     sortColumn = -1;
     lastEntityName = data.entityName || null;
     lastIsAggregate = data.isAggregate || false;
@@ -984,7 +985,8 @@ function handleAppendResults(data: QueryResultResponse): void {
     allRows = allRows.concat(newRecords);
     pagingCookie = data.pagingCookie || null;
     currentPage++;
-    moreRecords = data.moreRecords || false;
+    paging = data;
+    nextPage = hasNextPage(data);
     resultsFilter.setItems(allRows);
     updateStatus(data);
     showLoadMore();
@@ -1001,7 +1003,8 @@ function handleResultsCleared(message: string): void {
     displayedRows = [];
     pagingCookie = null;
     currentPage = 1;
-    moreRecords = false;
+    paging = {};
+    nextPage = false;
     sortColumn = -1;
     lastEntityName = null;
     lastIsAggregate = false;
@@ -1024,13 +1027,13 @@ function handleResultsCleared(message: string): void {
     executionTimeEl.textContent = '';
 }
 
-/** Cancel stopped a Load More page request: show the rows already loaded again and offer Load More. */
+/** Load More ended without a page, by Cancel or at the row limit: show the rows already loaded again. */
 function handleLoadMoreCancelled(message: string): void {
     resetExecuteBtn();
     resultsFilter.setItems(allRows);
-    loadMoreBar.style.display = moreRecords && pagingCookie ? '' : 'none';
+    loadMoreBar.style.display = nextPage ? '' : 'none';
     statusText.textContent = message;
-    rowCountEl.textContent = allRows.length + ' row' + (allRows.length !== 1 ? 's' : '') + (moreRecords ? ' (more available)' : '');
+    rowCountEl.textContent = rowCountText(allRows.length, paging, sentTopN);
 }
 
 function setDiagnosticMarkers(diagnostics: Array<{ start: number; length: number; severity: string; message: string }>): void {
@@ -1077,7 +1080,7 @@ function showError(error: string): void {
 
 function updateStatus(data: QueryResultResponse): void {
     statusText.textContent = 'Ready';
-    rowCountEl.textContent = allRows.length + ' row' + (allRows.length !== 1 ? 's' : '') + (moreRecords ? ' (more available)' : '');
+    rowCountEl.textContent = rowCountText(allRows.length, paging, sentTopN);
     const timeText = data.executionTimeMs ? 'in ' + data.executionTimeMs + 'ms' : '';
     const modeText = data.queryMode === 'tds' ? ' via TDS' : data.queryMode === 'dataverse' ? ' via Dataverse' : '';
     executionTimeEl.textContent = timeText + modeText;
