@@ -602,20 +602,10 @@ document.addEventListener('click', (e) => {
         case 'toggleDistinct':
             useDistinct = !useDistinct;
             break;
-        case 'setTopN': {
-            const input = prompt(topN !== null ? 'Top N rows (leave blank to clear):' : 'Top N rows:', topN !== null ? String(topN) : '');
-            if (input === null) break; // cancelled
-            const trimmed = input.trim();
-            if (trimmed === '') {
-                topN = null;
-            } else {
-                const parsed = parseInt(trimmed, 10);
-                if (!isNaN(parsed) && parsed > 0) {
-                    topN = parsed;
-                }
-            }
+        case 'setTopN':
+            // VS Code blocks prompt() in a webview, so the extension asks.
+            vscode.postMessage({ command: 'requestTopN', current: topN });
             break;
-        }
     }
 });
 
@@ -866,6 +856,9 @@ onHostMessage<QueryPanelHostToWebview>(msg => {
             if (msg.text && editor && editor.hasTextFocus()) {
                 editor.trigger('clipboard', 'type', { text: msg.text });
             }
+            break;
+        case 'topNEntered':
+            topN = msg.topN;
             break;
         case 'queryCancelled':
             isExecuting = false;

@@ -199,6 +199,17 @@ export class QueryPanel extends WebviewPanelBase<QueryPanelWebviewToHost, QueryP
                 this.postMessage({ command: 'clipboardContent', text: clipText });
                 break;
             }
+            case 'requestTopN': {
+                const input = await vscode.window.showInputBox({
+                    title: 'Top N',
+                    prompt: 'Rows to return. Leave empty to switch Top N off.',
+                    value: message.current?.toString() ?? '',
+                    validateInput: value => /^\s*(?:0*[1-9]\d{0,8}\s*)?$/.test(value) ? undefined : 'Enter a whole number of 1 or more.',
+                });
+                if (input === undefined) break;
+                this.postMessage({ command: 'topNEntered', topN: input.trim() === '' ? null : Number(input) });
+                break;
+            }
             case 'requestCompletions': {
                 const requestId = message.requestId;
                 try {

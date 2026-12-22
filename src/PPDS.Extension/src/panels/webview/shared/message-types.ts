@@ -18,6 +18,8 @@ export type QueryPanelWebviewToHost =
     | { command: 'saveQuery'; sql: string; language: string }
     | { command: 'loadQueryFromFile' }
     | { command: 'openInNotebook'; sql: string }
+    /** Asks for the Top N row limit; current is the one in use. */
+    | { command: 'requestTopN'; current: number | null }
     | { command: 'showHistory' }
     | { command: 'copyToClipboard'; text: string }
     | { command: 'openRecordUrl'; url: string }
@@ -48,6 +50,8 @@ export type QueryPanelHostToWebview =
     /** Cancel stopped a Load More page request: the rows already loaded stay and Load More is offered again. */
     | { command: 'loadMoreCancelled'; message: string }
     | { command: 'clipboardContent'; text: string }
+    /** The Top N row limit the user entered; null switches it off. */
+    | { command: 'topNEntered'; topN: number | null }
     | { command: 'completionResult'; requestId: number; items: CompletionItemDto[] }
     | { command: 'validationResult'; requestId: number; diagnostics: Array<{ start: number; length: number; severity: string; message: string }> }
     | { command: 'daemonReconnected' }
