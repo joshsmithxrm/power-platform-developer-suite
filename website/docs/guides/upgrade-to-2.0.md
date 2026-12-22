@@ -14,15 +14,16 @@ A command line that still has one of these is refused before it connects. The me
 <!-- old-spellings:start -->
 | Command | Old | What to do |
 |---|---|---|
-| `ppds` | `interactive` | The terminal UI was removed. Use PPDS for VS Code, or `ppds query` in a terminal. |
+| `ppds` | `interactive` | The terminal UI was removed, and `ppds` alone now prints the help. Use PPDS for VS Code, or `ppds query` in a terminal. |
 | `ppds forms` | `reorder-fields` | Use `forms reorder-fields-strict` for the order, and `forms add-field`, `forms remove-field` or `forms move-field` to add, remove or move a field. |
 | `ppds plugins register image` | `--solution`, `-s` | Leave it out: an image is in the solution of its step. |
 | `ppds plugins register type` | `--solution`, `-s` | Give `--solution` to `plugins register assembly`: a plug-in type is in the solution of its assembly. |
 | `ppds query` | `explain` | Dataverse runs the SQL itself, so there is no plan to show. Run it with `query sql`. |
 | `ppds query sql` | `--tds` | Leave it out: SQL always runs this way. |
-| `ppds query sql` | `--show-fetchxml`, `--explain` | Leave it out: SQL is not translated to FetchXML any more. |
-| `ppds query sql` | `--confirm`, `--dry-run` | Leave it out: SQL only reads. To change records, use `data update` or `data delete`. |
-| `ppds query sql` | `--no-limit` | Use `--top` with the number of rows you need. |
-| `ppds query sql` | `--page`, `--paging-cookie` | Use `--top` with the number of rows you need, or `query fetch` to read page by page. |
+| `ppds query sql` | `--show-fetchxml`, `--explain` | There is no replacement: SQL is not translated to FetchXML any more. Without the option, the query runs. |
+| `ppds query sql` | `--dry-run` | SQL only reads now. To see what a change would do without making it, use `data update --dry-run`, `data delete --dry-run` or `data load --dry-run`. |
+| `ppds query sql` | `--confirm` | SQL only reads now. To change records, use `data update`, `data delete` or `data load`. The first two ask before they write: preview with `--dry-run`, then give `--reviewed` with the code it prints, or `--force` to skip the question. |
+| `ppds query sql` | `--no-limit` | It only applied to SQL that changes records, and SQL only reads now. `data update` and `data delete` have no limit unless you give `--limit`. |
+| `ppds query sql` | `--page`, `--paging-cookie` | Page in the SQL with `ORDER BY ... OFFSET ... ROWS FETCH NEXT ... ROWS ONLY`, or use `query fetch`, which has both options. |
 | `ppds webresources push` | `--force` | It turned off two different checks. Use `--overwrite-conflicts` to push over changes made on the server since the last pull, and `--allow-other-environment` to push a folder pulled from another environment; give both only if you mean both. |
 <!-- old-spellings:end -->
