@@ -1,8 +1,11 @@
-using System.Security.Cryptography;
 using PPDS.Cli.Infrastructure.Errors;
-using PPDS.Cli.Services.Plugins;
 
 namespace PPDS.Cli.Plugins.Registration;
+
+/// <summary>How a package would be registered for the first time.</summary>
+/// <param name="RegisteredName">The name it would get. It cannot be changed later.</param>
+/// <param name="UnderOtherPublishers">Registered packages with the same ID after another publisher's prefix.</param>
+public sealed record NewPackagePlan(string RegisteredName, IReadOnlyList<string> UnderOtherPublishers);
 
 /// <summary>A package registered for the first time.</summary>
 /// <param name="Id">The new package's ID.</param>
@@ -13,20 +16,20 @@ public sealed record NewPackageRegistration(Guid Id, int? PluginTypeCount, strin
 public sealed partial class PluginRegistrationService
 {
     /// <inheritdoc />
-    public async Task<PluginPackageResolution> ResolveNewPackageAsync(byte[] nupkgContent, string solutionName, CancellationToken cancellationToken = default)
+    public async Task<NewPackagePlan> ResolveNewPackageAsync(byte[] nupkgContent, string solutionName, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(solutionName))
-            throw new PpdsException(ErrorCodes.Validation.RequiredField, "A new package needs a solution. Its publisher decides how the package's name starts.");
-        try
-        {
-            var metadata = PluginPackageMetadataReader.Read(nupkgContent);
-            return await ResolvePackageIdentityAsync(metadata.Id, metadata.Version, Convert.ToHexString(SHA256.HashData(nupkgContent)),
-                solutionName, existingSelector: null, cancellationToken, progress: null, createOnly: true);
-        }
-        catch (OperationCanceledException) { throw; }
-        catch (PpdsException) { throw; }
-        catch (Exception ex) { throw PackageIdentityFailure("Package identity could not be resolved.", ex); }
+        var resolution = await ResolveCreateAsync(nupkgContent, solutionName, cancellationToken);
+        var packages = await ListPackagesAsync(null, new PluginListOptions(IncludeMicrosoft: true), cancellationToken);
+        // A publisher's prefix has no underscore, so 'dev_Contoso_Plugin' is not package 'Plugin'.
+        return new NewPackagePlan(resolution.RegisteredName,
+            [.. packages.Select(package => package.UniqueName).OfType<string>()
+                .Where(name => name.IndexOf('_') is > 0 and var end && EqualsIdentity(name[(end + 1)..], resolution.ArtifactId))]);
     }
+
+    private Task<PluginPackageResolution> ResolveCreateAsync(byte[] nupkgContent, string solutionName, CancellationToken cancellationToken)
+        => string.IsNullOrWhiteSpace(solutionName)
+            ? throw new PpdsException(ErrorCodes.Validation.RequiredField, "A new package needs a solution. Its publisher decides how the package's name starts.")
+            : ResolvePackageAsync(nupkgContent, solutionName, existingSelector: null, createOnly: true, cancellationToken, progress: null);
 
     /// <inheritdoc />
     public async Task<NewPackageRegistration> RegisterNewPackageAsync(byte[] nupkgContent, string solutionName, string registeredName,
@@ -34,7 +37,7 @@ public sealed partial class PluginRegistrationService
     {
         _guard.EnsureCanMutate("plugins.package.register");
 
-        var resolution = await ResolveNewPackageAsync(nupkgContent, solutionName, cancellationToken);
+        var resolution = await ResolveCreateAsync(nupkgContent, solutionName, cancellationToken);
         if (resolution.RegisteredName != registeredName)
             throw new PpdsException(ErrorCodes.Plugin.PackageIdentityChanged,
                 $"The package would now be named '{resolution.RegisteredName}', not '{registeredName}', and that name cannot be changed later. Nothing was uploaded.");
@@ -49,7 +52,12 @@ public sealed partial class PluginRegistrationService
         catch (Exception ex)
         {
             // The package exists now, so this is not a failed registration: trying again would be refused as a duplicate.
-            return new NewPackageRegistration(id, null, ex is PpdsException known ? known.UserMessage : "Its plug-in types could not be read.");
+            return new NewPackageRegistration(id, null, ex switch
+            {
+                PpdsException { ErrorCode: ErrorCodes.Plugin.NotFound } => "Dataverse did not return it. Refresh the list to see whether it is there.",
+                PpdsException known => known.UserMessage,
+                _ => "Its plug-in types could not be read."
+            });
         }
     }
 }

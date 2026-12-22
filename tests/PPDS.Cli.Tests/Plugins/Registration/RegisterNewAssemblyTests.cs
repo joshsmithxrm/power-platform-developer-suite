@@ -241,14 +241,16 @@ public partial class PluginReconciliationWriteTests
         var id = Guid.NewGuid();
         var registration = new Mock<IPluginRegistrationService>(MockBehavior.Strict);
         registration.SetupSequence(s => s.ResolveNewPackageAsync(It.Is<byte[]>(b => b.SequenceEqual(UploadBytes)), "Core", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new PluginPackageResolution { ArtifactId = "C", ArtifactVersion = "1.0.0", ArtifactSha256 = "", RegisteredName = "dev_C" })
+            .ReturnsAsync(new NewPackagePlan("dev_C", ["other_C"]))
             .ThrowsAsync(new PpdsException(ErrorCodes.Operation.Duplicate, "Package 'C' is already registered as 'dev_C'."));
         registration.Setup(s => s.RegisterNewPackageAsync(It.Is<byte[]>(b => b.SequenceEqual(UploadBytes)), "Core", "dev_C", It.IsAny<CancellationToken>()))
             .ReturnsAsync(new NewPackageRegistration(id, 2, null));
         using var fixture = await RpcFixture.CreateAsync(registration.Object);
         var content = Convert.ToBase64String(UploadBytes);
 
-        Assert.Equal("dev_C", (await fixture.Handler.PluginsResolveNewPackageAsync(content, "Core")).RegisteredName);
+        var plan = await fixture.Handler.PluginsResolveNewPackageAsync(content, "Core");
+        Assert.Equal("dev_C", plan.RegisteredName);
+        Assert.Equal(["other_C"], plan.UnderOtherPublishers);
         var registered = await fixture.Handler.PluginsRegisterNewPackageAsync(content, "Core", "dev_C");
         Assert.Equal((id.ToString(), 2, null), (registered.Id, registered.PluginTypeCount, registered.ReadBackProblem));
         var ex = await Assert.ThrowsAsync<RpcException>(() => fixture.Handler.PluginsResolveNewPackageAsync(content, "Core"));

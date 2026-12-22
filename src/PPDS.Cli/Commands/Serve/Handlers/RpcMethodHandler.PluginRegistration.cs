@@ -299,7 +299,7 @@ public partial class RpcMethodHandler
         {
             var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
             var resolved = await PassOnPpdsErrorsAsync(() => registrationService.ResolveNewPackageAsync(bytes, solutionName, ct));
-            return new PluginsResolveNewPackageResponse { RegisteredName = resolved.RegisteredName };
+            return new PluginsResolveNewPackageResponse { RegisteredName = resolved.RegisteredName, UnderOtherPublishers = [.. resolved.UnderOtherPublishers] };
         }, cancellationToken);
     }
 
@@ -1207,6 +1207,10 @@ public class PluginsResolveNewPackageResponse
     /// <summary>The name the package would get. It cannot be changed later.</summary>
     [JsonPropertyName("registeredName")]
     public string RegisteredName { get; set; } = "";
+
+    /// <summary>Registered packages with the same ID after another publisher's prefix.</summary>
+    [JsonPropertyName("underOtherPublishers")]
+    public List<string> UnderOtherPublishers { get; set; } = [];
 }
 
 /// <summary>

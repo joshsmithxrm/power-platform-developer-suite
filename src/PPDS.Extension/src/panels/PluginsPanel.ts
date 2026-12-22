@@ -523,7 +523,8 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             refuse(moved);
             return;
         }
-        if (!await this.confirmWrite(plan.question, plan.confirmLabel, target)) {
+        const question = plan.remark ? `${plan.question}\n\n${plan.remark}` : plan.question;
+        if (!await this.confirmWrite(question, plan.confirmLabel, target)) {
             refuse();
             return;
         }

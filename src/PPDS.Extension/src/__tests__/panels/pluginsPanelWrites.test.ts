@@ -58,7 +58,7 @@ function open(answer: 'confirm' | 'dismiss' = 'confirm') {
         pluginsMessages: vi.fn().mockResolvedValue({ messages: ['Create', 'Update'] }),
         metadataEntities: vi.fn().mockResolvedValue({ entities: [{ logicalName: 'account', displayName: 'Account' }, { logicalName: 'new_x', displayName: '' }] }),
         pluginsEntityAttributes: vi.fn().mockResolvedValue({ attributes: [{ logicalName: 'name', displayName: 'Account Name' }, { logicalName: 'fax', displayName: 'fax' }] }),
-        pluginsResolveNewPackage: vi.fn().mockResolvedValue({ registeredName: 'dev_C' }),
+        pluginsResolveNewPackage: vi.fn().mockResolvedValue({ registeredName: 'dev_C', underOtherPublishers: [] }),
         solutionsList: vi.fn().mockResolvedValue({ solutions: [{ uniqueName: 'Core', friendlyName: 'Contoso Core' }] }),
         pluginsGet: vi.fn(async (type: string): Promise<object> => ({ [type]: { id: ID, name: `Contoso ${type}` } })),
         ...Object.fromEntries(WRITES.map(name => [name, vi.fn().mockResolvedValue({ id: NEW_ID, unclassifiedTypeNames: [], pluginTypeCount: 1 })])) as Record<typeof WRITES[number], ReturnType<typeof vi.fn>>,
@@ -211,6 +211,15 @@ describe('the Plugins panel\'s writes', () => {
         expect(ask).not.toHaveBeenCalled();
         expect(sent()).toEqual([]);
         expect(posted()).toEqual([{ command: 'formResult', requestId: 7, ok: false, message: 'Package \'C\' is already registered as \'dev_C\'.' }]);
+    });
+
+    it('says in the question when the package is registered under another publisher', async () => {
+        const { save, sent, ask, daemon } = open();
+        daemon.pluginsResolveNewPackage.mockResolvedValue({ registeredName: 'dev_C', underOtherPublishers: ['other_C'] });
+        await save(NEW_PACKAGE);
+        expect(ask.mock.calls[0]?.[0]).toBe('Register "C.nupkg" in solution "Core" under the permanent name "dev_C"?\n\n'
+            + `"other_C" is already registered. This adds another package next to it.\n\nEnvironment: Dev (${TO[0]}), profile "dev"`);
+        expect(sent()).toHaveLength(1);
     });
 
     it.each([

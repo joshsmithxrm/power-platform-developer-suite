@@ -126,8 +126,8 @@ interface PluginsToggleStepResponse { id: string; enabled: boolean }
 interface PluginsRegisterResponse { id: string }
 /** `unclassifiedTypeNames`: classes left out because their base class is in an assembly that is not in the file. */
 interface PluginsRegisterNewAssemblyResponse extends PluginsRegisterResponse { unclassifiedTypeNames: string[] }
-/** The name a new package would get. It cannot be changed later. */
-interface PluginsResolveNewPackageResponse { registeredName: string }
+/** The name a new package would get, which cannot be changed later. `underOtherPublishers`: the same package, already registered under another prefix. */
+interface PluginsResolveNewPackageResponse { registeredName: string; underOtherPublishers: string[] }
 /** `readBackProblem`: why the package could not be read back, and so not counted. It was created all the same. */
 interface PluginsRegisterNewPackageResponse extends PluginsRegisterResponse { pluginTypeCount?: number | null; readBackProblem?: string | null }
 interface PluginsUpdateResponse { success: boolean }

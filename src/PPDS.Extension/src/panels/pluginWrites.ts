@@ -18,6 +18,8 @@ import { serviceEndpointRegisterParams, serviceEndpointUpdateParams } from './we
 export interface WritePlan {
     /** What the confirmation asks; the panel adds the environment and profile. */
     question: string;
+    /** Something to know before confirming, shown under the question. */
+    remark?: string;
     confirmLabel: string;
     progress: string;
     /** Sends the write to `target` and returns the tree node to show afterwards, with anything the person has to know. */
@@ -128,9 +130,11 @@ export async function planWrite(write: PluginWrite, daemon: DaemonClient, target
         case 'registerPackage': {
             const { fileName, content, solutionName } = write;
             // Asked for first, because the person has to see the name before they confirm it.
-            const { registeredName } = await daemon.pluginsResolveNewPackage(content, solutionName, target.environmentUrl, target.profileName);
+            const { registeredName, underOtherPublishers: others } = await daemon.pluginsResolveNewPackage(content, solutionName, target.environmentUrl, target.profileName);
+            const names = others.map(name => `"${name}"`).join(', ');
             return {
                 question: `Register "${fileName}" in solution "${solutionName}" under the permanent name "${registeredName}"?`,
+                remark: others.length === 0 ? undefined : `${names} ${others.length === 1 ? 'is' : 'are'} already registered. This adds another package next to ${others.length === 1 ? 'it' : 'them'}.`,
                 confirmLabel: 'Register',
                 progress: `Registering package ${registeredName}...`,
                 send: async ({ environmentUrl, profileName }): Promise<string | { nodeId: string; notice: string }> => {

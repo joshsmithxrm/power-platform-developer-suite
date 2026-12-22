@@ -12,9 +12,13 @@ namespace PPDS.Cli.Plugins.Registration;
 public sealed partial class PluginRegistrationService
 {
     /// <inheritdoc />
-    public async Task<PluginPackageResolution> ResolvePackageAsync(byte[] nupkgContent,
+    public Task<PluginPackageResolution> ResolvePackageAsync(byte[] nupkgContent,
         string? solutionName = null, string? existingSelector = null,
         CancellationToken cancellationToken = default, IProgressReporter? progress = null)
+        => ResolvePackageAsync(nupkgContent, solutionName, existingSelector, createOnly: false, cancellationToken, progress);
+
+    private async Task<PluginPackageResolution> ResolvePackageAsync(byte[] nupkgContent, string? solutionName, string? existingSelector,
+        bool createOnly, CancellationToken cancellationToken, IProgressReporter? progress)
     {
         try
         {
@@ -22,7 +26,7 @@ public sealed partial class PluginRegistrationService
             var metadata = PluginPackageMetadataReader.Read(nupkgContent);
             return await ResolvePackageIdentityAsync(metadata.Id, metadata.Version,
                 Convert.ToHexString(SHA256.HashData(nupkgContent)), solutionName, existingSelector,
-                cancellationToken, progress);
+                cancellationToken, progress, createOnly: createOnly);
         }
         catch (OperationCanceledException) { throw; }
         catch (PpdsException) { throw; }

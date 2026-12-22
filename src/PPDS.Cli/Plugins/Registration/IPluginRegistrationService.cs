@@ -381,12 +381,12 @@ public interface IPluginRegistrationService
     /// <summary>
     /// Works out, without writing, how a package would be registered for the first time in a solution. Its name starts
     /// with the publisher's prefix and cannot be changed later. A package that is already registered is refused with
-    /// <c>Operation.Duplicate</c>.
+    /// <c>Operation.Duplicate</c>. The same package under another publisher is not refused, but named.
     /// </summary>
     /// <param name="nupkgContent">The raw .nupkg file content.</param>
     /// <param name="solutionName">The unique name of the unmanaged solution the package goes into.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    Task<PluginPackageResolution> ResolveNewPackageAsync(byte[] nupkgContent, string solutionName, CancellationToken cancellationToken = default);
+    Task<NewPackagePlan> ResolveNewPackageAsync(byte[] nupkgContent, string solutionName, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Registers a plugin package for the first time. It never changes an existing package: one that is already
