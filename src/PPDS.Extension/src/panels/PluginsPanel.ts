@@ -526,7 +526,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
         <vscode-button id="view-mode-entity" class="view-mode-btn" appearance="secondary" title="View by entity">Entity</vscode-button>
     </div>
     <label class="toolbar-checkbox" title="Hide disabled steps">
-        <input type="checkbox" id="hide-hidden-check" /> <span>Hide Disabled</span>
+        <input type="checkbox" id="hide-disabled-check" /> <span>Hide Disabled</span>
     </label>
     <label class="toolbar-checkbox" title="Hide Microsoft-managed assemblies">
         <input type="checkbox" id="hide-microsoft-check" /> <span>Hide Microsoft</span>
@@ -542,7 +542,6 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
     <div id="tree-container" class="tree-pane">
         <div class="empty-state" id="empty-state">Loading plugin registrations...</div>
     </div>
-    <div id="resize-handle" class="resize-handle"></div>
     <div id="detail-panel" class="detail-pane"></div>
 </div>
 

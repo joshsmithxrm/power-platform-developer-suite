@@ -68,7 +68,7 @@ export async function planWrite(write: PluginWrite, daemon: DaemonClient, target
                 question: `Register a new step for ${step.message}${table}?`,
                 confirmLabel: 'Register',
                 progress: 'Registering step...',
-                send: async ({ environmentUrl, profileName }) =>
+                send: async ({ environmentUrl, profileName }): Promise<string> =>
                     (await daemon.pluginsRegisterStep(registerStepParams(handler, step), environmentUrl, profileName)).id,
             };
         }
@@ -78,7 +78,7 @@ export async function planWrite(write: PluginWrite, daemon: DaemonClient, target
                 question: `Update step "${write.currentName}"?`,
                 confirmLabel: 'Update',
                 progress: 'Updating step...',
-                send: async ({ environmentUrl, profileName }) => {
+                send: async ({ environmentUrl, profileName }): Promise<string> => {
                     await daemon.pluginsUpdateStep(id, updateStepParams(changes), environmentUrl, profileName);
                     return id;
                 },
@@ -90,7 +90,7 @@ export async function planWrite(write: PluginWrite, daemon: DaemonClient, target
                 question: `Register a new image "${image.name}"?`,
                 confirmLabel: 'Register',
                 progress: 'Registering image...',
-                send: async ({ environmentUrl, profileName }) =>
+                send: async ({ environmentUrl, profileName }): Promise<string> =>
                     (await daemon.pluginsRegisterImage(registerImageParams(stepId, image), environmentUrl, profileName)).id,
             };
         }
@@ -100,7 +100,7 @@ export async function planWrite(write: PluginWrite, daemon: DaemonClient, target
                 question: `Update image "${write.currentName}"?`,
                 confirmLabel: 'Update',
                 progress: 'Updating image...',
-                send: async ({ environmentUrl, profileName }) => {
+                send: async ({ environmentUrl, profileName }): Promise<string> => {
                     await daemon.pluginsUpdateImage(id, updateImageParams(changes), environmentUrl, profileName);
                     return id;
                 },
@@ -113,7 +113,7 @@ export async function planWrite(write: PluginWrite, daemon: DaemonClient, target
                 question: `Upload "${write.fileName}" as the new content of assembly "${name}"?`,
                 confirmLabel: 'Upload',
                 progress: `Updating assembly ${name}...`,
-                send: async ({ environmentUrl, profileName }) =>
+                send: async ({ environmentUrl, profileName }): Promise<string> =>
                     (await daemon.pluginsRegisterAssembly({ id }, content, undefined, environmentUrl, profileName)).id,
             };
         }
@@ -124,7 +124,7 @@ export async function planWrite(write: PluginWrite, daemon: DaemonClient, target
                 question: `Upload "${write.fileName}" as the new content of package "${name}"?`,
                 confirmLabel: 'Upload',
                 progress: `Updating package ${name}...`,
-                send: async ({ environmentUrl, profileName }) =>
+                send: async ({ environmentUrl, profileName }): Promise<string> =>
                     (await daemon.pluginsRegisterPackage({ id }, content, undefined, environmentUrl, profileName)).id,
             };
         }
@@ -135,7 +135,7 @@ export async function planWrite(write: PluginWrite, daemon: DaemonClient, target
                 question: `Register a new ${label} "${write.endpoint.name}"?`,
                 confirmLabel: 'Register',
                 progress: `Registering ${label}...`,
-                send: async ({ environmentUrl, profileName }) =>
+                send: async ({ environmentUrl, profileName }): Promise<string> =>
                     serviceEndpointNodeId((await daemon.serviceEndpointsRegister(params, environmentUrl, profileName)).id),
             };
         }
@@ -147,7 +147,7 @@ export async function planWrite(write: PluginWrite, daemon: DaemonClient, target
                 question: `Update ${label} "${write.currentName}"?`,
                 confirmLabel: 'Update',
                 progress: `Updating ${label}...`,
-                send: async ({ environmentUrl, profileName }) => {
+                send: async ({ environmentUrl, profileName }): Promise<string> => {
                     await daemon.serviceEndpointsUpdate(id, params, environmentUrl, profileName);
                     return serviceEndpointNodeId(id);
                 },
