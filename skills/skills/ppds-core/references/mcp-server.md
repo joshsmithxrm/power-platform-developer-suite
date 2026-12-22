@@ -35,7 +35,7 @@ call time:
 
 | Flag | Effect |
 |------|--------|
-| `--read-only` | Every DML operation (INSERT / UPDATE / DELETE) is rejected for the whole session. SELECT and metadata reads still work. |
+| `--read-only` | Every tool that writes is rejected for the whole session. Reads still work. `ppds_query_sql` runs only a SELECT either way. |
 | `--allowed-env <url>` | Allowlist for the `ppds_env_select` tool; repeat the flag for multiple environments. **If no `--allowed-env` is given, environment switching is disabled entirely** — the session stays locked to the startup environment. |
 | `--profile <name>` | Lock the session to a named auth profile (default: active profile at first tool call). |
 | `--environment <url>` | Lock the session to an environment URL (default: the profile's selected environment). |

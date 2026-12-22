@@ -330,6 +330,18 @@ public sealed class ReviewedChangeCommandTests : IDisposable
         DeleteCommand.Create().Parse(["--entity", "account", "--file", _file, .. args]).Errors.Should().NotBeEmpty();
     }
 
+    [Theory]
+    [InlineData("update")]
+    [InlineData("delete")]
+    public async Task AChangeThatNobodyCanConfirm_ExitsWithConfirmationRequired(string verb)
+    {
+        var (exit, stdout, _) = await RunAsync(verb, null, "-f", "json");
+
+        exit.Should().Be(ExitCodes.ConfirmationRequired);
+        stdout.Should().Contain("--force");
+        _written.Should().BeEmpty();
+    }
+
     private void WriteFile(string value, params string[] labels) =>
         File.WriteAllLines(_file, ["accountid,description", .. labels.Select(l => $"{_fake.IdOf(l)},{value}")]);
 

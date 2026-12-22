@@ -411,7 +411,8 @@ public sealed class CsvDataLoader
                 : 0, // Position unknown: LoadError treats 0 as "no row"
             ErrorCode = bulkError.IsUnconfirmed ? LoadErrorCodes.UnconfirmedWrite : LoadErrorCodes.DataverseError,
             IsUnconfirmed = bulkError.IsUnconfirmed,
-            Message = bulkError.Message
+            Message = bulkError.Message,
+            RefusedBatch = bulkError.RefusedBatch
         }).ToList();
 
         stopwatch.Stop();

@@ -12,6 +12,7 @@ using PPDS.Auth.Discovery;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Plugins.Models;
 using PPDS.Cli.Plugins.Registration;
 using PPDS.Cli.Services.Environment;
@@ -70,17 +71,9 @@ public partial class RpcMethodHandler
         string? profileName = null,
         CancellationToken cancellationToken = default)
     {
-        Guid? parsedSolutionId = null;
-        if (!string.IsNullOrWhiteSpace(solutionId))
-        {
-            if (!Guid.TryParse(solutionId, out var sid))
-            {
-                throw new RpcException(
-                    ErrorCodes.Validation.InvalidValue,
-                    "The 'solutionId' parameter must be a valid GUID");
-            }
-            parsedSolutionId = sid;
-        }
+        Guid? parsedSolutionId = string.IsNullOrWhiteSpace(solutionId)
+            ? null
+            : ReadRecordId(solutionId, nameof(solutionId), ErrorCodes.Validation.InvalidValue);
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
@@ -108,12 +101,7 @@ public partial class RpcMethodHandler
         string? profileName = null,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(id) || !Guid.TryParse(id, out var resourceId))
-        {
-            throw new RpcException(
-                ErrorCodes.Validation.RequiredField,
-                "The 'id' parameter must be a valid GUID");
-        }
+        var resourceId = ReadRecordId(id, nameof(id));
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
@@ -166,12 +154,7 @@ public partial class RpcMethodHandler
         string? profileName = null,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(id) || !Guid.TryParse(id, out var resourceId))
-        {
-            throw new RpcException(
-                ErrorCodes.Validation.RequiredField,
-                "The 'id' parameter must be a valid GUID");
-        }
+        var resourceId = ReadRecordId(id, nameof(id));
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
@@ -206,12 +189,7 @@ public partial class RpcMethodHandler
         string? profileName = null,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(id) || !Guid.TryParse(id, out var resourceId))
-        {
-            throw new RpcException(
-                ErrorCodes.Validation.RequiredField,
-                "The 'id' parameter must be a valid GUID");
-        }
+        var resourceId = ReadRecordId(id, nameof(id));
 
         if (content == null)
         {
@@ -261,11 +239,11 @@ public partial class RpcMethodHandler
         var parsedIds = new List<Guid>(ids.Length);
         foreach (var rawId in ids)
         {
-            if (!Guid.TryParse(rawId, out var parsed))
+            if (!RecordIdText.TryParse(rawId, out var parsed))
             {
                 throw new RpcException(
                     ErrorCodes.Validation.InvalidValue,
-                    $"The value '{rawId}' is not a valid GUID");
+                    $"The value '{rawId}' is not a valid GUID: {RecordIdText.Rule}");
             }
             parsedIds.Add(parsed);
         }

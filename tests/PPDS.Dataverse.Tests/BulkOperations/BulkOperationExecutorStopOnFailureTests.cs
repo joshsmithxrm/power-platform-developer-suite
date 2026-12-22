@@ -45,7 +45,7 @@ public class BulkOperationExecutorStopOnFailureTests
 
         var result = await RunAsync(fake, operation, 8, parallel);
 
-        fake.Requests.Should().HaveCount(2);
+        fake.Writes.Should().HaveCount(2);
         result.Errors.Select(e => e.Index).Should().Equal(operation is Operation.Delete or Operation.ElasticDelete ? [3] : [2, 3]);
         result.NotAttemptedCount.Should().Be(4);
         (result.SuccessCount + result.FailureCount + result.NotAttemptedCount).Should().Be(8);
@@ -73,7 +73,7 @@ public class BulkOperationExecutorStopOnFailureTests
 
         var result = await RunAsync(fake, operation, 10, parallel: true, failed);
 
-        fake.Requests.Should().HaveCount(2);
+        fake.Writes.Should().HaveCount(2);
         var stoppedInsideTheBatch = operation == Operation.Delete ? 1 : 0;
         result.SuccessCount.Should().Be(operation == Operation.ElasticDelete ? 3 : 2);
         result.FailureCount.Should().Be(operation is Operation.Delete or Operation.ElasticDelete ? 1 : 2);
@@ -95,7 +95,7 @@ public class BulkOperationExecutorStopOnFailureTests
 
         var result = await RunAsync(fake, operation, 20, sizer: sizer);
 
-        fake.Requests.Should().ContainSingle();
+        fake.Writes.Should().ContainSingle();
         result.NotAttemptedCount.Should().BeGreaterThanOrEqualTo(18);
         sizer.CurrentBatchSize.Should().BeLessThanOrEqualTo(10);
     }
@@ -117,7 +117,7 @@ public class BulkOperationExecutorStopOnFailureTests
 
         var result = await RunAsync(fake, Operation.Create, 6, parallel: true, failed);
 
-        fake.Requests.Should().ContainSingle();
+        fake.Writes.Should().ContainSingle();
         (result.FailureCount, result.NotAttemptedCount).Should().Be((2, 4));
     }
 
@@ -148,7 +148,7 @@ public class BulkOperationExecutorStopOnFailureTests
 
         var result = await RunAsync(fake, Operation.Create, 4, parallel: true, failed);
 
-        fake.Requests.Should().HaveCount(sentAgain ? 3 : 2);
+        fake.Writes.Should().HaveCount(sentAgain ? 3 : 2);
         (result.SuccessCount, result.FailureCount, result.NotAttemptedCount).Should().Be(sentAgain ? (2, 2, 0) : (0, 2, 2));
     }
 
@@ -173,7 +173,7 @@ public class BulkOperationExecutorStopOnFailureTests
 
         var result = await RunAsync(fake, operation, 6, continueOnError: continueOnError);
 
-        fake.Requests.Should().HaveCount(continueOnError ? 3 : 2, "nothing is sent twice, and without continue on error nothing follows");
+        fake.Writes.Should().HaveCount(continueOnError ? 3 : 2, "nothing is sent twice, and without continue on error nothing follows");
         result.SuccessCount.Should().Be(continueOnError ? 4 : 2);
         result.FailureCount.Should().Be(2);
         result.NotAttemptedCount.Should().Be(continueOnError ? 0 : 2);
@@ -211,7 +211,7 @@ public class BulkOperationExecutorStopOnFailureTests
 
         var result = await RunAsync(fake, Operation.Delete, 2, continueOnError: continueOnError);
 
-        fake.Requests.Should().ContainSingle();
+        fake.Writes.Should().ContainSingle();
         fake.DeletedIds.Should().Equal(IdFor(0));
         (result.SuccessCount, result.FailureCount, result.NotAttemptedCount).Should().Be((0, 2, 0));
         result.Errors.Should().OnlyContain(e => e.IsUnconfirmed && e.Message.Contains(message));
@@ -225,7 +225,7 @@ public class BulkOperationExecutorStopOnFailureTests
 
         var result = await RunAsync(fake, Operation.Delete, 2);
 
-        fake.Requests.Should().HaveCount(2);
+        fake.Writes.Should().HaveCount(2);
         result.SuccessCount.Should().Be(2);
     }
 

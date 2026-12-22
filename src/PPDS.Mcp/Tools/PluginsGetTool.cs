@@ -5,6 +5,7 @@ using ModelContextProtocol.Server;
 using PPDS.Dataverse.Query;
 using PPDS.Mcp.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Plugins.Registration;
 
 namespace PPDS.Mcp.Tools;
@@ -44,6 +45,8 @@ public sealed class PluginsGetTool : McpToolBase
             if (!validTypes.Contains(typeLower))
                 throw new ArgumentException($"Invalid type '{type}'. Must be one of: {string.Join(", ", validTypes)}");
 
+            RefuseDamagedRecordId(nameOrId, nameof(nameOrId));
+
             await using var serviceProvider = await CreateScopeAsync(cancellationToken, (nameof(nameOrId), nameOrId)).ConfigureAwait(false);
             var queryExecutor = serviceProvider.GetRequiredService<IQueryExecutor>();
 
@@ -74,7 +77,7 @@ public sealed class PluginsGetTool : McpToolBase
         IQueryExecutor queryExecutor,
         CancellationToken cancellationToken)
     {
-        var isGuid = Guid.TryParse(nameOrId, out var id);
+        var isGuid = RecordIdText.TryParse(nameOrId, out var id);
         var condition = isGuid
             ? $@"<condition attribute=""pluginassemblyid"" operator=""eq"" value=""{id}"" />"
             : $@"<condition attribute=""name"" operator=""eq"" value=""{QueryValueExtensions.EscapeXml(nameOrId)}"" />";
@@ -130,7 +133,7 @@ public sealed class PluginsGetTool : McpToolBase
         IQueryExecutor queryExecutor,
         CancellationToken cancellationToken)
     {
-        var isGuid = Guid.TryParse(nameOrId, out var id);
+        var isGuid = RecordIdText.TryParse(nameOrId, out var id);
         var condition = isGuid
             ? $@"<condition attribute=""pluginpackageid"" operator=""eq"" value=""{id}"" />"
             : $@"<filter type=""or"">
@@ -198,7 +201,7 @@ public sealed class PluginsGetTool : McpToolBase
         IQueryExecutor queryExecutor,
         CancellationToken cancellationToken)
     {
-        var isGuid = Guid.TryParse(nameOrId, out var id);
+        var isGuid = RecordIdText.TryParse(nameOrId, out var id);
         var condition = isGuid
             ? $@"<condition attribute=""plugintypeid"" operator=""eq"" value=""{id}"" />"
             : $@"<condition attribute=""typename"" operator=""eq"" value=""{QueryValueExtensions.EscapeXml(nameOrId)}"" />";
@@ -255,7 +258,7 @@ public sealed class PluginsGetTool : McpToolBase
         IQueryExecutor queryExecutor,
         CancellationToken cancellationToken)
     {
-        var isGuid = Guid.TryParse(nameOrId, out var id);
+        var isGuid = RecordIdText.TryParse(nameOrId, out var id);
         var condition = isGuid
             ? $@"<condition attribute=""sdkmessageprocessingstepid"" operator=""eq"" value=""{id}"" />"
             : $@"<condition attribute=""name"" operator=""eq"" value=""{QueryValueExtensions.EscapeXml(nameOrId)}"" />";
@@ -336,7 +339,7 @@ public sealed class PluginsGetTool : McpToolBase
         IQueryExecutor queryExecutor,
         CancellationToken cancellationToken)
     {
-        var isGuid = Guid.TryParse(nameOrId, out var id);
+        var isGuid = RecordIdText.TryParse(nameOrId, out var id);
         var condition = isGuid
             ? $@"<condition attribute=""sdkmessageprocessingstepimageid"" operator=""eq"" value=""{id}"" />"
             : $@"<condition attribute=""name"" operator=""eq"" value=""{QueryValueExtensions.EscapeXml(nameOrId)}"" />";
