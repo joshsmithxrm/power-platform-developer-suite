@@ -98,11 +98,36 @@ public class CmtDataWriterTests
     }
 
     [Theory]
+    [InlineData("parties")]
+    [InlineData("image")]
+    [InlineData("alias")]
+    public async Task WriteAsync_EmptyColumnOfAnUnsupportedType_IsLeftOut(string kind)
+    {
+        // Dataverse returns a party column that nobody filled as an empty collection, not as no value.
+        object value = kind switch
+        {
+            "parties" => new EntityCollection(),
+            "image" => Array.Empty<byte>(),
+            _ => new AliasedValue("test", "testfield", new EntityCollection())
+        };
+        using var stream = new MemoryStream();
+        using var json = new MemoryStream();
+
+        await new CmtDataWriter().WriteAsync(OneValue(value, "partylist"), stream);
+        await new JsonDataWriter().WriteAsync(OneValue(value, "partylist"), json);
+
+        stream.Position = 0;
+        var result = await new CmtDataReader(new CmtSchemaReader()).ReadAsync(stream);
+        result.EntityData["test"].Single().Contains("testfield").Should().BeFalse();
+        System.Text.Encoding.UTF8.GetString(json.ToArray()).Should().NotContain("\"testfield\":").And.NotContain("Microsoft.Xrm");
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task WriteAsync_ValueWithoutAFormat_FailsAndLeavesTheExistingFile(bool image)
     {
-        object value = image ? new byte[] { 1, 2 } : new EntityCollection();
+        object value = image ? new byte[] { 1, 2 } : new EntityCollection(new List<Entity> { new Entity("activityparty") });
         var path = Path.GetTempFileName();
         try
         {

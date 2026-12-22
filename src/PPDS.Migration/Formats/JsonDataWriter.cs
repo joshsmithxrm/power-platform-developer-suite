@@ -275,6 +275,7 @@ namespace PPDS.Migration.Formats
 
         private static void WriteField(Utf8JsonWriter writer, string name, object? value)
         {
+            value = ArchiveValueCheck.ToWrite(value);
             if (value == null)
             {
                 return;

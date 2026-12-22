@@ -183,8 +183,9 @@ namespace PPDS.Migration.Formats
         }
 
         /// <summary>
-        /// Writes the values of a choices (multi-select) column as the Configuration Migration Tool does: in brackets,
-        /// with a -1 before the first and after the last, for example <c>[-1,100000000,100000001,-1]</c>. No choice at
+        /// Writes the values of a choices (multi-select) column: in brackets,
+        /// with a -1 before the first and after the last, for example <c>[-1,100000000,100000001,-1]</c>. This is how others
+        /// describe the files of the Configuration Migration Tool. Microsoft's documentation does not cover it. No choice at
         /// all is <c>[-1,-1]</c>, which clears the column on import. A column that is left out is not changed.
         /// </summary>
         public static string FormatChoices(OptionSetValueCollection choices)
@@ -232,7 +233,9 @@ namespace PPDS.Migration.Formats
             "virtual" =>
                 "a list of choices in the archive format, for example [-1,100000000,100000001,-1]. PPDS 1.x did not export the values of choices and image columns. If it wrote this archive, generate the schema and export the data again, or delete the values of this column.",
             "partylist" =>
-                "something an import can write: activity parties, such as the recipients of an email, are not supported. Delete the values of this column.",
+                "something an import can write: activity parties, such as the recipients of an email, are not supported. Generate the schema and export the data again, which leaves the column out, or delete the values of this column.",
+            "managedproperty" or "calendarrules" =>
+                "something an import can write: PPDS 1.x did not export the values of this kind of column. Generate the schema and export the data again, which leaves the column out, or delete the values of this column.",
             "decimal" or "money" =>
                 "a decimal number in the archive format: an optional sign, digits, and at most one '.' as the decimal point followed by digits, for example -1234.5, with no spaces, group separators or exponent. The value must fit a decimal without rounding.",
             "float" or "double" =>

@@ -88,7 +88,8 @@ public class CmtDataReaderValueFormatTests
             ("optionsetvaluecollection", "[-1,x,-1]"), ("optionsetvaluecollection", "[-1,2147483648,-1]"),
             ("optionsetvaluecollection", "[-1,,-1]"), ("optionsetvaluecollection", "1,2"),
             ("virtual", "Microsoft.Xrm.Sdk.OptionSetValueCollection"), ("virtual", "System.Byte[]"),
-            ("partylist", "Microsoft.Xrm.Sdk.EntityCollection"),
+            ("partylist", "Microsoft.Xrm.Sdk.EntityCollection"), ("managedproperty", "Microsoft.Xrm.Sdk.BooleanManagedProperty"),
+            ("calendarrules", "Microsoft.Xrm.Sdk.EntityCollection"),
             // Decimal and money: no group separators, exponent, currency, parentheses, trailing sign or bare point.
             ("decimal", "1,5"), ("decimal", "1,234.5"), ("decimal", "1.234,5"), ("decimal", "1e3"), ("decimal", "(5)"),
             ("decimal", "5-"), ("decimal", ".5"), ("decimal", "5."), ("decimal", " 1.5"), ("decimal", "¤1.5"),

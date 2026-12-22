@@ -229,11 +229,7 @@ namespace PPDS.Migration.Formats
 
         private async Task WriteFieldAsync(XmlWriter writer, string name, object? value)
         {
-            if (value is AliasedValue aliased)
-            {
-                value = aliased.Value;
-            }
-
+            value = ArchiveValueCheck.ToWrite(value);
             if (value == null)
             {
                 return;

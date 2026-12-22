@@ -304,7 +304,8 @@ namespace PPDS.Migration.Schema
 
         private static string GetFieldType(AttributeMetadata attr)
         {
-            // Dataverse reports a choices column as virtual. The Configuration Migration Tool uses this name.
+            // Dataverse reports a choices column as virtual. The type has the name others give for
+            // the files of the Configuration Migration Tool.
             if (attr is MultiSelectPicklistAttributeMetadata)
                 return "optionsetvaluecollection";
 

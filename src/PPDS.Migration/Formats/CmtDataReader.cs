@@ -373,7 +373,7 @@ namespace PPDS.Migration.Formats
                 object? parsedValue;
                 try
                 {
-                    // The Configuration Migration Tool writes activity parties as elements and leaves the value empty.
+                    // Activity parties can come as nested elements with an empty value. They must not be dropped.
                     if (fieldElement.HasElements)
                         throw new FormatException();
                     parsedValue = ParseFieldValue(fieldValue, columnType, fieldElement);
@@ -424,6 +424,8 @@ namespace PPDS.Migration.Formats
                 "optionset" or "optionsetvalue" or "picklist" => new OptionSetValue(CmtValueFormat.ParseInt32(value!)),
                 "state" or "status" => new OptionSetValue(CmtValueFormat.ParseInt32(value!)),
                 "file" => ParseFileColumnValue(value, element),
+                // What PPDS 1.x wrote for a value it had no format for.
+                "managedproperty" or "calendarrules" when value!.StartsWith("Microsoft.Xrm.Sdk.", StringComparison.Ordinal) => throw new FormatException(),
                 _ => value // Return as string for unknown types
             };
         }

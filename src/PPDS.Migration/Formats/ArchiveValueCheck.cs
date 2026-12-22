@@ -35,17 +35,27 @@ namespace PPDS.Migration.Formats
             throw new NotSupportedException(
                 "No file was written, because an export cannot hold the values of: " +
                 string.Join(", ", columns.Select(c => $"{c.Key} ({c.Value})")) +
-                ". Remove these columns from the schema, then export again.");
+                ". Generate the schema again, which leaves them out, or remove them from the schema. Then export again.");
         }
 
-        private static string? Describe(object? value) => value switch
+        /// <summary>
+        /// The value an export writes: what an alias holds, and null for a column without a value. Dataverse returns a
+        /// party column without parties as an empty collection.
+        /// </summary>
+        public static object? ToWrite(object? value) => value switch
+        {
+            AliasedValue aliased => ToWrite(aliased.Value),
+            EntityCollection { Entities.Count: 0 } or byte[] { Length: 0 } => null,
+            _ => value
+        };
+
+        private static string? Describe(object? value) => ToWrite(value) switch
         {
             null or string or bool or int or long or decimal or double or float or Guid or DateTime => null,
             EntityReference or OptionSetValue or OptionSetValueCollection or Money or FileColumnValue => null,
-            AliasedValue aliased => Describe(aliased.Value),
             byte[] => "image",
             EntityCollection => "activity parties or other records",
-            _ => value.GetType().Name
+            var other => other.GetType().Name
         };
     }
 }
