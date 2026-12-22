@@ -4,6 +4,8 @@ using System.Net;
 using System.Net.Http;
 using System.ServiceModel;
 using System.ServiceModel.Security;
+using Azure.Identity;
+using Microsoft.Identity.Client;
 using Microsoft.Xrm.Sdk;
 
 namespace PPDS.Dataverse.Resilience;
@@ -49,7 +51,12 @@ public static class AuthenticationErrorDetector
     ];
 
     // SystemUserDisabled: signing in again does not help.
+    // Not here: 0x80040225 (user disabled), 0x8004D24B and 0x8004D24D (no licence). They name a user by ID, who can be the
+    // owner a request runs as or the one it assigns a record to, so they stay errors of the records (#2395).
     private const int SignedInUserDisabled = unchecked((int)0x8004A112);
+
+    // PPDS.Auth throws it from the token provider it gives to the Dataverse client. This package does not reference PPDS.Auth.
+    private const string ProfileSignInException = "PPDS.Auth.Credentials.AuthenticationException";
 
     /// <summary>
     /// Checks if an exception indicates an authentication or authorization failure.
@@ -86,8 +93,35 @@ public static class AuthenticationErrorDetector
         // The token wasn't sent or was rejected, for example because it expired and the refresh failed.
         MessageSecurityException => true,
         FaultException<OrganizationServiceFault> fault => SignInErrorCodes.Contains(fault.Detail.ErrorCode),
-        _ => HasStatus(exception, HttpStatusCode.Unauthorized, "401", "unauthorized")
+        _ => TokenFailure(exception) is { } token
+            // The sign-in service did not answer or is busy: a failure of the connection, not of the sign-in.
+            ? (token as MsalException ?? token.InnerException as MsalException) is not { IsRetryable: true }
+            : HasStatus(exception, HttpStatusCode.Unauthorized, "401", "unauthorized")
     };
+
+    /// <summary>
+    /// Checks if an exception says that no access token could be obtained, for example because the client secret expired or
+    /// the saved sign-in was revoked. The request that needed the token was then not sent.
+    /// </summary>
+    /// <param name="exception">The exception to check, which can contain the failure.</param>
+    /// <returns>True if the token could not be obtained.</returns>
+    public static bool IsTokenFailure(Exception exception) => TokenFailure(exception) != null;
+
+    private static Exception? TokenFailure(Exception exception)
+    {
+        for (Exception? cause = exception; cause is not (null or FaultException); cause = cause.InnerException)
+        {
+            if (cause is MsalException or AuthenticationFailedException)
+                return cause;
+            for (var type = cause.GetType(); type != null; type = type.BaseType)
+            {
+                if (type.FullName == ProfileSignInException)
+                    return cause;
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>Whether the exception, or the one directly inside it, is an HTTP failure with this status.</summary>
     private static bool HasStatus(Exception exception, HttpStatusCode status, string number, string name)
@@ -110,6 +144,14 @@ public static class AuthenticationErrorDetector
     /// <returns>A user-friendly error message.</returns>
     public static string GetUserMessage(Exception exception)
     {
+        if (exception is not DataverseAuthenticationException && TokenFailure(exception) is { } token)
+        {
+            // PPDS.Auth writes its messages for the user. Those of the token libraries hold trace IDs.
+            return token is MsalException or AuthenticationFailedException
+                ? "The sign-in could not be renewed. Check that its secret, certificate or user is still valid, then sign in again."
+                : token.Message;
+        }
+
         if (RequiresReauthentication(exception))
         {
             return "Your session has expired. Please re-authenticate to continue.";

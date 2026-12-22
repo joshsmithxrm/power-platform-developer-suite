@@ -12,6 +12,7 @@ using Microsoft.Xrm.Sdk.Messages;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Client;
 using PPDS.Dataverse.Pooling;
+using PPDS.Dataverse.Resilience;
 using PPDS.Dataverse.Security;
 using PPDS.Internal;
 using PPDS.Migration.Analysis;
@@ -948,7 +949,12 @@ namespace PPDS.Migration.Import
                                 result.Errors = result.Errors.Where(e => !e.CleanupDiagnostic)
                                     .Append(failure.Error).Concat(result.Errors.Where(e => e.CleanupDiagnostic)).ToArray();
                             }
-                            if (result.RecordCount > 0 || result.Errors.Count > 0 || result.RejectedBeforeWrite.Count > 0)
+                            // Without a sign-in, the rows left were not sent or were turned away. The others are counted.
+                            else if (AuthenticationErrorDetector.IsAuthenticationFailure((ex as DataverseConnectionException)?.InnerException ?? ex))
+                            {
+                                result.NotAttemptedCount = Math.Max(0, result.PlannedWrites - result.RecordCount);
+                            }
+                            if (result.RecordCount > 0 || result.NotAttemptedCount > 0 || result.Errors.Count > 0 || result.RejectedBeforeWrite.Count > 0)
                             {
                                 result.Duration = entityStopwatch.Elapsed;
                                 PublishResult(result);
@@ -1996,6 +2002,14 @@ namespace PPDS.Migration.Import
                                 Message = "Write outcome unconfirmed. Verify the target before retrying. The import was cancelled while waiting for the reply."
                             });
                         }
+                        result.NotAttemptedCount = Math.Max(0, result.PlannedWrites - result.RecordCount);
+                        PreserveRowErrors();
+                        throw;
+                    }
+                    // Every later record would fail the same way. A bulk write stops here too.
+                    catch (Exception ex) when (AuthenticationErrorDetector.IsAuthenticationFailure(ex) && !WriteTransport.IsUnconfirmed(ex))
+                    {
+                        if (dispatched) result.RecordCount--;
                         result.NotAttemptedCount = Math.Max(0, result.PlannedWrites - result.RecordCount);
                         PreserveRowErrors();
                         throw;

@@ -14,6 +14,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Microsoft.Identity.Client;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Metadata;
@@ -488,11 +489,20 @@ namespace PPDS.Dataverse.BulkOperations
         /// <returns>True if this is a connection failure.</returns>
         private static bool IsConnectionFailure(Exception exception)
         {
-            return exception is HttpRequestException ||
+            return AuthenticationErrorDetector.IsTokenFailure(exception) || // the sign-in service did not answer
+                   exception is HttpRequestException ||
                    exception is SocketException ||
                    exception is DataverseConnectionException ||
                    exception.InnerException is SocketException ||
                    exception.InnerException is HttpRequestException;
+        }
+
+        private static bool IsFinalSignInFailure(Exception exception)
+        {
+            if (InteractiveSignInGuard.IsFinalSignInFailure(exception)) return true;
+            for (Exception? cause = exception; cause != null; cause = cause.InnerException)
+                if (cause is MsalClientException { ErrorCode: MsalError.AuthenticationCanceledError }) return true;
+            return false;
         }
 
         /// <summary>
@@ -723,7 +733,9 @@ namespace PPDS.Dataverse.BulkOperations
 
                     // If this is a token failure (not just a permission issue), invalidate the seed.
                     // This ensures the next connection gets a fresh authentication context.
-                    if (AuthenticationErrorDetector.RequiresReauthentication(ex))
+                    // A sign-in that the user cancelled or PPDS refused is not tried again: it could open a browser each time.
+                    var final = IsFinalSignInFailure(ex);
+                    if (!final && AuthenticationErrorDetector.RequiresReauthentication(ex))
                     {
                         _connectionPool.InvalidateSeed(failedConnection);
                     }
@@ -742,13 +754,13 @@ namespace PPDS.Dataverse.BulkOperations
                         }
                     }
 
-                    if (authAttempts >= maxRetries)
+                    if (final || authAttempts >= maxRetries)
                     {
                         throw new DataverseConnectionException(
                             failedConnection,
                             ex is DataverseAuthenticationException
-                                ? $"Authentication failure after {authAttempts} attempts. {ex.Message}"
-                                : $"Authentication failure after {authAttempts} attempts",
+                                ? $"Authentication failure after {authAttempts} attempt(s). {ex.Message}"
+                                : $"Authentication failure after {authAttempts} attempt(s)",
                             ex);
                     }
 

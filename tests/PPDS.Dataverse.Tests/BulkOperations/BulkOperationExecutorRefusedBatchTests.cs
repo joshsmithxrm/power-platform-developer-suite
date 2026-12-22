@@ -3,6 +3,7 @@ using System.Net.Http;
 using System.ServiceModel;
 using System.ServiceModel.Security;
 using FluentAssertions;
+using Microsoft.Identity.Client;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Moq;
@@ -159,7 +160,8 @@ public class BulkOperationExecutorRefusedBatchTests
         { new MessageSecurityException("The HTTP request is unauthorized"), true },
         { Fault("The ticket is not valid", unchecked((int)0x8004A101)), true },
         { new HttpRequestException("Failed", null, HttpStatusCode.Unauthorized), true },
-        { new HttpRequestException("Failed", null, HttpStatusCode.Forbidden), false }
+        { new HttpRequestException("Failed", null, HttpStatusCode.Forbidden), false },
+        { new MsalUiRequiredException("invalid_grant", "AADSTS700082: The refresh token has expired.", new HttpRequestException("Failed")), true }
     };
 
     [Theory]
@@ -191,6 +193,31 @@ public class BulkOperationExecutorRefusedBatchTests
         thrown.Which.InnerException.Should().BeOfType<DataverseAuthenticationException>().Which.RequiresReauthentication.Should().Be(signInAgain);
         fake.Requests.OfType<CreateMultipleRequest>().Should().HaveCount(4, "the second batch is tried three times and the third is not sent");
         fake.WrittenNames.Should().BeEquivalentTo(["r0", "r1", "r2"]);
+    }
+
+    [Fact]
+    public async Task SignInThatTheUserCancels_IsNotAskedForAgain()
+    {
+        var fake = Fake(false);
+        fake.BeforeAnswer = (_, _) => throw new MsalClientException(MsalError.AuthenticationCanceledError, "User canceled authentication.");
+
+        await FluentActions.Awaiting(() => RunAsync(fake, Operation.Create)).Should().ThrowAsync<DataverseConnectionException>();
+
+        fake.Requests.OfType<CreateMultipleRequest>().Should().ContainSingle();
+        fake.Pool.Verify(pool => pool.InvalidateSeed(It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SignInServiceThatDoesNotAnswer_IsTriedAgainAndThenStopsTheRun()
+    {
+        var fake = Fake(false);
+        fake.BeforeAnswer = (_, _) => throw new MsalServiceException("service_not_available", "Down", 503) { IsRetryable = true };
+
+        var thrown = await FluentActions.Awaiting(() => RunAsync(fake, Operation.Create)).Should().ThrowAsync<DataverseConnectionException>();
+
+        thrown.Which.Message.Should().Contain("Connection failure after 3 attempts");
+        fake.Requests.OfType<CreateMultipleRequest>().Should().HaveCount(3);
+        fake.WrittenNames.Should().BeEmpty();
     }
 
     [Theory]

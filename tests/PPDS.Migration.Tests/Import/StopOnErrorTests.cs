@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
+using Microsoft.Identity.Client;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Moq;
@@ -246,6 +247,33 @@ public sealed class StopOnErrorTests
         text.Should().Contain(LaterStepsSkipped + ".").And.Contain("Cannot connect");
         result.Warnings.Should().ContainSingle(w => w.Code == ImportWarningCodes.LaterPhasesSkipped);
         Table(result, "contact").NotAttemptedCount.Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TokenThatCannotBeRenewed_StopsTheImport_AndCountsWhatWasNotSent(bool rowByRow)
+    {
+        // The first requests are answered. Then the token has expired, and the sign-in service refuses a new one (#2395).
+        var writes = 0;
+        _fake.OtherRequests = _ => new UpsertResponse { Results = { ["RecordCreated"] = true } };
+        _fake.BeforeAnswer = (request, _) =>
+        {
+            if (rowByRow && request is UpsertMultipleRequest) throw Fault("UpsertMultiple is not enabled on the entity queue");
+            return request is UpsertRequest or UpsertMultipleRequest && ++writes > 2
+                ? throw new MsalUiRequiredException("invalid_grant", "AADSTS700082: The refresh token has expired.", new HttpRequestException("Failed"))
+                : Task.CompletedTask;
+        };
+
+        var result = await ImportAsync(true, [["queue"], ["contact"]],
+            Rows("queue", Enumerable.Range(0, 450).Select(i => $"q{i}").ToArray()), Rows("contact", "c1"));
+
+        writes.Should().BeInRange(3, 5, "only the failed request is tried again, on other connections");
+        var written = rowByRow ? 2 : 101;
+        (result.RecordsImported, result.RecordsUnconfirmed, result.RecordsNotAttempted).Should().Be((written, 0, 451 - written));
+        Table(result, "queue").FailureCount.Should().Be(0);
+        result.Success.Should().BeFalse();
+        result.Errors.Should().ContainSingle().Which.Message.Should().Contain("The sign-in could not be renewed");
     }
 
     // Two accounts, the second waiting for the first, then a queue, then a contact, through a real reporter.

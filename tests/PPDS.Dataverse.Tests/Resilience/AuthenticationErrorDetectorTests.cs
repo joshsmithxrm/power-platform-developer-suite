@@ -2,7 +2,9 @@ using System.Net;
 using System.Net.Http;
 using System.ServiceModel;
 using System.ServiceModel.Security;
+using Azure.Identity;
 using FluentAssertions;
+using Microsoft.Identity.Client;
 using Microsoft.Xrm.Sdk;
 using PPDS.Dataverse.Resilience;
 using Xunit;
@@ -40,6 +42,9 @@ public class AuthenticationErrorDetectorTests
     [InlineData(0x80044300u, true, true)] // MissingCrmAuthenticationToken
     [InlineData(0x80044302u, true, true)] // RequestIsNotAuthenticated
     [InlineData(0x8004A112u, true, false)] // SystemUserDisabled
+    [InlineData(0x80040225u, false, false)] // a user the message names is disabled, who need not be the caller
+    [InlineData(0x8004D24Bu, false, false)] // ... has no licence
+    [InlineData(0x8004D24Du, false, false)] // ... has no licence and is disabled
     [InlineData(0x80044190u, false, false)] // UnableToLoadPluginType, once listed here as "User is disabled"
     [InlineData(0x80040220u, false, false)] // PrivilegeDenied, for one table or record
     public void CodeOfAFault_Decides(uint code, bool signIn, bool signInAgain)
@@ -64,6 +69,36 @@ public class AuthenticationErrorDetectorTests
         {
             AuthenticationErrorDetector.IsAuthenticationFailure(failure).Should().Be(signIn);
             AuthenticationErrorDetector.RequiresReauthentication(failure).Should().Be(signInAgain);
+        }
+    }
+
+    [Fact]
+    public void TokenThatCannotBeObtained_IsASignInFailure()
+    {
+        var refused = new MsalUiRequiredException("invalid_grant", "AADSTS700082: The refresh token has expired.");
+        foreach (var failure in new Exception[]
+                 {
+                     refused, new MsalServiceException("invalid_client", "AADSTS7000222: The client secret has expired."),
+                     new AuthenticationFailedException("ClientSecretCredential authentication failed:", refused),
+                     new CredentialUnavailableException("No managed identity"), new InvalidOperationException("Any text", refused)
+                 })
+        {
+            AuthenticationErrorDetector.IsTokenFailure(failure).Should().BeTrue();
+            AuthenticationErrorDetector.IsAuthenticationFailure(failure).Should().BeTrue();
+            AuthenticationErrorDetector.RequiresReauthentication(failure).Should().BeTrue();
+            AuthenticationErrorDetector.GetUserMessage(failure).Should().Contain("could not be renewed").And.NotContain("AADSTS");
+        }
+    }
+
+    [Fact]
+    public void SignInServiceThatDoesNotAnswer_IsNotASignInFailure()
+    {
+        var down = new MsalServiceException("service_not_available", "Service is unavailable", 503, new HttpRequestException("Failed")) { IsRetryable = true };
+        foreach (var failure in new Exception[] { down, new AuthenticationFailedException("Failed", down) })
+        {
+            AuthenticationErrorDetector.IsTokenFailure(failure).Should().BeTrue();
+            AuthenticationErrorDetector.IsAuthenticationFailure(failure).Should().BeFalse();
+            AuthenticationErrorDetector.RequiresReauthentication(failure).Should().BeFalse();
         }
     }
 
