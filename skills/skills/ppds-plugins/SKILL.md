@@ -36,7 +36,7 @@ ppds plugins diff --config registrations.json
 # 3. Preview the deployment (always before the real run — safety model rule 3)
 ppds plugins deploy --config registrations.json --dry-run
 
-# 4. Deploy (after the user has seen the preview)
+# 4. Deploy (after the user has seen and approved the preview)
 ppds plugins deploy --config registrations.json
 
 # 5. Verify

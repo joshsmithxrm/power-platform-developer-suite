@@ -63,7 +63,8 @@ Import facts worth knowing (all real flags, see reference):
 `load` / `update` / `delete` / `truncate` are single-entity and filter- or
 file-driven — distinct from the schema-driven export/import loop above. Each
 previews with `--dry-run`. Run `update` / `delete` with `--reviewed` (next
-section), and `truncate` with `--force`, only after the user has seen the preview.
+section), and `truncate` with `--force`, only after the user has seen the preview
+and approved it.
 
 ```bash
 # CSV → table; upsert on an alternate key so re-runs don't duplicate rows
