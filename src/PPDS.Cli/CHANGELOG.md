@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.3] - 2026-12-22
+
+### Fixed
+
+- **A deployment settings sync could empty the settings file.** The VS Code panels send the solution's id, which was compared with the unique name, so nothing matched and every entry was removed. An id now works wherever connection references, environment variables or flows are filtered by solution (#2295).
+- **A sync is refused, and the file is left as it was, when none of its entries are in the chosen solution.** Before, `ppds deployment-settings sync` and the VS Code panels removed every entry. To start again from another solution, delete the file first (#2295).
+- **A sync keeps an entry you typed for a secret variable** when the variable is in the solution. It still never adds one (#2295).
+- Daemon: `solutions/list` accepts `includeInternal` (default false), which the VS Code Solutions panel sends. It refused the whole request before (#2284).
+
+### Known issues
+
+- SQL statements can still read or change the wrong rows, as in every 1.x version. Do not run SQL INSERT, UPDATE, DELETE or MERGE with this version (#1678).
+
 ## [1.4.2] - 2026-10-30
 
 ### Security
