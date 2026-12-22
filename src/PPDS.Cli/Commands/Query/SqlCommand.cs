@@ -50,7 +50,7 @@ public static class SqlCommand
 
         var tdsOption = new Option<bool>("--tds")
         {
-            Description = "Route query through the TDS Endpoint (direct SQL) instead of FetchXML"
+            Description = "Let Dataverse run the statement itself through its SQL (TDS) endpoint: one read-only SELECT"
         };
 
         var confirmOption = new Option<bool>("--confirm")
@@ -198,6 +198,12 @@ public static class SqlCommand
             // Get the SQL from the appropriate source
             var query = await GetSqlAsync(sql, file, stdin, cancellationToken);
 
+            if (explain || showFetchXml)
+            {
+                await NativeSqlStatement.RefuseIfAskedForAsync(
+                    useTds, query, explain ? "An execution plan" : "FetchXML");
+            }
+
             // Create service provider to get ISqlQueryService
             await using var serviceProvider = await ProfileServiceFactory.CreateFromProfileAsync(
                 profile,
@@ -336,7 +342,10 @@ public static class SqlCommand
                     QueryResultFormatter.WriteTableOutput(
                         queryResult.Result,
                         globalOptions.Verbose,
-                        queryResult.TranspiledFetchXml);
+                        queryResult.TranspiledFetchXml,
+                        pagingHint: queryResult.ExecutionMode == QueryExecutionMode.Tds
+                            ? "The row limit cut this result. Raise the limit, or use ORDER BY with OFFSET and FETCH to read further."
+                            : null);
                     break;
             }
 

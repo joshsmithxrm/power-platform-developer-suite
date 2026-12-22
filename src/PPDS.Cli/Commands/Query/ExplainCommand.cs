@@ -61,6 +61,8 @@ public static class ExplainCommand
 
         try
         {
+            await NativeSqlStatement.RefuseIfAskedForAsync(useTds: false, sql, "An execution plan");
+
             await using var serviceProvider = await ProfileServiceFactory.CreateFromProfileAsync(
                 profile,
                 environment,

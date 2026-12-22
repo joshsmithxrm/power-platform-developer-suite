@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Data;
+using System.Data.SqlTypes;
 using System.Diagnostics;
+using System.Globalization;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.SqlClient;
@@ -25,6 +28,15 @@ public class TdsQueryExecutor : ITdsQueryExecutor
     /// </summary>
     /// <remarks>Dataverse TDS Endpoint always listens on port 5558.</remarks>
     public const int TdsPort = 5558;
+
+    /// <summary>
+    /// How long one query may run. Dataverse itself stops a query after five minutes; the SqlClient default of
+    /// 30 seconds would stop queries that Dataverse allows.
+    /// </summary>
+    internal const int CommandTimeoutSeconds = 300;
+
+    /// <summary>How long a caller waits for a query to close.</summary>
+    private static readonly TimeSpan CloseGrace = TimeSpan.FromSeconds(5);
 
     /// <summary>
     /// Initializes a new instance of the <see cref="TdsQueryExecutor"/> class.
@@ -74,40 +86,61 @@ public class TdsQueryExecutor : ITdsQueryExecutor
 
         List<QueryColumn> columns;
         var records = new List<IReadOnlyDictionary<string, QueryValue>>();
-        var rowCount = 0;
+        var moreRecords = false;
+        var connecting = true;
+        SqlConnection? connection = null;
+        SqlCommand? command = null;
+        SqlDataReader? reader = null;
 
-        await using var connection = new SqlConnection(connectionString);
-        connection.AccessToken = token;
-
-        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-
-        await using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        command.CommandType = CommandType.Text;
-
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-
-        // Extract column metadata from the reader schema
-        columns = ExtractColumnsFromReader(reader);
-
-        // Read rows
-        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        try
         {
-            if (maxRows.HasValue && rowCount >= maxRows.Value)
-            {
-                break;
-            }
+            connection = new SqlConnection(connectionString);
+            connection.AccessToken = token;
 
-            var record = MapReaderRow(reader, columns);
-            records.Add(record);
-            rowCount++;
+            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+            connecting = false;
+
+            command = connection.CreateCommand();
+            command.CommandText = sql;
+            command.CommandType = CommandType.Text;
+            command.CommandTimeout = CommandTimeoutSeconds;
+
+            reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+
+            columns = ExtractColumnsFromReader(reader);
+
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                if (maxRows.HasValue && records.Count >= maxRows.Value)
+                {
+                    // A further row exists: say so, and leave the rest unread. The query is not cancelled for this:
+                    // see ReleaseAsync.
+                    moreRecords = true;
+                    break;
+                }
+
+                records.Add(MapReaderRow(reader, columns));
+            }
+        }
+        catch (Exception) when (cancellationToken.IsCancellationRequested)
+        {
+            // SqlClient reports a cancelled command as a SqlException.
+            throw new OperationCanceledException(cancellationToken);
+        }
+        catch (SqlException ex)
+        {
+            throw TdsError.Create(ex.Number, ex.Message, connecting, ex);
+        }
+        finally
+        {
+            await ReleaseAsync(connection, command, reader).ConfigureAwait(false);
         }
 
         stopwatch.Stop();
 
         _logger?.LogInformation(
             "TDS query returned {Count} records in {ElapsedMs}ms",
-            rowCount, stopwatch.ElapsedMilliseconds);
+            records.Count, stopwatch.ElapsedMilliseconds);
 
         // Infer entity name from the SQL (best effort)
         var entityName = InferEntityName(sql);
@@ -119,13 +152,49 @@ public class TdsQueryExecutor : ITdsQueryExecutor
             Records = records,
             Count = records.Count,
             TotalCount = null,
-            MoreRecords = false,
+            MoreRecords = moreRecords,
             PagingCookie = null,
             PageNumber = 1,
             ExecutionTimeMs = stopwatch.ElapsedMilliseconds,
             ExecutedFetchXml = null,
             IsAggregate = false
         };
+    }
+
+    /// <summary>
+    /// Closes the query, and waits only a moment for that.
+    /// </summary>
+    /// <remarks>
+    /// Closing a reader reads what is left of the result, up to the command's time limit. The caller already has its
+    /// rows or its cancellation, so the rest finishes in the background. The rest is not cancelled to save that time:
+    /// after a cancelled query the endpoint was seen to refuse new connections for about 30 seconds, and after a
+    /// query read to its end it was not (#1799). Callers therefore put their row limit in the statement.
+    /// </remarks>
+    private async Task ReleaseAsync(SqlConnection? connection, SqlCommand? command, SqlDataReader? reader)
+    {
+        var release = Task.Run(async () =>
+        {
+            try
+            {
+                if (reader != null) await reader.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is SqlException or InvalidOperationException or System.IO.IOException)
+            {
+                _logger?.LogDebug(ex, "Closing the TDS query failed");
+            }
+            finally
+            {
+                if (command != null) await command.DisposeAsync().ConfigureAwait(false);
+                if (connection != null) await connection.DisposeAsync().ConfigureAwait(false);
+            }
+        });
+
+        if (await Task.WhenAny(release, Task.Delay(CloseGrace)).ConfigureAwait(false) != release)
+        {
+            _logger?.LogWarning(
+                "Dataverse is still running a TDS query whose result is no longer read. That can take up to {Seconds} seconds.",
+                CommandTimeoutSeconds);
+        }
     }
 
     /// <summary>
@@ -151,11 +220,13 @@ public class TdsQueryExecutor : ITdsQueryExecutor
     /// </summary>
     public static List<QueryColumn> ExtractColumnsFromReader(SqlDataReader reader)
     {
+        var names = GetUniqueColumnNames(
+            Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToList());
         var columns = new List<QueryColumn>();
 
         for (var i = 0; i < reader.FieldCount; i++)
         {
-            var name = reader.GetName(i);
+            var name = names[i];
             var fieldType = reader.GetFieldType(i);
             var dataType = MapClrTypeToColumnType(fieldType);
 
@@ -170,6 +241,55 @@ public class TdsQueryExecutor : ITdsQueryExecutor
     }
 
     /// <summary>
+    /// Gives every result column a name of its own, because a row is stored by column name and SQL allows two
+    /// columns with one name (<c>SELECT a.name, c.name</c>) and columns with none (<c>SELECT COUNT(*)</c>).
+    /// A repeated name gets a number (<c>name</c>, <c>name_2</c>); an unnamed column is named by its position
+    /// (<c>column1</c>). Names that are already unique are never changed.
+    /// </summary>
+    internal static IReadOnlyList<string> GetUniqueColumnNames(IReadOnlyList<string> names)
+    {
+        var reserved = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var result = new List<string>(names.Count);
+
+        for (var i = 0; i < names.Count; i++)
+        {
+            var unnamed = string.IsNullOrEmpty(names[i]);
+            var baseName = unnamed ? $"column{i + 1}" : names[i];
+            var name = baseName;
+
+            for (var n = 2; used.Contains(name) || ((unnamed || n > 2) && reserved.Contains(name)); n++)
+            {
+                name = $"{baseName}_{n}";
+            }
+
+            used.Add(name);
+            result.Add(name);
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Reads a decimal without its padding. The endpoint sends every decimal with 17 decimal places
+    /// (1.10 arrives as 1.10000000000000000), which for a large amount is more digits than a .NET decimal holds.
+    /// A value whose real digits still do not fit is returned as text, exactly, and never rounded.
+    /// </summary>
+    internal static object ReadDecimal(SqlDecimal value)
+    {
+        var text = value.ToString();
+        if (text.Contains('.'))
+        {
+            text = text.TrimEnd('0').TrimEnd('.');
+        }
+
+        // 28 significant digits always fit a .NET decimal.
+        return text.Count(char.IsAsciiDigit) <= 28
+            ? decimal.Parse(text, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture)
+            : text;
+    }
+
+    /// <summary>
     /// Maps a single row from the SqlDataReader to a record dictionary.
     /// </summary>
     public static Dictionary<string, QueryValue> MapReaderRow(
@@ -181,7 +301,14 @@ public class TdsQueryExecutor : ITdsQueryExecutor
         for (var i = 0; i < columns.Count; i++)
         {
             var column = columns[i];
-            var value = reader.IsDBNull(i) ? null : reader.GetValue(i);
+            object? value = null;
+            if (!reader.IsDBNull(i))
+            {
+                value = column.DataType == QueryColumnType.Decimal
+                    ? ReadDecimal(reader.GetSqlDecimal(i))
+                    : reader.GetValue(i);
+            }
+
             record[column.LogicalName] = MapSqlValue(value);
         }
 
@@ -202,13 +329,15 @@ public class TdsQueryExecutor : ITdsQueryExecutor
         return value switch
         {
             string s => QueryValue.Simple(s),
+            byte tiny => QueryValue.Simple((int)tiny),
+            short small => QueryValue.Simple((int)small),
             int i => QueryValue.Simple(i),
             long l => QueryValue.Simple(l),
             decimal d => QueryValue.Simple(d),
             float f => QueryValue.Simple((double)f),
             double dbl => QueryValue.Simple(dbl),
-            DateTime dt => QueryValue.WithFormatting(dt, dt.ToString("yyyy-MM-dd HH:mm:ss")),
-            DateTimeOffset dto => QueryValue.WithFormatting(dto.UtcDateTime, dto.ToString("yyyy-MM-dd HH:mm:ss")),
+            DateTime dt => QueryValue.WithFormatting(dt, dt.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)),
+            DateTimeOffset dto => QueryValue.WithFormatting(dto.UtcDateTime, dto.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)),
             Guid g => QueryValue.Simple(g),
             bool b => QueryValue.WithFormatting(b, b ? "Yes" : "No"),
             byte[] bytes => QueryValue.Simple($"[Binary: {bytes.Length} bytes]"),
@@ -228,7 +357,7 @@ public class TdsQueryExecutor : ITdsQueryExecutor
 
         if (clrType == typeof(string))
             return QueryColumnType.String;
-        if (clrType == typeof(int))
+        if (clrType == typeof(int) || clrType == typeof(short) || clrType == typeof(byte))
             return QueryColumnType.Integer;
         if (clrType == typeof(long))
             return QueryColumnType.BigInt;
