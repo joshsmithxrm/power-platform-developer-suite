@@ -62,7 +62,7 @@ describe('ConnectionReferencesPanel message types', () => {
             } },
             { command: 'analyzeResult', result: { orphanedReferences: [], orphanedFlows: [], totalReferences: 0, totalFlows: 0 } },
             { command: 'solutionListLoaded', solutions: [], selectedSolutionId: null },
-            { command: 'deploymentSettingsSynced', filePath: '/path/to/file.json', envVars: { added: 1, removed: 0, preserved: 2 }, connectionRefs: { added: 0, removed: 0, preserved: 1 } },
+            { command: 'syncEnded', text: 'Sync of Dev complete.' },
             { command: 'connectionsLoaded', logicalName: 'cr_test', connections: [] },
             { command: 'connectionsLoadFailed', logicalName: 'cr_test', message: 'refused' },
             { command: 'connectionBound', environmentId: null, detail: {

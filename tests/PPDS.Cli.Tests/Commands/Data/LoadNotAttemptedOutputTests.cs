@@ -239,6 +239,21 @@ public sealed class LoadNotAttemptedOutputTests : IDisposable
         return fake;
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFileWithAnUnknownColumn_IsLoadedOnlyWithSkipUnmapped(bool skipUnmapped)
+    {
+        File.WriteAllText(_csvPath, "name,zzz\nr0,1\nr1,2\n");
+        var fake = Fake(1);
+
+        var (exit, _, stderr) = await RunAsync(fake, 1, json: false, CancellationToken.None, skipUnmapped ? ["--skip-unmapped"] : []);
+
+        Assert.Equal(skipUnmapped ? ExitCodes.Success : ExitCodes.MappingRequired, exit);
+        Assert.Equal(skipUnmapped ? ["r0", "r1"] : [], fake.WrittenNames.Order());
+        Assert.Equal(!skipUnmapped, stderr.Contains("Run with --skip-unmapped to leave the unmatched columns out"));
+    }
+
     /// <summary>The request carrying the named record times out: no answer, and the run is not cancelled.</summary>
     private static void TimeOutTheBatchWith(FakeBulkDataverse fake, string name) =>
         fake.BeforeAnswer = (request, _) =>

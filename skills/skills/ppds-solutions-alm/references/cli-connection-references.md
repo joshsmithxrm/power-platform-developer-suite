@@ -1,11 +1,11 @@
-# `ppds connectionreferences` — command and flag reference
+# `ppds connection-references` — command and flag reference
 
 <!-- GENERATED from `ppds ... --help` output, CLI version 1.4.2. -->
 <!-- Do not edit by hand. Regenerate: python tools/capture_cli_help.py && python tools/generate_flag_tables.py -->
 
-Captured verbatim from PPDS CLI **1.4.2**. Every flag below is real; any flag not listed here does not exist on that command.
+Captured verbatim from PPDS CLI **1.4.2**. On another version, the command's own `--help` decides.
 
-## `ppds connectionreferences`
+## `ppds connection-references`
 
 ```text
 Description:
@@ -25,7 +25,7 @@ Commands:
   analyze             Analyze flow-connection reference relationships (orphan detection)
 ```
 
-## `ppds connectionreferences analyze`
+## `ppds connection-references analyze`
 
 ```text
 Description:
@@ -47,7 +47,7 @@ Options:
   -?, -h, --help                     Show help and usage information
 ```
 
-## `ppds connectionreferences connections`
+## `ppds connection-references connections`
 
 ```text
 Description:
@@ -70,7 +70,7 @@ Options:
   -?, -h, --help                     Show help and usage information
 ```
 
-## `ppds connectionreferences flows`
+## `ppds connection-references flows`
 
 ```text
 Description:
@@ -93,7 +93,7 @@ Options:
   -?, -h, --help                     Show help and usage information
 ```
 
-## `ppds connectionreferences get`
+## `ppds connection-references get`
 
 ```text
 Description:
@@ -116,7 +116,7 @@ Options:
   -?, -h, --help                     Show help and usage information
 ```
 
-## `ppds connectionreferences list`
+## `ppds connection-references list`
 
 ```text
 Description:

@@ -14,6 +14,18 @@ skill renames/removals, MINOR = new skills or capabilities, PATCH = fixes.
   environments, query plans or SQL-to-FetchXML conversion, and sends changes
   to `ppds data update` and `ppds data delete`. The SQL dialect reference
   is removed.
+- The four renamed command groups have their current names: `ppds plugin-traces`,
+  `ppds import-jobs`, `ppds environment-variables` and
+  `ppds connection-references`. The old names still work with a warning.
+- The skills describe CLI 2.0: managed imports that keep customizations,
+  `import-jobs wait` failing with the import, the two options that replace
+  `webresources push --force`, `--confirm-env` for views, forms and flows, exit
+  code 12, new error codes, and the sign-in variables for CI jobs. The generated
+  flag tables still show the published 1.4.2.
+
+### Removed
+
+- Mentions of the terminal UI, which PPDS 2.0 no longer has.
 
 ## [0.1.2] - 2026-10-30
 

@@ -41,16 +41,23 @@ one step; same schema-driven model — see reference for flags).
 
 Import facts worth knowing (all real flags, see reference):
 
-- `--mode Create|Update|Upsert|Skip` (default Upsert).
+- `--mode Create|Update|Upsert` (default Upsert). To leave a table out, set
+  `importMode="skip"` on it in the schema.
 - `--bypass-plugins <sync|async|all>` (needs `prvBypassCustomBusinessLogic`)
   and `--bypass-flows` — for clean reference-data loads; leave off otherwise.
-- `--resolve-lookups` + `--skip-unresolved-lookups`, `--skip-missing-columns`,
-  `--strip-owner-fields`, `--impersonate-owners` (needs `--user-mapping`).
+- `--skip-unresolved-lookups` leaves out optional lookups it cannot resolve and
+  reports each one. `--resolve-lookups` has no effect.
+- `--skip-missing-columns`, `--strip-owner-fields`, `--impersonate-owners`
+  (needs `--user-mapping`).
 - The commands that write stop at the first error; `--continue-on-error` goes
-  on with the other records. `--error-report <path>` streams per-record
-  failures to `.errors.jsonl`. Exit code 1 means records failed; report
-  "X of Y". Exit code 12 means a write got no answer: check the target before
-  retrying.
+  on with the other records. Without it, one refused record fails its whole
+  batch in `import`, `copy`, `load` and `update`, so the failed count can be
+  higher than the number of bad records. `delete` and `truncate` stop at that
+  record; the ones before it are already deleted.
+- `--error-report <path>` streams per-record failures to `.errors.jsonl`. Give
+  each run a new path: existing reports are never overwritten.
+- Exit code 1 means records failed; report "X of Y". Exit code 12 means a write
+  got no answer: check the target before retrying.
 - Export format: `--format Cmt` (default, CMT-compatible) or `Json`.
 - Throughput: multiple app-user profiles multiply API quota. `import` and
   `export` take `-p app1,app2,app3`; `copy` takes `--target-profile app1,app2`
@@ -62,7 +69,8 @@ Import facts worth knowing (all real flags, see reference):
 `load` / `update` / `delete` / `truncate` are single-entity and filter- or
 file-driven — distinct from the schema-driven export/import loop above. Each
 previews with `--dry-run`. Run `update` / `delete` with `--reviewed` (next
-section), and `truncate` with `--force`, only after the user has seen the preview.
+section), and `truncate` with `--force`, only after the user has seen the preview
+and approved it.
 
 ```bash
 # CSV → table; upsert on an alternate key so re-runs don't duplicate rows
@@ -84,6 +92,9 @@ For a criteria-based bulk field change, use `ppds data update --filter --set`.
 "wipe this table" asks — never run it without naming the
 entity, the record count (`ppds query sql "SELECT COUNT(*) FROM <entity>"`),
 and the environment to the user, then getting explicit confirmation.
+
+A filter that PPDS cannot express exactly is refused before any record is read;
+select the records with a query instead, as below.
 
 ## Correct records that a query selects
 

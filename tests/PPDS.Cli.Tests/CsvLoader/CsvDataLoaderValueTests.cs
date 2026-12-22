@@ -98,7 +98,7 @@ public sealed class CsvDataLoaderValueTests : IDisposable
     }
 
     internal static async Task<Run> LoadAsync(string csvPath, bool dryRun = false, string? key = null,
-        CsvMappingConfig? mapping = null, bool force = false, TestTable? parents = null)
+        CsvMappingConfig? mapping = null, bool skipUnmapped = false, TestTable? parents = null)
     {
         var pool = PoolWithTables(new TestTable(Table, Table + "id", WidgetColumns()), parents ?? Parents());
         var upserts = new List<List<Entity>>();
@@ -122,7 +122,7 @@ public sealed class CsvDataLoaderValueTests : IDisposable
                 AlternateKeyFields = key,
                 DryRun = dryRun,
                 Mapping = mapping,
-                Force = force,
+                SkipUnmapped = skipUnmapped,
             });
             return new Run(result, null, upserts);
         }
@@ -310,7 +310,7 @@ public sealed class CsvDataLoaderValueTests : IDisposable
     {
         // Another delimiter: the whole header is one unmatched name, and every record would be empty.
         var csv = Csv("test_name;test_rate\nfirst;1.5\n");
-        AssertRefused(await LoadAsync(csv, force: true), ":");
+        AssertRefused(await LoadAsync(csv, skipUnmapped: true), ":");
     }
 
     [Fact]
@@ -338,7 +338,7 @@ public sealed class CsvDataLoaderValueTests : IDisposable
     [Fact]
     public async Task An_alternate_key_field_that_is_not_a_column_of_the_table_or_of_the_file_is_refused()
     {
-        AssertRefused(await LoadAsync(Csv("test_name,test_other\nfirst,42\n"), key: "test_other", force: true), ":test_other");
+        AssertRefused(await LoadAsync(Csv("test_name,test_other\nfirst,42\n"), key: "test_other", skipUnmapped: true), ":test_other");
         AssertRefused(await LoadAsync(Csv("test_name\nfirst\n"), key: "test_rate"), ":");
     }
 
@@ -578,7 +578,7 @@ public sealed class CsvDataLoaderValueTests : IDisposable
     public async Task Auto_mapping_by_normalised_name_with_two_candidate_columns_is_refused()
     {
         // Should-fix 2: "First Name" went to the first of test_first_name and test_firstname.
-        var run = await LoadAsync(Csv("test_name,First Name\nfirst,Ann\n"), force: true);
+        var run = await LoadAsync(Csv("test_name,First Name\nfirst,Ann\n"), skipUnmapped: true);
         AssertRefused(run, ":First Name");
         Assert.Contains("test_first_name", run.Refusal!.Problems[0].Message, StringComparison.Ordinal);
         Assert.Contains("test_firstname", run.Refusal.Problems[0].Message, StringComparison.Ordinal);
@@ -669,8 +669,8 @@ public sealed class CsvDataLoaderValueTests : IDisposable
         var one = await LoadAsync(Csv("Test Name,test_rate\nfirst,1.5\n"));
         Assert.Equal("test_name=text:first, test_rate=decimal:1.5", DescribeRows(Assert.Single(one.Upserts)));
 
-        AssertRefused(await LoadAsync(Csv("test_name,A B C\nfirst,x\n"), force: true), ":A B C");   // ab_c and a_bc
-        var across = await LoadAsync(Csv("test_name,Co de\nfirst,x\n"), force: true);             // test_code and code
+        AssertRefused(await LoadAsync(Csv("test_name,A B C\nfirst,x\n"), skipUnmapped: true), ":A B C");   // ab_c and a_bc
+        var across = await LoadAsync(Csv("test_name,Co de\nfirst,x\n"), skipUnmapped: true);             // test_code and code
         AssertRefused(across, ":Co de");
         Assert.Contains("code,", across.Refusal!.Problems[0].Message + ",", StringComparison.Ordinal);
         Assert.Contains("test_code", across.Refusal.Problems[0].Message, StringComparison.Ordinal);
