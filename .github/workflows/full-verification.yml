@@ -17,6 +17,10 @@ on:
       CODECOV_TOKEN:
         required: false
 
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('full-pr-{0}', github.event.pull_request.number) || format('full-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions: {}
 
 jobs:

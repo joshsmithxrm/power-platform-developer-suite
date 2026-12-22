@@ -13,6 +13,8 @@ import { assertNever } from './webview/shared/assert-never.js';
 
 const SYNC_TIMEOUT_MS = 60_000;
 
+const REMEMBERED_SOLUTION_KEY = 'ppds.environmentVariables.solutionFilter';
+
 export class EnvironmentVariablesPanel extends WebviewPanelBase<EnvironmentVariablesPanelWebviewToHost, EnvironmentVariablesPanelHostToWebview> {
     private static instances: EnvironmentVariablesPanel[] = [];
     private static nextId = 1;
@@ -59,9 +61,6 @@ export class EnvironmentVariablesPanel extends WebviewPanelBase<EnvironmentVaria
         }
         this.presetProfile(initialProfileName);
 
-        // Restore persisted filter state
-        this.solutionFilter = this.context.globalState.get<string | null>('ppds.environmentVariables.solutionFilter', null);
-
         this.panelId = EnvironmentVariablesPanel.nextId++;
         EnvironmentVariablesPanel.instances.push(this);
 
@@ -104,7 +103,7 @@ export class EnvironmentVariablesPanel extends WebviewPanelBase<EnvironmentVaria
                 break;
             case 'filterBySolution':
                 this.solutionFilter = message.solutionId;
-                void this.context.globalState.update('ppds.environmentVariables.solutionFilter', this.solutionFilter);
+                this.rememberSolution();
                 await this.loadEnvironmentVariables();
                 break;
             case 'requestSolutionList':
@@ -148,13 +147,25 @@ export class EnvironmentVariablesPanel extends WebviewPanelBase<EnvironmentVaria
     }
 
     protected override async onInitialized(): Promise<void> {
+        // A solution id means something only in the environment it was chosen in.
+        const remembered = this.context.globalState.get<{ environmentUrl?: string; solutionId?: string } | string | null>(REMEMBERED_SOLUTION_KEY, null);
+        if (remembered && typeof remembered === 'object' && remembered.solutionId && remembered.environmentUrl === this.environmentUrl) {
+            this.solutionFilter = remembered.solutionId;
+            void this.loadSolutionList(); // The picker must show the solution the list is filtered by.
+        }
         await this.loadEnvironmentVariables();
+    }
+
+    private rememberSolution(): void {
+        void this.context.globalState.update(REMEMBERED_SOLUTION_KEY,
+            this.solutionFilter ? { environmentUrl: this.environmentUrl, solutionId: this.solutionFilter } : null);
     }
 
     protected override async onEnvironmentChanged(): Promise<void> {
         // Reset solution filter on environment change
         this.solutionFilter = null;
-        void this.context.globalState.update('ppds.environmentVariables.solutionFilter', null);
+        this.rememberSolution();
+        void this.loadSolutionList();
         await this.loadEnvironmentVariables();
     }
 
@@ -367,6 +378,7 @@ export class EnvironmentVariablesPanel extends WebviewPanelBase<EnvironmentVaria
                     uniqueName: s.uniqueName,
                     friendlyName: s.friendlyName,
                 })),
+                selectedSolutionId: this.solutionFilter,
             });
         } catch (error) {
             if (!isCurrent()) return;

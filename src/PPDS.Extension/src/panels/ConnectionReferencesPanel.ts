@@ -173,6 +173,7 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
     protected override async onEnvironmentChanged(): Promise<void> {
         // Reset solution filter to default on environment change (CR-09)
         this.solutionFilter = DEFAULT_SOLUTION_ID;
+        void this.loadSolutionList();
         await this.loadConnectionReferences();
     }
 
@@ -308,6 +309,7 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
                     uniqueName: s.uniqueName,
                     friendlyName: s.friendlyName,
                 })),
+                selectedSolutionId: this.solutionFilter,
             });
         } catch (error) {
             if (!isCurrent()) return;
