@@ -198,12 +198,12 @@ public sealed class MetadataDryRunScopeCommandTests(ITestOutputHelper output)
     }
 
     [Theory]
-    [InlineData("optionset add-option --name new_choice --label Label --value 17", "AddOptionValueAsync")]
-    [InlineData("optionset update-option --name new_choice --value 17 --new-label Renamed", "UpdateOptionValueAsync")]
-    [InlineData("optionset remove-option --name new_choice --value 17 --force", "DeleteOptionValueAsync")]
-    [InlineData("entity update-statusreason --entity new_table --value 17 --new-label Renamed", "UpdateStatusReasonAsync")]
-    [InlineData("entity remove-statusreason --entity new_table --value 17 --force", "RemoveStatusReasonAsync")]
-    public async Task ExistingWrappersWithoutDryRun_KeepFlagsAndForwardActualToken(string args, string method)
+    [InlineData("optionset add-option --name new_choice --label Label --value 17", "AddOptionValueAsync", true)]
+    [InlineData("optionset update-option --name new_choice --value 17 --new-label Renamed", "UpdateOptionValueAsync", true)]
+    [InlineData("optionset remove-option --name new_choice --value 17 --force", "DeleteOptionValueAsync", true)]
+    [InlineData("entity update-statusreason --entity new_table --value 17 --new-label Renamed", "UpdateStatusReasonAsync", false)]
+    [InlineData("entity remove-statusreason --entity new_table --value 17 --force", "RemoveStatusReasonAsync", false)]
+    public async Task WithoutDryRun_TheWriteIsMade_WithTheActualToken(string args, string method, bool takesDryRun)
     {
         var service = new Mock<IMetadataAuthoringService>(MockBehavior.Strict); CancellationToken actual = default;
         var providers = 0; var calls = 0;
@@ -220,7 +220,7 @@ public sealed class MetadataDryRunScopeCommandTests(ITestOutputHelper output)
         service.Setup(s => s.RemoveStatusReasonAsync(It.IsAny<RemoveStatusReasonRequest>(), It.IsAny<CancellationToken>())).Returns((RemoveStatusReasonRequest r, CancellationToken ct) => Done(r, ct));
         Task<ServiceProvider> Provider(CancellationToken ct) { actual = ct; providers++; return Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton(service.Object).BuildServiceProvider()); }
         var command = MetadataCommandGroup.Create(Provider);
-        Assert.NotEmpty(command.Parse((args + " --solution SyntheticSolution --dry-run").Split(' ')).Errors);
+        Assert.Equal(takesDryRun, command.Parse((args + " --solution SyntheticSolution --dry-run").Split(' ')).Errors.Count == 0);
         using var stdout = new StringWriter(); using var stderr = new StringWriter(); using var cts = new CancellationTokenSource();
         var oldOut = Console.Out; var oldError = Console.Error;
         try

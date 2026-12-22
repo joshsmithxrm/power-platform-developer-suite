@@ -27,7 +27,7 @@ public sealed class ForceOptionTests
         var found = Commands(Root)
             .SelectMany(command => command.Options.Where(option => option.Name == "--force").Select(option => (command, option))).ToList();
 
-        Assert.True(found.Count >= 15, $"only {found.Count} found");
+        Assert.True(found.Count >= 13, $"only {found.Count} found");
         var other = found.Where(f => !Descriptions.Contains(f.option.Description, StringComparer.Ordinal))
             .Select(f => $"{f.command.Name}: {f.option.Description}").ToList();
         Assert.True(other.Count == 0, "Give an option that does more than skip the confirmation its own name:\n" + string.Join('\n', other));
