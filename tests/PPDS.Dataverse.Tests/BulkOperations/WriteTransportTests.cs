@@ -68,7 +68,7 @@ public class WriteTransportTests
     private static async Task<Exception> SendAsync(IPEndPoint endpoint)
     {
         var binding = new BasicHttpBinding { UseDefaultWebProxy = false, SendTimeout = TimeSpan.FromSeconds(8) };
-        var factory = new ChannelFactory<IWrite>(binding, new EndpointAddress($"http://{endpoint}/write"));
+        using var factory = new ChannelFactory<IWrite>(binding, new EndpointAddress($"http://{endpoint}/write"));
         var channel = factory.CreateChannel();
         try
         {

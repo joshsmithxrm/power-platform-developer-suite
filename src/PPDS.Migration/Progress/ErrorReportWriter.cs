@@ -56,8 +56,12 @@ namespace PPDS.Migration.Progress
         {
             var errors = result.Errors ?? Array.Empty<MigrationError>();
             var patterns = DetectErrorPatterns(errors);
-            var unconfirmedCount = errors.Count(error => error.IsUnconfirmed);
-            var failedRows = result.StoppedWriteFailureCount ?? (errors.Count - unconfirmedCount);
+            var recordsUnconfirmed = Math.Max(result.RecordsUnconfirmed,
+                errors.Count(e => e.IsUnconfirmed && e.Phase != MigrationPhase.ProcessingDeferredFields));
+            var deferredUnconfirmed = Math.Max(result.DeferredUpdatesUnconfirmed,
+                errors.Count(e => e.IsUnconfirmed && e.Phase == MigrationPhase.ProcessingDeferredFields));
+            var failedRows = result.StoppedWriteFailureCount ?? errors.Count(e => e.IsRecordFailure);
+            var notAttempted = result.RecordsNotAttempted + result.DeferredUpdatesNotAttempted;
 
             var report = new ImportErrorReport
             {
@@ -67,12 +71,21 @@ namespace PPDS.Migration.Progress
                 ExecutionContext = executionContext,
                 Summary = new ImportErrorSummary
                 {
+                    // Preserve aggregate write totals while making each phase independently visible.
                     // A sibling may have started a write when another entity stopped the tier.
-                    // Count that attempt without inventing a success or a retryable failure.
                     TotalRecords = Math.Max(result.EntityResults?.Sum(entity => entity.RecordCount) ?? 0,
-                        result.RecordsImported + result.RecordsUpdated + failedRows + unconfirmedCount),
+                        result.RecordsImported + result.RecordsUpdated + failedRows + recordsUnconfirmed + deferredUnconfirmed),
                     SuccessCount = result.RecordsImported + result.RecordsUpdated,
                     FailureCount = failedRows,
+                    NotAttemptedCount = notAttempted > 0 ? notAttempted : null,
+                    RecordsImported = result.RecordsImported,
+                    RecordsUpdated = result.RecordsUpdated,
+                    RecordsUnconfirmed = recordsUnconfirmed > 0 ? recordsUnconfirmed : null,
+                    DeferredUpdatesUnconfirmed = deferredUnconfirmed > 0 ? deferredUnconfirmed : null,
+                    RecordsNotAttempted = result.RecordsNotAttempted > 0 ? result.RecordsNotAttempted : null,
+                    DeferredUpdatesNotAttempted = result.DeferredUpdatesNotAttempted > 0 ? result.DeferredUpdatesNotAttempted : null,
+                    RelationshipsProcessed = result.RelationshipsProcessed > 0 ? result.RelationshipsProcessed : null,
+                    RelationshipsFailed = result.RelationshipsFailed > 0 ? result.RelationshipsFailed : null,
                     Duration = result.Duration,
                     ErrorPatterns = patterns
                 }
@@ -80,14 +93,14 @@ namespace PPDS.Migration.Progress
 
             // Build per-entity summaries
             var byEntity = errors
-                .Where(e => !string.IsNullOrEmpty(e.EntityLogicalName))
-                .GroupBy(e => e.EntityLogicalName!)
+                .Where(e => (e.IsRecordFailure || e.IsUnconfirmed) && !string.IsNullOrEmpty(e.EntityLogicalName))
+                .GroupBy(e => e.EntityLogicalName!, StringComparer.OrdinalIgnoreCase)
                 .OrderByDescending(g => g.Count());
 
             foreach (var group in byEntity)
             {
                 var entityResult = result.EntityResults?.FirstOrDefault(
-                    r => r.EntityLogicalName == group.Key);
+                    r => string.Equals(r.EntityLogicalName, group.Key, StringComparison.OrdinalIgnoreCase));
 
                 var topErrors = group
                     .Select(e => e.Message)
@@ -102,7 +115,7 @@ namespace PPDS.Migration.Progress
                 {
                     EntityLogicalName = group.Key,
                     TotalRecords = entityResult?.RecordCount ?? group.Count(),
-                    FailureCount = group.Count(error => !error.IsUnconfirmed),
+                    FailureCount = group.Count(error => error.IsRecordFailure),
                     TopErrors = topErrors
                 });
             }
@@ -129,7 +142,7 @@ namespace PPDS.Migration.Progress
             // The manifest retries by table and ID, not by input position. An uncertain write
             // vetoes a retry for that key even if another row for it failed definitively.
             var failedByEntity = errors
-                .Where(e => e.RecordId.HasValue && !string.IsNullOrEmpty(e.EntityLogicalName))
+                .Where(e => (e.IsRecordFailure || e.IsUnconfirmed) && e.RecordId.HasValue && !string.IsNullOrEmpty(e.EntityLogicalName))
                 .GroupBy(e => (Table: e.EntityLogicalName!.ToUpperInvariant(), Id: e.RecordId!.Value))
                 .Where(group => !group.Any(error => error.IsUnconfirmed))
                 .Select(group => group.First())

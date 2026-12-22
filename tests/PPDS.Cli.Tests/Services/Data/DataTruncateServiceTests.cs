@@ -295,6 +295,19 @@ public class DataTruncateServiceTests
         table.Reads.Skip(1).Should().OnlyContain(q => q.PageInfo.PagingCookie != null);
     }
 
+    [Theory]
+    [InlineData(DataTruncateStopReason.Cancelled)]
+    [InlineData(DataTruncateStopReason.Interrupted)]
+    [InlineData(DataTruncateStopReason.StoppedOnError)]
+    [InlineData(DataTruncateStopReason.PagingUnavailable)]
+    public void EarlyStop_NamesTheDeletesThatGotNoAnswer(DataTruncateStopReason reason)
+    {
+        TruncateCommand.DescribeStop(new DataTruncateResult { StopReason = reason, UnconfirmedCount = 3 })
+            .Should().Contain("did not answer for 3 record(s)").And.Contain("Verify the target");
+        TruncateCommand.DescribeStop(new DataTruncateResult { StopReason = reason })
+            .Should().NotBeNull().And.NotContain("did not answer");
+    }
+
     [Fact]
     public async Task CancelledAfterAPass_ReportsWhatWasDeleted()
     {
