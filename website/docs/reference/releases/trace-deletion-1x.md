@@ -40,6 +40,6 @@ The fault behind `errorsOnly` also affects lists. A list of failed traces shows 
 
 ## The fix
 
-The PPDS.Mcp version released with PPDS 2.0 refuses an empty filter and an argument it does not know. It is also read-only unless you start it with `--allow-writes`.
+PPDS 2.0 fixes all of this, and is not released yet. Its PPDS.Mcp refuses an empty filter and an argument it does not know, deletes only failed traces with `errorsOnly`, and compares whole names when it deletes. It is also read-only unless you start it with `--allow-writes`. The lists of failed and successful traces are fixed in its MCP server, CLI and VS Code extension ([#2364](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/2364)).
 
-The other two faults, `errorsOnly` and names that match in part, are not fixed yet. They are tracked in [#2364](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/2364). This notice will be updated when PPDS 2.0 is released.
+This notice will be updated when PPDS 2.0 is released.
