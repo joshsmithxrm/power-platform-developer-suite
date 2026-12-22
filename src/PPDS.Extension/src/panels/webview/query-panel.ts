@@ -6,7 +6,7 @@ import { escapeHtml, escapeAttr, sanitizeValue } from './shared/dom-utils.js';
 import type { QueryPanelWebviewToHost, QueryPanelHostToWebview } from './shared/message-types.js';
 import type { QueryResultResponse, QueryColumnInfo } from '../../types.js';
 import { applyQueryModifiers } from './shared/query-modifiers.js';
-import { hasNextPage, rowCountText, type SentTopN } from './shared/result-status.js';
+import { hasNextPage, rowCountText, type PagingState, type SentTopN } from './shared/result-status.js';
 import { assertNever } from './shared/assert-never.js';
 import { escapeCancels, setCancelling as setCancelControl } from './shared/cancel-control.js';
 import { getVsCodeApi, onHostMessage } from './shared/vscode-api.js';
@@ -117,7 +117,7 @@ let allRows: Record<string, unknown>[] = [];
 let columns: QueryColumnInfo[] = [];
 let pagingCookie: string | null = null;
 let currentPage = 1;
-let moreRecords = false;
+let paging: PagingState = {};
 let nextPage = false;
 let sortColumn = -1;
 let sortAsc = true;
@@ -492,7 +492,7 @@ clearBtn.addEventListener('click', () => {
     displayedRows = [];
     pagingCookie = null;
     currentPage = 1;
-    moreRecords = false;
+    paging = {};
     nextPage = false;
     sortColumn = -1;
     lastEntityName = null;
@@ -951,7 +951,7 @@ function handleQueryResult(data: QueryResultResponse): void {
     allRows = data.records || [];
     pagingCookie = data.pagingCookie || null;
     currentPage = 1;
-    moreRecords = data.moreRecords || false;
+    paging = data;
     nextPage = hasNextPage(data);
     sortColumn = -1;
     lastEntityName = data.entityName || null;
@@ -985,7 +985,7 @@ function handleAppendResults(data: QueryResultResponse): void {
     allRows = allRows.concat(newRecords);
     pagingCookie = data.pagingCookie || null;
     currentPage++;
-    moreRecords = data.moreRecords || false;
+    paging = data;
     nextPage = hasNextPage(data);
     resultsFilter.setItems(allRows);
     updateStatus(data);
@@ -1003,7 +1003,7 @@ function handleResultsCleared(message: string): void {
     displayedRows = [];
     pagingCookie = null;
     currentPage = 1;
-    moreRecords = false;
+    paging = {};
     nextPage = false;
     sortColumn = -1;
     lastEntityName = null;
@@ -1033,7 +1033,7 @@ function handleLoadMoreCancelled(message: string): void {
     resultsFilter.setItems(allRows);
     loadMoreBar.style.display = nextPage ? '' : 'none';
     statusText.textContent = message;
-    rowCountEl.textContent = rowCountText(allRows.length, moreRecords, sentTopN);
+    rowCountEl.textContent = rowCountText(allRows.length, paging, sentTopN);
 }
 
 function setDiagnosticMarkers(diagnostics: Array<{ start: number; length: number; severity: string; message: string }>): void {
@@ -1080,7 +1080,7 @@ function showError(error: string): void {
 
 function updateStatus(data: QueryResultResponse): void {
     statusText.textContent = 'Ready';
-    rowCountEl.textContent = rowCountText(allRows.length, moreRecords, sentTopN);
+    rowCountEl.textContent = rowCountText(allRows.length, paging, sentTopN);
     const timeText = data.executionTimeMs ? 'in ' + data.executionTimeMs + 'ms' : '';
     const modeText = data.queryMode === 'tds' ? ' via TDS' : data.queryMode === 'dataverse' ? ' via Dataverse' : '';
     executionTimeEl.textContent = timeText + modeText;

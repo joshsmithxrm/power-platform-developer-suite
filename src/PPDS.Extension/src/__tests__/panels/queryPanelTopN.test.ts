@@ -6,7 +6,7 @@ import type * as vscode from 'vscode';
 
 import type { DaemonClient } from '../../daemonClient.js';
 import { QueryPanel } from '../../panels/QueryPanel.js';
-import { hasNextPage, rowCountText } from '../../panels/webview/shared/result-status.js';
+import { hasNextPage, rowCountText, type PagingState } from '../../panels/webview/shared/result-status.js';
 
 const host = vi.hoisted(() => ({ inputBox: vi.fn(), postMessage: vi.fn(), info: vi.fn(), copy: vi.fn(), authError: vi.fn() }));
 vi.mock('vscode', () => ({
@@ -67,15 +67,22 @@ describe('Data Explorer Top N', () => {
     });
 });
 
+const fetchPage = (fetchXml: string, pagingCookie: string | null = null): PagingState =>
+    ({ moreRecords: true, queryMode: 'dataverse', pagingCookie, executedFetchXml: fetchXml });
+const complete: PagingState = { moreRecords: false, queryMode: 'dataverse' };
+const grouped = '<fetch aggregate="true"><entity name="account"><attribute name="name" groupby="true" alias="n" />';
+
 describe('a limited result', () => {
     it.each([
-        [1, false, undefined, '1 row'],
-        [100, true, undefined, '100 rows (more available)'],
-        [10, false, { topN: 10, language: 'sql' }, '10 rows (limited by Top N: 10)'],
-        [3, false, { topN: 10, language: 'sql' }, '3 rows (Top N: 10)'],
-        [100, true, { topN: 10, language: 'xml' }, '100 rows (more available; Top N applies only to SQL)'],
-    ])('%i rows, more: %s, Top N: %j reads "%s"', (rows, more, sent, expected) => {
-        expect(rowCountText(rows, more, sent)).toBe(expected);
+        [1, complete, undefined, '1 row'],
+        [100, { moreRecords: true, queryMode: 'tds' }, undefined, '100 rows (more available)'],
+        [100, fetchPage('<fetch>', 'cookie'), undefined, '100 rows (more available)'],
+        [100, fetchPage('<fetch distinct="true">'), undefined, '100 rows (more available; add an order to the query to load more)'],
+        [10, complete, { topN: 10, language: 'sql' }, '10 rows (limited by Top N: 10)'],
+        [3, complete, { topN: 10, language: 'sql' }, '3 rows (Top N: 10)'],
+        [100, fetchPage('<fetch>', 'cookie'), { topN: 10, language: 'xml' }, '100 rows (more available; Top N applies only to SQL)'],
+    ])('%i rows, paging: %j, Top N: %j reads "%s"', (rows, paging, sent, expected) => {
+        expect(rowCountText(rows, paging, sent)).toBe(expected);
     });
 
     const answer = { success: true, columns: [], records: Array.from({ length: 10 }, (_, i) => ({ name: `${i}` })), count: 10, moreRecords: false, pagingCookie: null, pageNumber: 1, isAggregate: false, executionTimeMs: 1 };
@@ -166,10 +173,13 @@ describe('a limited result', () => {
 
 describe('Load More', () => {
     it.each([
-        [{ moreRecords: true, queryMode: 'dataverse' }, true],
-        [{ moreRecords: true, queryMode: 'dataverse', pagingCookie: null }, true],
-        [{ moreRecords: false, queryMode: 'dataverse', pagingCookie: 'cookie' }, false],
+        [fetchPage('<fetch>', 'cookie'), true],
+        [{ ...fetchPage('<fetch>', 'cookie'), moreRecords: false }, false],
         [{ moreRecords: true, queryMode: 'tds' }, false],
+        [fetchPage(grouped + '<order alias="n" /></entity></fetch>'), true],
+        [fetchPage(grouped + '</entity></fetch>'), false],
+        [fetchPage(grouped + '<!-- <order alias="n" /> --></entity></fetch>'), false],
+        [fetchPage('<fetch distinct="true"><entity name="account"><attribute name="orderid" /></entity></fetch>'), false],
     ])('for %j is offered: %s', (data, offered) => {
         expect(hasNextPage(data)).toBe(offered);
     });
