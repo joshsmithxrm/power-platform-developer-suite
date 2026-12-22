@@ -16,7 +16,9 @@ public sealed class ServiceEndpointsListTool : McpToolBase
 {
     // Contract option set values
     private const int ContractOneWay = 1;
-    private const int ContractQueue = 2;
+    // Dataverse registers queues as 6 (persistent); older endpoints can still hold 2.
+    private const int ContractOldQueue = 2;
+    private const int ContractQueue = 6;
     private const int ContractRest = 3;
     private const int ContractTwoWay = 4;
     private const int ContractTopic = 5;
@@ -128,10 +130,10 @@ public sealed class ServiceEndpointsListTool : McpToolBase
         }
     }
 
-    private static string MapContract(int value) => value switch
+    internal static string MapContract(int value) => value switch
     {
         ContractOneWay => "OneWay",
-        ContractQueue => "Queue",
+        ContractQueue or ContractOldQueue => "Queue",
         ContractRest => "Rest",
         ContractTwoWay => "TwoWay",
         ContractTopic => "Topic",

@@ -502,6 +502,41 @@ public class DaemonConnectionPoolManagerTests
             "without an environment ID the daemon cannot construct IConnectionService — callers must degrade gracefully");
     }
 
+    // #1827: the saved environment ID names the saved URL's environment only.
+    [Fact]
+    public void CreateProviderFromSources_ForAnotherEnvironment_HoldsNoConnectionService()
+    {
+        var manager = new DaemonConnectionPoolManager();
+        var profile = CreateProfileWithEnvId("env-saved");
+
+        using var provider = manager.CreateProviderFromSources(
+            new[] { CreateMockSource().Object },
+            new Mock<ISecureCredentialStore>().Object,
+            profile,
+            "https://other.crm.dynamics.com");
+
+        provider.GetService<IConnectionService>().Should().BeNull(
+            "a provider for another URL must not read the saved environment's connections");
+    }
+
+    [Theory]
+    [InlineData("https://org.crm.dynamics.com")]
+    [InlineData("https://ORG.crm.dynamics.com/")]
+    public void CreateProviderFromSources_ForSavedEnvironment_HoldsThatEnvironmentsConnectionService(string url)
+    {
+        var manager = new DaemonConnectionPoolManager();
+        var profile = CreateProfileWithEnvId("env-saved");
+
+        using var provider = manager.CreateProviderFromSources(
+            new[] { CreateMockSource().Object },
+            new Mock<ISecureCredentialStore>().Object,
+            profile,
+            url);
+
+        provider.GetRequiredService<IConnectionService>().Should().BeOfType<ConnectionService>()
+            .Which.EnvironmentId.Should().Be("env-saved");
+    }
+
     #endregion
 
     #region Cache Key Tests

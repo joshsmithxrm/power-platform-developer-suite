@@ -854,6 +854,9 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                 SdkMessageProcessingStep.Fields.SupportedDeployment,
                 SdkMessageProcessingStep.Fields.ImpersonatingUserId,
                 SdkMessageProcessingStep.Fields.AsyncAutoDelete,
+                SdkMessageProcessingStep.Fields.CanBeBypassed,
+                SdkMessageProcessingStep.Fields.CanUseReadOnlyConnection,
+                SdkMessageProcessingStep.Fields.SdkMessageProcessingStepSecureConfigId,
                 SdkMessageProcessingStep.Fields.EventHandler,
                 SdkMessageProcessingStep.Fields.IsHidden,
                 SdkMessageProcessingStep.Fields.IsManaged,
@@ -925,6 +928,9 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             ImpersonatingUserId = impersonatingUserRef?.Id,
             ImpersonatingUserName = impersonatingUserName,
             AsyncAutoDelete = entity.GetAttributeValue<bool?>(SdkMessageProcessingStep.Fields.AsyncAutoDelete) ?? false,
+            CanBeBypassed = entity.GetAttributeValue<bool?>(SdkMessageProcessingStep.Fields.CanBeBypassed),
+            CanUseReadOnlyConnection = entity.GetAttributeValue<bool?>(SdkMessageProcessingStep.Fields.CanUseReadOnlyConnection),
+            HasSecureConfiguration = entity.GetAttributeValue<EntityReference>(SdkMessageProcessingStep.Fields.SdkMessageProcessingStepSecureConfigId) is not null,
             PluginTypeId = entity.GetAttributeValue<EntityReference>(SdkMessageProcessingStep.Fields.EventHandler)?.Id,
             PluginTypeName = entity.GetAttributeValue<AliasedValue>($"plugintype.{PluginType.Fields.TypeName}")?.Value?.ToString(),
             IsHidden = entity.GetAttributeValue<BooleanManagedProperty>(SdkMessageProcessingStep.Fields.IsHidden)?.Value ?? false,
@@ -961,6 +967,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                 SdkMessageProcessingStepImage.Fields.ImageType,
                 SdkMessageProcessingStepImage.Fields.Attributes1,
                 SdkMessageProcessingStepImage.Fields.MessagePropertyName,
+                SdkMessageProcessingStepImage.Fields.Description,
                 SdkMessageProcessingStepImage.Fields.SdkMessageProcessingStepId,
                 SdkMessageProcessingStepImage.Fields.IsManaged,
                 SdkMessageProcessingStepImage.Fields.IsCustomizable,
@@ -1002,6 +1009,7 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
             ImageType = MapImageTypeFromValue(entity.GetAttributeValue<OptionSetValue>(SdkMessageProcessingStepImage.Fields.ImageType)?.Value ?? 0),
             Attributes = entity.GetAttributeValue<string>(SdkMessageProcessingStepImage.Fields.Attributes1),
             MessagePropertyName = entity.GetAttributeValue<string>(SdkMessageProcessingStepImage.Fields.MessagePropertyName),
+            Description = entity.GetAttributeValue<string>(SdkMessageProcessingStepImage.Fields.Description),
             StepId = entity.GetAttributeValue<EntityReference>(SdkMessageProcessingStepImage.Fields.SdkMessageProcessingStepId)?.Id,
             StepName = entity.GetAttributeValue<AliasedValue>($"step.{SdkMessageProcessingStep.Fields.Name}")?.Value?.ToString(),
             UnavailableProperties = new[]
@@ -1210,19 +1218,12 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         // Refuses a name shared by several assemblies (Validation.InvalidValue) before any write.
         var existing = await GetAssemblyByNameAsync(name, cancellationToken);
 
-        var entity = new PluginAssembly
-        {
-            Name = name,
-            Content = Convert.ToBase64String(content),
-            IsolationMode = pluginassembly_isolationmode.Sandbox,
-            SourceType = pluginassembly_sourcetype.Database
-        };
-
         if (existing != null)
         {
-            entity.Id = existing.Id;
+            // Only the new build is written: the registered name, isolation mode and source type stay as they are.
+            var update = new PluginAssembly { Id = existing.Id, Content = Convert.ToBase64String(content) };
             await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
-            await UpdateAsync(entity, client, cancellationToken);
+            await UpdateAsync(update, client, cancellationToken);
 
             // Add to solution even on update (handles case where component exists but isn't in solution)
             if (!string.IsNullOrEmpty(solutionName))
@@ -1234,6 +1235,13 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
         }
         else
         {
+            var entity = new PluginAssembly
+            {
+                Name = name,
+                Content = Convert.ToBase64String(content),
+                IsolationMode = pluginassembly_isolationmode.Sandbox,
+                SourceType = pluginassembly_sourcetype.Database
+            };
             await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
             return await CreateWithSolutionAsync(entity, solutionName, client, cancellationToken);
         }
@@ -1707,6 +1715,11 @@ public sealed partial class PluginRegistrationService : IPluginRegistrationServi
                 if (actual?.Id != handler.Id || actual.LogicalName != handler.LogicalName)
                     throw new PpdsException(ErrorCodes.Validation.InvalidValue,
                         $"Cannot confirm that step '{existing.Id}' belongs to {handler.LogicalName} '{handler.Id}'. Select the intended step by ID.");
+                if (stepConfig.NameIsGenerated)
+                    throw new PpdsException(ErrorCodes.Operation.Duplicate,
+                        $"A step named '{stepConfig.Name}' already exists ({existing.Id}). No name was given, so PPDS cannot tell whether " +
+                        "you mean that step or a new one. Nothing was written. Give a name to add another step, or use " +
+                        "'ppds plugins update step' to change the existing one.");
             }
         }
         else if (identity.ExistingStepId is { } existingStepId)
@@ -3219,6 +3232,8 @@ public sealed class PluginStepInfo
     public bool IsHidden { get; set; }
     public bool? CanBeBypassed { get; set; }
     public bool? CanUseReadOnlyConnection { get; set; }
+    /// <summary>Whether a secure configuration is stored. Set only by GetStepByNameOrIdAsync; the value itself is never read.</summary>
+    public bool HasSecureConfiguration { get; set; }
     public string? InvocationSource { get; set; }
     public Guid Id { get; set; }
     public string Name { get; set; } = string.Empty;
