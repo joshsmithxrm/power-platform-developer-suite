@@ -10,9 +10,9 @@ metadata:
 # PPDS Solutions ALM — move customizations, keep the receipts
 
 Exact flags: [references/cli-solutions.md](references/cli-solutions.md),
-[references/cli-importjobs.md](references/cli-importjobs.md),
-[references/cli-environmentvariables.md](references/cli-environmentvariables.md),
-[references/cli-connectionreferences.md](references/cli-connectionreferences.md),
+[references/cli-import-jobs.md](references/cli-import-jobs.md),
+[references/cli-environment-variables.md](references/cli-environment-variables.md),
+[references/cli-connection-references.md](references/cli-connection-references.md),
 [references/cli-deployment-settings.md](references/cli-deployment-settings.md),
 [references/cli-connections.md](references/cli-connections.md),
 [references/cli-publish.md](references/cli-publish.md).
@@ -31,7 +31,7 @@ ppds solutions get MySolution
 ppds solutions components MySolution            # what's inside
 ppds solutions export MySolution --managed -o ./out/MySolution_managed.zip
 ppds solutions import ./out/MySolution_managed.zip --environment <target-url>
-ppds importjobs wait <job-id> --timeout 30      # poll to completion
+ppds import-jobs wait <job-id> --timeout 30      # poll to completion
 ppds solutions publish                          # publish-all after unmanaged changes
 ppds solutions url MySolution                   # Maker portal deep link
 ```
@@ -40,19 +40,19 @@ ppds solutions url MySolution                   # Maker portal deep link
   state the target URL, get confirmation (especially Production), then run.
 - `export` defaults unmanaged; `--managed` for the deployable artifact.
   `--allow-outside-workspace` is required to write outside the working dir.
-- Import failed? `ppds importjobs list`, then `ppds importjobs get <id>`
-  (and `ppds importjobs data <id>` for the raw result XML).
+- Import failed? `ppds import-jobs list`, then `ppds import-jobs get <id>`
+  (and `ppds import-jobs data <id>` for the raw result XML).
 
 ## Target-environment configuration
 
 ```bash
 # Environment variables (the supported way to vary config per environment)
-ppds environmentvariables list --output-format Json
-ppds environmentvariables set <schema-name> "<value>"
+ppds environment-variables list --output-format Json
+ppds environment-variables set <schema-name> "<value>"
 
 # Connection references — find ones with no connection bound (import breaker)
-ppds connectionreferences list --unbound
-ppds connectionreferences analyze               # flow ↔ connection-reference map
+ppds connection-references list --unbound
+ppds connection-references analyze               # flow ↔ connection-reference map
 ppds connections list                           # available connections to bind
 
 # Deployment settings files (for pac/pipeline-style deployments)
@@ -67,9 +67,9 @@ ppds deployment-settings validate --solution MySolution --file ./deploy/dev.json
 |-------|---------|
 | `ppds solutions export --name MySolution` | positional: `ppds solutions export MySolution` |
 | `ppds solutions import --path file.zip` | positional: `ppds solutions import file.zip` |
-| `ppds solutions import --async --max-async-wait-time` (pac style) | import returns a job; `ppds importjobs wait <id>` does the waiting |
-| `ppds env-vars` / `ppds envvars` | the group is `ppds environmentvariables` |
-| `ppds connectionreferences update --connection <id>` | binding connections is not a CLI write today — `analyze`/`list` diagnose; bind in the Maker portal |
+| `ppds solutions import --async --max-async-wait-time` (pac style) | import returns a job; `ppds import-jobs wait <id>` does the waiting |
+| `ppds env-vars` / `ppds envvars` | the group is `ppds environment-variables` |
+| `ppds connection-references update --connection <id>` | binding connections is not a CLI write today — `analyze`/`list` diagnose; bind in the Maker portal |
 | `ppds solutions checker` / `clone` / `pack` | not in this CLI — use `pac` for those; PPDS covers list/get/export/import/components/publish/url |
 
 ## Skill boundaries

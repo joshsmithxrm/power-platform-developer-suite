@@ -94,7 +94,7 @@ These rules are not style; agents must follow them.
 3. **Preview before you execute.** Most PPDS mutation surfaces have a
    `--dry-run` preview: use it, show the user the result, then execute.
    `ppds data update --dry-run`, `ppds plugins deploy --dry-run`,
-   `ppds plugintraces delete --dry-run`, and friends. Only add `--confirm` /
+   `ppds plugin-traces delete --dry-run`, and friends. Only add `--confirm` /
    `--force` after a human has seen the preview. Where no `--dry-run` exists —
    notably `ppds data import`, `ppds data copy`, `ppds solutions import` —
    import into a sandbox first and lean on the rule 1–2 confirmation gates; for

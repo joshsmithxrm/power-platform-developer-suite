@@ -69,38 +69,38 @@ Key facts:
 ## Trace debugging recipe
 
 Plugin trace logs are the evidence. Filters:
-[references/cli-plugintraces.md](references/cli-plugintraces.md).
+[references/cli-plugin-traces.md](references/cli-plugin-traces.md).
 
 ```bash
 # 1. Make sure tracing is on (all = verbose; exception = errors only)
-ppds plugintraces settings get
-ppds plugintraces settings set all
+ppds plugin-traces settings get
+ppds plugin-traces settings set all
 
 # 2. Reproduce the failing operation (e.g. the Update that misbehaves)
 
 # 3. Find the trace
-ppds plugintraces list --errors-only --last-hour --entity account
-ppds plugintraces list --type AccountUpdatePlugin --message Update -n 20
+ppds plugin-traces list --errors-only --last-hour --entity account
+ppds plugin-traces list --type AccountUpdatePlugin --message Update -n 20
 
 # 4. Read it — message block + exception detail
-ppds plugintraces get <trace-id>
+ppds plugin-traces get <trace-id>
 
 # 5. See the whole transaction as a tree (correlation ID — finds chained/
 #    nested plugin executions and the slow step)
-ppds plugintraces timeline <trace-id>
-ppds plugintraces related <trace-id>          # flat list, same correlation
+ppds plugin-traces timeline <trace-id>
+ppds plugin-traces related <trace-id>          # flat list, same correlation
 
 # 6. Restore trace settings when done (all is noisy and costs storage)
-ppds plugintraces settings set exception
+ppds plugin-traces settings set exception
 
 # Housekeeping (destructive — preview first; durations like 7d, 24h, 30m)
-ppds plugintraces delete --older-than 7d --dry-run
+ppds plugin-traces delete --older-than 7d --dry-run
 ```
 
 Useful list filters: `--mode sync|async`, `--min-duration <ms>` (find slow
 steps), `--since/--until` (ISO 8601), `--correlation-id`, `--step-id`,
 `--record account/<guid>`, `--recursive` (nested depth >1 only). To export the
-list, `plugintraces list` takes `--output-format Json` or `Csv`.
+list, `plugin-traces list` takes `--output-format Json` or `Csv`.
 
 ## Common mistakes (do not invent these)
 
@@ -109,9 +109,9 @@ list, `plugintraces list` takes `--output-format Json` or `Csv`.
 | `ppds plugins deploy --assembly My.dll` | `extract --input My.dll` first, then `deploy --config registrations.json` |
 | `ppds plugins deploy --file registrations.json` | the flag is `--config` (alias `-c`) |
 | `ppds plugins register --assembly ...` for updates | `register` is first-time direct registration; the maintained loop is extract → diff → deploy |
-| `ppds plugintraces list --query "..."` / `--filter-xml` | `--filter <json-file>`, or the typed flags (`--entity`, `--message`, `--errors-only`, ...) |
-| `ppds traces ...` | the group is `ppds plugintraces` |
-| Leaving trace level at `all` | `ppds plugintraces settings set exception` after debugging |
+| `ppds plugin-traces list --query "..."` / `--filter-xml` | `--filter <json-file>`, or the typed flags (`--entity`, `--message`, `--errors-only`, ...) |
+| `ppds traces ...` | the group is `ppds plugin-traces` |
+| Leaving trace level at `all` | `ppds plugin-traces settings set exception` after debugging |
 
 ## Skill boundaries
 
