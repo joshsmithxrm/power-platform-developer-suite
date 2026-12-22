@@ -311,6 +311,7 @@ public static class CleanCommand
                 Console.Error.WriteLine($"  [!] Warning: {warning}");
         }
 
+        IReadOnlyDictionary<Guid, string>? dataProviders = null;
         var orphanStepIds = matches.Where(m => m.IsOrphaned).Select(m => m.Env!.Id).ToHashSet();
 
         foreach (var existingType in existingTypes)
@@ -367,6 +368,13 @@ public static class CleanCommand
                 {
                     Warn($"Type {existingType.TypeName} is not in the file, but it is kept because it has the hidden step \"{hidden.Name}\" ({hidden.Id}). " +
                         "Dataverse makes such a step for each Custom API. Remove the Custom API or the step first to delete the type.");
+                }
+                else if (remainingStepsCount == 0 &&
+                    (dataProviders ??= await service.ListDataProvidersByPluginTypeAsync(cancellationToken)).TryGetValue(existingType.Id, out var providers))
+                {
+                    // Dataverse would delete a type that belongs to a package, and leave the data provider pointing at nothing (GH #2273).
+                    Warn($"Type {existingType.TypeName} is not in the file, but it is kept because the data provider {providers} uses it. " +
+                        "Remove that data provider or give it another type first to delete the type.");
                 }
                 else if (remainingStepsCount == 0)
                 {

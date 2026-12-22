@@ -505,6 +505,13 @@ public interface IPluginRegistrationService
     Task DeleteStepAsync(Guid stepId, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// The names of the data providers that use a plugin type, by the type's ID. Dataverse deletes a type that belongs to
+    /// a package even when a data provider uses it, so check this before <see cref="DeletePluginTypeAsync"/>.
+    /// </summary>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    Task<IReadOnlyDictionary<Guid, string>> ListDataProvidersByPluginTypeAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Deletes a plugin type (only if it has no steps).
     /// </summary>
     /// <param name="pluginTypeId">The plugin type ID.</param>
