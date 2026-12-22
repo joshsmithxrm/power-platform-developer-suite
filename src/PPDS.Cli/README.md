@@ -654,7 +654,7 @@ Manage Power Platform solutions.
 | `ppds solutions list` | List solutions (supports `--include-managed`, `--filter`) |
 | `ppds solutions get <name>` | Get solution details by unique name |
 | `ppds solutions export <name>` | Export solution as ZIP file (supports `--managed`) |
-| `ppds solutions import <file>` | Import solution ZIP file (supports `--overwrite`, `--publish-workflows`) |
+| `ppds solutions import <file>` | Import solution ZIP file. Unmanaged customizations in the target are kept unless you add `--overwrite`, and workflows are activated only with `--publish-workflows` |
 | `ppds solutions components <name>` | List solution components (supports `--type`) |
 | `ppds solutions publish` | Publish all customizations |
 | `ppds solutions url <name>` | Get Maker portal URL for a solution |

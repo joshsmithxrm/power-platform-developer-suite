@@ -61,16 +61,16 @@ public interface ISolutionService
     /// Imports a solution from a ZIP file.
     /// </summary>
     /// <param name="solutionZip">The solution ZIP file contents.</param>
-    /// <param name="overwrite">Overwrite existing customizations.</param>
-    /// <param name="publishWorkflows">Automatically publish workflows.</param>
+    /// <param name="overwrite">Replace unmanaged customizations in the target. When false they are kept.</param>
+    /// <param name="publishWorkflows">Activate the solution's workflows after the import.</param>
     /// <param name="cancellationToken">Stops the wait for the import. An import that was sent may still run.</param>
     /// <returns>The id of the import job.</returns>
     /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException"><c>Solution.ImportFailed</c> when Dataverse refused the import;
     /// <c>Solution.ImportUnconfirmed</c> when it is not known whether the solution was imported.</exception>
     Task<Guid> ImportAsync(
         byte[] solutionZip,
-        bool overwrite = true,
-        bool publishWorkflows = true,
+        bool overwrite = false,
+        bool publishWorkflows = false,
         CancellationToken cancellationToken = default);
 
     /// <summary>

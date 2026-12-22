@@ -13,7 +13,10 @@ namespace PPDS.Cli.Commands.Solutions;
 /// </summary>
 public static class ImportCommand
 {
-    public static Command Create()
+    public static Command Create() => Create(connect: null);
+
+    /// <summary>Creates the command. <paramref name="connect"/> replaces the profile connection in tests.</summary>
+    internal static Command Create(Func<CancellationToken, Task<ServiceProvider>>? connect)
     {
         var fileArgument = new Argument<FileInfo>("file")
         {
@@ -22,14 +25,12 @@ public static class ImportCommand
 
         var overwriteOption = new Option<bool>("--overwrite", "-w")
         {
-            Description = "Overwrite unmanaged customizations (default: true)",
-            DefaultValueFactory = _ => true
+            Description = "Replace unmanaged customizations in the target with the solution's. Without it they are kept"
         };
 
         var publishWorkflowsOption = new Option<bool>("--publish-workflows")
         {
-            Description = "Automatically publish workflows (default: true)",
-            DefaultValueFactory = _ => true
+            Description = "Activate the workflows in the solution after the import. Without it the import activates none"
         };
 
         var command = new Command("import", "Import a solution from a ZIP file")
@@ -52,7 +53,7 @@ public static class ImportCommand
             var environment = parseResult.GetValue(SolutionsCommandGroup.EnvironmentOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
-            return await ExecuteAsync(file, overwrite, publishWorkflows, profile, environment, globalOptions, cancellationToken);
+            return await ExecuteAsync(file, overwrite, publishWorkflows, profile, environment, globalOptions, cancellationToken, connect);
         });
 
         return command;
@@ -65,7 +66,8 @@ public static class ImportCommand
         string? profile,
         string? environment,
         GlobalOptionValues globalOptions,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<CancellationToken, Task<ServiceProvider>>? connect)
     {
         var writer = ServiceFactory.CreateOutputWriter(globalOptions);
 
@@ -82,13 +84,15 @@ public static class ImportCommand
                 return ExitCodes.InvalidArguments;
             }
 
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
-                profile,
-                environment,
-                globalOptions.Verbose,
-                globalOptions.Debug,
-                ProfileServiceFactory.DefaultDeviceCodeCallback,
-                cancellationToken);
+            await using var serviceProvider = connect is not null
+                ? await connect(cancellationToken)
+                : await ProfileServiceFactory.CreateFromProfilesAsync(
+                    profile,
+                    environment,
+                    globalOptions.Verbose,
+                    globalOptions.Debug,
+                    ProfileServiceFactory.DefaultDeviceCodeCallback,
+                    cancellationToken);
 
             var solutionService = serviceProvider.GetRequiredService<ISolutionService>();
 
@@ -98,6 +102,12 @@ public static class ImportCommand
                 ConsoleHeader.WriteConnectedAs(connectionInfo);
                 Console.Error.WriteLine();
                 Console.Error.WriteLine($"Importing solution: {file.Name}...");
+                Console.Error.WriteLine(overwrite
+                    ? "  Unmanaged customizations: replaced by the solution's"
+                    : "  Unmanaged customizations: kept (use --overwrite to replace them)");
+                Console.Error.WriteLine(publishWorkflows
+                    ? "  Workflows: activated after the import"
+                    : "  Workflows: not activated by this import (use --publish-workflows to activate them)");
             }
 
             var solutionZip = await File.ReadAllBytesAsync(file.FullName, cancellationToken);
@@ -109,7 +119,9 @@ public static class ImportCommand
                 {
                     ImportJobId = importJobId,
                     FileName = file.Name,
-                    FileSizeBytes = file.Length
+                    FileSizeBytes = file.Length,
+                    Overwrite = overwrite,
+                    PublishWorkflows = publishWorkflows
                 };
                 writer.WriteSuccess(output);
             }
@@ -143,6 +155,12 @@ public static class ImportCommand
 
         [JsonPropertyName("fileSizeBytes")]
         public long FileSizeBytes { get; set; }
+
+        [JsonPropertyName("overwrite")]
+        public bool Overwrite { get; set; }
+
+        [JsonPropertyName("publishWorkflows")]
+        public bool PublishWorkflows { get; set; }
     }
 
     #endregion
