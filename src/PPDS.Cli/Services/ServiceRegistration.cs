@@ -129,13 +129,6 @@ public static class ServiceRegistration
             return new DataProviderService(pool, guard, logger);
         });
 
-        // SQL language service - uses ICachedMetadataProvider when available
-        services.AddTransient<ISqlLanguageService>(sp =>
-        {
-            var metadataProvider = sp.GetService<ICachedMetadataProvider>();
-            return new SqlLanguageService(metadataProvider);
-        });
-
         // Environment configuration
         // A host that must never lower protection (the MCP server) registers ProtectionLoweringPolicy.Refuse.
         services.AddSingleton<IEnvironmentConfigService>(sp =>

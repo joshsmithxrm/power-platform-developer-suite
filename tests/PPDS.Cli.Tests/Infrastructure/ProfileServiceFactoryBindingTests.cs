@@ -31,7 +31,7 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
         foreach (var key in new[] { ProfilePaths.ConfigDirEnvVar, EnvironmentVariableAuth.ClientIdVar,
             EnvironmentVariableAuth.ClientSecretVar, EnvironmentVariableAuth.TenantIdVar,
             EnvironmentVariableAuth.EnvironmentUrlVar, EnvironmentVariableAuth.CloudVar,
-            PPDS.Auth.Credentials.CredentialProviderFactory.SpnSecretEnvVar })
+            PPDS.Auth.Credentials.CredentialProviderFactory.SpnSecretEnvVar, "PPDS_TEST_CLIENT_SECRET" })
         {
             _original.Add(key, Environment.GetEnvironmentVariable(key));
             Environment.SetEnvironmentVariable(key, null);

@@ -371,8 +371,7 @@ public class ApiRequestCommandTests
     public void ResolveProtectionLevel_UnknownEnvironment_IsProduction()
     {
         // Fail-safe: an undetectable environment must resolve to Production so the write
-        // guard is conservative (unlike DmlSafetyGuard.DetectProtectionLevel which maps
-        // Unknown -> Development for SQL DML).
+        // guard is conservative.
         var level = ApiRequestCommand.ResolveProtectionLevel(EnvironmentType.Unknown, configuredProtection: null);
         Assert.Equal(ProtectionLevel.Production, level);
     }

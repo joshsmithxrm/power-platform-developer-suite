@@ -9,54 +9,49 @@ namespace PPDS.Cli.Tests.Services.Query.Intellisense;
 [Trait("Category", "Unit")]
 public class SqlValidatorTests
 {
-    /// <summary>
-    /// Validator with no metadata provider (parse-only validation).
-    /// </summary>
-    private readonly SqlValidator _validator = new(metadataProvider: null);
-
     // ────────────────────────────────────────────
     //  Valid SQL returns no diagnostics
     // ────────────────────────────────────────────
 
     [Fact]
-    public async Task ValidateAsync_ValidSelect_ReturnsNoDiagnostics()
+    public void Validate_ValidSelect_ReturnsNoDiagnostics()
     {
-        var diagnostics = await _validator.ValidateAsync("SELECT name FROM account");
+        var diagnostics = SqlValidator.Validate("SELECT name FROM account");
 
         diagnostics.Should().BeEmpty();
     }
 
     [Fact]
-    public async Task ValidateAsync_ValidInsert_ReturnsNoDiagnostics()
+    public void Validate_ValidInsert_ReturnsNoDiagnostics()
     {
-        var diagnostics = await _validator.ValidateAsync(
+        var diagnostics = SqlValidator.Validate(
             "INSERT INTO account (name) VALUES ('Contoso')");
 
         diagnostics.Should().BeEmpty();
     }
 
     [Fact]
-    public async Task ValidateAsync_ValidUpdate_ReturnsNoDiagnostics()
+    public void Validate_ValidUpdate_ReturnsNoDiagnostics()
     {
-        var diagnostics = await _validator.ValidateAsync(
+        var diagnostics = SqlValidator.Validate(
             "UPDATE account SET name = 'Fabrikam' WHERE accountid = '00000000-0000-0000-0000-000000000001'");
 
         diagnostics.Should().BeEmpty();
     }
 
     [Fact]
-    public async Task ValidateAsync_ValidDelete_ReturnsNoDiagnostics()
+    public void Validate_ValidDelete_ReturnsNoDiagnostics()
     {
-        var diagnostics = await _validator.ValidateAsync(
+        var diagnostics = SqlValidator.Validate(
             "DELETE FROM account WHERE name = 'Contoso'");
 
         diagnostics.Should().BeEmpty();
     }
 
     [Fact]
-    public async Task ValidateAsync_ValidSelectWithJoin_ReturnsNoDiagnostics()
+    public void Validate_ValidSelectWithJoin_ReturnsNoDiagnostics()
     {
-        var diagnostics = await _validator.ValidateAsync(
+        var diagnostics = SqlValidator.Validate(
             "SELECT a.name, c.fullname FROM account a " +
             "INNER JOIN contact c ON a.accountid = c.parentcustomerid");
 
@@ -68,9 +63,9 @@ public class SqlValidatorTests
     // ────────────────────────────────────────────
 
     [Fact]
-    public async Task ValidateAsync_InvalidSql_ReturnsDiagnosticsWithError()
+    public void Validate_InvalidSql_ReturnsDiagnosticsWithError()
     {
-        var diagnostics = await _validator.ValidateAsync("SELECTT name FROMM account");
+        var diagnostics = SqlValidator.Validate("SELECTT name FROMM account");
 
         diagnostics.Should().NotBeEmpty();
         diagnostics.Should().AllSatisfy(d =>
@@ -83,10 +78,10 @@ public class SqlValidatorTests
     }
 
     [Fact]
-    public async Task ValidateAsync_MissingSemicolon_ReturnsDiagnostic()
+    public void Validate_MissingSemicolon_ReturnsDiagnostic()
     {
         // Totally broken SQL should produce a diagnostic
-        var diagnostics = await _validator.ValidateAsync("SELECT FROM");
+        var diagnostics = SqlValidator.Validate("SELECT FROM");
 
         diagnostics.Should().NotBeEmpty();
     }
@@ -96,10 +91,10 @@ public class SqlValidatorTests
     // ────────────────────────────────────────────
 
     [Fact]
-    public async Task ValidateAsync_MultipleSyntaxErrors_ReturnsMultipleDiagnostics()
+    public void Validate_MultipleSyntaxErrors_ReturnsMultipleDiagnostics()
     {
         // This SQL is entirely broken and should produce at least one diagnostic
-        var diagnostics = await _validator.ValidateAsync(
+        var diagnostics = SqlValidator.Validate(
             "SELECTT FROMM WHEREE AND ORDERBY");
 
         diagnostics.Should().NotBeEmpty();
@@ -111,25 +106,25 @@ public class SqlValidatorTests
     // ────────────────────────────────────────────
 
     [Fact]
-    public async Task ValidateAsync_EmptyString_ReturnsNoDiagnostics()
+    public void Validate_EmptyString_ReturnsNoDiagnostics()
     {
-        var diagnostics = await _validator.ValidateAsync("");
+        var diagnostics = SqlValidator.Validate("");
 
         diagnostics.Should().BeEmpty();
     }
 
     [Fact]
-    public async Task ValidateAsync_WhitespaceOnly_ReturnsNoDiagnostics()
+    public void Validate_WhitespaceOnly_ReturnsNoDiagnostics()
     {
-        var diagnostics = await _validator.ValidateAsync("   ");
+        var diagnostics = SqlValidator.Validate("   ");
 
         diagnostics.Should().BeEmpty();
     }
 
     [Fact]
-    public async Task ValidateAsync_NullInput_ReturnsNoDiagnostics()
+    public void Validate_NullInput_ReturnsNoDiagnostics()
     {
-        var diagnostics = await _validator.ValidateAsync(null!);
+        var diagnostics = SqlValidator.Validate(null!);
 
         diagnostics.Should().BeEmpty();
     }
@@ -139,10 +134,10 @@ public class SqlValidatorTests
     // ────────────────────────────────────────────
 
     [Fact]
-    public async Task ValidateAsync_ErrorAtKnownPosition_PositionIsWithinInput()
+    public void Validate_ErrorAtKnownPosition_PositionIsWithinInput()
     {
         var sql = "SELECT name FRON account";
-        var diagnostics = await _validator.ValidateAsync(sql);
+        var diagnostics = SqlValidator.Validate(sql);
 
         diagnostics.Should().NotBeEmpty();
         foreach (var diagnostic in diagnostics)
@@ -157,9 +152,9 @@ public class SqlValidatorTests
     // ────────────────────────────────────────────
 
     [Fact]
-    public async Task ValidateAsync_ComplexValidSql_ReturnsNoDiagnostics()
+    public void Validate_ComplexValidSql_ReturnsNoDiagnostics()
     {
-        var diagnostics = await _validator.ValidateAsync(
+        var diagnostics = SqlValidator.Validate(
             "SELECT TOP 10 a.name, COUNT(*) AS cnt " +
             "FROM account a " +
             "INNER JOIN contact c ON a.accountid = c.parentcustomerid " +
