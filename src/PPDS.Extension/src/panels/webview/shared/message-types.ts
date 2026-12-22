@@ -4,8 +4,6 @@
  * and webview (TypeScript, browser) to ensure type-safe communication.
  */
 
-import type { ServiceEndpointEntityType } from './service-endpoint-form.js';
-
 // Import daemon response types that appear in message payloads
 import type { QueryResultResponse, CompletionItemDto, MetadataEntityDetailDto, WebResourceInfoDto, MetadataGlobalChoiceSummaryDto, MetadataOptionSetDto, MetadataAuthoringResult, MetadataDeleteResult } from '../../../types.js';
 
@@ -484,103 +482,4 @@ export type WebResourcesPanelHostToWebview =
     | { command: 'publishResult'; count: number; error?: string }
     | { command: 'daemonReconnected' };
 
-// ── Plugins Panel ────────────────────────────────────────────────────────────
-
-/** Asks the webview to read an endpoint again after an edit that ended without a saved record to show. */
-export interface EndpointRead {
-    nodeId: string;
-    seq: number;
-    retry: boolean;
-}
-
-export interface PluginDetailTarget {
-    environmentUrl: string;
-    profileName?: string;
-}
-
-/** Messages the Plugins Panel webview sends to the extension host. */
-export type PluginsPanelWebviewToHost =
-    | { command: 'ready' }
-    | { command: 'setViewMode'; mode: 'assembly' | 'message' | 'entity' }
-    | { command: 'expandNode'; nodeId: string; nodeType: string }
-    | { command: 'selectNode'; nodeId: string; nodeType: string }
-    | { command: 'search'; text: string }
-    | { command: 'applyFilter'; hideHidden: boolean; hideMicrosoft: boolean }
-    | { command: 'registerEntity'; entityType: string; parentId?: string; fields: Record<string, unknown> }
-    /** Replaces the binary of the record `id`; target: the environment and profile the record was listed from. */
-    | { command: 'uploadBinary'; entityType: 'assembly' | 'package'; id: string; fileName: string; content: string; target: PluginDetailTarget | null }
-    | { command: 'updateEntity'; entityType: ServiceEndpointEntityType; target: PluginDetailTarget; id: string; fields: Record<string, unknown> }
-    | { command: 'updateEntity'; entityType: 'assembly' | 'package' | 'step' | 'image' | 'customApi' | 'customapi' | 'dataprovider'; id: string; fields: Record<string, unknown> }
-    // Enable, disable, unregister and download are tree context-menu commands
-    // (`ppds.pluginTree*`), run by PluginsPanel.runTreeCommand, not webview messages.
-    | { command: 'requestEnvironmentList' }
-    | { command: 'openHelp' }
-    | { command: 'webviewError'; error: string; stack?: string }
-    | { command: 'copyToClipboard'; text: string };
-
-/** Messages the extension host sends to the Plugins Panel webview. */
-export type PluginsPanelHostToWebview =
-    | { command: 'updateEnvironment'; name: string; profileName?: string; envType: string | null; envColor: string | null }
-    /** target: the environment and profile the tree was read from, or null when the panel has no environment. */
-    | { command: 'treeLoaded'; data: PluginTreeData; target: PluginDetailTarget | null }
-    | { command: 'childrenLoaded'; parentId: string; children: PluginTreeNode[] }
-    | { command: 'nodeUpdated'; node: PluginTreeNode }
-    | { command: 'nodeRemoved'; nodeId: string }
-    | { command: 'endpointWriteFinished'; nodeId: string; seq: number }
-    /** The confirmation was dismissed, so nothing was sent. */
-    | { command: 'endpointEditCancelled'; endpoint: EndpointRead }
-    /** nodeId: the tree node the detail belongs to; seq: when its read started (see plugin-detail-state.ts). */
-    | { command: 'detailLoaded'; target: PluginDetailTarget; detail: Record<string, unknown>; nodeId?: string; seq?: number }
-    | { command: 'messagesLoaded'; messages: string[] }
-    | { command: 'entitiesLoaded'; entities: string[] }
-    | { command: 'attributesLoaded'; attributes: AttributeViewDto[] }
-    | { command: 'showRegisterForm'; formType: 'step' | 'image' | 'assembly' | 'package' | 'webhook' | 'serviceendpoint' | 'customapi' | 'dataprovider'; parentId?: string; contract?: string }
-    | { command: 'showUpdateForm'; formType: 'webhook' | 'serviceendpoint'; target: PluginDetailTarget; id: string; data: Record<string, unknown>; contract?: string }
-    | { command: 'showUpdateForm'; formType: 'step' | 'image' | 'assembly' | 'package' | 'customapi' | 'dataprovider'; id: string; data: Record<string, unknown>; contract?: string }
-    | { command: 'loading' }
-    | { command: 'error'; message: string; endpoint?: EndpointRead }
-    | { command: 'detailError'; message: string }
-    | { command: 'daemonReconnected' };
-
-/** Tree data sent on initial load. */
-export interface PluginTreeData {
-    assemblies: PluginTreeNode[];
-    packages: PluginTreeNode[];
-    serviceEndpoints: PluginTreeNode[];
-    customApis: PluginTreeNode[];
-    dataSources: PluginTreeNode[];
-    /** Human-readable summary e.g. "2 packages — 3 assemblies — 336 custom APIs" */
-    statusSummary?: string;
-}
-
-/** A single node in the plugin tree. */
-export interface PluginTreeNode {
-    id: string;
-    name: string;
-    nodeType: string;
-    icon?: string;
-    badge?: string;
-    isEnabled?: boolean;
-    isManaged?: boolean;
-    isHidden?: boolean;
-    children?: PluginTreeNode[];
-    hasChildren?: boolean;
-}
-
-/** Attribute info sent when entity attributes are loaded. */
-export interface AttributeViewDto {
-    logicalName: string;
-    displayName: string;
-    attributeType: string;
-}
-
-/** Shape of a child entity returned by the daemon for lazy tree loading. */
-export interface PluginEntityChild {
-    id: string;
-    name?: string;
-    typeName?: string;
-    nodeType?: string;
-    isEnabled?: boolean;
-    isManaged?: boolean;
-    hasChildren?: boolean;
-}
+// The Plugins Panel's messages are in plugin-messages.ts.

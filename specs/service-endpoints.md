@@ -319,9 +319,9 @@ Service endpoints and webhooks appear as root-level nodes in the Assembly view o
 
 | Action | Behavior |
 |--------|----------|
-| Update | Opens endpoint update form |
-| Unregister | Confirmation dialog with cascade preview → `serviceEndpoints/unregister` RPC |
-| Register Step | Opens step registration form pre-bound to this endpoint |
+| Update | Opens the update form: name, URL and credentials of a webhook; name and description of a queue, topic or event hub |
+| Unregister | Confirmation → `serviceEndpoints/unregister` RPC, never with `force` |
+| Register Step | Opens the step form for this endpoint |
 
 **Registration forms:**
 
@@ -652,13 +652,9 @@ Response:
 | Error | Condition | Recovery |
 |-------|-----------|----------|
 | `ServiceEndpoint.NotFound` | Endpoint name or ID doesn't exist | Use `list` to find valid names/IDs |
-| `ServiceEndpoint.DuplicateName` | Name already used by another endpoint | Choose a unique name |
-| `ServiceEndpoint.InvalidUrl` | Webhook URL is not a well-formed absolute URI | Fix URL format |
-| `ServiceEndpoint.InvalidSasKey` | SAS key is not exactly 44 characters | Provide correct SAS key |
-| `ServiceEndpoint.InvalidNamespace` | Namespace address doesn't start with `sb://` | Use `sb://` prefix |
-| `ServiceEndpoint.MissingAuth` | No auth key/value pair for HttpHeader/HttpQueryString | Provide at least one key/value pair |
-| `ServiceEndpoint.CascadeConstraint` | Child steps exist on unregister without force | Use `--force` to delete children |
-| `ServiceEndpoint.InvalidMessageFormat` | .NETBinary used with EventHub | Use XML or JSON for EventHub |
+| `ServiceEndpoint.NameInUse` | Name already used by another endpoint | Choose a unique name |
+| `ServiceEndpoint.ValidationFailed` | A value is not valid: a webhook URL that is not an absolute URI, a SAS key that is not 44 characters, a namespace address without `sb://`, a missing key/value pair, or .NET Binary with an event hub. The message names it | Correct that value |
+| `ServiceEndpoint.HasDependents` | Child steps exist on unregister without force | Unregister the steps first, or use `--force` |
 
 ### Recovery Strategies
 

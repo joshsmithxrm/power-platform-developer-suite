@@ -87,7 +87,16 @@ public partial class RpcMethodHandler
 
             await Task.WhenAll(serviceEndpointsTask, customApisTask, dataSourcesTask);
 
-            response.ServiceEndpoints = (await serviceEndpointsTask).Select(MapServiceEndpointToDto).ToList();
+            var serviceEndpoints = await serviceEndpointsTask;
+            var stepsPerEndpoint = await ListStepsWithImagesAsync(registrationService, serviceEndpoints.Select(e => e.Id).ToList(), ct);
+            response.ServiceEndpoints = serviceEndpoints
+                .Select((endpoint, index) =>
+                {
+                    var dto = FillServiceEndpointDto(new PluginServiceEndpointInfoDto(), endpoint);
+                    dto.Steps = stepsPerEndpoint[index];
+                    return dto;
+                })
+                .ToList();
             response.CustomApis = (await customApisTask).Select(MapCustomApiToDto).ToList();
             response.DataSources = (await dataSourcesTask).Select(MapDataSourceToDto).ToList();
 
@@ -162,15 +171,36 @@ public partial class RpcMethodHandler
         List<PluginTypeInfoDto> typeOutputs,
         CancellationToken cancellationToken)
     {
-        if (types.Count == 0)
-            return;
+        var stepsPerType = await ListStepsWithImagesAsync(registrationService, types.Select(t => t.Id).ToList(), cancellationToken);
+        for (var i = 0; i < types.Count; i++)
+        {
+            typeOutputs.Add(new PluginTypeInfoDto
+            {
+                Id = types[i].Id.ToString(),
+                TypeName = types[i].TypeName,
+                Steps = stepsPerType[i]
+            });
+        }
+    }
+
+    /// <summary>
+    /// The steps, with their images, registered on each event handler (a plug-in type or a service
+    /// endpoint), in the order of <paramref name="eventHandlerIds"/>.
+    /// </summary>
+    private static async Task<List<List<PluginStepInfo>>> ListStepsWithImagesAsync(
+        IPluginRegistrationService registrationService,
+        List<Guid> eventHandlerIds,
+        CancellationToken cancellationToken)
+    {
+        if (eventHandlerIds.Count == 0)
+            return [];
 
         // Fetch all steps in parallel - each call gets its own client from the pool
-        var stepTasks = types.Select(t => registrationService.ListStepsForTypeAsync(t.Id, options: null, cancellationToken));
-        var stepsPerType = await Task.WhenAll(stepTasks);
+        var stepTasks = eventHandlerIds.Select(id => registrationService.ListStepsForTypeAsync(id, options: null, cancellationToken));
+        var stepsPerHandler = await Task.WhenAll(stepTasks);
 
         // Collect all steps for image fetching
-        var allSteps = stepsPerType.SelectMany(s => s).ToList();
+        var allSteps = stepsPerHandler.SelectMany(s => s).ToList();
 
         // Fetch all images in parallel if there are steps
         Dictionary<Guid, List<PluginImageInfoModel>> imagesByStepId = [];
@@ -183,46 +213,34 @@ public partial class RpcMethodHandler
                 .ToDictionary(t => t.Id, t => t.images);
         }
 
-        // Build DTOs
-        for (var i = 0; i < types.Count; i++)
-        {
-            var type = types[i];
-            var stepsForType = stepsPerType[i];
-
-            var typeOutput = new PluginTypeInfoDto
+        return stepsPerHandler
+            .Select(steps => steps.Select(step => new PluginStepInfo
             {
-                Id = type.Id.ToString(),
-                TypeName = type.TypeName,
-                Steps = stepsForType.Select(step => new PluginStepInfo
-                {
-                    Id = step.Id.ToString(),
-                    Name = step.Name,
-                    Message = step.Message,
-                    Entity = step.PrimaryEntity,
-                    Stage = step.Stage,
-                    Mode = step.Mode,
-                    ExecutionOrder = step.ExecutionOrder,
-                    FilteringAttributes = step.FilteringAttributes,
-                    IsEnabled = step.IsEnabled,
-                    Description = step.Description,
-                    Deployment = step.Deployment,
-                    RunAsUser = step.ImpersonatingUserName,
-                    AsyncAutoDelete = step.AsyncAutoDelete,
-                    Images = imagesByStepId.TryGetValue(step.Id, out var images)
-                        ? images.Select(img => new PluginImageInfo
-                        {
-                            Id = img.Id.ToString(),
-                            Name = img.Name,
-                            EntityAlias = img.EntityAlias ?? img.Name,
-                            ImageType = img.ImageType,
-                            Attributes = img.Attributes
-                        }).ToList()
-                        : []
-                }).ToList()
-            };
-
-            typeOutputs.Add(typeOutput);
-        }
+                Id = step.Id.ToString(),
+                Name = step.Name,
+                Message = step.Message,
+                Entity = step.PrimaryEntity,
+                Stage = step.Stage,
+                Mode = step.Mode,
+                ExecutionOrder = step.ExecutionOrder,
+                FilteringAttributes = step.FilteringAttributes,
+                IsEnabled = step.IsEnabled,
+                Description = step.Description,
+                Deployment = step.Deployment,
+                RunAsUser = step.ImpersonatingUserName,
+                AsyncAutoDelete = step.AsyncAutoDelete,
+                Images = imagesByStepId.TryGetValue(step.Id, out var images)
+                    ? images.Select(img => new PluginImageInfo
+                    {
+                        Id = img.Id.ToString(),
+                        Name = img.Name,
+                        EntityAlias = img.EntityAlias ?? img.Name,
+                        ImageType = img.ImageType,
+                        Attributes = img.Attributes
+                    }).ToList()
+                    : []
+            }).ToList())
+            .ToList();
     }
 
     #endregion
@@ -240,13 +258,22 @@ public class PluginsListResponse
     public List<PluginPackageInfo> Packages { get; set; } = [];
 
     [JsonPropertyName("serviceEndpoints")]
-    public List<ServiceEndpointDto> ServiceEndpoints { get; set; } = [];
+    public List<PluginServiceEndpointInfoDto> ServiceEndpoints { get; set; } = [];
 
     [JsonPropertyName("customApis")]
     public List<CustomApiDto> CustomApis { get; set; } = [];
 
     [JsonPropertyName("dataSources")]
     public List<DataSourceDto> DataSources { get; set; } = [];
+}
+
+/// <summary>
+/// A webhook or service endpoint in plugins/list, with the steps registered on it.
+/// </summary>
+public class PluginServiceEndpointInfoDto : ServiceEndpointDto
+{
+    [JsonPropertyName("steps")]
+    public List<PluginStepInfo> Steps { get; set; } = [];
 }
 
 /// <summary>
