@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Text.Json.Serialization;
 using ModelContextProtocol.Server;
-using PPDS.Auth;
 using PPDS.Mcp.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 
@@ -39,17 +38,7 @@ public sealed class EnvSelectTool : McpToolBase
             var result = await Context.ResolveEnvironmentSelectionAsync(environment, cancellationToken).ConfigureAwait(false);
 
             if (!result.Success)
-            {
-                // No environment matches the name: reported with the code the daemon uses for it (#1719).
-                // Other resolution failures (for example a direct connection that failed) stay generic.
-                if (result.ErrorCode == AuthErrorCodes.EnvironmentNotFound)
-                    throw new PpdsException(ErrorCodes.Connection.EnvironmentNotFound, result.ErrorMessage!);
-                if (result.ErrorCode == AuthErrorCodes.EnvironmentAmbiguous)
-                    throw new PpdsException(ErrorCodes.Connection.AmbiguousEnvironment, result.ErrorMessage!);
-
-                throw new InvalidOperationException(
-                    result.ErrorMessage ?? $"Environment '{environment}' not found. Use ppds_env_list to see available environments.");
-            }
+                throw Context.SelectionFailed(environment.Trim(), result);
 
             var resolved = result.Environment!;
 
