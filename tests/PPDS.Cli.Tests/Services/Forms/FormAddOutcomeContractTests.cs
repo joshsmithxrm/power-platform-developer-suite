@@ -104,8 +104,6 @@ internal sealed class LegacyOnlyFormService : IFormService
     }
     public Task<ListResult<FormInfo>> ListAsync(string entityLogicalName, CancellationToken ct = default) => throw new NotSupportedException();
     public Task<FormDetail?> GetAsync(string entityLogicalName, string formName, bool unpublished = false, CancellationToken ct = default) => throw new NotSupportedException();
-    public Task<FormAuthoringResult> AddFieldDraftAsync(AddFieldDraftRequest request, IProgressReporter? reporter = null, CancellationToken ct = default) => throw new NotSupportedException();
-    public Task<FormAuthoringResult> PublishFormEntityAsync(PublishFormEntityRequest request, IProgressReporter? reporter = null, CancellationToken ct = default) => throw new NotSupportedException();
     public Task SetFormXmlAsync(SetFormXmlRequest request, IProgressReporter? reporter = null, CancellationToken ct = default) => throw new NotSupportedException();
     public Task<TabResult> AddTabAsync(AddTabRequest request, IProgressReporter? reporter = null, CancellationToken ct = default) => throw new NotSupportedException();
     public Task UpdateTabAsync(UpdateTabRequest request, IProgressReporter? reporter = null, CancellationToken ct = default) => throw new NotSupportedException();

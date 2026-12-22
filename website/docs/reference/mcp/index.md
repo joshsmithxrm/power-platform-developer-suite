@@ -6,7 +6,7 @@ description: Model Context Protocol server for AI assistant integration
 
 # MCP Server
 
-The [Model Context Protocol](https://modelcontextprotocol.io) is an open standard that lets AI assistants call external tools through a uniform JSON-RPC interface. `PPDS.Mcp` is a stdio-based MCP server that exposes Power Platform and Dataverse operations as MCP tools, so assistants like Claude Code and Cursor can query metadata, run FetchXML or SQL, inspect plugin traces, and edit schema against your environments using the same authentication and services as the PPDS CLI.
+The [Model Context Protocol](https://modelcontextprotocol.io) is an open standard that lets AI assistants call external tools through a uniform JSON-RPC interface. `PPDS.Mcp` is a stdio-based MCP server that exposes Power Platform and Dataverse operations as MCP tools, so assistants like Claude Code and Cursor can query metadata, run FetchXML or SQL, and inspect plugin traces in your environments using the same authentication and services as the PPDS CLI.
 
 :::warning[Plug-in trace deletion in PPDS.Mcp 1.x]
 
@@ -62,11 +62,11 @@ The server accepts command-line flags that scope what the AI can do within a ses
 | `--profile <name>` | Pin the session to a named PPDS auth profile. Recommended for any production-adjacent use. If omitted, the server uses the active profile at the time of the first tool call. |
 | `--environment <url>` | Pin the session to a specific environment URL. The assistant cannot switch away from this environment. |
 | `--allowed-env <url>` | Add an environment URL to the allowlist for `ppds_env_select`. Repeatable. If you do not pass any `--allowed-env`, environment switching is disabled and the session is locked to the initial environment. |
-| `--read-only` | Reject all mutating operations (INSERT, UPDATE, DELETE, and any metadata authoring tool). Use this for exploratory AI sessions where the assistant should only read data. |
+| `--read-only` | In 1.x, refuse every tool that writes. 2.0 has no such tool, so there it is accepted and changes nothing. |
 
-Flags are parsed at process start, so each MCP server entry in your client config represents one session configuration. To give the assistant access to both a read-only production session and a writable dev session, register two `mcpServers` entries with different names and flags.
+Flags are parsed at process start, so each MCP server entry in your client config represents one session configuration. To give the assistant one session on production and another on development, register two `mcpServers` entries with different names and flags.
 
-Example — read-only production plus writable dev:
+Example: one session locked to production, one that can switch between development and test:
 
 ```json
 {
@@ -93,26 +93,18 @@ Example — read-only production plus writable dev:
 
 ## Available tool categories
 
-The server currently exposes 41 tools grouped by domain. This reference lists the categories; browse [`src/PPDS.Mcp/Tools/`](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/main/src/PPDS.Mcp/Tools) on GitHub for the exhaustive list with parameter schemas.
+The server has 15 tools, and all of them only read. For everything else, and for every change, an agent uses the [PPDS CLI](/docs/reference/cli).
 
-| Category | Purpose | Example tools |
-|----------|---------|---------------|
+| Category | Purpose | Tools |
+|----------|---------|-------|
 | Auth and environment | Identify the active profile, list and select environments | `ppds_auth_who`, `ppds_env_list`, `ppds_env_select` |
-| Metadata (read) | Inspect tables, attributes, relationships, and keys | `ppds_metadata_entities`, `ppds_metadata_entity` |
-| Metadata authoring | Create and update tables, columns, relationships, keys, and choices | `ppds_metadata_create_table`, `ppds_metadata_add_column`, `ppds_metadata_create_relationship`, `ppds_metadata_create_choice` |
-| Data | Schema introspection and sample-record analysis | `ppds_data_schema`, `ppds_data_analyze` |
-| Query | Execute SQL (transpiled to FetchXML) or raw FetchXML | `ppds_query_sql`, `ppds_query_fetch` |
-| Plugin registration | List assemblies, types, and step registrations | `ppds_plugins_list`, `ppds_plugins_get` |
-| Plugin traces | List, fetch, and build execution timelines from trace logs | `ppds_plugin_traces_list`, `ppds_plugin_traces_timeline`, `ppds_plugin_traces_delete` |
-| Custom APIs | Enumerate registered custom APIs | `ppds_custom_apis_list` |
+| Query | Run a SQL SELECT or FetchXML | `ppds_query_sql`, `ppds_query_fetch` |
+| Metadata | Inspect tables, columns, relationships and keys | `ppds_metadata_entities`, `ppds_metadata_entity`, `ppds_data_schema` |
+| Plugin registration | List and show assemblies, types, steps and images | `ppds_plugins_list`, `ppds_plugins_get` |
+| Plugin traces | List and show traces, and build execution timelines | `ppds_plugin_traces_list`, `ppds_plugin_traces_get`, `ppds_plugin_traces_timeline` |
 | Solutions | List solutions and their components | `ppds_solutions_list`, `ppds_solutions_components` |
-| Import jobs | Inspect solution import history | `ppds_import_jobs_list`, `ppds_import_jobs_get` |
-| Connection references | List, fetch, and analyze connection references and their bindings | `ppds_connection_references_list`, `ppds_connection_references_analyze` |
-| Environment variables | Read and set environment variable values | `ppds_environment_variables_list`, `ppds_environment_variables_set` |
-| Web resources | List, fetch, and publish web resources | `ppds_web_resources_list`, `ppds_web_resources_publish` |
-| Service endpoints and data providers | Enumerate service endpoints and virtual-table data providers | `ppds_service_endpoints_list`, `ppds_data_providers_list` |
 
-A generated per-tool reference with parameter schemas will ship in a later docs release. Until then, each tool's `[Description]` attribute in source is the authoritative contract and is what the AI assistant sees when deciding which tool to call.
+This page describes PPDS 2.0, which is unreleased. PPDS.Mcp 1.2.2 has more tools, and some of them write: start it with `--read-only`. The [upgrade guide](../../guides/upgrade-to-2.0.md#removed-mcp-tools) lists the removed tools and what to use instead.
 
 ## Authentication
 
@@ -128,10 +120,10 @@ If you omit `--profile`, the server resolves to the active profile when the firs
 
 ## Permissions and safety
 
-MCP clients surface tool calls to the user for approval, but an AI assistant can still propose surprising operations — a schema change in response to a vague data question, or a `DELETE` against the wrong table. Two guardrails help:
+No tool changes Dataverse, so a wrong tool call cannot either. An assistant can still read more than you meant, or read the wrong environment:
 
-- **Use `--read-only` for exploratory sessions.** Any write, delete, or metadata authoring tool is rejected before it reaches Dataverse. The assistant sees the rejection and adapts.
-- **Constrain environments with `--environment` or `--allowed-env`.** Pin production sessions to the production URL and omit any allowlist — the assistant cannot switch environments and cannot accidentally target dev or test.
+- **Constrain environments with `--environment` or `--allowed-env`.** Pin a production session to the production URL and omit any allowlist: the assistant cannot switch environments.
+- **Give the profile only the rights it needs.** The tools read what the signed-in user may read.
 
 Treat the MCP server the same way you treat an interactive CLI session: scope its auth, constrain its target, and read the tool calls before approving them.
 

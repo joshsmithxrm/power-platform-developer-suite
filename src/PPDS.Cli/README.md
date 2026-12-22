@@ -180,7 +180,9 @@ The saved type decides whether writes to the environment need a confirmation: Pr
 
 #### Confirming a protected environment
 
-Every command that writes to Dataverse, except the `data` commands, writes to a protected environment only when you confirm its address with `--confirm-env <url>`. Without it nothing is written and the command exits 11. This is checked before the command connects. A `--dry-run` needs no confirmation. `--force` answers other questions, not this one. At a terminal the command asks for the address instead, unless `CI`, `TF_BUILD` or `GITHUB_ACTIONS` is set or standard error goes to a file. The address of another environment is always refused.
+Every command that writes to Dataverse writes to a protected environment only when you confirm its address with `--confirm-env <url>`. Without it nothing is written and the command exits 11. This is checked before the command connects; only an environment that you gave by name is looked up first, which signs in. A `--dry-run` needs no confirmation. `--force` answers other questions, not this one. At a terminal the command asks for the address instead, unless `CI`, `TF_BUILD` or `GITHUB_ACTIONS` is set or standard error goes to a file. The address of another environment is always refused.
+
+`data copy` needs only its target confirmed. For `data update` and `data delete`, `--reviewed` with the code of a dry run confirms the environment too: the dry run shows the address and its protection next to the code, and the code is valid only there.
 
 A build machine normally has no saved types, so a pipeline needs the option for every environment:
 
@@ -448,7 +450,8 @@ Options:
 - `--filter` - SQL-like filter expression to match records
 - `--set`, `-s` - Field values to set (field=value, comma-separated)
 - `--mapping`, `-m` - Path to column mapping JSON file (for --file mode)
-- `--force` - Skip confirmation prompt (required for non-interactive)
+- `--force` - Skip the question about the records (required for non-interactive). A protected environment still needs `--confirm-env`
+- `--confirm-env` - Confirm a protected environment by its full URL
 - `--dry-run` - Preview records without updating
 - `--max-affected` - Maximum records to update; if more match, nothing is updated
 - `--batch-size` - Records per batch (default: 100)
@@ -461,7 +464,7 @@ Options:
 
 **Safety Features:**
 - All updates require confirmation by default (type `update N` where N is the count)
-- Use `--force` to bypass confirmation in scripts/CI
+- Use `--force` to skip that question in scripts/CI, and `--confirm-env <url>` for a protected environment
 - Use `--dry-run` to preview what would be updated
 
 #### Delete
@@ -495,7 +498,8 @@ Options:
 - `--file` - Path to file containing record IDs (JSON array or CSV)
 - `--id-column` - Column name for CSV file (default: entity primary key)
 - `--filter` - SQL-like filter expression to match records
-- `--force` - Skip confirmation prompt (required for non-interactive)
+- `--force` - Skip the question about the records (required for non-interactive). A protected environment still needs `--confirm-env`
+- `--confirm-env` - Confirm a protected environment by its full URL
 - `--dry-run` - Preview records without deleting
 - `--max-affected` - Maximum records to delete; if more match, nothing is deleted
 - `--batch-size` - Records per batch (default: 100)
@@ -508,7 +512,7 @@ Options:
 
 **Safety Features:**
 - All deletes require confirmation by default (type `delete N` where N is the count)
-- Use `--force` to bypass confirmation in scripts/CI
+- Use `--force` to skip that question in scripts/CI, and `--confirm-env <url>` for a protected environment
 - Use `--dry-run` to preview what would be deleted
 - Use `--max-affected` to delete nothing when more records match than you expect
 
@@ -533,7 +537,8 @@ ppds data truncate --entity account --batch-size 500 --force
 Options:
 - `--entity` (required) - Target entity logical name. `-e` still works but is deprecated for entities; use `--entity`
 - `--dry-run` - Preview record count without deleting
-- `--force` - Skip confirmation prompt (required for non-interactive)
+- `--force` - Skip the question about the records (required for non-interactive). A protected environment still needs `--confirm-env`
+- `--confirm-env` - Confirm a protected environment by its full URL
 - `--batch-size` - Records per delete batch (default: 1000, max: 1000)
 - `--bypass-plugins` - Bypass plugins: sync, async, or all
 - `--bypass-flows` - Bypass Power Automate flows
@@ -544,7 +549,7 @@ Options:
 
 **Safety Features:**
 - Requires typing `TRUNCATE <entity> <count>` to confirm (e.g., `TRUNCATE account 5000`)
-- Use `--force` to bypass confirmation in automation scripts
+- Use `--force` to skip that question in automation scripts, and `--confirm-env <url>` for a protected environment
 - Use `--dry-run` to preview record count before deleting
 - Progress reporting shows deletion rate and estimated time remaining
 
@@ -1005,7 +1010,7 @@ Each Application User gets 6,000 requests per 5-minute window. Three users = 18,
   run: ppds data export --schema schema.xml --output data.zip
 
 - name: Import data
-  run: ppds data import --data data.zip --mode Upsert
+  run: ppds data import --data data.zip --mode Upsert --confirm-env "${{ vars.DATAVERSE_URL }}"
 ```
 
 ### GitHub Actions with OIDC (No Secrets)

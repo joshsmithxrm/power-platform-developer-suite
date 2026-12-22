@@ -12,7 +12,7 @@ PPDS.Tools 1.1.0 writes steps under each assembly's `plugins` property. The CLI 
 
 Save a copy of the old file. Extract reads step attributes only from projects built with PPDS.Plugins 3.0.0 or later, so upgrade the package and rebuild first. Run `ppds plugins extract --input <dll-or-nupkg> --output registrations.json --overwrite` (`--force` in CLI 1.4.2). Check that each assembly has the expected types and steps under `types`, then reapply hand-edited settings before diff, deploy, or clean. The 1.2.0-alpha module already writes `types`.
 
-The old removal cmdlet asked for confirmation. Neither CLI cleanup command prompts. Preview the same operation with `--dry-run` and review the deletions before applying it. With a missing registration version or `"1.0"`, cleanup removes orphaned steps. With registration version `"2.0"`, cleanup removes only owned images on configured steps. To remove a step explicitly, use `ppds plugins unregister step <step-id>`.
+The old removal cmdlet asked for confirmation. Neither CLI cleanup command asks about the deletions. From CLI 2.0.0, both need the address of an environment that is saved as Production or has no saved type: with `--confirm-env <url>`, or typed at the terminal. Preview the same operation with `--dry-run` and review the deletions before applying it. With a missing registration version or `"1.0"`, cleanup removes orphaned steps. With registration version `"2.0"`, cleanup removes only owned images on configured steps. To remove a step explicitly, use `ppds plugins unregister step <step-id>`.
 :::
 
 ## Replace cmdlets
@@ -105,7 +105,7 @@ Without `--overwrite`, CLI 2.0 refuses to merge into a 1.1.0 file and leaves it 
 
 ## Migrate a deployment
 
-If you are migrating from 1.1.0, follow the caution above first. Substitute your built DLL, solution, and exact target environment name. Extract runs locally. For preview and deployment, replace `dev-admin` with your saved profile name. Run the deployment line separately after reviewing the preview.
+If you are migrating from 1.1.0, follow the caution above first. A new file gets registration version 2.0 in CLI 2.0, so a deploy [resets settings that the file leaves out](./upgrade-to-2.0.md#new-plug-in-registration-files). To keep them, add `--registration-version 1.0` to the extract command. Substitute your built DLL, solution, and exact target environment name. Extract runs locally. For preview and deployment, replace `dev-admin` with your saved profile name. Run the deployment line separately after reviewing the preview.
 
 **Before (1.2.0-alpha3)**
 
@@ -130,6 +130,8 @@ After reviewing the target and changes, run:
 ppds plugins deploy --config registrations.json --profile dev-admin --environment Development
 ```
 
+Starting with CLI 2.0.0, add `--confirm-env` with the full URL if the environment is saved as Production or has no saved type.
+
 ## Migrate a data copy
 
 Substitute your schema and exact source and target environment names. In the CLI example, replace `dev-reader` with the profile that reads from the source and `test-writer` with the profile that writes to the target.
@@ -141,6 +143,8 @@ Copy-DataverseData -SchemaPath schema.xml -SourceEnvironment Development -Target
 # After
 ppds data copy --schema schema.xml --source-profile dev-reader --source-env Development --target-profile test-writer --target-env Test
 ```
+
+Starting with CLI 2.0.0, a target that is saved as Production, or has no saved type, also needs `--confirm-env` with its full URL.
 
 ## Replace 1.1.0-only parameters
 

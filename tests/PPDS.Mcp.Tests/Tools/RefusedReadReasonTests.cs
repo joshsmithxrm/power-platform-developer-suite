@@ -40,7 +40,7 @@ public sealed class RefusedReadReasonTests : IAsyncLifetime
         _store = new ProfileStore(Path.Combine(_directory, "profiles.json"));
         _context = new McpToolContext(_store, Mock.Of<ISecureCredentialStore>(), new McpSessionOptions())
         {
-            ServiceProviderFactory = (_, _, _, _) => new ServiceCollection()
+            ServiceProviderFactory = (_, _) => new ServiceCollection()
                 .AddSingleton(_metadata.Object)
                 .AddSingleton<IQueryExecutor>(new QueryExecutor(_pool.Object))
                 .AddSingleton(_pool.Object)
@@ -97,7 +97,6 @@ public sealed class RefusedReadReasonTests : IAsyncLifetime
     {
         "ppds_query_fetch" => new QueryFetchTool(_context).ExecuteAsync(input),
         "ppds_data_schema" => new DataSchemaTool(_context).ExecuteAsync(input),
-        "ppds_data_analyze" => new DataAnalyzeTool(_context).ExecuteAsync(input),
         "ppds_metadata_entity" => new MetadataEntityTool(_context).ExecuteAsync(input),
         "ppds_metadata_entities" => new MetadataEntitiesListTool(_context).ExecuteAsync(),
         "ppds_plugin_traces_list" => new PluginTracesListTool(_context).ExecuteAsync(),
@@ -107,18 +106,6 @@ public sealed class RefusedReadReasonTests : IAsyncLifetime
         "ppds_plugins_get" => new PluginsGetTool(_context).ExecuteAsync("assembly", input),
         "ppds_solutions_list" => new SolutionsListTool(_context).ExecuteAsync(),
         "ppds_solutions_components" => new SolutionsComponentsTool(_context).ExecuteAsync(input),
-        "ppds_import_jobs_list" => new ImportJobsListTool(_context).ExecuteAsync(),
-        "ppds_import_jobs_get" => new ImportJobsGetTool(_context).ExecuteAsync(input),
-        "ppds_environment_variables_list" => new EnvironmentVariablesListTool(_context).ExecuteAsync(),
-        "ppds_environment_variables_get" => new EnvironmentVariablesGetTool(_context).ExecuteAsync(input),
-        "ppds_connection_references_list" => new ConnectionReferencesListTool(_context).ExecuteAsync(),
-        "ppds_connection_references_get" => new ConnectionReferencesGetTool(_context).ExecuteAsync(input),
-        "ppds_connection_references_analyze" => new ConnectionReferencesAnalyzeTool(_context).ExecuteAsync(),
-        "ppds_web_resources_list" => new WebResourcesListTool(_context).ExecuteAsync(),
-        "ppds_web_resources_get" => new WebResourcesGetTool(_context).ExecuteAsync(input),
-        "ppds_custom_apis_list" => new CustomApisListTool(_context).ExecuteAsync(),
-        "ppds_data_providers_list" => new DataProvidersListTool(_context).ExecuteAsync(),
-        "ppds_service_endpoints_list" => new ServiceEndpointsListTool(_context).ExecuteAsync(),
         _ => throw new ArgumentOutOfRangeException(nameof(tool)),
     };
 
@@ -133,7 +120,6 @@ public sealed class RefusedReadReasonTests : IAsyncLifetime
     [InlineData("ppds_query_fetch", Fetch, false)]
     [InlineData("ppds_query_fetch", Fetch, true)]
     [InlineData("ppds_data_schema", "account", false)]
-    [InlineData("ppds_data_analyze", "account", false)]
     [InlineData("ppds_metadata_entity", "account", false)]
     public async Task ARefusedRead_SaysWhatDataverseSaid(string tool, string input, bool wrapped)
     {
@@ -152,17 +138,6 @@ public sealed class RefusedReadReasonTests : IAsyncLifetime
     [InlineData("ppds_plugin_traces_timeline")]
     [InlineData("ppds_plugins_list")]
     [InlineData("ppds_plugins_get")]
-    [InlineData("ppds_import_jobs_list")]
-    [InlineData("ppds_import_jobs_get")]
-    [InlineData("ppds_environment_variables_list")]
-    [InlineData("ppds_environment_variables_get")]
-    [InlineData("ppds_connection_references_list")]
-    [InlineData("ppds_connection_references_get")]
-    [InlineData("ppds_connection_references_analyze")]
-    [InlineData("ppds_web_resources_list")]
-    [InlineData("ppds_custom_apis_list")]
-    [InlineData("ppds_data_providers_list")]
-    [InlineData("ppds_service_endpoints_list")]
     public async Task AMissingPrivilege_IsNamed(string tool)
     {
         FailAll(Fault(Unprivileged));
@@ -174,7 +149,6 @@ public sealed class RefusedReadReasonTests : IAsyncLifetime
     [InlineData("ppds_plugin_traces_list", ErrorCodes.PluginTrace.ListFailed)]
     [InlineData("ppds_solutions_list", ErrorCodes.Solution.ListFailed)]
     [InlineData("ppds_solutions_components", ErrorCodes.Solution.GetComponentsFailed)]
-    [InlineData("ppds_web_resources_get", ErrorCodes.External.ServiceUnavailable)]
     public async Task AToolWithItsOwnMessage_KeepsItsCode_AndAddsTheReason(string tool, string expected)
     {
         Fail(Fault(Unprivileged));
@@ -187,7 +161,6 @@ public sealed class RefusedReadReasonTests : IAsyncLifetime
 
     [Theory]
     [InlineData("ppds_data_schema")]
-    [InlineData("ppds_data_analyze")]
     [InlineData("ppds_metadata_entity")]
     public async Task AnotherMissingRecord_IsNotReportedAsAMissingTable(string tool)
     {
@@ -234,7 +207,6 @@ public sealed class RefusedReadReasonTests : IAsyncLifetime
 
     [Theory]
     [InlineData("ppds_data_schema", "Could not find an entity with name nosuchtable and id 0 (1).")]
-    [InlineData("ppds_data_analyze", "The entity with a name = 'nosuchtable' with namemapping = 'Logical' was not found in the MetadataCache.")]
     [InlineData("ppds_metadata_entity", "Could not find an entity with name nosuchtable and id 0 (1).")]
     public async Task ATableThatDoesNotExist_IsNotFound_ByItsName(string tool, string text)
     {
@@ -261,7 +233,6 @@ public sealed class RefusedReadReasonTests : IAsyncLifetime
     [Theory]
     [InlineData("ppds_query_fetch", Fetch)]
     [InlineData("ppds_data_schema", "account")]
-    [InlineData("ppds_data_analyze", "account")]
     [InlineData("ppds_metadata_entity", "account")]
     public async Task AFailureThatIsNotDataversesAnswer_StaysGeneric(string tool, string input)
     {

@@ -9,7 +9,6 @@ using PPDS.Auth.Profiles;
 using PPDS.Cli.Services;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Services.Environment;
-using PPDS.Cli.Services.Forms;
 using PPDS.Dataverse.Configuration;
 using PPDS.Dataverse.DependencyInjection;
 using PPDS.Dataverse.Pooling;
@@ -37,10 +36,8 @@ public sealed partial class McpToolContext : IDisposable
     private string? _startupError;
     private bool _initialized;
     private readonly string _sessionId = Guid.NewGuid().ToString("N");
-    private readonly EnvironmentAcknowledgementStore _acknowledgements = new();
-    private readonly FormMutationCoordinator _formMutations = new();
     // A protocol-test seam: production always creates the real provider from captured connection sources.
-    internal Func<ResolvedConnectionInfo, IEnvironmentConfirmationContext, EnvironmentAcknowledgementStore, FormMutationCoordinator, ServiceProvider>? ServiceProviderFactory { get; init; }
+    internal Func<ResolvedConnectionInfo, IEnvironmentConfirmationContext, ServiceProvider>? ServiceProviderFactory { get; init; }
 
     /// <summary>Replaces the connection pool in tests that check which connection a provider would use.</summary>
     internal Func<IConnectionSource[], IDataverseConnectionPool>? PoolFactory { get; init; }
@@ -63,16 +60,9 @@ public sealed partial class McpToolContext : IDisposable
         _credentialStore = credentialStore ?? throw new ArgumentNullException(nameof(credentialStore));
         ArgumentNullException.ThrowIfNull(sessionOptions);
         _sessionOptions = new McpSessionOptions { Profile = sessionOptions.Profile, Environment = sessionOptions.Environment,
-            ReadOnly = sessionOptions.ReadOnly, AllowedEnvironments = [.. sessionOptions.AllowedEnvironments] };
+            AllowedEnvironments = [.. sessionOptions.AllowedEnvironments] };
         _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
     }
-
-    /// <summary>
-    /// Whether every writing tool is refused in this session: true unless the server was started with
-    /// <c>--allow-writes</c> (#1786). Copied from the start-up options in the constructor, so it is fixed for the life
-    /// of the server; no tool call can change it.
-    /// </summary>
-    public bool IsReadOnly => _sessionOptions.ReadOnly;
 
     /// <summary>The overridden environment URL, if specified via --environment.</summary>
     public string? EnvironmentUrlOverride => _currentEnvironmentUrl ?? _sessionOptions.Environment;
@@ -202,11 +192,12 @@ public sealed partial class McpToolContext : IDisposable
         finally { _lockGate.Release(); }
     }
 
-    public void Dispose()
-    {
-        _lockGate.Dispose();
-        _formMutations.Dispose();
-    }
+    // No tool writes. Should one ever call a shared service that does, that service refuses, because the target says
+    // that the session is read-only.
+    private EnvironmentConfirmationContext ReadOnlyTarget(AuthProfile profile, string environmentUrl)
+        => EnvironmentConfirmationContext.FromProfile(profile, environmentUrl, _sessionId, isReadOnly: true);
+
+    public void Dispose() => _lockGate.Dispose();
 
     /// <summary>
     /// Creates a service provider with full DI for the active profile.
@@ -228,8 +219,7 @@ public sealed partial class McpToolContext : IDisposable
         if (ServiceProviderFactory is not null)
             return ServiceProviderFactory(
                 new ResolvedConnectionInfo { Profile = profile, EnvironmentUrl = environmentUrl, EnvironmentDisplayName = environmentDisplayName },
-                EnvironmentConfirmationContext.FromProfile(profile, environmentUrl, _sessionId, IsReadOnly),
-                _acknowledgements, _formMutations);
+                ReadOnlyTarget(profile, environmentUrl));
 
         var sources = new List<IConnectionSource>();
 
@@ -271,10 +261,7 @@ public sealed partial class McpToolContext : IDisposable
         var services = new ServiceCollection();
         services.AddSingleton(new ResolvedConnectionInfo { Profile = profile, EnvironmentUrl = environmentUrl,
             EnvironmentDisplayName = environmentDisplayName });
-        services.AddSingleton<IEnvironmentConfirmationContext>(EnvironmentConfirmationContext.FromProfile(
-            profile, environmentUrl, _sessionId, IsReadOnly));
-        services.AddSingleton(_acknowledgements);
-        services.AddSingleton(_formMutations);
+        services.AddSingleton<IEnvironmentConfirmationContext>(ReadOnlyTarget(profile, environmentUrl));
 
         // Configure minimal logging.
         services.AddLogging(builder =>

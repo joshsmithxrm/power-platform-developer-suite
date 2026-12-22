@@ -6,7 +6,6 @@ using Microsoft.Xrm.Sdk;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.InputRules;
-using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Services.Data;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Progress;
@@ -156,7 +155,8 @@ public static class DeleteCommand
             bypassFlowsOption,
             continueOnErrorOption,
             DataCommandGroup.ProfileOption,
-            DataCommandGroup.EnvironmentOption
+            DataCommandGroup.EnvironmentOption,
+            EnvironmentConfirmation.Option
         };
 
         GlobalOptions.AddToCommand(command);
@@ -266,6 +266,13 @@ public static class DeleteCommand
                     ProfileServiceFactory.DefaultDeviceCodeCallback,
                     cancellationToken)
                 : await providerFactory(profileName, environment, globalOptions, cancellationToken);
+
+            // --force only skips the question about the records.
+            if (!dryRun)
+            {
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "data.delete",
+                    ReviewedChange.ConfirmedEnvironment(serviceProvider, globalOptions, reviewed), cancellationToken);
+            }
 
             if (!globalOptions.IsJsonMode)
             {
@@ -386,12 +393,14 @@ public static class DeleteCommand
             // Dry-run mode: show what would be deleted and exit
             if (dryRun)
             {
+                var previewed = await EnvironmentConfirmation.DescribeAsync(serviceProvider, cancellationToken);
                 if (globalOptions.IsJsonMode)
                 {
                     WriteJsonResult(new DeleteResult
                     {
                         Success = true,
                         DryRun = true,
+                        Environment = previewed,
                         RecordCount = idsToDelete.Count,
                         RecordIds = idsToDelete,
                         Records = preview!.Records.Select(r => new DeleteRecordInfo { RecordId = r.Id, Name = r.Name, Found = r.Found }).ToList(),
@@ -401,13 +410,11 @@ public static class DeleteCommand
                 }
                 else
                 {
-                    ReviewedChange.WriteCode(preview!, shown);
+                    ReviewedChange.WriteCode(preview!, previewed, shown);
                     Console.Error.WriteLine("[Dry-Run] No records deleted.");
                 }
                 return ExitCodes.Success;
             }
-
-            serviceProvider.GetRequiredService<IShakedownGuard>().EnsureCanMutate("data.delete");
 
             // Confirmation prompt (unless --force or --reviewed)
             if (reviewed != null)
@@ -637,6 +644,7 @@ public static class DeleteCommand
         public bool Success { get; init; }
         public bool Cancelled { get; init; }
         public bool DryRun { get; init; }
+        public PreviewedEnvironment? Environment { get; init; }
         public int RecordCount { get; init; }
         public int DeletedCount { get; init; }
         public int FailedCount { get; init; }
