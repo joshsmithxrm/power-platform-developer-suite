@@ -18,7 +18,7 @@ public partial class RpcMethodHandler
         => string.IsNullOrWhiteSpace(value) ? null : ReadRecordId(value, parameter);
 
     /// <summary>Refuses text that is neither a name nor exactly a record id, where a request takes either.</summary>
-    private static void RefuseDamagedRecordId(string value, string parameter)
+    private static void RefuseDamagedRecordId(string? value, string parameter)
     {
         if (RecordIdText.IsDamagedId(value))
             throw new RpcException(ErrorCodes.Validation.InvalidValue,

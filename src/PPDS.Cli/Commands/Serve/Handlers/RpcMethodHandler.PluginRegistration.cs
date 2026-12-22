@@ -430,6 +430,7 @@ public partial class RpcMethodHandler
         CancellationToken cancellationToken = default)
     {
         var typeId = ReadRecordId(eventHandlerId, nameof(eventHandlerId));
+        RefuseDamagedRecordId(runAsUser, nameof(runAsUser));
         if (string.IsNullOrWhiteSpace(message))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'message' parameter is required");
         if (string.IsNullOrWhiteSpace(entity))
@@ -581,6 +582,7 @@ public partial class RpcMethodHandler
         CancellationToken cancellationToken = default)
     {
         var stepId = ReadRecordId(id, nameof(id));
+        RefuseDamagedRecordId(runAsUser, nameof(runAsUser));
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {

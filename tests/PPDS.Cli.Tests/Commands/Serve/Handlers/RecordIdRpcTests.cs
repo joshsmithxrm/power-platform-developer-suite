@@ -43,7 +43,7 @@ public sealed class RecordIdRpcTests
         "dataSources/update id",
     ];
 
-    private static readonly Regex TakesAnId = new("^(id|ids|.*(Id|Ids|OrId)|(retrieve|retrieveMultiple|create|update|delete)Plugin)$");
+    private static readonly Regex TakesAnId = new("^(id|ids|runAsUser|.*(Id|Ids|OrId)|(retrieve|retrieveMultiple|create|update|delete)Plugin)$");
 
     public static TheoryData<string, string> Parameters()
     {
