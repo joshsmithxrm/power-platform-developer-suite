@@ -5,6 +5,15 @@ description: Published PPDS maintenance versions and verified release scope
 
 # October 2026 maintenance release
 
+:::warning[Data-correctness notice]
+
+SQL run through PPDS 1.x can return rows the statement did not ask for, and an
+UPDATE or DELETE can change rows the WHERE clause did not select. Do not run SQL
+INSERT, UPDATE, DELETE or MERGE with these versions. Read the
+[data-correctness notice](./data-correctness-1x.md).
+
+:::
+
 The Power Platform Developer Suite (PPDS) maintenance release was published
 on **October 30, 2026**. The versions below were verified from their public
 distribution channels. See [installation](../../getting-started/installation.md).

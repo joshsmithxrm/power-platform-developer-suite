@@ -79,12 +79,12 @@ public static class DeleteCommand
 
         var filterOption = new Option<string?>("--filter")
         {
-            Description = "SQL-like filter expression to match records for deletion (e.g., \"name like '%test%'\")"
+            Description = "SQL condition selecting the records to delete (e.g., \"name like '%test%' AND statecode = 1\"): a column compared with a literal, IN, LIKE, IS NULL or BETWEEN, joined by AND and OR; a choice or status column by its number, a yes/no column by 0 or 1; anything else is refused before any record is read"
         };
 
         var forceOption = new Option<bool>("--force")
         {
-            Description = "Skip confirmation prompt (required for non-interactive execution)",
+            Description = "Skip confirmation prompt (required for non-interactive execution). With --filter, the records are selected again when this runs and are not compared with an earlier --dry-run. To delete exactly the records you reviewed, pass the ids of the --dry-run JSON output with --file.",
             DefaultValueFactory = _ => false
         };
 
@@ -96,7 +96,7 @@ public static class DeleteCommand
 
         var limitOption = new Option<int?>("--limit")
         {
-            Description = "Maximum number of records to delete (fails if query returns more)"
+            Description = "Maximum number of records to delete: if more match, nothing is deleted"
         };
         limitOption.Validators.Add(result =>
         {
@@ -237,6 +237,12 @@ public static class DeleteCommand
     {
         try
         {
+            // A filter FetchXML cannot express exactly is refused before signing in or reading anything (#1705).
+            if (!string.IsNullOrEmpty(filter))
+            {
+                DataFilter.Translate(entity, filter);
+            }
+
             // Connect to Dataverse
             if (!globalOptions.IsJsonMode)
             {
@@ -320,8 +326,10 @@ public static class DeleteCommand
             // Check limit
             if (limit.HasValue && idsToDelete.Count > limit.Value)
             {
-                WriteError(globalOptions, "LIMIT_EXCEEDED",
-                    $"Query returned {idsToDelete.Count} records, exceeds --limit {limit.Value}");
+                // With --filter, reading stops once the limit is passed, so the count is a lower bound.
+                WriteError(globalOptions, "LIMIT_EXCEEDED", string.IsNullOrEmpty(filter)
+                    ? $"{idsToDelete.Count} records were given, more than --limit {limit.Value}. Nothing was deleted."
+                    : $"At least {idsToDelete.Count} records match the filter, more than --limit {limit.Value}. Nothing was deleted.");
                 return ExitCodes.ValidationError;
             }
 
@@ -375,7 +383,7 @@ public static class DeleteCommand
             // Confirmation prompt (unless --force)
             if (!force)
             {
-                if (!Console.IsInputRedirected)
+                if (!DataCommandGroup.IsInputRedirected())
                 {
                     Console.Error.Write($"Type 'delete {idsToDelete.Count}' to confirm, or Ctrl+C to cancel: ");
                     var confirmation = Console.ReadLine();
@@ -386,6 +394,13 @@ public static class DeleteCommand
                         return ExitCodes.Success;
                     }
                     Console.Error.WriteLine();
+
+                    // Records can start or stop matching while the confirmation waits.
+                    if (!string.IsNullOrEmpty(filter))
+                    {
+                        await dataQueryService.EnsureFilterSelectionUnchangedAsync(
+                            entity, filter, limit, idsToDelete, cancellationToken);
+                    }
                 }
                 else
                 {
@@ -427,6 +442,12 @@ public static class DeleteCommand
                 progress: progress,
                 cancellationToken: cancellationToken);
 
+            // A run of one batch at a time returns its partial counts when cancelled (a parallel run throws). Report it
+            // as a cancellation, with the counts so far, when the cancellation cut a batch short; a run whose every
+            // batch was answered before the cancellation arrived finished, and is reported as such.
+            var cancelled = result.WasCancelled;
+            var unconfirmed = result.Errors.Count(e => e.IsUnconfirmed);
+
             if (!globalOptions.IsJsonMode)
             {
                 Console.Error.WriteLine();
@@ -438,13 +459,17 @@ public static class DeleteCommand
             {
                 WriteJsonResult(new DeleteResult
                 {
-                    Success = result.IsSuccess,
+                    Success = result.IsSuccess && !cancelled,
+                    Cancelled = cancelled,
                     DeletedCount = result.SuccessCount,
-                    FailedCount = result.FailureCount,
+                    FailedCount = result.FailureCount - unconfirmed,
+                    UnconfirmedCount = unconfirmed,
+                    NotAttemptedCount = result.NotAttemptedCount,
                     DurationMs = result.Duration.TotalMilliseconds,
                     Errors = result.Errors.Select(e => new DeleteErrorInfo
                     {
                         RecordId = e.RecordId,
+                        IsUnconfirmed = e.IsUnconfirmed,
                         ErrorCode = e.ErrorCode.ToString(),
                         Message = e.Message
                     }).ToList()
@@ -452,7 +477,12 @@ public static class DeleteCommand
             }
             else
             {
-                WriteTextResult(result);
+                WriteTextResult(result, cancelled, unconfirmed);
+            }
+
+            if (cancelled)
+            {
+                return ExitCodes.Failure;
             }
 
             return result.IsSuccess ? ExitCodes.Success : ExitCodes.PartialSuccess;
@@ -485,15 +515,26 @@ public static class DeleteCommand
         }
     }
 
-    private static void WriteTextResult(BulkOperationResult result)
+    private static void WriteTextResult(BulkOperationResult result, bool cancelled, int unconfirmed)
     {
-        Console.Error.WriteLine("Delete complete");
+        Console.Error.WriteLine(cancelled ? "Delete cancelled." : "Delete complete");
         Console.Error.WriteLine();
         Console.Error.WriteLine($"  Deleted: {result.SuccessCount:N0}");
 
-        if (result.FailureCount > 0)
+        var rejected = result.FailureCount - unconfirmed;
+        if (rejected > 0)
         {
-            Console.Error.WriteLine($"  Failed: {result.FailureCount:N0}");
+            Console.Error.WriteLine($"  Failed: {rejected:N0}");
+        }
+
+        if (result.NotAttemptedCount > 0)
+        {
+            Console.Error.WriteLine($"  Not attempted: {result.NotAttemptedCount:N0}");
+        }
+
+        if (unconfirmed > 0)
+        {
+            Console.Error.WriteLine($"  Unconfirmed: {unconfirmed:N0} (verify the target before retrying)");
         }
 
         Console.Error.WriteLine($"  Duration: {result.Duration:mm\\:ss\\.fff}");
@@ -552,10 +593,13 @@ public static class DeleteCommand
     private sealed class DeleteResult
     {
         public bool Success { get; init; }
+        public bool Cancelled { get; init; }
         public bool DryRun { get; init; }
         public int RecordCount { get; init; }
         public int DeletedCount { get; init; }
         public int FailedCount { get; init; }
+        public int NotAttemptedCount { get; init; }
+        public int UnconfirmedCount { get; init; }
         public double DurationMs { get; init; }
         public List<Guid>? RecordIds { get; init; }
         public List<DeleteErrorInfo>? Errors { get; init; }
@@ -564,6 +608,7 @@ public static class DeleteCommand
     private sealed class DeleteErrorInfo
     {
         public Guid? RecordId { get; init; }
+        public bool IsUnconfirmed { get; init; }
         public string? ErrorCode { get; init; }
         public string? Message { get; init; }
     }

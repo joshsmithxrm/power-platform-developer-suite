@@ -114,6 +114,12 @@ public static class ErrorCodes
         /// <summary>Invalid credentials were provided.</summary>
         public const string InvalidCredentials = "Auth.InvalidCredentials";
 
+        /// <summary>Interactive sign-in was blocked by the host or environment.</summary>
+        public const string InteractiveSignInBlocked = "Auth.InteractiveSignInBlocked";
+
+        /// <summary>The saved token cache could not be read.</summary>
+        public const string TokenCacheUnavailable = "Auth.TokenCacheUnavailable";
+
         /// <summary>User lacks required permissions.</summary>
         public const string InsufficientPermissions = "Auth.InsufficientPermissions";
 
@@ -184,6 +190,13 @@ public static class ErrorCodes
         public const string KeyMatchesMultipleRecords = "Validation.KeyMatchesMultipleRecords";
 
         /// <summary>
+        /// A role name (<c>roles assign</c>, <c>remove</c>, <c>show</c>) or a user's domain name matches more than one
+        /// record, so it does not name one record; nothing was changed. The ids of the matches are in the exception's
+        /// <c>matches</c> context entry (#1937).
+        /// </summary>
+        public const string NameMatchesMultipleRecords = "Validation.NameMatchesMultipleRecords";
+
+        /// <summary>
         /// A file of record ids (<c>data delete --file</c>) cannot be read exactly as a list of the table's record ids: an
         /// unknown shape, a missing id column, an entry without the id or with a value that is not an id, or an id given
         /// twice. Nothing was read from or changed in Dataverse beyond the table's metadata (#1915).
@@ -211,6 +224,12 @@ public static class ErrorCodes
         /// member name) or is not valid JSON. The message names the file, the entry and the field (#1829).
         /// </summary>
         public const string EnvironmentConfigInvalid = PPDS.Auth.Profiles.EnvironmentConfigFileException.Code;
+
+        /// <summary>
+        /// A <c>--filter</c> of <c>data delete</c> or <c>data update</c> holds a part that FetchXML cannot express exactly
+        /// (a function, arithmetic, a column compared with a column, NOT, a comparison with NULL, ...); nothing was read.
+        /// </summary>
+        public const string FilterNotSupported = "Validation.FilterNotSupported";
 
         /// <summary>
         /// The profiles file exists but cannot be read: it is empty, cut short, not valid JSON or not the profile format.
@@ -264,6 +283,11 @@ public static class ErrorCodes
 
         /// <summary>A conflicting operation is already in progress.</summary>
         public const string InProgress = "Operation.InProgress";
+
+        /// <summary>
+        /// The records a <c>--filter</c> matches changed between the preview and the write, so nothing was written.
+        /// </summary>
+        public const string SelectionChanged = "Operation.SelectionChanged";
     }
 
     /// <summary>
@@ -327,6 +351,12 @@ public static class ErrorCodes
 
         /// <summary>Subquery returned more than one row.</summary>
         public const string SubqueryMultipleRows = "Query.SubqueryMultipleRows";
+
+        /// <summary>
+        /// The column metadata of the table a <c>data delete</c> or <c>data update</c> <c>--filter</c> names could not be
+        /// read, so the filter's values cannot be checked against their columns' types; nothing was read or changed.
+        /// </summary>
+        public const string FilterMetadataUnavailable = "Query.FilterMetadataUnavailable";
     }
 
     /// <summary>

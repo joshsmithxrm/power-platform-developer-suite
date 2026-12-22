@@ -44,7 +44,7 @@ export class ProfileTreeItem extends vscode.TreeItem {
  * Tree item representing an environment under a profile.
  * Right-click for context menu: Set as Default, Open Data Explorer, Open Maker, etc.
  * Clicking only selects the row: it has no command, because the default environment is shared with
- * the CLI, TUI and MCP server and changes only through the confirmed "Set as Default" action (#1726).
+ * the CLI and MCP server and changes only through the confirmed "Set as Default" action (#1726).
  */
 export class EnvironmentTreeItem extends vscode.TreeItem {
     constructor(

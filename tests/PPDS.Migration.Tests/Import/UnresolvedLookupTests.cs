@@ -30,6 +30,7 @@ public class UnresolvedLookupTests
     private readonly Mock<ISchemaValidator> _schemaValidator = new();
     private readonly List<Entity> _phase1Writes = new();
     private readonly List<Entity> _deferredWrites = new();
+    private readonly Mock<IPluginStepManager> _plugins = new();
     private readonly TieredImporter _sut;
 
     // Source data: A -> B (B is in the file), B -> X (X is not in the file), C has no parent.
@@ -88,13 +89,171 @@ public class UnresolvedLookupTests
             _schemaValidator.Object,
             new DeferredFieldProcessor(_pool.Object, prober),
             new RelationshipProcessor(_pool.Object),
-            prober);
+            prober, pluginStepManager: _plugins.Object);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReportInterruption_PreservesSettledDeferredUpdates(bool interrupt)
+    {
+        var dir = Directory.CreateTempSubdirectory("ppds-deferred-report-");
+        try
+        {
+            using var output = new ImportOutputManager(Path.Combine(dir.FullName, "run"), (writer, line) =>
+            {
+                if (interrupt && line.Contains("Starting M2M", StringComparison.Ordinal))
+                    throw new IOException("interrupted");
+                writer.WriteLine(line);
+            });
+            var result = await _sut.ImportAsync(CreateSelfReferencingData(), CreatePlan(), new ImportOptions
+            {
+                ContinueOnError = true,
+                SkipUnresolvedLookups = true,
+                OutputManager = output,
+                ErrorCallback = output.LogError
+            });
+
+            Assert.Equal(!interrupt, result.Success);
+            Assert.Equal(3, result.RecordsImported);
+            Assert.Equal(_a, Assert.Single(_deferredWrites).Id);
+            Assert.Equal(1, result.RecordsUpdated);
+            Assert.Equal(1, result.UnresolvedLookupsSkipped);
+            Assert.Equal(interrupt, result.Warnings.Any(w => w.Code == "REPORT_INCOMPLETE"));
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 1)]
+    public async Task ReportInterruption_FailedLookupLogDeliversPartialOutcome(bool continueOnError, int updated)
+    {
+        var dir = Directory.CreateTempSubdirectory("ppds-lookup-error-");
+        try
+        {
+            using var output = new ImportOutputManager(Path.Combine(dir.FullName, "run"), (writer, line) =>
+            {
+                if (line.StartsWith("{", StringComparison.Ordinal))
+                    throw new IOException("interrupted");
+                writer.WriteLine(line);
+            });
+            var captured = new List<ImportResult>();
+            var progress = new Mock<IProgressReporter>();
+            progress.As<IProgress<ImportResult>>().Setup(p => p.Report(It.IsAny<ImportResult>()))
+                .Callback<ImportResult>(captured.Add);
+            var options = new ImportOptions
+            {
+                ContinueOnError = continueOnError,
+                OutputManager = output,
+                ErrorCallback = output.LogError
+            };
+
+            await Assert.ThrowsAnyAsync<IOException>(() =>
+                _sut.ImportAsync(CreateSelfReferencingData(), CreatePlan(), options, progress.Object));
+
+            var result = Assert.Single(captured);
+            Assert.False(result.Success);
+            Assert.Equal(3, result.RecordsImported);
+            Assert.Equal(updated, _deferredWrites.Count);
+            Assert.Equal(updated, result.RecordsUpdated);
+            Assert.Equal(1, result.UnresolvedLookupFailures);
+            Assert.Single(result.Warnings, w => w.Code == "REPORT_INCOMPLETE");
+            Assert.False(File.Exists(output.SummaryPath));
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
     }
 
     [Fact]
     public void SkipUnresolvedLookups_DefaultsToFalse()
     {
         new ImportOptions().SkipUnresolvedLookups.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task InterruptedReport_PreservesKnownUnresolvedLookups(bool secondFailure)
+    {
+        var data = CreateSelfReferencingData();
+        if (secondFailure)
+            data.EntityData["account"].Single(record => record.Id == _c)["parentaccountid"] =
+                new EntityReference("account", _missing);
+        var result = await _sut.ImportAsync(data, CreatePlan(),
+            new ImportOptions
+            {
+                RespectDisablePluginsSetting = false,
+                ContinueOnError = true,
+                ErrorCallback = error =>
+                {
+                    if (error.Phase == MigrationPhase.ProcessingDeferredFields)
+                        throw new IOException("Could not log the deferred lookup");
+                }
+            });
+
+        Assert.False(result.Success);
+        Assert.Equal(3, result.RecordsImported);
+        var expected = secondFailure ? new[] { _b, _c } : new[] { _b };
+        var actual = result.Errors.Where(e => e.Phase == MigrationPhase.ProcessingDeferredFields)
+            .Select(e => e.RecordId).ToList();
+        Assert.Equal(expected.Length, result.UnresolvedLookupFailures);
+        Assert.Equal(expected.Length, actual.Count);
+        Assert.All(expected, id => Assert.Contains(id, actual));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task BrokenErrorWriter_RetainsOriginalFailureAndResult(
+        bool continueOnError, bool failOnlyOnTerminalError)
+    {
+        var data = CreateSelfReferencingData();
+        data.EntityData["account"].Single(record => record.Id == _c)["parentaccountid"] =
+            new EntityReference("account", _missing);
+        var account = data.Schema.Entities.Single();
+        account.DisablePlugins = true;
+        account.ObjectTypeCode = 1;
+        var steps = new[] { Guid.NewGuid() };
+        _plugins.Setup(p => p.GetActivePluginStepsAsync(It.IsAny<IEnumerable<int>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(steps);
+
+        var progress = new Mock<IProgressReporter>();
+        ImportResult? captured = null;
+        progress.As<IProgress<ImportResult>>().Setup(p => p.Report(It.IsAny<ImportResult>()))
+            .Callback<ImportResult>(result => captured = result);
+        var writerFailure = new IOException("Error stream unavailable");
+        var options = new ImportOptions
+        {
+            ContinueOnError = continueOnError,
+            ErrorCallback = error =>
+            {
+                if (!failOnlyOnTerminalError || error.Phase == MigrationPhase.Importing)
+                    throw writerFailure;
+            }
+        };
+
+        var thrown = await Assert.ThrowsAsync<IOException>(() =>
+            _sut.ImportAsync(data, CreatePlan(), options, progress.Object));
+
+        Assert.Same(writerFailure, thrown);
+        _plugins.Verify(p => p.EnablePluginStepsAsync(steps, CancellationToken.None), Times.Once);
+        Assert.Equal(continueOnError ? 1 : 0, _deferredWrites.Count);
+        Assert.NotNull(captured);
+        Assert.False(captured.Success);
+        Assert.Equal(3, captured.RecordsImported);
+        Assert.Equal(2, captured.UnresolvedLookupFailures);
+        captured.Errors.Where(e => e.Phase == MigrationPhase.ProcessingDeferredFields)
+            .Select(e => e.RecordId).Should().BeEquivalentTo(new[] { _b, _c });
+        var stop = Assert.Single(captured.Errors, e => e.Phase == MigrationPhase.Importing);
+        Assert.Contains(continueOnError ? writerFailure.Message : "Import stopped", stop.Message);
+        progress.Verify(p => p.Error(It.Is<Exception>(ex => ex.Message == stop.Message), "Import failed"), Times.Once);
     }
 
     [Fact]
@@ -165,6 +324,53 @@ public class UnresolvedLookupTests
         result.Errors.Should().Contain(e => e.RecordId == _b && e.Phase == MigrationPhase.ProcessingDeferredFields);
         result.Errors.Should().Contain(e => e.Message.Contains("Import stopped"));
         errorCallbacks.Should().Contain(e => e.RecordId == _b);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Summary_CountsAffectedRowsButKeepsTheStopDiagnostic(bool continueOnError, bool earlierFailure)
+    {
+        if (earlierFailure) FailEntityPhaseWriteOf(_c);
+        var failedRows = earlierFailure ? 2 : 1;
+        var loggedLines = failedRows + (continueOnError ? 0 : 1);
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(dir.FullName, "run");
+            using (var output = new ImportOutputManager(path))
+            {
+                var result = await _sut.ImportAsync(CreateSelfReferencingData(), CreatePlan(),
+                    new ImportOptions
+                    {
+                        RespectDisablePluginsSetting = false,
+                        ContinueOnError = continueOnError,
+                        OutputManager = output,
+                        ErrorCallback = output.LogError
+                    });
+
+                Assert.Equal(1, result.UnresolvedLookupFailures);
+                Assert.Equal(earlierFailure ? 2 : 3, result.RecordsImported);
+                await output.WriteSummaryAsync(result, null, null);
+                Assert.Equal(loggedLines, output.ErrorCount);
+            }
+
+            var lines = File.ReadAllLines(path + ".errors.jsonl");
+            Assert.Equal(loggedLines, lines.Length);
+            Assert.Contains(lines, line => line.Contains(_b.ToString()));
+            if (earlierFailure) Assert.Contains(lines, line => line.Contains(_c.ToString()));
+            Assert.Equal(continueOnError ? 0 : 1, lines.Count(line => line.Contains(UnresolvedLookupException.ErrorPattern)));
+
+            using var summary = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path + ".summary.json"));
+            Assert.Equal(failedRows, summary.RootElement.GetProperty("recordsFailed").GetInt32());
+            Assert.EndsWith($"Failed: {failedRows}", File.ReadLines(path + ".progress.log").Last());
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
     }
 
     [Fact]
