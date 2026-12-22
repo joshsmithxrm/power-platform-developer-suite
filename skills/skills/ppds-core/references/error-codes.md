@@ -24,7 +24,7 @@ envelope; **stdout carries only data**:
 | 0 | Success | Continue. |
 | 1 | Partial success — some records failed (a data command may have stopped at the first one), or a comparison such as `ppds plugins diff` found differences | Inspect the failures or differences in the output; report the "X of Y" counts to the user; do not silently retry the whole batch. |
 | 2 | Failure — operation could not complete | Read the stderr error envelope; act on the `error.code` per the table below. |
-| 3 | Invalid arguments | Nothing was sent. Re-check the flags against the command's `--help` — one was probably hallucinated, mistyped or empty. |
+| 3 | Invalid arguments | Nothing was written. Re-check the flags against the command's `--help` — one was probably hallucinated, mistyped or empty — or an input file was refused; the message says which. |
 | 4 | Connection error | Verify environment URL (`ppds env who`); check network; retry once. |
 | 5 | Authentication failed | Run `ppds auth who`; re-authenticate (`ppds auth create` / `ppds auth select`); for service principals check secret/cert expiry. |
 | 6 | Not found (profile, environment, file) | Verify the name with the matching `list` command before retrying. |
