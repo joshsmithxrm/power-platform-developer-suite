@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Net;
 using System.Net.Http;
 using System.ServiceModel;
 using System.ServiceModel.Security;
@@ -32,76 +34,38 @@ namespace PPDS.Dataverse.Resilience;
 /// </remarks>
 public static class AuthenticationErrorDetector
 {
-    // Common Dataverse error codes for auth failures
-    private static readonly int[] PermissionErrorCodes =
+    // Names and meanings: https://learn.microsoft.com/power-apps/developer/data-platform/reference/web-service-error-codes
+    private static readonly HashSet<int> SignInErrorCodes =
     [
-        -2147180286, // Caller does not have privilege
-        -2147204720, // User is disabled
-        -2147180285, // Access denied
+        unchecked((int)0x8004A100), // InvalidAuthTicket
+        unchecked((int)0x8004A101), // ExpiredAuthTicket
+        unchecked((int)0x8004A102), // BadAuthTicket
+        unchecked((int)0x8004A103), // InsufficientAuthTicket
+        unchecked((int)0x8004A105), // TamperedAuthTicket
+        unchecked((int)0x80041D50), // InvalidOAuthToken
+        unchecked((int)0x80041D52), // ExpiredOAuthToken
+        unchecked((int)0x80044300), // MissingCrmAuthenticationToken
+        unchecked((int)0x80044302), // RequestIsNotAuthenticated
     ];
+
+    // SystemUserDisabled: signing in again does not help.
+    private const int SignedInUserDisabled = unchecked((int)0x8004A112);
 
     /// <summary>
     /// Checks if an exception indicates an authentication or authorization failure.
     /// </summary>
+    /// <remarks>
+    /// Decided by the exception's type, the server's error code or the HTTP status. The text of a fault does not count: a
+    /// plug-in can write any text, such as "The contract of this account has expired" (#2380). A fault for one record or
+    /// table, such as a missing privilege, is not a failure of the sign-in either.
+    /// </remarks>
     /// <param name="exception">The exception to check.</param>
     /// <returns>True if this is an authentication or authorization failure.</returns>
-    public static bool IsAuthenticationFailure(Exception exception)
-    {
-        // MessageSecurityException indicates the token wasn't sent or was rejected.
-        // This can occur when the OAuth token expires and refresh fails.
-        if (exception is MessageSecurityException)
-        {
-            return true;
-        }
-
-        // Check for common auth failure patterns in FaultException
-        if (exception is FaultException<OrganizationServiceFault> faultEx)
-        {
-            var fault = faultEx.Detail;
-
-            // Check error codes
-            if (Array.IndexOf(PermissionErrorCodes, fault.ErrorCode) >= 0)
-            {
-                return true;
-            }
-
-            // Check message for auth-related keywords. An assembly's full name holds "PublicKeyToken", which
-            // is no sign-in token: Dataverse names it when it refuses a plug-in assembly (GH #2162).
-            var message = fault.Message?.ToLowerInvariant().Replace("publickeytoken", "", StringComparison.Ordinal) ?? "";
-            if (message.Contains("authentication") ||
-                message.Contains("authorization") ||
-                message.Contains("token") ||
-                message.Contains("expired") ||
-                message.Contains("credential"))
-            {
-                return true;
-            }
-        }
-
-        // Check for HTTP 401/403 in inner exceptions
-        if (exception.InnerException is HttpRequestException httpEx)
-        {
-            var message = httpEx.Message?.ToLowerInvariant() ?? "";
-            if (message.Contains("401") || message.Contains("403") ||
-                message.Contains("unauthorized") || message.Contains("forbidden"))
-            {
-                return true;
-            }
-        }
-
-        // Check HttpRequestException directly (for newer .NET versions)
-        if (exception is HttpRequestException directHttpEx)
-        {
-            var message = directHttpEx.Message?.ToLowerInvariant() ?? "";
-            if (message.Contains("401") || message.Contains("403") ||
-                message.Contains("unauthorized") || message.Contains("forbidden"))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    public static bool IsAuthenticationFailure(Exception exception) =>
+        RequiresReauthentication(exception)
+        || exception is DataverseAuthenticationException
+        || exception is FaultException<OrganizationServiceFault> { Detail.ErrorCode: SignedInUserDisabled }
+        || HasStatus(exception, HttpStatusCode.Forbidden, "403", "forbidden");
 
     /// <summary>
     /// Checks if an exception indicates a token/credential failure that requires re-authentication.
@@ -109,68 +73,34 @@ public static class AuthenticationErrorDetector
     /// <remarks>
     /// <para>
     /// Token failures require invalidating the cached authentication and re-authenticating.
-    /// Permission failures (user lacks privilege, user disabled) don't require re-authentication
+    /// Permission failures (HTTP 403, user disabled) don't require re-authentication
     /// because the authentication is valid - the user just doesn't have access.
     /// </para>
     /// </remarks>
     /// <param name="exception">The exception to check.</param>
     /// <returns>True if this is a token failure requiring re-authentication.</returns>
-    public static bool RequiresReauthentication(Exception exception)
+    public static bool RequiresReauthentication(Exception exception) => exception switch
     {
-        // MessageSecurityException with "Anonymous" means the token wasn't sent at all.
-        // This is the clearest indicator that the token expired and MSAL refresh failed.
-        if (exception is MessageSecurityException)
+        // What a pooled client throws in place of the failures below.
+        DataverseAuthenticationException known => known.RequiresReauthentication,
+        // The token wasn't sent or was rejected, for example because it expired and the refresh failed.
+        MessageSecurityException => true,
+        FaultException<OrganizationServiceFault> fault => SignInErrorCodes.Contains(fault.Detail.ErrorCode),
+        _ => HasStatus(exception, HttpStatusCode.Unauthorized, "401", "unauthorized")
+    };
+
+    /// <summary>Whether the exception, or the one directly inside it, is an HTTP failure with this status.</summary>
+    private static bool HasStatus(Exception exception, HttpStatusCode status, string number, string name)
+    {
+        if ((exception as HttpRequestException ?? exception.InnerException as HttpRequestException) is not { } http)
         {
-            return true;
+            return false;
         }
 
-        // HTTP 401 Unauthorized means the token was rejected by the server.
-        // This is different from 403 Forbidden which is typically a permission issue.
-        if (exception.InnerException is HttpRequestException httpEx)
-        {
-            var message = httpEx.Message?.ToLowerInvariant() ?? "";
-            if (message.Contains("401") || message.Contains("unauthorized"))
-            {
-                return true;
-            }
-        }
-
-        // Check HttpRequestException directly
-        if (exception is HttpRequestException directHttpEx)
-        {
-            var message = directHttpEx.Message?.ToLowerInvariant() ?? "";
-            if (message.Contains("401") || message.Contains("unauthorized"))
-            {
-                return true;
-            }
-        }
-
-        // Check for explicit token expiration in FaultException messages
-        if (exception is FaultException<OrganizationServiceFault> faultEx)
-        {
-            var message = faultEx.Detail.Message?.ToLowerInvariant() ?? "";
-
-            // Token expiration messages
-            if (message.Contains("token") && message.Contains("expired"))
-            {
-                return true;
-            }
-
-            // Credential issues
-            if (message.Contains("credential") &&
-                (message.Contains("invalid") || message.Contains("expired")))
-            {
-                return true;
-            }
-
-            // AADSTS errors are Azure AD token errors
-            if (message.Contains("aadsts"))
-            {
-                return true;
-            }
-        }
-
-        return false;
+        // The message is the HTTP client's own. It is read only when the exception does not carry the status.
+        return http.StatusCode is { } known
+            ? known == status
+            : http.Message.Contains(number, StringComparison.Ordinal) || http.Message.Contains(name, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -185,16 +115,9 @@ public static class AuthenticationErrorDetector
             return "Your session has expired. Please re-authenticate to continue.";
         }
 
-        // Permission failure
-        if (exception is FaultException<OrganizationServiceFault> faultEx)
+        if (exception is FaultException<OrganizationServiceFault> { Detail.ErrorCode: SignedInUserDisabled })
         {
-            return faultEx.Detail.ErrorCode switch
-            {
-                -2147180286 => "You don't have the required privileges for this operation.",
-                -2147204720 => "Your user account has been disabled.",
-                -2147180285 => "Access denied. Check your security role permissions.",
-                _ => "Authentication failed. Please check your credentials and permissions."
-            };
+            return "Your user account has been disabled.";
         }
 
         return "Authentication failed. Please check your credentials and permissions.";

@@ -97,6 +97,9 @@
          Transitive resolution otherwise pulls the vulnerable 8.0.2 via Microsoft.IdentityModel.*. -->
     <PackageReference Include="System.Security.Cryptography.Xml" />
 
+    <!-- Security floor for a transitive package (see Directory.Packages.props). -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" />
+
     <!-- Source Link -->
     <PackageReference Include="Microsoft.SourceLink.GitHub" PrivateAssets="All" />
     <PackageReference Include="MinVer" PrivateAssets="all" />

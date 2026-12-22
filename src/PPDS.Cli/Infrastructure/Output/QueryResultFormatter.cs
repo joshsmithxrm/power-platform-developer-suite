@@ -20,6 +20,8 @@ public static class QueryResultFormatter
     /// </summary>
     private const int MaxIdLength = 68;
 
+    internal const string MoreRecordsHint = "More records available (use --page or --paging-cookie for continuation)";
+
     /// <summary>
     /// Writes query results as an aligned table to stdout.
     /// Metadata (entity name, record count, timing) goes to stderr.
@@ -52,8 +54,7 @@ public static class QueryResultFormatter
 
         if (result.MoreRecords)
         {
-            var hint = pagingHint ?? "More records available (use --page or --paging-cookie for continuation)";
-            Console.Error.WriteLine(hint);
+            Console.Error.WriteLine(pagingHint ?? MoreRecordsHint);
         }
 
         Console.Error.WriteLine($"Execution Time: {result.ExecutionTimeMs}ms");
@@ -107,10 +108,11 @@ public static class QueryResultFormatter
     }
 
     /// <summary>
-    /// Writes query results as CSV to stdout.
+    /// Writes query results as CSV to stdout. CSV holds only rows, so when more were left out, stderr says so.
     /// </summary>
     /// <param name="result">The query result to output as CSV.</param>
-    public static void WriteCsvOutput(QueryResult result)
+    /// <param name="pagingHint">What to say when rows were left out.</param>
+    public static void WriteCsvOutput(QueryResult result, string? pagingHint = null)
     {
         // Nothing to emit without a schema. When columns are known the header is
         // written even for zero rows, so CSV consumers still get column names
@@ -137,6 +139,11 @@ public static class QueryResultFormatter
                 return "";
             });
             Console.WriteLine(string.Join(",", values));
+        }
+
+        if (result.MoreRecords)
+        {
+            Console.Error.WriteLine(pagingHint ?? MoreRecordsHint);
         }
     }
 

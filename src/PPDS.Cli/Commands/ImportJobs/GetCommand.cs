@@ -86,34 +86,8 @@ public static class GetCommand
 
             var makerUrl = DataverseUrlBuilder.BuildImportJobMakerUrl(connectionInfo.EnvironmentUrl, importJobId);
 
-            if (globalOptions.IsJsonMode)
-            {
-                var output = new ImportJobDetailOutput
-                {
-                    Id = job.Id,
-                    Name = job.Name,
-                    SolutionName = job.SolutionName,
-                    SolutionId = job.SolutionId,
-                    Progress = job.Progress,
-                    IsComplete = job.IsComplete,
-                    StartedOn = job.StartedOn,
-                    CompletedOn = job.CompletedOn,
-                    CreatedOn = job.CreatedOn,
-                    MakerUrl = makerUrl
-                };
-                writer.WriteSuccess(output);
-            }
-            else
-            {
-                Console.Error.WriteLine($"Import Job: {job.Id}");
-                Console.Error.WriteLine($"  Name:         {job.Name ?? "-"}");
-                Console.Error.WriteLine($"  Solution:     {job.SolutionName ?? "-"}");
-                Console.Error.WriteLine($"  Progress:     {job.Progress:F0}%");
-                Console.Error.WriteLine($"  Status:       {(job.IsComplete ? "Complete" : "In Progress")}");
-                Console.Error.WriteLine($"  Started:      {job.StartedOn?.ToString("g") ?? "-"}");
-                Console.Error.WriteLine($"  Completed:    {job.CompletedOn?.ToString("g") ?? "-"}");
-                Console.Error.WriteLine($"  Created:      {job.CreatedOn?.ToString("g") ?? "-"}");
-            }
+            var (status, reason) = await ReadStatusAsync(importJobService, job, cancellationToken);
+            WriteJob(job, status, reason, makerUrl, globalOptions.IsJsonMode, writer);
 
             return ExitCodes.Success;
         }
@@ -122,6 +96,61 @@ public static class GetCommand
             var error = ExceptionMapper.Map(ex, context: $"getting import job '{importJobId}'", debug: globalOptions.Debug);
             writer.WriteError(error);
             return ExceptionMapper.ToExitCode(ex);
+        }
+    }
+
+    /// <summary>
+    /// How a finished import ended and why it failed, from its own result, so that this command and <c>import-jobs wait</c> agree.
+    /// Without a readable result it is not a success.
+    /// </summary>
+    internal static async Task<(string Status, string? Reason)> ReadStatusAsync(
+        IImportJobService importJobService, ImportJobInfo job, CancellationToken cancellationToken)
+    {
+        if (!job.IsComplete)
+        {
+            return (job.Status, null);
+        }
+
+        var outcome = ImportJobOutcome.Read(await importJobService.GetDataAsync(job.Id, cancellationToken));
+        return (outcome.Succeeded ? "Succeeded" : "Failed", outcome.Reason);
+    }
+
+    internal static void WriteJob(ImportJobInfo job, string status, string? reason, string makerUrl, bool json, IOutputWriter writer)
+    {
+        if (json)
+        {
+            var output = new ImportJobDetailOutput
+            {
+                Id = job.Id,
+                Name = job.Name,
+                SolutionName = job.SolutionName,
+                SolutionId = job.SolutionId,
+                Progress = job.Progress,
+                IsComplete = job.IsComplete,
+                Status = status,
+                Reason = reason,
+                StartedOn = job.StartedOn,
+                CompletedOn = job.CompletedOn,
+                CreatedOn = job.CreatedOn,
+                MakerUrl = makerUrl
+            };
+            writer.WriteSuccess(output);
+        }
+        else
+        {
+            Console.Error.WriteLine($"Import Job: {job.Id}");
+            Console.Error.WriteLine($"  Name:         {job.Name ?? "-"}");
+            Console.Error.WriteLine($"  Solution:     {job.SolutionName ?? "-"}");
+            Console.Error.WriteLine($"  Progress:     {job.Progress:F0}%");
+            Console.Error.WriteLine($"  Status:       {status}");
+            if (reason != null)
+            {
+                Console.Error.WriteLine($"  Reason:       {reason}");
+            }
+
+            Console.Error.WriteLine($"  Started:      {job.StartedOn?.ToString("g") ?? "-"}");
+            Console.Error.WriteLine($"  Completed:    {job.CompletedOn?.ToString("g") ?? "-"}");
+            Console.Error.WriteLine($"  Created:      {job.CreatedOn?.ToString("g") ?? "-"}");
         }
     }
 
@@ -146,6 +175,14 @@ public static class GetCommand
 
         [JsonPropertyName("isComplete")]
         public bool IsComplete { get; set; }
+
+        /// <summary>Succeeded, Failed or In Progress. A failed import is complete too.</summary>
+        [JsonPropertyName("status")]
+        public string Status { get; set; } = string.Empty;
+
+        /// <summary>Why the import failed; null for any other status.</summary>
+        [JsonPropertyName("reason")]
+        public string? Reason { get; set; }
 
         [JsonPropertyName("startedOn")]
         public DateTime? StartedOn { get; set; }

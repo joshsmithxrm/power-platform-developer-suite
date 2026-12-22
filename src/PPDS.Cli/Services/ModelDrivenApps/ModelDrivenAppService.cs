@@ -69,12 +69,12 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
     private async Task EnsureWriteAllowedAsync(bool confirm, CancellationToken ct)
     {
         _shakedown.EnsureCanMutate("modeldrivenapps.modify");
-        var level = await WriteProtectionResolver.ResolveAsync(_envConfig, _connectionInfo.EnvironmentUrl, ct);
-        if (WebApiWriteGuard.IsBlocked(level, confirm))
+        var config = await _envConfig.GetConfigAsync(_connectionInfo.EnvironmentUrl, ct);
+        if (WebApiWriteGuard.IsBlocked(WriteProtectionResolver.ResolveForConfirmation(config), confirm))
         {
             throw new PpdsException(
                 ModelDrivenAppErrorCodes.WriteBlockedOnProduction,
-                $"Mutating request blocked on Production environment '{_connectionInfo.EnvironmentUrl}'. Add --confirm to proceed.");
+                WebApiWriteGuard.DescribeBlocked(_connectionInfo.EnvironmentUrl, WriteProtectionResolver.ExplainMissingType(config)));
         }
     }
 

@@ -5,7 +5,7 @@ import * as path from 'path';
  * in `src/PPDS.Cli/Commands/Serve/Handlers/RpcMethodHandler.Hello.cs`; raise both together. The rule is in
  * `specs/rpc-contracts.md`, "Protocol Version and Handshake".
  */
-export const DAEMON_PROTOCOL_VERSION = 1;
+export const DAEMON_PROTOCOL_VERSION = 2;
 
 /**
  * Setting (under `ppds.`) that lets the extension start a `ppds` found on PATH when neither the bundled binary nor

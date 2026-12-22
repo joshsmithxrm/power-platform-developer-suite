@@ -76,7 +76,7 @@ public sealed class McpSafetyPoliciesTests : IDisposable
         using var profiles = new ProfileStore(Path.Combine(_tempDir, "profiles.json"));
         await profiles.SaveAsync(new ProfileCollection { Profiles = [profile], ActiveProfileIndex = 1 });
         using var context = new McpToolContext(
-            Mock.Of<IMcpConnectionPoolManager>(), profiles, Mock.Of<ISecureCredentialStore>(), new McpSessionOptions());
+            profiles, Mock.Of<ISecureCredentialStore>(), new McpSessionOptions());
         await context.InitializeAsync();
 
         await using var provider = await context.CreateServiceProviderAsync();

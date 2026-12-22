@@ -2,7 +2,6 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
-using Moq;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Services.Environment;
 using Xunit;
@@ -36,41 +35,6 @@ public class WriteProtectionResolverTests
             .Should().Be(ProtectionLevel.Development);
     }
 
-    [Fact]
-    [Trait("Category", "Unit")]
-    public async Task ResolveAsync_NullEnvConfigService_Throws()
-    {
-        var act = async () => await WriteProtectionResolver.ResolveAsync(
-            null!, "https://example.crm.dynamics.com/", CancellationToken.None);
-
-        await act.Should().ThrowAsync<ArgumentNullException>().WithParameterName("envConfigService");
-    }
-
-    [Fact]
-    [Trait("Category", "Unit")]
-    public async Task ResolveAsync_UsesConfiguredType()
-    {
-        var env = new Mock<IEnvironmentConfigService>();
-        env.Setup(e => e.GetConfigAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new EnvironmentConfig { Url = "u", Type = EnvironmentType.Production });
-
-        var level = await WriteProtectionResolver.ResolveAsync(env.Object, "u", CancellationToken.None);
-
-        level.Should().Be(ProtectionLevel.Production);
-    }
-
-    [Fact]
-    [Trait("Category", "Unit")]
-    public async Task ResolveAsync_NullConfig_FailsSafeToProduction()
-    {
-        var env = new Mock<IEnvironmentConfigService>();
-        env.Setup(e => e.GetConfigAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((EnvironmentConfig?)null);
-
-        var level = await WriteProtectionResolver.ResolveAsync(env.Object, "u", CancellationToken.None);
-
-        level.Should().Be(ProtectionLevel.Production);
-    }
     [Theory]
     [Trait("Category", "Unit")]
     // hasEntry, type, protection, confirmation, sqlDml, crossEnvironment

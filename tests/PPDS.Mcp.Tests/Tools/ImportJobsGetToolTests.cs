@@ -35,9 +35,7 @@ public sealed class ImportJobsGetToolTests
     public async Task ExecuteAsync_NullId_ThrowsArgumentException()
     {
         // Arrange
-        var mockPoolManager = new Mock<IMcpConnectionPoolManager>();
         var context = new McpToolContext(
-            mockPoolManager.Object,
             new ProfileStore(),
             new Mock<ISecureCredentialStore>().Object,
             new McpSessionOptions());
@@ -54,9 +52,7 @@ public sealed class ImportJobsGetToolTests
     public async Task ExecuteAsync_InvalidGuidId_ThrowsArgumentException()
     {
         // Arrange
-        var mockPoolManager = new Mock<IMcpConnectionPoolManager>();
         var context = new McpToolContext(
-            mockPoolManager.Object,
             new ProfileStore(),
             new Mock<ISecureCredentialStore>().Object,
             new McpSessionOptions());

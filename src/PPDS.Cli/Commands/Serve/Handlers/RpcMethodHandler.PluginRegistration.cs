@@ -161,7 +161,16 @@ public partial class RpcMethodHandler
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
             var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
-            var attributes = await registrationService.ListEntityAttributesAsync(entityLogicalName, ct);
+            List<AttributeMetadataInfo> attributes;
+            try
+            {
+                attributes = await registrationService.ListEntityAttributesAsync(entityLogicalName, ct);
+            }
+            catch (PpdsException ex)
+            {
+                throw MapPpdsToRpcException(ex);
+            }
+
             return new PluginsEntityAttributesResponse
             {
                 Attributes = attributes.Select(a => new AttributeInfoDto
@@ -250,6 +259,26 @@ public partial class RpcMethodHandler
             var assemblyId = await PassOnPpdsErrorsAsync(() => registrationService.UpsertAssemblyAsync(name, bytes, solutionName, ct));
 
             return new PluginsRegisterResponse { Id = assemblyId.ToString() };
+        }, cancellationToken);
+    }
+
+    /// <summary>
+    /// Registers a plugin assembly for the first time, with its plug-in classes, from base64-encoded DLL
+    /// content. It only creates: a name that is taken is refused.
+    /// </summary>
+    [JsonRpcMethod("plugins/registerNewAssembly")]
+    public async Task<PluginsRegisterNewAssemblyResponse> PluginsRegisterNewAssemblyAsync(
+        string content,
+        string? environmentUrl = null,
+        string? profileName = null,
+        CancellationToken cancellationToken = default)
+    {
+        var bytes = DecodeUploadContent(content);
+        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        {
+            var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
+            var registered = await PassOnPpdsErrorsAsync(() => registrationService.RegisterNewAssemblyAsync(bytes, ct));
+            return new PluginsRegisterNewAssemblyResponse { Id = registered.Id.ToString(), UnclassifiedTypeNames = [.. registered.UnclassifiedTypeNames] };
         }, cancellationToken);
     }
 
@@ -1112,6 +1141,16 @@ public class PluginsRegisterResponse
 {
     [JsonPropertyName("id")]
     public string Id { get; set; } = "";
+}
+
+/// <summary>
+/// Response for plugins/registerNewAssembly.
+/// </summary>
+public class PluginsRegisterNewAssemblyResponse : PluginsRegisterResponse
+{
+    /// <summary>Classes left out because their base class is in an assembly that is not in the file.</summary>
+    [JsonPropertyName("unclassifiedTypeNames")]
+    public List<string> UnclassifiedTypeNames { get; set; } = [];
 }
 
 /// <summary>

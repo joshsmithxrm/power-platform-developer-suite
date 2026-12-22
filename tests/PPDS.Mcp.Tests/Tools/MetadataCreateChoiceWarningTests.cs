@@ -29,7 +29,6 @@ public sealed class MetadataCreateChoiceWarningTests
         try
         {
             using var store = new ProfileStore(Path.Combine(directory, "profiles.json"));
-            var pools = new Mock<IMcpConnectionPoolManager>(MockBehavior.Strict);
             var credentials = new Mock<ISecureCredentialStore>(MockBehavior.Strict);
             var service = new Mock<IMetadataAuthoringService>(MockBehavior.Strict);
             using var cts = new CancellationTokenSource();
@@ -42,7 +41,7 @@ public sealed class MetadataCreateChoiceWarningTests
                     return Task.FromResult(new CreateChoiceResult { Name = "new_Choice", WasDryRun = dryRun, ValidationMessages = [warning] });
                 });
             var factoryCalls = 0;
-            using var context = new McpToolContext(pools.Object, store, credentials.Object, new McpSessionOptions { ReadOnly = false })
+            using var context = new McpToolContext(store, credentials.Object, new McpSessionOptions { ReadOnly = false })
             {
                 ServiceProviderFactory = (connection, _, _, _) =>
                 {
@@ -67,7 +66,7 @@ public sealed class MetadataCreateChoiceWarningTests
             Assert.Equal(0, zero.RootElement.GetProperty("Value").GetInt32());
             Assert.Equal(1, factoryCalls);
             service.Verify(s => s.CreateGlobalChoiceAsync(It.IsAny<CreateGlobalChoiceRequest>(), null, cts.Token), Times.Once);
-            service.VerifyNoOtherCalls(); pools.VerifyNoOtherCalls(); credentials.VerifyNoOtherCalls();
+            service.VerifyNoOtherCalls(); credentials.VerifyNoOtherCalls();
         }
         finally
         {

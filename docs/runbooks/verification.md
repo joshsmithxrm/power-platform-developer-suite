@@ -228,8 +228,7 @@ full applicable CI suite and check the selected jobs.
 
 Use this section to plan live Dataverse tests for
 [live proof](../../specs/test-gates.md#live-proof). It grants
-no permission. The live proof requirements, the
-[Integration hold](../../specs/test-gates.md#live-integration-hold) and the
+no permission. The live proof requirements and the
 [decision and safety rules](../MERGE-POLICY.md#every-change) stay in
 force. [Phase 0](../SAFE-SHAKEDOWN.md#phase-0) applies to read-only shakedowns
 only and is never a prerequisite for writes. For a write run, bind the approved

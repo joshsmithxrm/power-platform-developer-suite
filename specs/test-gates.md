@@ -1,7 +1,7 @@
 # Test gates
 
 **Status:** Implemented
-**Code:** .github/workflows/build.yml, .github/workflows/test.yml, .github/workflows/full-verification.yml, .github/workflows/nightly.yml, .github/workflows/integration-tests.yml
+**Code:** .github/workflows/build.yml, .github/workflows/test.yml, .github/workflows/full-verification.yml, .github/workflows/nightly.yml
 **Surfaces:** CI
 
 ## Pull requests
@@ -26,11 +26,6 @@ Windows collects coverage on `main`.
 It runs nightly on `main` and on pull requests that edit the workflow itself. A failed night opens or updates one issue.
 Every release needs a passing run that was dispatched on a branch or tag at the exact release commit. The publishing
 workflows check this first.
-
-## Live Integration hold
-
-Integration accepts only an input-free manual dispatch. Its tokenless job exits with a refusal.
-It checks out nothing, reads no credentials and runs no live tests.
 
 ## Live proof
 

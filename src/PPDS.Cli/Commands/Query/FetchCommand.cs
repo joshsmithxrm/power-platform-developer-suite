@@ -256,7 +256,7 @@ public static class FetchCommand
 
         if (result.MoreRecords)
         {
-            Console.Error.WriteLine("More records available (use --page or --paging-cookie for continuation)");
+            Console.Error.WriteLine(QueryResultFormatter.MoreRecordsHint);
         }
 
         Console.WriteLine($"Execution Time: {result.ExecutionTimeMs}ms");
@@ -328,6 +328,11 @@ public static class FetchCommand
                 return "";
             });
             Console.WriteLine(string.Join(",", values));
+        }
+
+        if (result.MoreRecords)
+        {
+            Console.Error.WriteLine(QueryResultFormatter.MoreRecordsHint);
         }
     }
 

@@ -16,9 +16,11 @@ using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Services.EnvironmentVariables;
 using PPDS.Cli.Services.ImportJobs;
 using PPDS.Cli.Services.PluginTraces;
+using PPDS.Cli.Services.Query;
 using PPDS.Cli.Services.WebResources;
 using PPDS.Dataverse.Client;
 using PPDS.Dataverse.Pooling;
+using PPDS.Dataverse.Query;
 using PPDS.Mcp.Infrastructure;
 using PPDS.Mcp.Tools;
 using Xunit;
@@ -53,15 +55,13 @@ public sealed class ReadOnlyAndNotFoundErrorTests
         "ppds_metadata_create_relationship", "ppds_metadata_create_table", "ppds_metadata_update_choice", "ppds_metadata_update_column",
         "ppds_metadata_update_relationship", "ppds_metadata_update_table", "ppds_environment_variables_set", "ppds_plugin_traces_delete",
         "ppds_web_resources_publish", "ppds_forms_add_field", "ppds_forms_publish",
-        // Writes only through SQL DML; a SELECT is a read (tested separately).
-        "ppds_query_sql",
     };
 
     // Tools that only read Dataverse, or change only this session's own target (ppds_env_select). Checked by reading
     // each tool and the service it calls.
     private static readonly string[] ReadingTools =
     {
-        "ppds_auth_who", "ppds_env_list", "ppds_env_select", "ppds_query_fetch", "ppds_data_analyze", "ppds_data_schema",
+        "ppds_auth_who", "ppds_env_list", "ppds_env_select", "ppds_query_sql", "ppds_query_fetch", "ppds_data_analyze", "ppds_data_schema",
         "ppds_metadata_entity", "ppds_metadata_entities", "ppds_forms_list", "ppds_forms_get", "ppds_plugins_list",
         "ppds_plugins_get", "ppds_plugin_traces_list", "ppds_plugin_traces_get", "ppds_plugin_traces_timeline",
         "ppds_connection_references_list", "ppds_connection_references_get", "ppds_connection_references_analyze",
@@ -104,7 +104,6 @@ public sealed class ReadOnlyAndNotFoundErrorTests
         Assert.EndsWith("Writes are refused unless the server is started with --allow-writes.", message);
         // The refusal still comes before any scope or connection is created: nothing reaches Dataverse.
         Assert.Equal(0, fixture.ScopesCreated);
-        Assert.Empty(fixture.PoolCalls);
     }
 
     public static TheoryData<string, string> WriteToolsByStartUp()
@@ -131,36 +130,40 @@ public sealed class ReadOnlyAndNotFoundErrorTests
         Assert.Equal(1, fixture.ScopesCreated);
     }
 
+    // SQL never writes, so the answer is the same whether or not the session may write.
     [Theory]
-    [MemberData(nameof(ReadOnlyStartUps))]
-    public async Task ReadOnlySession_SqlDml_IsEnvironmentReadOnly(string startUp)
+    [InlineData("")]
+    [InlineData("--read-only")]
+    [InlineData("--allow-writes")]
+    public async Task SqlThatWrites_IsRefusedAsNotReadOnly_InEverySession(string startUp)
     {
-        using var fixture = await ToolFixture.CreateAsync(StartUp(startUp), configure: _ => { });
+        var tds = new Mock<ITdsQueryExecutor>(MockBehavior.Strict);
+        using var fixture = await ToolFixture.CreateAsync(StartUp(startUp),
+            configure: s => s.AddSingleton<ISqlQueryService>(new SqlQueryService(tds.Object)));
 
         var ex = await Assert.ThrowsAsync<McpException>(
             () => new QuerySqlTool(fixture.Context).ExecuteAsync("DELETE FROM account WHERE name = 'x'"));
 
         var (code, message) = Parse(ex);
-        Assert.Equal(ReadOnlyCode, code);
-        Assert.Equal("DML operations (INSERT, UPDATE, DELETE) are disabled: this MCP session is read-only. " +
-            "Writes are refused unless the server is started with --allow-writes.", message);
-        // Unchanged order: this tool creates its service scope before it parses the SQL and refuses. The connection
-        // pool is registered in that scope but not opened, so no sign-in, network call or Dataverse request happens
-        // before the refusal; no query executor is registered here either.
-        Assert.Equal(1, fixture.ScopesCreated);
-        Assert.Empty(fixture.PoolCalls);
+        Assert.Equal(ErrorCodes.Query.TdsIncompatible, code);
+        Assert.Contains("read-only", message);
+        tds.VerifyNoOtherCalls();
     }
 
-    [Fact]
-    public async Task AllowWritesSession_SqlDml_IsNotRefusedAsReadOnly()
+    [Theory]
+    [InlineData("SELECT name FROM account", 100, "SELECT TOP 101  name FROM account", 100)]
+    [InlineData("SELECT TOP 90000 name FROM account", 9000, "SELECT TOP 5001 name FROM account", 5000)]
+    public async Task Sql_IsRunByDataverse_WithTheToolsRowLimit(string sql, int maxRows, string sent, int limit)
     {
-        using var fixture = await ToolFixture.CreateAsync(StartUp("--allow-writes"), configure: _ => { });
+        var tds = new Mock<ITdsQueryExecutor>(MockBehavior.Strict);
+        tds.Setup(x => x.ExecuteSqlAsync(sent, limit, It.IsAny<CancellationToken>())).ReturnsAsync(PPDS.Dataverse.Query.QueryResult.Empty("account"));
+        using var fixture = await ToolFixture.CreateAsync(StartUp(""),
+            configure: s => s.AddSingleton<ISqlQueryService>(new SqlQueryService(tds.Object)));
 
-        var ex = await Assert.ThrowsAnyAsync<Exception>(
-            () => new QuerySqlTool(fixture.Context).ExecuteAsync("DELETE FROM account WHERE name = 'x'"));
+        var result = await new QuerySqlTool(fixture.Context).ExecuteAsync(sql, maxRows);
 
-        if (ex is McpException mcp)
-            Assert.NotEqual(ReadOnlyCode, Parse(mcp).Code);
+        Assert.Null(result.ExecutedFetchXml);
+        tds.VerifyAll();
     }
 
     [Fact]
@@ -318,7 +321,7 @@ public sealed class ReadOnlyAndNotFoundErrorTests
     public static TheoryData<string, string> UnpublishedReadFailures => new()
     {
         { "throttled", ErrorCodes.Connection.Throttled },
-        { "privilege", ErrorCodes.Auth.InsufficientPermissions },
+        { "expired fault", ErrorCodes.Auth.Expired },
         { "privilege denied", ErrorCodes.Auth.InsufficientPermissions },
         { "HTTP 401", ErrorCodes.Auth.Expired },
         { "HTTP 403", ErrorCodes.Auth.InsufficientPermissions },
@@ -335,9 +338,9 @@ public sealed class ReadOnlyAndNotFoundErrorTests
         {
             "throttled" => new FaultException<OrganizationServiceFault>(
                 new OrganizationServiceFault { ErrorCode = -2147015902, Message = "Number of requests exceeded the limit" }, "throttled"),
-            "privilege" => new FaultException<OrganizationServiceFault>(
-                new OrganizationServiceFault { ErrorCode = -2147180286, Message = "Principal user is missing prvReadWebResource privilege" }, "denied"),
-            // Dataverse's PrivilegeDenied (0x80040220), which the shared authentication detector does not list.
+            "expired fault" => new FaultException<OrganizationServiceFault>(
+                new OrganizationServiceFault { ErrorCode = unchecked((int)0x80041D52), Message = "ExpiredOAuthToken" }, "expired"),
+            // PrivilegeDenied (0x80040220) is about this table, so the shared authentication detector does not list it.
             "privilege denied" => new FaultException<OrganizationServiceFault>(
                 new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040220), Message = "Principal user is missing prvReadWebResource privilege" }, "denied"),
             "expired" => new PPDS.Dataverse.Resilience.DataverseAuthenticationException("Your session has expired.", requiresReauthentication: true),
@@ -563,20 +566,17 @@ public sealed class ReadOnlyAndNotFoundErrorTests
         private readonly string _directory;
         private readonly ProfileStore _store;
         private readonly McpToolContext _context;
-        private readonly Mock<IMcpConnectionPoolManager> _pools = new(MockBehavior.Strict);
         private bool _disposed;
         private int _scopesCreated;
 
         public McpToolContext Context => _context;
         public int ScopesCreated => _scopesCreated;
-        public IReadOnlyCollection<IInvocation> PoolCalls => _pools.Invocations;
-
         private ToolFixture(McpSessionOptions options, Action<IServiceCollection> configure)
         {
             _directory = Path.Combine(_tempRoot, "ppds-readonly-notfound-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(_directory);
             _store = new ProfileStore(Path.Combine(_directory, "profiles.json"));
-            _context = new McpToolContext(_pools.Object, _store,
+            _context = new McpToolContext(_store,
                 new Mock<ISecureCredentialStore>(MockBehavior.Strict).Object, options)
             {
                 ServiceProviderFactory = (_, _, _, _) =>
