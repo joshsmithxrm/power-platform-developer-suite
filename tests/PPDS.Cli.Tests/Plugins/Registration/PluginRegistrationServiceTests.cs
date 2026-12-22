@@ -3667,7 +3667,10 @@ public class PluginRegistrationServiceTests
 
         // Use reflection to set the read-only Attributes property on EntityMetadata
         var attributesProperty = typeof(EntityMetadata).GetProperty("Attributes");
-        attributesProperty!.SetValue(metadata, new AttributeMetadata[] { attr1, attr2 });
+        // The name Dataverse fills in for a lookup, which no step can filter on.
+        var derived = new StringAttributeMetadata("primarycontactidname") { LogicalName = "primarycontactidname" };
+        typeof(AttributeMetadata).GetProperty("AttributeOf")!.SetValue(derived, "primarycontactid");
+        attributesProperty!.SetValue(metadata, new AttributeMetadata[] { attr1, attr2, derived });
 
         var response = new RetrieveEntityResponse();
         response.Results["EntityMetadata"] = metadata;
@@ -3681,8 +3684,30 @@ public class PluginRegistrationServiceTests
 
         // Assert
         Assert.Equal(2, result.Count);
+        Assert.DoesNotContain(result, a => a.LogicalName == "primarycontactidname");
         Assert.Contains(result, a => a.LogicalName == "accountnumber");
         Assert.Contains(result, a => a.LogicalName == "name");
+    }
+
+    [Theory]
+    [InlineData(unchecked((int)0x80040217), true)]
+    [InlineData(unchecked((int)0x80040220), false)]
+    public async Task ListEntityAttributesAsync_SaysWhenTheTableDoesNotExist(int code, bool notFound)
+    {
+        var fault = new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = code }, new FaultReason("fault"));
+        _mockPooledClient
+            .Setup(s => s.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(fault);
+
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => _sut.ListEntityAttributesAsync("acount"));
+
+        if (!notFound)
+        {
+            Assert.Same(fault, error);
+            return;
+        }
+        Assert.Equal(ErrorCodes.Operation.NotFound, Assert.IsType<PpdsException>(error).ErrorCode);
+        Assert.Contains("'acount'", ((PpdsException)error).UserMessage);
     }
 
     #endregion

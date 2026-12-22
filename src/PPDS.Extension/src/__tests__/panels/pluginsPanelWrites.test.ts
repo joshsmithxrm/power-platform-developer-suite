@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 
 import type { DaemonClient } from '../../daemonClient.js';
 import { PluginsPanel } from '../../panels/PluginsPanel.js';
-import type { PluginDetailTarget, PluginWrite } from '../../panels/webview/shared/plugin-messages.js';
+import type { ChoiceQuery, PluginDetailTarget, PluginWrite } from '../../panels/webview/shared/plugin-messages.js';
 
 // What the Plugins panel does with each write its forms post: it asks, naming the environment, sends
 // exactly the daemon's parameters to the environment and profile the form was opened for, and answers
@@ -55,6 +55,9 @@ function open(answer: 'confirm' | 'dismiss' = 'confirm') {
         onDidReconnect: vi.fn(() => ({ dispose: vi.fn() })),
         pluginsList: vi.fn().mockResolvedValue({ assemblies: [], packages: [], serviceEndpoints: [], customApis: [], dataSources: [] }),
         dataProvidersList: vi.fn().mockResolvedValue({ providers: [] }),
+        pluginsMessages: vi.fn().mockResolvedValue({ messages: ['Create', 'Update'] }),
+        metadataEntities: vi.fn().mockResolvedValue({ entities: [{ logicalName: 'account', displayName: 'Account' }, { logicalName: 'new_x', displayName: '' }] }),
+        pluginsEntityAttributes: vi.fn().mockResolvedValue({ attributes: [{ logicalName: 'name', displayName: 'Account Name' }, { logicalName: 'fax', displayName: 'fax' }] }),
         pluginsGet: vi.fn(async (type: string): Promise<object> => ({ [type]: { id: ID, name: `Contoso ${type}` } })),
         ...Object.fromEntries(WRITES.map(name => [name, vi.fn().mockResolvedValue({ id: NEW_ID })])) as Record<typeof WRITES[number], ReturnType<typeof vi.fn>>,
     };
@@ -221,5 +224,40 @@ describe('records the Plugins panel reads', () => {
         daemon.pluginsGet.mockRejectedValue(new Error('gone'));
         await panel.handleMessage({ command: 'selectNode', nodeId: ID, nodeType: 'step' });
         expect(posted()).toEqual([{ command: 'detailError', nodeId: ID, message: 'Failed to load detail: gone' }]);
+    });
+});
+
+describe('what the pickers offer', () => {
+    const ask = async (query: ChoiceQuery, target = TARGET, prepare?: (daemon: ReturnType<typeof open>['daemon']) => void) => {
+        const { panel, daemon, posted } = open();
+        prepare?.(daemon);
+        await panel.handleMessage({ command: 'loadChoices', requestId: 3, target, query });
+        return { daemon, answers: posted().filter(message => message.command === 'choicesLoaded') };
+    };
+
+    it('reads messages, tables and columns from the environment and profile of the form', async () => {
+        const messages = await ask({ list: 'messages' });
+        expect(messages.daemon.pluginsMessages.mock.calls).toEqual([[...TO]]);
+        expect(messages.answers).toEqual([{ command: 'choicesLoaded', requestId: 3, choices: [{ value: 'Create' }, { value: 'Update' }] }]);
+
+        const tables = await ask({ list: 'tables' });
+        expect(tables.daemon.metadataEntities.mock.calls).toEqual([[TARGET.environmentUrl, false, TARGET.profileName]]);
+        expect(tables.answers[0].choices).toEqual([{ value: 'account', label: 'Account' }, { value: 'new_x' }]);
+
+        const columns = await ask({ list: 'columns', table: 'account' });
+        expect(columns.daemon.pluginsEntityAttributes.mock.calls).toEqual([['account', ...TO]]);
+        expect(columns.answers[0].choices).toEqual([{ value: 'name', label: 'Account Name' }, { value: 'fax' }]);
+    });
+
+    it('reads nothing once the panel has moved to another environment', async () => {
+        const { daemon, answers } = await ask({ list: 'columns', table: 'account' }, { ...TARGET, environmentUrl: 'https://b.crm.dynamics.com' });
+        expect(daemon.pluginsEntityAttributes).not.toHaveBeenCalled();
+        expect(answers).toEqual([{ command: 'choicesLoaded', requestId: 3, error: 'The panel has moved to another environment or profile.' }]);
+    });
+
+    it('answers with the reason when a list cannot be read', async () => {
+        const { answers } = await ask({ list: 'columns', table: 'nope' }, TARGET,
+            daemon => daemon.pluginsEntityAttributes.mockRejectedValue(new Error('No such table.')));
+        expect(answers).toEqual([{ command: 'choicesLoaded', requestId: 3, error: 'No such table.' }]);
     });
 });
