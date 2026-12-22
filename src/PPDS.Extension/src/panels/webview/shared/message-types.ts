@@ -392,7 +392,8 @@ export type ConnectionReferencesPanelHostToWebview =
     | { command: 'connectionReferenceDetailLoaded'; detail: ConnectionReferenceDetailViewDto; environmentId: string | null }
     | { command: 'analyzeResult'; result: ConnectionReferencesAnalyzeViewDto }
     | { command: 'solutionListLoaded'; solutions: SolutionOptionDto[]; selectedSolutionId: string | null }
-    | { command: 'deploymentSettingsSynced'; filePath: string; envVars: DeploymentSettingsSyncStatsDto; connectionRefs: DeploymentSettingsSyncStatsDto }
+    /** How a sync of deployment settings ended. The text names its environment, which may not be the one the page shows. */
+    | { command: 'syncEnded'; text: string }
     | { command: 'connectionsLoaded'; logicalName: string; connections: ConnectionPickerOptionDto[] }
     | { command: 'bindCancelled' }
     | { command: 'connectionsLoadFailed'; logicalName: string; message: string }
@@ -422,13 +423,6 @@ export interface EnvironmentVariableDetailViewDto extends EnvironmentVariableVie
     createdOn: string | null;
 }
 
-/** Result counts for a sync deployment settings operation. */
-export interface DeploymentSettingsSyncStatsDto {
-    added: number;
-    removed: number;
-    preserved: number;
-}
-
 /** Messages the Environment Variables Panel webview sends to the extension host. */
 export type EnvironmentVariablesPanelWebviewToHost =
     | { command: 'ready' }
@@ -456,7 +450,8 @@ export type EnvironmentVariablesPanelHostToWebview =
     | { command: 'variableSaved'; schemaName: string; success: boolean }
     | { command: 'solutionListLoaded'; solutions: SolutionOptionDto[]; selectedSolutionId: string | null }
     | { command: 'deploymentSettingsExported'; filePath: string }
-    | { command: 'deploymentSettingsSynced'; filePath: string; envVars: DeploymentSettingsSyncStatsDto; connectionRefs: DeploymentSettingsSyncStatsDto }
+    /** How a sync of deployment settings ended. The text names its environment, which may not be the one the page shows. */
+    | { command: 'syncEnded'; text: string }
     | { command: 'error'; message: string }
     | { command: 'daemonReconnected' };
 

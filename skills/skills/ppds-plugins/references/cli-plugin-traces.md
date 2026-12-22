@@ -1,11 +1,11 @@
-# `ppds plugintraces` — command and flag reference
+# `ppds plugin-traces` — command and flag reference
 
 <!-- GENERATED from `ppds ... --help` output, CLI version 1.4.2. -->
 <!-- Do not edit by hand. Regenerate: python tools/capture_cli_help.py && python tools/generate_flag_tables.py -->
 
-Captured verbatim from PPDS CLI **1.4.2**. Every flag below is real; any flag not listed here does not exist on that command.
+Captured verbatim from PPDS CLI **1.4.2**. On another version, the command's own `--help` decides.
 
-## `ppds plugintraces`
+## `ppds plugin-traces`
 
 ```text
 Description:
@@ -26,7 +26,7 @@ Commands:
   delete <trace-id>    Delete plugin trace logs
 ```
 
-## `ppds plugintraces delete`
+## `ppds plugin-traces delete`
 
 ```text
 Description:
@@ -54,7 +54,7 @@ Options:
   -?, -h, --help                     Show help and usage information
 ```
 
-## `ppds plugintraces get`
+## `ppds plugin-traces get`
 
 ```text
 Description:
@@ -77,7 +77,7 @@ Options:
   -?, -h, --help                     Show help and usage information
 ```
 
-## `ppds plugintraces list`
+## `ppds plugin-traces list`
 
 ```text
 Description:
@@ -118,7 +118,7 @@ Options:
   -?, -h, --help                       Show help and usage information
 ```
 
-## `ppds plugintraces related`
+## `ppds plugin-traces related`
 
 ```text
 Description:
@@ -144,7 +144,7 @@ Options:
   -?, -h, --help                         Show help and usage information
 ```
 
-## `ppds plugintraces settings`
+## `ppds plugin-traces settings`
 
 ```text
 Description:
@@ -161,7 +161,7 @@ Commands:
   set <value>  Set plugin trace logging setting
 ```
 
-## `ppds plugintraces timeline`
+## `ppds plugin-traces timeline`
 
 ```text
 Description:
@@ -185,7 +185,7 @@ Options:
   -?, -h, --help                         Show help and usage information
 ```
 
-## `ppds plugintraces settings get`
+## `ppds plugin-traces settings get`
 
 ```text
 Description:
@@ -205,7 +205,7 @@ Options:
   -?, -h, --help                     Show help and usage information
 ```
 
-## `ppds plugintraces settings set`
+## `ppds plugin-traces settings set`
 
 ```text
 Description:

@@ -775,19 +775,9 @@ onHostMessage<ConnectionReferencesPanelHostToWebview>(msg => {
                 : 'Connection cleared on ' + msg.detail.logicalName;
             break;
         }
-        case 'deploymentSettingsSynced':
-            (syncBtn as HTMLButtonElement).disabled = false;
-            syncBtn.textContent = 'Sync Deployment Settings';
-            {
-                const ev = msg.envVars;
-                const cr = msg.connectionRefs;
-                const summary = [
-                    'Sync complete.',
-                    'Env vars: +' + ev.added + ' -' + ev.removed + ' =' + ev.preserved,
-                    'Connection refs: +' + cr.added + ' -' + cr.removed + ' =' + cr.preserved,
-                ].join('  ');
-                statusText.textContent = summary;
-            }
+        case 'syncEnded':
+            // The list stays: it can be of another environment than the sync.
+            statusText.textContent = msg.text;
             break;
         case 'daemonReconnected':
             document.getElementById('reconnect-banner')!.style.display = '';
