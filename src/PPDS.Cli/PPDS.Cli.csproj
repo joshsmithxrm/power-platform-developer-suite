@@ -58,7 +58,6 @@
 
   <ItemGroup>
     <PackageReference Include="Nerdbank.Streams" />
-    <PackageReference Include="RadLine" />
     <ProjectReference Include="..\PPDS.Auth\PPDS.Auth.csproj" />
     <ProjectReference Include="..\PPDS.Migration\PPDS.Migration.csproj" />
     <ProjectReference Include="..\PPDS.Dataverse\PPDS.Dataverse.csproj" />

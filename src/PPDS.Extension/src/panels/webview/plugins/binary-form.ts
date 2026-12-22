@@ -1,27 +1,39 @@
-/** Update Assembly Binary and Update Package Binary: uploads a new build to the selected record. */
-import type { PluginDetailTarget } from '../shared/plugin-messages.js';
+/** The forms that upload a file: Register Assembly, Update Assembly Binary and Update Package Binary. */
+import type { PluginDetailTarget, PluginWrite } from '../shared/plugin-messages.js';
 
 import { field, note } from './form-controls.js';
 import type { FormDefinition } from './plugin-forms.js';
 
+export function registerAssemblyForm(target: PluginDetailTarget): FormDefinition {
+    return fileForm(
+        { title: 'Register Assembly', submitLabel: 'Register', source: { target } }, '.dll',
+        'Choose the .dll file. Every plug-in class in it is registered too. Register their steps afterwards.',
+        file => ({ command: 'registerAssembly', ...file }));
+}
+
 export function binaryUpdateForm(type: 'assembly' | 'package', id: string, name: string, target: PluginDetailTarget): FormDefinition {
     const extension = type === 'assembly' ? '.dll' : '.nupkg';
+    return fileForm(
+        { title: `Update ${type === 'assembly' ? 'Assembly' : 'Package'} Binary`, submitLabel: 'Upload', source: { target } }, extension,
+        `Choose the new ${extension} file for ${name}.`,
+        file => ({ command: type === 'assembly' ? 'updateAssemblyContent' : 'updatePackageContent', id, ...file }));
+}
+
+function fileForm(
+    form: Omit<FormDefinition, 'fill'>, extension: string, hint: string,
+    toWrite: (file: { fileName: string; content: string }) => PluginWrite,
+): FormDefinition {
     return {
-        title: `Update ${type === 'assembly' ? 'Assembly' : 'Package'} Binary`,
-        submitLabel: 'Upload',
-        source: { target },
+        ...form,
         fill: content => {
             const input = document.createElement('input');
             input.type = 'file';
             input.accept = extension;
-            content.append(note(`Choose the new ${extension} file for ${name}.`), field('File *', input));
+            content.append(note(hint), field('File *', input));
             return async () => {
                 const file = input.files?.[0];
                 if (!file) throw new Error('Choose a file.');
-                return {
-                    command: type === 'assembly' ? 'updateAssemblyContent' : 'updatePackageContent',
-                    id, fileName: file.name, content: await readBase64(file),
-                };
+                return toWrite({ fileName: file.name, content: await readBase64(file) });
             };
         },
     };

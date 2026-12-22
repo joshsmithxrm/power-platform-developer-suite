@@ -42,7 +42,7 @@ public class SqlCommandStructureTests
     [Fact]
     public void Create_ReturnsCommandWithCorrectDescription()
     {
-        Assert.Equal("Execute a SQL query against Dataverse (transpiled to FetchXML)", _command.Description);
+        Assert.Equal("Run one read-only SQL SELECT, which Dataverse executes itself", _command.Description);
     }
 
     [Fact]
@@ -74,48 +74,6 @@ public class SqlCommandStructureTests
     }
 
     [Fact]
-    public void Create_HasShowFetchXmlOption()
-    {
-        var option = _command.Options.FirstOrDefault(o => o.Name == "--show-fetchxml");
-        Assert.NotNull(option);
-    }
-
-    [Fact]
-    public void Create_HasExplainOption()
-    {
-        var option = _command.Options.FirstOrDefault(o => o.Name == "--explain");
-        Assert.NotNull(option);
-    }
-
-    [Fact]
-    public void Create_HasTdsOption()
-    {
-        var option = _command.Options.FirstOrDefault(o => o.Name == "--tds");
-        Assert.NotNull(option);
-    }
-
-    [Fact]
-    public void Create_HasConfirmOption()
-    {
-        var option = _command.Options.FirstOrDefault(o => o.Name == "--confirm");
-        Assert.NotNull(option);
-    }
-
-    [Fact]
-    public void Create_HasDryRunOption()
-    {
-        var option = _command.Options.FirstOrDefault(o => o.Name == "--dry-run");
-        Assert.NotNull(option);
-    }
-
-    [Fact]
-    public void Create_HasNoLimitOption()
-    {
-        var option = _command.Options.FirstOrDefault(o => o.Name == "--no-limit");
-        Assert.NotNull(option);
-    }
-
-    [Fact]
     public void Create_HasProfileOption()
     {
         var option = _command.Options.FirstOrDefault(o => o.Name == "--profile");
@@ -137,20 +95,6 @@ public class SqlCommandStructureTests
         var option = _command.Options.FirstOrDefault(o => o.Name == "--top");
         Assert.NotNull(option);
         Assert.Contains("-t", option!.Aliases);
-    }
-
-    [Fact]
-    public void Create_HasPageOption()
-    {
-        var option = _command.Options.FirstOrDefault(o => o.Name == "--page");
-        Assert.NotNull(option);
-    }
-
-    [Fact]
-    public void Create_HasPagingCookieOption()
-    {
-        var option = _command.Options.FirstOrDefault(o => o.Name == "--paging-cookie");
-        Assert.NotNull(option);
     }
 
     [Fact]
@@ -238,59 +182,6 @@ public class SqlCommandStructureTests
     }
 
     [Fact]
-    public void Parse_WithShowFetchXmlFlag_Succeeds()
-    {
-        var result = _command.Parse("\"SELECT name FROM account\" --show-fetchxml");
-        Assert.Empty(result.Errors);
-    }
-
-    [Fact]
-    public void Parse_WithExplainFlag_Succeeds()
-    {
-        var result = _command.Parse("\"SELECT name FROM account\" --explain");
-        Assert.Empty(result.Errors);
-    }
-
-    [Fact]
-    public void Parse_WithTdsFlag_Succeeds()
-    {
-        var result = _command.Parse("\"SELECT name FROM account\" --tds");
-        Assert.Empty(result.Errors);
-    }
-
-    [Fact]
-    public void Parse_WithConfirmFlag_Succeeds()
-    {
-        var result = _command.Parse("\"DELETE FROM account WHERE statecode = 1\" --confirm");
-        Assert.Empty(result.Errors);
-    }
-
-    [Fact]
-    public void Parse_WithDryRunFlag_Succeeds()
-    {
-        var result = _command.Parse("\"DELETE FROM account WHERE statecode = 1\" --dry-run");
-        Assert.Empty(result.Errors);
-    }
-
-    [Fact]
-    public void Parse_WithDryRunAndCsv_HasValidationError()
-    {
-        var result = _command.Parse(
-            "\"DELETE FROM account WHERE statecode = 1\" --dry-run --output-format Csv");
-
-        var error = Assert.Single(result.Errors);
-        Assert.Contains("CSV output is not supported", error.Message);
-        Assert.Contains("--dry-run", error.Message);
-    }
-
-    [Fact]
-    public void Parse_WithNoLimitFlag_Succeeds()
-    {
-        var result = _command.Parse("\"DELETE FROM account WHERE statecode = 1\" --no-limit");
-        Assert.Empty(result.Errors);
-    }
-
-    [Fact]
     public void Parse_WithOutputFormatJson_Succeeds()
     {
         var result = _command.Parse("\"SELECT name FROM account\" --output-format Json");
@@ -325,11 +216,18 @@ public class SqlCommandStructureTests
         Assert.Empty(result.Errors);
     }
 
-    [Fact]
-    public void Parse_WithPageOption_Succeeds()
+    [Theory]
+    [InlineData("--tds")]
+    [InlineData("--show-fetchxml")]
+    [InlineData("--explain")]
+    [InlineData("--confirm")]
+    [InlineData("--dry-run")]
+    [InlineData("--no-limit")]
+    [InlineData("--page 2")]
+    [InlineData("--paging-cookie x")]
+    public void Parse_WithAnOptionOfTheRemovedEngine_HasError(string option)
     {
-        var result = _command.Parse("\"SELECT name FROM account\" --page 2");
-        Assert.Empty(result.Errors);
+        Assert.NotEmpty(_command.Parse("\"SELECT name FROM account\" " + option).Errors);
     }
 
     [Fact]
@@ -343,300 +241,12 @@ public class SqlCommandStructureTests
 }
 
 /// <summary>
-/// Tests for SQL command DML exit code logic and error mapping.
+/// Tests for SQL command error mapping.
 /// </summary>
 [Trait("Category", "Unit")]
 [Collection(nameof(ConsoleCaptureCollection))]
 public class SqlCommandTests
 {
-    #region DML Dry-Run Output
-
-    [Fact]
-    public void WriteDryRunOutput_Json_IncludesPlanFetchXmlAndExecutionGate()
-    {
-        using var output = new StringWriter();
-        var writer = new JsonOutputWriter(output);
-        var result = CreateDryRunResult();
-
-        SqlCommand.WriteDryRunOutput(result, OutputFormat.Json, writer);
-
-        using var json = JsonDocument.Parse(output.ToString());
-        var data = json.RootElement.GetProperty("data");
-        Assert.True(data.GetProperty("dryRun").GetBoolean());
-        Assert.Equal("UPDATE account SET name = 'preview' WHERE accountid = 'id'",
-            data.GetProperty("sql").GetString());
-        Assert.Equal("<fetch />", data.GetProperty("fetchXml").GetString());
-        Assert.Equal(DmlSafetyGuard.DefaultRowCap, data.GetProperty("rowCap").GetInt32());
-        Assert.True(data.GetProperty("requiresConfirmationForExecution").GetBoolean());
-        Assert.Equal("DmlExecuteNode", data.GetProperty("plan").GetProperty("nodeType").GetString());
-    }
-
-    [Fact]
-    public void WriteDryRunOutput_Csv_IsRejectedAsNonTabular()
-    {
-        var exception = Assert.Throws<PpdsValidationException>(() =>
-            SqlCommand.WriteDryRunOutput(
-                CreateDryRunResult(), OutputFormat.Csv, new TextOutputWriter()));
-
-        Assert.Contains("CSV output is not supported", exception.Message);
-    }
-
-    [Fact]
-    public void WriteDryRunOutput_Text_WritesPlanToStdoutAndStatusToStderr()
-    {
-        using var stdout = new StringWriter();
-        using var stderr = new StringWriter();
-        var originalOut = Console.Out;
-        var originalError = Console.Error;
-
-        try
-        {
-            Console.SetOut(stdout);
-            Console.SetError(stderr);
-            SqlCommand.WriteDryRunOutput(
-                CreateDryRunResult(), OutputFormat.Text, new TextOutputWriter());
-        }
-        finally
-        {
-            Console.SetOut(originalOut);
-            Console.SetError(originalError);
-        }
-
-        Assert.Contains("Execution Plan:", stdout.ToString());
-        Assert.Contains("DmlExecute: UPDATE account", stdout.ToString());
-        Assert.Contains("Planned FetchXML:", stdout.ToString());
-        Assert.Contains("No Dataverse records were changed", stderr.ToString());
-        Assert.Contains("Actual execution requires --confirm", stderr.ToString());
-    }
-
-    private static SqlQueryResult CreateDryRunResult() => new()
-    {
-        OriginalSql = "UPDATE account SET name = 'preview' WHERE accountid = 'id'",
-        TranspiledFetchXml = "<fetch />",
-        Result = QueryResult.Empty("dry-run"),
-        DmlSafetyResult = new DmlSafetyResult
-        {
-            IsDryRun = true,
-            RequiresConfirmation = true,
-            RowCap = DmlSafetyGuard.DefaultRowCap
-        },
-        DryRunPlan = new QueryPlanDescription
-        {
-            NodeType = "DmlExecuteNode",
-            Description = "DmlExecute: UPDATE account"
-        }
-    };
-
-    #endregion
-
-    #region DML Exit Code Logic
-
-    [Fact]
-    public void DmlExitCode_NormalSelectResults_ReturnsSuccess()
-    {
-        // Normal SELECT result with multiple rows - not DML shape
-        var result = new QueryResult
-        {
-            EntityLogicalName = "account",
-            Columns = new[]
-            {
-                new QueryColumn { LogicalName = "name" },
-                new QueryColumn { LogicalName = "accountid" }
-            },
-            Records = new[]
-            {
-                new Dictionary<string, QueryValue>
-                {
-                    ["name"] = QueryValue.Simple("Contoso"),
-                    ["accountid"] = QueryValue.Simple(Guid.NewGuid())
-                },
-                new Dictionary<string, QueryValue>
-                {
-                    ["name"] = QueryValue.Simple("Fabrikam"),
-                    ["accountid"] = QueryValue.Simple(Guid.NewGuid())
-                }
-            },
-            Count = 2
-        };
-
-        // DmlExitCode returns Success when Records.Count != 1
-        Assert.NotEqual(1, result.Records.Count);
-        // The exit code would be ExitCodes.Success (0)
-        var exitCode = SqlCommand.DmlExitCode(result);
-        Assert.Equal(ExitCodes.Success, exitCode);
-    }
-
-    [Fact]
-    public void DmlExitCode_DmlWithZeroFailedRows_ReturnsSuccess()
-    {
-        // DML result: exactly 1 row, exactly 2 columns: affected_rows and failed_rows
-        var result = new QueryResult
-        {
-            EntityLogicalName = "account",
-            Columns = new[]
-            {
-                new QueryColumn { LogicalName = "affected_rows" },
-                new QueryColumn { LogicalName = "failed_rows" }
-            },
-            Records = new[]
-            {
-                new Dictionary<string, QueryValue>
-                {
-                    ["affected_rows"] = QueryValue.Simple(50L),
-                    ["failed_rows"] = QueryValue.Simple(0L)
-                }
-            },
-            Count = 1
-        };
-
-        var exitCode = SqlCommand.DmlExitCode(result);
-        Assert.Equal(ExitCodes.Success, exitCode);
-    }
-
-    [Fact]
-    public void DmlExitCode_DmlWithFailedAndSucceeded_ReturnsPartialSuccess()
-    {
-        // DML result with both failed_rows > 0 and affected_rows > 0
-        var result = new QueryResult
-        {
-            EntityLogicalName = "account",
-            Columns = new[]
-            {
-                new QueryColumn { LogicalName = "affected_rows" },
-                new QueryColumn { LogicalName = "failed_rows" }
-            },
-            Records = new[]
-            {
-                new Dictionary<string, QueryValue>
-                {
-                    ["affected_rows"] = QueryValue.Simple(45L),
-                    ["failed_rows"] = QueryValue.Simple(5L)
-                }
-            },
-            Count = 1
-        };
-
-        var exitCode = SqlCommand.DmlExitCode(result);
-        Assert.Equal(ExitCodes.PartialSuccess, exitCode);
-    }
-
-    [Fact]
-    public void DmlExitCode_DmlWithOnlyFailures_ReturnsFailure()
-    {
-        // DML result with failed_rows > 0 and affected_rows = 0
-        var result = new QueryResult
-        {
-            EntityLogicalName = "account",
-            Columns = new[]
-            {
-                new QueryColumn { LogicalName = "affected_rows" },
-                new QueryColumn { LogicalName = "failed_rows" }
-            },
-            Records = new[]
-            {
-                new Dictionary<string, QueryValue>
-                {
-                    ["affected_rows"] = QueryValue.Simple(0L),
-                    ["failed_rows"] = QueryValue.Simple(10L)
-                }
-            },
-            Count = 1
-        };
-
-        var exitCode = SqlCommand.DmlExitCode(result);
-        Assert.Equal(ExitCodes.Failure, exitCode);
-    }
-
-    [Fact]
-    public void DmlExitCode_SingleRowWithOnlyOneColumn_ReturnsSuccess()
-    {
-        // Single row but only 1 column - not DML shape
-        var result = new QueryResult
-        {
-            EntityLogicalName = "account",
-            Columns = new[]
-            {
-                new QueryColumn { LogicalName = "name" }
-            },
-            Records = new[]
-            {
-                new Dictionary<string, QueryValue>
-                {
-                    ["name"] = QueryValue.Simple("Contoso")
-                }
-            },
-            Count = 1
-        };
-
-        var exitCode = SqlCommand.DmlExitCode(result);
-        Assert.Equal(ExitCodes.Success, exitCode);
-    }
-
-    [Fact]
-    public void DmlExitCode_SingleRowTwoColumnsButNotDmlShape_ReturnsSuccess()
-    {
-        // Single row, 2 columns, but not named affected_rows/failed_rows
-        var result = new QueryResult
-        {
-            EntityLogicalName = "account",
-            Columns = new[]
-            {
-                new QueryColumn { LogicalName = "name" },
-                new QueryColumn { LogicalName = "revenue" }
-            },
-            Records = new[]
-            {
-                new Dictionary<string, QueryValue>
-                {
-                    ["name"] = QueryValue.Simple("Contoso"),
-                    ["revenue"] = QueryValue.Simple(1000000L)
-                }
-            },
-            Count = 1
-        };
-
-        var exitCode = SqlCommand.DmlExitCode(result);
-        Assert.Equal(ExitCodes.Success, exitCode);
-    }
-
-    [Fact]
-    public void DmlExitCode_EmptyResult_ReturnsSuccess()
-    {
-        var result = QueryResult.Empty("account");
-
-        var exitCode = SqlCommand.DmlExitCode(result);
-        Assert.Equal(ExitCodes.Success, exitCode);
-    }
-
-    [Fact]
-    public void DmlExitCode_FailedRowsNotLong_ReturnsSuccess()
-    {
-        // DML shape but failed_rows value is not a long (e.g., string)
-        var result = new QueryResult
-        {
-            EntityLogicalName = "account",
-            Columns = new[]
-            {
-                new QueryColumn { LogicalName = "affected_rows" },
-                new QueryColumn { LogicalName = "failed_rows" }
-            },
-            Records = new[]
-            {
-                new Dictionary<string, QueryValue>
-                {
-                    ["affected_rows"] = QueryValue.Simple(10L),
-                    ["failed_rows"] = QueryValue.Simple("not-a-number")
-                }
-            },
-            Count = 1
-        };
-
-        var exitCode = SqlCommand.DmlExitCode(result);
-        Assert.Equal(ExitCodes.Success, exitCode);
-    }
-
-    #endregion
-
     #region Error Handling
 
     [Fact]

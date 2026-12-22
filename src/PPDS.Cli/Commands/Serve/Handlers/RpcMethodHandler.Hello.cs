@@ -13,7 +13,7 @@ public partial class RpcMethodHandler
     /// number (<c>DAEMON_PROTOCOL_VERSION</c> in <c>src/PPDS.Extension/src/daemonProtocol.ts</c>); the two must be
     /// raised together. The rule is in <c>specs/rpc-contracts.md</c>, "Protocol Version and Handshake".
     /// </summary>
-    public const int DaemonProtocolVersion = 1;
+    public const int DaemonProtocolVersion = 2;
 
     /// <summary>
     /// Named features this daemon supports, reported by <c>daemon/hello</c> so a client can check for a feature by

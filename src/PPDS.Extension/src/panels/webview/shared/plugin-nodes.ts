@@ -36,7 +36,7 @@ export function stepHandlerOf(node: PluginTreeNode | null | undefined): StepHand
 }
 
 /** The items of the panel's Register menu. */
-export type RegisterAction = 'step' | 'image' | 'assemblyContent' | 'packageContent' | 'webhook' | 'serviceEndpoint';
+export type RegisterAction = 'assembly' | 'step' | 'image' | 'assemblyContent' | 'packageContent' | 'webhook' | 'serviceEndpoint';
 
 /** Whether a Register menu item applies to the selected node. Without an environment, none does. */
 export function registerActionApplies(
@@ -44,6 +44,7 @@ export function registerActionApplies(
 ): boolean {
     if (!target) return false;
     switch (action) {
+        case 'assembly':
         case 'webhook':
         case 'serviceEndpoint': return true;
         case 'step': return stepHandlerOf(selected) !== undefined;

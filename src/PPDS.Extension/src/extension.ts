@@ -377,15 +377,15 @@ export function activate(context: vscode.ExtensionContext): void {
             vscode.window.showInformationMessage('Environment URL copied to clipboard');
         }),
 
-        // Test connection to environment (uses a lightweight query against the target env)
+        // Test connection to environment (uses a small FetchXML query, because the SQL endpoint can be switched off for an environment)
         vscode.commands.registerCommand('ppds.testConnection', async (item: EnvironmentNode) => {
             if (!item?.envUrl) return;
             await vscode.window.withProgress(
                 { location: vscode.ProgressLocation.Notification, title: `Testing connection to ${item.envDisplayName}\u2026` },
                 async () => {
                     try {
-                        const result = await client.querySql({
-                            sql: 'SELECT TOP 1 name FROM organization',
+                        const result = await client.queryFetch({
+                            fetchXml: '<fetch><entity name="organization"><attribute name="name" /></entity></fetch>',
                             top: 1,
                             environmentUrl: item.envUrl,
                             profileName: item.profileName,
@@ -463,7 +463,7 @@ export function activate(context: vscode.ExtensionContext): void {
     // ── Notebook Commands ─────────────────────────────────────────────
     context.subscriptions.push(
         vscode.commands.registerCommand('ppds.newNotebook', createNewNotebook),
-        vscode.commands.registerCommand('ppds.toggleNotebookCellLanguage', () => toggleCellLanguage(client, notebookController)),
+        vscode.commands.registerCommand('ppds.toggleNotebookCellLanguage', () => toggleCellLanguage()),
         vscode.commands.registerCommand('ppds.openCellInDataExplorer', () => {
             return openCellInDataExplorer(notebookController, (sql, target) => {
                 QueryPanel.show(context.extensionUri, client, sql, target.environmentUrl, target.environmentName, target);

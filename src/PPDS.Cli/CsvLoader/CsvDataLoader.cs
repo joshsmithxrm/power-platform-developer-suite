@@ -11,6 +11,7 @@ using Microsoft.Xrm.Sdk.Metadata;
 using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Services.Data;
 using PPDS.Dataverse.BulkOperations;
+using PPDS.Dataverse.Metadata;
 using PPDS.Dataverse.Pooling;
 using PPDS.Dataverse.Progress;
 
@@ -339,7 +340,7 @@ public sealed class CsvDataLoader
         }
 
         // 7. Convert every cell; any problem refuses the whole file and nothing is written.
-        var currencyPlaces = await CurrencyPlaces.ReadIfNeededAsync(_pool,
+        var currencyPlaces = await CurrencyPlacesReader.ReadIfNeededAsync(_pool,
             headers.Select((h, i) => (TryGetMappedColumn(mappings, h, out _, out var field) ? attributesByName.GetValueOrDefault(field) : null,
                 table.Rows.Select(r => r[i]))),
             cancellationToken);

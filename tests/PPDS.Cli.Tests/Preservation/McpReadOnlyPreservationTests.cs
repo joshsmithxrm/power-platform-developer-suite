@@ -10,7 +10,6 @@ public class McpReadOnlyPreservationTests
 {
     [Theory]
     [InlineData("WebResourcesPublishTool.cs")]
-    [InlineData("QuerySqlTool.cs")]
     [InlineData("MetadataUpdateChoiceTool.cs")]
     [InlineData("MetadataUpdateColumnTool.cs")]
     [InlineData("MetadataUpdateRelationshipTool.cs")]

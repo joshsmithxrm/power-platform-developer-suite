@@ -146,7 +146,7 @@ Manage authentication profiles stored on this computer.
 | `ppds auth update` | Update profile settings |
 | `ppds auth name` | Rename a profile |
 | `ppds auth clear` | Delete all profiles and token cache |
-| `ppds auth who` | Show current profile details |
+| `ppds auth who` | Show details of the active profile, or of `--profile <name>` |
 
 ### `ppds env`
 
@@ -176,7 +176,7 @@ ppds env who
 ppds env config https://myorg.crm.dynamics.com --label "Contoso Dev" --color Green
 ```
 
-The saved type decides whether writes to the environment need a confirmation (`--confirm-env`), and the protection level SQL DML checks against: Production, and an environment with no saved type, are protected. A `--type` change that lowers that protection, for example Production to Development, is itself protected: an interactive run asks you to type the environment URL, and a non-interactive run needs `--confirm-lower-protection <url>`; without it nothing is saved and the command exits 11, as it does for every refusal of such a change (a wrong or mistyped address, or a cancel at the prompt). The MCP server never lowers protection, and the VS Code extension asks in a modal. The acknowledgement stops a refused script or agent from lowering protection blindly; it does not stop a local process that deliberately passes it, on the CLI or over the daemon. The check before the prompt and the save are separate reads of `environments.json`; the save checks the entry it replaces, under a lock every PPDS process on the same machine takes (it does not hold on a network share that does not enforce it, across machines that sync the folder, or with `DOTNET_SYSTEM_IO_DISABLEFILELOCKING` set), so when another process changed the environment in between the stricter result wins.
+The saved type decides whether writes to the environment need a confirmation (`--confirm-env`): Production, and an environment with no saved type, are protected. A `--type` change that lowers that protection, for example Production to Development, is itself protected: an interactive run asks you to type the environment URL, and a non-interactive run needs `--confirm-lower-protection <url>`; without it nothing is saved and the command exits 11, as it does for every refusal of such a change (a wrong or mistyped address, or a cancel at the prompt). The MCP server never lowers protection, and the VS Code extension asks in a modal. The acknowledgement stops a refused script or agent from lowering protection blindly; it does not stop a local process that deliberately passes it, on the CLI or over the daemon. The check before the prompt and the save are separate reads of `environments.json`; the save checks the entry it replaces, under a lock every PPDS process on the same machine takes (it does not hold on a network share that does not enforce it, across machines that sync the folder, or with `DOTNET_SYSTEM_IO_DISABLEFILELOCKING` set), so when another process changed the environment in between the stricter result wins.
 
 ### `ppds data`
 
@@ -217,6 +217,8 @@ Options:
 ```bash
 ppds data import --data data.zip --mode Upsert
 ```
+
+Import and copy refuse the whole data, before anything is written, if the target would round a decimal, floating point or currency value in it. The message names the table, column and record. For a currency column whose places come from the record's currency (`transactioncurrencyid`), the fewest decimal places of any currency count if that currency is missing from the data or from the target, if the import sets it only after the amount, or if `--skip-unresolved-lookups` may leave it out. The message says which, and what to do.
 
 If import or copy returns exit code 12, verify unconfirmed writes in the target before retrying. A confirmed primary write alone does not establish that its later updates or relationships succeeded.
 
@@ -338,7 +340,7 @@ Options:
 - `--batch-size` - Records per batch (default: 100)
 - `--bypass-plugins` - Bypass plugins: sync, async, or all
 - `--bypass-flows` - Bypass Power Automate flows
-- `--continue-on-error` - Continue on individual record failures
+- `--continue-on-error` - Continue on individual record failures (default: true). When Dataverse refuses a record, the others of its batch are sent again one at a time, so only the refused record fails. With `false`, nothing of that batch is written
 - `--force` - Skip unmatched columns (when auto-mapping is incomplete)
 - `--profile`, `-p` - Profile name
 - `--environment`, `-env` - Override environment URL
@@ -415,7 +417,7 @@ Options:
 - `--batch-size` - Records per batch (default: 100)
 - `--bypass-plugins` - Bypass plugins: sync, async, or all
 - `--bypass-flows` - Bypass Power Automate flows
-- `--continue-on-error` - Continue on individual record failures
+- `--continue-on-error` - Continue on individual record failures (default: true). When Dataverse refuses a record, the others of its batch are sent again one at a time, so only the refused record fails. With `false`, nothing of that batch is written
 - `--profile`, `-p` - Profile name
 - `--environment`, `-env` - Override environment URL
 - `--output-format`, `-f` - Output format (Text or Json)
@@ -521,7 +523,7 @@ Execute FetchXML and SQL queries against Dataverse.
 | Command | Description |
 |---------|-------------|
 | `ppds query fetch` | Execute a FetchXML query |
-| `ppds query sql` | Execute a SQL query (transpiled to FetchXML) |
+| `ppds query sql` | Run one read-only SQL SELECT, which Dataverse executes itself |
 
 #### Fetch (FetchXML)
 
@@ -554,17 +556,14 @@ Options:
 
 #### SQL
 
-Execute SQL queries (automatically transpiled to FetchXML):
+Run one read-only `SELECT`. Dataverse executes it itself, through its SQL (TDS) endpoint, and PPDS returns what Dataverse returned:
 
 ```bash
-# Basic query
-ppds query sql "SELECT name, revenue FROM account WHERE statecode = 0"
+# Basic query, with a choice label
+ppds query sql "SELECT name, revenue, statecodename FROM account WHERE statecode = 0"
 
 # With limit and ordering
 ppds query sql "SELECT name FROM account ORDER BY revenue DESC" --top 10
-
-# Show the generated FetchXML
-ppds query sql "SELECT name FROM account" --show-fetchxml
 
 # Aggregates with GROUP BY
 ppds query sql "SELECT statecode, COUNT(*) AS cnt FROM account GROUP BY statecode"
@@ -575,71 +574,24 @@ ppds query sql "SELECT a.name, c.fullname FROM account a INNER JOIN contact c ON
 # Export to CSV file
 ppds query sql "SELECT name, revenue FROM account" -f csv > accounts.csv
 
-# Export to JSON file
-ppds query sql "SELECT * FROM contact" -f json > contacts.json
-
-# Preview a DML plan without changing records or supplying --confirm
-ppds query sql "UPDATE contact SET jobtitle = 'Senior Developer' WHERE jobtitle = 'Developer'" --dry-run
-
-# Execute the previewed DML after confirmation
-ppds query sql "UPDATE contact SET jobtitle = 'Senior Developer' WHERE jobtitle = 'Developer'" --confirm
+# Read further into a large result
+ppds query sql "SELECT name FROM account ORDER BY name, accountid OFFSET 5000 ROWS FETCH NEXT 5000 ROWS ONLY"
 ```
 
 Options:
 - `--file` - Read SQL from file
 - `--stdin` - Read SQL from stdin
-- `--show-fetchxml` - Output the transpiled FetchXML instead of executing
-- `--explain` - Show the execution plan without executing
-- `--tds` - Let Dataverse run the statement itself, through its SQL (TDS) endpoint: one read-only SELECT, sent as typed plus any row limit. `--page`, `--explain`, `--show-fetchxml`, `--dry-run` and writes are not available with it, and the endpoint must be switched on for the environment. After you cancel a running query, Dataverse can refuse other SQL queries in that environment for a while (about 30 seconds in our tests), so prefer `TOP` or `--top` to stopping a large query
-- `--dry-run` - Build a DML plan without changing Dataverse; does not require `--confirm`
-- `--confirm` - Confirm actual DML execution without an interactive prompt
-- `--no-limit` - Remove the 10,000-row DML safety cap
 - `--profile`, `-p` - Profile name
 - `--environment`, `-env` - Override environment URL
-- `--top`, `-t` - Limit number of results (applies if no TOP in query)
-- `--page` - Page number (1-based)
-- `--paging-cookie` - Paging cookie for continuation
-- `--count`, `-c` - Include total record count
-- `--output-format`, `-f` - Output format (Text, Json, or Csv); DML dry-run plans support Text or Json
+- `--top`, `-t` - Limit number of results. The default is 5,000, unless the statement has its own `TOP` or `FETCH`
+- `--count`, `-c` - Include total record count, when the result is complete
+- `--output-format`, `-f` - Output format (Text, Json, or Csv)
 
-#### Supported SQL Syntax
+**What works:** joins, subqueries, `UNION`, `EXCEPT`, `GROUP BY`, window functions, `TOP`, and `OFFSET … FETCH`. Labels of choices and lookups are separate columns with `name` added, such as `statecodename`.
 
-| Feature | Example |
-|---------|---------|
-| SELECT columns | `SELECT name, accountid FROM account` |
-| SELECT * | `SELECT * FROM account` |
-| Column aliases | `SELECT name AS accountname FROM account` |
-| Table aliases | `SELECT a.name FROM account a` |
-| TOP N | `SELECT TOP 10 name FROM account` |
-| DISTINCT | `SELECT DISTINCT name FROM account` |
-| WHERE | `SELECT name FROM account WHERE statecode = 0` |
-| Operators | `=`, `<>`, `!=`, `<`, `>`, `<=`, `>=` |
-| LIKE | `WHERE name LIKE '%contoso%'` |
-| IS NULL | `WHERE parentaccountid IS NULL` |
-| IS NOT NULL | `WHERE parentaccountid IS NOT NULL` |
-| IN | `WHERE statecode IN (0, 1, 2)` |
-| AND / OR | `WHERE statecode = 0 AND revenue > 1000` |
-| Parentheses | `WHERE (a = 1 OR b = 2) AND c = 3` |
-| ORDER BY | `ORDER BY name ASC, revenue DESC` |
-| INNER JOIN | `INNER JOIN contact c ON a.contactid = c.contactid` |
-| LEFT JOIN | `LEFT JOIN contact c ON a.contactid = c.contactid` |
-| COUNT(*) | `SELECT COUNT(*) FROM account` |
-| COUNT(column) | `SELECT COUNT(accountid) FROM account` |
-| COUNT(DISTINCT) | `SELECT COUNT(DISTINCT ownerid) FROM account` |
-| SUM/AVG/MIN/MAX | `SELECT SUM(revenue) FROM account` |
-| GROUP BY | `SELECT statecode, COUNT(*) FROM account GROUP BY statecode` |
+**What does not:** statements that write, `WITH`, and more than one statement. To change records, use [`ppds data`](#ppds-data). For FetchXML features such as `<condition operator="last-x-days">`, use `ppds query fetch`.
 
-#### Paging
-
-For large result sets, use paging:
-
-```bash
-# First page
-ppds query sql "SELECT name FROM account" --top 100
-
-# Get the paging cookie from the result, then:
-ppds query sql "SELECT name FROM account" --page 2 --paging-cookie "..."
-```
+**The endpoint** must be switched on for the environment (**Enable TDS endpoint** in its product features), and your account needs the privilege **Allow user to access TDS endpoint**. FetchXML queries need neither.
 
 ### `ppds metadata`
 

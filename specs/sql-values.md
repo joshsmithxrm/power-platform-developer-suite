@@ -1,6 +1,6 @@
 # SQL Values
 
-**Status:** Draft
+**Status:** Superseded (#2301): PPDS no longer evaluates SQL, and this spec is removed with the engine
 **Last Updated:** 2026-11-25
 **Code:** [src/PPDS.Query/Execution/](../src/PPDS.Query/Execution/), [src/PPDS.Query/Planning/](../src/PPDS.Query/Planning/), [src/PPDS.Dataverse/Query/Execution/Functions/](../src/PPDS.Dataverse/Query/Execution/Functions/), [tests/PPDS.Query.DifferentialTests/](../tests/PPDS.Query.DifferentialTests/)
 **Surfaces:** CLI, Extension, MCP

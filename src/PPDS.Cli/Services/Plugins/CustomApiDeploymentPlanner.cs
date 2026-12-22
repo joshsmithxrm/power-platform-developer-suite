@@ -82,7 +82,7 @@ internal static class CustomApiDeploymentPlanner
             var direction = Known(parameter.Direction, "Input", ["Input", "Output"], $"{owner}, parameter '{uniqueName}': direction", problems);
             parameters.Add(new CustomApiParameterRegistration(
                 UniqueName: uniqueName,
-                DisplayName: parameter.DisplayName ?? parameter.Name,
+                DisplayName: parameter.DisplayName,
                 Name: parameter.Name,
                 Description: parameter.Description,
                 // A file can hold the type's number, for example 10 for String.
