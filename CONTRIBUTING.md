@@ -66,7 +66,7 @@ dotnet test PPDS.sln --filter "Category!=Integration" -v q
 
 # One test project, which is much faster
 dotnet test tests/PPDS.Cli.Tests/PPDS.Cli.Tests.csproj --filter "Category!=Integration"
-
+```
 
 To try your build as the installed `ppds` tool, run `pwsh scripts/Install-LocalCli.ps1`.
 It packs the CLI and reinstalls it as a global tool.
