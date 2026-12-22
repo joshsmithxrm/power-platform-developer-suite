@@ -11,7 +11,7 @@ R-02 (#1131): Windows backslash paths inside inline Python literals
 '\u' and '\w' become escape sequences that produce SyntaxError or wrong
 paths. Use forward slashes or raw strings (r'...').
 
-Canonical guidance: docs/runbooks/verification.md "Bash portability".
+Canonical guidance: docs/maintainers/runbooks/verification.md "Bash portability".
 """
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-RUNBOOKS = REPO_ROOT / "docs" / "runbooks"
+RUNBOOKS = REPO_ROOT / "docs" / "maintainers" / "runbooks"
 
 # PowerShell cmdlets that Bash will not resolve.
 _POWERSHELL_CMDLETS = (
@@ -55,7 +55,7 @@ def _has_inline_py_backslash_path(line: str) -> bool:
 
 def _examples():
     sources = sorted(RUNBOOKS.rglob("*.md"))
-    guides = [REPO_ROOT / "docs" / "SAFE-SHAKEDOWN.md",
+    guides = [REPO_ROOT / "docs" / "maintainers" / "SAFE-SHAKEDOWN.md",
               REPO_ROOT / "CONTRIBUTING.md"]
     sources.extend(guides)
     expected = {RUNBOOKS / "verification.md", *guides}
@@ -108,7 +108,7 @@ def test_no_powershell_cmdlets_in_runbook_code_fences():
                     )
     assert not offenses, (
         "PowerShell cmdlets found in runbook code fences (see "
-        "docs/runbooks/verification.md 'Bash portability'):\n  "
+        "docs/maintainers/runbooks/verification.md 'Bash portability'):\n  "
         + "\n  ".join(offenses)
     )
 
@@ -125,7 +125,7 @@ def test_no_windows_backslash_paths_in_inline_python():
                 )
     assert not offenses, (
         "Windows backslash paths in inline python -c literals (see "
-        "docs/runbooks/verification.md 'Bash portability'):\n  "
+        "docs/maintainers/runbooks/verification.md 'Bash portability'):\n  "
         + "\n  ".join(offenses)
     )
 
@@ -167,7 +167,7 @@ def test_verification_documents_portability_rules():
     """Verification guide must document the portability rules the tests enforce."""
     guide = (RUNBOOKS / "verification.md").read_text(encoding="utf-8")
     assert "Bash portability" in guide, (
-        "docs/runbooks/verification.md must contain 'Bash portability' section"
+        "docs/maintainers/runbooks/verification.md must contain 'Bash portability' section"
     )
     assert "Test-Path" in guide, (
         "Portability section must call out Test-Path as a forbidden cmdlet"

@@ -25,20 +25,13 @@ from the installed `--help`, the help is right.
 
 ## Surface routing (applies to every ppds-* skill)
 
-**The CLI is the primary surface for terminal agents.** Use the MCP server
-instead when either holds:
+**Use the CLI if you have a shell.** It does everything. The MCP server is for
+hosts without one: it only reads, with 15 tools for environments, queries, table
+metadata, plug-ins, plug-in traces and solutions. Setup and the list:
+[references/mcp-server.md](references/mcp-server.md).
 
-1. The host has no shell (an MCP-only client), or
-2. You want protocol-level session safety the shell cannot give you —
-   `--read-only` (every write rejected for the session) and `--allowed-env`
-   (environment switching locked to an allowlist). Setup:
-   [references/mcp-server.md](references/mcp-server.md).
-
-Where an MCP tool mirrors a CLI command this package names it, e.g.
-`ppds env list` ↔ `ppds_env_list`. The captured public MCP server (1.2.2) exposes 41
-tools — the authoritative list is
-[references/mcp-tools.md](references/mcp-tools.md). The CLI surface is wider;
-anything without an MCP tool routes to the CLI.
+**If you have only MCP, you cannot change anything.** Say so plainly, and give the
+user the `ppds` command to run. Never look for a way around it.
 
 ## Authentication profiles
 
@@ -86,8 +79,10 @@ These rules are not style; agents must follow them.
    `Production`, `Sandbox`, `Development`, `Test` or `Trial`; no `Type` line means
    `Unknown`. **Treat `Unknown` like `Production`: get the user's approval for
    the exact change.** Every command that writes refuses such an environment
-   without `--confirm-env <url>`: add it only after that approval. `--force`
-   does not replace it.
+   without `--confirm-env <url>` (exit code 11): add it only after that approval.
+   `--force` does not replace it. For `ppds data update` and `ppds data delete`,
+   `--reviewed` with the code of the preview does. Never save another type with
+   `ppds env config --type` to get past the question.
 
 2. **Multi-environment confirmation.** When a session has touched more than
    one environment, or a command carries an explicit `--environment`
@@ -104,10 +99,9 @@ These rules are not style; agents must follow them.
    import into a sandbox first and lean on the rule 1–2 confirmation gates; for
    data moves, `ppds data analyze --schema <schema.xml>` previews dependencies.
 
-4. **MCP sessions get pinned.** Launch `ppds-mcp-server` with `--read-only`
-   for analysis sessions, and `--allowed-env <url>` (repeatable) when
-   switching must be possible. No `--allowed-env` flags means
-   `ppds_env_select` is disabled — that is a feature, not a bug.
+4. **MCP sessions stay in their environment.** `ppds_env_select` works only for
+   the URLs that the user listed with `--allowed-env`. If it refuses, that is on
+   purpose: tell the user.
 
 5. **Never bypass a refusal.** Exit code 9 (Forbidden), exit code 11
    (ConfirmationRequired), `Safety.ShakedownActive` —

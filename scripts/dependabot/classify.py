@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Classify dependabot PRs into Group A / B / C per docs/runbooks/dependency-review.md.
+"""Classify dependabot PRs into Group A / B / C per docs/maintainers/runbooks/dependency-review.md.
 
 Read a PR object or an array of PRs from standard input and return an array
 of classifications. Python callers can use classify_pr(). See
-docs/runbooks/dependency-review.md for review and verification steps.
+docs/maintainers/runbooks/dependency-review.md for review and verification steps.
 
 Group A — routine updates requiring independent review and all merge gates:
   - Patch bumps on non-critical paths
@@ -39,7 +39,7 @@ Group C — maintainer decision required before integration:
     github-actions rule, after the version rules.
   - Anything the rules cannot classify (for example an unparseable title)
 
-See docs/MERGE-POLICY.md for merge authority.
+See docs/maintainers/MERGE-POLICY.md for merge authority.
 """
 from __future__ import annotations
 
@@ -253,7 +253,7 @@ def most_conservative_group(
 
     ``members`` is an iterable of ``(package_name, update_type)`` tuples. Each
     member's individual group is determined by ``resolve_member_group``, then
-    the most conservative (C > B > A) wins per docs/runbooks/dependency-review.md.
+    the most conservative (C > B > A) wins per docs/maintainers/runbooks/dependency-review.md.
 
     Returns None for an empty iterable so the caller can fall back to a
     grouped-PR-wide default (e.g., Group C for unparseable bodies).
@@ -522,7 +522,7 @@ def _classify_member_set(
     ``members`` is a non-empty list of (package, from_version, to_version)
     tuples parsed from the PR body. Each member is resolved to an individual
     group via ``resolve_member_group``; the most-conservative (C > B > A) wins
-    per docs/runbooks/dependency-review.md. A trigger member is cited
+    per docs/maintainers/runbooks/dependency-review.md. A trigger member is cited
     in the reason, preferring an auth-critical member in the chosen group so its
     override is surfaced. ``descriptor`` is the leading phrase of the reason
     (e.g. "grouped bump 'group:npm_and_yarn'" or "multi-package bump").
@@ -654,7 +654,7 @@ def _classify_by_version(pr: dict) -> Classification:
     update_type = classify_update_type(from_v, to_v)
 
     # Grouped bumps — apply per-member group resolution then most-conservative-wins
-    # per docs/runbooks/dependency-review.md. Each member is classified
+    # per docs/maintainers/runbooks/dependency-review.md. Each member is classified
     # individually (considering package name, update type, and downgrades), then
     # the worst of (A < B < C) wins. Members are parsed from the PR body.
     if pkg and pkg.startswith("group:"):

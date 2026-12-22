@@ -10,7 +10,7 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
 
     <!-- Strong naming. This key is public on purpose: it names the library and proves nothing about who published it.
-         Never replace it: a new key changes the assembly identity and breaks every consumer (docs/RELEASE.md). -->
+         Never replace it: a new key changes the assembly identity and breaks every consumer (docs/maintainers/RELEASE.md). -->
     <SignAssembly>true</SignAssembly>
     <AssemblyOriginatorKeyFile>PPDS.Plugins.snk</AssemblyOriginatorKeyFile>
 
@@ -47,7 +47,7 @@
          changes version (MinVer, Microsoft.SourceLink.GitHub, or the
          reference-assemblies pins here and in Directory.Packages.props): run
          dotnet restore on this project with its force-evaluate option, outside CI.
-         The exact command is in docs/RELEASE.md.
+         The exact command is in docs/maintainers/RELEASE.md.
          A runtime-specific restore (the CLI's single-file publish passes a runtime
          identifier, and restore hands it on to this referenced project) would need
          runtime sections the committed lock file does not have. Such a restore

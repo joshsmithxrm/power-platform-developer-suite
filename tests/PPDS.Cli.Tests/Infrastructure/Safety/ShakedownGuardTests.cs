@@ -14,7 +14,7 @@ using Xunit;
 namespace PPDS.Cli.Tests.Infrastructure.Safety;
 
 /// <summary>
-/// Tests for <see cref="ShakedownGuard"/>. <c>docs/SAFE-SHAKEDOWN.md</c> says how the
+/// Tests for <see cref="ShakedownGuard"/>. <c>docs/maintainers/SAFE-SHAKEDOWN.md</c> says how the
 /// guard is used and what it does not cover.
 /// </summary>
 /// <remarks>

@@ -8,7 +8,7 @@ Query Microsoft Dataverse in a VS Code notebook. When a Power Platform plug-in f
 
 ## Zero-config install
 
-Install the extension and open **PPDS** in the activity bar. The extension bundles the PPDS CLI daemon for your operating system. Sign in with a profile that has access to your Dataverse environment. See [platform requirements](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/docs/RELEASE.md#distributed-native-runtime) for supported systems.
+Install the extension and open **PPDS** in the activity bar. The extension bundles the PPDS CLI daemon for your operating system. Sign in with a profile that has access to your Dataverse environment. See [platform requirements](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/docs/maintainers/RELEASE.md#distributed-native-runtime) for supported systems.
 
 ### Run your first query
 

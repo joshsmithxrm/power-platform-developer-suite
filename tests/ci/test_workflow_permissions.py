@@ -2,7 +2,7 @@
 
 Inspect every workflow, including future jobs, rather than pinning a job count.
 The intentional write/OIDC grants below are also documented in
-docs/CI-PERMISSIONS.md; changing them requires an explicit policy decision.
+docs/maintainers/CI-PERMISSIONS.md; changing them requires an explicit policy decision.
 """
 from __future__ import annotations
 

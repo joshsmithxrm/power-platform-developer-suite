@@ -1,6 +1,6 @@
 ---
 name: ppds-webresources
-description: Manage Dataverse web resources with PPDS — pull JavaScript/CSS/HTML/image web resources to a local folder with tracking metadata, edit locally, push changes back with conflict detection, and publish. Use when the user wants to download web resources for editing, sync local script changes to Dataverse, publish a web resource, or get its Maker portal URL. Read ppds-core first for auth and safety rules.
+description: Manage Dataverse web resources with PPDS — pull JavaScript, CSS, HTML, XML and SVG web resources to a local folder with tracking metadata, edit locally, push changes back with conflict detection, and publish. Use when the user wants to download web resources for editing, sync local script changes to Dataverse, publish a web resource, or get its Maker portal URL. Read ppds-core first for auth and safety rules.
 license: MIT
 metadata:
   ppds_cli_version_tested: "1.4.2"
@@ -11,10 +11,8 @@ metadata:
 
 Exact flags: [references/cli-webresources.md](references/cli-webresources.md).
 
-**Surface routing**: the pull/push loop is CLI-only (it manages local
-tracking metadata). MCP read/publish tools for shell-less hosts:
-`ppds_web_resources_list`, `ppds_web_resources_get`,
-`ppds_web_resources_publish`.
+**Surface routing**: everything here is CLI-only. The MCP server has no tools for
+web resources: without a shell, say so and give the user the command.
 
 ## The edit loop
 
@@ -34,7 +32,8 @@ ppds webresources push ./webres --publish
 Key behaviors:
 
 - `pull` filters: `--solution`, `--type` (`text`, `image`, `data`, or a
-  specific type like `js`, `css`, `html`, `png`), `--name` (partial match).
+  specific type like `js`, `css`, `html`), `--name` (partial match). PNG and
+  other binary images are not downloaded.
 - `--strip-prefix` removes the publisher prefix from local paths
   (`new_/scripts/app.js` → `scripts/app.js`); the prefix is restored on push.
 - `push` detects **server conflicts** (someone edited since your pull) and

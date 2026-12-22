@@ -1,7 +1,7 @@
 # Operating rules
 
 These are the rules no tool can check. What GitHub enforces is not repeated here, and
-[test gates](../specs/test-gates.md) describes what CI runs. If another document disagrees with this page about
+[test gates](test-gates.md) describes what CI runs. If another document disagrees with this page about
 merging, this page wins.
 
 ## Every change
@@ -12,9 +12,9 @@ merging, this page wins.
 - A change that affects what PPDS reads from or writes to Dataverse is tested against a real development environment
   before it merges. If you don't have one, say so in the pull request and a maintainer will run it. An outside
   contributor's code is run only after it has been reviewed, because it runs with the maintainer's access.
-  [How to run it safely](../specs/test-gates.md#live-proof).
+  [How to run it safely](test-gates.md#live-proof).
 - Wrong data, lost data, an unguarded write or a write to the wrong target is fixed before the change that causes it
-  merges. Report security problems [privately](../SECURITY.md).
+  merges. Report security problems [privately](../../SECURITY.md).
 - Keep the credit of [outside contributors](CONTRIBUTOR-LIFECYCLE.md).
 - A merge waits for the pull request's own checks, never for a run on `main`. Look at the latest finished Build and
   Test runs there: if either is red, fix that first. A red night is also fixed before other work.
@@ -32,8 +32,9 @@ merging, this page wins.
 
 ## Who decides
 
-Agents working for the maintainer act as `ppds-agent`, never under the maintainer's account. They work
-without asking, up to and including the merge. The maintainer decides:
+Agents working for the maintainer act as `ppds-agent`, never under the maintainer's account
+([setting up a maintainer machine](SETUP.md)). They work without asking, up to and including the
+merge. The maintainer decides:
 
 - releases and publishing, repository settings and secrets
 - any live environment other than the development environment set aside for testing

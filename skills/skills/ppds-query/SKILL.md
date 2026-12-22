@@ -64,6 +64,9 @@ ppds query fetch "<fetch top='5'><entity name='account'><attribute name='name'/>
 ppds query fetch --file ./active-accounts.xml --output-format Json
 ```
 
+Give every `<link-entity>` an `alias`. Its columns are then named
+`alias.column`, such as `c.fullname`, in every output format.
+
 One request returns at most 5,000 rows (500 for an elastic table), and a larger
 `--top` does not change that. Read further with `--page 2` and so on. A
 `distinct` or grouped query then needs an `<order>`: without one, rows can come

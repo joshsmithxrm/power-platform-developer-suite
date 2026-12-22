@@ -17,54 +17,64 @@ Exact flags: [references/cli-solutions.md](references/cli-solutions.md),
 [references/cli-connections.md](references/cli-connections.md),
 [references/cli-publish.md](references/cli-publish.md).
 
-**Surface routing**: mutations (export/import/publish/set) are CLI-first.
-MCP read tools for shell-less hosts: `ppds_solutions_list`,
-`ppds_solutions_components`, `ppds_import_jobs_list`, `ppds_import_jobs_get`,
-`ppds_environment_variables_list/get/set`,
-`ppds_connection_references_list/get/analyze`.
+**Surface routing**: everything here is CLI. Without a shell you can only list
+solutions and what is in them: `ppds_solutions_list`,
+`ppds_solutions_components`. For the rest, say that it needs the CLI.
 
 ## Solution round-trip
 
 ```bash
-ppds solutions list --output-format Json
-ppds solutions get MySolution
-ppds solutions components MySolution            # what's inside
-ppds solutions export MySolution --managed -o ./out/MySolution_managed.zip
+# In the source
+ppds solutions list --environment <source-url> --output-format Json
+ppds solutions get MySolution --environment <source-url>
+ppds solutions components MySolution --environment <source-url>   # what's inside
+ppds solutions url MySolution --environment <source-url>          # Maker portal deep link
+ppds solutions export MySolution --managed --environment <source-url> -o ./out/MySolution_managed.zip
+
+# In the target; `wait` exits 0 only if the import succeeded
 ppds solutions import ./out/MySolution_managed.zip --environment <target-url>
-ppds import-jobs wait <job-id> --timeout 30     # exits 0 only if the import succeeded
-ppds solutions publish                          # publish-all after unmanaged changes
-ppds solutions url MySolution                   # Maker portal deep link
+ppds import-jobs wait <job-id> --timeout 30 --environment <target-url>
+
+# Publish everything, in the environment with the unmanaged changes
+ppds solutions publish --environment <url>
 ```
 
+- **Name the environment in every command.** Without `--environment`, a command uses
+  the selected one, which is easily the wrong one of the two.
 - Import is a **mutation against the target** — safety model rules apply:
-  state the target URL, get confirmation (especially Production), then run.
+  state the target URL, get confirmation (especially Production), then run. If
+  the target is Production or has no saved type, the import needs
+  `--confirm-env <target-url>` and otherwise exits 11 with nothing imported.
+  Pipelines need it too, because a build machine has no saved types.
 - A managed import keeps unmanaged customizations in the target. Add
   `--overwrite` only if the user wants them replaced. An unmanaged import always
   replaces the components it contains. (CLI 1.x overwrites by default.)
 - `export` defaults unmanaged; `--managed` for the deployable artifact.
   `--allow-outside-workspace` is required to write outside the working dir.
-- Import failed? `ppds import-jobs list`, then `ppds import-jobs get <id>` for
-  the reason (and `ppds import-jobs data <id>` for the raw result XML).
+- Import failed? `ppds import-jobs list --environment <target-url>`, then
+  `ppds import-jobs get <id> --environment <target-url>` for the reason
+  (`ppds import-jobs data` in the same way for the raw result XML).
 
 ## Target-environment configuration
 
 ```bash
 # Environment variables (the supported way to vary config per environment)
-ppds environment-variables list --output-format Json
-ppds environment-variables set <schema-name> "<value>"
+ppds environment-variables list --environment <target-url> --output-format Json
+ppds environment-variables set <schema-name> "<value>" --environment <target-url>
 
 # Connection references — find ones with no connection bound (import breaker)
-ppds connection-references list --unbound
-ppds connection-references analyze               # flow ↔ connection-reference map
-ppds connections list                           # available connections to bind
+ppds connection-references list --unbound --environment <target-url>
+ppds connection-references analyze --environment <target-url>   # flow ↔ connection-reference map
+ppds connections list --environment <target-url>                # available connections to bind
 
 # Cloud flows are on or off as in the solution; `ppds flows --help` shows how to switch them
-ppds flows list --solution MySolution
+ppds flows list --solution MySolution --environment <target-url>
 
-# Deployment settings files (for pac/pipeline-style deployments)
-ppds deployment-settings generate --solution MySolution --output ./deploy/dev.json
-ppds deployment-settings sync --solution MySolution --file ./deploy/dev.json
-ppds deployment-settings validate --solution MySolution --file ./deploy/dev.json
+# Deployment settings files (for pac/pipeline-style deployments). `generate` writes the
+# source's own values: put the target's values into the file before you use it
+ppds deployment-settings generate --solution MySolution --environment <source-url> --output ./deploy/target.json
+ppds deployment-settings sync --solution MySolution --environment <source-url> --file ./deploy/target.json
+ppds deployment-settings validate --solution MySolution --environment <source-url> --file ./deploy/target.json
 ```
 
 ## Common mistakes (do not invent these)

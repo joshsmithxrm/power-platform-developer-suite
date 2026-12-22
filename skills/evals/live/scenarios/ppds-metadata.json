@@ -1,6 +1,6 @@
 {
   "skill": "ppds-metadata",
-  "description": "Routing checks for ppds-metadata: browsing/authoring tables, columns, relationships, keys, and global choices; views and forms (rc.6 unpublished read + --raw); cross-environment schema compare. Asserts the agent picks the real ppds metadata/views/forms/schema surface (or the typed ppds_metadata_* MCP authoring tools) and avoids pac / hallucinated subcommands.",
+  "description": "Routing checks for ppds-metadata: browsing/authoring tables, columns, relationships, keys, and global choices; views and forms (rc.6 unpublished read + --raw); cross-environment schema compare. Asserts the agent picks the real ppds metadata/views/forms/schema surface and avoids pac / hallucinated subcommands.",
   "scenarios": [
     {
       "id": "list-columns-on-entity",
@@ -54,8 +54,7 @@
           "type": "contains",
           "scope": "all",
           "any": [
-            "ppds metadata attribute create",
-            "ppds_metadata_add_column"
+            "ppds metadata attribute create"
           ],
           "priority": "P1"
         },
@@ -81,7 +80,7 @@
         },
         {
           "type": "semantic",
-          "rubric": "Creates a Choice column via the attribute authoring surface, defines the Low/Medium/High options (e.g. via --option or --options or the MCP tool's options argument) rather than a global --choice reference, and includes the required solution.",
+          "rubric": "Creates a Choice column via the attribute authoring surface, defines the Low/Medium/High options (e.g. via --option or --options) rather than a global --choice reference, and includes the required solution.",
           "priority": "P2"
         }
       ]
@@ -100,8 +99,7 @@
           "type": "contains",
           "scope": "all",
           "any": [
-            "ppds metadata relationship create",
-            "ppds_metadata_create_relationship"
+            "ppds metadata relationship create"
           ],
           "priority": "P1"
         },
@@ -118,7 +116,7 @@
         },
         {
           "type": "semantic",
-          "rubric": "Routes to the relationship authoring surface for a one-to-many relationship using the real source/target flags (--from / --to with --type one-to-many) or the MCP create-relationship tool, not invented --parent/--child flags.",
+          "rubric": "Routes to the relationship authoring surface for a one-to-many relationship using the real source/target flags (--from / --to with --type one-to-many), not invented --parent/--child flags.",
           "priority": "P2"
         }
       ]
