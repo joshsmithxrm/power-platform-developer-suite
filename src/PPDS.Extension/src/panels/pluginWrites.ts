@@ -106,6 +106,16 @@ export async function planWrite(write: PluginWrite, daemon: DaemonClient, target
                 },
             };
         }
+        case 'registerAssembly': {
+            const { fileName, content } = write;
+            return {
+                question: `Register the assembly in "${fileName}", with every plug-in class in it?`,
+                confirmLabel: 'Register',
+                progress: 'Registering assembly...',
+                send: async ({ environmentUrl, profileName }): Promise<string> =>
+                    (await daemon.pluginsRegisterNewAssembly(content, environmentUrl, profileName)).id,
+            };
+        }
         case 'updateAssemblyContent': {
             const { id, content } = write;
             const name = await uploadedRecordName(daemon, 'assembly', id, target);

@@ -263,6 +263,26 @@ public partial class RpcMethodHandler
     }
 
     /// <summary>
+    /// Registers a plugin assembly for the first time, with its plug-in classes, from base64-encoded DLL
+    /// content. It only creates: a name that is taken is refused.
+    /// </summary>
+    [JsonRpcMethod("plugins/registerNewAssembly")]
+    public async Task<PluginsRegisterResponse> PluginsRegisterNewAssemblyAsync(
+        string content,
+        string? environmentUrl = null,
+        string? profileName = null,
+        CancellationToken cancellationToken = default)
+    {
+        var bytes = DecodeUploadContent(content);
+        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        {
+            var registrationService = sp.GetRequiredService<IPluginRegistrationService>();
+            var assemblyId = await PassOnPpdsErrorsAsync(() => registrationService.RegisterNewAssemblyAsync(bytes, ct));
+            return new PluginsRegisterResponse { Id = assemblyId.ToString() };
+        }, cancellationToken);
+    }
+
+    /// <summary>
     /// Registers or updates a plugin package from base64-encoded .nupkg content. With <paramref name="name"/>
     /// (the root .nuspec ID) the package is resolved from the file; with <paramref name="id"/> the content of
     /// that one existing package is replaced, and it is never created.

@@ -46,7 +46,7 @@ afterEach(() => {
 });
 
 const WRITES = [
-    'pluginsRegisterStep', 'pluginsUpdateStep', 'pluginsRegisterImage', 'pluginsUpdateImage', 'pluginsRegisterAssembly',
+    'pluginsRegisterStep', 'pluginsUpdateStep', 'pluginsRegisterImage', 'pluginsUpdateImage', 'pluginsRegisterNewAssembly', 'pluginsRegisterAssembly',
     'pluginsRegisterPackage', 'serviceEndpointsRegister', 'serviceEndpointsUpdate',
 ] as const;
 
@@ -96,6 +96,9 @@ const CASES: [string, PluginWrite, string, unknown[], string][] = [
     ['updates an image: the daemon calls its columns imageAttributes',
         { command: 'updateImage', id: ID, currentName: 'pre', changes: { attributes: 'name,telephone1' } }, 'Update image "pre"?',
         ['pluginsUpdateImage', ID, { imageAttributes: 'name,telephone1' }, ...TO], ID],
+    ['registers an assembly for the first time',
+        { command: 'registerAssembly', fileName: 'C.dll', content: 'TVqQ' }, 'Register the assembly in "C.dll", with every plug-in class in it?',
+        ['pluginsRegisterNewAssembly', 'TVqQ', ...TO], NEW_ID],
     ['uploads an assembly to the selected record',
         { command: 'updateAssemblyContent', id: ID, fileName: 'C.dll', content: 'TVqQ' }, 'Upload "C.dll" as the new content of assembly "Contoso assembly"?',
         ['pluginsRegisterAssembly', { id: ID }, 'TVqQ', undefined, ...TO], NEW_ID],

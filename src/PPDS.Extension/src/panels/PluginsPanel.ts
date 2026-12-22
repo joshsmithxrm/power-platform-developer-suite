@@ -240,6 +240,7 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
             case 'updateStep':
             case 'registerImage':
             case 'updateImage':
+            case 'registerAssembly':
             case 'updateAssemblyContent':
             case 'updatePackageContent':
             case 'registerServiceEndpoint':

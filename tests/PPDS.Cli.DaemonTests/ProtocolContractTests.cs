@@ -98,6 +98,7 @@ public class ProtocolContractTests : IClassFixture<DaemonTestFixture>
         "plugins/messages",
         "plugins/registerAssembly",
         "plugins/registerImage",
+        "plugins/registerNewAssembly",
         "plugins/registerPackage",
         "plugins/registerStep",
         "plugins/toggleStep",

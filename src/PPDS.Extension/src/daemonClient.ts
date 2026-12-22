@@ -1750,6 +1750,16 @@ export class DaemonClient implements vscode.Disposable {
         return await this.connection!.sendRequest<PluginsRegisterResponse>('plugins/registerAssembly', params);
     }
 
+    /** Registers an assembly for the first time, with its plug-in classes. A name that is taken is refused. */
+    async pluginsRegisterNewAssembly(content: string, environmentUrl?: string, profileName?: string): Promise<PluginsRegisterResponse> {
+        await this.ensureConnected();
+        const params: Record<string, unknown> = { content };
+        if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
+        if (profileName !== undefined) params.profileName = profileName;
+        this.log.info('Calling plugins/registerNewAssembly...');
+        return await this.connection!.sendRequest<PluginsRegisterResponse>('plugins/registerNewAssembly', params);
+    }
+
     async pluginsRegisterPackage(target: PluginUploadTarget, content: string, solutionName?: string, environmentUrl?: string, profileName?: string): Promise<PluginsRegisterResponse> {
         await this.ensureConnected();
         const params: Record<string, unknown> = { ...uploadTargetParams(target), content };
