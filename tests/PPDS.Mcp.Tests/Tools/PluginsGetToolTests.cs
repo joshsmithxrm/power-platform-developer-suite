@@ -186,7 +186,7 @@ public sealed class PluginsGetToolTests
                 ActiveProfileIndex = 1,
                 Profiles = [new AuthProfile { Index = 1, Name = "fixture", Environment = new() { Url = "https://fixture.example.test" } }]
             });
-            using var context = new McpToolContext(new Mock<IMcpConnectionPoolManager>(MockBehavior.Strict).Object, store,
+            using var context = new McpToolContext(store,
                 new Mock<ISecureCredentialStore>(MockBehavior.Strict).Object, new McpSessionOptions())
             {
                 ServiceProviderFactory = (_, _, _, _) => new ServiceCollection().AddSingleton(executor).BuildServiceProvider()
@@ -490,7 +490,6 @@ public sealed class PluginsGetToolTests
     private static McpToolContext CreateContext()
     {
         return new McpToolContext(
-            new Mock<IMcpConnectionPoolManager>().Object,
             new ProfileStore(),
             new Mock<ISecureCredentialStore>().Object,
             new McpSessionOptions());

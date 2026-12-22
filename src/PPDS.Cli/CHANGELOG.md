@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Breaking:** Removed the terminal UI and the `ppds interactive` command. Running `ppds` now prints help. Use the VS Code extension for visual exploration or `ppds query --help` for command-line queries. Existing profiles and environment settings are preserved.
 - The tool package no longer includes RadLine and Spectre.Console, which only the terminal UI used.
+- Internal services left over from the terminal UI, which no command used.
 - **Breaking: SQL is one read-only SELECT, which Dataverse runs itself.** PPDS no longer translates SQL to FetchXML or computes results, because its own engine returned wrong rows for ordinary statements (#2301). What you select is what you get: no added `...name` columns (select `statecodename` for a label), and no missing or extra rows from PPDS. What is gone:
   - SQL that writes. `INSERT`, `UPDATE`, `DELETE` and every other statement are refused before anything is sent. Use the `ppds data` commands to change records.
   - `WITH` queries, scripts of several statements, and statements over two environments (`[LABEL].table`).
@@ -33,8 +34,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A record or component that Dataverse refuses with a text such as "The contract has expired" is reported with that text. It was reported as a failed sign-in, and a bulk command failed its whole batch (#2380).
+- **Breaking: `import-jobs wait` fails when the import failed.** It printed "Import job completed" and exited 0 for every finished job. Now it exits 0 only when the job's own result says success or warning. Otherwise it exits 2 with `Solution.ImportFailed` and the reason, also in JSON. For an import that succeeded with warnings it says so (JSON `hasWarnings`). (#2244)
 - `data update`, `data load`, `data copy` and `data import --continue-on-error` write the good records of a batch when Dataverse refuses one of them, and list the error only for the refused record. They wrote none of the batch and listed that error for all of it (#2356).
-- `query sql`, `api request` and the `connections` commands accept a profile that signs in with a certificate. They refused it, although the same profile could connect (#2350).
+- `query sql`, `api request` and the `connections` commands accept every way to sign in: also a certificate (#2350), managed identity, GitHub or Azure DevOps federation, and user name with password, and a client secret from `PPDS_SPN_SECRET` or the four sign-in variables (#2363). They refused those, although the same sign-in could connect.
 - `auth who` and `env who` take `--profile`. They always reported on the active profile (#2352).
 - **Breaking: `data import` and `data copy` refuse data with a number that the target would round.** Before, Dataverse rounded decimal, floating point and currency values and the import reported success: 31.25 became 31 for a currency without decimal places, and 1.23456 became 1.235 in a decimal column with three. Nothing is written, and the message names the table, column and record. Round the numbers in the source, raise the precision in the target, or do what the message says about the record's currency, such as including `transactioncurrencyid` in the export (#2330).
 - `metadata keys` and `metadata entity --include keys` list the table's alternate keys. They listed none for any table. When a `--key` of `data update` or `data delete` matches several records, the message no longer says that the columns of a defined alternate key are not one (#1770).

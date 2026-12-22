@@ -37,7 +37,6 @@ public sealed class McpEnvironmentSelectionTests
         fixture.DiscoveryCalls.Should().Be(0);
         (await context.GetActiveProfileAsync()).Environment!.Url.Should().Be(Initial);
         fixture.Credentials.VerifyNoOtherCalls();
-        fixture.Pools.VerifyNoOtherCalls();
     }
 
     [Theory]
@@ -230,7 +229,6 @@ public sealed class McpEnvironmentSelectionTests
         public AuthProfile Profile { get; } = new() { Index = 1, Name = "fixture", Username = "original@invalid.test", Environment = new() { Url = Initial } };
         public ProfileCollection Collection { get; }
         public Mock<ISecureCredentialStore> Credentials { get; } = new(MockBehavior.Strict);
-        public Mock<IMcpConnectionPoolManager> Pools { get; } = new(MockBehavior.Strict);
         public IReadOnlyList<DiscoveredEnvironment> Discovered { get; set; } = [];
         public int DirectCalls { get; private set; }
         public int DiscoveryCalls { get; private set; }
@@ -250,7 +248,7 @@ public sealed class McpEnvironmentSelectionTests
         public async Task<McpToolContext> CreateAsync(McpSessionOptions? options = null)
         {
             await Store.SaveAsync(Collection);
-            var context = new McpToolContext(Pools.Object, Store, Credentials.Object, options ?? new())
+            var context = new McpToolContext(Store, Credentials.Object, options ?? new())
             {
                 DirectEnvironmentResolver = (profile, url, _) =>
                 {
