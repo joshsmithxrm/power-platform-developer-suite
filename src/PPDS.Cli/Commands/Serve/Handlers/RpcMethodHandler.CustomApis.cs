@@ -130,6 +130,7 @@ public partial class RpcMethodHandler
         List<CustomApiParameterDto>? parameters = null,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(uniqueName))
@@ -157,7 +158,7 @@ public partial class RpcMethodHandler
             }
         }
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
         {
             var service = sp.GetRequiredService<ICustomApiService>();
 
@@ -209,13 +210,14 @@ public partial class RpcMethodHandler
         string? allowedProcessingStepType = null,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         var apiId = ReadRecordId(id, nameof(id));
 
         var pluginTypeGuid = ReadOptionalRecordId(pluginTypeId, nameof(pluginTypeId));
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
         {
             var service = sp.GetRequiredService<ICustomApiService>();
             await service.UpdateAsync(
@@ -244,11 +246,12 @@ public partial class RpcMethodHandler
         bool force = false,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         var apiId = ReadRecordId(id, nameof(id));
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
         {
             var service = sp.GetRequiredService<ICustomApiService>();
             try
@@ -282,6 +285,7 @@ public partial class RpcMethodHandler
         bool isOptional = false,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         var apiGuid = ReadRecordId(apiId, nameof(apiId));
@@ -294,7 +298,7 @@ public partial class RpcMethodHandler
         if (string.IsNullOrWhiteSpace(direction))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'direction' parameter is required");
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
         {
             var service = sp.GetRequiredService<ICustomApiService>();
             var newId = await service.AddParameterAsync(
@@ -325,6 +329,7 @@ public partial class RpcMethodHandler
         string? description = null,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         var paramGuid = ReadRecordId(parameterId, nameof(parameterId));
@@ -332,7 +337,7 @@ public partial class RpcMethodHandler
         if (displayName == null && description == null)
             throw new RpcException(ErrorCodes.Validation.RequiredField, "At least one of 'displayName' or 'description' must be provided");
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
         {
             var service = sp.GetRequiredService<ICustomApiService>();
             await service.UpdateParameterAsync(
@@ -353,11 +358,12 @@ public partial class RpcMethodHandler
         string parameterId,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         var paramGuid = ReadRecordId(parameterId, nameof(parameterId));
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
         {
             var service = sp.GetRequiredService<ICustomApiService>();
             await service.RemoveParameterAsync(paramGuid, ct);
@@ -377,13 +383,14 @@ public partial class RpcMethodHandler
         string? assemblyName = null,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(nameOrId))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'nameOrId' parameter is required");
         RefuseDamagedRecordId(nameOrId, nameof(nameOrId));
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
         {
             var customApiService = sp.GetRequiredService<ICustomApiService>();
 

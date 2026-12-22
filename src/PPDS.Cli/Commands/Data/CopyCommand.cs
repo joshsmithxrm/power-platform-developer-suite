@@ -2,7 +2,6 @@ using System.CommandLine;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
-using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Pooling;
 using PPDS.Migration.Export;
@@ -143,6 +142,7 @@ public static class CopyCommand
             targetProfileOption,
             sourceEnvOption,
             targetEnvOption,
+            EnvironmentConfirmation.Option,
             tempDirOption,
             parallelOption,
             batchSizeOption,
@@ -165,6 +165,7 @@ public static class CopyCommand
             var targetProfile = parseResult.GetValue(targetProfileOption);
             var sourceEnv = parseResult.GetValue(sourceEnvOption)!;
             var targetEnv = parseResult.GetValue(targetEnvOption)!;
+            var confirmedEnvironment = parseResult.GetValue(EnvironmentConfirmation.Option);
             var tempDir = parseResult.GetValue(tempDirOption);
             var parallel = parseResult.GetValue(parallelOption);
             var batchSize = parseResult.GetValue(batchSizeOption);
@@ -183,7 +184,7 @@ public static class CopyCommand
 
             return await ExecuteAsync(
                 sourceProfile, targetProfile,
-                sourceEnv, targetEnv,
+                sourceEnv, targetEnv, confirmedEnvironment,
                 schema, tempDir, parallel, batchSize,
                 bypassPlugins, bypassFlows, skipMissingColumns,
                 continueOnError, stripOwnerFields, skipUnresolvedLookups, userMappingFile,
@@ -213,6 +214,7 @@ public static class CopyCommand
         string? targetProfileName,
         string sourceEnv,
         string targetEnv,
+        string? confirmedEnvironment,
         FileInfo schema,
         DirectoryInfo? tempDir,
         int parallel,
@@ -270,8 +272,8 @@ public static class CopyCommand
                 ProfileServiceFactory.DefaultDeviceCodeCallback, beforeInteractiveAuth: null,
                 cancellationToken, "--target-profile", "--target-env");
 
-            // Before the export, so a refused copy does no work.
-            sourceProvider.GetRequiredService<IShakedownGuard>().EnsureCanMutate("data.copy");
+            // Before the export, so a refused copy does no work. Only the target is written to.
+            await EnvironmentConfirmation.EnsureAsync(targetProvider, "data.copy", confirmedEnvironment, cancellationToken);
 
             if (outputFormat != OutputFormat.Json)
             {

@@ -47,6 +47,12 @@ public sealed class WritingCommandConfirmationTests : IDisposable
             using var nuspec = new StreamWriter(package.CreateEntry("Sample.nuspec").Open());
             nuspec.Write("<package><metadata><id>Sample</id><version>1.0.0</version></metadata></package>");
         }
+        const string schema = """<entities><entity name="account" displayname="Account" etc="1" primaryidfield="accountid" primarynamefield="name"><fields><field name="name" displayname="Name" type="string"/></fields></entity></entities>""";
+        File.WriteAllText(Path.Combine(_folder.FullName, "schema.xml"), schema);
+        File.WriteAllText(Path.Combine(_folder.FullName, "sample.csv"), "name\nSample");
+        using (var data = ZipFile.Open(Path.Combine(_folder.FullName, "sample.zip"), ZipArchiveMode.Create))
+        using (var entry = new StreamWriter(data.CreateEntry("data_schema.xml").Open()))
+            entry.Write(schema);
         Directory.CreateDirectory(Path.Combine(_folder.FullName, ".ppds"));
         File.WriteAllText(Path.Combine(_folder.FullName, WebResourceTrackingFile.TrackingFileRelativePath),
             $$"""{"version":1,"resources":{},"environmentUrl":"{{Url}}","stripPrefix":false,"pulledAt":"2026-01-01T00:00:00Z"}""");
@@ -88,6 +94,8 @@ public sealed class WritingCommandConfirmationTests : IDisposable
         ["custom-apis update"] = "--description sample",
         ["custom-apis update-parameter"] = "--direction input --description sample",
         ["data-providers update"] = "--create sample",
+        ["data delete"] = "--id {id}",
+        ["data update"] = "--id {id} --set name=sample",
         ["flows disable"] = "--id {id} --solution sample",
         ["flows enable"] = "--id {id} --solution sample",
         ["forms add-field"] = "--field sample",
@@ -111,6 +119,7 @@ public sealed class WritingCommandConfirmationTests : IDisposable
     private static readonly Dictionary<string, string> Values = new()
     {
         ["--config"] = "{folder}/registrations.json",
+        ["--data"] = "{folder}/sample.zip",
         ["--default-view"] = "{id}",
         ["--direction"] = "input",
         ["--fetchxml"] = "{folder}/sample.xml",
@@ -118,10 +127,14 @@ public sealed class WritingCommandConfirmationTests : IDisposable
         ["--order"] = "1",
         ["--ownership"] = "UserOwned",
         ["--path"] = "/api/data/v9.2/accounts",
+        ["--schema"] = "{folder}/schema.xml",
         ["--sort"] = "name:asc",
         ["--value"] = "1",
         ["--width"] = "100",
         ["--xml"] = "{folder}/sample.xml",
+        ["data load --file"] = "{folder}/sample.csv",
+        ["data copy --source-env"] = Url,
+        ["data copy --target-env"] = Url,
         ["file"] = "{folder}/sample.xml",
         ["path"] = "{folder}/sample.dll",
         ["plugins register package path"] = "{folder}/sample.nupkg",

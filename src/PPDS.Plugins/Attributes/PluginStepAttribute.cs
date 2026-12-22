@@ -107,9 +107,9 @@ namespace PPDS.Plugins
 
         /// <summary>
         /// Gets or sets whether this step can be bypassed via BypassBusinessLogicExecution.
-        /// Default: true (matches Dataverse default).
+        /// Default: false (matches Dataverse default).
         /// </summary>
-        public bool CanBeBypassed { get; set; } = true;
+        public bool CanBeBypassed { get; set; }
 
         /// <summary>
         /// Gets or sets whether this step can use a read-only database connection.

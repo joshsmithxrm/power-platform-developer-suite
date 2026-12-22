@@ -9,6 +9,7 @@ using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Metadata.Authoring;
 using PPDS.Cli.Tests.Services.Metadata.Authoring;
 using PPDS.Dataverse.Metadata;
+using PPDS.Cli.Tests.TestHelpers;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Commands.Serve.Handlers;
@@ -63,7 +64,7 @@ public sealed class GlobalChoiceNotFoundRpcTests
         private RpcFixture(string path, ProfileStore store, IMetadataAuthoringService? authoring, IMetadataQueryService? query)
         {
             _path = path;
-            _auth = new ServiceCollection().AddSingleton(store).BuildServiceProvider();
+            _auth = new ServiceCollection().AddSingleton(store).AddUnprotectedEnvironments().BuildServiceProvider();
             var services = new ServiceCollection();
             if (authoring != null) services.AddSingleton(authoring);
             if (query != null) services.AddSingleton(query);

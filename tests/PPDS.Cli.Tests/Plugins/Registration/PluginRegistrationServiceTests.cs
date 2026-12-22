@@ -2809,7 +2809,7 @@ public class PluginRegistrationServiceTests
         return asked;
     }
 
-    // GH #2273: with --force the steps, and in a package any type, were deleted although something else used a type.
+    // GH #2273: with --cascade the steps, and in a package any type, were deleted although something else used a type.
     [Theory]
     [InlineData("Package", false, false, true)]
     [InlineData("Package", true, true, true)]

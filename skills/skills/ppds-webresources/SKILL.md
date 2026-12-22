@@ -42,7 +42,7 @@ Key behaviors:
   the current connection), and refuses both. On a conflict
   (`WebResource.Conflict`), pull into a second folder, put your edits into the
   files there, and push that folder. The first folder stays refused: pulling
-  into it again keeps your edited files, and `--force` there discards them.
+  into it again keeps your edited files, and `--overwrite` there discards them.
 - Two options override one check each, only if the user accepts it:
   `--overwrite-conflicts` replaces the other person's edits, and
   `--allow-other-environment` pushes to an environment the folder did not come

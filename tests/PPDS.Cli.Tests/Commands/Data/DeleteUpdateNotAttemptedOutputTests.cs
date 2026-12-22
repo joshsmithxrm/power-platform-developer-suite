@@ -402,7 +402,7 @@ public sealed class DeleteUpdateNotAttemptedOutputTests : IDisposable
         var metadata = new Mock<IMetadataQueryService>();
         metadata.Setup(m => m.GetEntityAsync("account", false, false, false, false, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EntityMetadataDto { LogicalName = "account", SchemaName = "Account", DisplayName = "Account", PrimaryIdAttribute = "accountid" });
-        return Task.FromResult(new ServiceCollection()
+        return Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
             .AddSingleton(_query.Object)
             .AddSingleton<IShakedownGuard>(new InactiveFakeShakedownGuard())
             .AddSingleton<IDataUpdateValueService>(new DataUpdateValueService(

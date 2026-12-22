@@ -130,7 +130,7 @@ public class WebResourceSyncService : IWebResourceSyncService
             processable.Add((resource, localPath, absolutePath));
         }
 
-        // Local-modification check (skipped on hash mismatch unless --force).
+        // Local-modification check (skipped on hash mismatch unless --overwrite).
         var toDownload = new List<(WebResourceInfo Resource, string LocalPath, string AbsolutePath, bool IsNew, string? ConfirmContentHash)>();
         foreach (var (resource, localPath, absolutePath) in processable)
         {
@@ -793,7 +793,7 @@ public class WebResourceSyncService : IWebResourceSyncService
     /// Refuses a pull that would mix environments in one tracking file: a folder tracked for another environment,
     /// or tracked entries whose environment is not recorded. Every such pull is refused, including a filtered or
     /// forced one, before any server call or write. A folder without a tracking file (or with an empty one that
-    /// records no environment) is not refused: as before, existing files are skipped unless --force is given.
+    /// records no environment) is not refused: as before, existing files are skipped unless --overwrite is given.
     /// </summary>
     internal static async Task<WebResourceTrackingFile?> ReadPullTrackingAsync(
         string folder, string environmentUrl, CancellationToken cancellationToken)

@@ -219,6 +219,16 @@ editDialogClose.addEventListener('click', () => {
     editingSchemaName = null;
 });
 
+/** Shows what is wrong under the input, or removes it. */
+function showEditError(text?: string): void {
+    editDialogInputContainer.querySelector('.edit-validation-error')?.remove();
+    if (text === undefined) return;
+    const err = document.createElement('div');
+    err.className = 'edit-validation-error';
+    err.textContent = text;
+    editDialogInputContainer.appendChild(err);
+}
+
 editDialogSave.addEventListener('click', () => {
     if (!editingSchemaName) return;
     const input = editDialogInputContainer.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input, select, textarea');
@@ -228,29 +238,16 @@ editDialogSave.addEventListener('click', () => {
     // Type-aware validation (AC-EV-05)
     if (editingType === 'json' && val.trim()) {
         try { JSON.parse(val); } catch {
-            const existing = editDialogInputContainer.querySelector('.edit-validation-error');
-            if (existing) existing.remove();
-            const err = document.createElement('div');
-            err.className = 'edit-validation-error';
-            err.textContent = 'Invalid JSON syntax';
-            editDialogInputContainer.appendChild(err);
+            showEditError('Invalid JSON syntax');
             return;
         }
     }
     if (editingType === 'number' && val.trim() && isNaN(Number(val))) {
-        const existing = editDialogInputContainer.querySelector('.edit-validation-error');
-        if (existing) existing.remove();
-        const err = document.createElement('div');
-        err.className = 'edit-validation-error';
-        err.textContent = 'Invalid number';
-        editDialogInputContainer.appendChild(err);
+        showEditError('Invalid number');
         return;
     }
 
-    // Clear any previous validation error
-    const existing = editDialogInputContainer.querySelector('.edit-validation-error');
-    if (existing) existing.remove();
-
+    showEditError();
     vscode.postMessage({ command: 'saveVariable', schemaName: editingSchemaName, value: val });
 });
 
@@ -399,6 +396,11 @@ onHostMessage<EnvironmentVariablesPanelHostToWebview>(msg => {
         case 'variableSaved':
             editDialog.style.display = 'none';
             editingSchemaName = null;
+            break;
+        case 'variableNotSaved':
+            // Not in the list's place: the list is still right.
+            if (editingSchemaName === msg.schemaName) showEditError(msg.message);
+            else statusText.textContent = msg.message;
             break;
         case 'solutionListLoaded':
             solutionFilter.setSolutions(msg.solutions);

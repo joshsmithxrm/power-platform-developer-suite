@@ -12,7 +12,7 @@ namespace PPDS.Cli.Tests.Commands.Plugins;
 
 /// <summary>
 /// #1747: <c>plugins extract</c> writes the registration schema of the output's format major as <c>$schema</c>,
-/// on a first extract, with <c>--force</c>, in JSON output and when merging into a file that names the old
+/// on a first extract, with <c>--overwrite</c>, in JSON output and when merging into a file that names the old
 /// <c>main</c>-branch URL (that file is still read and merged). The output validates against that schema.
 /// Runs the real command against a plugin assembly compiled at test time; no Dataverse connection.
 /// </summary>
@@ -42,11 +42,13 @@ public sealed class ExtractSchemaUrlTests : IDisposable
     // "force" and "merge" start from an existing file that names the old URL. A null existing version is a file
     // without a version, and a null requested version is a run without --registration-version.
     [Theory]
-    [InlineData("first", null, null, "1.0")]
+    [InlineData("first", null, null, "2.0")]
     [InlineData("first", null, "1.0", "1.0")]
     [InlineData("first", null, "2.0", "2.0")]
     [InlineData("force", "1.0", null, "1.0")]
-    [InlineData("force", "2.0", null, "1.0")]
+    [InlineData("force", "2.0", null, "2.0")]
+    [InlineData("force", null, null, "1.0")]
+    [InlineData("force", "2.0", "1.0", "1.0")]
     [InlineData("force", "1.0", "2.0", "2.0")]
     [InlineData("merge", "1.0", null, "1.0")]
     [InlineData("merge", null, null, "1.0")]
@@ -54,9 +56,9 @@ public sealed class ExtractSchemaUrlTests : IDisposable
     [InlineData("merge", "1.0", "2.0", "2.0")]
     [InlineData("merge", null, "2.0", "2.0")]
     [InlineData("merge", "2.0", "1.0", "1.0")]
-    [InlineData("json", null, null, "1.0")]
+    [InlineData("json", null, null, "2.0")]
     [InlineData("json", "2.0", null, "2.0")]
-    [InlineData("stdout", null, null, "1.0")]
+    [InlineData("stdout", null, null, "2.0")]
     [InlineData("stdout", null, "2.0", "2.0")]
     public async Task Extract_WritesAndMatchesTheSchemaOfTheOutputMajor(
         string path, string? existingVersion, string? requestedVersion, string outputVersion)
@@ -65,7 +67,7 @@ public sealed class ExtractSchemaUrlTests : IDisposable
         var output = Path.Combine(_scratch, "registrations.json");
         if (path is "force" or "merge" || existingVersion != null) await File.WriteAllTextAsync(output, ExistingFileWithOldUrl(existingVersion));
         List<string> args = ["--input", dll, "--output", output];
-        if (path == "force") args.Add("--force");
+        if (path == "force") args.Add("--overwrite");
         if (path is "json" or "stdout") args.AddRange(["--output-format", "json"]);
         if (path == "stdout") args.Add("--stdout");
         if (requestedVersion != null) args.AddRange(["--registration-version", requestedVersion]);
@@ -83,6 +85,8 @@ public sealed class ExtractSchemaUrlTests : IDisposable
         PublishedSchemaFiles.AssertValid(schemaFile, root.GetRawText());
         PublishedSchemaFiles.AssertValid(PublishedSchemaFiles.PluginRegistrationRoot, root.GetRawText());
         if (path == "merge") Assert.Contains("Merging with existing configuration", stderr);
+        var isNew = existingVersion == null && requestedVersion == null && path is not ("force" or "merge");
+        Assert.Equal(isNew, stderr.Contains("To keep them as they are in Dataverse, use --registration-version 1.0.", StringComparison.Ordinal));
         if (path == "merge" && existingVersion != "2.0" && requestedVersion == null)
         {
             // The 1.x file was read: its deployment setting survived the merge.
@@ -99,7 +103,7 @@ public sealed class ExtractSchemaUrlTests : IDisposable
         var dll = CompileDll();
         var output = Path.Combine(_scratch, "registrations.json");
         var existing = ExistingFileWithOldUrl("1.0");
-        string[] args = force ? ["--input", dll, "--output", output, "--force"] : ["--input", dll, "--output", output];
+        string[] args = force ? ["--input", dll, "--output", output, "--overwrite"] : ["--input", dll, "--output", output];
 
         await File.WriteAllTextAsync(output, existing);
         var text = await InvokeAsync(args);
@@ -235,15 +239,48 @@ public sealed class ExtractSchemaUrlTests : IDisposable
 
         var (exit, _, stderr) = await InvokeAsync(["--input", dll, "--output", output]);
         Assert.Equal(ExitCodes.InvalidArguments, exit);
-        Assert.Contains("--force", stderr);
+        Assert.Contains("--overwrite", stderr);
         Assert.Equal(existing, await File.ReadAllTextAsync(output));
 
-        var forced = await InvokeAsync(["--input", dll, "--output", output, "--force"]);
+        var forced = await InvokeAsync(["--input", dll, "--output", output, "--overwrite"]);
         Assert.Equal(0, forced.Exit);
         using var result = JsonDocument.Parse(await File.ReadAllTextAsync(output));
         var assembly = Assert.Single(result.RootElement.GetProperty("assemblies").EnumerateArray());
         Assert.Single(assembly.GetProperty("types").EnumerateArray());
         Assert.False(assembly.TryGetProperty("plugins", out _));
+    }
+
+    // #1666: a file that says nothing about its version cannot keep it.
+    [Theory]
+    [InlineData("not json")]
+    [InlineData("[]")]
+    [InlineData("""{"version":"3.0","assemblies":[]}""")]
+    [InlineData("""{"version":2,"assemblies":[]}""")]
+    public async Task Overwrite_OfAFileWithoutAKnownVersion_WritesANewFile(string existing)
+    {
+        var output = Path.Combine(_scratch, "registrations.json");
+        await File.WriteAllTextAsync(output, existing);
+
+        var (exit, _, stderr) = await InvokeAsync(["--input", CompileDll(), "--output", output, "--overwrite"]);
+
+        Assert.True(exit == 0, stderr);
+        Assert.Contains("New registration file, version 2.0", stderr);
+        using var document = JsonDocument.Parse(await File.ReadAllTextAsync(output));
+        Assert.Equal("2.0", document.RootElement.GetProperty("version").GetString());
+    }
+
+    [Fact]
+    public async Task Overwrite_ReadsTheVersionLikeAMerge()
+    {
+        var output = Path.Combine(_scratch, "registrations.json");
+        await File.WriteAllTextAsync(output, """{"version":"1.0","Version":"2.0","assemblies":[]}""");
+
+        var (exit, _, stderr) = await InvokeAsync(["--input", CompileDll(), "--output", output, "--overwrite"]);
+
+        Assert.True(exit == 0, stderr);
+        Assert.DoesNotContain("New registration file", stderr);
+        using var document = JsonDocument.Parse(await File.ReadAllTextAsync(output));
+        Assert.Equal("2.0", document.RootElement.GetProperty("version").GetString());
     }
 
     // An attribute property set to null in the plugin source is written as null, not left out.

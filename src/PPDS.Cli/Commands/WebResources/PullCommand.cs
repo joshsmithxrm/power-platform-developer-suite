@@ -44,7 +44,7 @@ public static class PullCommand
             Description = "Remove the solution publisher prefix from local file paths (e.g., new_/scripts/app.js -> scripts/app.js). The prefix is org-specific and set by the solution publisher."
         };
 
-        var forceOption = new Option<bool>("--force")
+        var overwriteOption = new Option<bool>("--overwrite")
         {
             Description = "Overwrite local files even when they have been edited since the last pull"
         };
@@ -58,7 +58,7 @@ public static class PullCommand
             typeOption,
             nameOption,
             stripPrefixOption,
-            forceOption
+            overwriteOption
         };
 
         GlobalOptions.AddToCommand(command);
@@ -72,10 +72,10 @@ public static class PullCommand
             var type = parseResult.GetValue(typeOption);
             var name = parseResult.GetValue(nameOption);
             var stripPrefix = parseResult.GetValue(stripPrefixOption);
-            var force = parseResult.GetValue(forceOption);
+            var overwrite = parseResult.GetValue(overwriteOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
-            return await ExecuteAsync(folder, profile, environment, solution, type, name, stripPrefix, force, globalOptions, cancellationToken);
+            return await ExecuteAsync(folder, profile, environment, solution, type, name, stripPrefix, overwrite, globalOptions, cancellationToken);
         });
 
         return command;
@@ -89,7 +89,7 @@ public static class PullCommand
         string? type,
         string? namePattern,
         bool stripPrefix,
-        bool force,
+        bool overwrite,
         GlobalOptionValues globalOptions,
         CancellationToken cancellationToken)
     {
@@ -158,7 +158,7 @@ public static class PullCommand
                 TypeCodes: typeCodes,
                 NamePattern: namePattern,
                 StripPrefix: stripPrefix,
-                Force: force);
+                Force: overwrite);
 
             IOperationProgress? progress = globalOptions.IsJsonMode ? null : new StderrOperationProgress();
             var result = await sync.PullAsync(pullOptions, progress, cancellationToken);
