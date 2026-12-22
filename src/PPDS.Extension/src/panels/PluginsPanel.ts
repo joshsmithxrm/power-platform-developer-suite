@@ -289,6 +289,10 @@ export class PluginsPanel extends WebviewPanelBase<PluginsPanelWebviewToHost, Pl
         await this.loadTree();
     }
 
+    protected override showLoading(): void {
+        this.postMessage({ command: 'loading', target: this.currentTarget() });
+    }
+
     protected override async onEnvironmentChanged(): Promise<void> {
         await this.loadTree();
     }
