@@ -39,7 +39,7 @@ public sealed class RawWebApiService : IRawWebApiService, IDisposable
         {
             throw new PpdsException(
                 "Api.WriteBlocked",
-                $"Mutating request blocked on Production environment '{request.EnvironmentUrl}'. Add --confirm to proceed.");
+                WebApiWriteGuard.DescribeBlocked(request.EnvironmentUrl, request.MissingTypeNote));
         }
 
         var baseUrl = request.EnvironmentUrl.TrimEnd('/');
