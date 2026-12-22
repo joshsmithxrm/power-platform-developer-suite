@@ -652,14 +652,14 @@ public sealed class RecordIdOptionsTests : IDisposable
     }
 
     [Fact]
-    public async Task OtherParseErrors_KeepTheirExitCode()
+    public async Task OtherParseErrors_ExitWithInvalidArguments()
     {
-        // Only a refusal by a value rule changes the exit code; any other parse error is unchanged.
+        // The parser itself refuses this one, not a value rule. Exit 1 would mean that a part of the work was done.
         var parsed = Program.CreateRootCommand(includeInternal: false).Parse(["plugin-traces", "list", "--top", "many"]);
 
         Assert.Null(OptionValueRules.Refusal(parsed));
         var (exit, _, _) = await Capture(() => Program.InvokeAsync(parsed));
-        Assert.Equal(1, exit);
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
     }
 
     [Fact]
