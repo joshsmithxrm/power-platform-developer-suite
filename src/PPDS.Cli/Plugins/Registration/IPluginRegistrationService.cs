@@ -308,7 +308,8 @@ public interface IPluginRegistrationService
 
     /// <summary>
     /// Creates or updates a plugin assembly (for classic DLL assemblies only).
-    /// For NuGet packages, use <see cref="UpsertPackageAsync"/> instead.
+    /// For NuGet packages, use <see cref="UpsertPackageAsync"/> instead. Updating an existing assembly writes only its
+    /// content; its name, isolation mode and source type stay as registered.
     /// </summary>
     /// <param name="name">The assembly name.</param>
     /// <param name="content">The assembly DLL content.</param>
@@ -445,7 +446,7 @@ public interface IPluginRegistrationService
     /// <param name="identity">
     /// Optional identity-based resolution from <see cref="PluginStepMatcher"/>. When <c>null</c> the
     /// step is located by <c>(EventHandler, Name)</c> (the legacy path used by ad-hoc registration and
-    /// RPC). When non-null with a step id, that exact row is updated; when non-null with a null id, the
+    /// RPC), and refused if <see cref="PluginStepConfig.NameIsGenerated"/> is set and that name exists. When non-null with a step id, that exact row is updated; when non-null with a null id, the
     /// step is force-created without any name lookup so a same-named-but-different-identity row is never
     /// hijacked.
     /// </param>

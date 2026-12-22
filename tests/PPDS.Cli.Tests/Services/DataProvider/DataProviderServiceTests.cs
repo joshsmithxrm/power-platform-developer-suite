@@ -164,6 +164,76 @@ public class DataProviderServiceTests
 
     #endregion
 
+    #region Names shared by several records (GH #2131)
+
+    private static readonly Guid First = Guid.Parse("aaaaaaaa-0000-0000-0000-000000000001");
+    private static readonly Guid Second = Guid.Parse("aaaaaaaa-0000-0000-0000-000000000002");
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Get_NameSharedByTwo_IsRefusedWithBothIds(bool provider)
+    {
+        _retrieveMultipleResult = new EntityCollection(provider
+            ? [BuildDataProviderEntity(First, "shared", "cr123_a"), BuildDataProviderEntity(Second, "shared", "cr123_b")]
+            : [BuildDataSourceEntity(First, "shared"), BuildDataSourceEntity(Second, "shared")]);
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(async () =>
+        {
+            if (provider) await _sut.GetDataProviderAsync("shared");
+            else await _sut.GetDataSourceAsync("shared");
+        });
+
+        Assert.Equal(ErrorCodes.Validation.InvalidValue, ex.ErrorCode);
+        Assert.Contains(First.ToString(), ex.Message);
+        Assert.Contains(Second.ToString(), ex.Message);
+    }
+
+    [Fact]
+    public async Task Get_ById_NeverLooksUpTheName()
+    {
+        await _sut.GetDataProviderAsync(First.ToString());
+        await _sut.GetDataSourceAsync(First.ToString());
+
+        var queries = _mockClient.Invocations.Select(i => i.Arguments.FirstOrDefault()).OfType<QueryExpression>().ToList();
+        Assert.Equal(2, queries.Count);
+        Assert.All(queries, q => Assert.Equal(First, Assert.Single(Assert.Single(q.Criteria.Conditions).Values)));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task UnregisterDataSource_WithProviders_DeletesOnlyWhenTheNameIsUnique(bool shared)
+    {
+        var provider = Guid.NewGuid();
+        _mockClient.Setup(s => s.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryBase q, CancellationToken _) =>
+            {
+                var query = (QueryExpression)q;
+                if (query.EntityName == "entitydataprovider")
+                    return new EntityCollection([BuildDataProviderEntity(provider, "p", "shared")]);
+                var byName = query.Criteria.Conditions.Any(c => c.AttributeName == "name");
+                return new EntityCollection(byName && shared
+                    ? [BuildDataSourceEntity(First, "shared"), BuildDataSourceEntity(Second, "shared")]
+                    : [BuildDataSourceEntity(First, "shared")]);
+            });
+
+        if (!shared)
+        {
+            await _sut.UnregisterDataSourceAsync(First, force: true);
+            Assert.Equal([provider, First], _deletedEntities.Select(e => e.Id));
+            return;
+        }
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(() => _sut.UnregisterDataSourceAsync(First, force: true));
+
+        Assert.Equal(ErrorCodes.DataSource.HasDependents, ex.ErrorCode);
+        Assert.Contains("Nothing was deleted", ex.Message);
+        Assert.Empty(_deletedEntities);
+    }
+
+    #endregion
+
     #region GetDataSourceAsync
 
     [Fact]
@@ -320,15 +390,11 @@ public class DataProviderServiceTests
         var dataSource = BuildDataSourceEntity(id, "cr123_contacts");
         var provider = BuildDataProviderEntity(providerId, "My Provider", "cr123_contacts");
 
-        var callCount = 0;
         _mockClient
             .Setup(s => s.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(() =>
+            .ReturnsAsync((QueryBase q, CancellationToken _) => new EntityCollection
             {
-                callCount++;
-                if (callCount == 1)
-                    return new EntityCollection { Entities = { dataSource } };
-                return new EntityCollection { Entities = { provider } };
+                Entities = { ((QueryExpression)q).EntityName == "entitydataprovider" ? provider : dataSource }
             });
 
         await _sut.UnregisterDataSourceAsync(id, force: true);

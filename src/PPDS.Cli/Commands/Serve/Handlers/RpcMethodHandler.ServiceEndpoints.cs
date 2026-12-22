@@ -153,9 +153,9 @@ public partial class RpcMethodHandler
                 if (string.IsNullOrWhiteSpace(authType))
                     throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'authType' parameter is required for webhook registration");
 
-                newId = await service.RegisterWebhookAsync(
+                newId = await PassOnPpdsErrorsAsync(() => service.RegisterWebhookAsync(
                     new WebhookRegistration(name, url, authType, authValue),
-                    ct);
+                    ct));
             }
             else
             {
@@ -167,7 +167,7 @@ public partial class RpcMethodHandler
                 if (string.IsNullOrWhiteSpace(authType))
                     throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'authType' parameter is required for service bus registration");
 
-                newId = await service.RegisterServiceBusAsync(
+                newId = await PassOnPpdsErrorsAsync(() => service.RegisterServiceBusAsync(
                     new ServiceBusRegistration(
                         name,
                         namespaceAddress,
@@ -179,7 +179,7 @@ public partial class RpcMethodHandler
                         sasToken,
                         messageFormat,
                         userClaim),
-                    ct);
+                    ct));
             }
 
             return new ServiceEndpointsRegisterResponse { Id = newId.ToString() };
@@ -208,10 +208,10 @@ public partial class RpcMethodHandler
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
             var service = sp.GetRequiredService<IServiceEndpointService>();
-            await service.UpdateAsync(
+            await PassOnPpdsErrorsAsync(() => service.UpdateAsync(
                 endpointId,
                 new ServiceEndpointUpdateRequest(name, description, url, authType, authValue),
-                ct);
+                ct));
 
             return new ServiceEndpointsUpdateResponse { Success = true };
         }, cancellationToken);
