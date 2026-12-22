@@ -633,7 +633,8 @@ export class DaemonClient implements vscode.Disposable {
 
             // Spawn the daemon process
             const proc = spawn(binary.path, ['serve'], {
-                stdio: ['pipe', 'pipe', 'pipe']
+                stdio: ['pipe', 'pipe', 'pipe'],
+                windowsHide: true, // ppds is a console program; without this Windows can give it a window
             });
             if (shadowCopy) shadowCopy.inUse = true;
             attempt.process = proc;

@@ -87,6 +87,27 @@ public sealed class ExtractSchemaUrlTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task ToolsPluginList_ExtractRequiresForceToReplaceOldFile()
+    {
+        var dll = CompileDll();
+        var output = Path.Combine(_scratch, "registrations.json");
+        const string existing = """{"assemblies":[{"name":"Contoso.SchemaPlugins","plugins":[]}]}""";
+        await File.WriteAllTextAsync(output, existing);
+
+        var (exit, _, stderr) = await InvokeAsync(["--input", dll, "--output", output]);
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
+        Assert.Contains("--force", stderr);
+        Assert.Equal(existing, await File.ReadAllTextAsync(output));
+
+        var forced = await InvokeAsync(["--input", dll, "--output", output, "--force"]);
+        Assert.Equal(0, forced.Exit);
+        using var result = JsonDocument.Parse(await File.ReadAllTextAsync(output));
+        var assembly = Assert.Single(result.RootElement.GetProperty("assemblies").EnumerateArray());
+        Assert.Single(assembly.GetProperty("types").EnumerateArray());
+        Assert.False(assembly.TryGetProperty("plugins", out _));
+    }
+
     // An attribute property set to null in the plugin source is written as null, not left out.
     [Theory]
     [InlineData("1.0", PublishedSchemaFiles.PluginRegistrationV1)]

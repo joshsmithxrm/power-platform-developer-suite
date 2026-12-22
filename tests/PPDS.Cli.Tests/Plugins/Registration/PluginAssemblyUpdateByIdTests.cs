@@ -54,10 +54,10 @@ public sealed class PluginAssemblyUpdateByIdTests
             Mock.Of<ILogger<PluginRegistrationService>>());
     }
 
-    private Guid AddAssembly(string name, Guid? packageId = null)
+    private Guid AddAssembly(string name, Guid? packageId = null, bool managed = false)
     {
         var assembly = new PluginAssembly { Id = Guid.NewGuid(), Name = name, Version = "1.0.0.0" };
-        assembly[PluginAssembly.Fields.IsManaged] = false;
+        assembly[PluginAssembly.Fields.IsManaged] = managed;
         assembly[PluginAssembly.Fields.IsHidden] = new BooleanManagedProperty(false);
         if (packageId is Guid owner)
             assembly.PackageId = new EntityReference(PluginPackage.EntityLogicalName, owner);
@@ -151,6 +151,19 @@ public sealed class PluginAssemblyUpdateByIdTests
             _service.UpdateAssemblyContentAsync(selected, [1, 2, 3]));
 
         Assert.Equal(ErrorCodes.Validation.InvalidValue, error.ErrorCode);
+        Assert.Empty(_updates);
+    }
+
+    [Fact]
+    public async Task UpdateAssemblyContentAsync_ManagedAssembly_IsRefusedAndWritesNothing()
+    {
+        var selected = AddAssembly(ThisAssemblyName, managed: true);
+
+        var error = await Assert.ThrowsAsync<PpdsException>(() =>
+            _service.UpdateAssemblyContentAsync(selected, ThisAssemblyBytes));
+
+        Assert.Equal(ErrorCodes.Validation.InvalidValue, error.ErrorCode);
+        Assert.Contains("Managed plugin assemblies", error.Message);
         Assert.Empty(_updates);
     }
 

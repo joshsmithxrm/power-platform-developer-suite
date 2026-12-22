@@ -3,6 +3,7 @@ using Microsoft.PowerPlatform.Dataverse.Client;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Progress;
 using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Dataverse.Generated;
@@ -401,17 +402,24 @@ public sealed class CustomApiService : ICustomApiService
         }
         else
         {
-            // Resolve the plugin type by name
-            var pluginType = await _pluginRegistrationService.GetPluginTypeByNameAsync(pluginTypeName, cancellationToken);
+            // Resolve the plugin type by id, or by a name that matches exactly one type: within the named assembly
+            // when one is given, so the assembly narrows the lookup instead of only checking the first match.
+            // A name that still matches several types is refused (Validation.InvalidValue, GH #2018).
+            var byId = RecordIdText.TryParse(pluginTypeName, out _);
+            var pluginType = byId
+                ? await _pluginRegistrationService.GetPluginTypeByNameOrIdAsync(pluginTypeName, cancellationToken)
+                : await _pluginRegistrationService.GetPluginTypeByNameAsync(pluginTypeName, assemblyName, cancellationToken);
             if (pluginType is null)
             {
                 throw new PpdsException(
                     ErrorCodes.CustomApi.PluginTypeNotFound,
-                    $"Plugin type '{pluginTypeName}' not found.");
+                    assemblyName is null
+                        ? $"Plugin type '{pluginTypeName}' not found."
+                        : $"Plugin type '{pluginTypeName}' was not found in assembly '{assemblyName}'.");
             }
 
-            // Verify assembly name matches when specified (disambiguation)
-            if (assemblyName is not null &&
+            // A type given by id must still belong to the named assembly when one is given.
+            if (byId && assemblyName is not null &&
                 !string.Equals(pluginType.AssemblyName, assemblyName, StringComparison.OrdinalIgnoreCase))
             {
                 throw new PpdsException(
