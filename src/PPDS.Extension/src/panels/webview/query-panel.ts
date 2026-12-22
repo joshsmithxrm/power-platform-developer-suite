@@ -5,6 +5,7 @@
 import { escapeHtml, escapeAttr, sanitizeValue } from './shared/dom-utils.js';
 import type { QueryPanelWebviewToHost, QueryPanelHostToWebview } from './shared/message-types.js';
 import type { QueryResultResponse, QueryColumnInfo } from '../../types.js';
+import { columnKey, columnLabel } from './shared/query-columns.js';
 import { applyQueryModifiers } from './shared/query-modifiers.js';
 import { hasNextPage, rowCountText, type PagingState, type SentTopN } from './shared/result-status.js';
 import { assertNever } from './shared/assert-never.js';
@@ -178,8 +179,7 @@ function getCellDisplayValue(row: Record<string, unknown>, colIdx: number): stri
 /** Returns { text, url?, entityType?, entityId? } for rendering and context menu */
 function getCellRichValue(row: Record<string, unknown>, colIdx: number): CellRichValue {
     const col = columns[colIdx];
-    const key = col.alias || col.logicalName;
-    const rawVal = row ? row[key] : undefined;
+    const rawVal = row ? row[columnKey(col)] : undefined;
     if (rawVal === null || rawVal === undefined) return { text: '' };
 
     // Structured lookup value — clickable link to target record
@@ -783,8 +783,7 @@ const resultsFilter = new FilterBar<Record<string, unknown>>({
     input: filterInput,
     countEl: filterCount,
     getSearchableText: (row) => columns.map(col => {
-        const key = col.alias || col.logicalName;
-        const val = row[key];
+        const val = row[columnKey(col)];
         if (val === null || val === undefined) return '';
         if (typeof val === 'object' && val !== null && 'formatted' in val) {
             return String((val as Record<string, unknown>).formatted || (val as Record<string, unknown>).value || '');
@@ -1083,7 +1082,7 @@ function renderTable(rows: Record<string, unknown>[]): void {
 
     let html = '<table class="results-table"><thead><tr>';
     columns.forEach((col, idx) => {
-        const label = col.alias || col.displayName || col.logicalName;
+        const label = columnLabel(col);
         const indicator = sortColumn === idx ? (sortAsc ? ' \u25B2' : ' \u25BC') : '';
         html += '<th data-col="' + idx + '">' + escapeHtml(label) + '<span class="sort-indicator">' + indicator + '</span></th>';
     });
@@ -1114,7 +1113,7 @@ function renderTable(rows: Record<string, unknown>[]): void {
 
 function sortAndRender(): void {
     if (sortColumn < 0) return;
-    const key = columns[sortColumn].alias || columns[sortColumn].logicalName;
+    const key = columnKey(columns[sortColumn]);
     const sorted = [...allRows].sort((a, b) => {
         let va: unknown = a[key], vb: unknown = b[key];
         if (va && typeof va === 'object' && 'formatted' in (va as Record<string, unknown>)) va = (va as Record<string, unknown>).formatted || (va as Record<string, unknown>).value;
@@ -1140,7 +1139,7 @@ function copySelection(invertHeaders: boolean): void {
     if (withHeaders) {
         const headers: string[] = [];
         for (let c = rect.minCol; c <= rect.maxCol; c++) {
-            headers.push(columns[c].alias || columns[c].logicalName);
+            headers.push(columnKey(columns[c]));
         }
         text += headers.join('\t') + '\n';
     }
@@ -1274,7 +1273,7 @@ document.addEventListener('contextmenu', (e) => {
                 setTimeout(() => { updateCopyHint(); }, 2000);
             }
         } else if (action === 'all') {
-            const headers = columns.map(c => c.alias || c.logicalName);
+            const headers = columns.map(columnKey);
             let text = headers.join('\t') + '\n';
             displayedRows.forEach(row => {
                 const vals: string[] = [];

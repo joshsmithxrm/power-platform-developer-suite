@@ -84,11 +84,7 @@ public static class TruncateCommand
             DefaultValueFactory = _ => false
         };
 
-        var continueOnErrorOption = new Option<bool>("--continue-on-error")
-        {
-            Description = "Continue deleting on individual record failures (a record that fails is not retried in the same run)",
-            DefaultValueFactory = _ => true
-        };
+        var continueOnErrorOption = DataWriteOutcome.CreateContinueOnErrorOption();
 
         var command = new Command("truncate", "Delete ALL records from an entity (DANGEROUS - use with caution)")
         {
@@ -220,7 +216,7 @@ public static class TruncateCommand
             // Confirmation prompt (unless --force)
             if (!force)
             {
-                if (!Console.IsInputRedirected)
+                if (!DataCommandGroup.IsInputRedirected())
                 {
                     Console.ForegroundColor = ConsoleColor.Yellow;
                     Console.Error.WriteLine($"WARNING: This will permanently delete ALL {count:N0} records from '{entity}'.");
@@ -243,7 +239,7 @@ public static class TruncateCommand
                 {
                     WriteError(globalOptions, "CONFIRMATION_REQUIRED",
                         "Use --force to skip confirmation in non-interactive mode");
-                    return ExitCodes.InvalidArguments;
+                    return ExitCodes.ConfirmationRequired;
                 }
             }
 
@@ -332,20 +328,22 @@ public static class TruncateCommand
         }
     }
 
-    /// <summary>
-    /// 0 when the table was emptied with no failure; 2 when the counts are not certain; otherwise 1 (records failed or
-    /// were not attempted).
-    /// </summary>
     /// <summary>The most failed ids the JSON output lists; <c>failedIdsOmitted</c> counts the rest.</summary>
     internal const int MaxFailedIdsInOutput = 100;
 
-    internal static int ToExitCode(DataTruncateResult result) => result switch
+    /// <summary>
+    /// As for the other data commands (<see cref="DataWriteOutcome.ToExitCode"/>), and 2 when a read or a delete broke
+    /// off the run or a record was read twice.
+    /// </summary>
+    internal static int ToExitCode(DataTruncateResult result)
     {
-        { IsSuccess: true } => ExitCodes.Success,
-        { StopReason: DataTruncateStopReason.DeletedRecordReadAgain or DataTruncateStopReason.Cancelled
-            or DataTruncateStopReason.Interrupted } => ExitCodes.Failure,
-        _ => ExitCodes.PartialSuccess
-    };
+        var exitCode = DataWriteOutcome.ToExitCode(
+            result.IsSuccess, result.StopReason == DataTruncateStopReason.Cancelled, result.UnconfirmedCount);
+        return exitCode == ExitCodes.PartialSuccess &&
+            result.StopReason is DataTruncateStopReason.DeletedRecordReadAgain or DataTruncateStopReason.Interrupted
+                ? ExitCodes.Failure
+                : exitCode;
+    }
 
     internal static string? DescribeStop(DataTruncateResult result)
     {
@@ -376,8 +374,8 @@ public static class TruncateCommand
             $"Stopped: a read or a delete failed ({result.InterruptionCode}); the counts above are what was deleted " +
             "before it, and the records after it were not attempted and remain.",
         DataTruncateStopReason.StoppedOnError =>
-            "Stopped at the first pass with a failure (--continue-on-error false); the records after it were not " +
-            "attempted and remain.",
+            "Stopped at the first error; the records after it were not attempted and remain. Use --continue-on-error " +
+            "to go on with the other records.",
         DataTruncateStopReason.DeletedRecordReadAgain =>
             "Stopped: a record already attempted was read again, so the counts above are not certain. Records remain.",
         DataTruncateStopReason.PagingUnavailable =>

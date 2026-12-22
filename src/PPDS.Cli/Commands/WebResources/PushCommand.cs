@@ -30,14 +30,6 @@ public static class PushCommand
             Description = "Allow a push to the connected environment when the folder was pulled from a different one. Does not skip conflict detection: the connected environment's modification times are compared with those recorded at the pull, which usually differ, so add --overwrite-conflicts if you mean to overwrite there too."
         };
 
-        // Removed in 2.0 (#1716). Kept hidden so a script that still passes it gets a
-        // refusal that names the two options replacing it, instead of a generic parse error.
-        var removedForceOption = new Option<bool>("--force")
-        {
-            Description = "Removed: use --overwrite-conflicts or --allow-other-environment.",
-            Hidden = true
-        };
-
         var dryRunOption = new Option<bool>("--dry-run")
         {
             Description = "Preview what would be pushed without uploading. Still authenticates and, unless --overwrite-conflicts is given, queries the server for conflict detection. An unconfirmed earlier upload is still checked by reading its server draft even with --overwrite-conflicts, and can still block the preview."
@@ -56,7 +48,6 @@ public static class PushCommand
             EnvironmentConfirmation.Option,
             overwriteConflictsOption,
             allowOtherEnvironmentOption,
-            removedForceOption,
             dryRunOption,
             publishOption
         };
@@ -70,29 +61,17 @@ public static class PushCommand
             var environment = parseResult.GetValue(WebResourcesCommandGroup.EnvironmentOption);
             var overwriteConflicts = parseResult.GetValue(overwriteConflictsOption);
             var allowOtherEnvironment = parseResult.GetValue(allowOtherEnvironmentOption);
-            // A bool option has an implicit (default) result when it was not written, so only a
-            // non-implicit result means the user typed --force (in any spelling or value).
-            var forceGiven = parseResult.GetResult(removedForceOption) is { Implicit: false };
             var dryRun = parseResult.GetValue(dryRunOption);
             var publish = parseResult.GetValue(publishOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
             return await ExecuteAsync(
-                path, profile, environment, overwriteConflicts, allowOtherEnvironment, forceGiven,
+                path, profile, environment, overwriteConflicts, allowOtherEnvironment,
                 dryRun, publish, globalOptions, cancellationToken);
         });
 
         return command;
     }
-
-    /// <summary>
-    /// Message for the removed <c>--force</c> option (#1716).
-    /// </summary>
-    internal const string ForceRemovedMessage =
-        "'--force' was removed from 'webresources push' because it turned off two different checks. " +
-        "Use --overwrite-conflicts to push over changes made on the server since the last pull, " +
-        "and --allow-other-environment to push a folder pulled from another environment to the connected one; " +
-        "pass both only if you mean both.";
 
     /// <summary>
     /// Status line after a push to an environment other than the one the folder was pulled from (#2020).
@@ -110,7 +89,6 @@ public static class PushCommand
         string? environment,
         bool overwriteConflicts,
         bool allowOtherEnvironment,
-        bool forceGiven,
         bool dryRun,
         bool publish,
         GlobalOptionValues globalOptions,
@@ -132,11 +110,6 @@ public static class PushCommand
         // hasn't been pulled yet.
         try
         {
-            if (forceGiven)
-            {
-                throw new PpdsException(ErrorCodes.Validation.InvalidArguments, ForceRemovedMessage);
-            }
-
             ValidatePushTarget(path);
         }
         catch (PpdsException ex)

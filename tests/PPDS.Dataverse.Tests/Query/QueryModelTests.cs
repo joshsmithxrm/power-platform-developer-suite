@@ -154,6 +154,16 @@ public class QueryColumnTests
         Assert.Equal("account_name", column.EffectiveName);
     }
 
+    [Theory]
+    [InlineData(null, "contact.name")]
+    [InlineData("who", "who")]
+    public void EffectiveName_OfAJoinedTablesColumn_IsNotTheMainTables(string? alias, string expected)
+    {
+        var column = new QueryColumn { LogicalName = "name", LinkedEntityAlias = "contact", Alias = alias };
+
+        Assert.Equal(expected, column.EffectiveName);
+    }
+
     [Fact]
     public void QualifiedName_ReturnsLogicalName_WhenLinkedEntityAliasIsNull()
     {

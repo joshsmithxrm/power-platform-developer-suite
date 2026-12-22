@@ -263,6 +263,7 @@ namespace PPDS.Migration.Progress
                 IsUnconfirmed = error.IsUnconfirmed,
                 ErrorCode = error.ErrorCode,
                 Message = error.Message,
+                RefusedBatch = error.RefusedBatch,
                 Pattern = ErrorReportWriter.ClassifyError(error),
                 Timestamp = error.Timestamp
             };
@@ -622,6 +623,9 @@ namespace PPDS.Migration.Progress
 
             [JsonPropertyName("diagnostics")]
             public System.Collections.Generic.IReadOnlyList<Dataverse.BulkOperations.BatchFailureDiagnostic>? Diagnostics { get; set; }
+
+            [JsonPropertyName("refusedBatch")]
+            public Dataverse.BulkOperations.RefusedBatch? RefusedBatch { get; set; }
         }
 
         /// <summary>
