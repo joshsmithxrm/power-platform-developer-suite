@@ -338,6 +338,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bounded/configurable live propagation polling and verified fixture-owned cleanup retain useful failure evidence; background update-check regressions use controlled time and explicit completion instead of sleeps (#1314, #1361). These are validation improvements, not new runtime timeout settings.
 - Relevant Python workflow regressions feed the required, always-reporting `test-status` gate (#1357). Managed-form fixtures, live roundtrips and cleanup provenance complement retained managed-view coverage (#1240).
 
+## [1.4.3] - 2026-12-22
+
+### Fixed
+
+- **A deployment settings sync could empty the settings file.** The VS Code panels send the solution's id, which was compared with the unique name, so nothing matched and every entry was removed. An id now works wherever connection references, environment variables or flows are filtered by solution (#2295).
+- **A sync is refused, and the file is left as it was, when none of its entries are in the chosen solution.** Before, `ppds deployment-settings sync` and the VS Code panels removed every entry. To start again from another solution, delete the file first (#2295).
+- **A sync keeps an entry you typed for a secret variable** when the variable is in the solution. It still never adds one (#2295).
+- **A sync matches names in any letter case**, so a value typed under `CR_URL` is kept for `cr_Url`. A file that lists a name twice is refused with a message that names it (#2295).
+- Daemon: `solutions/list` accepts `includeInternal` (default false), which the VS Code Solutions panel sends. It refused the whole request before (#2284).
+
+### Known issues
+
+- SQL statements can still read or change the wrong rows, as in every 1.x version. Do not run SQL INSERT, UPDATE, DELETE or MERGE with this version (#1678).
+
 ## [1.4.2] - 2026-10-30
 
 ### Security
@@ -501,6 +515,7 @@ First stable release. Consolidates features developed across the `1.0.0-beta.1` 
 
 [Unreleased]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Cli-v1.5.0...HEAD
 [1.5.0]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Cli-v1.4.2...Cli-v1.5.0
+[1.4.3]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Cli-v1.4.2...Cli-v1.4.3
 [1.4.2]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Cli-v1.4.1...Cli-v1.4.2
 [1.4.1]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Cli-v1.4.0...Cli-v1.4.1
 [1.4.0]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Cli-v1.3.0...Cli-v1.4.0
