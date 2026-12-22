@@ -73,7 +73,7 @@ A 14-stop path from the simplest library to the full request flow. Each stop nam
 
 **7. Metadata Services & Generated Entities — `PPDS.Dataverse/Metadata/` + `Generated/`.** `IMetadataQueryService` returns typed metadata DTOs; `DataverseMetadataQueryService` implements it, with `CachedMetadataProvider` on top. The `Generated/` early-bound classes give compile-time column access. The migration engine and query completion rely on these for table and column names.
 
-**8. SQL — `PPDS.Cli/Services/Query/`.** `SqlQueryService` is the one route for SQL in the CLI, the daemon and the MCP server. `NativeSqlStatement` parses the text with ScriptDom, admits exactly one read-only `SELECT`, and writes the row limit into it. [specs/query.md](../specs/query.md) says what is refused and why.
+**8. SQL — `PPDS.Cli/Services/Query/`.** `SqlQueryService` is the one route for SQL in the CLI, the daemon and the MCP server. `NativeSqlStatement` parses the text with ScriptDom, admits exactly one read-only `SELECT`, and writes the row limit into it. Everything else is refused before anything is sent.
 
 **9. Query execution — `PPDS.Dataverse/Query/`.** `TdsQueryExecutor` sends SQL to the Dataverse TDS endpoint. `QueryExecutor` runs FetchXML, does the page-walking and converts values. Both return a `QueryResult`.
 

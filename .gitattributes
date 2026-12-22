@@ -5,7 +5,6 @@
 tests/PPDS.DocsGen.Extension.Tests/fixtures/ext-reflect/expected/*.md text eol=lf
 # The embedded audit record of the faithful query harness is the audit document byte for byte.
 tests/PPDS.Cli.Tests/Services/Query/AuditRecords/*.txt text eol=lf
-# The differential harness compares its committed snapshot byte for byte (#1798).
 
 # Linux-targeted files - MUST be LF (executed in containers)
 *.sh text eol=lf
