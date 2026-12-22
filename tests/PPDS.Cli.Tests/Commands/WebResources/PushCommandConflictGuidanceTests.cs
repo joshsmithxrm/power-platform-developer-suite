@@ -18,7 +18,7 @@ namespace PPDS.Cli.Tests.Commands.WebResources;
 /// The recovery wording of a blocked <c>webresources push</c>. A conflict whose server state is unknown (the
 /// resource was not found, or an unconfirmed earlier upload whose draft is absent or has no modified time) is not
 /// resolved by --overwrite-conflicts, so the guidance must not recommend it, nor another pull into the same folder,
-/// nor claim the resource changed. A genuine change keeps the original guidance. Runs through the command's execute
+/// nor claim the resource changed. For a genuine change it names the way that keeps both changes, and overwriting. Runs through the command's execute
 /// path with the real sync service over an in-memory fake and a stand-in connection, so no sign-in can start.
 /// </summary>
 [Collection(nameof(ConsoleCaptureCollection))]
@@ -50,12 +50,12 @@ public sealed class PushCommandConflictGuidanceTests : IDisposable
         try { Directory.Delete(_folder, recursive: true); } catch { /* best effort */ }
     }
 
-    // ─── Genuine change: the original guidance stays ────────────────────────────
+    // ─── Genuine change: merge in a second folder, or overwrite ────────────────────────────
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task GenuineChange_RecommendsPullOrOverwrite_AndOverwriteThenPushes(bool json)
+    public async Task GenuineChange_RecommendsASecondFolderOrOverwrite_AndOverwriteThenPushes(bool json)
     {
         await PullAsync();
         await EditLocalAsync(ResA, "a-local");
@@ -66,7 +66,8 @@ public sealed class PushCommandConflictGuidanceTests : IDisposable
         blocked.Exit.Should().Be(ExitCodes.PreconditionFailed, blocked.Text);
         blocked.Text.Should().Contain($"1 resource(s) {ChangedClaim} since last pull")
             .And.Contain(OverwriteRecommendation)
-            .And.Contain($"ppds webresources pull {_folder}")
+            .And.Contain("pull into a second, new folder")
+            .And.NotContain($"ppds webresources pull {_folder}")
             .And.NotContain(UnknownClaim)
             .And.NotContain("--allow-other-environment");
         _fake.UpdateContentCallCount.Should().Be(0);
@@ -76,6 +77,27 @@ public sealed class PushCommandConflictGuidanceTests : IDisposable
 
         overwritten.Exit.Should().Be(ExitCodes.Success, overwritten.Text);
         _fake.GetContent(ResA).Should().Be("a-local");
+    }
+
+    // #2473: the message used to advise a pull into the same folder, which keeps the edited file and changes nothing.
+    [Fact]
+    public async Task GenuineChange_MergedInASecondFolder_IsPushed_WhileAPullIntoTheSameFolderStaysRefused()
+    {
+        await PullAsync();
+        await EditLocalAsync(ResA, "a-local");
+        _fake.EditOnServer(ResA, "a-server", DateTime.UtcNow.AddHours(1));
+        var second = Path.Combine(_folder, "second");
+
+        (await PullIntoAsync(_folder)).Skipped.Should().ContainSingle(s => s.Name == ResA);
+        (await RunAsync(PulledFrom, overwriteConflicts: false)).Exit.Should().Be(ExitCodes.PreconditionFailed);
+
+        await PullIntoAsync(second);
+        var file = Path.Combine(second, ResA.Replace('/', Path.DirectorySeparatorChar));
+        await File.WriteAllTextAsync(file, await File.ReadAllTextAsync(file) + " and a-local");
+        var merged = await RunAsync(PulledFrom, overwriteConflicts: false, folder: second);
+
+        merged.Exit.Should().Be(ExitCodes.Success, merged.Text);
+        _fake.GetContent(ResA).Should().Be("a-server and a-local");
     }
 
     [Theory]
@@ -235,10 +257,11 @@ public sealed class PushCommandConflictGuidanceTests : IDisposable
     {
         _fake.AddText(ResA, "v1");
         _fake.AddText(ResB, "v1");
-        var pull = await _sync.PullAsync(
-            new PullOptions(_folder, PulledFrom, null, null, null, null, StripPrefix: false, Force: false), null);
-        pull.Pulled.Should().HaveCount(2);
+        (await PullIntoAsync(_folder)).Pulled.Should().HaveCount(2);
     }
+
+    private Task<PullResult> PullIntoAsync(string folder) => _sync.PullAsync(
+        new PullOptions(folder, PulledFrom, null, null, null, null, StripPrefix: false, Force: false), null);
 
     private Task EditLocalAsync(string name, string content) => File.WriteAllTextAsync(LocalPath(name), content);
 
@@ -279,7 +302,7 @@ public sealed class PushCommandConflictGuidanceTests : IDisposable
     }
 
     private async Task<Run> RunAsync(
-        string connectedTo, bool overwriteConflicts, bool allowOtherEnvironment = false, bool dryRun = false, bool json = false)
+        string connectedTo, bool overwriteConflicts, bool allowOtherEnvironment = false, bool dryRun = false, bool json = false, string? folder = null)
     {
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
@@ -290,7 +313,7 @@ public sealed class PushCommandConflictGuidanceTests : IDisposable
         try
         {
             var exit = await PushCommand.ExecuteAsync(
-                _folder, profile: null, environment: null,
+                folder ?? _folder, profile: null, environment: null,
                 overwriteConflicts, allowOtherEnvironment, dryRun, publish: false,
                 new GlobalOptionValues { OutputFormat = json ? OutputFormat.Json : OutputFormat.Text },
                 CancellationToken.None,
