@@ -83,7 +83,7 @@ namespace PPDS.Migration.Import
         /// of an elastic table is identified by its partition too, which an archive does not hold. An import checks its
         /// target itself. Call this earlier to refuse before other work, such as an export.
         /// </summary>
-        /// <param name="schema">The tables. One with import mode Skip is not read or written, so it is not checked.</param>
+        /// <param name="schema">The tables. One with import mode Skip is not written, so it is not checked.</param>
         /// <param name="pool">The environment to ask.</param>
         /// <param name="environment">What to call that environment in the message, such as "target" or "source".</param>
         /// <param name="cancellationToken">Cancels the request.</param>
