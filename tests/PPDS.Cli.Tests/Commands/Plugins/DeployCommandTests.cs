@@ -2033,6 +2033,12 @@ public class DeployCommandTests : IDisposable
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync([]);
 
+            mock.Setup(service => service.GetSdkMessageIdAsync("Create", It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Guid.NewGuid());
+            mock.Setup(service => service.GetSdkMessageFilterIdAsync(
+                    It.IsAny<Guid>(), "account", It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Guid.NewGuid());
+
             var result = await DeployCommand.DeployAssemblyAsync(
                 mock.Object,
                 config,
@@ -2043,7 +2049,7 @@ public class DeployCommandTests : IDisposable
                 new GlobalOptionValues { OutputFormat = OutputFormat.Json },
                 CancellationToken.None);
 
-            Assert.True(result.Success);
+            Assert.True(result.Success, result.Error);
             Assert.Null(result.Error);
             AssertNoPackageWrites(mock);
         }
