@@ -101,6 +101,8 @@ Console.WriteLine($"Success: {result.SuccessCount}, Failed: {result.FailureCount
 
 Dataverse writes nothing of a batch when it refuses one of its records. With `ContinueOnError` (the default), the records of a refused batch on a standard table are sent again as single writes, so only the refused ones fail. A batch without an answer is never sent again: its records are marked `IsUnconfirmed`.
 
+With `ContinueOnError = false`, no further batch is sent after one that failed or got no answer. Batches already sent finish, and the records that were not sent are counted in `NotAttemptedCount`.
+
 ### DOP-Based Parallelism
 
 The pool uses the server's `RecommendedDegreesOfParallelism` (from the `x-ms-dop-hint` header) to determine optimal parallelism. This provides:
