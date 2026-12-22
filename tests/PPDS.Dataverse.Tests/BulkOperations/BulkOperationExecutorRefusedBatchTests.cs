@@ -94,6 +94,66 @@ public class BulkOperationExecutorRefusedBatchTests
         fake.Pool.Verify(pool => pool.InvalidateSeed(It.IsAny<string>()), Times.Never);
     }
 
+    public static TheoryData<Operation, string?, bool> TablesThatCanKeepAPartOfABatch()
+    {
+        var data = new TheoryData<Operation, string?, bool>();
+        foreach (var operation in Enum.GetValues<Operation>())
+        {
+            data.Add(operation, "Elastic", false);
+            data.Add(operation, "Virtual", false);
+            data.Add(operation, null, false); // the kind of table cannot be read
+            data.Add(operation, "Standard", true); // the caller says that it is elastic
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(TablesThatCanKeepAPartOfABatch))]
+    public async Task SignInFaultAfterAPartWasWritten_IsUnconfirmedAndNotSentAgain(Operation operation, string? tableType, bool elasticTable)
+    {
+        // Of the first batch r0 is written, then the server refuses the request with a sign-in code.
+        var fake = Fake(false);
+        fake.TableType = tableType;
+        fake.BeforeAnswer = (_, attempt) =>
+        {
+            if (attempt > 1) return Task.CompletedTask;
+            fake.WrittenNames.Enqueue("r0");
+            throw Fault("The ticket has expired", unchecked((int)0x8004A101));
+        };
+
+        var result = await RunAsync(fake, operation, options: new BulkOperationOptions { BatchSize = 3, ElasticTable = elasticTable });
+
+        fake.WrittenNames.Should().BeEquivalentTo(["r0", "r3", "r4", "r5", "r6"], "r0 is written once");
+        (result.SuccessCount, result.FailureCount).Should().Be((4, 3));
+        result.Errors.Select(e => (e.Index, e.IsUnconfirmed)).Should().Equal((0, true), (1, true), (2, true));
+        result.Errors.Should().OnlyContain(e => e.Message.Contains("The ticket has expired"));
+    }
+
+    [Theory]
+    [InlineData("Elastic")]
+    [InlineData("Virtual")]
+    [InlineData(null)]
+    public async Task RequestTurnedAwayBeforeItRan_IsRetriedOnEveryTable(string? tableType)
+    {
+        foreach (var failure in new Exception[]
+                 {
+                     new MessageSecurityException("The HTTP request is unauthorized"),
+                     new HttpRequestException("Failed", null, HttpStatusCode.Unauthorized),
+                     new HttpRequestException("Failed", null, HttpStatusCode.Forbidden)
+                 })
+        {
+            var fake = Fake(false);
+            fake.TableType = tableType;
+            fake.BeforeAnswer = (_, attempt) => attempt == 1 ? throw failure : Task.CompletedTask;
+
+            var result = await RunAsync(fake, Operation.Create);
+
+            result.SuccessCount.Should().Be(7);
+            fake.WrittenNames.Should().OnlyHaveUniqueItems();
+        }
+    }
+
     public static TheoryData<Exception, bool> SignInFailures() => new()
     {
         { new MessageSecurityException("The HTTP request is unauthorized"), true },
@@ -122,14 +182,14 @@ public class BulkOperationExecutorRefusedBatchTests
     [MemberData(nameof(SignInFailures))]
     public async Task SignInThatKeepsFailing_StopsTheRun(Exception failure, bool signInAgain)
     {
-        // The first batch is written; from then on the sign-in fails.
+        // The first batch is written; from then on the sign-in fails for writes.
         var fake = Fake(false);
-        fake.BeforeAnswer = (_, attempt) => attempt > 1 ? throw failure : Task.CompletedTask;
+        fake.BeforeAnswer = (request, attempt) => attempt > 1 && request is CreateMultipleRequest ? throw failure : Task.CompletedTask;
 
         var thrown = await FluentActions.Awaiting(() => RunAsync(fake, Operation.Create)).Should().ThrowAsync<DataverseConnectionException>();
 
         thrown.Which.InnerException.Should().BeOfType<DataverseAuthenticationException>().Which.RequiresReauthentication.Should().Be(signInAgain);
-        fake.Requests.Should().HaveCount(4, "the second batch is tried three times and the third is not sent");
+        fake.Requests.OfType<CreateMultipleRequest>().Should().HaveCount(4, "the second batch is tried three times and the third is not sent");
         fake.WrittenNames.Should().BeEquivalentTo(["r0", "r1", "r2"]);
     }
 
