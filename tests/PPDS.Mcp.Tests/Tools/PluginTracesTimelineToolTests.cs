@@ -1,4 +1,5 @@
 using FluentAssertions;
+using ModelContextProtocol;
 using Moq;
 using PPDS.Auth.Credentials;
 using PPDS.Auth.Profiles;
@@ -32,7 +33,7 @@ public sealed class PluginTracesTimelineToolTests
     #region Parameter Validation Tests
 
     [Fact]
-    public async Task ExecuteAsync_NullCorrelationId_ThrowsArgumentException()
+    public async Task ExecuteAsync_NullCorrelationId_IsRefusedWithAReason()
     {
         // Arrange
         var context = CreateContext();
@@ -42,12 +43,12 @@ public sealed class PluginTracesTimelineToolTests
         Func<Task> act = () => tool.ExecuteAsync(null!);
 
         // Assert
-        await act.Should().ThrowAsync<ArgumentException>()
+        await act.Should().ThrowAsync<McpException>()
             .WithMessage("*Invalid*correlationId*");
     }
 
     [Fact]
-    public async Task ExecuteAsync_EmptyCorrelationId_ThrowsArgumentException()
+    public async Task ExecuteAsync_EmptyCorrelationId_IsRefusedWithAReason()
     {
         // Arrange
         var context = CreateContext();
@@ -57,12 +58,12 @@ public sealed class PluginTracesTimelineToolTests
         Func<Task> act = () => tool.ExecuteAsync("");
 
         // Assert
-        await act.Should().ThrowAsync<ArgumentException>()
-            .WithParameterName("correlationId");
+        await act.Should().ThrowAsync<McpException>()
+            .WithMessage("*correlationId*36 characters*");
     }
 
     [Fact]
-    public async Task ExecuteAsync_WhitespaceCorrelationId_ThrowsArgumentException()
+    public async Task ExecuteAsync_WhitespaceCorrelationId_IsRefusedWithAReason()
     {
         // Arrange
         var context = CreateContext();
@@ -72,12 +73,12 @@ public sealed class PluginTracesTimelineToolTests
         Func<Task> act = () => tool.ExecuteAsync("   ");
 
         // Assert
-        await act.Should().ThrowAsync<ArgumentException>()
-            .WithParameterName("correlationId");
+        await act.Should().ThrowAsync<McpException>()
+            .WithMessage("*correlationId*36 characters*");
     }
 
     [Fact]
-    public async Task ExecuteAsync_InvalidGuidCorrelationId_ThrowsArgumentException()
+    public async Task ExecuteAsync_InvalidGuidCorrelationId_IsRefusedWithAReason()
     {
         // Arrange
         var context = CreateContext();
@@ -87,9 +88,8 @@ public sealed class PluginTracesTimelineToolTests
         Func<Task> act = () => tool.ExecuteAsync("not-a-guid");
 
         // Assert
-        await act.Should().ThrowAsync<ArgumentException>()
-            .WithParameterName("correlationId")
-            .WithMessage("*Invalid correlation ID format*");
+        await act.Should().ThrowAsync<McpException>()
+            .WithMessage("*correlationId*36 characters*");
     }
 
     #endregion

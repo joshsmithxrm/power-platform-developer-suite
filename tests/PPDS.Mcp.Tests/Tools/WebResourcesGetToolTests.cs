@@ -1,4 +1,5 @@
 using FluentAssertions;
+using ModelContextProtocol;
 using Moq;
 using PPDS.Auth.Credentials;
 using PPDS.Auth.Profiles;
@@ -32,7 +33,7 @@ public sealed class WebResourcesGetToolTests
     #region Parameter Validation Tests
 
     [Fact]
-    public async Task ExecuteAsync_NullId_ThrowsArgumentException()
+    public async Task ExecuteAsync_NullId_IsRefusedWithAReason()
     {
         // Arrange
         var context = new McpToolContext(
@@ -45,11 +46,11 @@ public sealed class WebResourcesGetToolTests
         Func<Task> act = () => tool.ExecuteAsync(null!);
 
         // Assert
-        await act.Should().ThrowAsync<ArgumentException>();
+        await act.Should().ThrowAsync<McpException>();
     }
 
     [Fact]
-    public async Task ExecuteAsync_InvalidGuidId_ThrowsArgumentException()
+    public async Task ExecuteAsync_InvalidGuidId_IsRefusedWithAReason()
     {
         // Arrange
         var context = new McpToolContext(
@@ -62,8 +63,8 @@ public sealed class WebResourcesGetToolTests
         Func<Task> act = () => tool.ExecuteAsync("not-a-guid");
 
         // Assert
-        await act.Should().ThrowAsync<ArgumentException>()
-            .WithMessage("*Invalid web resource ID*");
+        await act.Should().ThrowAsync<McpException>()
+            .WithMessage("*Validation.InvalidValue*36 characters*");
     }
 
     #endregion

@@ -49,9 +49,13 @@ Import facts worth knowing (all real flags, see reference):
   reports each one. `--resolve-lookups` has no effect.
 - `--skip-missing-columns`, `--strip-owner-fields`, `--impersonate-owners`
   (needs `--user-mapping`).
-- `--continue-on-error` + `--error-report <path>` stream per-record failures
-  to `.errors.jsonl` — exit code 1 means partial success; report "X of Y". Give
+- The commands that write stop at the first error; `--continue-on-error` goes
+  on with the other records. Without it, one refused record fails its whole
+  batch, so the failed count can be higher than the number of bad records.
+- `--error-report <path>` streams per-record failures to `.errors.jsonl`. Give
   each run a new path: existing reports are never overwritten.
+- Exit code 1 means records failed; report "X of Y". Exit code 12 means a write
+  got no answer: check the target before retrying.
 - Export format: `--format Cmt` (default, CMT-compatible) or `Json`.
 - Throughput: multiple app-user profiles multiply API quota. `import` and
   `export` take `-p app1,app2,app3`; `copy` takes `--target-profile app1,app2`

@@ -440,7 +440,7 @@ async function runCreateProfileWizard(
         },
         async () => {
             return daemonClient.profilesCreate({
-                name: profileName || undefined,
+                name: profileName.trim() || undefined,
                 authMethod: selectedMethod.authMethodId,
                 ...params,
             });

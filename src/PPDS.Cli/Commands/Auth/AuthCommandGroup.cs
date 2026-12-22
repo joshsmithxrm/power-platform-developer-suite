@@ -1097,20 +1097,7 @@ public static class AuthCommandGroup
             Description = "The name you want to give to this authentication profile (maximum 30 characters)",
             Required = true
         };
-        nameOption.Validators.Add(result =>
-        {
-            var name = result.GetValue(nameOption);
-            if (string.IsNullOrEmpty(name)) return;
-
-            if (name.Length > 30)
-            {
-                result.AddError("Profile name cannot exceed 30 characters");
-            }
-            else if (!ProfileNamePattern.IsMatch(name))
-            {
-                result.AddError("Profile name must start with a letter or number and contain only letters, numbers, spaces, hyphens, or underscores");
-            }
-        });
+        AddProfileNameValidator(nameOption!);
 
         var command = new Command("name", "Name or rename an existing authentication profile")
         {
@@ -1468,9 +1455,13 @@ public static class AuthCommandGroup
         nameOption.Validators.Add(result =>
         {
             var name = result.GetValue(nameOption);
-            if (string.IsNullOrEmpty(name)) return;
+            if (name is null) return;
 
-            if (name.Length > 30)
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                result.AddError("Profile name cannot be blank");
+            }
+            else if (name.Length > 30)
             {
                 result.AddError("Profile name cannot exceed 30 characters");
             }

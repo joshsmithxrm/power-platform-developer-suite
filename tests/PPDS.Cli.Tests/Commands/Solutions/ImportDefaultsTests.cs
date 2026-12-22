@@ -108,6 +108,7 @@ public sealed class ImportDefaultsTests : IDisposable
             .ReturnsAsync(JobId);
         return Task.FromResult(new ServiceCollection()
             .AddSingleton(solutions.Object)
+            .AddEnvironmentConfirmation()
             .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "test" }, EnvironmentUrl = "https://example.invalid" })
             .BuildServiceProvider());
     }).Parse([_file, .. options]).InvokeAsync();

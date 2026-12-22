@@ -6,8 +6,8 @@ description: Inspect drafts, preserve view projections, and publish scoped metad
 # Edit views forms and app selections
 
 Power Platform Developer Suite (PPDS) edits views and forms through the CLI.
-This guide describes the published **CLI 1.4.2 maintenance release**.
-See the [release notes](../reference/releases/maintenance-2026-10.md).
+This guide describes **CLI 1.4.2** and **CLI 1.4.3**, the current release.
+Version 1.4.3 does not change these commands. See the [1.4.2 release notes](../reference/releases/maintenance-2026-10.md).
 
 ## Select and inspect the target
 

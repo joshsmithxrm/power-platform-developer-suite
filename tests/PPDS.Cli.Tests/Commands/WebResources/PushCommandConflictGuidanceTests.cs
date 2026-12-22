@@ -291,7 +291,7 @@ public sealed class PushCommandConflictGuidanceTests : IDisposable
         {
             var exit = await PushCommand.ExecuteAsync(
                 _folder, profile: null, environment: null,
-                overwriteConflicts, allowOtherEnvironment, forceGiven: false, dryRun, publish: false,
+                overwriteConflicts, allowOtherEnvironment, dryRun, publish: false,
                 new GlobalOptionValues { OutputFormat = json ? OutputFormat.Json : OutputFormat.Text },
                 CancellationToken.None,
                 connect: _ =>
