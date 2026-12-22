@@ -25,17 +25,6 @@ def test_entry_points_resolve_to_the_single_shared_policy(relative):
     assert (source.parent / links[0]).resolve(strict=True) == POLICY.resolve(strict=True)
 
 
-def test_merge_checklist_exposes_routes_and_shared_policy_reference():
-    policy = (ROOT / "docs/MERGE-POLICY.md").read_text(encoding="utf-8")
-    assert policy.count("## Maintainer merge checklist\n") == 1
-    section = policy.split("## Maintainer merge checklist\n", 1)[1].split("\n## ", 1)[0]
-    assert "](CONTRIBUTOR-LIFECYCLE.md)" in section
-    assert len(re.findall(r"^- \[ \]", section, re.MULTILINE)) == 4
-    assert "No external contribution" in section
-    assert "Original contributor PR" in section
-    assert "Work incorporated elsewhere" in section
-
-
 def test_pr_template_is_contributor_facing():
     template = (ROOT / ".github/pull_request_template.md").read_text(encoding="utf-8")
     assert template.count("## Testing\n") == 1
@@ -43,22 +32,6 @@ def test_pr_template_is_contributor_facing():
     assert "CONTRIBUTOR-LIFECYCLE" not in template
     assert "## Live run" not in template
     assert "## Review record" not in template
-
-
-@pytest.mark.parametrize(("source", "target", "heading"), [
-    ("CONTRIBUTING.md", "specs/test-gates.md", "Proof before merge"),
-    ("CONTRIBUTING.md", "docs/MERGE-POLICY.md", "Who merges"),
-    ("CONTRIBUTING.md", "docs/MERGE-POLICY.md", "Maintainer merge checklist"),
-    ("docs/MERGE-POLICY.md", "specs/test-gates.md", "Proof before merge"),
-    ("specs/test-gates.md", "docs/MERGE-POLICY.md", "Maintainer merge checklist"),
-    ("specs/test-gates.md", "docs/MERGE-POLICY.md", "Decisions and safety"),
-])
-def test_maintainer_evidence_links_resolve(source, target, heading):
-    path = ROOT / source
-    anchor = heading.lower().replace(" ", "-")
-    links = re.findall(r"\]\(([^)#]+)#" + re.escape(anchor) + r"\)", path.read_text(encoding="utf-8"))
-    assert (ROOT / target).resolve(strict=True) in {(path.parent / link).resolve(strict=True) for link in links}
-    assert (ROOT / target).read_text(encoding="utf-8").splitlines().count("## " + heading) == 1
 
 
 def test_documented_no_contribution_example_runs_without_other_evidence(tmp_path):

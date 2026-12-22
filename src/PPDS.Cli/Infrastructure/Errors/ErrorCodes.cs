@@ -190,6 +190,13 @@ public static class ErrorCodes
         /// </summary>
         public const string RecordIdFileInvalid = "Validation.RecordIdFileInvalid";
 
+        /// <summary>
+        /// A value in a data archive (<c>data import</c>) is not in the fixed format of its column's type, such as
+        /// <c>1,5</c> for a decimal column. The message names the table, the column and the record's position; the
+        /// archive is refused before any record from it is written (#1943).
+        /// </summary>
+        public const string ArchiveValueInvalid = PPDS.Migration.Formats.ArchiveValueFormatException.Code;
+
         /// <summary>URL scheme is not permitted (only http/https may be opened externally).</summary>
         public const string InvalidUrlScheme = "Validation.InvalidUrlScheme";
 
@@ -210,6 +217,14 @@ public static class ErrorCodes
         /// The message names the file and says what to do; the file is left unchanged, never deleted (#2001).
         /// </summary>
         public const string ProfilesFileInvalid = PPDS.Auth.Profiles.ProfilesFileException.Code;
+
+        /// <summary>
+        /// A migration schema file, or the schema inside a data archive, holds a per-table or per-field setting
+        /// (<c>importMode</c>, <c>disableplugins</c>, <c>etc</c>, <c>dateMode</c>) that PPDS cannot read exactly: a value
+        /// that is not accepted, or a name that differs from the known one only by case. The message names the table,
+        /// the attribute as written and the accepted values; nothing is exported or imported (#2081).
+        /// </summary>
+        public const string SchemaAttributeInvalid = PPDS.Migration.Formats.SchemaAttributeException.Code;
     }
 
     /// <summary>
@@ -249,6 +264,18 @@ public static class ErrorCodes
 
         /// <summary>A conflicting operation is already in progress.</summary>
         public const string InProgress = "Operation.InProgress";
+    }
+
+    /// <summary>
+    /// Data migration errors (<c>ppds data</c> export, import and copy).
+    /// </summary>
+    public static class Data
+    {
+        /// <summary>
+        /// A data export failed: a table, relationship or file could not be read, or the output could not be
+        /// written. No output file was written, and a file already at the output path was left unchanged.
+        /// </summary>
+        public const string ExportFailed = "Data.ExportFailed";
     }
 
     /// <summary>
