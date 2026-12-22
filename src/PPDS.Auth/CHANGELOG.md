@@ -29,6 +29,7 @@ Will be the first published 1.2.x version. 1.2.0 was tagged but never published 
 
 ### Fixed
 
+- A certificate file is no longer copied to the Windows key and certificate stores. Its private key stays in memory while it is used. Earlier versions left copies: [Remove what earlier versions left](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/guides/authentication.md#remove-what-earlier-versions-left) says how to find and delete them, and what to keep. `CertificateFileCredentialProvider` gives the Dataverse client a certificate of its own, so the client can renew its token after the provider is disposed.
 - `PowerPlatformTokenProvider` accepts managed identity, GitHub and Azure DevOps federation, and user name with password (#2363). It refused them, so SQL queries and API requests did not work with such profiles.
 - When Microsoft refuses a client secret, a certificate or a federated sign-in, the error says why. It ended at `authentication failed:` (#2392).
 - A profile with Azure DevOps federation names `AZURESUBSCRIPTION_SERVICE_CONNECTION_ID` when it is missing. The error was about an OIDC token.

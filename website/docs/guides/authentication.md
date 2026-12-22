@@ -97,7 +97,7 @@ full Dataverse URL.
 
 ### Service principal (certificate file)
 
-Stronger than a client secret — the private key never leaves the filesystem.
+Stronger than a client secret: the private key is never sent anywhere.
 
 ```bash
 ppds auth create \
@@ -109,6 +109,63 @@ ppds auth create \
 ```
 
 `--certificatePassword` is optional if the PFX is not password-protected.
+
+PPDS reads the certificate into memory each time it signs in, and copies it to no key store or certificate store.
+
+#### Remove what earlier versions left
+
+Before CLI 2.0.0, MCP server 1.3.0 and PPDS.Auth 1.2.1, each use of a certificate file could leave a copy of its private
+key on the computer, without the file's password. Connecting also added the certificate to your personal certificate
+store. If you used a certificate file with an earlier version, update PPDS, close it, and remove the copies.
+
+**Windows.** First remove the certificate from your personal store. Skip this step if you installed it there yourself,
+for example for a [certificate store](#service-principal-certificate-store) profile.
+
+```powershell
+Remove-Item Cert:\CurrentUser\My\<thumbprint> -DeleteKey
+```
+
+Then list the key files that belong to your certificate and that no installed certificate uses. This asks for the
+file's password and deletes nothing:
+
+```powershell
+$pfx = Get-PfxCertificate -FilePath "C:\path\to\cert.pfx"
+$rsa = [Security.Cryptography.X509Certificates.RSACertificateExtensions]
+$modulus = [Convert]::ToBase64String($rsa::GetRSAPublicKey($pfx).ExportParameters($false).Modulus)
+
+# Keys that an installed certificate uses are not leftovers.
+$inUse = Get-ChildItem Cert:\ -Recurse | Where-Object HasPrivateKey | ForEach-Object {
+    try { Split-Path $rsa::GetRSAPrivateKey($_).Key.UniqueName -Leaf } catch { }
+}
+
+$leftovers = Get-ChildItem "$env:ProgramData\Microsoft\Crypto\RSA\MachineKeys" -File -Force | Where-Object Name -NotIn $inUse | Where-Object {
+    try {
+        $csp = New-Object Security.Cryptography.CspParameters 24, "Microsoft Enhanced RSA and AES Cryptographic Provider", $_.Name
+        $csp.Flags = "UseMachineKeyStore", "UseExistingKey", "NoPrompt"
+        $key = New-Object Security.Cryptography.RSACryptoServiceProvider $csp
+        [Convert]::ToBase64String($key.ExportParameters($false).Modulus) -eq $modulus
+    } catch { $false }
+}
+$leftovers
+```
+
+Check the list, then delete those files:
+
+```powershell
+$leftovers | Remove-Item -Force
+```
+
+Never empty the `MachineKeys` folder or delete files from it by date or size. Windows and other programs, such as web
+servers, keep their own keys there. A file the commands do not list is not a copy of this certificate's key, or your
+account cannot read it.
+
+**Linux.** Delete `~/.dotnet/corefx/cryptography/x509stores/my/<thumbprint>.pfx`, unless another .NET program of yours
+uses it.
+
+**macOS.** In Keychain Access, delete the certificate and its private key from the login keychain, unless you added
+them yourself.
+
+If other people could read the computer's disk or its backups, replace the certificate in Microsoft Entra ID as well.
 
 ### Service principal (certificate store)
 

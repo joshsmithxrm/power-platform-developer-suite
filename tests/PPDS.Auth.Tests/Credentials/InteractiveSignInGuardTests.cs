@@ -326,11 +326,12 @@ public class InteractiveSignInGuardCoverageTests
     }
 
     [Fact]
-    public void EveryServiceClientConstruction_IsGuardedOrGetsItsTokenFromAProviderFunction()
+    public void EveryServiceClientConstruction_IsGuardedOrCannotPrompt()
     {
         // A connection string lets the Dataverse SDK sign in by itself (AuthType=OAuth can prompt), so it
-        // must pass the connection-string guard first. The other accepted forms take the token from a
-        // function of the caller's (an MSAL flow guarded above, or a non-interactive credential).
+        // must pass the connection-string guard first. The other accepted forms cannot prompt: they take the
+        // token from a function of the caller's (an MSAL flow guarded above, or a non-interactive credential),
+        // or sign in with a certificate.
         var found = 0;
         var offenders = new List<string>();
         foreach (var (path, root) in ProductSources())
@@ -392,11 +393,13 @@ public class InteractiveSignInGuardCoverageTests
     [InlineData("var options = new ConnectionOptions { ServiceUri = u, LoginPrompt = p, AccessTokenProviderFunctionAsync = _ => t }; var c = new ServiceClient(options);", false)]
     [InlineData("var options = new ConnectionOptions { ServiceUri = u }; var c = new ServiceClient(options);", false)]
     [InlineData("var c = new ServiceClient(new Uri(u), _ => Task.FromResult(t), useUniqueInstance: true);", true)]
+    [InlineData("var c = new ServiceClient(certificate, StoreName.My, thumbprint, u, true, null, id, null);", true)]
+    [InlineData("var c = new ServiceClient(user, password, u, true, id, redirect, PromptBehavior.Auto);", false)]
     [InlineData("ServiceClient c = new(cs);", false)]
     [InlineData("InteractiveSignInGuard.ThrowIfInteractiveConnectionString(cs); ServiceClient c = new(cs);", true)]
     [InlineData("ServiceClient? c = new(cs + \";LoginPrompt=Always\");", false)]
     [InlineData("ServiceClient c; c = new(cs);", false)]
-    public void TheScan_AcceptsOnlyGuardedOrTokenFunctionServiceClients(string body, bool accepted)
+    public void TheScan_AcceptsOnlyServiceClientsThatAreGuardedOrCannotPrompt(string body, bool accepted)
     {
         var root = CSharpSyntaxTree.ParseText($"class C {{ void M() {{ {body} }} }}").GetRoot();
 
@@ -491,6 +494,14 @@ public class InteractiveSignInGuardCoverageTests
 
         // new ServiceClient(uri, tokenFunction, ...): the caller supplies the token.
         if (arguments.Any(a => a.Expression is LambdaExpressionSyntax))
+        {
+            return true;
+        }
+
+        // new ServiceClient(certificate, StoreName, ...): only the certificate constructors take a store name, and
+        // signing in with a certificate never prompts.
+        if (arguments.Count > 1
+            && arguments[1].Expression is MemberAccessExpressionSyntax { Expression: IdentifierNameSyntax { Identifier.Text: "StoreName" } })
         {
             return true;
         }

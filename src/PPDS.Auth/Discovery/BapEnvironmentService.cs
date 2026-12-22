@@ -145,7 +145,7 @@ public sealed class BapEnvironmentService : IEnvironmentDiscoveryService, IDispo
                 }
 
                 // MSAL retains a reference but does not own the cert; the service disposes it.
-                var cert = new X509Certificate2(profile.CertificatePath, certPassword);
+                var cert = CertificateFile.Load(profile.CertificatePath, certPassword);
                 certificateToDispose = cert;
 
                 msalClient = Microsoft.Identity.Client.ConfidentialClientApplicationBuilder
