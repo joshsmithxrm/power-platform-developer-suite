@@ -96,6 +96,35 @@ export abstract class WebviewPanelBase<
     }
 
     /**
+     * For a `show` that finds every allowed panel of its kind open. Brings forward the panel that is on
+     * the requested environment and profile. Without one it says so and brings nothing forward, because
+     * a panel on another environment could be taken for the requested one (#2034).
+     */
+    protected static showOpenPanel<T extends WebviewPanelBase<never, never>>(
+        open: readonly T[],
+        environmentUrl: string | undefined,
+        environmentName: string | undefined,
+        profileName: string | undefined,
+        matches: (panel: T) => boolean = () => true,
+    ): T | undefined {
+        const url = organizationUrlKey(environmentUrl);
+        const match = url && profileName
+            ? open.find(p => organizationUrlKey(p.environmentUrl) === url && p.profileName === profileName && matches(p))
+            : undefined;
+        if (match) {
+            match.panel?.reveal();
+            return match;
+        }
+        const requested = environmentUrl
+            ? `, and none is on ${environmentName ?? environmentUrl}${profileName ? ` with profile "${profileName}"` : ''}`
+            : '';
+        void vscode.window.showWarningMessage(
+            `${open.length} ${open[0].panelLabel} panels are open, which is the most at once${requested}. Close one of them, then try again.`,
+        );
+        return undefined;
+    }
+
+    /**
      * Capture the current environment and return a check that is false once it has changed
      * (or the panel is disposed). Use it before a write to tell afterwards whether the
      * follow-up refresh still belongs to this panel's environment; never to gate the write's outcome.

@@ -210,7 +210,6 @@ public sealed class MetadataSdkDiagnosticPrivacyProbeTests
         private readonly string _directory;
         private readonly ProfileStore _store;
         private readonly McpToolContext _context;
-        private readonly Mock<IMcpConnectionPoolManager> _pools = new(MockBehavior.Strict);
         private readonly Mock<ISecureCredentialStore> _credentials = new(MockBehavior.Strict);
         private readonly Mock<IMetadataAuthoringService> _service = new(MockBehavior.Strict);
         private readonly MetadataAddOptionValueTool _tool;
@@ -240,7 +239,7 @@ public sealed class MetadataSdkDiagnosticPrivacyProbeTests
                     try { return await invoke(request, token); }
                     catch (Exception ex) { ServiceError = ex; throw; }
                 });
-            _context = new McpToolContext(_pools.Object, _store, _credentials.Object, new McpSessionOptions { ReadOnly = false })
+            _context = new McpToolContext(_store, _credentials.Object, new McpSessionOptions { ReadOnly = false })
             {
                 ServiceProviderFactory = (connection, _, _, _) =>
                 {
@@ -285,7 +284,6 @@ public sealed class MetadataSdkDiagnosticPrivacyProbeTests
             Assert.Equal(token, _token);
             _service.Verify(s => s.AddOptionValueAsync(It.IsAny<AddOptionValueRequest>(), token), Times.Once);
             _service.VerifyNoOtherCalls();
-            _pools.VerifyNoOtherCalls();
             _credentials.VerifyNoOtherCalls();
         }
 

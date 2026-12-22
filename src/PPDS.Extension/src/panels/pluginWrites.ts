@@ -19,8 +19,8 @@ export interface WritePlan {
     question: string;
     confirmLabel: string;
     progress: string;
-    /** Sends the write to `target` and returns the tree node to show afterwards. */
-    send(target: PluginDetailTarget): Promise<string>;
+    /** Sends the write to `target` and returns the tree node to show afterwards, with anything the person has to know. */
+    send(target: PluginDetailTarget): Promise<string | { nodeId: string; notice: string }>;
 }
 
 /** A write that cannot be offered for confirmation. */
@@ -56,6 +56,12 @@ async function uploadedRecordName(daemon: DaemonClient, type: 'assembly' | 'pack
         throw new WriteRefusal(`Assembly "${name}" belongs to a plug-in package. Select the package and use Update Package Binary instead.`);
     }
     return name;
+}
+
+function leftOut(fileName: string, typeNames: readonly string[]): string {
+    return `The assembly in "${fileName}" is registered without these classes: ${typeNames.join(', ')}. `
+        + 'Their base class is in an assembly that is not in the file, so PPDS cannot tell whether they are plug-ins. '
+        + 'For a plug-in, use a plug-in package that contains that assembly.';
 }
 
 /** Prepares a write. An upload reads its record from `target` first; no other write sends anything yet. */
@@ -103,6 +109,18 @@ export async function planWrite(write: PluginWrite, daemon: DaemonClient, target
                 send: async ({ environmentUrl, profileName }): Promise<string> => {
                     await daemon.pluginsUpdateImage(id, updateImageParams(changes), environmentUrl, profileName);
                     return id;
+                },
+            };
+        }
+        case 'registerAssembly': {
+            const { fileName, content } = write;
+            return {
+                question: `Register the assembly in "${fileName}", with every plug-in class in it?`,
+                confirmLabel: 'Register',
+                progress: 'Registering assembly...',
+                send: async ({ environmentUrl, profileName }): Promise<string | { nodeId: string; notice: string }> => {
+                    const { id, unclassifiedTypeNames } = await daemon.pluginsRegisterNewAssembly(content, environmentUrl, profileName);
+                    return unclassifiedTypeNames.length === 0 ? id : { nodeId: id, notice: leftOut(fileName, unclassifiedTypeNames) };
                 },
             };
         }

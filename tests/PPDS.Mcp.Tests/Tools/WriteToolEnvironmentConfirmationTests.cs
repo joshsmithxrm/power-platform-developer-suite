@@ -389,7 +389,6 @@ public sealed class WriteToolEnvironmentConfirmationTests
         private readonly string _tempRoot = Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar);
         private readonly string _directory;
         private readonly ProfileStore _store;
-        private readonly Mock<IMcpConnectionPoolManager> _pools = new(MockBehavior.Strict);
         private readonly Mock<IMetadataAuthoringService> _metadata = new();
         private readonly Mock<IEnvironmentVariableService> _variables = new();
         private readonly Mock<IPluginTraceService> _traces = new();
@@ -413,7 +412,7 @@ public sealed class WriteToolEnvironmentConfirmationTests
             _store = new ProfileStore(Path.Combine(_directory, "profiles.json"));
             Config.Setup(c => c.GetConfigAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((string url, CancellationToken _) => configs.TryGetValue(url, out var config) ? config : null);
-            Context = new McpToolContext(_pools.Object, _store, new Mock<ISecureCredentialStore>(MockBehavior.Strict).Object,
+            Context = new McpToolContext(_store, new Mock<ISecureCredentialStore>(MockBehavior.Strict).Object,
                 new McpSessionOptions { ReadOnly = false, AllowedEnvironments = allowedEnvironments })
             {
                 ServiceProviderFactory = (_, target, acknowledgements, mutations) =>
@@ -457,7 +456,6 @@ public sealed class WriteToolEnvironmentConfirmationTests
         public void AssertRefusedBeforeAnythingWasSent(bool policyRead)
         {
             Assert.Equal(0, ServiceCalls);
-            Assert.Empty(_pools.Invocations);
             // The gate reads the saved protection from the local configuration only after the URL check passes.
             Config.Verify(c => c.GetConfigAsync(Target, It.IsAny<CancellationToken>()), policyRead ? Times.Once() : Times.Never());
         }
