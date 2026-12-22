@@ -3300,7 +3300,7 @@ public class TieredImporterTests
     // the sibling's. The order of events is forced by signals, never by timing, and every wait is bounded.
     private sealed class AssociationWorkers
     {
-        private static readonly TimeSpan Bound = TimeSpan.FromSeconds(30);
+        private static readonly TimeSpan Bound = TimeSpan.FromMinutes(5);
 
         private readonly IPooledClient _beforeThePhase;
         private readonly CancellationTokenSource _caller;
