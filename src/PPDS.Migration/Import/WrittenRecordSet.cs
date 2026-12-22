@@ -22,6 +22,18 @@ namespace PPDS.Migration.Import
         internal void MarkUnconfirmed(string entityName, Guid id) =>
             _unconfirmedAttempts.TryAdd((entityName.ToLowerInvariant(), id), false);
 
+        private readonly ConcurrentDictionary<(string Entity, Guid Id), byte> _notStarted = new();
+
+        /// <summary>Marks a row of a table that was never started, because the import stopped before it.</summary>
+        internal void MarkNotStarted(string entityName, Guid id)
+        {
+            MarkUnconfirmed(entityName, id);
+            _notStarted.TryAdd((entityName.ToLowerInvariant(), id), 0);
+        }
+
+        internal bool IsNotStarted(string entityName, Guid id) =>
+            _notStarted.ContainsKey((entityName.ToLowerInvariant(), id));
+
         internal bool HasUnconfirmedAttempt(string entityName, Guid id) =>
             _unconfirmedAttempts.ContainsKey((entityName.ToLowerInvariant(), id));
 

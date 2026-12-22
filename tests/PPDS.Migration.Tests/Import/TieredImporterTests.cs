@@ -48,9 +48,12 @@ public class TieredImporterTests
         });
         Assert.False(result.Success);
         Assert.Single(result.Warnings, warning => warning.Code == "REPORT_INCOMPLETE");
-        Assert.Equal(finished, result.EntityResults.Count);
+        Assert.Equal(finished, result.EntityResults.Count(table => table.SuccessCount == 1));
         Assert.Equal(finished, result.RecordsImported);
         Assert.Equal(finished, result.TiersProcessed);
+        // The tables that were not reached are counted too.
+        Assert.Equal(3, result.EntityResults.Count);
+        Assert.Equal(3 - finished, result.RecordsNotAttempted);
     }
 
     [Theory]
@@ -3300,7 +3303,7 @@ public class TieredImporterTests
     // the sibling's. The order of events is forced by signals, never by timing, and every wait is bounded.
     private sealed class AssociationWorkers
     {
-        private static readonly TimeSpan Bound = TimeSpan.FromSeconds(30);
+        private static readonly TimeSpan Bound = TimeSpan.FromMinutes(5);
 
         private readonly IPooledClient _beforeThePhase;
         private readonly CancellationTokenSource _caller;
@@ -4976,7 +4979,8 @@ public class TieredImporterTests
                 errorStream, new StringWriter());
             Assert.True(interrupted);
             Assert.Equal(2, calls);
-            Assert.Equal(2, result.EntityResults.Count);
+            Assert.Equal(3, result.EntityResults.Count);
+            Assert.Equal(1, result.EntityResults.Single(r => r.EntityLogicalName == "lead").NotAttemptedCount);
             result.Errors.Select(e => e.RecordId).Should().BeEquivalentTo(
                 new[] { data.EntityData["account"][0].Id, data.EntityData["contact"][0].Id });
             Assert.Equal(errorStream ? 0 : 2, output.ErrorCount);

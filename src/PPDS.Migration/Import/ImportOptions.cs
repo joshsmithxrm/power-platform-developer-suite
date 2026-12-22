@@ -199,6 +199,8 @@ namespace PPDS.Migration.Import
         /// entity-phase write, which never includes deferred lookups, is not undone. If
         /// <see cref="ContinueOnError"/> is false, the import stops after the entity phase: no deferred
         /// lookup, file upload, state transition, post-import handler or many-to-many association is applied.
+        /// The exception is an import that had already stopped at an earlier failed row: when every unresolved
+        /// lookup waits for a table that was therefore not started, the other written records get those steps.
         /// </para>
         /// <para>
         /// When true, an unresolved optional lookup is omitted, the record's other deferred lookups are set,
