@@ -8,9 +8,6 @@ on:
     branches: [main, develop]
   pull_request:
     branches: [main, develop]
-  # Explicitly qualify native/VSIX artifacts at the selected ref without publishing.
-  # This also runs Python contracts, but does not claim full .NET/Extension qualification.
-  workflow_dispatch: {}
 
 concurrency:
   group: ${{ github.event_name == 'pull_request' && format('test-pr-{0}', github.event.pull_request.number) || format('test-run-{0}', github.run_id) }}
@@ -20,123 +17,91 @@ jobs:
   changes:
     permissions:
       contents: read
-      pull-requests: read # paths-filter lists changed files on pull requests.
-      actions: read # A push checks that the previous push passed Build and Test.
+      pull-requests: read
     runs-on: ubuntu-latest
-    # Anything but an explicit force_full=false selects every suite, and anything but an explicit
-    # skip_bulk=true or full_except_bulk=true selects the whole Python suite outside the instruction pilot, also for a path that no
-    # filter names. full_except_bulk=true comes only with force_full=true, so every other suite runs.
     outputs:
-      code: ${{ github.event_name == 'workflow_dispatch' && 'false' || steps.impact.outputs.force_full != 'false' && 'true' || steps.filter.outputs.code }}
-      extraction: ${{ github.event_name == 'workflow_dispatch' && 'true' || steps.impact.outputs.force_full != 'false' && 'true' || steps.filter.outputs.extraction }}
-      python: ${{ steps.impact.outputs.instructions_only != 'true' }}
-      instructions_only: ${{ steps.impact.outputs.instructions_only == 'true' }}
-      skip_bulk: ${{ steps.impact.outputs.force_full == 'false' && steps.impact.outputs.skip_bulk == 'true' || steps.impact.outputs.force_full == 'true' && steps.impact.outputs.full_except_bulk == 'true' }}
-      full_except_bulk: ${{ steps.impact.outputs.force_full == 'true' && steps.impact.outputs.full_except_bulk == 'true' }}
+      code: ${{ steps.filter.outputs.code == 'true' || steps.filter.outputs.test_inputs == 'true' }}
+      hooks: ${{ steps.filter.outputs.hooks }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-          fetch-depth: 2 # The tested commit and its parents.
       - uses: dorny/paths-filter@v4
         id: filter
-        continue-on-error: true # The impact step turns a failed filter into a full run.
-        if: github.event_name != 'workflow_dispatch'
         with:
-          # Use this branch's previous tip on pushes. PRs use their base via the GitHub API.
           base: ${{ github.ref }}
+          predicate-quantifier: every
           filters: |
             code:
-              - '**.cs'
-              - '**.csproj'
-              - '**.sln'
-              - 'Directory.Build.props'
-              - 'Directory.Packages.props'
-              - 'nuget.config'
-              - '**.props'
-              - '**.targets'
-              - 'global.json'
-              - 'NuGet.config'
-              - '.editorconfig'
-              - '.github/workflows/test.yml'
-            extraction:
-              - '.nvmrc'
-              - 'package.json'
-              - 'package-lock.json'
-              - 'src/**'
-              - 'tests/PPDS.Cli.Tests/**'
-              - 'tests/fixtures/SingleFilePlugin/**'
-              - 'tests/fixtures/ReferenceCacheProbe/**'
-              - 'scripts/ci/smoke_single_file_extraction.py'
-              - 'scripts/ci/verify_native_distribution.py'
-              - 'scripts/ci/ci_images.py'
-              - 'scripts/ci/check_native_glibc.sh'
-              - '.github/workflows/extension-publish.yml'
-              - 'Directory.*.props'
-              - 'global.json'
-              - 'NuGet.config'
-              - '.github/workflows/test.yml'
-              - '.github/workflows/release-cli.yml'
-              - '.github/workflows/publish-nuget.yml'
-            python:
-              - '.nvmrc'
-              - '.devcontainer/Dockerfile'
-              - 'src/**'
-              - 'tests/**'
-              - 'scripts/**'
-              - '.claude/**'
-              - 'specs/**'
-              - 'docs/**'
-              - 'CLAUDE.md'
-              - 'CONTRIBUTING.md'
-              - 'README.md'
-              - 'package*.json'
-              - 'Directory.*.props'
-              - 'global.json'
-              - 'NuGet.config'
-              - 'nuget.config'
-              - '.editorconfig'
-              - '.github/**'
-              - 'pyproject.toml'
-              - 'pytest.ini'
-              - 'setup.cfg'
-              - 'tox.ini'
-              - '**/conftest.py'
-              - '**/requirements*.txt'
-              - 'uv.lock'
-              - 'poetry.lock'
-      - name: Classify change impact
-        id: impact
-        if: github.event_name != 'workflow_dispatch'
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          FILTER_OUTCOME: ${{ steps.filter.outcome }}
-          FILTER_FLAGS: code=${{ steps.filter.outputs.code }},extraction=${{ steps.filter.outputs.extraction }},python=${{ steps.filter.outputs.python }}
-          GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
-        run: |
-          # Run the base revision's scripts, never the proposed ones. Any failure means a full run.
-          # The result goes to a private file and is published only as one complete, valid set.
-          flags='^code=(true|false),(extension=(true|false)|extraction=(true|false),python=(true|false))$'
-          valid=$'^force_full=(true\nskip_bulk=false|false\nskip_bulk=(true|false))\nfull_except_bulk=false$|^force_full=true\nskip_bulk=false\nfull_except_bulk=true$'
-          pilot=$'force_full=false\nskip_bulk=false\nfull_except_bulk=false\ninstructions_only=true'
-          if ! { [[ "$FILTER_OUTCOME" == success && "$FILTER_FLAGS" =~ $flags ]] &&
-                 [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] &&
-                 trusted="$(mktemp -d "$RUNNER_TEMP/ci_impact.XXXXXX")" &&
-                 git cat-file blob "$BASE_SHA:scripts/ci/ci_impact.py" > "$trusted/ci_impact.py" &&
-                 git cat-file blob "$BASE_SHA:scripts/ci/ci_impact_gate.py" > "$trusted/ci_impact_gate.py" &&
-                 GITHUB_OUTPUT="$trusted/result" timeout 150 python3 -I -B "$trusted/ci_impact_gate.py" &&
-                 outputs="$(cat "$trusted/result")" &&
-                 { [[ "$outputs" =~ $valid ]] || [[ "$outputs" == "$pilot" ]]; } &&
-                 printf '%s\n' "$outputs" | cmp -s - "$trusted/result"; }; then
-            echo "CI impact: full run (path filter or trusted classifier unavailable, failed or invalid)"
-            outputs=$'force_full=true\nskip_bulk=false\nfull_except_bulk=false'
-          fi
-          printf '%s\n' "$outputs" >> "$GITHUB_OUTPUT"
+              - '**'
+              - '!docs/**'
+              - '!specs/**'
+              - '!website/**'
+              - '!skills/**'
+              - '!.claude/**'
+              - '!**/*.md'
+              - '!src/PPDS.Extension/**'
+              - '!tests/**/*.py'
+            test_inputs:
+              - '{.claude/hooks/shakedown-safety.py,src/PPDS.Extension/src/daemonProtocol.ts,src/PPDS.Dataverse/CHANGELOG.md,tests/**/[Ff]ixtures/**}'
+            hooks:
+              - '{.claude/**,tests/hooks/**,src/PPDS.Cli/**}'
 
-  instruction-policy:
+  test-linux:
+    name: test-linux (${{ matrix.part }})
     needs: changes
-    if: needs.changes.outputs.instructions_only == 'true'
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # The slowest CLI tests run alone. The two filters are exact opposites, so every test runs in one of the legs.
+        include:
+          - part: cli-infrastructure
+            target: tests/PPDS.Cli.Tests/PPDS.Cli.Tests.csproj
+            filter: FullyQualifiedName~PPDS.Cli.Tests.Infrastructure.
+          - part: rest
+            target: PPDS.sln
+            filter: FullyQualifiedName!~PPDS.Cli.Tests.Infrastructure.
+
+    env:
+      TestTargetFrameworks: net10.0
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        persist-credentials: false
+        fetch-depth: 0  # Required for MinVer to read git history
+
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v6
+      with:
+        dotnet-version: |
+          8.0.428
+          10.0.115
+
+    - name: Cache NuGet packages
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.nuget/packages
+          ~/.local/share/NuGet/http-cache
+        key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props', '**/Directory.Build.props', 'nuget.config') }}
+        restore-keys: |
+          nuget-${{ runner.os }}-
+
+    - name: Restore dependencies
+      run: dotnet restore ${{ matrix.target }}
+
+    - name: Build
+      run: dotnet build ${{ matrix.target }} --configuration Release --no-restore
+
+    - name: Test
+      run: dotnet test ${{ matrix.target }} --configuration Release --no-build --verbosity normal --filter "Category!=Integration&${{ matrix.filter }}"
+
+  python:
+    if: ${{ !cancelled() }}
+    needs: changes
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -145,289 +110,31 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.11'
-      - run: python -m pip install pytest
-      - run: python -m pytest tests/ci/test_recovery_delegation.py -q
+      - run: python -m pip install pytest pyyaml
+      - run: python -m pytest tests/ -q --ignore=tests/hooks
+      - if: needs.changes.outputs.hooks == 'true'
+        run: python -m pytest tests/hooks -q --ignore=tests/hooks/differential
 
-  python-tests:
-    name: Python tests
-    needs: changes
-    if: needs.changes.outputs.python == 'true'
-    with:
-      skip_bulk: ${{ needs.changes.outputs.skip_bulk == 'true' }}
-    uses: ./.github/workflows/workflow-tests.yml
-
-  test:
-    name: ${{ github.event_name == 'workflow_dispatch' && '.NET tests not selected for artifact qualification' || 'test' }}
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: windows-latest
-
-    steps:
-    - uses: actions/checkout@v6
-      with:
-        persist-credentials: false
-        fetch-depth: 0  # Required for MinVer to read git history
-
-    - name: Setup .NET
-      uses: actions/setup-dotnet@v6
-      with:
-        # Pin current SDKs to use the official versioned feed while aka.ms redirects are broken.
-        dotnet-version: |
-          8.0.428
-          9.0.321
-          10.0.115
-
-    - name: Cache NuGet packages
-      uses: actions/cache@v6
-      with:
-        path: |
-          ~/.nuget/packages
-          ~/.local/share/NuGet/http-cache
-        key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props', '**/Directory.Build.props', 'nuget.config') }}
-        restore-keys: |
-          nuget-${{ runner.os }}-
-
-    - name: Restore dependencies
-      run: dotnet restore
-
-    - name: Build
-      run: dotnet build --configuration Release --no-restore
-
-    - name: Test with Coverage
-      run: |
-        dotnet test --configuration Release --no-build --verbosity normal --filter "Category!=Integration" --collect:"XPlat Code Coverage" --results-directory ./coverage
-
-    - name: Upload coverage to Codecov
-      if: github.ref == 'refs/heads/main' || github.base_ref == 'main'
-      uses: codecov/codecov-action@v7
-      with:
-        token: ${{ secrets.CODECOV_TOKEN }}
-        directory: ./coverage
-        flags: unittests
-        fail_ci_if_error: false  # Don't fail build if upload fails
-        verbose: true
-
-  # The same unit suite on Linux. Linux and macOS binaries ship, and .NET behaves
-  # differently there (path parsing, file-system case, line endings); the Windows
-  # job alone cannot see a test that fails only on Unix. Coverage stays with the
-  # Windows job.
-  test-linux:
-    name: ${{ github.event_name == 'workflow_dispatch' && '.NET tests on Linux not selected for artifact qualification' || 'test-linux' }}
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-
-    steps:
-    - uses: actions/checkout@v6
-      with:
-        persist-credentials: false
-        fetch-depth: 0  # Required for MinVer to read git history
-
-    - name: Setup .NET
-      uses: actions/setup-dotnet@v6
-      with:
-        # Keep in step with the Windows test job above.
-        dotnet-version: |
-          8.0.428
-          9.0.321
-          10.0.115
-
-    - name: Cache NuGet packages
-      uses: actions/cache@v6
-      with:
-        path: |
-          ~/.nuget/packages
-          ~/.local/share/NuGet/http-cache
-        key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props', '**/Directory.Build.props', 'nuget.config') }}
-        restore-keys: |
-          nuget-${{ runner.os }}-
-
-    - name: Restore dependencies
-      run: dotnet restore
-
-    - name: Build
-      run: dotnet build --configuration Release --no-restore
-
-    - name: Test
-      run: dotnet test --configuration Release --no-build --verbosity normal --filter "Category!=Integration"
-
-  single-file-extraction:
-    name: Single-file extraction (${{ matrix.rid }})
-    needs: changes
-    if: needs.changes.outputs.extraction == 'true'
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: ubuntu-latest, rid: linux-x64, binary: ppds }
-          - { os: windows-latest, rid: win-x64, binary: ppds.exe }
-          - { os: windows-11-arm, rid: win-arm64, binary: ppds.exe }
-          - { os: macos-15-intel, rid: osx-x64, binary: ppds }
-          - { os: macos-15, rid: osx-arm64, binary: ppds }
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-          ref: ${{ github.sha }}
-      - uses: actions/setup-dotnet@v6
-        with:
-          # Match global.json's 10.0.1xx feature band; pin around broken channel redirects.
-          dotnet-version: |
-            8.0.428
-            10.0.115
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.13'
-      - name: Build deterministic local plugin fixture
-        run: dotnet build tests/fixtures/SingleFilePlugin/SingleFilePlugin.csproj -c Release
-      - name: Build read-only cache location probe
-        run: dotnet build tests/fixtures/ReferenceCacheProbe/ReferenceCacheProbe.csproj -c Release
-      - name: Publish with shipped single-file settings
-        run: >-
-          dotnet publish src/PPDS.Cli/PPDS.Cli.csproj -c Release -f net10.0
-          -r ${{ matrix.rid }} -p:PublishSingleFile=true --self-contained -o ./publish
-      - name: Verify actual single-file extraction
-        run: >-
-          python scripts/ci/smoke_single_file_extraction.py
-          --binary ./publish/${{ matrix.binary }}
-          --fixture tests/fixtures/SingleFilePlugin/bin/Release/net462
-          --cache-probe tests/fixtures/ReferenceCacheProbe/bin/Release/net8.0/ReferenceCacheProbe.dll
-          --reference-archive src/PPDS.Cli/obj/Release/net10.0/${{ matrix.rid }}/Net462ReferenceAssemblies.zip
-      - name: Verify actual native runtime and daemon without profiles
-        run: >-
-          python scripts/ci/verify_native_distribution.py native
-          --binary ./publish/${{ matrix.binary }} --rid ${{ matrix.rid }} --source ${{ github.sha }}
-          --evidence ${{ runner.temp }}/ppds-native-${{ matrix.rid }}
-      - name: Verify actual Linux payload on UBI8 glibc2.28
-        if: matrix.rid == 'linux-x64'
-        run: >-
-          python scripts/ci/verify_native_distribution.py glibc
-          --binary ./publish/ppds --rid linux-x64 --source ${{ github.sha }}
-          --evidence ${{ runner.temp }}/ppds-glibc
-      - name: Retain native candidate provenance
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: native-distribution-${{ matrix.rid }}
-          path: |
-            ${{ runner.temp }}/ppds-native-${{ matrix.rid }}/*.json
-            ${{ runner.temp }}/ppds-native-${{ matrix.rid }}/*.log
-            ${{ runner.temp }}/ppds-glibc/*.json
-            ${{ runner.temp }}/ppds-glibc/*.log
-          retention-days: 7
-      # Run after the smoke so unit tests cannot prepopulate its actual account cache.
-      - name: Run portable extraction unit tests
-        run: >-
-          dotnet test tests/PPDS.Cli.Tests/PPDS.Cli.Tests.csproj -c Release -f net10.0
-          --filter FullyQualifiedName~PPDS.Cli.Tests.Plugins.Extraction
-          -p:VSTestTreatNoTestsAsError=true --logger "console;verbosity=normal"
-
-  vsix-artifacts:
-    name: Candidate VSIX (${{ matrix.target }})
-    needs: changes
-    if: needs.changes.outputs.extraction == 'true'
+  full:
+    if: (github.base_ref || github.ref_name) == 'main'
     permissions:
       contents: read
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: windows-latest, target: win32-x64, rid: win-x64, binary: ppds.exe }
-          - { os: ubuntu-latest, target: linux-x64, rid: linux-x64, binary: ppds }
-          - { os: macos-15-intel, target: darwin-x64, rid: osx-x64, binary: ppds }
-          - { os: macos-15, target: darwin-arm64, rid: osx-arm64, binary: ppds }
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-          ref: ${{ github.sha }}
-      - uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: |
-            8.0.428
-            10.0.115
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.13'
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: '.nvmrc'
-          check-latest: true
-      - name: Install locked packaging tools without lifecycle scripts
-        working-directory: src/PPDS.Extension
-        run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Run extension typecheck, lint and actual unit tests
-        working-directory: src/PPDS.Extension
-        run: |
-          npm run typecheck:all
-          npm run lint
-          npm test
-      - name: Build local extraction fixtures
-        run: |
-          dotnet build tests/fixtures/SingleFilePlugin/SingleFilePlugin.csproj -c Release
-          dotnet build tests/fixtures/ReferenceCacheProbe/ReferenceCacheProbe.csproj -c Release
-      - name: Bundle actual candidate CLI without release version overrides
-        working-directory: src/PPDS.Extension
-        run: node tools/bundle-cli.mjs --rid ${{ matrix.rid }}
-      - name: Record compiled candidate identity
-        run: >-
-          python scripts/ci/verify_native_distribution.py manifest
-          --binary src/PPDS.Extension/bin/${{ matrix.binary }} --rid ${{ matrix.rid }} --source ${{ github.sha }}
-          --evidence ${{ runner.temp }}/ppds-vsix-build-${{ matrix.rid }}
-      - name: Package candidate archive without publishing
-        working-directory: src/PPDS.Extension
-        run: >-
-          node node_modules/@vscode/vsce/vsce package --target ${{ matrix.target }}
-          --out ppds-validation-${{ matrix.target }}.vsix
-      - name: Verify and execute actual archived native payload
-        run: >-
-          python scripts/ci/verify_native_distribution.py vsix
-          --binary src/PPDS.Extension/bin/${{ matrix.binary }} --rid ${{ matrix.rid }} --source ${{ github.sha }}
-          --target ${{ matrix.target }} --vsix src/PPDS.Extension/ppds-validation-${{ matrix.target }}.vsix
-          --evidence ${{ runner.temp }}/ppds-vsix-${{ matrix.rid }}
-      - name: Retain candidate archive and provenance
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: candidate-vsix-${{ matrix.target }}
-          path: |
-            src/PPDS.Extension/ppds-validation-${{ matrix.target }}.vsix
-            ${{ runner.temp }}/ppds-vsix-build-${{ matrix.rid }}/*.json
-            ${{ runner.temp }}/ppds-vsix-${{ matrix.rid }}/*.json
-            ${{ runner.temp }}/ppds-vsix-${{ matrix.rid }}/*.log
-          retention-days: 7
+      packages: read
+      actions: read
+      issues: write
+      security-events: write
+    uses: ./.github/workflows/full-verification.yml
+    secrets:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
-      - name: Retain small candidate provenance without the VSIX binary
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: candidate-vsix-evidence-${{ matrix.target }}
-          path: |
-            ${{ runner.temp }}/ppds-vsix-build-${{ matrix.rid }}/*.json
-            ${{ runner.temp }}/ppds-vsix-${{ matrix.rid }}/*.json
-            ${{ runner.temp }}/ppds-vsix-${{ matrix.rid }}/*.log
-          retention-days: 7
-
-  # Gate job for branch protection
   test-status:
-    name: ${{ github.event_name == 'workflow_dispatch' && 'Native candidate qualification' || 'test-status' }}
-    permissions:
-      contents: read # Read the tested aggregate evaluator; no write grant.
+    permissions: {}
     runs-on: ubuntu-latest
-    needs: [changes, test, test-linux, single-file-extraction, vsix-artifacts, python-tests, instruction-policy]
+    needs: [changes, test-linux, python, full]
     if: always()
     steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - name: Check test status
-        env:
-          TEST_NEEDS_JSON: ${{ toJSON(needs) }}
-        run: python3 scripts/ci/check_test_status.py
+      - if: >-
+          needs.changes.result != 'success' ||
+          contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') ||
+          ((github.base_ref || github.ref_name) == 'main' && needs.full.result != 'success')
+        run: exit 1

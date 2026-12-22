@@ -239,6 +239,21 @@ public class PluginTraceService : IPluginTraceService
     {
         _guard.EnsureCanMutate("plugintraces.deleteByFilter");
 
+        // Refused before anything is read: a filter that restricts nothing would delete every trace.
+        PluginTraceDeleteFilter.EnsureRestricts(filter, _clock.GetUtcNow().UtcDateTime);
+
+        return await DeleteMatchingAsync(filter, progress, cancellationToken);
+    }
+
+    /// <summary>
+    /// Deletes every trace the filter matches, page by page. Callers check the filter first; an empty
+    /// filter here deletes every trace, which only <see cref="DeleteAllAsync"/> asks for.
+    /// </summary>
+    private async Task<int> DeleteMatchingAsync(
+        PluginTraceFilter filter,
+        IProgress<int>? progress,
+        CancellationToken cancellationToken)
+    {
         int totalDeleted = 0;
 
         // Page through all matching records
@@ -289,7 +304,8 @@ public class PluginTraceService : IPluginTraceService
     {
         _guard.EnsureCanMutate("plugintraces.deleteAll");
 
-        return await DeleteByFilterAsync(new PluginTraceFilter(), progress, cancellationToken);
+        // The one explicit delete of every trace: the empty filter is intended here.
+        return await DeleteMatchingAsync(new PluginTraceFilter(), progress, cancellationToken);
     }
 
     /// <inheritdoc />
@@ -329,8 +345,9 @@ public class PluginTraceService : IPluginTraceService
 
         _guard.EnsureCanMutate("plugintraces.deleteOlderThan");
 
+        // The cut-off was checked above (UTC, at least the shortest age in the past).
         var filter = new PluginTraceFilter { CreatedBefore = cutoffUtc };
-        return await DeleteByFilterAsync(filter, progress, cancellationToken);
+        return await DeleteMatchingAsync(filter, progress, cancellationToken);
     }
 
     /// <inheritdoc />

@@ -149,7 +149,7 @@ def test_pwsh_needs_pathext_to_launch_a_native_tool_under_the_driver_environment
     if os.name != "nt":
         pytest.skip("Windows PowerShell 7 host required for this real-process regression")
     if not pwsh:
-        # The windows job in workflow-tests.yml sets this so the test cannot silently stop running.
+        # The windows job in full-verification.yml sets this so the test cannot silently stop running.
         if os.environ.get("PPDS_REQUIRE_WINDOWS_TOOLS") == "1":
             pytest.fail("pwsh is required on this runner but missing")
         pytest.skip("Windows PowerShell 7 host required for this real-process regression")

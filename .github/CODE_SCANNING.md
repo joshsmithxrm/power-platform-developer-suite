@@ -13,6 +13,15 @@ This document explains how code scanning tools are configured for the PPDS repos
 
 ## CodeQL Configuration
 
+TypeScript runs on pushes and pull requests to main and develop. C# runs in Full verification.
+
+A pull request to `develop` has no C# results, so its CodeQL check is neutral and reports "1 configuration not found".
+That check then does not say whether the pull request adds an alert. Before merging, list the pull request's open alerts:
+
+```bash
+gh api "repos/{owner}/{repo}/code-scanning/alerts?ref=refs/pull/<number>/merge&state=open"
+```
+
 For C#, CodeQL runs the `security-and-quality` query suite with style rules disabled.
 
 For the VS Code extension (`src/PPDS.Extension`: the TypeScript source and the build and
@@ -41,7 +50,7 @@ Test code is excluded from analysis:
 ## Reviewing results
 
 Use the [code standards](../CONTRIBUTING.md#code-standards) and the
-[merge checklist](../docs/MERGE-POLICY.md#maintainer-merge-checklist).
+[operating rules](../docs/MERGE-POLICY.md).
 Investigate security findings even when a status is advisory. Automated
 comments do not replace independent review.
 
