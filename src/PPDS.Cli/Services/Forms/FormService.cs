@@ -12,6 +12,7 @@ using Microsoft.Xrm.Sdk.Query;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Progress;
 using PPDS.Cli.Services.Environment;
+using PPDS.Cli.Services.Metadata.Authoring;
 using PPDS.Dataverse.Metadata;
 using PPDS.Dataverse.Models;
 using PPDS.Dataverse.Pooling;
@@ -27,6 +28,7 @@ public sealed partial class FormService : IFormService
     private readonly IMetadataQueryService _metadataService;
     private readonly ILogger<FormService> _logger;
     private readonly IEnvironmentConfirmationService _confirmation;
+    private readonly IOrganizationBaseLanguageProvider _language;
     private readonly FormMutationCoordinator? _mutations;
 
     private const int MainFormType = 2;
@@ -37,13 +39,15 @@ public sealed partial class FormService : IFormService
         IMetadataQueryService metadataService,
         ILogger<FormService> logger,
         IEnvironmentConfirmationService? confirmation = null,
-        FormMutationCoordinator? mutations = null)
+        FormMutationCoordinator? mutations = null,
+        IOrganizationBaseLanguageProvider? baseLanguage = null)
     {
         _pool = pool ?? throw new ArgumentNullException(nameof(pool));
         _metadataService = metadataService ?? throw new ArgumentNullException(nameof(metadataService));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _confirmation = confirmation ?? MissingEnvironmentConfirmationService.Instance;
         _mutations = mutations;
+        _language = baseLanguage ?? new OrganizationBaseLanguageProvider(pool);
     }
 
     // ── Read ──────────────────────────────────────────────────────────────
@@ -102,13 +106,13 @@ public sealed partial class FormService : IFormService
     {
         try
         {
-            var (_, formXmlStr, formId, resolvedName, formType, isManaged, description) =
+            var (_, formXmlStr, formId, resolvedName, formType, isManaged, description, _) =
                 await FetchFormRecordAsync(entityLogicalName, formName, requireMainForm: false, ct, unpublished: unpublished);
 
             if (formXmlStr is null) return null;
 
             var doc = XDocument.Parse(formXmlStr);
-            var tabs = ParseTabs(doc);
+            var tabs = ParseTabs(doc, await _language.GetBaseLanguageAsync(ct));
 
             return new FormDetail(
                 formId,
@@ -139,7 +143,7 @@ public sealed partial class FormService : IFormService
         try
         {
             reporter?.ReportPhase("Retrieving", $"Fetching form '{request.FormName}'");
-            var (entityLogicalName, _, formId, _, _, _, _) =
+            var (entityLogicalName, _, formId, _, _, _, _, versions) =
                 await FetchFormRecordAsync(request.EntityLogicalName, request.FormName, requireMainForm: false, ct, requireCustomizable: true);
 
             reporter?.ReportPhase("Validating", "Validating form XML");
@@ -147,15 +151,7 @@ public sealed partial class FormService : IFormService
             FormXmlValidator.Validate(doc);
 
             reporter?.ReportPhase("Writing", "Updating systemform record");
-            // D2: acquire, use, release — one client per operation
-            await using (var writeClient = await _pool.GetClientAsync(cancellationToken: ct))
-            {
-                var entity = new Entity("systemform", formId)
-                {
-                    ["formxml"] = request.FormXml
-                };
-                await writeClient.UpdateAsync(entity, ct);
-            }
+            await SubmitFormXmlAsync(request.FormXml, formId, versions, ct);
 
             await ApplyRequestedSideEffectsAsync(formId, entityLogicalName, request.SolutionUniqueName, request.Publish, formXmlWritten: true, ct);
         }
@@ -176,17 +172,17 @@ public sealed partial class FormService : IFormService
         try
         {
             reporter?.ReportPhase("Retrieving", $"Fetching form '{request.FormName}'");
-            var (entityLogicalName, formXmlStr, formId, _, _, _, _) =
+            var (entityLogicalName, formXmlStr, formId, _, _, _, _, versions) =
                 await FetchFormRecordAsync(request.EntityLogicalName, request.FormName, requireMainForm: true, ct, requireCustomizable: true);
 
             var doc = XDocument.Parse(formXmlStr!);
-            FormXmlEditor.AddTab(doc, request);
+            FormXmlEditor.AddTab(doc, request, await _language.GetBaseLanguageAsync(ct));
 
             var newTabId = doc.Descendants("tab").Last()
                 .Attribute("id")?.Value ?? string.Empty;
 
             reporter?.ReportPhase("Writing", $"Adding tab '{request.Label}'");
-            await WriteFormXmlAsync(doc, formId, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
+            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
 
             return new TabResult(Guid.TryParse(newTabId.Trim('{', '}'), out var g) ? g : Guid.Empty, request.Label);
         }
@@ -205,14 +201,14 @@ public sealed partial class FormService : IFormService
         try
         {
             reporter?.ReportPhase("Retrieving", $"Fetching form '{request.FormName}'");
-            var (entityLogicalName, formXmlStr, formId, _, _, _, _) =
+            var (entityLogicalName, formXmlStr, formId, _, _, _, _, versions) =
                 await FetchFormRecordAsync(request.EntityLogicalName, request.FormName, requireMainForm: true, ct, requireCustomizable: true);
 
             var doc = XDocument.Parse(formXmlStr!);
-            FormXmlEditor.UpdateTab(doc, request);
+            FormXmlEditor.UpdateTab(doc, request, await _language.GetBaseLanguageAsync(ct));
 
             reporter?.ReportPhase("Writing", $"Updating tab '{request.TabLabel}'");
-            await WriteFormXmlAsync(doc, formId, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
+            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
         }
         catch (OperationCanceledException) { throw; }
         catch (PpdsException) { throw; }
@@ -229,14 +225,14 @@ public sealed partial class FormService : IFormService
         try
         {
             reporter?.ReportPhase("Retrieving", $"Fetching form '{request.FormName}'");
-            var (entityLogicalName, formXmlStr, formId, _, _, _, _) =
+            var (entityLogicalName, formXmlStr, formId, _, _, _, _, versions) =
                 await FetchFormRecordAsync(request.EntityLogicalName, request.FormName, requireMainForm: true, ct, requireCustomizable: true);
 
             var doc = XDocument.Parse(formXmlStr!);
-            FormXmlEditor.RemoveTab(doc, request.TabLabel);
+            FormXmlEditor.RemoveTab(doc, request.TabLabel, await _language.GetBaseLanguageAsync(ct));
 
             reporter?.ReportPhase("Writing", $"Removing tab '{request.TabLabel}'");
-            await WriteFormXmlAsync(doc, formId, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
+            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
         }
         catch (OperationCanceledException) { throw; }
         catch (PpdsException) { throw; }
@@ -251,12 +247,13 @@ public sealed partial class FormService : IFormService
     {
         try
         {
-            var (_, formXmlStr, _, _, _, _, _) =
+            var (_, formXmlStr, _, _, _, _, _, _) =
                 await FetchFormRecordAsync(request.EntityLogicalName, request.FormName, requireMainForm: true, ct);
 
             var doc = XDocument.Parse(formXmlStr!);
             var tabs = doc.Descendants("tab").ToList();
-            var selected = FormXmlEditor.FindElement(doc, "tab", request.TabLabel);
+            var languageCode = await _language.GetBaseLanguageAsync(ct);
+            var selected = FormXmlEditor.FindElement(doc, "tab", request.TabLabel, languageCode);
 
             for (var i = 0; i < tabs.Count; i++)
             {
@@ -265,7 +262,7 @@ public sealed partial class FormService : IFormService
 
                 var idStr = (string?)tabs[i].Attribute("id") ?? string.Empty;
                 Guid.TryParse(idStr.Trim('{', '}'), out var tabId);
-                var label = (string?)tabs[i].Element("labels")?.Element("label")?.Attribute("description") ?? request.TabLabel;
+                var label = FormXmlEditor.GetLabel(tabs[i], languageCode) ?? request.TabLabel;
                 return new TabInfo(tabId, label, i);
             }
 
@@ -288,18 +285,18 @@ public sealed partial class FormService : IFormService
         try
         {
             reporter?.ReportPhase("Retrieving", $"Fetching form '{request.FormName}'");
-            var (entityLogicalName, formXmlStr, formId, _, _, _, _) =
+            var (entityLogicalName, formXmlStr, formId, _, _, _, _, versions) =
                 await FetchFormRecordAsync(request.EntityLogicalName, request.FormName, requireMainForm: true, ct, requireCustomizable: true);
 
             var doc = XDocument.Parse(formXmlStr!);
-            FormXmlEditor.AddSection(doc, request);
+            FormXmlEditor.AddSection(doc, request, await _language.GetBaseLanguageAsync(ct));
 
             var newSection = doc.Descendants("section").Last();
             var sectionIdStr = (string?)newSection.Attribute("id") ?? string.Empty;
             Guid.TryParse(sectionIdStr.Trim('{', '}'), out var sectionId);
 
             reporter?.ReportPhase("Writing", $"Adding section '{request.Label}'");
-            await WriteFormXmlAsync(doc, formId, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
+            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
 
             return new SectionResult(sectionId, request.Label, request.TabLabel);
         }
@@ -318,14 +315,14 @@ public sealed partial class FormService : IFormService
         try
         {
             reporter?.ReportPhase("Retrieving", $"Fetching form '{request.FormName}'");
-            var (entityLogicalName, formXmlStr, formId, _, _, _, _) =
+            var (entityLogicalName, formXmlStr, formId, _, _, _, _, versions) =
                 await FetchFormRecordAsync(request.EntityLogicalName, request.FormName, requireMainForm: true, ct, requireCustomizable: true);
 
             var doc = XDocument.Parse(formXmlStr!);
-            FormXmlEditor.UpdateSection(doc, request);
+            FormXmlEditor.UpdateSection(doc, request, await _language.GetBaseLanguageAsync(ct));
 
             reporter?.ReportPhase("Writing", $"Updating section '{request.SectionLabel}'");
-            await WriteFormXmlAsync(doc, formId, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
+            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
         }
         catch (OperationCanceledException) { throw; }
         catch (PpdsException) { throw; }
@@ -342,14 +339,14 @@ public sealed partial class FormService : IFormService
         try
         {
             reporter?.ReportPhase("Retrieving", $"Fetching form '{request.FormName}'");
-            var (entityLogicalName, formXmlStr, formId, _, _, _, _) =
+            var (entityLogicalName, formXmlStr, formId, _, _, _, _, versions) =
                 await FetchFormRecordAsync(request.EntityLogicalName, request.FormName, requireMainForm: true, ct, requireCustomizable: true);
 
             var doc = XDocument.Parse(formXmlStr!);
-            FormXmlEditor.RemoveSection(doc, request.SectionLabel);
+            FormXmlEditor.RemoveSection(doc, request.SectionLabel, await _language.GetBaseLanguageAsync(ct));
 
             reporter?.ReportPhase("Writing", $"Removing section '{request.SectionLabel}'");
-            await WriteFormXmlAsync(doc, formId, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
+            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
         }
         catch (OperationCanceledException) { throw; }
         catch (PpdsException) { throw; }
@@ -364,16 +361,16 @@ public sealed partial class FormService : IFormService
     {
         try
         {
-            var (_, formXmlStr, _, _, _, _, _) =
+            var (_, formXmlStr, _, _, _, _, _, _) =
                 await FetchFormRecordAsync(request.EntityLogicalName, request.FormName, requireMainForm: true, ct);
 
             var doc = XDocument.Parse(formXmlStr!);
-            var selected = FormXmlEditor.FindElement(doc, "section", request.SectionLabel);
+            var languageCode = await _language.GetBaseLanguageAsync(ct);
+            var selected = FormXmlEditor.FindElement(doc, "section", request.SectionLabel, languageCode);
 
             foreach (var tab in doc.Descendants("tab"))
             {
-                var tabLabelAttr = tab.Element("labels")?.Element("label")?.Attribute("description");
-                var tabLabel = (string?)tabLabelAttr ?? string.Empty;
+                var tabLabel = FormXmlEditor.GetLabel(tab, languageCode) ?? string.Empty;
                 var tabIdStr = (string?)tab.Attribute("id") ?? string.Empty;
                 Guid.TryParse(tabIdStr.Trim('{', '}'), out var tabId);
 
@@ -382,8 +379,7 @@ public sealed partial class FormService : IFormService
                     if (section != selected)
                         continue;
 
-                    var sectionLabelAttr = section.Element("labels")?.Element("label")?.Attribute("description");
-                    var sectionLabel = (string?)sectionLabelAttr ?? request.SectionLabel;
+                    var sectionLabel = FormXmlEditor.GetLabel(section, languageCode) ?? request.SectionLabel;
                     var sectionIdStr = (string?)section.Attribute("id") ?? string.Empty;
                     Guid.TryParse(sectionIdStr.Trim('{', '}'), out var sectionId);
                     return new SectionInfo(sectionId, sectionLabel, tabLabel, tabId);
@@ -417,7 +413,7 @@ public sealed partial class FormService : IFormService
         try
         {
             reporter?.ReportPhase("Retrieving", $"Fetching form '{request.FormName}'");
-            var (entityLogicalName, formXmlStr, formId, _, _, _, _) =
+            var (entityLogicalName, formXmlStr, formId, _, _, _, _, versions) =
                 await FetchFormRecordAsync(request.EntityLogicalName, request.FormName, requireMainForm: true, ct, requireCustomizable: true);
 
             var attributes = await _metadataService.GetAttributesAsync(entityLogicalName, cancellationToken: ct);
@@ -425,7 +421,8 @@ public sealed partial class FormService : IFormService
             var attrByName = attributes.ToDictionary(a => a.LogicalName, StringComparer.OrdinalIgnoreCase);
 
             var doc = XDocument.Parse(formXmlStr!);
-            var section = FormXmlEditor.RequireSection(doc, request.SectionLabel);
+            var languageCode = await _language.GetBaseLanguageAsync(ct);
+            var section = FormXmlEditor.RequireSection(doc, request.SectionLabel, languageCode);
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var added = new List<string>();
             var alreadyPresent = new List<string>();
@@ -452,12 +449,12 @@ public sealed partial class FormService : IFormService
                         nonCanonical.Add(new NonCanonicalBinding(stored, attr.LogicalName));
                     continue;
                 }
-                var elsewhere = FormXmlEditor.FindPlacementsOutside(doc, section, attr.LogicalName);
+                var elsewhere = FormXmlEditor.FindPlacementsOutside(doc, section, attr.LogicalName, languageCode);
                 if (elsewhere.Count > 0)
                     otherPlacements.Add(new FieldPlacementNotice(attr.LogicalName, elsewhere));
                 var classId = ClassIdResolver.ResolveForField(attr.AttributeType);
                 var controlId = FormXmlEditor.AddFieldControl(doc, request.SectionLabel, attr.LogicalName, classId,
-                    string.IsNullOrWhiteSpace(attr.DisplayName) ? attr.LogicalName : attr.DisplayName, attrByName.Keys);
+                    string.IsNullOrWhiteSpace(attr.DisplayName) ? attr.LogicalName : attr.DisplayName, languageCode, attrByName.Keys);
                 added.Add(attr.LogicalName);
                 addedControls.Add(new AddedFieldControl(attr.LogicalName, controlId));
             }
@@ -466,7 +463,7 @@ public sealed partial class FormService : IFormService
             {
                 reporter?.ReportPhase("Writing", $"Adding {added.Count} field(s) to section '{request.SectionLabel}'");
                 ct.ThrowIfCancellationRequested();
-                await WriteFormXmlAsync(doc, formId, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
+                await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
             }
             else
             {
@@ -499,14 +496,16 @@ public sealed partial class FormService : IFormService
         try
         {
             reporter?.ReportPhase("Retrieving", $"Fetching form '{request.FormName}'");
-            var (entityLogicalName, formXmlStr, formId, _, _, _, _) =
+            var (entityLogicalName, formXmlStr, formId, _, _, _, _, versions) =
                 await FetchFormRecordAsync(request.EntityLogicalName, request.FormName, requireMainForm: true, ct, requireCustomizable: true);
 
             var doc = XDocument.Parse(formXmlStr!);
-            FormXmlEditor.RemoveField(doc, request.FieldLogicalName, request.SectionLabelOrId);
+            var section = request.SectionLabelOrId is null ? null
+                : FormXmlEditor.RequireSection(doc, request.SectionLabelOrId, await _language.GetBaseLanguageAsync(ct));
+            FormXmlEditor.RemoveField(doc, request.FieldLogicalName, section);
 
             reporter?.ReportPhase("Writing", $"Removing field '{request.FieldLogicalName}'");
-            await WriteFormXmlAsync(doc, formId, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
+            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
         }
         catch (OperationCanceledException) { throw; }
         catch (PpdsException) { throw; }
@@ -528,7 +527,7 @@ public sealed partial class FormService : IFormService
 
         try
         {
-            var (entityLogicalName, formXmlStr, formId, _, _, _, _) =
+            var (entityLogicalName, formXmlStr, formId, _, _, _, _, versions) =
                 await FetchFormRecordAsync(request.EntityLogicalName, request.FormName, requireMainForm: true, ct, requireCustomizable: true);
 
             // Validate the view GUID corresponds to an existing savedqueries record.
@@ -549,9 +548,9 @@ public sealed partial class FormService : IFormService
             }
 
             var doc = XDocument.Parse(formXmlStr!);
-            FormXmlEditor.AddSubgrid(doc, request);
+            FormXmlEditor.AddSubgrid(doc, request, await _language.GetBaseLanguageAsync(ct));
 
-            await WriteFormXmlAsync(doc, formId, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
+            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
         }
         catch (OperationCanceledException) { throw; }
         catch (PpdsException) { throw; }
@@ -567,13 +566,13 @@ public sealed partial class FormService : IFormService
         await _confirmation.EnsureConfirmedAsync("forms mutation", cancellationToken: ct).ConfigureAwait(false);
         try
         {
-            var (entityLogicalName, formXmlStr, formId, _, _, _, _) =
+            var (entityLogicalName, formXmlStr, formId, _, _, _, _, versions) =
                 await FetchFormRecordAsync(request.EntityLogicalName, request.FormName, requireMainForm: true, ct, requireCustomizable: true);
 
             var doc = XDocument.Parse(formXmlStr!);
-            FormXmlEditor.RemoveSubgrid(doc, request.Label);
+            FormXmlEditor.RemoveSubgrid(doc, request.Label, await _language.GetBaseLanguageAsync(ct));
 
-            await WriteFormXmlAsync(doc, formId, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
+            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
         }
         catch (OperationCanceledException) { throw; }
         catch (PpdsException) { throw; }
@@ -586,9 +585,20 @@ public sealed partial class FormService : IFormService
 
     // ── Internals ─────────────────────────────────────────────────────────
 
-    private async Task<(string entityLogicalName, string? formXml, Guid formId, string resolvedName, int formType, bool isManaged, string? description)>
-        FetchFormRecordAsync(string entityLogicalName, string formName, bool requireMainForm, CancellationToken ct, bool requireCustomizable = false, bool unpublished = true)
+    private async Task<(string entityLogicalName, string? formXml, Guid formId, string resolvedName, int formType, bool isManaged, string? description, FormVersions versions)>
+        FetchFormRecordAsync(string entityLogicalName, string formName, bool requireMainForm, CancellationToken ct, bool requireCustomizable = false, bool unpublished = true, bool guardWrite = true)
     {
+        Entity? version = null;
+        if (requireCustomizable && guardWrite)
+        {
+            if (!Guid.TryParse(formName, out var id))
+            {
+                var resolved = await FetchFormEntityAsync(entityLogicalName, formName, requireMainForm, ct, requireCustomizable);
+                id = resolved.GetAttributeValue<Guid>("formid");
+                formName = id.ToString();
+            }
+            version = await ReadFormVersionAsync(id, ct);
+        }
         var form = await FetchFormEntityAsync(entityLogicalName, formName, requireMainForm, ct, requireCustomizable, unpublished).ConfigureAwait(false);
         var formType = form.GetAttributeValue<OptionSetValue>("type")?.Value ?? 0;
         return (
@@ -598,8 +608,15 @@ public sealed partial class FormService : IFormService
             form.GetAttributeValue<string>("name") ?? formName,
             formType,
             form.GetAttributeValue<bool>("ismanaged"),
-            form.GetAttributeValue<string>("description")
+            form.GetAttributeValue<string>("description"),
+            new FormVersions(version?.RowVersion, form.RowVersion)
         );
+    }
+
+    private async Task<Entity?> ReadFormVersionAsync(Guid id, CancellationToken ct)
+    {
+        await using var client = await _pool.GetClientAsync(cancellationToken: ct);
+        return await ConditionalUpdate.ReadVersionAsync(client, "systemform", "formid", id, ct);
     }
 
     private async Task<Entity> FetchFormEntityAsync(
@@ -662,6 +679,7 @@ public sealed partial class FormService : IFormService
     private async Task WriteFormXmlAsync(
         XDocument doc,
         Guid formId,
+        FormVersions versions,
         string entityLogicalName,
         string? solutionUniqueName,
         bool publish,
@@ -670,7 +688,7 @@ public sealed partial class FormService : IFormService
         var xml = doc.ToString(SaveOptions.DisableFormatting);
         FormXmlValidator.Validate(XDocument.Parse(xml));
 
-        await SubmitFormXmlAsync(xml, formId, ct);
+        await SubmitFormXmlAsync(xml, formId, versions, ct);
 
         await ApplyRequestedSideEffectsAsync(formId, entityLogicalName, solutionUniqueName, publish, formXmlWritten: true, ct);
     }
@@ -722,17 +740,52 @@ public sealed partial class FormService : IFormService
         }
     }
 
-    /// <summary>Sends <paramref name="xml"/> verbatim as the form's <c>formxml</c>. Callers validate first.</summary>
-    private async Task SubmitFormXmlAsync(string xml, Guid formId, CancellationToken ct)
+    private readonly record struct FormVersions(string? Published, string? Draft);
+
+    // On systemform, draft saves advance only the unpublished version. Recheck it just before saving.
+    // Dataverse compares the normal row version and rejects an intervening publish. A draft save
+    // after the last read can still race the update.
+    private async Task SubmitFormXmlAsync(string xml, Guid formId, FormVersions versions, CancellationToken ct, string? repairName = null)
     {
-        // D2: acquire, use, release — one client per operation
-        await using var client = await _pool.GetClientAsync(cancellationToken: ct);
-        var entity = new Entity("systemform", formId)
+        var published = await ReadFormVersionAsync(formId, ct);
+        var query = new QueryExpression("systemform") { ColumnSet = new ColumnSet("versionnumber"), TopCount = 1 };
+        query.Criteria.AddCondition("formid", ConditionOperator.Equal, formId);
+
+        string? draftVersion;
+        await using (var reader = await _pool.GetClientAsync(cancellationToken: ct))
         {
-            ["formxml"] = xml
-        };
-        await client.UpdateAsync(entity, ct);
+            var response = (RetrieveUnpublishedMultipleResponse)await reader.ExecuteAsync(new RetrieveUnpublishedMultipleRequest { Query = query }, ct);
+            draftVersion = response.EntityCollection.Entities.SingleOrDefault()?.RowVersion;
+        }
+
+        var rowVersion = CheckedFormWriteVersion(versions.Draft, draftVersion, published);
+        if (versions.Published != published?.RowVersion)
+            throw StaleFormDraft();
+
+        try
+        {
+            await using var client = await _pool.GetClientAsync(cancellationToken: ct);
+            var update = new Entity("systemform", formId) { ["formxml"] = xml };
+            await ConditionalUpdate.SendAsync(client, update, rowVersion, "form", FormErrorCodes.StaleDraft, ct);
+        }
+        catch (Exception ex) when (repairName is not null && ex is not PpdsException { ErrorCode: FormErrorCodes.StaleDraft })
+        {
+            throw RepairSubmissionFailure(ex, repairName, ct);
+        }
     }
+
+    private static string CheckedFormWriteVersion(string? expectedDraft, string? currentDraft, Entity? published)
+    {
+        var writeVersion = published is null ? currentDraft : published.RowVersion;
+        if (string.IsNullOrWhiteSpace(expectedDraft) || string.IsNullOrWhiteSpace(currentDraft) || string.IsNullOrWhiteSpace(writeVersion))
+            throw new PpdsException(FormErrorCodes.StaleDraft, "The form was read without a row version. Nothing was written. Run the command again.");
+        if (expectedDraft != currentDraft)
+            throw StaleFormDraft();
+        return writeVersion;
+    }
+
+    private static PpdsException StaleFormDraft() => new(FormErrorCodes.StaleDraft,
+        "The form was changed by someone else since it was read. Nothing was written. Run the command again.");
 
     private async Task ApplySideEffectsAsync(
         Guid formId,
@@ -777,7 +830,7 @@ public sealed partial class FormService : IFormService
         }
     }
 
-    private static IReadOnlyList<TabDetail> ParseTabs(XDocument doc)
+    private static IReadOnlyList<TabDetail> ParseTabs(XDocument doc, int languageCode)
     {
         var result = new List<TabDetail>();
         foreach (var tab in doc.Descendants("tab"))
@@ -785,18 +838,18 @@ public sealed partial class FormService : IFormService
             var idStr = (string?)tab.Attribute("id") ?? string.Empty;
             Guid.TryParse(idStr.Trim('{', '}'), out var tabId);
             var name = (string?)tab.Attribute("name") ?? string.Empty;
-            var label = (string?)tab.Element("labels")?.Element("label")?.Attribute("description") ?? string.Empty;
+            var label = FormXmlEditor.GetLabel(tab, languageCode) ?? string.Empty;
             var expanded = (string?)tab.Attribute("expanded") == "1";
             var visible = (string?)tab.Attribute("visible") != "0";
             var columnCount = tab.Element("columns")?.Elements("column").Count() ?? 1;
 
-            result.Add(new TabDetail(tabId, name, label, expanded, visible, columnCount, ParseSections(tab)));
+            result.Add(new TabDetail(tabId, name, label, expanded, visible, columnCount, ParseSections(tab, languageCode)));
         }
 
         return result;
     }
 
-    private static IReadOnlyList<SectionDetail> ParseSections(XElement tab)
+    private static IReadOnlyList<SectionDetail> ParseSections(XElement tab, int languageCode)
     {
         var result = new List<SectionDetail>();
         foreach (var section in tab.Descendants("section"))
@@ -804,7 +857,7 @@ public sealed partial class FormService : IFormService
             var idStr = (string?)section.Attribute("id") ?? string.Empty;
             Guid.TryParse(idStr.Trim('{', '}'), out var sectionId);
             var sectionName = (string?)section.Attribute("name") ?? string.Empty;
-            var label = (string?)section.Element("labels")?.Element("label")?.Attribute("description") ?? string.Empty;
+            var label = FormXmlEditor.GetLabel(section, languageCode) ?? string.Empty;
             var columns = int.TryParse((string?)section.Attribute("columns"), out var c) ? c : 1;
 
             var fields = new List<FieldDetail>();
@@ -821,7 +874,7 @@ public sealed partial class FormService : IFormService
                 if (string.Equals(classId, ClassIdResolver.SubgridClassId, StringComparison.OrdinalIgnoreCase))
                 {
                     var sgName = (string?)control.Attribute("id") ?? string.Empty;
-                    var sgLabel = (string?)cell.Element("labels")?.Element("label")?.Attribute("description") ?? string.Empty;
+                    var sgLabel = FormXmlEditor.GetLabel(cell, languageCode) ?? string.Empty;
                     var targetEntity = (string?)control.Element("parameters")?.Element("TargetEntityType") ?? string.Empty;
                     var viewIdStr = (string?)control.Element("parameters")?.Element("ViewId") ?? string.Empty;
                     Guid.TryParse(viewIdStr.Trim('{', '}'), out var viewId);
@@ -831,7 +884,7 @@ public sealed partial class FormService : IFormService
                 else
                 {
                     var fieldName = (string?)control.Attribute("datafieldname") ?? string.Empty;
-                    var fieldLabel = (string?)cell.Element("labels")?.Element("label")?.Attribute("description");
+                    var fieldLabel = FormXmlEditor.GetLabel(cell, languageCode);
                     fields.Add(new FieldDetail(fieldName, fieldLabel, colNum, rowNum));
                     colNum++;
                     if (colNum >= columns) { colNum = 0; rowNum++; }

@@ -57,22 +57,34 @@ public partial class DataverseMetadataAuthoringService
             return false;
 
         var notPublished = publishRequested ? " Publication (--publish) was not attempted." : "";
-        T read;
+        var parts = string.Join(" and ", sent.Select(l => l.Noun));
+        var read = await ReadCommittedWriteAsync(targetNoun, written, parts, notPublished, target, ct).ConfigureAwait(false);
+        VerifyStoredLabels(targetNoun, written, notPublished, baseLanguage, read, sent);
+        return true;
+    }
+
+    private static async Task<T> ReadCommittedWriteAsync<T>(string targetNoun, string written, string parts, string notPublished,
+        Func<PostWriteRequest, Task<T>> target, CancellationToken ct)
+    {
         var confirmation = new PostWriteRequest(ct);
         try
         {
             // The write is committed: a cancellation from here on is "written, not confirmed", never a bare cancellation.
             ct.ThrowIfCancellationRequested();
-            read = await target(confirmation).ConfigureAwait(false);
+            return await target(confirmation).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             throw new PpdsException(MetadataErrorCodes.WriteNotConfirmed,
-                $"{written} Its {string.Join(" and ", sent.Select(l => l.Noun))} could not be confirmed: {ConfirmationReadFailure(ex, confirmation.Sent)}.{notPublished} " +
+                $"{written} Its {parts} could not be confirmed: {ConfirmationReadFailure(ex, confirmation.Sent)}.{notPublished} " +
                 $"Check the {targetNoun} before re-running the command.",
                 ReauthenticationContext(ex), ex);
         }
+    }
 
+    private void VerifyStoredLabels<T>(string targetNoun, string written, string notPublished, int baseLanguage, T read,
+        LabelExpectation<T>[] sent)
+    {
         var mismatches = sent
             .Select(l => (l.Noun, l.Expected!, Stored: BaseText(l.Select(read), baseLanguage)))
             .Where(l => !BaseTextMatches(l.Stored, l.Item2))
@@ -82,7 +94,6 @@ public partial class DataverseMetadataAuthoringService
             throw new PpdsException(MetadataErrorCodes.WriteNotConfirmed,
                 $"{written} Dataverse did not store its {string.Join("; its ", mismatches)}.{notPublished} Check the {targetNoun} before re-running the command.");
         _logger?.LogInformation("Confirmed {Count} label(s) on {Target}", sent.Length, targetNoun);
-        return true;
     }
 
     /// <summary>

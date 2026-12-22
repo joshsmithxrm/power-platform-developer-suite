@@ -82,7 +82,8 @@ public sealed class FormControlTypeRoundTripCommandTests
             Assert.Equal(2, providerCalls);
             Assert.All(h.Queries, query =>
             {
-                Assert.Contains(query.Criteria.Conditions, c => c.AttributeName == "objecttypecode" && (string)c.Values[0] == "account");
+                if (!query.ColumnSet.Columns.SequenceEqual(["versionnumber"]))
+                    Assert.Contains(query.Criteria.Conditions, c => c.AttributeName == "objecttypecode" && (string)c.Values[0] == "account");
                 Assert.Contains(query.Criteria.Conditions, c => c.AttributeName == "formid" && (Guid)c.Values[0] == ControlTypeHarness.FormId);
             });
             h.Confirmation.Verify(c => c.EnsureConfirmedAsync("modify form", "https://forms.example.test", It.IsAny<CancellationToken>()), Times.Once);
